@@ -1483,6 +1483,123 @@
     });
   }
 
+  let lastReleaseLineHtml = '';
+  // ISABI release line (v105, user 2026-11-29): every change in line and its place, from the host's poll of the
+  // Cloudflare release room (theo-hub unsaved-work.js). appState.releaseQueue = { lock, releasing[], waiting[{pos}],
+  // waitingTotal, nextBatchSize, stale[], leftOut[], changedAt, offline } or null. Position 1 is the change the next
+  // batch takes first; a holder named after its session ("agy-1a2b3c4d (...)", "claude-1a2b3c4d-...") opens it.
+  function renderIdeReleaseLine() {
+    const secEl = S.$('ide-sec-release');
+    const bodyEl = S.$('ide-sidebar-release');
+    const countEl = S.$('ide-release-count');
+    if (!secEl || !bodyEl) return;
+    const q = S.appState?.releaseQueue;
+    const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
+    const releasing = list('releasing');
+    const waiting = list('waiting');
+    const stale = list('stale');
+    const leftOut = list('leftOut');
+    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
+      secEl.hidden = true;
+      if (bodyEl.firstChild) bodyEl.innerHTML = '';
+      lastReleaseLineHtml = '';
+      return;
+    }
+    secEl.hidden = false;
+    const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
+    if (countEl) {
+      countEl.textContent = releasing.length ? `${releasing.length} releasing · ${waitingTotal} waiting` : `${waitingTotal} waiting`;
+    }
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const findRow = (hint) => {
+      if (!hint || !/^[0-9a-f]{8}$/.test(String(hint.idPrefix || ''))) return null;
+      return (
+        rows.find(
+          (r) =>
+            r &&
+            r.id &&
+            String(r.id).toLowerCase().startsWith(hint.idPrefix) &&
+            (r.provider === 'claude' ? 'claude' : 'antigravity') === hint.provider
+        ) || null
+      );
+    };
+    const rowHtml = (e, cls, badge, right, extraTip) => {
+      const linked = findRow(e.session);
+      const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      const tip = [e.summary, e.branch, e.holder, extraTip].filter(Boolean).join(' · ');
+      const openAttrs = linked
+        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
+        : '';
+      return `
+        <div class="ide-bg-row ide-rl-row ${cls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+          <span class="ide-rl-pos tabular">${S.esc(badge)}</span>
+          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          <span class="ide-bg-copy">
+            <span class="ide-bg-title">${S.esc(e.label || e.id)}</span>
+            <span class="ide-bg-sub">${S.esc(e.summary || e.branch || '')}</span>
+          </span>
+          <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(right || '')}</span></span>
+        </div>
+      `;
+    };
+    const parts = [];
+    if (q.offline) {
+      const lastOk = Number(q.lastOkAt) || 0;
+      parts.push(
+        `<div class="ide-rl-caption is-offline"><span>Cloudflare not reached${lastOk ? `: line as read ${S.esc(shortSidebarAge(lastOk))} ago` : ''}</span></div>`
+      );
+    }
+    if (q.lock) {
+      const l = q.lock;
+      const what = l.stuck ? `Lock left by v${l.version || '?'}` : l.version ? `Releasing v${l.version}` : 'Release lock held';
+      const who = l.label || l.holder || '';
+      const when = l.stuck ? 'free to take over' : l.expired ? 'lock expired' : shortSidebarAge(l.acquiredAt);
+      parts.push(
+        `<div class="ide-rl-caption" data-micro-tip="${S.esc([l.holder, l.pc].filter(Boolean).join(' on '))}"><span>${S.esc(what)}${who ? ` · ${S.esc(who)}` : ''}</span><span class="tabular">${S.esc(when || '')}</span></div>`
+      );
+      for (const e of releasing) parts.push(rowHtml(e, 'is-releasing', 'now', 'in batch'));
+    }
+    if (waiting.length) {
+      const cap = Math.max(1, Number(q.nextBatchSize) || 3);
+      parts.push(
+        `<div class="ide-rl-caption"><span>Waiting · next batch takes up to ${cap}</span><span class="tabular">${waitingTotal}</span></div>`
+      );
+      waiting.forEach((e, i) => {
+        if (i === cap && waiting.length > cap) parts.push('<div class="ide-rl-cut" aria-hidden="true"></div>');
+        const pos = Number(e.pos) || i + 1;
+        const cliTip = e.cliPos ? `${e.cliPos} of ${waitingTotal + releasing.length} in the release CLI's count` : '';
+        parts.push(
+          rowHtml(
+            e,
+            pos <= cap ? 'is-next' : '',
+            `#${pos}`,
+            shortSidebarAge(e.queuedAt),
+            [cliTip, e.drivenBy ? `kept in line by ${e.drivenBy}` : ''].filter(Boolean).join(' · ')
+          )
+        );
+      });
+      if (waitingTotal > waiting.length) {
+        parts.push(`<div class="ide-rl-caption"><span>+${waitingTotal - waiting.length} more waiting</span></div>`);
+      }
+    } else if (q.lock) {
+      parts.push('<div class="ide-rl-caption"><span>Nothing else waiting</span></div>');
+    }
+    if (stale.length || leftOut.length) {
+      parts.push('<div class="ide-rl-caption"><span>Skipped until their session acts</span></div>');
+      for (const e of leftOut) parts.push(rowHtml(e, 'is-left', 'LEFT', shortSidebarAge(e.leftOutAt), e.why));
+      for (const e of stale) {
+        const h = Number(e.quietHours) || 0;
+        const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
+        parts.push(rowHtml(e, 'is-stale', 'STALE', quiet, 'no heartbeat from its session for 3h or more'));
+      }
+    }
+    const html = parts.join('');
+    if (lastReleaseLineHtml !== html || !bodyEl.firstChild) {
+      bodyEl.innerHTML = html;
+      lastReleaseLineHtml = html;
+    }
+  }
+
   function renderIdeSidebar() {
     return S.runViewBoundary('sidebar', 'Explorer Sidebar', { elId: 'ide-sidebar-tree', mode: 'replace' }, () => {
     const accountsEl = S.$('ide-sidebar-accounts');
@@ -1997,6 +2114,9 @@
         }
       }
     }
+
+    // 3C. ISABI release line (fleet-wide: the same line whichever PC is shown)
+    renderIdeReleaseLine();
 
     const provActiveRows = allRows.filter((r) => {
       const rProv = r.provider === 'claude' ? 'claude' : 'antigravity';

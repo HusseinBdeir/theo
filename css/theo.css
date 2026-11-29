@@ -8950,6 +8950,83 @@ html[data-theme="light"] .sb-q-btn.primary {
   color: var(--text-muted);
 }
 
+/* ISABI release line (v105): who is in line and in what place, same row as a background task. */
+.ide-rl-body {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.ide-rl-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+.ide-rl-caption > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-rl-caption.is-offline {
+  color: var(--amber);
+}
+
+.ide-rl-row {
+  cursor: default;
+}
+
+.ide-rl-row[data-ide-open-session] {
+  cursor: pointer;
+}
+
+.ide-rl-pos {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+
+.ide-rl-row.is-next .ide-rl-pos,
+.ide-rl-row.is-releasing .ide-rl-pos {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+}
+
+.ide-rl-row.is-stale .ide-rl-pos {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.ide-rl-row.is-left .ide-rl-pos {
+  color: var(--crimson);
+  background: var(--crimson-soft);
+}
+
+.ide-rl-row.is-stale .ide-bg-title,
+.ide-rl-row.is-left .ide-bg-title {
+  color: var(--text-secondary);
+}
+
+.ide-rl-cut {
+  height: 1px;
+  margin: 3px 7px;
+  background: var(--border-subtle);
+}
+
 .ide-bg-stop {
   display: none;
   padding: 2px 6px;

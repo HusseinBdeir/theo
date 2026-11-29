@@ -325,14 +325,14 @@ function buildSeedCachePayload() {
         { id: 'main-workstation', name: 'Main Workstation', online: true, sessionCount: 2, lastSeen: now },
         { id: 'theo-laptop', name: 'THEO Laptop', online: true, local: true, sessionCount: 2, lastSeen: now }
       ],
-      accountOrder: ['antigravity:hbdeir16@gmail.com', 'claude:hussein@bhfirms.com'],
+      accountOrder: ['antigravity:owner-agy@example.com', 'claude:hussein@bhfirms.com'],
       providers: {
         antigravity: {
           signedIn: true,
           accounts: [
             {
-              id: 'antigravity:hbdeir16@gmail.com',
-              email: 'hbdeir16@gmail.com',
+              id: 'antigravity:owner-agy@example.com',
+              email: 'owner-agy@example.com',
               label: 'Primary',
               plan: 'Ultra (20x)',
               active: true,
@@ -11388,6 +11388,145 @@ async function main() {
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.removeItem('theo_remote_notifications_v1');
           localStorage.removeItem('theo_remote_checked_notifs_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #35: v105 ISABI release line in the sidebar (user 2026-11-29: "see which sessions are in the queue
+    // of the batch and what position they are in"). The host sends appState.releaseQueue; the section lists the batch
+    // being released, then the waiting changes numbered #1.. with a cut after the next batch's size, then LEFT / STALE.
+    // A holder named after its session opens that session; labels are escaped; the section remembers being closed.
+    {
+      const now35 = Date.now();
+      const rq35 = {
+        v: 1,
+        lock: { holder: 'THEO hbdei (auto-hide-zero-cols)', label: 'auto-hide-zero-cols', pc: 'Theo', version: '19.6.486', acquiredAt: now35 - 900000, expiresAt: now35 + 1800000, deployed: 0 },
+        releasing: [
+          { id: 'r35-a', holder: 'THEO hbdei (auto-hide-zero-cols)', label: 'auto-hide-zero-cols', summary: 'Hide zero columns', branch: 'wt/auto-hide-zero-cols', queuedAt: now35 - 9000000, seenAt: now35 - 60000 },
+          { id: 'r35-b', holder: 'THEO hbdei (voucher-gates)', label: 'voucher-gates', summary: 'Voucher gates', branch: 'wt/ins-voucher-topup', queuedAt: now35 - 8000000, seenAt: now35 - 60000 }
+        ],
+        waiting: Array.from({ length: 8 }, (_, i) => ({
+          id: `w35-${i + 1}`,
+          pos: i + 1,
+          holder: i === 0 ? 'claude-fb85cc06-att-card-tools' : `agy-0000000${i} (change-${i + 1})`,
+          label: i === 0 ? 'att-card-tools' : i === 1 ? '<img src=x onerror="window.__XSS35=1">' : `change-${i + 1}`,
+          summary: i === 1 ? '<svg onload="window.__XSS35=2">' : `Change number ${i + 1} with a long summary that must not widen the sidebar at all`,
+          branch: `wt/change-${i + 1}`,
+          queuedAt: now35 - (i + 1) * 600000,
+          seenAt: now35 - 60000,
+          session: i === 0 ? { provider: 'claude', idPrefix: 'fb85cc06' } : { provider: 'antigravity', idPrefix: `0000000${i}` }
+        })),
+        waitingTotal: 8,
+        nextBatchSize: 6,
+        stale: [{ id: 's35-1', holder: 'agy-11111111 (quiet)', label: 'quiet', summary: 'Quiet session', branch: 'wt/quiet', queuedAt: now35 - 36000000, seenAt: now35 - 12000000 }],
+        leftOut: [{ id: 'l35-1', holder: 'agy-9940735c (shift-policy)', label: 'shift-policy', summary: 'Effective-dated cutover', branch: 'wt/shift-policy', queuedAt: now35 - 20000000, seenAt: now35 - 14000000, why: 'does not merge cleanly with main', leftOutAt: now35 - 13000000 }],
+        changedAt: now35 - 30000
+      };
+      const p35Payload = {
+        generatedAt: now35,
+        device: { id: 'host-35', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-35', name: 'Workstation', online: true, lastSeenAt: now35 }],
+        providers: {},
+        rows: [
+          { id: 'fb85cc06-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Att Card Tools Session', status: 'idle', open: false, unread: false, at: now35 - 5000, deviceId: 'host-35' },
+          { id: 's35-other', provider: 'antigravity', title: 'Unrelated Session', status: 'idle', open: false, unread: false, at: now35 - 9000, deviceId: 'host-35' }
+        ],
+        releaseQueue: rq35
+      };
+      try {
+        srv.mockStatePayload = p35Payload;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        const seed35 = async () => {
+          await evalJs(`((snapJson, originUrl) => {
+            const snap = JSON.parse(snapJson);
+            const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            prefs.theme = 'dark';
+            prefs.themeUserSet = true;
+            prefs.activeTab = 'chat';
+            prefs.desktopWorkbenchBootV92 = true;
+            prefs.sidebarFilter = 'all';
+            prefs.sidebarProvider = 'all';
+            prefs.selectedThreadId = 's35-other';
+            prefs.customBridgeUrl = originUrl;
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+            window.__p35OldPage = true;
+            location.reload();
+            return true;
+          })(${JSON.stringify(JSON.stringify(p35Payload))}, ${JSON.stringify(baseUrl)})`);
+          let ok = false;
+          for (let i = 0; i < 80 && !ok; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            ok = await evalJs(`!window.__p35OldPage && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-row').length >= 12`).catch(() => false);
+          }
+          return ok;
+        };
+        assert.strictEqual(await seed35(), true, 'Adversarial #35 reload must render the release line rows');
+
+        const r35 = await evalJs(`(() => {
+          const sec = document.getElementById('ide-sec-release');
+          const rows = Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-row'));
+          const badges = rows.map((r) => (r.querySelector('.ide-rl-pos')?.textContent || '').trim());
+          const body = document.getElementById('ide-sidebar-release');
+          const cutIdx = Array.from(body.children).findIndex((el) => el.classList.contains('ide-rl-cut'));
+          const sixth = Array.from(body.children).findIndex((el) => (el.querySelector?.('.ide-rl-pos')?.textContent || '').trim() === '#6');
+          const linked = rows.filter((r) => r.hasAttribute('data-ide-open-session')).map((r) => r.getAttribute('data-ide-open-session'));
+          const overflow = rows.filter((r) => r.scrollWidth > r.clientWidth + 1 || r.getBoundingClientRect().right > sec.getBoundingClientRect().right + 1).length;
+          return {
+            hidden: sec.hidden,
+            open: sec.open,
+            count: (document.getElementById('ide-release-count')?.textContent || '').trim(),
+            badges,
+            cutAfterSixth: cutIdx === sixth + 1,
+            linked,
+            xss: window.__XSS35 || 0,
+            rawImg: body.querySelectorAll('img, svg[onload]').length,
+            captions: Array.from(body.querySelectorAll('.ide-rl-caption')).map((c) => c.textContent.replace(/\\s+/g, ' ').trim()),
+            nextCls: rows.filter((r) => r.classList.contains('is-next')).length,
+            overflow,
+            rowH: Math.round(rows[2].getBoundingClientRect().height)
+          };
+        })()`);
+        assert.strictEqual(r35.hidden, false, '#ide-sec-release must show when a line exists');
+        assert.strictEqual(r35.count, '2 releasing · 8 waiting', 'count pill names releasing and waiting');
+        assert.deepStrictEqual(r35.badges, ['now', 'now', '#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8', 'LEFT', 'STALE'], 'release line order: batch, waiting by position, left out, stale');
+        assert.strictEqual(r35.cutAfterSixth, true, 'a cut line must follow the last change the next batch takes');
+        assert.strictEqual(r35.nextCls, 6, 'exactly nextBatchSize rows are marked next');
+        assert.deepStrictEqual(r35.linked, ['fb85cc06-aaaa-bbbb-cccc-dddddddddddd'], 'only a holder whose session id prefix matches a row is linked');
+        assert.strictEqual(r35.xss, 0, 'release labels and summaries must be escaped');
+        assert.strictEqual(r35.rawImg, 0, 'no markup from a label may reach the DOM');
+        assert.ok(r35.captions.some((c) => /Releasing v19\.6\.486/.test(c) && /auto-hide-zero-cols/.test(c)), 'lock caption names the version and holder');
+        assert.ok(r35.captions.some((c) => /next batch takes up to 6/.test(c)), 'waiting caption names the batch size');
+        assert.strictEqual(r35.overflow, 0, 'no release row may overflow the sidebar');
+        assert.ok(r35.rowH > 0 && r35.rowH <= 40, `release rows stay one compact line (got ${r35.rowH}px)`);
+
+        // Clicking a linked row opens that session.
+        const opened35 = await evalJs(`(async () => {
+          document.querySelector('#ide-sidebar-release .ide-rl-row[data-ide-open-session]').click();
+          await new Promise((r) => setTimeout(r, 150));
+          return JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        })()`);
+        assert.strictEqual(opened35, 'fb85cc06-aaaa-bbbb-cccc-dddddddddddd', 'a linked release row must open its session');
+
+        // Closing the section is remembered across a reload.
+        await evalJs(`(() => { document.getElementById('ide-sec-release').open = false; return true; })()`);
+        await new Promise((r) => setTimeout(r, 120));
+        const savedClosed = await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').sideSectionsClosed?.['ide-sec-release'] === true`);
+        assert.strictEqual(savedClosed, true, 'closing the release line must be saved');
+        assert.strictEqual(await seed35(), true, 'Adversarial #35 second reload must render');
+        const stillClosed = await evalJs(`document.getElementById('ide-sec-release').open === false`);
+        assert.strictEqual(stillClosed, true, 'the release line must stay closed after a reload');
+        await evalJs(`(() => { document.getElementById('ide-sec-release').open = true; return true; })()`);
+        console.log('[PASS] Adversarial #35: v105 ISABI release line (batch, positions, next-batch cut, LEFT/STALE, session links, escaping, no overflow, remembered collapse) verified');
+      } finally {
+        srv.mockStatePayload = null;
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.customBridgeUrl = '';
+          if (prefs.sideSectionsClosed) delete prefs.sideSectionsClosed['ide-sec-release'];
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           return true;
         })()`).catch(() => {});
       }

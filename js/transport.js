@@ -786,8 +786,22 @@
 
     let activePendingLogin =
       primarySnap?.pendingAccountLogin?.active ? primarySnap.pendingAccountLogin : null;
+    // Every host polls the same ISABI release room and dates a change by the room's own clock: keep the newest copy
+    // (one that reached Cloudflare beats one that did not), and never take it from a host that is offline now (its
+    // last snapshot stays here and would show an old line as current).
+    let bestReleaseQueue = null;
+    const releaseQueueRank = (rq) =>
+      rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
+      if (
+        snap &&
+        'releaseQueue' in snap &&
+        fleetDevicesMap.get(devId)?.online !== false &&
+        releaseQueueRank(snap.releaseQueue) > releaseQueueRank(bestReleaseQueue)
+      ) {
+        bestReleaseQueue = snap.releaseQueue;
+      }
       if (!activePendingLogin && snap?.pendingAccountLogin?.active) {
         activePendingLogin = { ...snap.pendingAccountLogin, hostId: snap.pendingAccountLogin.hostId || devId };
       }
@@ -952,6 +966,7 @@
       claudeModelCatalog: bestClaudeCatalog || S.appState?.claudeModelCatalog || null,
       claudePermissionMode: { ...S.claudeModeState },
       pendingAccountLogin: activePendingLogin || null,
+      releaseQueue: bestReleaseQueue,
       ...(bestHide3p
         ? {
             hideThirdPartyQuota: bestHide3p.value,

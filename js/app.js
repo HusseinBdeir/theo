@@ -8252,7 +8252,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=104', { updateViaCache: 'none' })
+        .register('sw.js?v=105', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8370,7 +8370,7 @@
       prefs.sideSectionsClosed && typeof prefs.sideSectionsClosed === 'object' && !Array.isArray(prefs.sideSectionsClosed)
         ? prefs.sideSectionsClosed
         : {};
-    for (const id of ['ide-sec-accounts', 'ide-sec-bgtasks']) {
+    for (const id of ['ide-sec-accounts', 'ide-sec-bgtasks', 'ide-sec-release']) {
       const el = $(id);
       if (!el) continue;
       if (readMap()[id] === true) el.open = false;
