@@ -53,6 +53,38 @@ function startStaticServer(rootDir) {
           res.end(JSON.stringify({ ok: true, service: 'theo-mock-local', authRequired: false }));
           return;
         }
+        if (u.pathname === '/api/image-preview') {
+          const reqPath = String(u.searchParams.get('path') || '').trim();
+          const samplePngBuf = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+            'base64'
+          );
+          if (reqPath.includes('local_ok.png')) {
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+            res.end(samplePngBuf);
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: false, error: 'Not on local bridge' }));
+          return;
+        }
+        if (u.pathname === '/store' && req.method === 'POST') {
+          let bodyRaw = '';
+          req.on('data', (c) => { bodyRaw += c; });
+          req.on('end', () => {
+            let parsed = {};
+            try { parsed = JSON.parse(bodyRaw || '{}'); } catch {}
+            if (parsed.op === 'get_preview_thumb' && srv.mockPreviewThumbs && srv.mockPreviewThumbs[parsed.thumbId]) {
+              const hit = srv.mockPreviewThumbs[parsed.thumbId];
+              res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify({ ok: true, found: true, thumbId: parsed.thumbId, mime: hit.mime, dataB64: hit.dataB64 }));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, found: false, docs: {} }));
+          });
+          return;
+        }
         if (u.pathname === '/api/state' && srv.mockStatePayload) {
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify({ ok: true, state: srv.mockStatePayload }));
@@ -10238,6 +10270,7 @@ async function main() {
           prefs.customBridgeUrl = location.origin;
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(state32))}, ${JSON.stringify(JSON.stringify(threads32))})`);
@@ -10737,6 +10770,7 @@ async function main() {
           prefs.openEditorTabs = ['s33-agy'];
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           window.__p9OldPage = true;
           location.reload();
           return true;
@@ -11088,6 +11122,7 @@ async function main() {
           prefs.openEditorTabs = ['s34-claude', 's34-live'];
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.setItem('theo_remote_notifications_v1', notifsJson);
           localStorage.removeItem('theo_remote_checked_notifs_v1');
           window.__p34OldPage = true;
@@ -11573,6 +11608,329 @@ async function main() {
       assert.strictEqual(nonIosDisp.count, 1, 'exactly one .pwa-status-bar-surface element expected');
       assert.strictEqual(nonIosDisp.display, 'none', '.pwa-status-bar-surface must stay hidden on non-iOS browsers');
       console.log('[PASS] Static + Runtime: iOS 26/27 standalone status-bar surface, --ios-pwa-top-clear & non-iOS isolation verified');
+    }
+
+    // Adversarial #36: v107 inline completion screenshots (formatTurnMarkdown block <figure>, zero stray '!',
+    // zero [title], /api/image-preview + THEO Store get_preview_thumb hydration, calm fallback chip, lightbox,
+    // and 1:1 computePreviewLookupKey parity with theo-hub)
+    {
+      const samplePngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+      const localImgUrl = 'file:///C:/Users/hbdei/.theo/task-previews/s36/local_ok.png';
+      const cloudImgUrl = 'file:///C:/Users/HusseinBdeir/.theo/task-previews/s36/cloud_only.png';
+      const missingImgUrl = 'file:///C:/Users/hbdei/.theo/task-previews/s36/missing_preview.png';
+      const edgeWsImgUrl = 'file:///C:/Users/hbdei/.theo/task-previews/s36/edge_ws_only.png';
+      const nodeCrypto36 = require('crypto');
+      const ws36Clients = new Set();
+      const edgeImgRpcPaths = [];
+      let edge36AuthDone = false;
+      const encodeWs36Text = (obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        const header = len < 126 ? Buffer.from([0x81, len]) : Buffer.from([0x81, 126, (len >> 8) & 0xff, len & 0xff]);
+        return Buffer.concat([header, payload]);
+      };
+      const sendWs36Json = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        sock.write(encodeWs36Text(obj));
+        return true;
+      };
+      const mockEdge36Srv = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+      mockEdge36Srv.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto36.createHash('sha1').update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+        ws36Clients.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const b0 = buf[0], b1 = buf[1], opcode = b0 & 0x0f, masked = (b1 & 0x80) !== 0;
+            let len = b1 & 0x7f, off = 2;
+            if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+            else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+            const need = off + (masked ? 4 : 0) + len;
+            if (buf.length < need) return;
+            const mask = masked ? buf.subarray(off, off + 4) : null;
+            const raw = Buffer.from(buf.subarray(off + (masked ? 4 : 0), need));
+            buf = buf.subarray(need);
+            if (masked && mask) for (let i = 0; i < raw.length; i += 1) raw[i] ^= mask[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode !== 0x1) continue;
+            let msg = null;
+            try { msg = JSON.parse(raw.toString('utf8')); } catch { continue; }
+            if (msg?.type === 'auth_client') {
+              edge36AuthDone = msg.token === 'edge-36-tok';
+              sendWs36Json(socket, edge36AuthDone ? { type: 'auth_ok', device: { id: 'host-36', name: 'Workstation', role: 'host' }, devices: [{ id: 'host-36', name: 'Workstation', online: true }] } : { type: 'auth_err' });
+            } else if (msg?.type === 'ping') {
+              sendWs36Json(socket, { type: 'pong', echoTs: msg.ts });
+            } else if (msg?.type === 'rpc_cmd' && msg.cmd?.type === 'getImagePreview') {
+              const p = String(msg.cmd.path || '');
+              edgeImgRpcPaths.push(p);
+              const hit = p.includes('edge_ws_only.png');
+              sendWs36Json(socket, {
+                type: 'rpc_res',
+                reqId: msg.reqId,
+                result: hit ? { ok: true, mime: 'image/png', dataB64: samplePngB64 } : { ok: false, error: 'not_found' }
+              });
+            }
+          }
+        });
+        socket.on('close', () => ws36Clients.delete(socket));
+        socket.on('error', () => ws36Clients.delete(socket));
+      });
+      await new Promise((resolve, reject) => { mockEdge36Srv.listen(0, '127.0.0.1', resolve); mockEdge36Srv.on('error', reject); });
+      const ws36Base = `http://127.0.0.1:${mockEdge36Srv.address().port}`;
+
+      let hubLookupKey = '';
+      const epPath = path.join(__dirname, '..', '..', 'theo-hub', 'compat', 'excel-preview.cjs');
+      if (fs.existsSync(epPath)) {
+        const epMod = require(epPath);
+        hubLookupKey = epMod.computePreviewLookupKey(cloudImgUrl);
+      }
+
+      const cloudThumbKey = await evalJs(`(() => {
+        const fn = window.__theoComputePreviewLookupKey;
+        return fn ? fn(${JSON.stringify(cloudImgUrl)}) : '';
+      })()`);
+      assert.ok(/^[0-9a-f]{64}$/.test(cloudThumbKey), 'computePreviewLookupKeyClient must return 64-hex SHA-256');
+      if (hubLookupKey) {
+        assert.strictEqual(cloudThumbKey, hubLookupKey, 'PWA thumbId must match theo-hub computePreviewLookupKey 1:1');
+      }
+
+      const now36 = Date.now();
+      const p36Payload = {
+        generatedAt: now36,
+        device: { id: 'host-36', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-36', name: 'Workstation', online: true, lastSeenAt: now36 }],
+        providers: {},
+        rows: [
+          { id: 's36-img', provider: 'claude', title: 'Inline Preview Test', status: 'idle', open: true, unread: false, at: now36 - 1000, deviceId: 'host-36' },
+          { id: 's36-edge', provider: 'claude', title: 'Edge WS Preview Test', status: 'idle', open: true, unread: false, at: now36 - 2000, deviceId: 'host-36' }
+        ]
+      };
+      const threads36 = {
+        's36-img': {
+          id: 's36-img',
+          provider: 'claude',
+          title: 'Inline Preview Test',
+          messages: [
+            { id: 'u36-1', role: 'user', text: 'Update modal layout' },
+            {
+              id: 'a36-1',
+              role: 'assistant',
+              text: [
+                'Updated the modal layout:',
+                '',
+                `![Local Render](${localImgUrl})`,
+                '',
+                `![Cloud Thumbnail](${cloudImgUrl})`,
+                '',
+                `![Missing Fallback](${missingImgUrl})`,
+                '',
+                'Inline literal: `![Inline Code](file:///C:/Users/hbdei/.theo/task-previews/s36/code_inline.png)`',
+                '',
+                '```md',
+                '![Fenced Code](file:///C:/Users/hbdei/.theo/task-previews/s36/code_fenced.png)',
+                '```'
+              ].join('\n')
+            }
+          ]
+        },
+        's36-edge': {
+          id: 's36-edge',
+          provider: 'claude',
+          title: 'Edge WS Preview Test',
+          messages: [
+            { id: 'u36-e1', role: 'user', text: 'Check edge WS fallback' },
+            { id: 'a36-e1', role: 'assistant', text: `Edge preview:\n\n![Edge WS Render](${edgeWsImgUrl})` }
+          ]
+        }
+      };
+
+      try {
+        srv.mockStatePayload = p36Payload;
+        srv.mockPreviewThumbs = {
+          [cloudThumbKey]: { mime: 'image/png', dataB64: samplePngB64 }
+        };
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 840, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await evalJs(`((snapJson, threadsJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const threads = JSON.parse(threadsJson);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.theme = 'dark';
+          prefs.themeUserSet = true;
+          prefs.palette = 'graphite';
+          prefs.activeTab = 'chat';
+          prefs.desktopWorkbenchBootV92 = true;
+          prefs.pinnedNav = null;
+          prefs.sidebarFilter = 'all';
+          prefs.sidebarProvider = 'all';
+          prefs.selectedThreadId = 's36-img';
+          prefs.openEditorTabs = ['s36-img', 's36-edge'];
+          prefs.customBridgeUrl = originUrl;
+          prefs.__prevEdgeKey36 = prefs.edgeAccessKey || '';
+          prefs.__prevEdgeUrl36 = prefs.edgeRelayUrl || '';
+          prefs.edgeAccessKey = '';
+          prefs.edgeRelayUrl = '';
+          prefs.cloudUrl = originUrl + '/store';
+          prefs.cloudKey = 'test-store-key';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__p36OldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(p36Payload))}, ${JSON.stringify(JSON.stringify(threads36))}, ${JSON.stringify(baseUrl)})`);
+
+        let ready36 = false;
+        let lastDiag36 = null;
+        for (let i = 0; i < 80 && !ready36; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          lastDiag36 = await evalJs(`(() => {
+            if (window.__p36OldPage || document.readyState !== 'complete') return { booting: true };
+            window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+            const cards = Array.from(document.querySelectorAll('#chat-stream figure.md-inline-img-card'));
+            return {
+              booting: false,
+              pinLocked: Boolean(document.getElementById('pin-overlay') && !document.getElementById('pin-overlay').hidden),
+              selectedThreadId: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId,
+              cardCount: cards.length,
+              cards: cards.map((c) => ({
+                src: c.getAttribute('data-inline-img-src'),
+                hydrated: c.getAttribute('data-img-hydrated'),
+                resolved: c.dataset.resolvedImgUrl || '',
+                fbHidden: Boolean(c.querySelector('.md-inline-img-fallback')?.hidden)
+              })),
+              streamHtmlSample: (document.getElementById('chat-stream')?.innerHTML || '').slice(0, 400)
+            };
+          })()`).catch((e) => ({ evalErr: String(e) }));
+          ready36 = Boolean(
+            lastDiag36 &&
+              !lastDiag36.booting &&
+              lastDiag36.cardCount === 3 &&
+              lastDiag36.cards.filter((c) => Boolean(c.resolved)).length === 2 &&
+              lastDiag36.cards[2]?.fbHidden === false
+          );
+        }
+        assert.strictEqual(ready36, true, `Adversarial #36 must render 3 figure cards (2 hydrated + 1 calm fallback chip), got: ${JSON.stringify(lastDiag36)}`);
+
+        const r36 = await evalJs(`(async () => {
+          const stream = document.getElementById('chat-stream');
+          const cards = Array.from(stream.querySelectorAll('figure.md-inline-img-card'));
+          const nestedInP = cards.some((c) => Boolean(c.closest('p')));
+          const hasTitleAttr = Boolean(stream.querySelector('.md-inline-img-card[title], .md-inline-img-card [title]'));
+          const strayBang = Array.from(stream.querySelectorAll('.turn-text')).some((el) => el.textContent.includes('!Local Render'));
+          const img0Ok = Boolean(cards[0].querySelector('img.md-inline-img')?.complete && !cards[0].querySelector('img.md-inline-img')?.hidden);
+          const img1Ok = Boolean(cards[1].querySelector('img.md-inline-img')?.complete && !cards[1].querySelector('img.md-inline-img')?.hidden);
+          const fallbackChipTxt = (cards[2].querySelector('.md-inline-img-fallback .md-file-chip')?.textContent || '').trim();
+          const cardsInCode = stream.querySelectorAll('code figure.md-inline-img-card, pre figure.md-inline-img-card').length;
+          const codeTexts = Array.from(stream.querySelectorAll('code')).map((c) => c.textContent || '');
+          const hasInlineCodeLiteral = codeTexts.some((t) => t.includes('![Inline Code]('));
+          const hasFencedCodeLiteral = Array.from(stream.querySelectorAll('pre')).some((p) => (p.textContent || '').includes('![Fenced Code]('));
+
+          // Open lightbox on click and close on Escape
+          cards[0].querySelector('[data-zoom-inline-img="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const lbOpen = Boolean(document.getElementById('md-img-lightbox'));
+          const lbTitleAttr = Boolean(document.querySelector('#md-img-lightbox[title], #md-img-lightbox [title]'));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          const lbClosed = !document.getElementById('md-img-lightbox');
+          return { nestedInP, hasTitleAttr, strayBang, img0Ok, img1Ok, fallbackChipTxt, cardsInCode, hasInlineCodeLiteral, hasFencedCodeLiteral, lbOpen, lbTitleAttr, lbClosed };
+        })()`);
+
+        assert.strictEqual(r36.nestedInP, false, 'Block <figure.md-inline-img-card> must never nest inside <p>');
+        assert.strictEqual(r36.hasTitleAttr, false, 'Inline image cards must have zero native [title] attributes');
+        assert.strictEqual(r36.strayBang, false, 'Inline image markdown must not leave stray ! or file chips');
+        assert.strictEqual(r36.img0Ok, true, 'Local /api/image-preview card must load');
+        assert.strictEqual(r36.img1Ok, true, 'THEO Store get_preview_thumb fallback card must load');
+        assert.ok(r36.fallbackChipTxt.includes('Missing Fallback'), `Missing image must degrade to file chip (got "${r36.fallbackChipTxt}")`);
+        assert.strictEqual(r36.cardsInCode, 0, 'Inline backtick and fenced code blocks must produce 0 inline image cards');
+        assert.strictEqual(r36.hasInlineCodeLiteral, true, 'Inline backtick image syntax must stay literal in <code>');
+        assert.strictEqual(r36.hasFencedCodeLiteral, true, 'Fenced code block image syntax must stay literal in <pre>');
+        assert.strictEqual(r36.lbOpen, true, 'Clicking inline preview card must open #md-img-lightbox');
+        assert.strictEqual(r36.lbTitleAttr, false, 'Lightbox must have zero [title] attributes');
+        assert.strictEqual(r36.lbClosed, true, 'Pressing Escape must close #md-img-lightbox');
+
+        // Mobile 390x844 inline card + lightbox zero horizontal overflow check
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const r36Mob = await evalJs(`(async () => {
+          const card = document.querySelector('#chat-stream figure.md-inline-img-card');
+          const cardRight = card ? card.getBoundingClientRect().right : 999;
+          const docOverflowBefore = document.documentElement.scrollWidth;
+          card?.querySelector('[data-zoom-inline-img="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const lb = document.getElementById('md-img-lightbox');
+          const lbRect = lb ? lb.getBoundingClientRect() : null;
+          const docOverflowOpen = document.documentElement.scrollWidth;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          return { cardRight, docOverflowBefore, lbWidth: lbRect ? lbRect.width : 999, docOverflowOpen, lbClosed: !document.getElementById('md-img-lightbox') };
+        })()`);
+        assert.ok(r36Mob.cardRight <= 390, `Mobile card must not exceed 390px viewport (right=${r36Mob.cardRight})`);
+        assert.ok(r36Mob.docOverflowBefore <= 390, `Mobile document scrollWidth before lightbox must be <= 390 (got ${r36Mob.docOverflowBefore})`);
+        assert.ok(r36Mob.lbWidth <= 390, `Mobile lightbox width must be <= 390 (got ${r36Mob.lbWidth})`);
+        assert.ok(r36Mob.docOverflowOpen <= 390, `Mobile document scrollWidth with open lightbox must be <= 390 (got ${r36Mob.docOverflowOpen})`);
+        assert.strictEqual(r36Mob.lbClosed, true, 'Mobile Escape must close lightbox');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 840, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+        // Tier 2 Edge WS getImagePreview RPC hydration check
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'edge-36-tok';
+          window.__theoTestWs.connectEdgeWs(${JSON.stringify(ws36Base + '/edge/ws')});
+          return true;
+        })()`);
+        for (let i = 0; i < 40 && !edge36AuthDone; i++) await new Promise((r) => setTimeout(r, 50));
+        assert.strictEqual(edge36AuthDone, true, 'Adversarial #36 mock edgeWs must authenticate');
+        await evalJs(`(() => {
+          const tab = document.querySelector('[data-editor-tab-id="s36-edge"], [data-thread-id="s36-edge"]');
+          tab?.click();
+          return Boolean(tab);
+        })()`);
+        let edgeHydrated = false;
+        let edgeDiag = null;
+        for (let i = 0; i < 60 && !edgeHydrated; i++) {
+          await new Promise((r) => setTimeout(r, 60));
+          edgeDiag = await evalJs(`(() => {
+            const card = document.querySelector('#chat-stream figure.md-inline-img-card');
+            const img = card?.querySelector('img.md-inline-img');
+            return {
+              src: card?.getAttribute('data-inline-img-src') || '',
+              imgOk: Boolean(img && img.complete && !img.hidden),
+              resolved: card?.dataset?.resolvedImgUrl || ''
+            };
+          })()`);
+          edgeHydrated = Boolean(edgeDiag?.src === edgeWsImgUrl && edgeDiag?.imgOk && edgeDiag?.resolved.startsWith('blob:'));
+        }
+        assert.strictEqual(edgeHydrated, true, `Tier 2 edgeWs getImagePreview RPC must hydrate card: ${JSON.stringify(edgeDiag)}`);
+        assert.ok(edgeImgRpcPaths.some((p) => p.includes('edge_ws_only.png')), 'Expected edgeWs getImagePreview rpc_cmd for edge_ws_only.png');
+        console.log('[PASS] Adversarial #36: v107 inline completion screenshots (block <figure>, code-span protection, zero [title], /api/image-preview + edgeWs RPC + THEO Store fallback, mobile & desktop lightbox) verified');
+      } finally {
+        await evalJs(`(() => {
+          try { window.__theoTestWs?.disconnectEdge?.(); } catch {}
+          window.__THEO_ALLOW_MOCK_WS = false;
+          window.__THEO_MOCK_BRIDGE_TOKEN = '';
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.customBridgeUrl = '';
+          prefs.edgeAccessKey = prefs.__prevEdgeKey36 || '';
+          prefs.edgeRelayUrl = prefs.__prevEdgeUrl36 || '';
+          delete prefs.__prevEdgeKey36;
+          delete prefs.__prevEdgeUrl36;
+          prefs.cloudUrl = '';
+          prefs.cloudKey = '';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          return true;
+        })()`).catch(() => {});
+        for (const sock of ws36Clients) { try { sock.destroy(); } catch {} }
+        await new Promise((r) => mockEdge36Srv.close(r));
+        srv.mockStatePayload = null;
+        srv.mockPreviewThumbs = null;
+      }
     }
 
     // Final error & network quarantine assertions (#21)

@@ -1189,6 +1189,7 @@
       const rendered = live.fullText ? S.formatTurnMarkdown(live.fullText) : '';
       const cursor = live.status === 'working' ? '<span class="stream-cursor"></span>' : '';
       textWrap.innerHTML = rendered + cursor;
+      S.hydrateChatInlineImages?.(turnEl);
     }
     if (statusLbl) {
       if (live.status === 'working') {
@@ -2730,6 +2731,164 @@
     return S.threadsCache[threadId] || null;
   }
 
+  const inlineImageUrlCache = new Map();
+  const inlineImageInFlight = new Map();
+
+  function canonicalizeInlinePreviewPathClient(rawInput) {
+    let raw = String(rawInput || '').trim();
+    if (!raw || raw.includes('\0')) return '';
+    raw = raw.replace(/[?#].*$/, '');
+    if (/^file:\/\//i.test(raw)) {
+      raw = raw.replace(/^file:\/\/\/?/i, '');
+    }
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {}
+    let clean = raw.replace(/\\/g, '/').replace(/\/+/g, '/').trim();
+    if (!clean) return '';
+    if (clean.startsWith('/') && /^[A-Za-z]:\//.test(clean.slice(1))) {
+      clean = clean.slice(1);
+    }
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.some((p) => p === '..')) return '';
+    const homeSubMatch = clean.match(
+      /^(?:[A-Za-z]:\/Users\/[^/]+|\/(?:Users|home)\/[^/]+|~)\/((?:\.theo\/task-previews|\.gemini\/antigravity\/brain|bhfirms)\/.+)$/i
+    );
+    if (homeSubMatch && homeSubMatch[1]) {
+      return `~/${homeSubMatch[1].toLowerCase()}`;
+    }
+    return clean.toLowerCase();
+  }
+
+  function computePreviewLookupKeyClient(rawInput) {
+    const canonical = canonicalizeInlinePreviewPathClient(rawInput);
+    if (!canonical || !/\.(png|jpe?g|webp|gif)$/i.test(canonical)) return '';
+    return sha256HexSync(`theo-preview-v1:${canonical}`);
+  }
+
+  function getCachedInlineImageUrl(thumbIdOrPath) {
+    const key = /^[0-9a-f]{64}$/i.test(String(thumbIdOrPath || ''))
+      ? String(thumbIdOrPath).toLowerCase()
+      : computePreviewLookupKeyClient(thumbIdOrPath);
+    if (!key || !inlineImageUrlCache.has(key)) return '';
+    const entry = inlineImageUrlCache.get(key);
+    inlineImageUrlCache.delete(key);
+    inlineImageUrlCache.set(key, entry);
+    return entry?.url || '';
+  }
+
+  function setCachedInlineImageEntry(key, url, isObjectUrl = false, mime = '') {
+    if (!key || !url) return '';
+    const prev = inlineImageUrlCache.get(key);
+    if (prev && prev.isObjectUrl && prev.url && prev.url !== url) {
+      try { URL.revokeObjectURL(prev.url); } catch {}
+    }
+    if (inlineImageUrlCache.size >= 40 && !inlineImageUrlCache.has(key)) {
+      const oldestKey = inlineImageUrlCache.keys().next().value;
+      const oldestVal = oldestKey ? inlineImageUrlCache.get(oldestKey) : null;
+      if (oldestKey) inlineImageUrlCache.delete(oldestKey);
+      if (oldestVal && oldestVal.isObjectUrl && oldestVal.url) {
+        try { URL.revokeObjectURL(oldestVal.url); } catch {}
+      }
+    }
+    inlineImageUrlCache.delete(key);
+    inlineImageUrlCache.set(key, { url, isObjectUrl, mime });
+    return url;
+  }
+
+  function b64ToImageObjectUrl(dataB64, mime = 'image/jpeg') {
+    const bin = atob(String(dataB64 || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: mime || 'image/jpeg' });
+    return URL.createObjectURL(blob);
+  }
+
+  async function fetchInlineImagePreview(rawSrc, sessionId = '', targetDeviceId = '') {
+    const cleanSrc = String(rawSrc || '').trim();
+    const thumbId = computePreviewLookupKeyClient(cleanSrc);
+    if (!cleanSrc || !thumbId) return null;
+
+    const cached = getCachedInlineImageUrl(thumbId);
+    if (cached) return { ok: true, url: cached, thumbId, source: 'cache' };
+    if (inlineImageInFlight.has(thumbId)) return inlineImageInFlight.get(thumbId);
+
+    const task = (async () => {
+      refreshCloudConfig();
+      const isRemote = Boolean(targetDeviceId && localWsDevice?.id && targetDeviceId !== localWsDevice.id);
+      const effectiveLocalBase =
+        connMode === 'local' && localBridgeBase && !isRemote
+          ? localBridgeBase
+          : !isRemote && S.prefs.customBridgeUrl
+            ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
+            : '';
+      const allowProbeHttp =
+        !S.isHeadlessBrowser ||
+        Boolean(S.prefs.customBridgeUrl) ||
+        Boolean(window.__THEO_ALLOW_PROBE_MOCK_FETCH);
+
+      // Tier 1: Local :4318 bridge HTTP
+      if (effectiveLocalBase && allowProbeHttp) {
+        try {
+          const q = `path=${encodeURIComponent(cleanSrc)}&sessionId=${encodeURIComponent(String(sessionId || ''))}`;
+          const res = await authFetchLocal(`${effectiveLocalBase}/api/image-preview?${q}`);
+          const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+          if (res.ok && ct.startsWith('image/')) {
+            const blob = await res.blob();
+            if (blob && blob.size > 0) {
+              const objUrl = URL.createObjectURL(blob);
+              return { ok: true, url: setCachedInlineImageEntry(thumbId, objUrl, true, ct), thumbId, source: 'local' };
+            }
+          }
+        } catch {}
+      }
+
+      // Tier 2: Live Edge WS RPC
+      if ((!S.isHeadlessBrowser || window.__THEO_ALLOW_MOCK_WS) && edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
+        try {
+          const rpcOut = await sendWsRpc(
+            edgeWs,
+            {
+              type: 'rpc_cmd',
+              targetDeviceId: targetDeviceId || undefined,
+              cmd: { type: 'getImagePreview', path: cleanSrc, sessionId: String(sessionId || ''), maxBytes: 200000 }
+            },
+            8500
+          );
+          const payload = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
+          if (payload && payload.ok && payload.dataB64) {
+            const objUrl = b64ToImageObjectUrl(payload.dataB64, payload.mime || 'image/jpeg');
+            return { ok: true, url: setCachedInlineImageEntry(thumbId, objUrl, true, payload.mime || 'image/jpeg'), thumbId, source: 'edge_ws' };
+          }
+        } catch {}
+      }
+
+      // Tier 3: THEO Store persistent thumbnail (sleeping-PC fallback)
+      if (allowProbeHttp && cloudCfg.url && cloudCfg.key) {
+        try {
+          const res = await fetch(cloudCfg.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: JSON.stringify({ key: cloudCfg.key, op: 'get_preview_thumb', thumbId })
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data && data.ok && data.found && data.dataB64) {
+            const objUrl = b64ToImageObjectUrl(data.dataB64, data.mime || 'image/jpeg');
+            return { ok: true, url: setCachedInlineImageEntry(thumbId, objUrl, true, data.mime || 'image/jpeg'), thumbId, source: 'cloud_store' };
+          }
+        } catch {}
+      }
+      return null;
+    })();
+
+    inlineImageInFlight.set(thumbId, task);
+    try {
+      return await task;
+    } finally {
+      inlineImageInFlight.delete(thumbId);
+    }
+  }
+
   async function fetchWorkspaceDetail(repoId, fileRel = '') {
     if (S.isHeadlessBrowser || !repoId) {
       return { workspace: S.workspacesDetailCache[repoId] || null, file: null };
@@ -4202,24 +4361,28 @@
     authFetchLocal,
     buildTheoMigrationUrl,
     calcAttachmentsPayloadChars,
+    canonicalizeInlinePreviewPathClient,
     claimSixDigitPairCode,
     cleanTargetThreadId,
     closeAccountSignInModal,
     closeConnModal,
     cloudCfg,
     compactAttachmentsForCloudFallback,
+    computePreviewLookupKeyClient,
     connectEdgeWs,
     connectLocalWs,
     describeVsCodeOpenReply,
     dispatchRemoteCommand,
     downloadPcSetupLauncher,
     emitPrewarmHint,
+    fetchInlineImagePreview,
     fetchPairingInfoFromBridge,
     fetchThreadDetail,
     fetchWorkspaceDetail,
     finalizeInteractivePairSuccess,
     fleetDevicesMap,
     generateSixDigitPairCode,
+    getCachedInlineImageUrl,
     getEdgeStoreKeyHex,
     getFleetStalledWtCount,
     getUnifiedFleetDevices,
@@ -4293,6 +4456,7 @@
   if (S.isHeadlessBrowser) {
     try {
       window.__theoDescribePcSetupReply = describePcSetupReply;
+      window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
     } catch {}
   }
   if (S.isHeadlessBrowser) {

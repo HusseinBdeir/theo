@@ -2640,6 +2640,7 @@
         .join('');
 
       streamEl.innerHTML = turnsHtml + buildSessionApprovalHtml(questionRenderedInTurn);
+      hydrateChatInlineImages(streamEl);
 
       if (
         forceScroll ||
@@ -2737,6 +2738,40 @@
     return `<span class="md-file-chip"><span class="md-chip-ico${icoCls}">${ico}</span><span>${S.esc(clean)}</span></span>`;
   }
 
+  function extractInlineImageBaseName(rawTarget = '') {
+    const clean = String(rawTarget || '').replace(/[?#].*$/, '').trim();
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    const rawName = parts.pop() || clean || 'preview.png';
+    try {
+      return decodeURIComponent(rawName);
+    } catch {
+      return rawName;
+    }
+  }
+
+  function renderInlineImageCardHtml(rawAlt, rawTarget, isBlock = true) {
+    const cleanAlt = String(rawAlt || '').trim();
+    const targetUrl = String(rawTarget || '').trim();
+    const baseName = extractInlineImageBaseName(targetUrl);
+    const thumbId = S.computePreviewLookupKeyClient ? S.computePreviewLookupKeyClient(targetUrl) : '';
+    const cachedUrl = thumbId && S.getCachedInlineImageUrl ? S.getCachedInlineImageUrl(thumbId) : '';
+    const tag = isBlock ? 'figure' : 'span';
+    const capTag = isBlock ? 'figcaption' : 'span';
+    const cls = isBlock ? 'md-inline-img-card' : 'md-inline-img-card is-inline';
+    const fallbackChip = renderFileChipHtml(cleanAlt || baseName, targetUrl);
+    const capHtml = cleanAlt ? `<${capTag} class="md-inline-img-cap">${S.esc(cleanAlt)}</${capTag}>` : '';
+    const ariaLabel = cleanAlt ? `View ${cleanAlt} full screen` : `View ${baseName} full screen`;
+    const hydratedAttr = cachedUrl ? ' data-img-hydrated="1"' : '';
+    const resolvedAttr = cachedUrl ? ` data-resolved-img-url="${S.esc(cachedUrl)}"` : '';
+    const imgHtml = cachedUrl
+      ? `<img class="md-inline-img" src="${S.esc(cachedUrl)}" alt="${S.esc(cleanAlt || baseName)}" decoding="async">`
+      : `<img class="md-inline-img" alt="${S.esc(cleanAlt || baseName)}" decoding="async" hidden>`;
+    const skelHtml = cachedUrl
+      ? `<span class="md-inline-img-skeleton" data-inline-img-status="1" hidden>Loading preview…</span>`
+      : `<span class="md-inline-img-skeleton" data-inline-img-status="1">Loading preview…</span>`;
+    return `<${tag} class="${cls}" data-inline-img-src="${S.esc(targetUrl)}" data-inline-img-cap="${S.esc(cleanAlt)}"${hydratedAttr}${resolvedAttr}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(ariaLabel)}">${imgHtml}${skelHtml}</button>${capHtml}<span class="md-inline-img-fallback" hidden>${fallbackChip}</span></${tag}>`;
+  }
+
   function formatTurnMarkdown(rawText) {
     if (!rawText) return '';
     let src = String(rawText)
@@ -2750,6 +2785,17 @@
       return `\n\x00CODEBLOCK_${idx}\x00\n`;
     });
 
+    const inlineImages = [];
+    src = src.replace(
+      /(`[^`\n]+`)|!\[([^\]\n]*)\]\(((?:file:\/\/\/?[^\s)]+|[A-Za-z]:[\\/][^\s)]+)\.(?:png|jpe?g|webp|gif)(?:[?#][^\s)]*)?)\)/gi,
+      (full, backtickSpan, alt, targetUrl) => {
+        if (backtickSpan) return backtickSpan;
+        const idx = inlineImages.length;
+        inlineImages.push({ alt, targetUrl });
+        return `\x00INLINEIMG_${idx}\x00`;
+      }
+    );
+
     const chips = [];
     const pushChip = (label, targetHref = '') => {
       const idx = chips.length;
@@ -2757,13 +2803,14 @@
       return `\x00CHIP_${idx}\x00`;
     };
 
-    // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips
+    // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips, while skipping backtick spans
     src = src.replace(
-      /\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
-      (_, label, targetUrl) => pushChip(label, targetUrl)
+      /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
+      (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
     );
-    // Convert any bare file:/// URLs into compact basename chips
-    src = src.replace(/(^|[\s(])file:\/\/\/([^\s)]+)/gi, (_, prefix, rawPath) => {
+    // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
+    src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
+      if (backtickSpan) return backtickSpan;
       let base = rawPath;
       try {
         base = decodeURIComponent(rawPath).split(/[\\/]/).pop() || rawPath;
@@ -2811,6 +2858,10 @@
       });
       s = s.replace(/\x00INLINECODE_(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || '');
       s = s.replace(/\x00CHIP_(\d+)\x00/g, (_, i) => chips[Number(i)] || '');
+      s = s.replace(/\x00INLINEIMG_(\d+)\x00/g, (_, i) => {
+        const item = inlineImages[Number(i)];
+        return item ? renderInlineImageCardHtml(item.alt, item.targetUrl, false) : '';
+      });
       return s;
     };
 
@@ -2843,6 +2894,16 @@
       if (cbMatch) {
         flushPara();
         out.push(codeBlocks[Number(cbMatch[1])] || '');
+        continue;
+      }
+
+      const imgBlockMatch = trimmed.match(/^\x00INLINEIMG_(\d+)\x00$/);
+      if (imgBlockMatch) {
+        flushPara();
+        const item = inlineImages[Number(imgBlockMatch[1])];
+        if (item) {
+          out.push(renderInlineImageCardHtml(item.alt, item.targetUrl, true));
+        }
         continue;
       }
 
@@ -2913,6 +2974,114 @@
     flushPara();
 
     return out.join('');
+  }
+
+  function closeInlineImageLightbox() {
+    const el = document.getElementById('md-img-lightbox');
+    if (el && el.parentNode) {
+      el.parentNode.removeChild(el);
+    }
+  }
+
+  function openInlineImageLightbox(url, caption = '') {
+    if (!url) return;
+    closeInlineImageLightbox();
+    const wrap = document.createElement('div');
+    wrap.id = 'md-img-lightbox';
+    wrap.className = 'md-img-lightbox';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', caption || 'Image preview');
+
+    const head = document.createElement('div');
+    head.className = 'md-img-lightbox-head';
+    const capEl = document.createElement('div');
+    capEl.className = 'md-img-lightbox-cap';
+    capEl.textContent = caption || 'Preview';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'md-img-lightbox-close';
+    closeBtn.setAttribute('aria-label', 'Close preview');
+    closeBtn.textContent = '✕';
+    head.appendChild(capEl);
+    head.appendChild(closeBtn);
+
+    const img = document.createElement('img');
+    img.className = 'md-img-lightbox-img';
+    img.src = url;
+    img.alt = caption || 'Preview';
+
+    wrap.appendChild(head);
+    wrap.appendChild(img);
+    wrap.addEventListener('click', (ev) => {
+      if (ev.target === wrap || ev.target === closeBtn) {
+        closeInlineImageLightbox();
+      }
+    });
+    document.body.appendChild(wrap);
+  }
+
+  function hydrateChatInlineImages(containerEl = null) {
+    const root = containerEl || S.$('chat-stream');
+    if (!root || !S.fetchInlineImagePreview) return;
+    const cards = root.querySelectorAll('[data-inline-img-src]:not([data-img-hydrated="1"])');
+    if (!cards.length) return;
+    const sid = S.cleanTargetThreadId ? S.cleanTargetThreadId(S.prefs.selectedThreadId || '') : String(S.prefs.selectedThreadId || '');
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const targetDeviceId = row?.deviceId || '';
+
+    for (const card of cards) {
+      card.setAttribute('data-img-hydrated', '1');
+      const rawSrc = card.getAttribute('data-inline-img-src') || '';
+      if (!rawSrc) continue;
+      S.fetchInlineImagePreview(rawSrc, sid, targetDeviceId)
+        .then((out) => {
+          if (!card.isConnected) return;
+          const btn = card.querySelector('[data-zoom-inline-img="1"]');
+          const img = card.querySelector('.md-inline-img');
+          const skel = card.querySelector('[data-inline-img-status="1"]');
+          const fb = card.querySelector('.md-inline-img-fallback');
+          if (out && out.ok && out.url && img) {
+            img.src = out.url;
+            img.hidden = false;
+            if (skel) skel.hidden = true;
+            if (fb) fb.hidden = true;
+            if (btn) btn.hidden = false;
+            card.dataset.resolvedImgUrl = out.url;
+          } else {
+            if (btn) btn.hidden = true;
+            if (fb) fb.hidden = false;
+          }
+        })
+        .catch(() => {
+          if (!card.isConnected) return;
+          const btn = card.querySelector('[data-zoom-inline-img="1"]');
+          const fb = card.querySelector('.md-inline-img-fallback');
+          if (btn) btn.hidden = true;
+          if (fb) fb.hidden = false;
+        });
+    }
+  }
+
+  if (typeof document !== 'undefined' && !window.__theoInlineImgListenersInstalled) {
+    window.__theoInlineImgListenersInstalled = true;
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('[data-zoom-inline-img="1"]');
+      if (!btn) return;
+      const card = btn.closest('[data-inline-img-src]');
+      const url = card?.dataset?.resolvedImgUrl || '';
+      if (!url) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const cap = card.getAttribute('data-inline-img-cap') || extractInlineImageBaseName(card.getAttribute('data-inline-img-src') || '');
+      openInlineImageLightbox(url, cap);
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev && ev.key === 'Escape' && document.getElementById('md-img-lightbox')) {
+        ev.preventDefault();
+        closeInlineImageLightbox();
+      }
+    });
   }
 
   function renderContextPopover(ctx) {
@@ -4254,6 +4423,7 @@
     formatTurnMarkdown,
     getQuestionDraft,
     handleComposerFiles,
+    hydrateChatInlineImages,
     isHostVsCodeOpenForSession,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,
