@@ -11501,6 +11501,29 @@ async function main() {
         assert.strictEqual(r35.overflow, 0, 'no release row may overflow the sidebar');
         assert.ok(r35.rowH > 0 && r35.rowH <= 40, `release rows stay one compact line (got ${r35.rowH}px)`);
 
+        // v106 (user 2026-11-29: "show on the sidebar next to the name of the thread"): the session row itself carries
+        // its place in line; a session with no change in line carries no pill.
+        const p35Row = await evalJs(`(() => {
+          const row = document.querySelector('.ide-tree-row[data-ide-open-session="fb85cc06-aaaa-bbbb-cccc-dddddddddddd"]');
+          const other = document.querySelector('.ide-tree-row[data-ide-open-session="s35-other"]');
+          const pill = row?.querySelector('.rel-pill');
+          const title = row?.querySelector('.ide-tree-title');
+          return {
+            text: (pill?.textContent || '').trim(),
+            next: Boolean(pill?.classList.contains('is-next')),
+            tip: pill?.getAttribute('data-micro-tip') || '',
+            afterTitle: Boolean(pill && title && (title.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            otherPills: other ? other.querySelectorAll('.rel-pill').length : -1,
+            rowOverflow: row ? Number(row.scrollWidth > row.clientWidth + 1) : -1
+          };
+        })()`);
+        assert.strictEqual(p35Row.text, '#1', 'the session row shows its place in line beside its name');
+        assert.strictEqual(p35Row.next, true, 'a place inside the next batch is marked next');
+        assert.ok(/1 of 8 waiting/.test(p35Row.tip) && /next batch/.test(p35Row.tip), `row pill tip names the place (got ${p35Row.tip})`);
+        assert.strictEqual(p35Row.afterTitle, true, 'the pill sits after the session name');
+        assert.strictEqual(p35Row.otherPills, 0, 'a session with nothing in line has no release pill');
+        assert.strictEqual(p35Row.rowOverflow, 0, 'the pill must not overflow the session row');
+
         // Clicking a linked row opens that session.
         const opened35 = await evalJs(`(async () => {
           document.querySelector('#ide-sidebar-release .ide-rl-row[data-ide-open-session]').click();
@@ -11518,7 +11541,7 @@ async function main() {
         const stillClosed = await evalJs(`document.getElementById('ide-sec-release').open === false`);
         assert.strictEqual(stillClosed, true, 'the release line must stay closed after a reload');
         await evalJs(`(() => { document.getElementById('ide-sec-release').open = true; return true; })()`);
-        console.log('[PASS] Adversarial #35: v105 ISABI release line (batch, positions, next-batch cut, LEFT/STALE, session links, escaping, no overflow, remembered collapse) verified');
+        console.log('[PASS] Adversarial #35: v105 ISABI release line (batch, positions, next-batch cut, LEFT/STALE, session links, row pill beside the session name, escaping, no overflow, remembered collapse) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {

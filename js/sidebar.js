@@ -422,6 +422,57 @@
     return null;
   }
 
+  // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
+  // VS Code sidebar does: "#2" waiting (green while it fits the next batch), "Releasing", "Left out" or "Stale".
+  // Keyed by provider + the 8-hex id prefix the entry carries; a session with several entries shows the one furthest
+  // along. Rebuilt only when appState.releaseQueue changes.
+  let releaseMarksFor;
+  let releaseMarks = new Map();
+  function getSessionReleaseMark(r) {
+    if (!r?.id || r.archived) return null;
+    const q = S.appState?.releaseQueue || null;
+    if (q !== releaseMarksFor) {
+      releaseMarksFor = q;
+      const m = new Map();
+      if (q) {
+        const cap = Math.max(1, Number(q.nextBatchSize) || 3);
+        const total = Math.max(Array.isArray(q.waiting) ? q.waiting.length : 0, Number(q.waitingTotal) || 0);
+        const put = (e, mark) => {
+          const s = e?.session;
+          if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return;
+          const k = `${s.provider === 'claude' ? 'claude' : 'antigravity'}:${s.idPrefix}`;
+          const prev = m.get(k);
+          const tip = [mark.tip, e.label, e.summary].filter(Boolean).join(' · ');
+          if (!prev || mark.rank < prev.rank || (mark.rank === prev.rank && mark.pos < prev.pos)) m.set(k, { ...mark, tip });
+        };
+        const ver = q.lock?.version ? ` as v${q.lock.version}` : '';
+        for (const e of Array.isArray(q.releasing) ? q.releasing : []) {
+          put(e, { rank: 0, pos: 0, cls: 'is-releasing', text: 'Releasing', tip: `In the batch releasing${ver}` });
+        }
+        (Array.isArray(q.waiting) ? q.waiting : []).forEach((e, i) => {
+          const pos = Number(e.pos) || i + 1;
+          put(e, {
+            rank: 1,
+            pos,
+            cls: pos <= cap ? 'is-next' : 'is-later',
+            text: `#${pos}`,
+            tip: `${pos} of ${total} waiting in the release line${pos <= cap ? ', in the next batch' : `, after the next batch of ${cap}`}`
+          });
+        });
+        for (const e of Array.isArray(q.leftOut) ? q.leftOut : []) {
+          put(e, { rank: 2, pos: 0, cls: 'is-left', text: 'Left out', tip: `Left out of the batch: ${e.why || 'no reason given'}` });
+        }
+        for (const e of Array.isArray(q.stale) ? q.stale : []) {
+          put(e, { rank: 3, pos: 0, cls: 'is-stale', text: 'Stale', tip: 'Skipped: no sign of this session for 3h or more' });
+        }
+      }
+      releaseMarks = m;
+    }
+    if (!releaseMarks.size) return null;
+    const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
+    return releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+  }
+
   function getSessionRunningBgBadge(r) {
     const info = getSessionRunningBgInfo(r);
     if (!info) return '';
@@ -1232,7 +1283,7 @@
     return ordered;
   }
 
-  function buildIdeTreeRowInnerHtml(r, provKey, dotCls, isPinnedRow, qCnt, bgInfo, age, isOpenTab) {
+  function buildIdeTreeRowInnerHtml(r, provKey, dotCls, isPinnedRow, qCnt, bgInfo, age, isOpenTab, relMark = null) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
     return `
@@ -1252,6 +1303,11 @@
       ${
         !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
+          : ''
+      }
+      ${
+        relMark
+          ? `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}"><span>${S.esc(relMark.text)}</span></span>`
           : ''
       }
       ${qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${qCnt}</span></span>` : ''}
@@ -1319,7 +1375,9 @@
       !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
     );
     const desk = S.isClaudeDesktopRow(r);
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}`;
+    const relMark = getSessionReleaseMark(r);
+    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -1330,7 +1388,8 @@
         qCnt,
         bgInfo,
         age,
-        isOpenTab
+        isOpenTab,
+        relMark
       );
     }
   }

@@ -12306,6 +12306,33 @@ html[data-theme="light"] .sb-q-btn.primary {
   border: 1px solid var(--steel-line);
 }
 
+.ide-row-pill.rel-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
+.ide-row-pill.rel-pill.is-next,
+.ide-row-pill.rel-pill.is-releasing {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border-color: var(--emerald-line);
+}
+
+.ide-row-pill.rel-pill.is-stale {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.ide-row-pill.rel-pill.is-left {
+  color: var(--crimson);
+  background: var(--crimson-soft);
+  border-color: var(--crimson-line);
+}
+
 .ide-tree-group-hdr {
   display: flex;
   align-items: center;
