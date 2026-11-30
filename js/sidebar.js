@@ -425,7 +425,7 @@
   // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
   // VS Code sidebar does: "#2" waiting, "Releasing", "Live", "Left out" or "Stale". Each stage has its own glyph
   // (mark.icon, UI_ICONS.rel*) and its own hue (user, 2026-11-30: they looked alike): grey waits (brighter inside
-  // the next batch), violet releases, green is live, red was left out, amber is paused for the owner.
+  // the next batch), teal releases, green is live, red was left out, amber is paused for the owner.
   // Keyed by provider + the 8-hex id prefix the entry carries; a session with several entries shows the one furthest
   // along. Rebuilt only when appState.releaseQueue changes.
   function formatReleaseWakeBadge(wakeState) {

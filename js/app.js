@@ -247,10 +247,10 @@
     trash: uiIcon('<path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8a1 1 0 0 0 1 .9h2.8a1 1 0 0 0 1-.9l.6-8"/>'),
     check: uiIcon('<path d="M3.5 8.5l3 3 6-7"/>'),
     // Release line (v110): one glyph per stage, so a pill reads without its colour. Queue lines = waiting in line,
-    // arrow off the ground = releasing, check = live, barred circle = left out, bars = paused for the owner,
+    // paper plane = releasing, check = live, barred circle = left out, bars = paused for the owner,
     // triangle = auto-wake failed, clock = stale. Same paths as the VS Code sidebar (theo-hub resources/hub.js).
     relQueue: uiIcon('<path d="M3 4.5h10M3 8h7M3 11.5h4"/>'),
-    relShip: uiIcon('<path d="M8 10.6V2.8M4.8 5.9L8 2.7l3.2 3.2M3.2 13.3h9.6"/>'),
+    relShip: uiIcon('<path d="M13.6 2.4L2.4 6.9l4.3 1.8 1.8 4.4zM6.7 8.7l6.9-6.3"/>'),
     relLive: uiIcon('<path d="M3.2 8.6l3.1 3.1 6.5-7.4"/>'),
     relLeft: uiIcon('<circle cx="8" cy="8" r="5.6"/><path d="M4.1 11.9l7.8-7.8"/>'),
     relPaused: uiIcon('<path d="M5.6 3.8v8.4M10.4 3.8v8.4"/>'),
@@ -8334,7 +8334,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=110', { updateViaCache: 'none' })
+        .register('sw.js?v=111', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
