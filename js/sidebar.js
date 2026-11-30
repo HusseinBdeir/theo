@@ -426,6 +426,19 @@
   // VS Code sidebar does: "#2" waiting (green while it fits the next batch), "Releasing", "Left out" or "Stale".
   // Keyed by provider + the 8-hex id prefix the entry carries; a session with several entries shows the one furthest
   // along. Rebuilt only when appState.releaseQueue changes.
+  function formatReleaseWakeBadge(wakeState) {
+    if (wakeState === 'paused_policy') {
+      return { label: 'Needs decision', tone: 'amber', tip: 'Auto-wake paused: needs an owner policy decision' };
+    }
+    if (wakeState === 'wake_unconfirmed') {
+      return { label: 'Wake failed', tone: 'crimson', tip: 'Auto-wake unconfirmed after 3 attempts' };
+    }
+    if (wakeState === 'circuit_breaker') {
+      return { label: 'Loop paused', tone: 'amber', tip: 'Auto-wake paused after repeated branch wake loops' };
+    }
+    return null;
+  }
+
   let releaseMarksFor;
   let releaseMarks = new Map();
   function getSessionReleaseMark(r) {
@@ -460,7 +473,14 @@
           });
         });
         for (const e of Array.isArray(q.leftOut) ? q.leftOut : []) {
-          put(e, { rank: 2, pos: 0, cls: 'is-left', text: 'Left out', tip: `Left out of the batch: ${e.why || 'no reason given'}` });
+          const wb = formatReleaseWakeBadge(e.wakeState);
+          put(e, {
+            rank: 2,
+            pos: 0,
+            cls: wb?.tone === 'amber' ? 'is-left is-amber' : 'is-left',
+            text: wb ? wb.label : 'Left out',
+            tip: `${wb ? `${wb.tip} · ` : ''}Left out of the batch: ${e.why || 'no reason given'}`
+          });
         }
         for (const e of Array.isArray(q.stale) ? q.stale : []) {
           put(e, { rank: 3, pos: 0, cls: 'is-stale', text: 'Stale', tip: 'Skipped: no sign of this session for 3h or more' });
@@ -1585,9 +1605,15 @@
     const rowHtml = (e, cls, badge, right, extraTip) => {
       const linked = findRow(e.session);
       const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
-      const tip = [e.summary, e.branch, e.holder, extraTip].filter(Boolean).join(' · ');
+      const wb = cls === 'is-left' ? formatReleaseWakeBadge(e.wakeState) : null;
+      const tip = [e.summary, e.branch, e.holder, wb?.tip, extraTip].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
+        : '';
+      const retryDev = e.wakeDeviceId || linked?.deviceId || q.bestReleaseQueueDeviceId || '';
+      const wakeCtrl = wb
+        ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
+          `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
         : '';
       return `
         <div class="ide-bg-row ide-rl-row ${cls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
@@ -1597,7 +1623,7 @@
             <span class="ide-bg-title">${S.esc(e.label || e.id)}</span>
             <span class="ide-bg-sub">${S.esc(e.summary || e.branch || '')}</span>
           </span>
-          <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(right || '')}</span></span>
+          <span class="ide-bg-right tabular">${wakeCtrl}<span class="ide-bg-age">${S.esc(right || '')}</span></span>
         </div>
       `;
     };
@@ -2959,8 +2985,10 @@
     exitNewSessionModeToReply,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
+    formatReleaseWakeBadge,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
+    getSessionReleaseMark,
     isNewSessionMode,
     isSessionOpenTab,
     noteGroupOverride,

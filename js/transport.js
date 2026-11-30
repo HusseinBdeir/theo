@@ -790,11 +790,23 @@
     // (one that reached Cloudflare beats one that did not), and never take it from a host that is offline now (its
     // last snapshot stays here and would show an old line as current).
     let bestReleaseQueue = null;
+    let bestReleaseQueueDevId = '';
+    const leftOutWakeMeta = new Map();
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
       if (snap && 'releaseQueue' in snap && fleetDevicesMap.get(devId)?.online !== false) {
+        if (Array.isArray(snap.releaseQueue?.leftOut)) {
+          for (const le of snap.releaseQueue.leftOut) {
+            if (le?.id && le.wakeState && !leftOutWakeMeta.has(le.id)) {
+              leftOutWakeMeta.set(le.id, {
+                wakeState: le.wakeState,
+                wakeDeviceId: le.wakeDeviceId || devId
+              });
+            }
+          }
+        }
         const candRank = releaseQueueRank(snap.releaseQueue);
         const bestRank = releaseQueueRank(bestReleaseQueue);
         const tiePrefersBlocked =
@@ -806,6 +818,7 @@
           !bestReleaseQueue.driverBlocked;
         if (candRank > bestRank || tiePrefersBlocked) {
           bestReleaseQueue = snap.releaseQueue;
+          bestReleaseQueueDevId = devId;
         }
       }
       if (!activePendingLogin && snap?.pendingAccountLogin?.active) {
@@ -951,6 +964,24 @@
       S.syncDefaultModelPrefsIfAuto('claude');
     }
 
+    const mergedReleaseQueue = bestReleaseQueue
+      ? {
+          ...bestReleaseQueue,
+          bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
+          leftOut: Array.isArray(bestReleaseQueue.leftOut)
+            ? bestReleaseQueue.leftOut.map((le) => {
+                const meta = le?.id ? leftOutWakeMeta.get(le.id) : null;
+                if (!meta) return le;
+                return {
+                  ...le,
+                  wakeState: le.wakeState || meta.wakeState,
+                  wakeDeviceId: le.wakeDeviceId || meta.wakeDeviceId || bestReleaseQueueDevId || ''
+                };
+              })
+            : []
+        }
+      : null;
+
     return {
       ...primarySnap,
       generatedAt: maxGeneratedAt || Date.now(),
@@ -972,7 +1003,7 @@
       claudeModelCatalog: bestClaudeCatalog || S.appState?.claudeModelCatalog || null,
       claudePermissionMode: { ...S.claudeModeState },
       pendingAccountLogin: activePendingLogin || null,
-      releaseQueue: bestReleaseQueue,
+      releaseQueue: mergedReleaseQueue,
       ...(bestHide3p
         ? {
             hideThirdPartyQuota: bestHide3p.value,
@@ -4357,6 +4388,7 @@
   // Phone-only readiness: can THEO be driven from here alone, with VS Code closed on every PC?
   // null = follow the state (open while something needs attention); true/false = the user's own choice.
   let pwaReadyCardOpen = null;
+  let pulseReleaseCardOpen = null;
 
   Object.assign(S, {
     DEFAULT_EDGE_RELAY_URL,
@@ -4447,6 +4479,7 @@
     localWsReconnectTimer: { get: () => localWsReconnectTimer, set: (v) => { localWsReconnectTimer = v; }, enumerable: true, configurable: true },
     localWsRttMs: { get: () => localWsRttMs, set: (v) => { localWsRttMs = v; }, enumerable: true, configurable: true },
     pwaReadyCardOpen: { get: () => pwaReadyCardOpen, set: (v) => { pwaReadyCardOpen = v; }, enumerable: true, configurable: true },
+    pulseReleaseCardOpen: { get: () => pulseReleaseCardOpen, set: (v) => { pulseReleaseCardOpen = v; }, enumerable: true, configurable: true },
     showQuickPairLinkFallback: { get: () => showQuickPairLinkFallback, set: (v) => { showQuickPairLinkFallback = v; }, enumerable: true, configurable: true },
     wsRenderSeq: { get: () => wsRenderSeq, set: (v) => { wsRenderSeq = v; }, enumerable: true, configurable: true }
   });

@@ -12464,6 +12464,12 @@ html[data-theme="light"] .sb-q-btn.primary {
   border-color: var(--crimson-line);
 }
 
+.ide-row-pill.rel-pill.is-left.is-amber {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
 .ide-tree-group-hdr {
   display: flex;
   align-items: center;
@@ -14092,6 +14098,72 @@ html[data-theme="dark"] .btn-approve {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ide-rl-wake-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ide-rl-wake-pill.is-amber {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+}
+
+.ide-rl-wake-pill.is-crimson {
+  color: var(--crimson);
+  background: var(--crimson-soft);
+  border: 1px solid var(--crimson-line);
+}
+
+.ide-rl-retry-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ide-rl-row .ide-bg-right,
+.pulse-release-card .ide-bg-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.pulse-release-card .pwa-ready-body {
+  gap: 4px;
+}
+
+.pulse-release-card .ide-rl-row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  min-height: 30px;
+}
+
+@media (min-width: 1025px) {
+  .ide-rl-row .ide-bg-right,
+  .pulse-release-card .ide-bg-right {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+}
+
+.session-card .ide-row-pill.rel-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own

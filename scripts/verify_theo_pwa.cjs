@@ -11655,12 +11655,119 @@ async function main() {
         );
         assert.strictEqual(blkInfo.xss, 0, 'driverBlocked must not execute XSS');
         assert.strictEqual(blkInfo.rawImg, 0, 'driverBlocked must not inject HTML elements');
-        console.log('[PASS] Adversarial #35: v105/v108 ISABI release line (batch, positions, solo idle caption, driverBlocked escaping, next-batch cut, LEFT/STALE, session links, row pill beside the session name, escaping, no overflow, remembered collapse) verified');
+
+        // v109: passive wakeState badges + 1-tap Retry across Desktop sidebar, Pulse #pulse-release-line-card (mobile), and Sessions cards
+        const v109Payload = {
+          ...p35Payload,
+          rows: [
+            ...(p35Payload.rows || []),
+            { id: '77c48b72-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Policy Check Session', status: 'idle', open: false, unread: false, at: now35 - 3000, deviceId: 'host-35' }
+          ],
+          releaseQueue: {
+            v: 1,
+            lock: { holder: 'agy-fb85cc06 (rel-now)', label: 'rel-now', pc: 'HB-Office', version: '19.6.500', acquiredAt: now35 - 60000, deployed: 0 },
+            releasing: [{ id: 'r-now', holder: 'agy-fb85cc06 (rel-now)', label: 'rel-now', summary: 'Shipping batch', branch: 'wt/rel-now', session: { provider: 'antigravity', idPrefix: 'fb85cc06' } }],
+            waiting: [{ id: 'w-1', holder: 'claude-c51115ed (next-item)', label: 'next-item', summary: 'Queued next', branch: 'wt/next-item', queuedAt: now35 - 40000, session: { provider: 'claude', idPrefix: 'c51115ed' }, pos: 1 }],
+            waitingTotal: 1,
+            nextBatchSize: 3,
+            stale: [],
+            leftOut: [
+              { id: 'lo-pol', holder: 'agy-77c48b72 (pol-check)', label: 'pol-check', summary: 'Needs owner rule on CoA class 7 <img src=x onerror="window.__XSS109=1">', branch: 'wt/pol-check', leftOutAt: now35 - 90000, why: 'needs a design decision', wakeState: 'paused_policy', wakeDeviceId: 'dev-a', session: { provider: 'antigravity', idPrefix: '77c48b72' } },
+              { id: 'lo-unconf', holder: 'claude-3535left (unconf)', label: 'unconf', summary: 'Gate failed on VAT check', branch: 'wt/unconf', leftOutAt: now35 - 70000, why: 'verify_mfg.mjs failed', wakeState: 'wake_unconfirmed', wakeDeviceId: 'dev-a', session: { provider: 'claude', idPrefix: '3535left' } }
+            ],
+            shipped: []
+          }
+        };
+        srv.mockStatePayload = v109Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35v109Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v109Payload))})`);
+        let v109Ok = false;
+        for (let i = 0; i < 60 && !v109Ok; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v109Ok = await evalJs(`!window.__p35v109Old && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-wake-pill').length === 2`).catch(() => false);
+        }
+        assert.strictEqual(v109Ok, true, 'Adversarial #35 v109 wakeState pills must render in #ide-sidebar-release');
+        const desktopRetry = await evalJs(`(async () => {
+          const btns = Array.from(document.querySelectorAll('#ide-sidebar-release [data-rl-retry]'));
+          const pills = Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-wake-pill')).map((el) => el.textContent.trim());
+          const selBefore = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const sent = [];
+          const origFetch = window.fetch;
+          window.fetch = async (url, init) => {
+            if (String(url).includes('/api/cmd') && init?.body) sent.push(JSON.parse(init.body));
+            return origFetch(url, init);
+          };
+          btns[0].click();
+          await new Promise((r) => setTimeout(r, 80));
+          window.fetch = origFetch;
+          const selAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          return { count: btns.length, pills, sent, selBefore, selAfter, xss: window.__XSS109 || 0 };
+        })()`);
+        assert.strictEqual(desktopRetry.count, 2, 'Two leftOut items with wakeState show Retry buttons');
+        assert.deepStrictEqual(desktopRetry.pills, ['Needs decision', 'Wake failed']);
+        assert.strictEqual(desktopRetry.selAfter, desktopRetry.selBefore, 'Clicking Retry must not steal focus/navigate into row session');
+        assert.strictEqual(desktopRetry.xss, 0, 'v109 release summary must not execute XSS');
+
+        // Re-seed v109Payload on mobile 390x844 to verify Pulse #pulse-release-line-card & Sessions .rel-pill with zero overflow
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.clear(); } catch {}
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          if (!prefs.edgeAccessKey) {
+            prefs.edgeAccessKey = 'a'.repeat(64);
+            prefs.edgeRelayUrl = 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws';
+            prefs.__p35TempEdge = true;
+          }
+          prefs.activeTab = 'pulse';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__p35MobOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v109Payload))})`);
+        let mobPulseOk = false;
+        for (let i = 0; i < 60 && !mobPulseOk; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          mobPulseOk = await evalJs(`(() => {
+            if (window.__p35MobOld || document.readyState !== 'complete') return false;
+            if (!document.getElementById('view-pulse')?.classList.contains('active')) {
+              document.querySelector('[data-tab="pulse"]')?.click();
+            }
+            return Boolean(document.querySelector('#pulse-release-line-card .ide-rl-wake-pill'));
+          })()`).catch(() => false);
+        }
+        assert.strictEqual(mobPulseOk, true, 'Mobile Pulse #pulse-release-line-card must render wake pills');
+        const mobCheck = await evalJs(`(async () => {
+          const overflowPulse = document.documentElement.scrollWidth > window.innerWidth + 1;
+          const wakeCount = document.querySelectorAll('#pulse-release-line-card [data-rl-retry]').length;
+          document.querySelector('[data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const sessRelTexts = Array.from(document.querySelectorAll('#sessions-full-list .session-card .rel-pill')).map((el) => el.textContent.trim());
+          const overflowSess = document.documentElement.scrollWidth > window.innerWidth + 1;
+          return { overflowPulse, wakeCount, sessRelTexts, overflowSess };
+        })()`);
+        assert.strictEqual(mobCheck.wakeCount, 2, 'Mobile Pulse release card exposes Retry buttons');
+        assert.strictEqual(mobCheck.overflowPulse, false, 'Mobile Pulse release card must cause 0px horizontal overflow');
+        assert.strictEqual(mobCheck.overflowSess, false, 'Mobile Sessions release pills must cause 0px horizontal overflow');
+        assert.ok(mobCheck.sessRelTexts.includes('Needs decision'), `Mobile Session card shows Needs decision pill (got ${JSON.stringify(mobCheck.sessRelTexts)})`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        console.log('[PASS] Adversarial #35: v105/v109 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
           const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          if (prefs.__p35TempEdge) {
+            delete prefs.edgeAccessKey;
+            delete prefs.edgeRelayUrl;
+            delete prefs.__p35TempEdge;
+          }
           prefs.customBridgeUrl = '';
           if (prefs.sideSectionsClosed) delete prefs.sideSectionsClosed['ide-sec-release'];
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));

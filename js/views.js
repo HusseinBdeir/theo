@@ -164,6 +164,105 @@
     `;
   }
 
+  function renderPulseReleaseLineCardHtml() {
+    const q = S.appState?.releaseQueue;
+    const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
+    const releasing = list('releasing');
+    const waiting = list('waiting');
+    const stale = list('stale');
+    const leftOut = list('leftOut');
+    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
+      return '';
+    }
+    const formatBadge = typeof S.formatReleaseWakeBadge === 'function' ? S.formatReleaseWakeBadge : () => null;
+    const attentionCount = leftOut.filter((e) => Boolean(formatBadge(e?.wakeState))).length;
+    const tone = attentionCount > 0 ? 'is-partial' : releasing.length ? 'is-ready' : '';
+    const open =
+      S.pulseReleaseCardOpen === null
+        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length)
+        : Boolean(S.pulseReleaseCardOpen);
+    const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const findRow = (hint) => {
+      if (!hint || !/^[0-9a-f]{8}$/.test(String(hint.idPrefix || ''))) return null;
+      return (
+        rows.find(
+          (r) =>
+            r &&
+            r.id &&
+            String(r.id).toLowerCase().startsWith(hint.idPrefix) &&
+            (r.provider === 'claude' ? 'claude' : 'antigravity') === hint.provider
+        ) || null
+      );
+    };
+    const parts = [];
+    const pushRow = (e, cls, badge, rightText) => {
+      const linked = findRow(e?.session);
+      const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      const wb = cls === 'is-left' ? formatBadge(e?.wakeState) : null;
+      const tip = [e?.summary, e?.branch, wb?.tip, e?.why].filter(Boolean).join(' · ');
+      const openAttrs = linked
+        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
+        : '';
+      const retryDev = e?.wakeDeviceId || linked?.deviceId || q.bestReleaseQueueDeviceId || '';
+      const wakeCtrl = wb
+        ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
+          `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
+        : '';
+      parts.push(`
+        <div class="ide-bg-row ide-rl-row ${cls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+          <span class="ide-rl-pos tabular">${S.esc(badge)}</span>
+          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          <span class="ide-bg-copy">
+            <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
+            <span class="ide-bg-sub">${S.esc(e?.summary || e?.branch || '')}</span>
+          </span>
+          <span class="ide-bg-right tabular">${wakeCtrl}<span class="ide-bg-age">${S.esc(rightText || '')}</span></span>
+        </div>
+      `);
+    };
+    if (q.offline) {
+      parts.push(
+        `<div class="ide-rl-caption is-offline"><span>Cloudflare not reached${q.lastOkAt ? `: ${S.esc(S.timeAgo(q.lastOkAt))}` : ''}</span></div>`
+      );
+    }
+    for (const e of releasing) {
+      pushRow(e, 'is-releasing', 'now', q.lock?.version ? `v${q.lock.version}` : 'in batch');
+    }
+    const cap = Math.max(1, Number(q.nextBatchSize) || 3);
+    waiting.forEach((e, i) => {
+      const pos = Number(e?.pos) || i + 1;
+      pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '');
+    });
+    for (const e of leftOut) {
+      pushRow(e, 'is-left', 'LEFT', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '');
+    }
+    for (const e of stale) {
+      const h = Number(e?.quietHours) || 0;
+      const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
+      pushRow(e, 'is-stale', 'STALE', quiet);
+    }
+    const subParts = [];
+    if (releasing.length) subParts.push(`${releasing.length} releasing`);
+    if (waitingTotal) subParts.push(`${waitingTotal} waiting`);
+    if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
+    else if (leftOut.length) subParts.push(`${leftOut.length} left out`);
+    if (stale.length) subParts.push(`${stale.length} stale`);
+    const sub = subParts.length ? subParts.join(' · ') : 'Release lock active';
+    return `
+      <div class="pwa-ready-card pulse-release-card ${tone} ${open ? 'is-open' : ''}" id="pulse-release-line-card">
+        <button type="button" class="pwa-ready-head" data-pulse-rel-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-release-line-body">
+          <span class="pwa-ready-head-main">
+            <span class="pwa-ready-title">ISABI Release Line</span>
+            <span class="meta-timestamp">${S.esc(sub)}</span>
+          </span>
+          <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
+        </button>
+        <div class="pwa-ready-body" id="pulse-release-line-body" ${open ? '' : 'hidden'}>${parts.join('')}</div>
+      </div>
+    `;
+  }
+
   function renderPulseNotifBannerHtml() {
     const migHtml = S.renderTheoMigrationBannerHtml();
     if (
@@ -174,7 +273,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -1516,6 +1615,7 @@
       ? `<span class="sess-device-badge ${devEntry?.online ? 'is-online' : ''}" aria-label="Host machine: ${S.esc(devLabel)}">${devEntry?.online ? '●' : '◐'} ${S.esc(devLabel)}</span>`
       : '';
     const isPinnedCard = S.isRowPinned(r);
+    const relMark = !r.archived && typeof S.getSessionReleaseMark === 'function' ? S.getSessionReleaseMark(r) : null;
     return `
       <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}">
         <div class="sess-left">
@@ -1528,6 +1628,7 @@
             </div>
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
+              ${relMark ? `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}"><span>${S.esc(relMark.text)}</span></span>` : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
               ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}

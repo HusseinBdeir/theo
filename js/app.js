@@ -5329,11 +5329,66 @@
         return;
       }
 
+      const retryRlBtn = e.target.closest('[data-rl-retry]');
+      if (retryRlBtn && retryRlBtn.dataset.rlRetry) {
+        e.preventDefault();
+        e.stopPropagation();
+        const entryId = String(retryRlBtn.dataset.rlRetry || '').trim();
+        const targetDeviceId = String(retryRlBtn.dataset.rlDevice || '').trim();
+        if (entryId) {
+          const prevRq = S.appState?.releaseQueue;
+          let optRq = null;
+          if (prevRq && Array.isArray(prevRq.leftOut)) {
+            optRq = {
+              ...prevRq,
+              leftOut: prevRq.leftOut.map((le) => {
+                if (!le || le.id !== entryId) return le;
+                const copy = { ...le };
+                delete copy.wakeState;
+                return copy;
+              })
+            };
+            S.appState.releaseQueue = optRq;
+          }
+          S.renderIdeSidebar();
+          S.renderPulseView();
+          S.renderSessionsView();
+          const retryRes = await S.dispatchRemoteCommand({
+            type: 'sessionAction',
+            action: 'retryLeftOutWake',
+            subAction: 'retryLeftOutWake',
+            entryId,
+            liveOnly: true,
+            ...(targetDeviceId ? { targetDeviceId } : {})
+          }).catch(() => null);
+          const reply = S.readDirectPcReply ? S.readDirectPcReply(retryRes)?.reply : retryRes?.out;
+          const ok = Boolean(
+            retryRes &&
+              retryRes.ok !== false &&
+              reply?.ok !== false &&
+              reply?.retried !== false &&
+              !(reply?.failed?.length)
+          );
+          if (ok) {
+            S.showToast('Retrying headless release-line wake…');
+          } else {
+            if (prevRq && optRq && S.appState && S.appState.releaseQueue === optRq) {
+              S.appState.releaseQueue = prevRq;
+              S.renderIdeSidebar();
+              S.renderPulseView();
+              S.renderSessionsView();
+            }
+            S.showToast(String(reply?.error || retryRes?.error || 'Could not retry wake on host right now'));
+          }
+        }
+        return;
+      }
+
       const ideOpenRow = e.target.closest('[data-ide-open-session]');
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [contenteditable="true"]')
+        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
@@ -6684,6 +6739,14 @@
         return;
       }
 
+      const pulseRelToggle = e.target.closest('[data-pulse-rel-toggle]');
+      if (pulseRelToggle) {
+        e.preventDefault();
+        S.pulseReleaseCardOpen = pulseRelToggle.getAttribute('aria-expanded') !== 'true';
+        S.renderPulseView();
+        return;
+      }
+
       if (e.target.closest('#btn-gen-pair-code')) {
         await S.generateSixDigitPairCode();
         return;
@@ -7222,6 +7285,15 @@
       sideTree.addEventListener('focusout', (e) => {
         if (S.activeIdeRename && e.target === S.activeIdeRename.el) {
           S.finishIdeInlineRename(true);
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !isPinLocked() && !e.target.closest('button')) {
+          const rlRow = e.target.closest?.('.ide-rl-row[role="button"][data-ide-open-session]');
+          if (rlRow) {
+            e.preventDefault();
+            rlRow.click();
+          }
         }
       });
       sideTree.addEventListener('pointerover', (e) => {
@@ -8252,7 +8324,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=108', { updateViaCache: 'none' })
+        .register('sw.js?v=109', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
