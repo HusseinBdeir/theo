@@ -1678,10 +1678,12 @@
     if (q.lock) {
       const l = q.lock;
       const what = l.stuck ? `Lock left by v${l.version || '?'}` : l.version ? `Releasing v${l.version}` : 'Release lock held';
-      const who = l.label || l.holder || '';
+      // v113 (user 2026-12-01): the line reads version + how long only. The holder's name crowded out the duration and
+      // the batch rows under it already name the sessions; who holds the lock stays in the hover tip.
       const when = l.stuck ? 'free to take over' : l.expired ? 'lock expired' : shortSidebarAge(l.acquiredAt);
+      const lockTip = [l.label, [l.holder, l.pc].filter(Boolean).join(' on ')].filter(Boolean).join(' · ');
       parts.push(
-        `<div class="ide-rl-caption" data-micro-tip="${S.esc([l.holder, l.pc].filter(Boolean).join(' on '))}"><span>${S.esc(what)}${who ? ` · ${S.esc(who)}` : ''}</span><span class="tabular">${S.esc(when || '')}</span></div>`
+        `<div class="ide-rl-caption" data-micro-tip="${S.esc(lockTip)}"><span>${S.esc(what)}</span><span class="tabular">${S.esc(when || '')}</span></div>`
       );
       for (const e of releasing) parts.push(rowHtml(e, 'is-releasing', 'Releasing', 'in batch', '', 'relShip'));
     }

@@ -11523,6 +11523,9 @@ async function main() {
             xss: window.__XSS35 || 0,
             rawImg: body.querySelectorAll('img, svg[onload]').length,
             captions: Array.from(body.querySelectorAll('.ide-rl-caption')).map((c) => c.textContent.replace(/\\s+/g, ' ').trim()),
+            lockCaptionParts: Array.from(body.querySelector('.ide-rl-caption[data-micro-tip]')?.children || []).map((s) => s.textContent.trim()),
+            lockTip: body.querySelector('.ide-rl-caption[data-micro-tip]')?.getAttribute('data-micro-tip') || '',
+            lockCaptionClipped: Array.from(body.querySelector('.ide-rl-caption[data-micro-tip]')?.children || []).some((s) => s.scrollWidth > s.clientWidth + 1),
             nextCls: rows.filter((r) => r.classList.contains('is-next')).length,
             overflow,
             rowH: Math.round(rows[2].getBoundingClientRect().height)
@@ -11537,7 +11540,14 @@ async function main() {
         assert.deepStrictEqual(r35.linked, ['fb85cc06-aaaa-bbbb-cccc-dddddddddddd'], 'only a holder whose session id prefix matches a row is linked');
         assert.strictEqual(r35.xss, 0, 'release labels and summaries must be escaped');
         assert.strictEqual(r35.rawImg, 0, 'no markup from a label may reach the DOM');
-        assert.ok(r35.captions.some((c) => /Releasing v19\.6\.486/.test(c) && /auto-hide-zero-cols/.test(c)), 'lock caption names the version and holder');
+        // v113 (user 2026-12-01: "releasing v19.6.500 and the duration is enough"): the lock line is version + how long,
+        // nothing else; the holder moved to the hover tip and neither part may be cut off.
+        assert.strictEqual(r35.lockCaptionParts.length, 2, 'lock caption is two parts: what and how long');
+        assert.strictEqual(r35.lockCaptionParts[0], 'Releasing v19.6.486', 'lock caption names the version only');
+        assert.ok(/^\d+\s?[smhd]/.test(r35.lockCaptionParts[1]), `lock caption ends with how long the lock has been held (got "${r35.lockCaptionParts[1]}")`);
+        assert.ok(!r35.captions.some((c) => /auto-hide-zero-cols/.test(c)), 'no caption names the lock holder');
+        assert.ok(/auto-hide-zero-cols/.test(r35.lockTip) && /on Theo/.test(r35.lockTip), 'the lock holder and its PC stay in the hover tip');
+        assert.strictEqual(r35.lockCaptionClipped, false, 'neither part of the lock caption is cut off');
         assert.ok(r35.captions.some((c) => /next batch takes up to 6/.test(c)), 'waiting caption names the batch size');
         assert.strictEqual(r35.overflow, 0, 'no release row may overflow the sidebar');
         assert.ok(r35.rowH > 0 && r35.rowH <= 40, `release rows stay one compact line (got ${r35.rowH}px)`);
