@@ -196,10 +196,11 @@
       );
     };
     const parts = [];
-    const pushRow = (e, cls, badge, rightText) => {
+    const pushRow = (e, cls, badge, rightText, glyph = '') => {
       const linked = findRow(e?.session);
       const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatBadge(e?.wakeState) : null;
+      const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
       const tip = [e?.summary, e?.branch, wb?.tip, e?.why].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
@@ -210,8 +211,8 @@
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
         : '';
       parts.push(`
-        <div class="ide-bg-row ide-rl-row ${cls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
-          <span class="ide-rl-pos tabular">${S.esc(badge)}</span>
+        <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+          ${S.renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
           ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
@@ -227,7 +228,7 @@
       );
     }
     for (const e of releasing) {
-      pushRow(e, 'is-releasing', 'now', q.lock?.version ? `v${q.lock.version}` : 'in batch');
+      pushRow(e, 'is-releasing', 'Releasing', q.lock?.version ? `v${q.lock.version}` : 'in batch', 'relShip');
     }
     const cap = Math.max(1, Number(q.nextBatchSize) || 3);
     waiting.forEach((e, i) => {
@@ -235,12 +236,12 @@
       pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '');
     });
     for (const e of leftOut) {
-      pushRow(e, 'is-left', 'LEFT', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '');
+      pushRow(e, 'is-left', 'Left out', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '', 'relLeft');
     }
     for (const e of stale) {
       const h = Number(e?.quietHours) || 0;
       const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
-      pushRow(e, 'is-stale', 'STALE', quiet);
+      pushRow(e, 'is-stale', 'Stale', quiet, 'relStale');
     }
     const subParts = [];
     if (releasing.length) subParts.push(`${releasing.length} releasing`);
@@ -1628,7 +1629,7 @@
             </div>
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
-              ${relMark ? `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}"><span>${S.esc(relMark.text)}</span></span>` : ''}
+              ${relMark ? S.renderReleasePillHtml(relMark) : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
               ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}

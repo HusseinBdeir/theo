@@ -11502,7 +11502,11 @@ async function main() {
         const r35 = await evalJs(`(() => {
           const sec = document.getElementById('ide-sec-release');
           const rows = Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-row'));
-          const badges = rows.map((r) => (r.querySelector('.ide-rl-pos')?.textContent || '').trim());
+          const badges = rows.map((r) => {
+            const pos = r.querySelector('.ide-rl-pos');
+            return (pos?.getAttribute('aria-label') || pos?.textContent || '').trim();
+          });
+          const glyphBadges = rows.filter((r) => r.querySelector('.ide-rl-pos.is-glyph svg.ui-icon')).length;
           const body = document.getElementById('ide-sidebar-release');
           const cutIdx = Array.from(body.children).findIndex((el) => el.classList.contains('ide-rl-cut'));
           const sixth = Array.from(body.children).findIndex((el) => (el.querySelector?.('.ide-rl-pos')?.textContent || '').trim() === '#6');
@@ -11513,6 +11517,7 @@ async function main() {
             open: sec.open,
             count: (document.getElementById('ide-release-count')?.textContent || '').trim(),
             badges,
+            glyphBadges,
             cutAfterSixth: cutIdx === sixth + 1,
             linked,
             xss: window.__XSS35 || 0,
@@ -11525,7 +11530,8 @@ async function main() {
         })()`);
         assert.strictEqual(r35.hidden, false, '#ide-sec-release must show when a line exists');
         assert.strictEqual(r35.count, '2 releasing · 8 waiting', 'count pill names releasing and waiting');
-        assert.deepStrictEqual(r35.badges, ['now', 'now', '#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8', 'LEFT', 'STALE'], 'release line order: batch, waiting by position, left out, stale');
+        assert.deepStrictEqual(r35.badges, ['Releasing', 'Releasing', '#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8', 'Left out', 'Stale'], 'release line order: batch, waiting by position, left out, stale');
+        assert.strictEqual(r35.glyphBadges, 4, 'v110: rows off the waiting list carry their stage glyph, waiting rows their place');
         assert.strictEqual(r35.cutAfterSixth, true, 'a cut line must follow the last change the next batch takes');
         assert.strictEqual(r35.nextCls, 6, 'exactly nextBatchSize rows are marked next');
         assert.deepStrictEqual(r35.linked, ['fb85cc06-aaaa-bbbb-cccc-dddddddddddd'], 'only a holder whose session id prefix matches a row is linked');
@@ -11661,7 +11667,11 @@ async function main() {
           ...p35Payload,
           rows: [
             ...(p35Payload.rows || []),
-            { id: '77c48b72-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Policy Check Session', status: 'idle', open: false, unread: false, at: now35 - 3000, deviceId: 'host-35' }
+            { id: '77c48b72-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Policy Check Session', status: 'idle', open: false, unread: false, at: now35 - 3000, deviceId: 'host-35' },
+            { id: 'fb85cc06-9999-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Releasing Session', status: 'idle', open: false, unread: false, at: now35 - 3100, deviceId: 'host-35' },
+            { id: 'c51115ed-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Waiting Session', status: 'idle', open: false, unread: false, at: now35 - 3200, deviceId: 'host-35' },
+            { id: 'ab0bdebb-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Left Out Session', status: 'idle', open: false, unread: false, at: now35 - 3300, deviceId: 'host-35' },
+            { id: '0000aaaa-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Shipped Session', status: 'idle', open: false, unread: false, at: now35 - 3400, deviceId: 'host-35' }
           ],
           releaseQueue: {
             v: 1,
@@ -11673,9 +11683,14 @@ async function main() {
             stale: [],
             leftOut: [
               { id: 'lo-pol', holder: 'agy-77c48b72 (pol-check)', label: 'pol-check', summary: 'Needs owner rule on CoA class 7 <img src=x onerror="window.__XSS109=1">', branch: 'wt/pol-check', leftOutAt: now35 - 90000, why: 'needs a design decision', wakeState: 'paused_policy', wakeDeviceId: 'dev-a', session: { provider: 'antigravity', idPrefix: '77c48b72' } },
-              { id: 'lo-unconf', holder: 'claude-3535left (unconf)', label: 'unconf', summary: 'Gate failed on VAT check', branch: 'wt/unconf', leftOutAt: now35 - 70000, why: 'verify_mfg.mjs failed', wakeState: 'wake_unconfirmed', wakeDeviceId: 'dev-a', session: { provider: 'claude', idPrefix: '3535left' } }
+              { id: 'lo-unconf', holder: 'claude-3535left (unconf)', label: 'unconf', summary: 'Gate failed on VAT check', branch: 'wt/unconf', leftOutAt: now35 - 70000, why: 'verify_mfg.mjs failed', wakeState: 'wake_unconfirmed', wakeDeviceId: 'dev-a', session: { provider: 'claude', idPrefix: '3535left' } },
+              { id: 'lo-plain', holder: 'claude-ab0bdebb (plain-left)', label: 'plain-left', summary: 'Dropped from the batch', branch: 'wt/plain-left', leftOutAt: now35 - 50000, why: 'main:desktop failed', session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
             ],
-            shipped: []
+            // v110: a shipped change marks its session Live; one older than a later left-out entry stays history.
+            shipped: [
+              { id: 'sh-1', label: 'shipped-one', summary: 'Went live', version: '19.6.499', shippedAt: now35 - 30000, session: { provider: 'antigravity', idPrefix: '0000aaaa' } },
+              { id: 'sh-old', label: 'shipped-before-left', summary: 'Earlier ship', version: '19.6.480', shippedAt: now35 - 900000, session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
+            ]
           }
         };
         srv.mockStatePayload = v109Payload;
@@ -11692,6 +11707,74 @@ async function main() {
           v109Ok = await evalJs(`!window.__p35v109Old && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-wake-pill').length === 2`).catch(() => false);
         }
         assert.strictEqual(v109Ok, true, 'Adversarial #35 v109 wakeState pills must render in #ide-sidebar-release');
+
+        // Read before the Retry click below: Retry optimistically clears the wake state of the entry it retries.
+        // v110 (user 2026-11-30: "live sessions and releasing and left out and #s ... have similar icons and somewhat
+        // similar colors"): every stage has its own glyph and its own hue, and a shipped change reads Live.
+        const v110Pills = await evalJs(`(() => {
+          const pick = (id) => {
+            const pill = document.querySelector('.ide-tree-row[data-ide-open-session="' + id + '"] .rel-pill');
+            if (!pill) return null;
+            const svg = pill.querySelector('svg.ui-icon');
+            const cs = getComputedStyle(pill);
+            return {
+              text: pill.textContent.trim(),
+              cls: pill.className,
+              glyph: svg ? svg.innerHTML : '',
+              color: cs.color,
+              iconW: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+              tip: pill.getAttribute('data-micro-tip') || ''
+            };
+          };
+          const row = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]');
+          return {
+            releasing: pick('fb85cc06-9999-bbbb-cccc-dddddddddddd'),
+            waiting: pick('c51115ed-aaaa-bbbb-cccc-dddddddddddd'),
+            live: pick('0000aaaa-aaaa-bbbb-cccc-dddddddddddd'),
+            left: pick('ab0bdebb-aaaa-bbbb-cccc-dddddddddddd'),
+            paused: pick('77c48b72-aaaa-bbbb-cccc-dddddddddddd'),
+            sectionGlyphs: Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-pos.is-glyph')).map((el) => el.getAttribute('aria-label')),
+            pausedRowAmber: Boolean(document.querySelector('#ide-sidebar-release .ide-rl-row.is-left.is-amber .ide-rl-pos.is-glyph')),
+            rowOverflow: row ? Number(row.scrollWidth > row.clientWidth + 1) : -1
+          };
+        })()`);
+        const stages110 = ['releasing', 'waiting', 'live', 'left', 'paused'];
+        for (const k of stages110) assert.ok(v110Pills[k], `v110: the ${k} session row carries a release pill`);
+        assert.deepStrictEqual(
+          stages110.map((k) => v110Pills[k].text),
+          ['Releasing', '#1', 'Live', 'Left out', 'Needs decision'],
+          'v110: each stage is named on its session row'
+        );
+        assert.ok(/is-live/.test(v110Pills.live.cls) && /Live in v19\.6\.499/.test(v110Pills.live.tip), `v110: Live pill names its version (got ${v110Pills.live.tip})`);
+        assert.ok(/is-left/.test(v110Pills.left.cls), 'v110: a left-out entry newer than an older ship keeps the session Left out');
+        assert.strictEqual(new Set(stages110.map((k) => v110Pills[k].glyph)).size, 5, 'v110: five stages draw five different glyphs');
+        assert.ok(stages110.every((k) => v110Pills[k].glyph && v110Pills[k].iconW === 10), 'v110: every release pill draws a 10px glyph');
+        assert.strictEqual(
+          new Set(stages110.map((k) => v110Pills[k].color)).size,
+          5,
+          `v110: five stages use five different colours (got ${JSON.stringify(stages110.map((k) => v110Pills[k].color))})`
+        );
+        assert.deepStrictEqual(
+          v110Pills.sectionGlyphs,
+          ['Releasing', 'Left out', 'Left out', 'Left out'],
+          'v110: section rows off the waiting list carry a stage glyph'
+        );
+        assert.strictEqual(v110Pills.pausedRowAmber, true, 'v110: a row paused for the owner is drawn in the paused hue');
+        assert.strictEqual(v110Pills.rowOverflow, 0, 'v110: the Live pill must not overflow its session row');
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          // Opt-in visual check of the release stages in the desktop sidebar (same switch as the iPhone shots above).
+          const clip = await evalJs(`(() => {
+            const b = document.querySelector('.ide-sidebar')?.getBoundingClientRect();
+            return b ? { x: Math.max(0, b.left), y: Math.max(0, b.top), width: b.width, height: Math.min(b.height, 900) } : null;
+          })()`);
+          const shot = await cdp.send(
+            'Page.captureScreenshot',
+            clip ? { format: 'png', clip: { ...clip, scale: 2 } } : { format: 'png' },
+            sessionId
+          );
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-stages-desktop-sidebar.png'), Buffer.from(shot.data, 'base64'));
+        }
+
         const desktopRetry = await evalJs(`(async () => {
           const btns = Array.from(document.querySelectorAll('#ide-sidebar-release [data-rl-retry]'));
           const pills = Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-wake-pill')).map((el) => el.textContent.trim());
@@ -11748,16 +11831,27 @@ async function main() {
           const wakeCount = document.querySelectorAll('#pulse-release-line-card [data-rl-retry]').length;
           document.querySelector('[data-tab="sessions"]')?.click();
           await new Promise((r) => setTimeout(r, 80));
-          const sessRelTexts = Array.from(document.querySelectorAll('#sessions-full-list .session-card .rel-pill')).map((el) => el.textContent.trim());
+          const sessRelPills = Array.from(document.querySelectorAll('#sessions-full-list .session-card .rel-pill'));
+          const sessRelTexts = sessRelPills.map((el) => el.textContent.trim());
+          const sessRelGlyphs = sessRelPills.filter((el) => el.querySelector('svg.ui-icon')).length;
           const overflowSess = document.documentElement.scrollWidth > window.innerWidth + 1;
-          return { overflowPulse, wakeCount, sessRelTexts, overflowSess };
+          return { overflowPulse, wakeCount, sessRelTexts, sessRelGlyphs, overflowSess };
         })()`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-stages-mobile-sessions.png'), Buffer.from(shot.data, 'base64'));
+        }
         assert.strictEqual(mobCheck.wakeCount, 2, 'Mobile Pulse release card exposes Retry buttons');
         assert.strictEqual(mobCheck.overflowPulse, false, 'Mobile Pulse release card must cause 0px horizontal overflow');
         assert.strictEqual(mobCheck.overflowSess, false, 'Mobile Sessions release pills must cause 0px horizontal overflow');
         assert.ok(mobCheck.sessRelTexts.includes('Needs decision'), `Mobile Session card shows Needs decision pill (got ${JSON.stringify(mobCheck.sessRelTexts)})`);
+        assert.ok(
+          ['Releasing', '#1', 'Live', 'Left out'].every((s) => mobCheck.sessRelTexts.includes(s)),
+          `v110: Mobile Session cards name every stage (got ${JSON.stringify(mobCheck.sessRelTexts)})`
+        );
+        assert.strictEqual(mobCheck.sessRelGlyphs, mobCheck.sessRelTexts.length, 'v110: every Mobile Session release pill draws its glyph');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-        console.log('[PASS] Adversarial #35: v105/v109 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
+        console.log('[PASS] Adversarial #35: v105/v109/v110 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {

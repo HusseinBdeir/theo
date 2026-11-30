@@ -9131,20 +9131,33 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: color-mix(in srgb, var(--text-muted) 14%, transparent);
 }
 
-.ide-rl-row.is-next .ide-rl-pos,
-.ide-rl-row.is-releasing .ide-rl-pos {
-  color: var(--emerald);
-  background: var(--emerald-soft);
+/* Release stages (v110): one hue each, matching the session pills. Grey waits (brighter inside the next
+   batch), violet releases, red was left out, amber is paused for the owner. */
+.ide-rl-pos.is-glyph .ui-icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.7;
 }
 
-.ide-rl-row.is-stale .ide-rl-pos {
-  color: var(--amber);
-  background: var(--amber-soft);
+.ide-rl-row.is-next .ide-rl-pos {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+
+.ide-rl-row.is-releasing .ide-rl-pos {
+  color: var(--violet);
+  background: var(--violet-soft);
 }
 
 .ide-rl-row.is-left .ide-rl-pos {
   color: var(--crimson);
   background: var(--crimson-soft);
+}
+
+.ide-rl-row.is-stale .ide-rl-pos,
+.ide-rl-row.is-left.is-amber .ide-rl-pos {
+  color: var(--amber);
+  background: var(--amber-soft);
 }
 
 .ide-rl-row.is-stale .ide-bg-title,
@@ -12445,8 +12458,26 @@ html[data-theme="light"] .sb-q-btn.primary {
   border: 1px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
 }
 
-.ide-row-pill.rel-pill.is-next,
+/* Release pills (v110): one glyph and one hue per stage. Grey waits in line (brighter inside the next
+   batch), violet is releasing, green is live, red was left out, amber is paused for the owner. */
+.ide-row-pill.rel-pill .ui-icon {
+  flex-shrink: 0;
+  stroke-width: 1.7;
+}
+
+.ide-row-pill.rel-pill.is-next {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+  border-color: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+}
+
 .ide-row-pill.rel-pill.is-releasing {
+  color: var(--violet);
+  background: var(--violet-soft);
+  border-color: var(--violet-line);
+}
+
+.ide-row-pill.rel-pill.is-live {
   color: var(--emerald);
   background: var(--emerald-soft);
   border-color: var(--emerald-line);

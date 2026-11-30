@@ -423,18 +423,20 @@
   }
 
   // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
-  // VS Code sidebar does: "#2" waiting (green while it fits the next batch), "Releasing", "Left out" or "Stale".
+  // VS Code sidebar does: "#2" waiting, "Releasing", "Live", "Left out" or "Stale". Each stage has its own glyph
+  // (mark.icon, UI_ICONS.rel*) and its own hue (user, 2026-11-30: they looked alike): grey waits (brighter inside
+  // the next batch), violet releases, green is live, red was left out, amber is paused for the owner.
   // Keyed by provider + the 8-hex id prefix the entry carries; a session with several entries shows the one furthest
   // along. Rebuilt only when appState.releaseQueue changes.
   function formatReleaseWakeBadge(wakeState) {
     if (wakeState === 'paused_policy') {
-      return { label: 'Needs decision', tone: 'amber', tip: 'Auto-wake paused: needs an owner policy decision' };
+      return { label: 'Needs decision', tone: 'amber', icon: 'relPaused', tip: 'Auto-wake paused: needs an owner policy decision' };
     }
     if (wakeState === 'wake_unconfirmed') {
-      return { label: 'Wake failed', tone: 'crimson', tip: 'Auto-wake unconfirmed after 3 attempts' };
+      return { label: 'Wake failed', tone: 'crimson', icon: 'relAlert', tip: 'Auto-wake unconfirmed after 3 attempts' };
     }
     if (wakeState === 'circuit_breaker') {
-      return { label: 'Loop paused', tone: 'amber', tip: 'Auto-wake paused after repeated branch wake loops' };
+      return { label: 'Loop paused', tone: 'amber', icon: 'relPaused', tip: 'Auto-wake paused after repeated branch wake loops' };
     }
     return null;
   }
@@ -450,17 +452,22 @@
       if (q) {
         const cap = Math.max(1, Number(q.nextBatchSize) || 3);
         const total = Math.max(Array.isArray(q.waiting) ? q.waiting.length : 0, Number(q.waitingTotal) || 0);
-        const put = (e, mark) => {
+        const keyOf = (e) => {
           const s = e?.session;
-          if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return;
-          const k = `${s.provider === 'claude' ? 'claude' : 'antigravity'}:${s.idPrefix}`;
+          if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return '';
+          return `${s.provider === 'claude' ? 'claude' : 'antigravity'}:${s.idPrefix}`;
+        };
+        const put = (e, mark) => {
+          const k = keyOf(e);
+          if (!k) return;
           const prev = m.get(k);
           const tip = [mark.tip, e.label, e.summary].filter(Boolean).join(' · ');
-          if (!prev || mark.rank < prev.rank || (mark.rank === prev.rank && mark.pos < prev.pos)) m.set(k, { ...mark, tip });
+          const at = Number(e.leftOutAt || e.queuedAt) || 0;
+          if (!prev || mark.rank < prev.rank || (mark.rank === prev.rank && mark.pos < prev.pos)) m.set(k, { ...mark, tip, at });
         };
         const ver = q.lock?.version ? ` as v${q.lock.version}` : '';
         for (const e of Array.isArray(q.releasing) ? q.releasing : []) {
-          put(e, { rank: 0, pos: 0, cls: 'is-releasing', text: 'Releasing', tip: `In the batch releasing${ver}` });
+          put(e, { rank: 0, pos: 0, cls: 'is-releasing', icon: 'relShip', text: 'Releasing', tip: `In the batch releasing${ver}` });
         }
         (Array.isArray(q.waiting) ? q.waiting : []).forEach((e, i) => {
           const pos = Number(e.pos) || i + 1;
@@ -468,6 +475,7 @@
             rank: 1,
             pos,
             cls: pos <= cap ? 'is-next' : 'is-later',
+            icon: 'relQueue',
             text: `#${pos}`,
             tip: `${pos} of ${total} waiting in the release line${pos <= cap ? ', in the next batch' : `, after the next batch of ${cap}`}`
           });
@@ -478,12 +486,31 @@
             rank: 2,
             pos: 0,
             cls: wb?.tone === 'amber' ? 'is-left is-amber' : 'is-left',
+            icon: wb ? wb.icon : 'relLeft',
             text: wb ? wb.label : 'Left out',
             tip: `${wb ? `${wb.tip} · ` : ''}Left out of the batch: ${e.why || 'no reason given'}`
           });
         }
         for (const e of Array.isArray(q.stale) ? q.stale : []) {
-          put(e, { rank: 3, pos: 0, cls: 'is-stale', text: 'Stale', tip: 'Skipped: no sign of this session for 3h or more' });
+          put(e, { rank: 3, pos: 0, cls: 'is-stale', icon: 'relStale', text: 'Stale', tip: 'Skipped: no sign of this session for 3h or more' });
+        }
+        // Shipped (user, 2026-11-30: "I want to see live on the chats that are live"): "Live" unless the session has
+        // a change still releasing or waiting, or one left out / stale AFTER this ship (an older one is history).
+        for (const e of Array.isArray(q.shipped) ? q.shipped : []) {
+          const k = keyOf(e);
+          if (!k) continue;
+          const prev = m.get(k);
+          const shippedAt = Number(e.shippedAt) || 0;
+          if (
+            prev &&
+            (prev.rank < 2 ||
+              (prev.rank !== 4 && (prev.at || 0) > shippedAt) ||
+              (prev.rank === 4 && prev.shippedAt >= shippedAt))
+          ) {
+            continue;
+          }
+          const tip = [`Live${e.version ? ` in v${e.version}` : ''}`, e.label, e.summary].filter(Boolean).join(' · ');
+          m.set(k, { rank: 4, pos: 0, cls: 'is-live', icon: 'relLive', text: 'Live', tip, at: shippedAt, shippedAt });
         }
       }
       releaseMarks = m;
@@ -493,6 +520,19 @@
     return releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
   }
 
+  // The release pill of a session, same markup on the desktop tree row and the mobile session card.
+  function renderReleasePillHtml(relMark) {
+    if (!relMark) return '';
+    return `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span></span>`;
+  }
+
+  // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.
+  function renderReleaseBadgeHtml(badge, iconKey) {
+    const glyph = iconKey ? S.UI_ICONS[iconKey] || '' : '';
+    return glyph
+      ? `<span class="ide-rl-pos is-glyph" role="img" aria-label="${S.esc(badge)}">${glyph}</span>`
+      : `<span class="ide-rl-pos tabular">${S.esc(badge)}</span>`;
+  }
   function getSessionRunningBgBadge(r) {
     const info = getSessionRunningBgInfo(r);
     if (!info) return '';
@@ -1327,7 +1367,7 @@
       }
       ${
         relMark
-          ? `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}"><span>${S.esc(relMark.text)}</span></span>`
+          ? renderReleasePillHtml(relMark)
           : ''
       }
       ${qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${qCnt}</span></span>` : ''}
@@ -1602,10 +1642,11 @@
         ) || null
       );
     };
-    const rowHtml = (e, cls, badge, right, extraTip) => {
+    const rowHtml = (e, cls, badge, right, extraTip, glyph = '') => {
       const linked = findRow(e.session);
       const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatReleaseWakeBadge(e.wakeState) : null;
+      const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
       const tip = [e.summary, e.branch, e.holder, wb?.tip, extraTip].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
@@ -1616,8 +1657,8 @@
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
         : '';
       return `
-        <div class="ide-bg-row ide-rl-row ${cls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
-          <span class="ide-rl-pos tabular">${S.esc(badge)}</span>
+        <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+          ${renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
           ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e.label || e.id)}</span>
@@ -1642,7 +1683,7 @@
       parts.push(
         `<div class="ide-rl-caption" data-micro-tip="${S.esc([l.holder, l.pc].filter(Boolean).join(' on '))}"><span>${S.esc(what)}${who ? ` · ${S.esc(who)}` : ''}</span><span class="tabular">${S.esc(when || '')}</span></div>`
       );
-      for (const e of releasing) parts.push(rowHtml(e, 'is-releasing', 'now', 'in batch'));
+      for (const e of releasing) parts.push(rowHtml(e, 'is-releasing', 'Releasing', 'in batch', '', 'relShip'));
     }
     if (waiting.length) {
       const cap = Math.max(1, Number(q.nextBatchSize) || 3);
@@ -1680,11 +1721,11 @@
     }
     if (stale.length || leftOut.length) {
       parts.push('<div class="ide-rl-caption"><span>Skipped until their session acts</span></div>');
-      for (const e of leftOut) parts.push(rowHtml(e, 'is-left', 'LEFT', shortSidebarAge(e.leftOutAt), e.why));
+      for (const e of leftOut) parts.push(rowHtml(e, 'is-left', 'Left out', shortSidebarAge(e.leftOutAt), e.why, 'relLeft'));
       for (const e of stale) {
         const h = Number(e.quietHours) || 0;
         const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
-        parts.push(rowHtml(e, 'is-stale', 'STALE', quiet, 'no heartbeat from its session for 3h or more'));
+        parts.push(rowHtml(e, 'is-stale', 'Stale', quiet, 'no heartbeat from its session for 3h or more', 'relStale'));
       }
     }
     const html = parts.join('');
@@ -2989,6 +3030,8 @@
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getSessionReleaseMark,
+    renderReleasePillHtml,
+    renderReleaseBadgeHtml,
     isNewSessionMode,
     isSessionOpenTab,
     noteGroupOverride,
