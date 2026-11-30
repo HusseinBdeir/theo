@@ -1620,20 +1620,29 @@
     }
     if (waiting.length) {
       const cap = Math.max(1, Number(q.nextBatchSize) || 3);
+      const activeLock = Boolean(q.lock && !q.lock.expired && !q.lock.stuck);
+      const waitCaption = activeLock
+        ? (waitingTotal > 1 ? `Waiting · next batch takes up to ${cap}` : 'Waiting · releases next')
+        : (q.driverBlocked
+            ? `Ready · host driver paused (${S.esc(q.driverBlocked)})`
+            : (waitingTotal === 1 ? 'Ready · starting solo release' : `Ready · starting next ${Math.min(waitingTotal, cap)}`));
       parts.push(
-        `<div class="ide-rl-caption"><span>Waiting · next batch takes up to ${cap}</span><span class="tabular">${waitingTotal}</span></div>`
+        `<div class="ide-rl-caption"><span>${waitCaption}</span><span class="tabular">${waitingTotal}</span></div>`
       );
       waiting.forEach((e, i) => {
         if (i === cap && waiting.length > cap) parts.push('<div class="ide-rl-cut" aria-hidden="true"></div>');
         const pos = Number(e.pos) || i + 1;
         const cliTip = e.cliPos ? `${e.cliPos} of ${waitingTotal + releasing.length} in the release CLI's count` : '';
+        const soloTip = !activeLock && q.driverBlocked
+          ? `host driver paused (${q.driverBlocked})`
+          : (!activeLock && waitingTotal === 1 ? 'solo release, starts without waiting for other changes' : '');
         parts.push(
           rowHtml(
             e,
             pos <= cap ? 'is-next' : '',
             `#${pos}`,
             shortSidebarAge(e.queuedAt),
-            [cliTip, e.drivenBy ? `kept in line by ${e.drivenBy}` : ''].filter(Boolean).join(' · ')
+            [soloTip, cliTip, e.drivenBy ? `kept in line by ${e.drivenBy}` : ''].filter(Boolean).join(' · ')
           )
         );
       });

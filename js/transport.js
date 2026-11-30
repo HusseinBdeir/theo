@@ -794,13 +794,19 @@
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
-      if (
-        snap &&
-        'releaseQueue' in snap &&
-        fleetDevicesMap.get(devId)?.online !== false &&
-        releaseQueueRank(snap.releaseQueue) > releaseQueueRank(bestReleaseQueue)
-      ) {
-        bestReleaseQueue = snap.releaseQueue;
+      if (snap && 'releaseQueue' in snap && fleetDevicesMap.get(devId)?.online !== false) {
+        const candRank = releaseQueueRank(snap.releaseQueue);
+        const bestRank = releaseQueueRank(bestReleaseQueue);
+        const tiePrefersBlocked =
+          candRank === bestRank &&
+          bestReleaseQueue &&
+          (!bestReleaseQueue.lock || bestReleaseQueue.lock.expired || bestReleaseQueue.lock.stuck) &&
+          (!snap.releaseQueue?.lock || snap.releaseQueue.lock.expired || snap.releaseQueue.lock.stuck) &&
+          Boolean(snap.releaseQueue?.driverBlocked) &&
+          !bestReleaseQueue.driverBlocked;
+        if (candRank > bestRank || tiePrefersBlocked) {
+          bestReleaseQueue = snap.releaseQueue;
+        }
       }
       if (!activePendingLogin && snap?.pendingAccountLogin?.active) {
         activePendingLogin = { ...snap.pendingAccountLogin, hostId: snap.pendingAccountLogin.hostId || devId };

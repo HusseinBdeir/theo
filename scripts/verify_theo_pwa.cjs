@@ -11576,7 +11576,86 @@ async function main() {
         const stillClosed = await evalJs(`document.getElementById('ide-sec-release').open === false`);
         assert.strictEqual(stillClosed, true, 'the release line must stay closed after a reload');
         await evalJs(`(() => { document.getElementById('ide-sec-release').open = true; return true; })()`);
-        console.log('[PASS] Adversarial #35: v105 ISABI release line (batch, positions, next-batch cut, LEFT/STALE, session links, row pill beside the session name, escaping, no overflow, remembered collapse) verified');
+
+        // Solo idle release (lock: null, 1 waiting): caption reads "Ready · starting solo release", never "next batch takes up to 3".
+        const solo35Payload = {
+          ...p35Payload,
+          releaseQueue: {
+            v: 1,
+            lock: null,
+            releasing: [],
+            waiting: [{
+              id: '20261130T011108Z-solo0001',
+              holder: 'agy-77c48b72 (solo-change)',
+              label: 'solo-change',
+              summary: 'Solo change ready to ship',
+              branch: 'wt/solo-change',
+              queuedAt: now35 - 60000,
+              session: { provider: 'antigravity', idPrefix: '77c48b72' },
+              pos: 1
+            }],
+            waitingTotal: 1,
+            nextBatchSize: 3,
+            stale: [],
+            leftOut: [],
+            shipped: []
+          }
+        };
+        srv.mockStatePayload = solo35Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35SoloOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(solo35Payload))})`);
+        let soloOk = false;
+        for (let i = 0; i < 60 && !soloOk; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          soloOk = await evalJs(`!window.__p35SoloOld && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-row').length === 1`).catch(() => false);
+        }
+        assert.strictEqual(soloOk, true, 'Adversarial #35 solo idle state must render 1 release row');
+        const soloCaps = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-caption')).map((c) => c.textContent.replace(/\\s+/g, ' ').trim())`);
+        assert.ok(soloCaps.some((c) => /Ready · starting solo release/.test(c)), `solo idle caption must read "Ready · starting solo release" (got ${JSON.stringify(soloCaps)})`);
+        assert.ok(!soloCaps.some((c) => /next batch takes up to/.test(c)), 'solo idle caption must not claim next batch takes up to 3');
+
+        // driverBlocked XSS + caption rendering when lock is free and host driver is paused.
+        const blocked35Payload = {
+          ...solo35Payload,
+          releaseQueue: {
+            ...solo35Payload.releaseQueue,
+            driverBlocked: '<img src=x onerror="window.__XSS35=3">'
+          }
+        };
+        srv.mockStatePayload = blocked35Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35BlockedOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(blocked35Payload))})`);
+        let blkOk = false;
+        for (let i = 0; i < 60 && !blkOk; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          blkOk = await evalJs(`!window.__p35BlockedOld && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-row').length === 1`).catch(() => false);
+        }
+        assert.strictEqual(blkOk, true, 'Adversarial #35 driverBlocked state must render');
+        const blkInfo = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          return {
+            captions: Array.from(body.querySelectorAll('.ide-rl-caption')).map((c) => c.textContent.replace(/\\s+/g, ' ').trim()),
+            xss: window.__XSS35 || 0,
+            rawImg: body.querySelectorAll('img, svg[onload]').length
+          };
+        })()`);
+        assert.ok(
+          blkInfo.captions.some((c) => c.includes('Ready · host driver paused (<img src=x')),
+          `driverBlocked caption must render escaped reason (got ${JSON.stringify(blkInfo.captions)})`
+        );
+        assert.strictEqual(blkInfo.xss, 0, 'driverBlocked must not execute XSS');
+        assert.strictEqual(blkInfo.rawImg, 0, 'driverBlocked must not inject HTML elements');
+        console.log('[PASS] Adversarial #35: v105/v108 ISABI release line (batch, positions, solo idle caption, driverBlocked escaping, next-batch cut, LEFT/STALE, session links, row pill beside the session name, escaping, no overflow, remembered collapse) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {
