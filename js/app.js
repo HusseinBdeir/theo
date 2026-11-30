@@ -4962,6 +4962,9 @@
           S.fetchThreadDetail(sid, prov).catch(() => {});
         } else if (cAct === 'rename') {
           S.beginIdeInlineRename('session', sid);
+        } else if (cAct === 'close-tab') {
+          haptic(8);
+          S.closeEditorTab(sid);
         } else if (cAct === 'pin-bg') {
           prefs.pinnedBgSessionId = prefs.pinnedBgSessionId === sid ? '' : sid;
           saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -8334,7 +8337,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=113', { updateViaCache: 'none' })
+        .register('sw.js?v=114', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

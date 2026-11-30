@@ -11771,6 +11771,70 @@ async function main() {
         );
         assert.strictEqual(v110Pills.pausedRowAmber, true, 'v110: a row paused for the owner is drawn in the paused hue');
         assert.strictEqual(v110Pills.rowOverflow, 0, 'v110: the Live pill must not overflow its session row');
+
+        // v114 (user 2026-12-01: "when i look at a thread it now only shows icons, i cant see the words anymore"): a
+        // hovered row keeps its name. It shows Stop, Pin and the menu only, and the word of its release pill folds to
+        // the glyph; the word comes back when the pointer leaves. Close tab, Rename and Archive are in the menu.
+        const leftRowSel114 = '.ide-tree-row[data-ide-open-session="ab0bdebb-aaaa-bbbb-cccc-dddddddddddd"]';
+        const readRow114 = () => evalJs(`(() => {
+          const row = document.querySelector(${JSON.stringify(leftRowSel114)});
+          if (!row) return null;
+          const shown = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+          const title = row.querySelector('.ide-tree-title');
+          const pill = row.querySelector('.rel-pill');
+          const word = pill?.querySelector(':scope > span');
+          const b = row.getBoundingClientRect();
+          return {
+            cx: Math.round(b.left + 40),
+            cy: Math.round(b.top + b.height / 2),
+            titleW: title ? Math.round(title.getBoundingClientRect().width) : 0,
+            pillIsWord: Boolean(pill?.classList.contains('rel-word')),
+            wordShown: word ? shown(word) : null,
+            pillW: pill ? Math.round(pill.getBoundingClientRect().width) : 0,
+            glyphW: Math.round(pill?.querySelector('svg.ui-icon')?.getBoundingClientRect().width || 0),
+            acts: Array.from(row.querySelectorAll('.ide-tree-acts .ide-row-act')).filter(shown).map((el) => el.getAttribute('aria-label')),
+            hiddenArchive: Boolean(row.querySelector('.ide-tree-acts [data-sess-act="archive"]')),
+            overflow: Number(row.scrollWidth > row.clientWidth + 1)
+          };
+        })()`);
+        await evalJs(`document.querySelector(${JSON.stringify(leftRowSel114)})?.scrollIntoView({ block: 'center' })`);
+        const rest114 = await readRow114();
+        assert.ok(rest114 && rest114.pillIsWord && rest114.wordShown === true, `v114: at rest the Left out pill shows its word (got ${JSON.stringify(rest114)})`);
+        assert.strictEqual(
+          await evalJs(`Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="c51115ed-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill')?.classList.contains('rel-word'))`),
+          false,
+          'v114: a place pill ("#1") is not a word pill and never folds'
+        );
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rest114.cx, y: rest114.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const hover114 = await readRow114();
+        assert.ok(hover114.titleW >= 36, `v114: a hovered row keeps its session name (title ${hover114.titleW}px, at rest ${rest114.titleW}px)`);
+        assert.ok(hover114.titleW >= rest114.titleW - 24, `v114: hovering must not squeeze the session name (title ${hover114.titleW}px, at rest ${rest114.titleW}px)`);
+        assert.strictEqual(hover114.wordShown, false, 'v114: a hovered row folds the word of its release pill');
+        assert.ok(hover114.glyphW === 10 && hover114.pillW <= 24, `v114: the folded pill is its glyph only (pill ${hover114.pillW}px)`);
+        assert.ok(
+          hover114.acts.length >= 2 && hover114.acts.length <= 3 && hover114.acts.includes('Session actions') && hover114.acts.includes('Pin chat'),
+          `v114: a hovered row shows Stop, Pin and the menu only (got ${JSON.stringify(hover114.acts)})`
+        );
+        assert.ok(!hover114.acts.some((a) => /Archive|Rename|Close/.test(a || '')), `v114: Archive, Rename and Close tab are not hover buttons (got ${JSON.stringify(hover114.acts)})`);
+        assert.strictEqual(hover114.hiddenArchive, true, 'v114: the archive button stays in the row for the Delete key');
+        assert.strictEqual(hover114.overflow, 0, 'v114: a hovered row must not overflow');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const away114 = await readRow114();
+        assert.strictEqual(away114.wordShown, true, 'v114: the word of the release pill returns when the pointer leaves');
+        const menu114 = await evalJs(`(() => {
+          document.querySelector(${JSON.stringify(leftRowSel114)} + ' [data-sess-ctx-menu]')?.click();
+          const menu = document.getElementById('ide-context-menu');
+          const labels = Array.from(menu?.querySelectorAll('.ctx-menu-item') || []).map((el) => el.textContent.replace(/\\s+/g, ' ').trim());
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          if (menu && !menu.hidden) document.body.click();
+          return labels;
+        })()`);
+        assert.ok(
+          menu114.some((l) => /^Rename Session/.test(l)) && menu114.some((l) => /^Archive Session/.test(l)),
+          `v114: the session menu carries Rename and Archive (got ${JSON.stringify(menu114)})`
+        );
         if (process.env.THEO_PWA_SHOT_DIR) {
           // Opt-in visual check of the release stages in the desktop sidebar (same switch as the iPhone shots above).
           const clip = await evalJs(`(() => {
@@ -11861,7 +11925,7 @@ async function main() {
         );
         assert.strictEqual(mobCheck.sessRelGlyphs, mobCheck.sessRelTexts.length, 'v110: every Mobile Session release pill draws its glyph');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-        console.log('[PASS] Adversarial #35: v105/v109/v110 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
+        console.log('[PASS] Adversarial #35: v105/v109/v110/v114 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {

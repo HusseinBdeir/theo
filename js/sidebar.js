@@ -521,9 +521,14 @@
   }
 
   // The release pill of a session, same markup on the desktop tree row and the mobile session card.
+  // A pill whose text is a word ("Left out", "Releasing", "Live") is marked rel-word: a hovered desktop tree row folds
+  // it to its glyph so the session name keeps its room (user 2026-12-01); a place ("#2") is short and stays.
+  function isReleaseMarkWord(relMark) {
+    return Boolean(relMark && !/^#\d/.test(String(relMark.text || '')));
+  }
   function renderReleasePillHtml(relMark) {
     if (!relMark) return '';
-    return `<span class="ide-row-pill rel-pill ${relMark.cls} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span></span>`;
+    return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span></span>`;
   }
 
   // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.
@@ -1204,6 +1209,13 @@
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="open" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span>Open in Workbench</span><span class="meta-timestamp">↵</span>
       </button>
+      ${
+        isSessionOpenTab(r)
+          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="close-tab" data-id="${S.esc(r.id)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.close}</span><span>Close Tab</span></span>
+      </button>`
+          : ''
+      }
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Session</span></span><span class="meta-timestamp">F2</span>
       </button>
@@ -1273,8 +1285,10 @@
       .slice(0, 180);
     const { runningCount, totalCount } = S.getSessionBackgroundTasks(r, td);
     const qCnt = getSessionPendingQuestionCount(r);
+    const relMark = getSessionReleaseMark(r);
     card.innerHTML = `
       <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
+      ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
         <span>${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
         ${r.folder ? `<span>· ${S.esc(r.folder)}</span>` : ''}
@@ -1343,6 +1357,9 @@
     return ordered;
   }
 
+  // A hovered row shows Stop, Pin and the menu only (user 2026-12-01: six buttons squeezed the session name to
+  // nothing). The is-extra buttons (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key
+  // and the close-tab handlers press them; every one of them is also in the session menu.
   function buildIdeTreeRowInnerHtml(r, provKey, dotCls, isPinnedRow, qCnt, bgInfo, age, isOpenTab, relMark = null) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
@@ -1385,7 +1402,7 @@
         }
         ${
           isOpenTab
-            ? `<button type="button" class="ide-row-act close-tab" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
+            ? `<button type="button" class="ide-row-act close-tab is-extra" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
             : ''
         }
         ${
@@ -1393,9 +1410,9 @@
             ? `<button type="button" class="ide-row-act pin-act${isPinnedRow ? ' active' : ''}" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${isPinnedRow ? 'false' : 'true'}" data-micro-tip="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}" aria-pressed="${isPinnedRow}" aria-label="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}">${isPinnedRow ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}</button>`
             : ''
         }
-        <button type="button" class="ide-row-act" data-sess-inline-rename="1" data-id="${S.esc(r.id)}" data-micro-tip="Rename session (F2)" aria-label="Rename session">${S.UI_ICONS.pencil}</button>
+        <button type="button" class="ide-row-act is-extra" data-sess-inline-rename="1" data-id="${S.esc(r.id)}" data-micro-tip="Rename session (F2)" aria-label="Rename session">${S.UI_ICONS.pencil}</button>
         <button type="button" class="ide-row-act" data-sess-ctx-menu="${S.esc(r.id)}" data-micro-tip="Session actions" aria-label="Session actions">${S.UI_ICONS.more}</button>
-        <button type="button" class="ide-row-act" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
+        <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
       </span>
     `;
   }

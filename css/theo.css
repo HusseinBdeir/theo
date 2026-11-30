@@ -6756,12 +6756,38 @@ details.ide-side-section:not([open]) .ide-chevron {
   height: 100%;
 }
 
+/* The session name never gives way to the pills and buttons beside it (user 2026-12-01: a hovered row showed
+   icons only). It keeps a floor; a hovered row shows three actions and folds the word of its release pill to the
+   glyph; a row still too narrow clips that pill's word, never the name. */
 .ide-tree-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+  min-width: min(6ch, 30%);
+}
+
+.ide-tree-acts .ide-row-act.is-extra {
+  display: none;
+}
+
+.ide-tree-row .ide-row-pill.rel-pill {
+  flex-shrink: 1;
+  min-width: 22px;
+  overflow: hidden;
+}
+
+.ide-tree-row .ide-row-pill.rel-pill > span {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-tree-row:hover .rel-pill.rel-word > span,
+.ide-tree-row:focus-visible .rel-pill.rel-word > span,
+.ide-tree-row:has(.ide-tree-acts:focus-within) .rel-pill.rel-word > span {
+  display: none;
 }
 
 .ide-tree-right {
