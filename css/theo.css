@@ -167,7 +167,7 @@ html[data-theme="dark"][data-palette="espresso"] {
             --r-lg 10 (panels, sheets, modals) | --r-pill
    Fonts    --font-ui for all interface text, numerals included (.tabular aligns digits);
             --font-mono only for code, paths, commands and keyboard keys.
-   Colour   Accents: --brass --steel --agy --claude --emerald --amber --crimson --violet --teal.
+   Colour   Accents: --brass --steel --agy --claude --emerald --amber --crimson --violet --sky.
             Tints use one ladder: 4 | 8 | 14 (--x-soft) | 22 | 36 (--x-line) | 55 | 78 percent.
             Neutral fills: --tint-1 hover, --tint-2 tracks and counts, --tint-3 pressed, --tint-4 scrollbar hover.
    Borders  Separators use --border-hairline. Control and card outlines use --border-subtle.
@@ -208,8 +208,8 @@ html[data-theme="dark"][data-palette="espresso"] {
   --amber-line: color-mix(in srgb, var(--amber) 36%, transparent);
   --crimson-line: color-mix(in srgb, var(--crimson) 36%, transparent);
   --violet-line: color-mix(in srgb, var(--violet) 36%, transparent);
-  --teal-soft: color-mix(in srgb, var(--teal) 14%, transparent);
-  --teal-line: color-mix(in srgb, var(--teal) 36%, transparent);
+  --sky-soft: color-mix(in srgb, var(--sky) 14%, transparent);
+  --sky-line: color-mix(in srgb, var(--sky) 36%, transparent);
   --focus: var(--steel);
   --titlebar-h: 0px;
 }
@@ -219,17 +219,17 @@ html[data-theme="light"] {
   --surface-raise: rgba(15, 23, 42, 0.03);
   --shadow-ink: #121317;
   --on-emerald: #FFFFFF;
-  --teal: #0E8C7D;
+  --sky: #0B7FC2;
 }
 
 html[data-theme="dark"] {
   --surface-raise: rgba(255, 255, 255, 0.03);
   --shadow-ink: #000000;
   --on-emerald: #111114;
-  --teal: #2DD4BF;
+  --sky: #4FC1FF;
 }
 /* @scales:end */
-/* @tokens-sha256: ffe17d98572dfe41bd2e753e4611e5b4b6dec42a5b4b1d26ca4bcf86809c9960 */
+/* @tokens-sha256: 072e5b47c19e770152c84c8ab5ccd7c3b397b5fdd2b51f19ea82078ac42f7e55 */
 /* END GENERATED DESIGN TOKENS */
 
 *, *::before, *::after {
@@ -9136,7 +9136,7 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 /* Release stages (v110): one hue each, matching the session pills. Grey waits (brighter inside the next
-   batch), teal releases, red was left out, amber is paused for the owner. */
+   batch), sky blue releases, red was left out, amber is paused for the owner. */
 .ide-rl-pos.is-glyph .ui-icon {
   width: 11px;
   height: 11px;
@@ -9149,8 +9149,8 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 .ide-rl-row.is-releasing .ide-rl-pos {
-  color: var(--teal);
-  background: var(--teal-soft);
+  color: var(--sky);
+  background: var(--sky-soft);
 }
 
 .ide-rl-row.is-left .ide-rl-pos {
@@ -12463,7 +12463,7 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 /* Release pills (v110): one glyph and one hue per stage. Grey waits in line (brighter inside the next
-   batch), teal is releasing, green is live, red was left out, amber is paused for the owner. */
+   batch), sky blue is releasing, green is live, red was left out, amber is paused for the owner. */
 .ide-row-pill.rel-pill .ui-icon {
   flex-shrink: 0;
   stroke-width: 1.7;
@@ -12476,9 +12476,9 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 .ide-row-pill.rel-pill.is-releasing {
-  color: var(--teal);
-  background: var(--teal-soft);
-  border-color: var(--teal-line);
+  color: var(--sky);
+  background: var(--sky-soft);
+  border-color: var(--sky-line);
 }
 
 .ide-row-pill.rel-pill.is-live {
