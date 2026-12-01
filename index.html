@@ -9,11 +9,11 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=116">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=116">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=116">
-  <link rel="apple-touch-icon" href="icon-180.png?v=116">
-  <link rel="stylesheet" href="css/theo.css?v=116">
+  <link rel="manifest" href="manifest.json?v=117">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=117">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=117">
+  <link rel="apple-touch-icon" href="icon-180.png?v=117">
+  <link rel="stylesheet" href="css/theo.css?v=117">
   <script id="pre">
     (() => {
       try {
@@ -53,7 +53,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=116" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=117" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -81,7 +81,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=116" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=117" alt="" class="wco-titlebar-icon">
       <button type="button" class="wco-titlebar-search" id="wco-titlebar-search" data-open-cmd-palette="1" aria-label="Search sessions and commands (⌘K)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Search sessions and commands</span>
@@ -94,7 +94,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=116" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=117" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -223,7 +223,7 @@
 
           <div class="ide-search-wrap">
             <svg class="ide-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>
-            <input type="search" id="ide-sidebar-search" placeholder="Search sessions…" autocomplete="off" aria-label="Filter sidebar sessions">
+            <input type="search" id="ide-sidebar-search" placeholder="Search sessions and what was said…" autocomplete="off" aria-label="Filter sidebar sessions">
             <button type="button" class="ide-search-clear" id="ide-sidebar-search-clear" aria-label="Clear session search"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
           </div>
 
@@ -276,7 +276,7 @@
       <!-- Mobile & Compact Top Header -->
       <header class="mobile-topbar">
         <div class="mobile-brand">
-          <img src="icon.svg?v=116" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=117" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -440,7 +440,7 @@
               </div>
               <div class="search-input-wrap">
                 <svg class="search-svg" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                <input type="search" id="sess-search-input" placeholder="Search title, workspace, branch, model…" autocomplete="off">
+                <input type="search" id="sess-search-input" placeholder="Search sessions and what was said…" autocomplete="off">
               </div>
             </div>
 
@@ -561,6 +561,7 @@
           <!-- Split Workbench Body: Primary Conversation Column + Collapsible Right-Hand IDE Inspector -->
           <div class="chat-workbench-split" id="chat-workbench-split">
             <div class="chat-primary-col" id="chat-primary-col">
+              <div class="chat-search-nav-bar" id="chat-search-nav-bar" hidden></div>
               <!-- Conversation Stream -->
               <div class="chat-stream" id="chat-stream"></div>
 
@@ -862,7 +863,7 @@
     <div class="cmd-dialog">
       <div class="cmd-input-row">
         <svg class="cmd-search-icon" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input type="text" id="cmd-input" placeholder="Jump to session, repo, or run a remote THEO command…" autocomplete="off">
+        <input type="text" id="cmd-input" placeholder="Search sessions, what was said, repos, or commands…" autocomplete="off">
         <button type="button" class="cmd-esc" id="cmd-close">ESC</button>
       </div>
       <div class="brass-rule-single"></div>
@@ -924,13 +925,13 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=116"></script>
-  <script src="js/models.js?v=116"></script>
-  <script src="js/transport.js?v=116"></script>
-  <script src="js/sidebar.js?v=116"></script>
-  <script src="js/inspector.js?v=116"></script>
-  <script src="js/chat.js?v=116"></script>
-  <script src="js/views.js?v=116"></script>
-  <script src="js/app.js?v=116"></script>
+  <script src="js/endpoints.js?v=117"></script>
+  <script src="js/models.js?v=117"></script>
+  <script src="js/transport.js?v=117"></script>
+  <script src="js/sidebar.js?v=117"></script>
+  <script src="js/inspector.js?v=117"></script>
+  <script src="js/chat.js?v=117"></script>
+  <script src="js/views.js?v=117"></script>
+  <script src="js/app.js?v=117"></script>
 </body>
 </html>

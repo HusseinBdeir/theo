@@ -1148,6 +1148,7 @@
         const stampChanged = Boolean(prevStamp && rowStamp !== prevStamp);
         if (
           (isWorking || stampChanged) &&
+          !historicalThreadWindowById.has(tid) &&
           nowMs - (lastThreadDetailFetchAtById.get(tid) || 0) >= 950 &&
           nowMs - (lastThreadDetailReceivedAtById.get(tid) || 0) >= 800
         ) {
@@ -2501,7 +2502,8 @@
               if (
                 S.prefs.selectedThreadId &&
                 S.prefs.selectedThreadId !== '__new__' &&
-                !String(S.prefs.selectedThreadId).startsWith('draft-new-')
+                !String(S.prefs.selectedThreadId).startsWith('draft-new-') &&
+                !historicalThreadWindowById.has(S.prefs.selectedThreadId)
               ) {
                 fetchThreadDetail(S.prefs.selectedThreadId, S.pinnedNavProvider || '').catch(() => {});
               }
@@ -2681,33 +2683,73 @@
     }
   }
 
-  async function fetchThreadDetail(threadId, providerHint = '') {
-    if (S.isHeadlessBrowser || !threadId) return null;
+  const historicalThreadWindowById = new Map();
+
+  function clearHistoricalThreadWindow(threadId = '') {
+    if (threadId) historicalThreadWindowById.delete(threadId);
+    else historicalThreadWindowById.clear();
+  }
+
+  async function fetchThreadDetail(threadId, providerHint = '', opts = {}) {
+    const allowHeadlessMock = Boolean(
+      window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS
+    );
+    if ((S.isHeadlessBrowser && !allowHeadlessMock) || !threadId) return null;
     S.setBoundedMap(lastThreadDetailFetchAtById, threadId, Date.now());
     const matchedRow = (S.appState?.rows || []).find((r) => r && r.id === threadId);
-    const rowDeviceId = matchedRow?.deviceId || '';
+    const rowDeviceId = String(opts?.deviceId || matchedRow?.deviceId || '').trim();
     const isRemoteDeviceSession = Boolean(
       rowDeviceId && localWsDevice?.id && rowDeviceId !== localWsDevice.id
     );
     const hadAnyCachedTurns = Boolean(S.threadsCache[threadId]?.messages?.length);
+    const aroundByteOffset = Math.max(0, Number(opts?.aroundByteOffset || 0) || 0);
+    const aroundMessageId = String(opts?.aroundMessageId || '').trim();
+    const wantWindow = aroundByteOffset > 0 || Boolean(aroundMessageId);
+    if (!wantWindow && opts?.backgroundRefresh && historicalThreadWindowById.has(threadId)) {
+      return historicalThreadWindowById.get(threadId);
+    }
+    const effectiveLocalBase =
+      connMode === 'local' && localBridgeBase && !isRemoteDeviceSession
+        ? localBridgeBase
+        : !isRemoteDeviceSession && S.prefs.customBridgeUrl && allowHeadlessMock
+          ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
+          : '';
 
-    if (connMode === 'local' && localBridgeBase && !isRemoteDeviceSession) {
+    const applyLoadedThread = (threadObj) => {
+      if (!threadObj || typeof threadObj !== 'object') return null;
+      S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
+      if (threadObj.isHistoricalWindow) {
+        S.setBoundedMap(historicalThreadWindowById, threadId, threadObj, 12);
+        if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
+          S.renderChatView(false);
+        }
+        return threadObj;
+      }
+      if (!wantWindow) {
+        historicalThreadWindowById.delete(threadId);
+      }
+      mergeRemoteThreads({ [threadId]: threadObj }, { markFresh: true });
+      persistCache();
+      if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
+        S.renderChatView(!hadAnyCachedTurns);
+      } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === threadId) {
+        S.renderSplitWatchPane();
+      }
+      return S.threadsCache[threadId];
+    };
+
+    if (effectiveLocalBase) {
       try {
+        const winParams =
+          (aroundByteOffset > 0 ? `&aroundByteOffset=${encodeURIComponent(String(aroundByteOffset))}` : '') +
+          (aroundMessageId ? `&aroundMessageId=${encodeURIComponent(aroundMessageId)}` : '');
         const res = await authFetchLocal(
-          `${localBridgeBase}/api/thread?id=${encodeURIComponent(threadId)}&provider=${encodeURIComponent(providerHint)}`
+          `${effectiveLocalBase}/api/thread?id=${encodeURIComponent(threadId)}&provider=${encodeURIComponent(providerHint)}${winParams}`
         );
         if (res.ok) {
           const data = await res.json();
           if (data?.thread) {
-            S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
-            mergeRemoteThreads({ [threadId]: data.thread }, { markFresh: true });
-            persistCache();
-            if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
-              S.renderChatView(!hadAnyCachedTurns);
-            } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === threadId) {
-              S.renderSplitWatchPane();
-            }
-            return S.threadsCache[threadId];
+            return applyLoadedThread(data.thread);
           }
         }
       } catch {}
@@ -2715,12 +2757,15 @@
 
     if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
       try {
+        const rpcCmd = { type: 'getThread', id: threadId, threadId, provider: providerHint };
+        if (aroundByteOffset > 0) rpcCmd.aroundByteOffset = aroundByteOffset;
+        if (aroundMessageId) rpcCmd.aroundMessageId = aroundMessageId;
         const rpcOut = await sendWsRpc(
           edgeWs,
           {
             type: 'rpc_cmd',
             targetDeviceId: rowDeviceId,
-            cmd: { type: 'getThread', id: threadId, threadId, provider: providerHint }
+            cmd: rpcCmd
           },
           6500
         );
@@ -2729,20 +2774,12 @@
           rpcOut?.thread ||
           (Array.isArray(rpcOut?.result?.messages) ? rpcOut.result : null);
         if (threadObj) {
-          S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
-          mergeRemoteThreads({ [threadId]: threadObj }, { markFresh: true });
-          persistCache();
-          if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
-            S.renderChatView(!hadAnyCachedTurns);
-          } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === threadId) {
-            S.renderSplitWatchPane();
-          }
-          return S.threadsCache[threadId];
+          return applyLoadedThread(threadObj);
         }
       } catch {}
     }
 
-    if (cloudCfg.url && cloudCfg.key) {
+    if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser) {
       const cached = S.threadsCache[threadId];
       const hasMessages = Array.isArray(cached?.messages) && cached.messages.length > 0;
       const lastReq = pendingThreadRequests.get(threadId) || 0;
@@ -2765,7 +2802,390 @@
           .catch(() => {});
       }
     }
-    return S.threadsCache[threadId] || null;
+    return (wantWindow ? historicalThreadWindowById.get(threadId) : null) || S.threadsCache[threadId] || null;
+  }
+
+  let transcriptSearchState = {
+    query: '',
+    includeOutput: false,
+    loading: false,
+    results: [],
+    hitBySessionId: new Map(),
+    offlineHosts: [],
+    reqSeq: 0
+  };
+  let transcriptSearchTimer = null;
+
+  function buildClientSnippetParts(rawText, rawQuery, queryTokens) {
+    const clean = String(rawText || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!clean) return { before: '', match: '', after: '' };
+    const lower = clean.toLowerCase();
+    const qLower = String(rawQuery || '').trim().toLowerCase();
+    let idx = qLower.length >= 2 ? lower.indexOf(qLower) : -1;
+    let len = idx >= 0 ? qLower.length : 0;
+    if (idx < 0 && Array.isArray(queryTokens)) {
+      for (const tok of queryTokens) {
+        const tIdx = lower.indexOf(tok);
+        if (tIdx >= 0 && (idx < 0 || tIdx < idx)) {
+          idx = tIdx;
+          len = tok.length;
+        }
+      }
+    }
+    if (idx < 0) return { before: clean.slice(0, 140), match: '', after: clean.length > 140 ? '…' : '' };
+    const start = Math.max(0, idx - 46);
+    const end = Math.min(clean.length, idx + len + 94);
+    const prefix = start > 0 ? '…' : '';
+    const suffix = end < clean.length ? '…' : '';
+    return {
+      before: prefix + clean.slice(start, idx),
+      match: clean.slice(idx, idx + len),
+      after: clean.slice(idx + len, end) + suffix
+    };
+  }
+
+  function searchLocalCachedThreadsFallback(query, opts = {}) {
+    const q = String(query || '').trim();
+    const qLower = q.toLowerCase();
+    const tokens = Array.from(new Set(qLower.split(/\s+/).filter((w) => w.length >= 2)));
+    if (!q || (qLower.length < 3 && tokens.length === 0)) return [];
+    const includeOutput = Boolean(opts.includeOutput);
+    const provider = opts.provider === 'claude' || opts.provider === 'antigravity' ? opts.provider : 'all';
+    const deviceId = String(opts.deviceId || 'all').trim();
+    const hideDesktop = Boolean(opts.hideClaudeDesktop);
+    const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
+    const out = [];
+
+    for (const [sid, thread] of Object.entries(S.threadsCache || {})) {
+      if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) continue;
+      const row = rowsById.get(sid);
+      const prov = thread.provider === 'claude' || row?.provider === 'claude' ? 'claude' : 'antigravity';
+      if (provider !== 'all' && prov !== provider) continue;
+      const devId = row?.deviceId || thread.deviceId || '';
+      if (deviceId && deviceId !== 'all' && devId && devId !== deviceId) continue;
+      if (hideDesktop && row && S.isClaudeDesktopRow?.(row) && !row.open) continue;
+
+      let matchCount = 0;
+      let hasUserHit = false;
+      let hasExactHit = false;
+      let bestScore = -1;
+      let bestHit = null;
+      const hits = [];
+
+      thread.messages.forEach((m, idx) => {
+        if (!m || !m.role || m.role === 'checkpoint') return;
+        const text = String(m.text || m.content || '');
+        const outText =
+          includeOutput && Array.isArray(m.toolCalls)
+            ? m.toolCalls.map((tc) => `${tc.name || ''} ${tc.command || ''} ${tc.snippet || tc.diff || tc.output || tc.result || ''}`).join(' ')
+            : '';
+        const textL = text.toLowerCase();
+        const outL = outText.toLowerCase();
+        let inOutput = false;
+        let hay = text;
+        let hayL = textL;
+        const matchesHay = (sL) => sL.includes(qLower) || (tokens.length > 0 && tokens.every((t) => sL.includes(t)));
+        if (!matchesHay(textL)) {
+          if (includeOutput && outL && matchesHay(outL)) {
+            inOutput = true;
+            hay = outText;
+            hayL = outL;
+          } else {
+            return;
+          }
+        }
+        const exact = hayL.includes(qLower);
+        const isUser = m.role === 'user';
+        const score = (exact ? 100 : 20) + (isUser ? 40 : inOutput ? 5 : 20);
+        matchCount += 1;
+        if (isUser) hasUserHit = true;
+        if (exact) hasExactHit = true;
+        const h = {
+          messageId: String(m.id || ''),
+          role: m.role,
+          turnOrd: idx,
+          byteOffset: Number(m.byteOffset || 0),
+          snippet: buildClientSnippetParts(hay, q, tokens),
+          inOutput
+        };
+        if (hits.length < 24) hits.push(h);
+        if (!bestHit || score > bestScore) {
+          bestScore = score;
+          bestHit = h;
+        }
+      });
+
+      if (bestHit) {
+        out.push({
+          sessionId: sid,
+          provider: prov,
+          deviceId: devId || 'cached',
+          deviceName: row?.deviceName || thread.deviceName || 'Cached',
+          title: row?.title || thread.title || sid.slice(0, 8),
+          folder: row?.folder || thread.folder || '',
+          branch: row?.branch || '',
+          model: row?.model || '',
+          archived: Boolean(row?.archived),
+          lastActivityMs: Number(thread.updatedAt || row?.at || 0),
+          matchCount,
+          hasUserHit,
+          hasExactHit,
+          bestScore,
+          bestHit,
+          hits
+        });
+      }
+    }
+    return out;
+  }
+
+  function refreshSearchSurfaces() {
+    S.renderIdeSidebar?.();
+    S.renderSessionsView?.();
+    const cmdModal = S.$('cmd-modal');
+    if (cmdModal && !cmdModal.hidden) {
+      S.renderCommandPaletteResults?.(S.$('cmd-input')?.value || '');
+    }
+  }
+
+  function applyTranscriptSearchResults(reqSeq, query, includeOutput, rawResults, offlineHosts, loading) {
+    if (Number(reqSeq) !== Number(transcriptSearchState.reqSeq)) return;
+    const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
+    const dedup = new Map();
+    for (const item of Array.isArray(rawResults) ? rawResults : []) {
+      if (!item || !item.sessionId) continue;
+      const row = rowsById.get(item.sessionId);
+      const merged = {
+        ...item,
+        provider: item.provider === 'claude' || row?.provider === 'claude' ? 'claude' : 'antigravity',
+        title: row?.title || item.title || item.fallbackTitle || item.sessionId.slice(0, 8),
+        folder: row?.folder || item.folder || '',
+        branch: row?.branch || item.branch || '',
+        model: row?.model || item.model || '',
+        archived: typeof row?.archived === 'boolean' ? row.archived : Boolean(item.archived),
+        claudeDesktop: row ? Boolean(S.isClaudeDesktopRow?.(row)) : Boolean(item.claudeDesktop),
+        deviceId: item.deviceId || row?.deviceId || '',
+        deviceName: item.deviceName || row?.deviceName || '',
+        lastActivityMs: Math.max(
+          Number(item.lastActivityMs || 0),
+          Number(row?.at || 0) > 0 && Number(row?.at || 0) < 1e12 ? Number(row.at) * 1000 : Number(row?.at || 0)
+        )
+      };
+      const prev = dedup.get(merged.sessionId);
+      if (
+        !prev ||
+        Number(merged.bestScore || 0) > Number(prev.bestScore || 0) ||
+        Number(merged.lastActivityMs || 0) > Number(prev.lastActivityMs || 0)
+      ) {
+        dedup.set(merged.sessionId, merged);
+      }
+    }
+    const sorted = Array.from(dedup.values()).sort(
+      (a, b) =>
+        (b.hasExactHit ? 1 : 0) - (a.hasExactHit ? 1 : 0) ||
+        (b.hasUserHit ? 1 : 0) - (a.hasUserHit ? 1 : 0) ||
+        Number(b.bestScore || 0) - Number(a.bestScore || 0) ||
+        Number(b.lastActivityMs || 0) - Number(a.lastActivityMs || 0)
+    );
+    const hitBySessionId = new Map(sorted.map((r) => [r.sessionId, r]));
+    transcriptSearchState = {
+      query,
+      includeOutput: Boolean(includeOutput),
+      loading: Boolean(loading),
+      results: sorted,
+      hitBySessionId,
+      offlineHosts: Array.isArray(offlineHosts) ? offlineHosts : [],
+      reqSeq
+    };
+    refreshSearchSurfaces();
+  }
+
+  async function requestTranscriptSearch(rawQuery, opts = {}) {
+    const query = String(rawQuery || '').trim();
+    const includeOutput =
+      typeof opts.includeOutput === 'boolean'
+        ? opts.includeOutput
+        : Boolean(transcriptSearchState.includeOutput);
+    const reqSeq = Number(transcriptSearchState.reqSeq || 0) + 1;
+
+    if (query.length < 3) {
+      transcriptSearchState = {
+        query: '',
+        includeOutput: false,
+        loading: false,
+        results: [],
+        hitBySessionId: new Map(),
+        offlineHosts: [],
+        reqSeq
+      };
+      refreshSearchSurfaces();
+      return transcriptSearchState;
+    }
+
+    const cmdOpen = Boolean(S.$('cmd-modal') && !S.$('cmd-modal').hidden);
+    const provider =
+      opts.provider ||
+      (cmdOpen ? 'all' : S.prefs.activeTab === 'sessions' ? S.prefs.sessProvider : S.prefs.sidebarProvider) ||
+      'all';
+    const deviceId = S.prefs.selectedDeviceFilter || 'all';
+    const hideClaudeDesktop = Boolean(S.appState?.hideClaudeDesktop);
+
+    transcriptSearchState = {
+      query,
+      includeOutput,
+      loading: true,
+      results: transcriptSearchState.query.toLowerCase() === query.toLowerCase() ? transcriptSearchState.results : [],
+      hitBySessionId:
+        transcriptSearchState.query.toLowerCase() === query.toLowerCase()
+          ? transcriptSearchState.hitBySessionId
+          : new Map(),
+      offlineHosts: [],
+      reqSeq
+    };
+    refreshSearchSurfaces();
+
+    const allowHeadlessMock = Boolean(
+      window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS
+    );
+    const effectiveLocalBase =
+      connMode === 'local' && localBridgeBase
+        ? localBridgeBase
+        : S.prefs.customBridgeUrl && allowHeadlessMock
+          ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
+          : '';
+
+    if (effectiveLocalBase && (!S.isHeadlessBrowser || allowHeadlessMock)) {
+      try {
+        const qs = new URLSearchParams();
+        qs.set('q', query);
+        qs.set('scope', 'fleet');
+        if (includeOutput) qs.set('includeOutput', '1');
+        if (provider && provider !== 'all') qs.set('provider', provider);
+        if (deviceId && deviceId !== 'all') qs.set('deviceId', deviceId);
+        if (hideClaudeDesktop) qs.set('hideClaudeDesktop', '1');
+        const res = await authFetchLocal(`${effectiveLocalBase}/api/search-sessions?${qs.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok) {
+            applyTranscriptSearchResults(
+              reqSeq,
+              query,
+              includeOutput,
+              data.results || [],
+              data.offlineHosts || [],
+              false
+            );
+            return transcriptSearchState;
+          }
+        }
+      } catch {}
+    }
+
+    if ((!S.isHeadlessBrowser || window.__THEO_ALLOW_MOCK_WS) && edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
+      const fleetDevs = getUnifiedFleetDevices().filter((d) => d && d.id);
+      const targets =
+        deviceId && deviceId !== 'all'
+          ? fleetDevs.filter((d) => d.id === deviceId)
+          : fleetDevs;
+      const rpcTargets = targets.length > 0 ? targets : [{ id: 'edge_cache', name: 'Cloud Cache' }];
+      const accResults = [];
+      const accOffline = [];
+      let pending = rpcTargets.length;
+
+      await Promise.all(
+        rpcTargets.map(async (dev) => {
+          try {
+            const rpcOut = await sendWsRpc(
+              edgeWs,
+              {
+                type: 'rpc_cmd',
+                targetDeviceId: dev.id,
+                cmd: {
+                  type: 'searchSessions',
+                  query,
+                  includeOutput,
+                  provider,
+                  hideClaudeDesktop,
+                  limit: 40
+                }
+              },
+              2800
+            );
+            const payload = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
+            if (payload && payload.ok) {
+              if (payload.offlineHost || payload.cached) {
+                if (dev.id !== 'edge_cache') {
+                  accOffline.push({
+                    deviceId: dev.id,
+                    deviceName: dev.name || dev.id,
+                    mode: 'recent_only'
+                  });
+                }
+              }
+              for (const r of payload.results || []) {
+                accResults.push({
+                  ...r,
+                  deviceId: r.deviceId || (dev.id === 'edge_cache' ? '' : dev.id),
+                  deviceName: r.deviceName || (dev.id === 'edge_cache' ? '' : dev.name || dev.id)
+                });
+              }
+            } else if (dev.id !== 'edge_cache') {
+              accOffline.push({
+                deviceId: dev.id,
+                deviceName: dev.name || dev.id,
+                mode: 'names_only'
+              });
+            }
+          } catch {
+            if (dev.id !== 'edge_cache') {
+              accOffline.push({
+                deviceId: dev.id,
+                deviceName: dev.name || dev.id,
+                mode: 'names_only'
+              });
+            }
+          } finally {
+            pending -= 1;
+            applyTranscriptSearchResults(reqSeq, query, includeOutput, accResults, accOffline, pending > 0);
+          }
+        })
+      );
+      return transcriptSearchState;
+    }
+
+    const fallbackResults = searchLocalCachedThreadsFallback(query, {
+      includeOutput,
+      provider,
+      deviceId,
+      hideClaudeDesktop
+    });
+    const devs = getUnifiedFleetDevices().filter(
+      (d) => d && d.id && (!deviceId || deviceId === 'all' || d.id === deviceId)
+    );
+    const cachedDevIds = new Set(fallbackResults.map((r) => r.deviceId).filter(Boolean));
+    const offlineHosts = devs.map((d) => ({
+      deviceId: d.id,
+      deviceName: d.name || d.id,
+      mode: cachedDevIds.has(d.id) || Object.keys(S.threadsCache || {}).length > 0 ? 'recent_only' : 'names_only'
+    }));
+    applyTranscriptSearchResults(reqSeq, query, includeOutput, fallbackResults, offlineHosts, false);
+    return transcriptSearchState;
+  }
+
+  function scheduleTranscriptSearch(rawQuery, opts = {}) {
+    if (transcriptSearchTimer) {
+      clearTimeout(transcriptSearchTimer);
+      transcriptSearchTimer = null;
+    }
+    const q = String(rawQuery || '').trim();
+    if (q.length < 3 || opts.immediate) {
+      requestTranscriptSearch(q, opts).catch(() => {});
+      return;
+    }
+    transcriptSearchTimer = setTimeout(() => {
+      transcriptSearchTimer = null;
+      requestTranscriptSearch(q, opts).catch(() => {});
+    }, 180);
   }
 
   const inlineImageUrlCache = new Map();
@@ -4427,6 +4847,7 @@
     handleAccountSignInAct,
     hasAnyPairingCredentials,
     hasLiveAttachmentTransport,
+    historicalThreadWindowById,
     hostSnapshotsByDevice,
     initialNoSse,
     lastPrewarmHintById,
@@ -4448,9 +4869,11 @@
     renderOutboxBadge,
     renderQuickPairOnboardingCardHtml,
     renderTheoMigrationBannerHtml,
+    requestTranscriptSearch,
     resetTransportsForFreshPairing,
     sanitizeFleetUnsavedWork,
     saveEdgeRelayConfig,
+    scheduleTranscriptSearch,
     sendWsRpc,
     startAccountSignIn,
     storeHostSnapshotEntry,
@@ -4481,6 +4904,7 @@
     pwaReadyCardOpen: { get: () => pwaReadyCardOpen, set: (v) => { pwaReadyCardOpen = v; }, enumerable: true, configurable: true },
     pulseReleaseCardOpen: { get: () => pulseReleaseCardOpen, set: (v) => { pulseReleaseCardOpen = v; }, enumerable: true, configurable: true },
     showQuickPairLinkFallback: { get: () => showQuickPairLinkFallback, set: (v) => { showQuickPairLinkFallback = v; }, enumerable: true, configurable: true },
+    transcriptSearchState: { get: () => transcriptSearchState, set: (v) => { transcriptSearchState = v; }, enumerable: true, configurable: true },
     wsRenderSeq: { get: () => wsRenderSeq, set: (v) => { wsRenderSeq = v; }, enumerable: true, configurable: true }
   });
 

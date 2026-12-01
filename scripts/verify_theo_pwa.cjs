@@ -247,6 +247,18 @@ function startStaticServer(rootDir) {
           });
           return;
         }
+        if (u.pathname === '/api/search-sessions' && typeof srv.mockSearchHandler === 'function') {
+          const out = srv.mockSearchHandler(u.searchParams);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(out));
+          return;
+        }
+        if (u.pathname === '/api/thread' && typeof srv.mockThreadHandler === 'function') {
+          const thr = srv.mockThreadHandler(u.searchParams);
+          res.writeHead(thr ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(thr ? { ok: true, thread: thr } : { ok: false, error: 'Thread not found' }));
+          return;
+        }
         let rel = decodeURIComponent(u.pathname);
         if (rel === '/' || rel === '') rel = '/index.html';
         const filePath = path.resolve(rootDir, '.' + rel);
@@ -12350,6 +12362,468 @@ async function main() {
         await new Promise((r) => mockEdge36Srv.close(r));
         srv.mockStatePayload = null;
         srv.mockPreviewThumbs = null;
+      }
+    }
+
+    // Adversarial #37: Full-text session transcript search ("Mentioned in conversation"), output pill, Command Palette >20 pool & windowed jump bar
+    {
+      const rows37 = [
+        {
+          id: 's37-name',
+          provider: 'claude',
+          title: 'Zenithmarker Setup Title',
+          folder: 'theo-hub',
+          model: 'Claude Opus 4.5',
+          status: 'done',
+          deviceId: 'pc-1',
+          deviceName: 'Home',
+          at: Date.now() - 60000
+        },
+        {
+          id: 's37-hist',
+          provider: 'claude',
+          title: 'Early Architecture Review',
+          folder: 'bhfirms',
+          model: 'Claude Sonnet 4.5',
+          status: 'done',
+          deviceId: 'pc-1',
+          deviceName: 'Home',
+          at: Date.now() - 120000
+        },
+        {
+          id: 's37-archived',
+          provider: 'antigravity',
+          title: 'Archived Legacy Audit',
+          folder: 'isabi',
+          model: 'Gemini 3.1 Pro',
+          status: 'done',
+          archived: true,
+          deviceId: 'pc-2',
+          deviceName: 'Office',
+          at: Date.now() - 3600000
+        },
+        {
+          id: 's37-output',
+          provider: 'antigravity',
+          title: 'Build Log Diagnostics',
+          folder: 'theo',
+          model: 'Gemini 3.1 Pro',
+          status: 'done',
+          deviceId: 'pc-1',
+          deviceName: 'Home',
+          at: Date.now() - 180000
+        }
+      ];
+      for (let i = 0; i < 22; i += 1) {
+        rows37.push({
+          id: `s37-pad-${i}`,
+          provider: i % 2 === 0 ? 'antigravity' : 'claude',
+          title: `Routine Task #${i}`,
+          folder: 'bhfirms',
+          model: 'Claude Sonnet 4.5',
+          status: 'done',
+          deviceId: 'pc-1',
+          deviceName: 'Home',
+          at: Date.now() - (i + 5) * 60000
+        });
+      }
+      rows37.push({
+        id: 's37-beyond20',
+        provider: 'claude',
+        title: 'BeyondTwentyDeepMatch',
+        folder: 'theo',
+        model: 'Claude Opus 4.5',
+        status: 'done',
+        deviceId: 'pc-1',
+        deviceName: 'Home',
+        at: Date.now() - 9000000
+      });
+
+      const p37Payload = {
+        total: rows37.length,
+        devices: [
+          { id: 'pc-1', name: 'Home', online: true },
+          { id: 'pc-2', name: 'Office', online: false }
+        ],
+        groups: [],
+        rows: rows37
+      };
+      const threads37Tail = {
+        's37-name': {
+          id: 's37-name',
+          provider: 'claude',
+          title: 'Zenithmarker Setup Title',
+          messages: [{ id: 'm37-n1', role: 'user', text: 'Let us verify zenithmarker config.' }]
+        },
+        's37-hist': {
+          id: 's37-hist',
+          provider: 'claude',
+          title: 'Early Architecture Review',
+          messages: [
+            { id: 'm37-tail-1', role: 'user', text: 'Latest turn without keyword.' },
+            { id: 'm37-tail-2', role: 'assistant', text: 'Recent summary completed.' }
+          ]
+        },
+        's37-output': {
+          id: 's37-output',
+          provider: 'antigravity',
+          title: 'Build Log Diagnostics',
+          messages: [
+            { id: 'm37-o1', role: 'user', text: 'Run build check' },
+            {
+              id: 'm37-o2',
+              role: 'assistant',
+              text: 'Command completed.',
+              toolCalls: [{ name: 'run_command', command: 'npm test', snippet: 'STDOUT: deepoutputneedle37 ok' }]
+            }
+          ]
+        }
+      };
+
+      const searchQueries37 = [];
+      const threadReq37 = [];
+      try {
+        srv.mockStatePayload = p37Payload;
+        srv.mockSearchHandler = (sp) => {
+          const q = String(sp.get('q') || '').trim();
+          const incOut = sp.get('includeOutput') === '1';
+          const prov = String(sp.get('provider') || 'all');
+          searchQueries37.push({ q, incOut, prov });
+          const hits = [];
+          if (/zenithmarker/i.test(q)) {
+            hits.push(
+              {
+                sessionId: 's37-name',
+                provider: 'claude',
+                deviceId: 'pc-1',
+                deviceName: 'Home',
+                title: 'Zenithmarker Setup Title',
+                folder: 'theo-hub',
+                matchCount: 2,
+                hasUserHit: true,
+                hasExactHit: true,
+                bestScore: 200,
+                lastActivityMs: Date.now() - 60000,
+                bestHit: {
+                  messageId: 'm37-n1',
+                  role: 'user',
+                  turnOrd: 0,
+                  byteOffset: 0,
+                  snippet: { before: 'Let us verify ', match: 'zenithmarker', after: ' config.' },
+                  inOutput: false
+                },
+                hits: [
+                  { messageId: 'm37-n1', role: 'user', turnOrd: 0, byteOffset: 0, inOutput: false }
+                ]
+              },
+              {
+                sessionId: 's37-hist',
+                provider: 'claude',
+                deviceId: 'pc-1',
+                deviceName: 'Home',
+                title: 'Early Architecture Review',
+                folder: 'bhfirms',
+                matchCount: 2,
+                hasUserHit: true,
+                hasExactHit: true,
+                bestScore: 180,
+                lastActivityMs: Date.now() - 120000,
+                bestHit: {
+                  messageId: 'm37-h1',
+                  role: 'user',
+                  turnOrd: 2,
+                  byteOffset: 4200,
+                  snippet: { before: 'Check ', match: 'zenithmarker', after: ' before merge.' },
+                  inOutput: false
+                },
+                hits: [
+                  { messageId: 'm37-h1', role: 'user', turnOrd: 2, byteOffset: 4200, inOutput: false },
+                  { messageId: 'm37-h2', role: 'assistant', turnOrd: 3, byteOffset: 4500, inOutput: false }
+                ]
+              },
+              {
+                sessionId: 's37-archived',
+                provider: 'antigravity',
+                deviceId: 'pc-2',
+                deviceName: 'Office',
+                title: 'Archived Legacy Audit',
+                folder: 'isabi',
+                archived: true,
+                matchCount: 1,
+                hasUserHit: false,
+                hasExactHit: true,
+                bestScore: 120,
+                lastActivityMs: Date.now() - 3600000,
+                bestHit: {
+                  messageId: 'm37-a1',
+                  role: 'assistant',
+                  turnOrd: 1,
+                  byteOffset: 100,
+                  snippet: { before: 'Older ', match: 'zenithmarker', after: ' log note.' },
+                  inOutput: false
+                },
+                hits: [
+                  { messageId: 'm37-a1', role: 'assistant', turnOrd: 1, byteOffset: 100, inOutput: false }
+                ]
+              }
+            );
+          }
+          if (/deepoutputneedle37/i.test(q) && incOut) {
+            hits.push({
+              sessionId: 's37-output',
+              provider: 'antigravity',
+              deviceId: 'pc-1',
+              deviceName: 'Home',
+              title: 'Build Log Diagnostics',
+              folder: 'theo',
+              matchCount: 1,
+              hasUserHit: false,
+              hasExactHit: true,
+              bestScore: 110,
+              lastActivityMs: Date.now() - 180000,
+              bestHit: {
+                messageId: 'm37-o2',
+                role: 'assistant',
+                turnOrd: 1,
+                byteOffset: 0,
+                snippet: { before: 'STDOUT: ', match: 'deepoutputneedle37', after: ' ok' },
+                inOutput: true
+              },
+              hits: [{ messageId: 'm37-o2', role: 'assistant', turnOrd: 1, byteOffset: 0, inOutput: true }]
+            });
+          }
+          const filt = hits.filter((h) => prov === 'all' || h.provider === prov);
+          return {
+            ok: true,
+            query: q,
+            includeOutput: incOut,
+            results: filt,
+            offlineHosts: [{ deviceId: 'pc-2', deviceName: 'Office', mode: 'recent_only' }]
+          };
+        };
+        srv.mockThreadHandler = (sp) => {
+          const tid = String(sp.get('id') || '');
+          const off = Number(sp.get('aroundByteOffset') || 0);
+          const mid = String(sp.get('aroundMessageId') || '');
+          threadReq37.push({ tid, off, mid });
+          if (tid === 's37-hist' && (off > 0 || mid)) {
+            return {
+              id: 's37-hist',
+              provider: 'claude',
+              title: 'Early Architecture Review',
+              isHistoricalWindow: true,
+              messages: [
+                { id: 'm37-h1', role: 'user', text: 'First hit on zenithmarker in early turn.' },
+                { id: 'm37-h2', role: 'assistant', text: 'Second hit on zenithmarker in assistant reply.' }
+              ]
+            };
+          }
+          return threads37Tail[tid] || null;
+        };
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await evalJs(`((snapJson, threadsJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const threads = JSON.parse(threadsJson);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.theme = 'dark';
+          prefs.themeUserSet = true;
+          prefs.palette = 'graphite';
+          prefs.activeTab = 'chat';
+          prefs.sidebarFilter = 'working';
+          prefs.sidebarProvider = 'all';
+          prefs.selectedDeviceFilter = 'all';
+          prefs.selectedThreadId = 's37-name';
+          prefs.openEditorTabs = ['s37-name'];
+          prefs.customBridgeUrl = originUrl;
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__p37Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(p37Payload))}, ${JSON.stringify(JSON.stringify(threads37Tail))}, ${JSON.stringify(baseUrl)})`);
+
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const rdy = await evalJs(`Boolean(!window.__p37Old && document.readyState === 'complete' && document.getElementById('ide-sidebar-search'))`).catch(() => false);
+          if (rdy) break;
+        }
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; })()`);
+
+        // First render with 'all' filter so pre-existing .ide-tree-row nodes populate #ide-sidebar-tree,
+        // then switch to 'working' (0 name matches) and search -> verifies stale tree nodes clear above Mentioned band.
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 120));
+        const preTreeRowCount = await evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length`);
+        assert.ok(preTreeRowCount > 0, 'Precondition: #ide-sidebar-tree should have unsearched rows before filtering');
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click();
+          const inp = document.getElementById('ide-sidebar-search');
+          inp.value = 'zenithmarker';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        let desktopDiag = null;
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          desktopDiag = await evalJs(`(() => {
+            const band = document.querySelector('#ide-sidebar-tree .ide-search-band');
+            const hits = band ? Array.from(band.querySelectorAll('.ide-search-hit-row')) : [];
+            const arc = hits.find((h) => h.dataset.openSearchHit === 's37-archived');
+            const note = band?.querySelector('.search-offline-note')?.textContent || '';
+            const outBtn = band?.querySelector('[data-toggle-search-output]');
+            return {
+              bandHeader: band?.querySelector('.search-band-header')?.textContent || '',
+              staleTreeCount: document.querySelectorAll('#ide-sidebar-tree .ide-tree-row, #ide-sidebar-tree .ide-tree-group, #ide-sidebar-tree .ide-tree-empty').length,
+              hitIds: hits.map((h) => h.dataset.openSearchHit),
+              hasArchivedDimmed: Boolean(arc && arc.classList.contains('is-archived')),
+              note,
+              outLabel: outBtn?.textContent || '',
+              titlesFound: document.querySelectorAll('#ide-sidebar-tree [title]').length
+            };
+          })()`);
+          if (desktopDiag && desktopDiag.hitIds.includes('s37-hist')) break;
+        }
+        assert.strictEqual(desktopDiag.staleTreeCount, 0, `reconcileIdeTreeDOM must clear stale rows/groups/empty when 0 name matches exist: ${JSON.stringify(desktopDiag)}`);
+        assert.ok(desktopDiag.hitIds.includes('s37-hist'), `Desktop Mentioned band must ignore 'working' filter: ${JSON.stringify(desktopDiag)}`);
+        assert.ok(desktopDiag.hitIds.includes('s37-archived') && desktopDiag.hasArchivedDimmed, 'Archived session must appear dimmed in Mentioned band');
+        assert.ok(/1 PC offline/i.test(desktopDiag.note), `Expected offline PC note, got: ${desktopDiag.note}`);
+        assert.strictEqual(desktopDiag.titlesFound, 0, 'Must never add native [title] attributes');
+
+        // Also check Name-match 'N in chat' pill when sidebarFilter is 'all'
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 150));
+        const inChatPillTxt = await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s37-name"] .search-in-chat-pill')?.textContent || ''`);
+        assert.strictEqual(inChatPillTxt, '2 in chat');
+
+        // Toggle "+ Search command output too" pill on an output-only query
+        await evalJs(`(() => {
+          const inp = document.getElementById('ide-sidebar-search');
+          inp.value = 'deepoutputneedle37';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await new Promise((r) => setTimeout(r, 320));
+        const beforeOutToggle = await evalJs(`document.querySelector('#ide-sidebar-tree [data-open-search-hit="s37-output"]')?.dataset?.openSearchHit || ''`);
+        assert.strictEqual(beforeOutToggle, '', 'Output-only query must not return output hit before pill toggle');
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-tree [data-toggle-search-output]')?.click();
+        })()`);
+        let afterOutToggle = '';
+        let outPressed = '';
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          afterOutToggle = await evalJs(`document.querySelector('#ide-sidebar-tree [data-open-search-hit="s37-output"]')?.dataset?.openSearchHit || ''`);
+          outPressed = await evalJs(`document.querySelector('#ide-sidebar-tree [data-toggle-search-output]')?.getAttribute('aria-pressed') || ''`);
+          if (afterOutToggle === 's37-output' && outPressed === 'true') break;
+        }
+        assert.strictEqual(afterOutToggle, 's37-output');
+        assert.strictEqual(outPressed, 'true');
+
+        // Click output hit -> auto-opens <details class="code-step-card"> and highlights <mark class="chat-search-mark">
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-tree [data-open-search-hit="s37-output"]')?.click(); })()`);
+        let outJumpDiag = null;
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          outJumpDiag = await evalJs(`(() => ({
+            openDetails: document.querySelectorAll('#chat-stream details[open]').length,
+            marks: document.querySelectorAll('#chat-stream mark.chat-search-mark').length
+          }))()`);
+          if (outJumpDiag.marks > 0 && outJumpDiag.openDetails > 0) break;
+        }
+        assert.ok(outJumpDiag.marks > 0 && outJumpDiag.openDetails > 0, `Output hit must open <details> and highlight: ${JSON.stringify(outJumpDiag)}`);
+
+        // Re-search zenithmarker and jump into historical window s37-hist
+        await evalJs(`(() => {
+          const inp = document.getElementById('ide-sidebar-search');
+          inp.value = 'zenithmarker';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await new Promise((r) => setTimeout(r, 320));
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-tree [data-open-search-hit="s37-hist"]')?.click(); })()`);
+        let jumpBarDiag = null;
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          jumpBarDiag = await evalJs(`(() => {
+            const bar = document.getElementById('chat-search-nav-bar');
+            const marks = Array.from(document.querySelectorAll('#chat-stream mark.chat-search-mark'));
+            return {
+              visible: Boolean(bar && !bar.hidden),
+              label: bar?.querySelector('.chat-search-nav-label')?.textContent || '',
+              hasJumpLatest: Boolean(bar?.querySelector('[data-chat-search-nav="latest"]')),
+              marksCount: marks.length,
+              curCount: marks.filter((m) => m.classList.contains('is-current')).length
+            };
+          })()`);
+          if (jumpBarDiag.visible && jumpBarDiag.marksCount >= 2 && jumpBarDiag.hasJumpLatest) break;
+        }
+        assert.strictEqual(jumpBarDiag.visible, true);
+        assert.strictEqual(jumpBarDiag.label, 'Match 1 of 2');
+        assert.strictEqual(jumpBarDiag.hasJumpLatest, true);
+        assert.ok(threadReq37.some((r) => r.tid === 's37-hist' && r.off === 4200 && r.mid === 'm37-h1'), 'Must pass aroundByteOffset & aroundMessageId');
+
+        // Step next match -> Match 2 of 2, then close search bar
+        await evalJs(`(() => { document.querySelector('[data-chat-search-nav="next"]')?.click(); })()`);
+        await new Promise((r) => setTimeout(r, 100));
+        const nextLbl = await evalJs(`document.querySelector('#chat-search-nav-bar .chat-search-nav-label')?.textContent || ''`);
+        assert.strictEqual(nextLbl, 'Match 2 of 2');
+        await evalJs(`(() => { document.querySelector('[data-chat-search-nav="latest"]')?.click(); })()`);
+        await new Promise((r) => setTimeout(r, 200));
+        const afterLatest = await evalJs(`({
+          barHidden: Boolean(document.getElementById('chat-search-nav-bar')?.hidden),
+          hasTailTurn: (document.getElementById('chat-stream')?.textContent || '').includes('Latest turn without keyword')
+        })`);
+        assert.strictEqual(afterLatest.barHidden, true);
+        assert.strictEqual(afterLatest.hasTailTurn, true);
+
+        // Command Palette ⌘K candidate pool >20 check + Mentioned band
+        await evalJs(`(() => {
+          document.getElementById('open-cmd-palette')?.click();
+          const ci = document.getElementById('cmd-input');
+          ci.value = 'BeyondTwentyDeepMatch';
+          ci.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await new Promise((r) => setTimeout(r, 150));
+        const cmdBeyond20 = await evalJs(`Boolean(document.querySelector('#cmd-results [data-cmd-thread="s37-beyond20"]'))`);
+        assert.strictEqual(cmdBeyond20, true, 'Command Palette must find session beyond row index 20');
+        await evalJs(`(() => { document.getElementById('cmd-close')?.click(); })()`);
+
+        // Mobile 390x844 Sessions zero horizontal overflow check
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`(() => {
+          document.querySelector('[data-tab="sessions"]')?.click();
+          const si = document.getElementById('sess-search-input');
+          si.value = 'zenithmarker';
+          si.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await new Promise((r) => setTimeout(r, 320));
+        const mobDiag = await evalJs(`(() => ({
+          hitCards: document.querySelectorAll('#sessions-full-list .mobile-search-hit-card').length,
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          titles: document.querySelectorAll('#sessions-full-list [title]').length
+        }))()`);
+        assert.ok(mobDiag.hitCards >= 2, `Mobile Mentioned cards missing: ${JSON.stringify(mobDiag)}`);
+        assert.ok(mobDiag.scrollW <= 390, `Mobile horizontal overflow at 390px: ${mobDiag.scrollW}`);
+        assert.strictEqual(mobDiag.titles, 0);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        console.log('[PASS] Adversarial #37: v117 session content search (desktop sidebar, mobile 390px, Cmd+K >20 pool, output pill, offline note, windowed jump bar & TreeWalker mark) verified');
+      } finally {
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.customBridgeUrl = '';
+          prefs.sidebarFilter = 'all';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          return true;
+        })()`).catch(() => {});
+        srv.mockStatePayload = null;
+        srv.mockSearchHandler = null;
+        srv.mockThreadHandler = null;
       }
     }
 

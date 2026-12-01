@@ -3994,15 +3994,40 @@
       S.renderPulseView();
     } else if (target === 'sessions') {
       S.renderSessionsView();
+      const mobQ = $('sess-search-input')?.value || '';
+      if (
+        mobQ.trim().length >= 3 &&
+        String(S.transcriptSearchState?.query || '').trim().toLowerCase() !== mobQ.trim().toLowerCase()
+      ) {
+        S.scheduleTranscriptSearch(mobQ, {
+          immediate: true,
+          includeOutput: false,
+          provider: prefs.sessProvider || 'all'
+        });
+      }
     } else if (target === 'chat') {
       S.ensureSelectedThread();
       S.renderChatView(true);
+      const jumpSid = S.getActiveChatSearchJump?.()?.sessionId || '';
       if (
         prefs.selectedThreadId &&
         prefs.selectedThreadId !== '__new__' &&
-        !String(prefs.selectedThreadId).startsWith('draft-new-')
+        !String(prefs.selectedThreadId).startsWith('draft-new-') &&
+        jumpSid !== prefs.selectedThreadId &&
+        !S.historicalThreadWindowById?.has?.(prefs.selectedThreadId)
       ) {
         S.fetchThreadDetail(prefs.selectedThreadId, pinnedNavProvider || '');
+      }
+      const sideQ = $('ide-sidebar-search')?.value || '';
+      if (
+        sideQ.trim().length >= 3 &&
+        String(S.transcriptSearchState?.query || '').trim().toLowerCase() !== sideQ.trim().toLowerCase()
+      ) {
+        S.scheduleTranscriptSearch(sideQ, {
+          immediate: true,
+          includeOutput: false,
+          provider: prefs.sidebarProvider || 'all'
+        });
       }
     } else if (target === 'workspaces') {
       S.renderWorkspacesView();
@@ -5170,6 +5195,55 @@
         prefs.sidebarProvider = sideProvBtn.dataset.sideProv || 'all';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderIdeSidebar();
+        const qSide = $('ide-sidebar-search')?.value || '';
+        if (qSide.trim().length >= 3) {
+          S.scheduleTranscriptSearch(qSide, { immediate: true, provider: prefs.sidebarProvider });
+        }
+        return;
+      }
+
+      const outToggleBtn = e.target.closest('[data-toggle-search-output]');
+      if (outToggleBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const inCmd = Boolean(outToggleBtn.closest('#cmd-modal'));
+        const inMobile = Boolean(outToggleBtn.closest('#sessions-full-list'));
+        const inSidebar = Boolean(outToggleBtn.closest('#ide-sidebar-tree'));
+        const curQ = inCmd
+          ? $('cmd-input')?.value || ''
+          : inMobile
+            ? $('sess-search-input')?.value || ''
+            : inSidebar
+              ? $('ide-sidebar-search')?.value || ''
+              : $('ide-sidebar-search')?.value || $('sess-search-input')?.value || '';
+        const curProv = inCmd
+          ? 'all'
+          : inMobile
+            ? prefs.sessProvider || 'all'
+            : prefs.sidebarProvider || 'all';
+        const nextOut = !Boolean(S.transcriptSearchState?.includeOutput);
+        S.scheduleTranscriptSearch(curQ, { immediate: true, includeOutput: nextOut, provider: curProv });
+        return;
+      }
+
+      const openHitBtn = e.target.closest('[data-open-search-hit]');
+      if (openHitBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const sid = openHitBtn.dataset.openSearchHit || '';
+        if ($('cmd-modal') && !$('cmd-modal').hidden) S.closeCommandPalette();
+        const hitGroup = S.transcriptSearchState?.hitBySessionId?.get?.(sid) || null;
+        if (sid) {
+          await S.openSessionAtSearchHit?.(sid, hitGroup);
+        }
+        return;
+      }
+
+      const chatSearchNavBtn = e.target.closest('[data-chat-search-nav]');
+      if (chatSearchNavBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        await S.handleChatSearchNavAction?.(chatSearchNavBtn.dataset.chatSearchNav || '');
         return;
       }
 
@@ -5182,6 +5256,7 @@
           inp.closest('.ide-search-wrap')?.classList.remove('has-query');
           inp.focus();
         }
+        S.scheduleTranscriptSearch('', { immediate: true });
         S.renderIdeSidebar();
         return;
       }
@@ -5404,11 +5479,13 @@
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [contenteditable="true"]')
+        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-open-search-hit], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
         recentResumeUntil = 0;
+        S.clearChatSearchHighlight?.();
+        S.clearHistoricalThreadWindow?.(sid);
         S.ensureEditorTabOpen(sid);
         recordFreqUsage('threads', sid);
         setPinnedNav({
@@ -6529,6 +6606,8 @@
       const sessCard = e.target.closest('.session-card[data-session-id]');
       if (sessCard && sessCard.dataset.sessionId) {
         recentResumeUntil = 0;
+        S.clearChatSearchHighlight?.();
+        S.clearHistoricalThreadWindow?.(sessCard.dataset.sessionId);
         S.ensureEditorTabOpen(sessCard.dataset.sessionId);
         recordFreqUsage('threads', sessCard.dataset.sessionId);
         setPinnedNav({
@@ -6597,6 +6676,16 @@
         S.renderPulseView();
         S.renderSessionsView();
         S.renderIdeSidebar();
+        const activeSearchQ =
+          prefs.activeTab === 'sessions'
+            ? $('sess-search-input')?.value || ''
+            : $('ide-sidebar-search')?.value || '';
+        if (activeSearchQ.trim().length >= 3) {
+          S.scheduleTranscriptSearch(activeSearchQ, {
+            immediate: true,
+            provider: prefs.activeTab === 'sessions' ? prefs.sessProvider || 'all' : prefs.sidebarProvider || 'all'
+          });
+        }
         if (prefs.activeTab === 'chat') S.renderChatView();
         return;
       }
@@ -6620,6 +6709,7 @@
         saveJson(STORAGE_KEYS.PREFS, prefs);
         const sInput = $('sess-search-input');
         if (sInput) sInput.value = '';
+        S.scheduleTranscriptSearch('', { immediate: true });
         S.renderPulseView();
         S.renderSessionsView();
         S.renderIdeSidebar();
@@ -6657,6 +6747,10 @@
         prefs.sessProvider = provSeg.dataset.prov;
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderSessionsView();
+        const sQ = $('sess-search-input')?.value || '';
+        if (sQ.trim().length >= 3) {
+          S.scheduleTranscriptSearch(sQ, { immediate: true, provider: prefs.sessProvider || 'all' });
+        }
         return;
       }
 
@@ -7028,6 +7122,8 @@
           recordFreqUsage('commands', act);
         }
         if (tid) {
+          S.clearChatSearchHighlight?.();
+          S.clearHistoricalThreadWindow?.(tid);
           S.ensureEditorTabOpen(tid);
           setPinnedNav({ threadId: tid, durationMs: 45000 });
           prefs.selectedThreadId = tid;
@@ -7619,10 +7715,14 @@
     });
 
     // Search in Sessions & IDE Explorer Sidebar
-    $('sess-search-input')?.addEventListener('input', () => S.renderSessionsView());
+    $('sess-search-input')?.addEventListener('input', (e) => {
+      S.scheduleTranscriptSearch(e.currentTarget.value, { provider: prefs.sessProvider || 'all' });
+      S.renderSessionsView();
+    });
     $('ide-sidebar-search')?.addEventListener('input', (e) => {
       const inp = e.currentTarget;
       inp.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(inp.value && inp.value.trim()));
+      S.scheduleTranscriptSearch(inp.value, { provider: prefs.sidebarProvider || 'all' });
       S.renderIdeSidebar();
     });
 
@@ -7833,7 +7933,30 @@
       if (isPinLocked()) e.preventDefault();
     });
     $('cmd-close')?.addEventListener('click', S.closeCommandPalette);
-    $('cmd-input')?.addEventListener('input', (e) => S.renderCommandPaletteResults(e.target.value));
+    $('cmd-input')?.addEventListener('input', (e) => {
+      S.scheduleTranscriptSearch(e.target.value, { provider: 'all' });
+      S.renderCommandPaletteResults(e.target.value);
+    });
+    $('cmd-modal')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
+      const items = Array.from($('cmd-results')?.querySelectorAll('.cmd-item') || []);
+      if (!items.length) return;
+      const ae = document.activeElement;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const curIdx = items.indexOf(ae);
+        const nextIdx =
+          curIdx < 0
+            ? e.key === 'ArrowDown'
+              ? 0
+              : items.length - 1
+            : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[nextIdx]?.focus();
+      } else if (e.key === 'Enter' && ae === $('cmd-input')) {
+        e.preventDefault();
+        items[0]?.click();
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (isPinLocked()) return;
       if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
@@ -8040,6 +8163,10 @@
           prefs.splitWatchOpen = false;
           saveJson(STORAGE_KEYS.PREFS, prefs);
           S.renderSplitWatchPane();
+        }
+        const searchNavBar = $('chat-search-nav-bar');
+        if (searchNavBar && !searchNavBar.hidden) {
+          S.clearChatSearchHighlight?.();
         }
       }
     });
@@ -8340,7 +8467,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=116', { updateViaCache: 'none' })
+        .register('sw.js?v=117', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

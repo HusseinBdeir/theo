@@ -1390,10 +1390,119 @@
     return ordered;
   }
 
+  function formatSearchSnippetHtml(snippet) {
+    if (!snippet) return '';
+    if (typeof snippet === 'string') return S.esc(snippet);
+    const before = S.esc(snippet.before || '');
+    const match = S.esc(snippet.match || '');
+    const after = S.esc(snippet.after || '');
+    if (!match) return before + after;
+    return `${before}<mark class="search-hit-mark">${match}</mark>${after}`;
+  }
+
+  function formatSearchOfflineNote(offlineHosts, loading, hasAnyResults) {
+    const list = Array.isArray(offlineHosts) ? offlineHosts : [];
+    if (loading && !hasAnyResults) {
+      return 'Searching conversations…';
+    }
+    if (!list.length) return '';
+    const n = list.length;
+    const hasRecent = list.some((h) => h && h.mode === 'recent_only');
+    return `${n} PC${n === 1 ? '' : 's'} offline · ${hasRecent ? 'recent chats & names' : 'names only'}`;
+  }
+
+  function getFilteredTranscriptHits({
+    query = '',
+    providerFilter = 'all',
+    deviceFilter = 'all',
+    excludeIds = null
+  } = {}) {
+    const ts = S.transcriptSearchState || {};
+    const q = String(query || '').trim().toLowerCase();
+    if (q.length < 3 || String(ts.query || '').trim().toLowerCase() !== q) return [];
+    const hideDesktop = Boolean(S.appState?.hideClaudeDesktop);
+    const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
+    const out = [];
+    for (const hit of Array.isArray(ts.results) ? ts.results : []) {
+      if (!hit || !hit.sessionId) continue;
+      if (excludeIds && excludeIds.has(hit.sessionId)) continue;
+      const prov = hit.provider === 'claude' ? 'claude' : 'antigravity';
+      if (providerFilter && providerFilter !== 'all' && prov !== providerFilter) continue;
+      if (deviceFilter && deviceFilter !== 'all' && hit.deviceId && hit.deviceId !== deviceFilter) {
+        continue;
+      }
+      const row = rowsById.get(hit.sessionId);
+      const isDesktop = row ? S.isClaudeDesktopRow(row) : Boolean(hit.claudeDesktop);
+      if (hideDesktop && isDesktop && !row?.open) continue;
+      out.push(hit);
+    }
+    return out;
+  }
+
+  function buildSearchBandHtml({ query, contentHits, showHeader = true, variant = 'ide' }) {
+    const ts = S.transcriptSearchState || {};
+    const includeOutput = Boolean(ts.includeOutput);
+    const loading = Boolean(ts.loading && String(ts.query || '').trim().toLowerCase() === query.toLowerCase());
+    const offlineNote = formatSearchOfflineNote(ts.offlineHosts, loading, contentHits.length > 0);
+    const multiHost = (S.getUnifiedFleetDevices?.() || []).length > 1;
+    const rowsHtml = contentHits
+      .map((hit) => {
+        const provKey = hit.provider === 'claude' ? 'claude' : 'antigravity';
+        const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
+        const countBadge =
+          Number(hit.matchCount || 0) > 1
+            ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
+            : '';
+        const devTag =
+          multiHost && hit.deviceName
+            ? `<span class="search-hit-dev">${S.esc(hit.deviceName)}</span>`
+            : '';
+        const ageTxt = hit.lastActivityMs ? shortSidebarAge(hit.lastActivityMs) : '';
+        const snippetHtml = formatSearchSnippetHtml(hit.bestHit?.snippet);
+        const cls = variant === 'mobile' ? 'mobile-search-hit-card' : 'ide-search-hit-row';
+        return `
+          <button type="button" class="${cls}${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${provKey}">
+            <span class="search-hit-head">
+              <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+              <span class="search-hit-title">${S.esc(titleTxt)}</span>
+              ${countBadge}
+              ${devTag}
+              ${ageTxt ? `<span class="search-hit-age tabular">${S.esc(ageTxt)}</span>` : ''}
+            </span>
+            <span class="search-hit-snippet">${snippetHtml}</span>
+          </button>
+        `;
+      })
+      .join('');
+    const headerHtml =
+      showHeader && contentHits.length > 0
+        ? `<div class="search-band-header"><span>Mentioned in conversation</span><span class="ide-group-pill tabular">${contentHits.length}</span></div>`
+        : '';
+    const pillLabel = includeOutput ? '✓ Including command output' : '+ Search command output too';
+    const footerHtml = `
+      <div class="search-band-footer">
+        <button type="button" class="search-output-pill" data-toggle-search-output="1" aria-pressed="${includeOutput ? 'true' : 'false'}">${pillLabel}</button>
+        ${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}
+      </div>
+    `;
+    return `${headerHtml}${rowsHtml}${footerHtml}`;
+  }
+
   // A hovered row shows Stop, Pin and the menu only (user 2026-12-01: six buttons squeezed the session name to
   // nothing). The is-extra buttons (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key
   // and the close-tab handlers press them; every one of them is also in the session menu.
-  function buildIdeTreeRowInnerHtml(r, provKey, dotCls, isPinnedRow, qCnt, bgInfo, age, isOpenTab, relMark = null) {
+  function buildIdeTreeRowInnerHtml(
+    r,
+    provKey,
+    dotCls,
+    isPinnedRow,
+    qCnt,
+    bgInfo,
+    age,
+    isOpenTab,
+    relMark = null,
+    inChatCount = 0
+  ) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
     return `
@@ -1405,6 +1514,11 @@
           : ''
       }
       <span class="ide-tree-title">${S.esc(r.title || 'Untitled Session')}</span>
+      ${
+        inChatCount > 0
+          ? `<button type="button" class="search-in-chat-pill tabular" data-open-search-hit="${S.esc(r.id)}" data-micro-tip="Jump to match in chat">${inChatCount} in chat</button>`
+          : ''
+      }
       ${
         isDesktop
           ? `<span class="session-origin-pill" aria-label="Claude Desktop session">Desktop</span>`
@@ -1487,7 +1601,14 @@
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
     const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}`;
+    const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
+    const hitGroup =
+      qCur.length >= 3 &&
+      String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
+        ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
+        : null;
+    const inChatCount = Number(hitGroup?.matchCount || 0);
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -1499,7 +1620,8 @@
         bgInfo,
         age,
         isOpenTab,
-        relMark
+        relMark,
+        inChatCount
       );
     }
   }
@@ -1537,11 +1659,14 @@
   function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected) {
     if (!groupSpecs) {
       const sliceRows = Array.isArray(flatRows) ? flatRows : [];
-      if (sliceRows.length === 0) return;
       for (const ch of Array.from(treeEl.children)) {
         if (!ch.classList?.contains('ide-tree-group-items') || ch.dataset?.flatRoot !== '1') {
           ch.remove();
         }
+      }
+      if (sliceRows.length === 0) {
+        treeEl.querySelector(':scope > .ide-tree-group-items[data-flat-root="1"]')?.remove();
+        return;
       }
       let flatContainer = treeEl.firstElementChild;
       if (!flatContainer || !flatContainer.classList.contains('ide-tree-group-items')) {
@@ -2380,15 +2505,47 @@
               Number(b.pinnedAt || 0) - Number(a.pinnedAt || 0)
           );
     const filtered = sortRowsChrono(rawFiltered);
+    const showContentSearch = q.length >= 3;
+    const contentHits = showContentSearch
+      ? getFilteredTranscriptHits({
+          query: q,
+          providerFilter: provScope,
+          deviceFilter: S.prefs.selectedDeviceFilter || 'all',
+          excludeIds: new Set(filtered.map((r) => r.id).filter(Boolean))
+        })
+      : [];
+    const tsState = S.transcriptSearchState || {};
+    const searchIsLoading = Boolean(
+      showContentSearch &&
+        tsState.loading &&
+        String(tsState.query || '').trim().toLowerCase() === q
+    );
 
-    if (filtered.length === 0 && !(S.prefs.sidebarFilter === 'all' && !q && archivedRows.length > 0)) {
+    if (
+      filtered.length === 0 &&
+      !contentHits.length &&
+      !searchIsLoading &&
+      !(S.prefs.sidebarFilter === 'all' && !q && archivedRows.length > 0)
+    ) {
       const emptyTxt =
         S.prefs.sidebarFilter === 'archived'
           ? 'No archived sessions.'
           : allRows.length === 0
             ? 'No sessions synced yet.'
-            : 'No matching sessions.';
-      treeEl.innerHTML = `<div class="ide-tree-empty">${emptyTxt}</div>`;
+            : showContentSearch
+              ? tsState.includeOutput
+                ? 'No matches in titles or conversations.'
+                : 'No matches in titles or messages.'
+              : 'No matching sessions.';
+      const footerOnlyHtml = showContentSearch
+        ? `<div class="ide-search-band" data-ide-search-band="1">${buildSearchBandHtml({
+            query: q,
+            contentHits: [],
+            showHeader: true,
+            variant: 'ide'
+          })}</div>`
+        : '';
+      treeEl.innerHTML = `<div class="ide-tree-empty">${emptyTxt}</div>${footerOnlyHtml}`;
       S.reconcileIdeMicroTip();
       return;
     }
@@ -2467,6 +2624,21 @@
 
     const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
     reconcileIdeTreeDOM(treeEl, null, flatList, curSelected);
+    if (showContentSearch) {
+      let searchBandEl = treeEl.querySelector(':scope > .ide-search-band[data-ide-search-band]');
+      if (!searchBandEl) {
+        searchBandEl = document.createElement('div');
+        searchBandEl.className = 'ide-search-band';
+        searchBandEl.dataset.ideSearchBand = '1';
+        treeEl.appendChild(searchBandEl);
+      }
+      searchBandEl.innerHTML = buildSearchBandHtml({
+        query: q,
+        contentHits,
+        showHeader: true,
+        variant: 'ide'
+      });
+    }
     S.reconcileIdeMicroTip();
     });
   }
@@ -3068,6 +3240,7 @@
     applyStoppedSessionOverrides,
     beginIdeInlineRename,
     bindDraftThreadToRealSession,
+    buildSearchBandHtml,
     closeAccountDetailsModal,
     closeAddAccountTray,
     closeEditorTab,
@@ -3079,6 +3252,9 @@
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
     formatReleaseWakeBadge,
+    formatSearchOfflineNote,
+    formatSearchSnippetHtml,
+    getFilteredTranscriptHits,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getSessionReleaseMark,

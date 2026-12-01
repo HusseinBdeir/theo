@@ -709,13 +709,17 @@
     for (const m of rawMessages) {
       if (!m) continue;
       if (m.role === 'checkpoint') {
-        merged.push({ ...m, toolCalls: [], questions: [], artifacts: [], thoughtBlocks: [] });
+        merged.push({ ...m, mergedIds: m.id ? [String(m.id)] : [], toolCalls: [], questions: [], artifacts: [], thoughtBlocks: [] });
         continue;
       }
       const prev = merged[merged.length - 1];
       const prevHasAnsweredQuestion =
         Array.isArray(prev?.questions) && prev.questions.some((q) => q && q.answered);
       if (prev && prev.role === 'assistant' && m.role === 'assistant' && !prevHasAnsweredQuestion) {
+        if (m.id) {
+          if (!Array.isArray(prev.mergedIds)) prev.mergedIds = prev.id ? [String(prev.id)] : [];
+          if (!prev.mergedIds.includes(String(m.id))) prev.mergedIds.push(String(m.id));
+        }
         const prevBlocks =
           Array.isArray(prev.thoughtBlocks) && prev.thoughtBlocks.length
             ? [...prev.thoughtBlocks]
@@ -764,6 +768,7 @@
       } else {
         merged.push({
           ...m,
+          mergedIds: m.id ? [String(m.id)] : [],
           thoughtBlocks: Array.isArray(m.thoughtBlocks)
             ? m.thoughtBlocks.map((b) => ({ ...b }))
             : m.thinking
@@ -1964,16 +1969,22 @@
     );
   }
 
+  let activeChatSearchJump = null;
+
   // VIEW 3: Render Live Chat Workbench
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
     S.syncAndRenderEditorTabs();
     updateComposerModePills();
+    if (activeChatSearchJump && activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
+      activeChatSearchJump = null;
+    }
     const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft);
     const isNewDraft = S.isNewSessionMode();
     const newProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
-    const threadDetail = isNewDraft ? null : S.threadsCache[S.prefs.selectedThreadId] || null;
+    const historicalWindow = !isNewDraft ? S.historicalThreadWindowById?.get?.(S.prefs.selectedThreadId) || null : null;
+    const threadDetail = isNewDraft ? null : historicalWindow || S.threadsCache[S.prefs.selectedThreadId] || null;
     const matchedRow = isNewDraft ? null : rows.find((r) => r.id === S.prefs.selectedThreadId);
     syncComposerRoutingSelectors(matchedRow, isNewDraft);
     const initialDraftModelCfg = S.getEffectiveSessionModelConfig(null, newProv, true);
@@ -2356,7 +2367,7 @@
             const isCpOpen = Boolean(savedOpenMap && savedOpenMap.get(cpKey) === true);
             const cpPreview = cleanCheckpointPreview(m.text);
             return `
-              <details class="vs-checkpoint-divider" data-turn-anchor="${S.esc(turnIdKey)}" data-chat-detail-key="${S.esc(cpKey)}" data-rendered-open="${isCpOpen ? '1' : '0'}"${isCpOpen ? ' open' : ''}>
+              <details class="vs-checkpoint-divider" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-chat-detail-key="${S.esc(cpKey)}" data-rendered-open="${isCpOpen ? '1' : '0'}"${isCpOpen ? ' open' : ''}>
                 <summary class="vs-checkpoint-summary">
                   <span class="vs-checkpoint-pill">
                     <span class="vs-compact-badge"><svg class="vs-compact-scissors" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M13.5 3.5L6.2 10.2M6.2 5.8l7.3 6.7"/></svg><span>compact</span></span>
@@ -2391,7 +2402,7 @@
               return tnHtml;
             }
             return `
-              <div class="turn-bubble user" data-turn-anchor="${S.esc(turnIdKey)}">
+              <div class="turn-bubble user" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
                 ${renderUserTurnContentHtml(humanText, turnIdKey, m.createdAt || '', savedOpenMap)}
               </div>
               ${tnHtml}
@@ -2623,7 +2634,7 @@
           const showTurnFoot = Boolean(timeLabel && !(liveAct && !cleanedText));
 
           return `
-            <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
+            <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
               ${liveHeadHtml}
               ${liveActivityHtml}
               ${streamThinkHtml}
@@ -2642,13 +2653,22 @@
       streamEl.innerHTML = turnsHtml + buildSessionApprovalHtml(questionRenderedInTurn);
       hydrateChatInlineImages(streamEl);
 
-      if (
-        forceScroll ||
-        S.prefs.selectedThreadId !== lastRenderedThreadId ||
-        messages.length > lastRenderedMsgCount ||
-        wasNearBottom
-      ) {
-        streamEl.scrollTop = streamEl.scrollHeight;
+      const isActiveSearchJumpHere = Boolean(
+        activeChatSearchJump && activeChatSearchJump.sessionId === S.prefs.selectedThreadId
+      );
+      if (isActiveSearchJumpHere) {
+        applyActiveChatSearchHighlight();
+      } else {
+        const navBar = S.$('chat-search-nav-bar');
+        if (navBar) navBar.hidden = true;
+        if (
+          forceScroll ||
+          S.prefs.selectedThreadId !== lastRenderedThreadId ||
+          messages.length > lastRenderedMsgCount ||
+          wasNearBottom
+        ) {
+          streamEl.scrollTop = streamEl.scrollHeight;
+        }
       }
       lastRenderedThreadId = S.prefs.selectedThreadId;
       lastRenderedMsgCount = messages.length;
@@ -4409,6 +4429,280 @@
     );
   }
 
+  function unwrapChatSearchMarks(rootEl) {
+    if (!rootEl) return;
+    const marks = Array.from(rootEl.querySelectorAll('mark.chat-search-mark'));
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      parent.normalize();
+    }
+  }
+
+  function clearChatSearchHighlight() {
+    activeChatSearchJump = null;
+    const streamEl = S.$('chat-stream');
+    unwrapChatSearchMarks(streamEl);
+    const navBar = S.$('chat-search-nav-bar');
+    if (navBar) {
+      navBar.hidden = true;
+      navBar.innerHTML = '';
+    }
+    S.reconcileIdeMicroTip?.();
+  }
+
+  function renderChatSearchNavBar() {
+    const navBar = S.$('chat-search-nav-bar');
+    if (!navBar) return;
+    if (!activeChatSearchJump || activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
+      navBar.hidden = true;
+      navBar.innerHTML = '';
+      return;
+    }
+    const sid = activeChatSearchJump.sessionId;
+    const totalHits = Array.isArray(activeChatSearchJump.hits) && activeChatSearchJump.hits.length
+      ? activeChatSearchJump.hits.length
+      : Number(activeChatSearchJump.domMarkCount || 0);
+    const curIdx = totalHits > 0
+      ? Math.max(0, Math.min(totalHits - 1, Number(activeChatSearchJump.activeHitIdx || 0))) + 1
+      : 0;
+    const isHistWin = Boolean(S.historicalThreadWindowById?.has?.(sid));
+    navBar.hidden = false;
+    navBar.innerHTML =
+      `<span class="chat-search-nav-label tabular">${
+        totalHits > 0 ? `Match ${curIdx} of ${totalHits}` : `Search: ${S.esc(activeChatSearchJump.query || '')}`
+      }</span>` +
+      `<div class="chat-search-nav-actions">` +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="prev" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Previous match" aria-label="Previous match">↑</button>` +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="next" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Next match" aria-label="Next match">↓</button>` +
+        (isHistWin
+          ? `<button type="button" class="chat-search-jump-latest" data-chat-search-nav="latest">Jump to latest ↓</button>`
+          : '') +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="close" data-micro-tip="Close search bar" aria-label="Close search bar">✕</button>` +
+      `</div>`;
+    S.reconcileIdeMicroTip?.();
+  }
+
+  function applyActiveChatSearchHighlight() {
+    const streamEl = S.$('chat-stream');
+    if (!streamEl) return;
+    unwrapChatSearchMarks(streamEl);
+    if (!activeChatSearchJump || activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
+      renderChatSearchNavBar();
+      return;
+    }
+    const q = String(activeChatSearchJump.query || '').trim();
+    const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tokens = Array.from(new Set(q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2)));
+    const terms = q.length >= 2 ? [escRe(q), ...tokens.filter((t) => t !== q.toLowerCase()).map(escRe)] : tokens.map(escRe);
+    if (terms.length > 0) {
+      const rx = new RegExp(`(${terms.join('|')})`, 'gi');
+      const walker = document.createTreeWalker(streamEl, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (p.closest('script, style, textarea, button, .code-copy-btn, .turn-foot, .vs-thought-chev')) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          rx.lastIndex = 0;
+          return rx.test(node.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        }
+      });
+      const matchingNodes = [];
+      let curNode;
+      while ((curNode = walker.nextNode())) {
+        matchingNodes.push(curNode);
+      }
+      for (const textNode of matchingNodes.slice(0, 200)) {
+        const val = textNode.nodeValue || '';
+        rx.lastIndex = 0;
+        let lastIdx = 0;
+        let m;
+        const frag = document.createDocumentFragment();
+        while ((m = rx.exec(val)) !== null) {
+          if (m.index > lastIdx) {
+            frag.appendChild(document.createTextNode(val.slice(lastIdx, m.index)));
+          }
+          const mk = document.createElement('mark');
+          mk.className = 'chat-search-mark';
+          mk.textContent = m[0];
+          frag.appendChild(mk);
+          lastIdx = m.index + m[0].length;
+          if (m[0].length === 0) break;
+        }
+        if (lastIdx > 0) {
+          if (lastIdx < val.length) {
+            frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+          }
+          textNode.parentNode?.replaceChild(frag, textNode);
+        }
+      }
+    }
+
+    const allMarks = Array.from(streamEl.querySelectorAll('mark.chat-search-mark'));
+    activeChatSearchJump.domMarkCount = allMarks.length;
+    const hits = Array.isArray(activeChatSearchJump.hits) ? activeChatSearchJump.hits : [];
+    const curHitIdx = hits.length
+      ? Math.max(0, Math.min(hits.length - 1, Number(activeChatSearchJump.activeHitIdx || 0)))
+      : Math.max(0, Math.min(allMarks.length - 1, Number(activeChatSearchJump.activeHitIdx || 0)));
+    const targetHit = hits[curHitIdx] || null;
+    let targetTurnEl = null;
+    if (targetHit?.messageId) {
+      const msgId = String(targetHit.messageId);
+      targetTurnEl = Array.from(streamEl.querySelectorAll('[data-turn-anchor]')).find((el) => {
+        if (el.dataset.turnAnchor === msgId) return true;
+        const merged = String(el.dataset.turnMergedIds || '').split(/\s+/).filter(Boolean);
+        return merged.includes(msgId);
+      }) || null;
+    }
+
+    let chosenMark = null;
+    if (targetTurnEl) {
+      if (targetHit?.inOutput) {
+        for (const d of targetTurnEl.querySelectorAll('details.code-step-card, details')) {
+          const innerMark = d.querySelector('mark.chat-search-mark');
+          if (innerMark) {
+            d.open = true;
+            if (!chosenMark) chosenMark = innerMark;
+          }
+        }
+      }
+      if (!chosenMark) {
+        chosenMark = targetTurnEl.querySelector('mark.chat-search-mark') || null;
+      }
+    }
+    if (!chosenMark && allMarks.length > 0) {
+      chosenMark = allMarks[Math.max(0, Math.min(allMarks.length - 1, curHitIdx))] || allMarks[0];
+    }
+    if (chosenMark) {
+      chosenMark.classList.add('is-current');
+      let det = chosenMark.closest('details');
+      while (det) {
+        det.open = true;
+        det = det.parentElement?.closest('details') || null;
+      }
+    }
+    if (activeChatSearchJump.scrollPending) {
+      activeChatSearchJump.scrollPending = false;
+      const scrollTarget = chosenMark || targetTurnEl;
+      if (scrollTarget && typeof scrollTarget.scrollIntoView === 'function') {
+        try {
+          scrollTarget.scrollIntoView({ block: 'center', behavior: 'instant' });
+        } catch {
+          scrollTarget.scrollIntoView();
+        }
+      }
+    }
+    renderChatSearchNavBar();
+  }
+
+  function threadContainsHitMessageId(threadObj, messageId) {
+    const id = String(messageId || '').trim();
+    if (!id || !threadObj || !Array.isArray(threadObj.messages)) return false;
+    return threadObj.messages.some(
+      (m) =>
+        m &&
+        (String(m.id || '') === id ||
+          (Array.isArray(m.mergedIds) && m.mergedIds.map(String).includes(id)))
+    );
+  }
+
+  async function openSessionAtSearchHit(sessionId, hitGroup) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return null;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const provider = hitGroup?.provider || row?.provider || '';
+    const deviceId = String(hitGroup?.deviceId || row?.deviceId || '').trim();
+    const hits = Array.isArray(hitGroup?.hits) && hitGroup.hits.length
+      ? hitGroup.hits.slice()
+      : hitGroup?.bestHit
+        ? [hitGroup.bestHit]
+        : [];
+    const targetHit = hits[0] || null;
+    const tsQuery = String(S.transcriptSearchState?.query || '').trim();
+    activeChatSearchJump = {
+      sessionId: sid,
+      query: tsQuery,
+      includeOutput: Boolean(S.transcriptSearchState?.includeOutput),
+      provider,
+      deviceId,
+      hits,
+      activeHitIdx: 0,
+      domMarkCount: 0,
+      scrollPending: true
+    };
+    S.ensureEditorTabOpen?.(sid);
+    S.setPinnedNav?.({ threadId: sid, provider, durationMs: 45000 });
+    S.prefs.selectedThreadId = sid;
+    S.prefs.lastReplyThreadId = sid;
+    S.prefs.composerMode = 'reply';
+    S.prefs.newSessionGroupId = '';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.switchTab?.('chat');
+    S.renderIdeSidebar?.();
+
+    const cachedThread = S.threadsCache[sid];
+    const hasHitInTail = !targetHit?.messageId || threadContainsHitMessageId(cachedThread, targetHit.messageId);
+    if (hasHitInTail && cachedThread?.messages?.length) {
+      S.clearHistoricalThreadWindow?.(sid);
+      renderChatView(false);
+      return cachedThread;
+    }
+
+    renderChatView(false);
+    const loaded = await S.fetchThreadDetail(sid, provider, {
+      aroundByteOffset: Number(targetHit?.byteOffset || 0) || 0,
+      aroundMessageId: String(targetHit?.messageId || ''),
+      deviceId
+    });
+    if (activeChatSearchJump && activeChatSearchJump.sessionId === sid) {
+      activeChatSearchJump.scrollPending = true;
+    }
+    renderChatView(false);
+    return loaded;
+  }
+
+  async function handleChatSearchNavAction(act) {
+    if (!activeChatSearchJump) return;
+    const sid = activeChatSearchJump.sessionId;
+    if (act === 'close') {
+      clearChatSearchHighlight();
+      return;
+    }
+    if (act === 'latest') {
+      const prov = activeChatSearchJump.provider || '';
+      const devId = activeChatSearchJump.deviceId || '';
+      clearChatSearchHighlight();
+      S.clearHistoricalThreadWindow?.(sid);
+      await S.fetchThreadDetail(sid, prov, { deviceId: devId });
+      renderChatView(true);
+      return;
+    }
+    if (act === 'prev' || act === 'next') {
+      const hits = Array.isArray(activeChatSearchJump.hits) ? activeChatSearchJump.hits : [];
+      const total = hits.length > 0 ? hits.length : Number(activeChatSearchJump.domMarkCount || 0);
+      if (total <= 1) return;
+      const delta = act === 'prev' ? -1 : 1;
+      const nextIdx = (Number(activeChatSearchJump.activeHitIdx || 0) + delta + total) % total;
+      activeChatSearchJump.activeHitIdx = nextIdx;
+      activeChatSearchJump.scrollPending = true;
+      const nextHit = hits[nextIdx] || null;
+      const curThread = S.historicalThreadWindowById?.get?.(sid) || S.threadsCache[sid] || null;
+      if (nextHit?.messageId && !threadContainsHitMessageId(curThread, nextHit.messageId)) {
+        await S.fetchThreadDetail(sid, activeChatSearchJump.provider || '', {
+          aroundByteOffset: Number(nextHit.byteOffset || 0) || 0,
+          aroundMessageId: String(nextHit.messageId || ''),
+          deviceId: activeChatSearchJump.deviceId || ''
+        });
+        renderChatView(false);
+        return;
+      }
+      applyActiveChatSearchHighlight();
+    }
+  }
+
   Object.assign(S, {
     applyAnsweredQuestionOverrides,
     applySlashPopoverSelection,
@@ -4416,12 +4710,15 @@
     bgTaskLogsCache,
     cleanCheckpointPreview,
     cleanUserPromptPreview,
+    clearChatSearchHighlight,
     closeSlashPopover,
     coalesceThreadMessages,
     countDraftSelections,
     extractQuestionsStepIndex,
     formatTurnMarkdown,
+    getActiveChatSearchJump: () => activeChatSearchJump,
     getQuestionDraft,
+    handleChatSearchNavAction,
     handleComposerFiles,
     hydrateChatInlineImages,
     isHostVsCodeOpenForSession,
@@ -4432,6 +4729,7 @@
     normalizeFrontendQuestions,
     openBgTaskDetails,
     openRepoFilePicker,
+    openSessionAtSearchHit,
     renderChatView,
     renderComposerAttachments,
     renderInteractiveQuestionCardHtml,

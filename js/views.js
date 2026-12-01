@@ -1626,6 +1626,19 @@
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               <span class="sess-title">${S.esc(r.title || 'Untitled Session')}</span>
+              ${
+                (() => {
+                  const qCur = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
+                  const hit =
+                    qCur.length >= 3 &&
+                    String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
+                      ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
+                      : null;
+                  return hit && hit.matchCount > 0
+                    ? `<button type="button" class="search-in-chat-pill tabular" data-open-search-hit="${S.esc(r.id)}">${hit.matchCount} in chat</button>`
+                    : '';
+                })()
+              }
             </div>
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
@@ -1895,18 +1908,45 @@
       return;
     }
 
-    if (filtered.length === 0 && (q || S.prefs.sessStatus !== 'all' || groups.length === 0)) {
+    const nameMatchIds = new Set(filtered.map((r) => r.id).filter(Boolean));
+    const showContentSearch = q.length >= 3;
+    const contentHits = showContentSearch
+      ? S.getFilteredTranscriptHits({
+          query: q,
+          providerFilter: S.prefs.sessProvider || 'all',
+          deviceFilter: S.prefs.selectedDeviceFilter || 'all',
+          excludeIds: nameMatchIds
+        })
+      : [];
+    const tsState = S.transcriptSearchState || {};
+    const searchIsLoading = Boolean(
+      showContentSearch &&
+        tsState.loading &&
+        String(tsState.query || '').trim().toLowerCase() === q
+    );
+
+    if (
+      filtered.length === 0 &&
+      !contentHits.length &&
+      !searchIsLoading &&
+      (q || S.prefs.sessStatus !== 'all' || groups.length === 0)
+    ) {
       const hasActiveFilters = S.prefs.sessProvider !== 'all' || S.prefs.sessStatus !== 'all' || Boolean(q);
+      const emptyLabel =
+        rows.length === 0
+          ? 'Syncing live sessions from your PC…'
+          : showContentSearch
+            ? tsState.includeOutput
+              ? 'No matches in session titles or conversations.'
+              : 'No matches in session titles or messages.'
+            : 'No sessions match the current filter.';
+      const footerOnlyHtml = showContentSearch
+        ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
+        : '';
       container.innerHTML = `${unpairedBannerHtml}
-        <div class="ledger-panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-          <div class="meta-timestamp">
-            ${
-              rows.length === 0
-                ? 'Syncing live sessions from your PC…'
-                : 'No sessions match the current filter.'
-            }
-          </div>
-          <div style="display:flex;gap:8px">
+        <div class="ledger-panel sess-empty-panel">
+          <div class="meta-timestamp">${emptyLabel}</div>
+          <div class="sess-empty-actions">
             ${
               hasActiveFilters
                 ? `<button type="button" class="btn-ghost-sm" id="btn-reset-sess-filters">Reset Filters (Show All ${rows.filter((r) => !r.archived).length} Sessions)</button>`
@@ -1915,6 +1955,7 @@
             <button type="button" class="btn-brass-sm" id="btn-empty-sync-now">↻ Sync now</button>
           </div>
         </div>
+        ${footerOnlyHtml}
       `;
       S.reconcileIdeMicroTip();
       return;
@@ -1976,8 +2017,11 @@
       return;
     }
 
+    const searchBandHtml = showContentSearch
+      ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'mobile' })}</div>`
+      : '';
     container.innerHTML =
-      unpairedBannerHtml + filtered.map((r) => renderSessionCardHtml(r)).join('');
+      unpairedBannerHtml + filtered.map((r) => renderSessionCardHtml(r)).join('') + searchBandHtml;
     S.reconcileIdeMicroTip();
     });
   }
@@ -2533,7 +2577,7 @@
     const wasHidden = modal.hidden;
     modal.hidden = false;
     if (wasHidden) S.pushUiHistoryState('cmd-modal');
-    input.placeholder = 'Jump to session, repo, or run a remote THEO command…';
+    input.placeholder = 'Search sessions, what was said, repos, or commands…';
     input.value = '';
     renderCommandPaletteResults('');
     setTimeout(() => input.focus(), 30);
@@ -2541,8 +2585,33 @@
 
   function closeCommandPalette() {
     const modal = S.$('cmd-modal');
+    const wasOpen = Boolean(modal && !modal.hidden);
     if (modal) modal.hidden = true;
     cmdPaletteMode = 'default';
+    if (wasOpen) {
+      const visibleQ =
+        S.prefs.activeTab === 'sessions'
+          ? S.$('sess-search-input')?.value || ''
+          : S.$('ide-sidebar-search')?.value || '';
+      const visibleProv =
+        S.prefs.activeTab === 'sessions'
+          ? S.prefs.sessProvider || 'all'
+          : S.prefs.sidebarProvider || 'all';
+      if (visibleQ.trim().length >= 3) {
+        if (
+          String(S.transcriptSearchState?.query || '').trim().toLowerCase() !==
+          visibleQ.trim().toLowerCase()
+        ) {
+          S.scheduleTranscriptSearch?.(visibleQ, {
+            immediate: true,
+            includeOutput: false,
+            provider: visibleProv
+          });
+        }
+      } else if (S.transcriptSearchState?.query) {
+        S.scheduleTranscriptSearch?.('', { immediate: true });
+      }
+    }
   }
 
   function renderCommandPaletteResults(query) {
@@ -2629,7 +2698,8 @@
       { title: 'Switch Dark / Daylight Theme', sub: 'Appearance', act: 'theme' }
     ];
 
-    for (const r of (S.appState?.rows || []).slice(0, 20)) {
+    const rowPool = q ? S.appState?.rows || [] : (S.appState?.rows || []).slice(0, 20);
+    for (const r of rowPool) {
       if (r.id) {
         items.push({
           title: r.title,
@@ -2674,16 +2744,70 @@
           return viewRoutes.concat(restItems.slice(0, 10));
         })();
 
-    resEl.innerHTML = matched
-      .map(
-        (it) => `
+    const nameMatchThreadIds = new Set(matched.map((it) => it.threadId).filter(Boolean));
+    const showContentSearch = q.length >= 3;
+    const contentHits = showContentSearch
+      ? S.getFilteredTranscriptHits({
+          query: q,
+          providerFilter: 'all',
+          deviceFilter: 'all',
+          excludeIds: nameMatchThreadIds
+        }).slice(0, 10)
+      : [];
+    const tsState = S.transcriptSearchState || {};
+    const cmdHitById = showContentSearch && String(tsState.query || '').trim().toLowerCase() === q ? tsState.hitBySessionId : null;
+
+    const primaryHtml = matched
+      .map((it) => {
+        const hitInfo = it.threadId && cmdHitById ? cmdHitById.get(it.threadId) : null;
+        const hitPill =
+          hitInfo && hitInfo.matchCount > 0
+            ? `<span class="search-in-chat-pill tabular">${hitInfo.matchCount} in chat</span>`
+            : '';
+        return `
         <button type="button" class="cmd-item" data-cmd-act="${S.esc(it.act || '')}" data-cmd-thread="${S.esc(it.threadId || '')}">
-          <strong>${S.esc(it.title)}</strong>
+          <strong>${S.esc(it.title)}${hitPill}</strong>
           <span class="meta-timestamp">${S.esc(it.sub)}</span>
         </button>
-      `
-      )
+      `;
+      })
       .join('');
+
+    const contentBandHtml = showContentSearch
+      ? (() => {
+          const headerHtml =
+            contentHits.length > 0
+              ? `<div class="search-band-header"><span>Mentioned in conversation</span><span class="ide-group-pill tabular">${contentHits.length}</span></div>`
+              : '';
+          const hitBtnsHtml = contentHits
+            .map((hit) => {
+              const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
+              const countBadge =
+                Number(hit.matchCount || 0) > 1
+                  ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
+                  : '';
+              const snippetHtml = S.formatSearchSnippetHtml(hit.bestHit?.snippet);
+              return `
+                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${hit.provider === 'claude' ? 'claude' : 'antigravity'}">
+                  <span class="search-hit-head">
+                    <span class="prov-glyph">${S.PROVIDER_ICONS[hit.provider === 'claude' ? 'claude' : 'antigravity']}</span>
+                    <strong>${S.esc(titleTxt)}</strong>
+                    ${countBadge}
+                  </span>
+                  <span class="search-hit-snippet">${snippetHtml}</span>
+                </button>
+              `;
+            })
+            .join('');
+          const loading = Boolean(tsState.loading && String(tsState.query || '').trim().toLowerCase() === q);
+          const offlineNote = S.formatSearchOfflineNote(tsState.offlineHosts, loading, contentHits.length > 0);
+          const includeOutput = Boolean(tsState.includeOutput);
+          const pillLabel = includeOutput ? '✓ Including command output' : '+ Search command output too';
+          return `${headerHtml}${hitBtnsHtml}<div class="search-band-footer"><button type="button" class="search-output-pill" data-toggle-search-output="1" aria-pressed="${includeOutput ? 'true' : 'false'}">${pillLabel}</button>${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}</div>`;
+        })()
+      : '';
+
+    resEl.innerHTML = primaryHtml + contentBandHtml;
   }
 
   Object.assign(S, {
