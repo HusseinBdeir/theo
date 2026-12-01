@@ -175,11 +175,17 @@
       return '';
     }
     const formatBadge = typeof S.formatReleaseWakeBadge === 'function' ? S.formatReleaseWakeBadge : () => null;
+    // v119: a change with no entry ticket or held back, main failing a check, a check set aside (see sidebar.js).
+    const waitHold = typeof S.formatReleaseWaitHold === 'function' ? S.formatReleaseWaitHold : () => null;
+    const holdCaptions = typeof S.renderReleaseHoldCaptionsHtml === 'function' ? S.renderReleaseHoldCaptionsHtml(q) : '';
+    const noTicketCount = waiting.filter((e) => Boolean(e?.noTicket)).length;
+    const mainRed = Boolean(q.mainRed && Number(q.mainRed.until) > Date.now());
+    const asideCount = (Array.isArray(q.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now()).length;
     const attentionCount = leftOut.filter((e) => Boolean(formatBadge(e?.wakeState))).length;
-    const tone = attentionCount > 0 ? 'is-partial' : releasing.length ? 'is-ready' : '';
+    const tone = attentionCount > 0 || mainRed || noTicketCount > 0 ? 'is-partial' : releasing.length ? 'is-ready' : '';
     const open =
       S.pulseReleaseCardOpen === null
-        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length)
+        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0)
         : Boolean(S.pulseReleaseCardOpen);
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
@@ -227,12 +233,18 @@
         `<div class="ide-rl-caption is-offline"><span>Cloudflare not reached${q.lastOkAt ? `: ${S.esc(S.timeAgo(q.lastOkAt))}` : ''}</span></div>`
       );
     }
+    if (holdCaptions) parts.push(holdCaptions);
     for (const e of releasing) {
       pushRow(e, 'is-releasing', 'Releasing', q.lock?.version ? `v${q.lock.version}` : 'in batch', 'relShip');
     }
     const cap = Math.max(1, Number(q.nextBatchSize) || 3);
     waiting.forEach((e, i) => {
       const pos = Number(e?.pos) || i + 1;
+      const hold = waitHold(e);
+      if (hold) {
+        pushRow({ ...e, why: `${hold.tip} · ${pos} of ${waitingTotal} in line, place kept` }, 'is-left is-amber', hold.label, hold.label, 'relPaused');
+        return;
+      }
       pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '');
     });
     for (const e of leftOut) {
@@ -244,8 +256,11 @@
       pushRow(e, 'is-stale', 'Stale', quiet, 'relStale');
     }
     const subParts = [];
+    if (mainRed) subParts.push('main fails a check');
     if (releasing.length) subParts.push(`${releasing.length} releasing`);
     if (waitingTotal) subParts.push(`${waitingTotal} waiting`);
+    if (noTicketCount) subParts.push(`${noTicketCount} without a ticket`);
+    if (asideCount) subParts.push(`${asideCount} check${asideCount > 1 ? 's' : ''} set aside`);
     if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
     else if (leftOut.length) subParts.push(`${leftOut.length} left out`);
     if (stale.length) subParts.push(`${stale.length} stale`);

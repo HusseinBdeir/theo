@@ -443,6 +443,53 @@
     return null;
   }
 
+  // v119 (owner 2026-12-01): why a waiting change is not led though its turn may have come (theo-hub unsaved-work.js
+  // releaseWaitingHoldView). No entry ticket: its session has to run the entry check and join again. Held: it failed a
+  // shared check alone and goes out beside another change, or when the hold runs out. Amber and the "paused" glyph,
+  // like every stage that waits for somebody; the place in line is kept either way.
+  function releaseUntilText(ts) {
+    const m = Math.floor((Number(ts) - Date.now()) / 60000);
+    return m <= 0 ? 'soon' : m < 60 ? `in ${m}m` : m < 1440 ? `in ${Math.floor(m / 60)}h` : `in ${Math.floor(m / 1440)}d`;
+  }
+  function formatReleaseWaitHold(e) {
+    if (e?.noTicket) {
+      return {
+        label: 'No ticket',
+        tip: e.ticketWhy
+          ? `No entry ticket: its entry check failed (${e.ticketWhy}). Not released until its session runs the check again and joins`
+          : 'No entry ticket: not released until its session runs the entry check and joins again'
+      };
+    }
+    if (Number(e?.heldUntil) > Date.now()) {
+      return {
+        label: 'Held',
+        tip: `Held: ${e.heldWhy || 'a shared check'} failed with nothing to compare it with. Goes out beside another change, or ${releaseUntilText(e.heldUntil)} at the latest`
+      };
+    }
+    return null;
+  }
+  // What stops or thins the line on the PC that releases: main itself failing a check, and checks set aside because
+  // they fail on unchanged main. Captions for the release line section and the Pulse card.
+  function renderReleaseHoldCaptionsHtml(q) {
+    const parts = [];
+    if (q?.mainRed && Number(q.mainRed.until) > Date.now()) {
+      const tip = `${q.mainRed.label} failed on main itself, with no waiting change in the tree. Nothing is released until main moves, or ${releaseUntilText(q.mainRed.until)} at the latest.`;
+      parts.push(
+        `<div class="ide-rl-caption is-alert" data-micro-tip="${S.esc(tip)}"><span>Main fails a check: ${S.esc(q.mainRed.label)}</span><span class="tabular">${S.esc(releaseUntilText(q.mainRed.until))}</span></div>`
+      );
+    }
+    const aside = (Array.isArray(q?.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now());
+    if (aside.length) {
+      const names = aside.map((g) => g.name || g.gate).join(', ');
+      const many = aside.length > 1;
+      const tip = `Not run in a release while ${many ? 'they fail' : 'it fails'} on unchanged main: ${names}. Back as soon as ${many ? 'each passes' : 'it passes'} on main, 48 hours at most.`;
+      parts.push(
+        `<div class="ide-rl-caption is-hold" data-micro-tip="${S.esc(tip)}"><span>${aside.length} check${many ? 's' : ''} set aside: ${S.esc(names)}</span></div>`
+      );
+    }
+    return parts.join('');
+  }
+
   let releaseMarksFor;
   let releaseMarks = new Map();
   function getSessionReleaseMark(r) {
@@ -473,6 +520,18 @@
         }
         (Array.isArray(q.waiting) ? q.waiting : []).forEach((e, i) => {
           const pos = Number(e.pos) || i + 1;
+          const hold = formatReleaseWaitHold(e);
+          if (hold) {
+            put(e, {
+              rank: 1,
+              pos,
+              cls: 'is-left is-amber',
+              icon: 'relPaused',
+              text: hold.label,
+              tip: `${hold.tip} · ${pos} of ${total} in the release line, place kept`
+            });
+            return;
+          }
           put(e, {
             rank: 1,
             pos,
@@ -1914,6 +1973,8 @@
         `<div class="ide-rl-caption is-offline"><span>Cloudflare not reached${lastOk ? `: line as read ${S.esc(shortSidebarAge(lastOk))} ago` : ''}</span></div>`
       );
     }
+    const holdCaptions = renderReleaseHoldCaptionsHtml(q);
+    if (holdCaptions) parts.push(holdCaptions);
     if (q.lock) {
       const l = q.lock;
       const what = l.stuck ? `Lock left by v${l.version || '?'}` : l.version ? `Releasing v${l.version}` : 'Release lock held';
@@ -1944,6 +2005,22 @@
         const soloTip = !activeLock && q.driverBlocked
           ? `host driver paused (${q.driverBlocked})`
           : (!activeLock && waitingTotal === 1 ? 'solo release, starts without waiting for other changes' : '');
+        const hold = formatReleaseWaitHold(e);
+        if (hold) {
+          parts.push(
+            rowHtml(
+              e,
+              'is-left is-amber',
+              hold.label,
+              hold.label,
+              [hold.tip, `${pos} of ${waitingTotal} in line, place kept`, e.drivenBy ? `kept in line by ${e.drivenBy}` : '']
+                .filter(Boolean)
+                .join(' · '),
+              'relPaused'
+            )
+          );
+          return;
+        }
         parts.push(
           rowHtml(
             e,
@@ -3316,6 +3393,8 @@
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
     formatReleaseWakeBadge,
+    formatReleaseWaitHold,
+    renderReleaseHoldCaptionsHtml,
     formatSearchOfflineNote,
     formatSearchSnippetHtml,
     getFilteredTranscriptHits,

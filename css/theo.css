@@ -9182,8 +9182,14 @@ html[data-theme="light"] .sb-q-btn.primary {
   white-space: nowrap;
 }
 
-.ide-rl-caption.is-offline {
+.ide-rl-caption.is-offline,
+.ide-rl-caption.is-hold {
   color: var(--amber);
+}
+
+.ide-rl-caption.is-alert {
+  color: var(--crimson);
+  font-weight: 600;
 }
 
 .ide-rl-row {

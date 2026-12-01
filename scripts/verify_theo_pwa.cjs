@@ -11946,6 +11946,104 @@ async function main() {
         assert.strictEqual(desktopRetry.selAfter, desktopRetry.selBefore, 'Clicking Retry must not steal focus/navigate into row session');
         assert.strictEqual(desktopRetry.xss, 0, 'v109 release summary must not execute XSS');
 
+        // v119 (owner 2026-12-01: "show on the sidebar and phone when a change waits without a ticket, when main itself
+        // fails a check, or when a check is set aside"): a change the line passes over or holds back reads amber
+        // "paused" in place of its number, on its row in the line and beside its session name; main failing a check and
+        // checks set aside are captions at the top of the line and in the Pulse card. All of it escaped.
+        const v119Payload = {
+          ...p35Payload,
+          rows: [
+            ...(p35Payload.rows || []),
+            { id: 'c51115ed-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'No Ticket Session', status: 'idle', open: false, unread: false, at: now35 - 3200, deviceId: 'host-35' },
+            { id: '0e1d0e1d-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Held Session', status: 'idle', open: false, unread: false, at: now35 - 3300, deviceId: 'host-35' }
+          ],
+          releaseQueue: {
+            v: 1,
+            lock: null,
+            releasing: [],
+            waiting: [
+              { id: 'w119-1', label: 'plain-change', summary: 'Plain waiting change', branch: 'wt/plain', queuedAt: now35 - 50000, pos: 1 },
+              { id: 'w119-2', label: 'no-ticket-change', summary: 'Waits without a ticket', branch: 'wt/nt', queuedAt: now35 - 40000, pos: 2, noTicket: true, ticketWhy: 'main:boot failed <img src=x onerror="window.__XSS119=1">', session: { provider: 'claude', idPrefix: 'c51115ed' } },
+              { id: 'w119-3', label: 'held-change', summary: 'Held back', branch: 'wt/held', queuedAt: now35 - 30000, pos: 3, heldUntil: now35 + 40 * 60000, heldWhy: 'main:desktop', session: { provider: 'claude', idPrefix: '0e1d0e1d' } },
+              { id: 'w119-4', label: 'hold-over', summary: 'Its hold ran out', branch: 'wt/over', queuedAt: now35 - 20000, pos: 4, heldUntil: now35 - 60000 }
+            ],
+            waitingTotal: 4,
+            nextBatchSize: 3,
+            stale: [],
+            leftOut: [],
+            shipped: [],
+            mainRed: { label: 'verify_perk_values <b onmouseover="window.__XSS119=2">x</b>', at: now35 - 240000, until: now35 + 26 * 60000 },
+            gatesAside: [
+              { gate: 'isabi-app/build/verify_table_craft.mjs', name: 'verify_table_craft', since: now35 - 3600000, until: now35 + 47 * 3600000 },
+              { gate: 'isabi-app/build/verify_ended.mjs', name: 'verify_ended', since: now35 - 7200000, until: now35 - 1000 }
+            ]
+          }
+        };
+        srv.mockStatePayload = v119Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35v119Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v119Payload))})`);
+        let v119Ok = false;
+        for (let i = 0; i < 60 && !v119Ok; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v119Ok = await evalJs(`!window.__p35v119Old && document.readyState === 'complete' && document.querySelectorAll('#ide-sidebar-release .ide-rl-row').length === 4 && Boolean(document.querySelector('#ide-sidebar-release .ide-rl-caption.is-alert'))`).catch(() => false);
+        }
+        assert.strictEqual(v119Ok, true, 'Adversarial #35 v119 holds must render in #ide-sidebar-release');
+        const v119 = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const rows = Array.from(body.querySelectorAll('.ide-rl-row'));
+          const badge = (r) => { const p = r.querySelector('.ide-rl-pos'); return (p?.getAttribute('aria-label') || p?.textContent || '').trim(); };
+          const pillOf = (id) => {
+            const p = document.querySelector('.ide-tree-row[data-ide-open-session="' + id + '"] .rel-pill');
+            return p ? { text: p.textContent.trim(), cls: p.className, tip: p.getAttribute('data-micro-tip') || '', color: getComputedStyle(p).color, glyph: Boolean(p.querySelector('svg.ui-icon')) } : null;
+          };
+          const alertEl = body.querySelector('.ide-rl-caption.is-alert');
+          const holdEl = body.querySelector('.ide-rl-caption.is-hold');
+          const txt = (el) => (el ? el.textContent.replace(/\\s+/g, ' ').trim() : '');
+          return {
+            badges: rows.map(badge),
+            amberRows: rows.filter((r) => r.classList.contains('is-left') && r.classList.contains('is-amber')).length,
+            holdGlyphs: rows.filter((r) => r.classList.contains('is-amber') && r.querySelector('.ide-rl-pos.is-glyph svg.ui-icon')).length,
+            rowTips: rows.map((r) => r.getAttribute('data-micro-tip') || ''),
+            alertText: txt(alertEl),
+            alertTip: alertEl?.getAttribute('data-micro-tip') || '',
+            alertFirst: body.firstElementChild === alertEl,
+            alertColor: alertEl ? getComputedStyle(alertEl).color : '',
+            holdText: txt(holdEl),
+            holdColor: holdEl ? getComputedStyle(holdEl).color : '',
+            mutedColor: getComputedStyle(body.querySelector('.ide-rl-caption:not(.is-alert):not(.is-hold)')).color,
+            noTicketPill: pillOf('c51115ed-aaaa-bbbb-cccc-dddddddddddd'),
+            heldPill: pillOf('0e1d0e1d-aaaa-bbbb-cccc-dddddddddddd'),
+            xss: window.__XSS119 || 0,
+            rawEls: body.querySelectorAll('img, b').length,
+            overflow: rows.filter((r) => r.scrollWidth > r.clientWidth + 1).length
+          };
+        })()`);
+        assert.deepStrictEqual(v119.badges, ['#1', 'No ticket', 'Held', '#4'], 'v119: a change passed over or held back names that in place of its number; a hold that ran out is a place again');
+        assert.strictEqual(v119.amberRows, 2, 'v119: both read amber');
+        assert.strictEqual(v119.holdGlyphs, 2, 'v119: both carry the paused glyph');
+        assert.ok(/No entry ticket: its entry check failed \(main:boot failed/.test(v119.rowTips[1]) && /2 of 4 in line, place kept/.test(v119.rowTips[1]), `v119: the row says why and that the place is kept (got ${v119.rowTips[1]})`);
+        assert.ok(/Held: main:desktop failed with nothing to compare it with/.test(v119.rowTips[2]) && /in (39|40)m at the latest/.test(v119.rowTips[2]), `v119: a held row says for which check and until when (got ${v119.rowTips[2]})`);
+        assert.ok(/^Main fails a check: verify_perk_values/.test(v119.alertText) && /in 2[56]m$/.test(v119.alertText), `v119: main failing a check is the first caption, with when the hold ends (got "${v119.alertText}")`);
+        assert.strictEqual(v119.alertFirst, true, 'v119: it comes before everything else in the line');
+        assert.ok(/Nothing is released until main moves/.test(v119.alertTip));
+        assert.strictEqual(v119.holdText, '1 check set aside: verify_table_craft', 'v119: checks set aside are named; one whose time is up is not');
+        assert.ok(v119.alertColor !== v119.holdColor && v119.alertColor !== v119.mutedColor && v119.holdColor !== v119.mutedColor, 'v119: red for main, amber for set aside, neither in the muted caption colour');
+        assert.deepStrictEqual([v119.noTicketPill?.text, v119.heldPill?.text], ['No ticket', 'Held'], 'v119: the session row carries the same words');
+        assert.ok(/is-left/.test(v119.noTicketPill.cls) && /is-amber/.test(v119.noTicketPill.cls) && v119.noTicketPill.glyph, 'v119: amber paused pill beside the session name');
+        assert.ok(/2 of 4 in the release line, place kept/.test(v119.noTicketPill.tip));
+        assert.strictEqual(v119.xss, 0, 'v119: a reason or a check name must not execute');
+        assert.strictEqual(v119.rawEls, 0, 'v119: no markup from a reason or a check name reaches the DOM');
+        assert.strictEqual(v119.overflow, 0, 'v119: no row overflows the sidebar');
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot119 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 420, height: 900, scale: 2 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-line-holds-desktop.png'), Buffer.from(shot119.data, 'base64'));
+        }
+
         // Re-seed v109Payload on mobile 390x844 to verify Pulse #pulse-release-line-card & Sessions .rel-pill with zero overflow
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         await evalJs(`((snapJson) => {
@@ -12002,6 +12100,59 @@ async function main() {
           `v110: Mobile Session cards name every stage (got ${JSON.stringify(mobCheck.sessRelTexts)})`
         );
         assert.strictEqual(mobCheck.sessRelGlyphs, mobCheck.sessRelTexts.length, 'v110: every Mobile Session release pill draws its glyph');
+
+        // v119 on the phone: the Pulse card says the same, opens by itself, and nothing overflows at 390px.
+        srv.mockStatePayload = v119Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.clear(); } catch {}
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.activeTab = 'pulse';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__p35Mob119Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v119Payload))})`);
+        let mob119Ok = false;
+        for (let i = 0; i < 60 && !mob119Ok; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          mob119Ok = await evalJs(`(() => {
+            if (window.__p35Mob119Old || document.readyState !== 'complete') return false;
+            if (!document.getElementById('view-pulse')?.classList.contains('active')) {
+              document.querySelector('[data-tab="pulse"]')?.click();
+            }
+            return Boolean(document.querySelector('#pulse-release-line-card .ide-rl-caption.is-alert'));
+          })()`).catch(() => false);
+        }
+        assert.strictEqual(mob119Ok, true, 'v119: Mobile Pulse #pulse-release-line-card must render the main-fails-a-check caption');
+        const mob119 = await evalJs(`(() => {
+          const card = document.getElementById('pulse-release-line-card');
+          const rows = Array.from(card.querySelectorAll('.ide-rl-row'));
+          const badge = (r) => { const p = r.querySelector('.ide-rl-pos'); return (p?.getAttribute('aria-label') || p?.textContent || '').trim(); };
+          return {
+            sub: (card.querySelector('.meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            open: card.classList.contains('is-open'),
+            tone: card.classList.contains('is-partial'),
+            badges: rows.map(badge),
+            captions: Array.from(card.querySelectorAll('.ide-rl-caption')).map((c) => c.textContent.replace(/\\s+/g, ' ').trim()),
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            xss: window.__XSS119 || 0,
+            rawEls: card.querySelectorAll('img, b').length
+          };
+        })()`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shotM119 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-line-holds-mobile-pulse.png'), Buffer.from(shotM119.data, 'base64'));
+        }
+        assert.strictEqual(mob119.sub, 'main fails a check · 4 waiting · 1 without a ticket · 1 check set aside', 'v119: the Pulse card heading names what holds the line');
+        assert.strictEqual(mob119.open, true, 'v119: the card opens by itself when main fails a check or a change has no ticket');
+        assert.strictEqual(mob119.tone, true, 'v119: and takes the attention tone');
+        assert.deepStrictEqual(mob119.badges, ['#1', 'No ticket', 'Held', '#4'], 'v119: Pulse rows read like the sidebar rows');
+        assert.ok(mob119.captions.some((c) => /^Main fails a check: verify_perk_values/.test(c)) && mob119.captions.includes('1 check set aside: verify_table_craft'), `v119: both captions in the Pulse card (got ${JSON.stringify(mob119.captions)})`);
+        assert.strictEqual(mob119.overflow, false, 'v119: Mobile Pulse card must cause 0px horizontal overflow');
+        assert.strictEqual(mob119.xss, 0, 'v119: nothing executes on the phone either');
+        assert.strictEqual(mob119.rawEls, 0, 'v119: no markup reaches the Pulse card');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, stopwatch after Live while the speed check runs, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {

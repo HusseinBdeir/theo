@@ -792,11 +792,22 @@
     let bestReleaseQueue = null;
     let bestReleaseQueueDevId = '';
     const leftOutWakeMeta = new Map();
+    // v119: what stops the line on one PC (main failing a check, checks set aside) is that PC's own fact, read from
+    // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
+    let fleetMainRed = null;
+    const fleetGatesAside = new Map();
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
       if (snap && 'releaseQueue' in snap && fleetDevicesMap.get(devId)?.online !== false) {
+        const mr = snap.releaseQueue?.mainRed;
+        if (mr && Number(mr.until) > Date.now() && (!fleetMainRed || Number(mr.at) > Number(fleetMainRed.at))) {
+          fleetMainRed = mr;
+        }
+        for (const g of Array.isArray(snap.releaseQueue?.gatesAside) ? snap.releaseQueue.gatesAside : []) {
+          if (g?.gate && Number(g.until) > Date.now() && !fleetGatesAside.has(g.gate)) fleetGatesAside.set(g.gate, g);
+        }
         if (Array.isArray(snap.releaseQueue?.leftOut)) {
           for (const le of snap.releaseQueue.leftOut) {
             if (le?.id && le.wakeState && !leftOutWakeMeta.has(le.id)) {
@@ -964,9 +975,12 @@
       S.syncDefaultModelPrefsIfAuto('claude');
     }
 
+    const { mainRed: _bestMainRed, gatesAside: _bestGatesAside, ...bestQueueOnly } = bestReleaseQueue || {};
     const mergedReleaseQueue = bestReleaseQueue
       ? {
-          ...bestReleaseQueue,
+          ...bestQueueOnly,
+          ...(fleetMainRed ? { mainRed: fleetMainRed } : {}),
+          ...(fleetGatesAside.size ? { gatesAside: Array.from(fleetGatesAside.values()).slice(0, 9) } : {}),
           bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
           leftOut: Array.isArray(bestReleaseQueue.leftOut)
             ? bestReleaseQueue.leftOut.map((le) => {
