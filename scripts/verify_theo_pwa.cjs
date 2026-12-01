@@ -12819,11 +12819,558 @@ async function main() {
           prefs.customBridgeUrl = '';
           prefs.sidebarFilter = 'all';
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          for (const id of ['ide-sidebar-search', 'sess-search-input']) {
+            const el = document.getElementById(id);
+            if (el && el.value) {
+              el.value = '';
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
           return true;
         })()`).catch(() => {});
         srv.mockStatePayload = null;
         srv.mockSearchHandler = null;
         srv.mockThreadHandler = null;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial #38: v118 Collapsed Group & Ungrouped Working-Sessions Badge
+    // -------------------------------------------------------------------------
+    {
+      const nodeCrypto38 = require('crypto');
+      const workSockets = new Set();
+      const now38 = Date.now();
+      const workRows = [
+        {
+          id: 'w38-grp-agy-run',
+          key: 'antigravity:w38-grp-agy-run',
+          deviceId: 'w38-dev-local',
+          provider: 'antigravity',
+          title: 'AGY Running In Group',
+          status: 'working',
+          dot: 'running',
+          group: 'grp-w38-a',
+          open: true,
+          pinned: true,
+          pinnedAt: now38 - 5000,
+          pinUpdatedAt: now38 - 5000,
+          at: now38 - 2000
+        },
+        {
+          id: 'w38-grp-wait',
+          key: 'claude:w38-grp-wait',
+          deviceId: 'w38-dev-local',
+          provider: 'claude',
+          title: 'Claude Waiting In Group',
+          status: 'waiting',
+          dot: 'waiting',
+          group: 'grp-w38-a',
+          open: true,
+          pendingQuestion: { questions: [{ id: 'q38', question: 'Confirm?' }] },
+          at: now38 - 4000
+        },
+        {
+          id: 'w38-grp-idle',
+          key: 'claude:w38-grp-idle',
+          deviceId: 'w38-dev-local',
+          provider: 'claude',
+          title: 'Claude Idle In Group',
+          status: 'completed',
+          dot: 'idle',
+          group: 'grp-w38-a',
+          open: false,
+          at: now38 - 5000
+        },
+        {
+          id: 'w38-grp-offline',
+          key: 'claude:w38-grp-offline',
+          deviceId: 'w38-dev-offline',
+          provider: 'claude',
+          title: 'Offline Peer Working',
+          status: 'working',
+          dot: 'running',
+          group: 'grp-w38-a',
+          open: false,
+          at: now38 - 6000
+        },
+        {
+          id: 'w38-ug-claude-run',
+          key: 'claude:w38-ug-claude-run',
+          deviceId: 'w38-dev-local',
+          provider: 'claude',
+          title: 'Claude Working Ungrouped',
+          status: 'working',
+          dot: 'running',
+          open: true,
+          at: now38 - 1000
+        },
+        {
+          id: 'w38-ug-bg-run',
+          key: 'antigravity:w38-ug-bg-run',
+          deviceId: 'w38-dev-local',
+          provider: 'antigravity',
+          title: 'AGY Bg Task Ungrouped',
+          status: 'completed',
+          dot: 'idle',
+          bgRunningCount: 1,
+          bgTasks: [{ id: 'bg38', state: 'running', summary: 'build', startedAt: now38 - 5000 }],
+          open: true,
+          at: now38 - 3000
+        },
+        {
+          id: 'w38-ug-idle',
+          key: 'claude:w38-ug-idle',
+          deviceId: 'w38-dev-local',
+          provider: 'claude',
+          title: 'Closed Idle Ungrouped',
+          status: 'completed',
+          dot: 'closed',
+          open: false,
+          at: now38 - 60000
+        },
+        {
+          id: 'w38-arc-working',
+          key: 'claude:w38-arc-working',
+          deviceId: 'w38-dev-local',
+          provider: 'claude',
+          title: 'Archived Stale Working',
+          status: 'working',
+          dot: 'running',
+          archived: true,
+          open: false,
+          at: now38 - 90000
+        }
+      ];
+
+      const encodeWorkWsFrame = (obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) header = Buffer.from([0x81, len]);
+        else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        return Buffer.concat([header, payload]);
+      };
+      const sendWorkWsJson = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        sock.write(encodeWorkWsFrame(obj));
+        return true;
+      };
+
+      const workWsServer = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      workWsServer.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto38
+          .createHash('sha1')
+          .update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+          .digest('base64');
+        socket.write(
+          ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n')
+        );
+        workSockets.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWorkWsJson(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'w38-dev-local', name: 'Work Local PC', role: 'host' },
+                devices: [
+                  { id: 'w38-dev-local', name: 'Work Local PC', online: true, local: true },
+                  { id: 'w38-dev-offline', name: 'Work Offline PC', online: false, local: false }
+                ],
+                state: {
+                  generatedAt: now38,
+                  device: { id: 'w38-dev-local', name: 'Work Local PC' },
+                  groups: [
+                    { id: 'grp-w38-a', name: 'Very Long Project Group Name Truncating Cleanly Beside Badges', color: 'blue', collapsed: false }
+                  ],
+                  rows: workRows.map((r) => ({ ...r }))
+                }
+              });
+            }
+          }
+        });
+        socket.on('close', () => workSockets.delete(socket));
+        socket.on('error', () => workSockets.delete(socket));
+      });
+
+      const workPort = await new Promise((resolve) => workWsServer.listen(0, '127.0.0.1', () => resolve(workWsServer.address().port)));
+      const waitWorkCond = async (fn, desc, timeoutMs = 4500) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Timed out waiting for: ${desc}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            collapsedSessionGroups: { 'grp-w38-a': false, ungrouped: false, archived: true }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitWorkCond(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #38 clean boot reload committed'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${workPort}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitWorkCond(
+          () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-tree-row[data-ide-open-session="w38-grp-agy-run"]'))`),
+          'Adversarial #38 desktop expanded rows rendered'
+        );
+
+        // 1. Expanded groups + collapsed Archived must render 0 work badges
+        const expandedCheck = await evalJs(`({
+          ideBadges: document.querySelectorAll('#ide-sidebar-tree .ide-group-work-badge').length,
+          arcBadges: document.querySelectorAll('#ide-sidebar-tree [data-ide-group="archived"] .ide-group-work-badge').length
+        })`);
+        assert.strictEqual(expandedCheck.ideBadges, 0, 'Expanded groups and collapsed Archived must render 0 .ide-group-work-badge');
+        assert.strictEqual(expandedCheck.arcBadges, 0);
+
+        // 2. Collapse grp-w38-a (1 active, 1 waiting, 1 offline peer) & ungrouped (2 active) -> badges 1 & 2, slot order work before pin
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-w38-a"]')?.click();
+          document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="ungrouped"]')?.click();
+          return true;
+        })()`);
+        await waitWorkCond(
+          () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge'))`),
+          'Collapsed grp-w38-a shows .ide-group-work-badge'
+        );
+        const collapsedIdeCheck = await evalJs(`(() => {
+          const grpEl = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"]');
+          const ugEl = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]');
+          const grpWork = grpEl?.querySelector('.ide-group-work-badge');
+          const grpPin = grpEl?.querySelector('.ide-group-pin-badge');
+          const ugWork = ugEl?.querySelector('.ide-group-work-badge');
+          const grpBtnChildren = [...(grpEl?.querySelector('.ide-tree-group-btn')?.children || [])];
+          const workSlotIdx = grpBtnChildren.indexOf(grpEl?.querySelector('.ide-group-work-slot'));
+          const pinSlotIdx = grpBtnChildren.indexOf(grpEl?.querySelector('.ide-group-pin-slot'));
+          const grpName = grpEl?.querySelector('.ide-tree-group-name');
+          return {
+            grpText: grpWork?.textContent?.trim() || '',
+            grpTip: grpWork?.dataset?.microTip || '',
+            grpAria: grpWork?.getAttribute('aria-label') || '',
+            grpPinText: grpPin?.textContent?.trim() || '',
+            ugText: ugWork?.textContent?.trim() || '',
+            ugTip: ugWork?.dataset?.microTip || '',
+            workBeforePin: workSlotIdx >= 0 && pinSlotIdx > workSlotIdx,
+            grpTruncates: Boolean(grpName && grpName.scrollWidth > grpName.clientWidth),
+            sideOverflowX: document.getElementById('ide-explorer-sidebar')?.scrollWidth > document.getElementById('ide-explorer-sidebar')?.clientWidth,
+            arcBadges: document.querySelectorAll('#ide-sidebar-tree [data-ide-group="archived"] .ide-group-work-badge').length
+          };
+        })()`);
+        assert.strictEqual(collapsedIdeCheck.grpText, '1');
+        assert.strictEqual(collapsedIdeCheck.grpTip, '1 session running');
+        assert.strictEqual(collapsedIdeCheck.grpAria, '1 session running');
+        assert.strictEqual(collapsedIdeCheck.grpPinText, '1');
+        assert.strictEqual(collapsedIdeCheck.ugText, '2');
+        assert.strictEqual(collapsedIdeCheck.ugTip, '2 sessions running');
+        assert.strictEqual(collapsedIdeCheck.workBeforePin, true, '.ide-group-work-slot must sit before .ide-group-pin-slot');
+        assert.strictEqual(collapsedIdeCheck.grpTruncates, true, 'Long group name must truncate cleanly beside work + pin badges');
+        assert.strictEqual(collapsedIdeCheck.sideOverflowX, false, 'Desktop sidebar must have 0px horizontal overflow');
+        assert.strictEqual(collapsedIdeCheck.arcBadges, 0, 'Archived sessions header must never show work badge');
+
+        // 3. Hover group header first so .ide-tree-group-acts expands, then hover .ide-group-work-badge -> #ide-micro-tip opens, rowPatch 1 -> 2 refreshes tip live, rowPatch 2 -> 0 removes badge & dismisses tip
+        const hdrPt = await evalJs(`(() => {
+          const h = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-tree-group-hdr');
+          h?.scrollIntoView({ block: 'center' });
+          const r = h?.getBoundingClientRect();
+          return r ? { cx: Math.round(r.left + 28), cy: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        assert.ok(hdrPt);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 30));
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hdrPt.cx, y: hdrPt.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const badgePt = await evalJs(`(() => {
+          const b = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge');
+          const r = b?.getBoundingClientRect();
+          return r ? { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        assert.ok(badgePt);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: badgePt.cx, y: badgePt.cy }, sessionId);
+        try {
+          await waitWorkCond(
+            () => evalJs(`!document.getElementById('ide-micro-tip')?.hidden && document.getElementById('ide-micro-tip')?.textContent === '1 session running'`),
+            '#ide-micro-tip opens on .ide-group-work-badge hover'
+          );
+        } catch (err) {
+          const diag = await evalJs(`(() => {
+            const tip = document.getElementById('ide-micro-tip');
+            const hit = document.elementFromPoint(${badgePt.cx}, ${badgePt.cy});
+            return {
+              badgePt: ${JSON.stringify(badgePt)},
+              hoverFine: window.matchMedia('(hover: hover) and (pointer: fine)').matches,
+              tipHidden: tip?.hidden,
+              tipText: tip?.textContent || '',
+              hitClass: hit?.className || '',
+              hitClosestMicro: hit?.closest?.('[data-micro-tip]')?.dataset?.microTip || ''
+            };
+          })()`).catch(() => null);
+          throw new Error(`${err.message} | diag=${JSON.stringify(diag)}`);
+        }
+        const ts38Patch1 = Date.now() + 5000;
+        for (const s of workSockets) {
+          sendWorkWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'w38-dev-local',
+            seq: 2,
+            generatedAt: ts38Patch1,
+            upserts: [
+              { ...workRows[2], status: 'working', dot: 'running', open: true, at: ts38Patch1 }
+            ],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitWorkCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge')?.textContent?.trim() === '2'`),
+          'rowPatch updates collapsed grp-w38-a work badge from 1 -> 2'
+        );
+        const liveTipAfterBump = await evalJs(`({
+          hidden: document.getElementById('ide-micro-tip')?.hidden,
+          text: document.getElementById('ide-micro-tip')?.textContent || ''
+        })`);
+        assert.strictEqual(liveTipAfterBump.hidden, false);
+        assert.strictEqual(liveTipAfterBump.text, '2 sessions running', 'Hovered #ide-micro-tip must update live from 1 -> 2 sessions running');
+
+        const ts38Patch2 = ts38Patch1 + 5000;
+        for (const s of workSockets) {
+          sendWorkWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'w38-dev-local',
+            seq: 3,
+            generatedAt: ts38Patch2,
+            upserts: [
+              { ...workRows[0], status: 'completed', dot: 'idle', open: false, at: ts38Patch2 },
+              { ...workRows[2], status: 'completed', dot: 'idle', open: false, at: ts38Patch2 }
+            ],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitWorkCond(
+          () => evalJs(`document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge').length === 0`),
+          'rowPatch completing all sessions hides .ide-group-work-badge'
+        );
+        const tipAfterZero = await evalJs(`Boolean(document.getElementById('ide-micro-tip')?.hidden)`);
+        assert.strictEqual(tipAfterZero, true, 'Hiding hovered .ide-group-work-badge must dismiss #ide-micro-tip');
+
+        // Live stream_delta start ('working') and completion ('done') while on chat tab (both non-selected & selectedThreadId) must update collapsed badge immediately
+        for (const selectTarget of [false, true]) {
+          if (selectTarget) {
+            await evalJs(`(() => {
+              document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-w38-a"]')?.click();
+              document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="w38-grp-idle"]')?.click();
+              document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-w38-a"]')?.click();
+              return true;
+            })()`);
+          }
+          for (const s of workSockets) {
+            sendWorkWsJson(s, {
+              type: 'stream_delta',
+              threadId: 'w38-grp-idle',
+              provider: 'claude',
+              runId: `run38-${selectTarget ? 'sel' : 'bg'}`,
+              status: 'working',
+              fullText: 'Streaming inside collapsed group...'
+            });
+          }
+          await waitWorkCond(
+            () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge')?.textContent?.trim() === '1'`),
+            `stream_delta working (selected=${selectTarget}) updates collapsed grp-w38-a badge to 1`
+          );
+          for (const s of workSockets) {
+            sendWorkWsJson(s, {
+              type: 'stream_delta',
+              threadId: 'w38-grp-idle',
+              provider: 'claude',
+              runId: `run38-${selectTarget ? 'sel' : 'bg'}`,
+              status: 'done',
+              fullText: 'Finished inside collapsed group.'
+            });
+          }
+          await waitWorkCond(
+            () => evalJs(`document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge').length === 0`),
+            `stream_delta done (selected=${selectTarget}) clears collapsed grp-w38-a badge`
+          );
+        }
+
+        // Re-activate 1 running session in grp-w38-a and click badge to expand group
+        const ts38Patch3 = ts38Patch2 + 5000;
+        for (const s of workSockets) {
+          sendWorkWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'w38-dev-local',
+            seq: 4,
+            generatedAt: ts38Patch3,
+            upserts: [{ ...workRows[0], status: 'working', dot: 'running', open: true, at: ts38Patch3 }],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitWorkCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge')?.textContent?.trim() === '1'`),
+          'Re-activated running session restores .ide-group-work-badge'
+        );
+        await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge')?.click()`);
+        await waitWorkCond(
+          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-group="grp-w38-a"]')?.classList.contains('collapsed')`),
+          'Clicking .ide-group-work-badge expands group'
+        );
+        assert.strictEqual(
+          await evalJs(`document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-w38-a"] .ide-group-work-badge').length`),
+          0
+        );
+        // Re-collapse grp-w38-a for Mobile Sessions check
+        await evalJs(`document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-w38-a"]')?.click()`);
+
+        // 4. Mobile 390x844 Sessions view (dark & light themes, simultaneous work + pin + Archive closed (N) + 0px overflow)
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`document.querySelector('[data-tab="sessions"]')?.click()`);
+        await waitWorkCond(
+          () => evalJs(`Boolean(document.querySelector('#view-sessions [data-session-group="ungrouped"] .group-work-badge'))`),
+          'Mobile Sessions collapsed Ungrouped renders .group-work-badge'
+        );
+        for (const theme of ['dark', 'light']) {
+          const mobWork = await evalJs(`(() => {
+            document.documentElement.setAttribute('data-theme', '${theme}');
+            const grpBadge = document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .group-work-badge');
+            const ugBadge = document.querySelector('#view-sessions [data-session-group="ungrouped"] .group-work-badge');
+            const ugPinOrArch = document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-group-act="archive-closed"]');
+            const toggleKids = [...(document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .session-group-toggle')?.children || [])];
+            const wIdx = toggleKids.indexOf(grpBadge);
+            const pIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .group-pin-badge'));
+            const cIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .group-count-pill'));
+            const res = {
+              grpText: grpBadge?.textContent?.trim() || '',
+              grpTip: grpBadge?.dataset?.microTip || '',
+              ugText: ugBadge?.textContent?.trim() || '',
+              ugTip: ugBadge?.dataset?.microTip || '',
+              hasArchiveBtn: Boolean(ugPinOrArch),
+              orderOk: wIdx >= 0 && pIdx > wIdx && cIdx > pIdx,
+              badgeColor: ugBadge ? getComputedStyle(ugBadge).color : '',
+              overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+            };
+            document.documentElement.setAttribute('data-theme', 'dark');
+            return res;
+          })()`);
+          assert.strictEqual(mobWork.grpText, '1');
+          assert.strictEqual(mobWork.grpTip, '1 session running');
+          assert.strictEqual(mobWork.ugText, '2');
+          assert.strictEqual(mobWork.ugTip, '2 sessions running');
+          assert.strictEqual(mobWork.hasArchiveBtn, true, 'Collapsed Ungrouped must keep Archive closed button alongside work badge');
+          assert.strictEqual(mobWork.orderOk, true, 'Mobile toggle must render work -> pin -> count order');
+          assert.strictEqual(mobWork.overflowX, 0, `Mobile ${theme} must have 0px horizontal overflow with simultaneous badges & long title`);
+          if (theme === 'light') {
+            assert.strictEqual(mobWork.badgeColor, 'rgb(31, 138, 91)', 'Light theme .group-work-badge must use --emerald (#1F8A5B)');
+          }
+        }
+
+        // 5. v117 -> v118 localStorage upgrade continuity + light IDE contrast check
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            collapsedSessionGroups: { ungrouped: true }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitWorkCond(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #38 v117->v118 reload committed'
+        );
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${workPort}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitWorkCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-work-badge')?.textContent?.trim() === '2'`),
+          'v117->v118 reload preserves collapsed Ungrouped working badge'
+        );
+        const ideLightColor = await evalJs(`(() => {
+          document.documentElement.setAttribute('data-theme', 'light');
+          const c = getComputedStyle(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-work-badge')).color;
+          document.documentElement.setAttribute('data-theme', 'dark');
+          return c;
+        })()`);
+        assert.strictEqual(ideLightColor, 'rgb(31, 138, 91)', 'Light theme .ide-group-work-badge must use --emerald (#1F8A5B)');
+
+        console.log('[PASS] Adversarial #38: v118 collapsed custom group & Ungrouped working-sessions badge (desktop + mobile 390px + live rowPatch + micro-tip + exclusions + v117->v118 continuity) verified');
+      } finally {
+        try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
+        for (const s of workSockets) { try { s.destroy(); } catch {} }
+        await new Promise((r) => workWsServer.close(r));
       }
     }
 

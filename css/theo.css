@@ -1811,7 +1811,7 @@ html[data-theme="dark"] .sess-act-btn.stop-btn {
 .session-group-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
   text-align: left;
@@ -1855,6 +1855,30 @@ html[data-theme="dark"] .sess-act-btn.stop-btn {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.group-work-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6.5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-line);
+  color: var(--emerald);
+  flex-shrink: 0;
+}
+
+.group-work-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--emerald);
+  flex-shrink: 0;
 }
 
 .group-pin-badge {
@@ -8021,6 +8045,30 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
   flex-shrink: 0;
 }
 
+.ide-group-work-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 1;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-line);
+  color: var(--emerald);
+  flex-shrink: 0;
+}
+
+.ide-group-work-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--emerald);
+  flex-shrink: 0;
+}
+
 .ide-group-pin-badge {
   display: inline-flex;
   align-items: center;
@@ -12567,6 +12615,16 @@ html[data-theme="light"] .sb-q-btn.primary {
 
 .ide-tree-group-name {
   flex: 0 1 auto;
+}
+
+.ide-group-work-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ide-group-work-slot:empty {
+  display: none;
 }
 
 .ide-group-pin-slot {

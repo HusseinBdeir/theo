@@ -1287,6 +1287,7 @@
     };
     liveStreamsByThreadId.set(tid, mergedDelta);
 
+    let streamStatusChanged = false;
     if (S.appState && Array.isArray(S.appState.rows)) {
       let row = S.appState.rows.find((r) => r && r.id === tid);
       if (!row && realId) {
@@ -1306,7 +1307,9 @@
         };
         S.appState.rows.unshift(row);
         S.appState.rows.sort(S.compareRowsPinnedFirst);
+        streamStatusChanged = true;
       } else if (row) {
+        const prevWorking = row.status === 'working' || row.dot === 'running';
         row.at = Date.now();
         S.noteRowOverride(row.id, { lastWorkedAt: row.at });
         if (delta.deviceId) row.deviceId = delta.deviceId;
@@ -1324,6 +1327,8 @@
           row.statusLabel = 'Completed';
           row.dot = row.open ? 'idle' : null;
         }
+        const nextWorking = row.status === 'working' || row.dot === 'running';
+        if (prevWorking !== nextWorking) streamStatusChanged = true;
         S.appState.rows.sort(S.compareRowsPinnedFirst);
       }
     }
@@ -1398,12 +1403,13 @@
       }
     } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === tid) {
       S.renderSplitWatchPane();
-      if (!isWorking) {
-        S.renderIdeSidebar();
-        S.syncAndRenderEditorTabs();
-      }
     } else if (!isWorking) {
       S.renderPulseView();
+      S.renderSessionsView();
+    }
+    if (streamStatusChanged || !isWorking) {
+      S.renderIdeSidebar();
+      S.syncAndRenderEditorTabs();
       S.renderSessionsView();
     }
   }

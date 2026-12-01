@@ -3567,6 +3567,16 @@
       (ideMicroTipPendingAnchor && isIdeMicroTipTargetHiddenOrDetached(ideMicroTipPendingAnchor))
     ) {
       hideIdeMicroTip();
+      return;
+    }
+    const tipEl = $('ide-micro-tip');
+    if (ideMicroTipAnchor && tipEl && !tipEl.hidden) {
+      const nextLabel = String(ideMicroTipAnchor.dataset?.microTip || '').trim();
+      if (!nextLabel) {
+        hideIdeMicroTip();
+      } else if (tipEl.textContent !== nextLabel) {
+        showIdeMicroTip(ideMicroTipAnchor);
+      }
     }
   }
 
@@ -8467,7 +8477,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=117', { updateViaCache: 'none' })
+        .register('sw.js?v=118', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

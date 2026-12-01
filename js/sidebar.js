@@ -1345,6 +1345,46 @@
     card.style.top = `${top}px`;
   }
 
+  function isRowActivelyWorkedOn(r) {
+    if (!r || !r.id || r.archived || r.draft) return false;
+    const inState =
+      Array.isArray(S.appState?.rows) && S.appState.rows.some((row) => row && row.id === r.id);
+    if (inState) {
+      return Boolean(S.isSessionActivelyRunning(r.id));
+    }
+    if (S.isRowHostOffline?.(r)) return false;
+    if (r.status === 'waiting' || r.pendingQuestion) return false;
+    return Boolean(
+      r.status === 'working' ||
+        r.dot === 'running' ||
+        r.bgTask?.state === 'running' ||
+        Number(r.bgRunningCount || 0) > 0 ||
+        (Array.isArray(r.bgTasks) && r.bgTasks.some((t) => t && t.state === 'running'))
+    );
+  }
+
+  function countCollapsedGroupWorking(items, isCollapsed, secKey = '') {
+    if (!isCollapsed || secKey === 'archived' || !Array.isArray(items) || items.length === 0) return 0;
+    let cnt = 0;
+    for (const r of items) {
+      if (isRowActivelyWorkedOn(r)) cnt += 1;
+    }
+    return cnt;
+  }
+
+  function renderCollapsedGroupWorkingBadgeHtml(
+    items,
+    isCollapsed,
+    clsName,
+    dotClsName = 'group-work-dot',
+    secKey = ''
+  ) {
+    const cnt = countCollapsedGroupWorking(items, isCollapsed, secKey);
+    if (cnt <= 0) return '';
+    const tip = cnt === 1 ? '1 session running' : `${cnt} sessions running`;
+    return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}"><span class="${dotClsName}" aria-hidden="true"></span><span class="group-work-cnt">${cnt}</span></span>`;
+  }
+
   function renderCollapsedGroupPinBadgeHtml(items, isCollapsed, clsName) {
     if (!isCollapsed || !Array.isArray(items) || items.length === 0) return '';
     const cnt = items.filter((r) => r && r.id && S.isRowPinned(r)).length;
@@ -1707,6 +1747,7 @@
             <button type="button" class="ide-tree-group-btn" data-group-act="toggle" data-group-id="${S.esc(spec.key)}" aria-expanded="${!spec.collapsed}">
               <span class="ide-chevron-sm"></span>
               <span class="ide-tree-group-name"></span>
+              <span class="ide-group-work-slot"></span>
               <span class="ide-group-pin-slot"></span>
             </button>
             <div class="ide-tree-group-acts"></div>
@@ -1733,10 +1774,33 @@
         if (nameEl && !(activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === spec.key)) {
           if (nameEl.textContent !== spec.name) nameEl.textContent = spec.name;
         }
+        const workSlot = hdrBtn.querySelector('.ide-group-work-slot');
+        if (workSlot) {
+          const workCnt = countCollapsedGroupWorking(spec.items, spec.collapsed, spec.key);
+          const wantWorkSig = workCnt > 0 ? String(workCnt) : '';
+          if (!wantWorkSig) {
+            if (workSlot.dataset.workSig) {
+              workSlot.dataset.workSig = '';
+              workSlot.innerHTML = '';
+            }
+          } else if (workSlot.dataset.workSig !== wantWorkSig) {
+            const workTip = workCnt === 1 ? '1 session running' : `${workCnt} sessions running`;
+            const badgeEl = workSlot.querySelector('.ide-group-work-badge');
+            if (!badgeEl) {
+              workSlot.innerHTML = `<span class="ide-group-work-badge tabular" role="img" aria-label="${workTip}" data-micro-tip="${workTip}"><span class="ide-group-work-dot" aria-hidden="true"></span><span class="ide-group-work-cnt">${workCnt}</span></span>`;
+            } else {
+              badgeEl.setAttribute('aria-label', workTip);
+              badgeEl.dataset.microTip = workTip;
+              const cntEl = badgeEl.querySelector('.ide-group-work-cnt');
+              if (cntEl) cntEl.textContent = String(workCnt);
+            }
+            workSlot.dataset.workSig = wantWorkSig;
+          }
+        }
         const pinSlot = hdrBtn.querySelector('.ide-group-pin-slot');
         const wantPinHtml = renderCollapsedGroupPinBadgeHtml(
           spec.items,
-          spec.collapsed,
+          Boolean(spec.collapsed && spec.key !== 'archived'),
           'ide-group-pin-badge'
         );
         if (pinSlot && pinSlot.dataset.pinSig !== wantPinHtml) {
@@ -3260,7 +3324,9 @@
     getSessionReleaseMark,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
+    countCollapsedGroupWorking,
     isNewSessionMode,
+    isRowActivelyWorkedOn,
     isSessionOpenTab,
     noteGroupOverride,
     noteRowOverride,
@@ -3274,6 +3340,7 @@
     removeEditorTabIds,
     renderAddAccountTrayHtml,
     renderCollapsedGroupPinBadgeHtml,
+    renderCollapsedGroupWorkingBadgeHtml,
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,
     renderIdeSidebar,

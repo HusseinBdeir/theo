@@ -1727,6 +1727,13 @@
         ? `<button type="button" class="group-act-btn" data-group-act="archive-closed" data-micro-tip="Archive ${archivableIds.length} closed idle sessions" aria-label="Archive ${archivableIds.length} closed idle sessions">Archive closed (${archivableIds.length})</button>`
         : '';
 
+    const workBadgeHtml = S.renderCollapsedGroupWorkingBadgeHtml(
+      items,
+      isCollapsed,
+      'group-work-badge',
+      'group-work-dot',
+      id
+    );
     const pinBadgeHtml = S.renderCollapsedGroupPinBadgeHtml(items, isCollapsed, 'group-pin-badge');
 
     return `
@@ -1736,7 +1743,7 @@
             <svg class="group-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
             <span class="group-color-dot ${S.esc(color)}"></span>
             <span class="group-title">${S.esc(name)}</span>
-            ${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
+            ${workBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
           </button>
           <div class="session-group-actions">
             ${actionsHtml}

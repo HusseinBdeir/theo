@@ -990,6 +990,66 @@ async function runParity() {
     assert.strictEqual(firstClickExpand.revExp, 'false', 'Second click must set aria-expanded="false"');
     assert.strictEqual(firstClickExpand.revCollapsed, true, 'Second click must restore .collapsed class');
 
+    // Side-by-side collapsed Ungrouped working-sessions indicator parity (Hub .group-work-badge vs PWA .ide-group-work-badge)
+    const collapsedWorkParity = await evalJs(`(async () => {
+      const hd = document.getElementById('frame-hub').contentDocument;
+      const hw = document.getElementById('frame-hub').contentWindow;
+      const pd = document.getElementById('frame-pwa').contentDocument;
+      const pw = document.getElementById('frame-pwa').contentWindow;
+
+      const hubUgHdr = hd.querySelector('.group-header[data-section="ungrouped"]');
+      const pwaUgBtn = pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-group-btn');
+      if (!hubUgHdr || !pwaUgBtn) return { found: false };
+
+      hubUgHdr.click();
+      pwaUgBtn.click();
+      await new Promise((r) => setTimeout(r, 90));
+
+      const hubCollapsedHdr = hd.querySelector('.group-header[data-section="ungrouped"]');
+      const hubWorkBadge = hubCollapsedHdr?.querySelector('.group-work-badge');
+      const pwaCollapsedHdr = pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-group-hdr');
+      const pwaWorkBadge = pwaCollapsedHdr?.querySelector('.ide-group-work-badge');
+      const pwaSideEl = pd.getElementById('ide-explorer-sidebar');
+
+      const hubColor = hubWorkBadge ? hw.getComputedStyle(hubWorkBadge).color : '';
+      const pwaColor = pwaWorkBadge ? pw.getComputedStyle(pwaWorkBadge).color : '';
+      const parseRgb = (s) => (s.match(/\\d+/g) || []).slice(0, 3).map(Number);
+      const hr = parseRgb(hubColor);
+      const pr = parseRgb(pwaColor);
+      const colorDiff = hr.length === 3 && pr.length === 3
+        ? Math.max(Math.abs(hr[0] - pr[0]), Math.abs(hr[1] - pr[1]), Math.abs(hr[2] - pr[2]))
+        : 999;
+
+      const res = {
+        found: true,
+        hubText: hubWorkBadge?.textContent?.trim() || '',
+        pwaText: pwaWorkBadge?.textContent?.trim() || '',
+        hubGrpH: hubCollapsedHdr ? Math.round(hubCollapsedHdr.getBoundingClientRect().height) : 0,
+        pwaGrpH: pwaCollapsedHdr ? Math.round(pwaCollapsedHdr.getBoundingClientRect().height) : 0,
+        hubScrollX: hd.documentElement.scrollWidth > hd.documentElement.clientWidth,
+        pwaScrollX: pwaSideEl.scrollWidth > pwaSideEl.clientWidth,
+        colorDiff
+      };
+
+      hubCollapsedHdr?.click();
+      pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-group-btn')?.click();
+      await new Promise((r) => setTimeout(r, 90));
+
+      res.hubClearedOnExpand = !hd.querySelector('.group-header[data-section="ungrouped"] .group-work-badge:not([hidden])');
+      res.pwaClearedOnExpand = !pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-work-badge');
+      return res;
+    })()`);
+    assert.strictEqual(collapsedWorkParity.found, true, 'Both Hub and PWA Ungrouped headers must exist');
+    assert.strictEqual(collapsedWorkParity.hubText, '1', `Hub collapsed Ungrouped must show working badge "1" (got ${collapsedWorkParity.hubText})`);
+    assert.strictEqual(collapsedWorkParity.pwaText, '1', `PWA collapsed Ungrouped must show working badge "1" (got ${collapsedWorkParity.pwaText})`);
+    assert.strictEqual(collapsedWorkParity.hubGrpH, 26, `Hub collapsed Ungrouped header must stay 26px (got ${collapsedWorkParity.hubGrpH})`);
+    assert.strictEqual(collapsedWorkParity.pwaGrpH, 26, `PWA collapsed Ungrouped header must stay 26px (got ${collapsedWorkParity.pwaGrpH})`);
+    assert.strictEqual(collapsedWorkParity.hubScrollX, false, 'Collapsed Ungrouped badge must not overflow Hub sidebar');
+    assert.strictEqual(collapsedWorkParity.pwaScrollX, false, 'Collapsed Ungrouped badge must not overflow PWA sidebar');
+    assert.ok(collapsedWorkParity.colorDiff <= 2, `Collapsed working badge emerald mismatch Hub vs PWA (diff=${collapsedWorkParity.colorDiff})`);
+    assert.strictEqual(collapsedWorkParity.hubClearedOnExpand, true, 'Re-expanding Hub Ungrouped must hide .group-work-badge');
+    assert.strictEqual(collapsedWorkParity.pwaClearedOnExpand, true, 'Re-expanding PWA Ungrouped must remove .ide-group-work-badge');
+
     // Negative planted-regression self-tests (ensuring parity checks cannot silently pass on broken DOM)
     const plantedChecks = [
       ['wrapped filter chips', { ...report, filterChips: [...report.filterChips.slice(0, 5), { text: 'Archived', top: report.filterChips[0].top + 26, right: report.filterChips[5].right, bottom: report.filterChips[0].top + 48 }] }],
