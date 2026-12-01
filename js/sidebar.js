@@ -510,16 +510,20 @@
             continue;
           }
           // The stopwatch half of the ISABI speed gate runs after the release (owner 2026-12-01): a live change still
-          // to be timed, being timed, or found slower carries a stopwatch after "Live". One that passed shows "Live" alone.
-          const speed = e.speed === 'waiting' || e.speed === 'running' || e.speed === 'slower' ? e.speed : '';
+          // to be timed, being timed, found slow, or that could not be timed carries a stopwatch after "Live". One
+          // that passed shows "Live" alone.
+          const speed =
+            e.speed === 'waiting' || e.speed === 'running' || e.speed === 'slower' || e.speed === 'untimed' ? e.speed : '';
           const speedText =
             speed === 'running'
               ? 'Speed check running now'
               : speed === 'waiting'
                 ? 'Speed check waiting for a quiet release line'
                 : speed === 'slower'
-                  ? `Slower than the build before${e.speedNote ? `: ${e.speedNote}` : ''}`
-                  : '';
+                  ? `Speed check found slow screens${e.speedNote ? `: ${e.speedNote}` : ''}`
+                  : speed === 'untimed'
+                    ? `Speed check could not run${e.speedNote ? `: ${e.speedNote}` : ''}`
+                    : '';
           const tip = [`Live${e.version ? ` in v${e.version}` : ''}`, speedText, e.label, e.summary].filter(Boolean).join(' · ');
           m.set(k, {
             rank: 4,

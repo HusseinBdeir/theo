@@ -257,7 +257,7 @@
     relAlert: uiIcon('<path d="M8 2.6l5.9 10.4H2.1zM8 6.7v2.9M8 11.4h.01"/>'),
     relStale: uiIcon('<circle cx="8" cy="8" r="5.6"/><path d="M8 4.9V8l2.1 1.4"/>'),
     // Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live" while the live build is still
-    // to be timed or being timed, amber when it came out slower. Same path as theo-hub resources/hub.js relWatch.
+    // to be timed or being timed, amber when it came out slow or could not be timed. Same path as theo-hub hub.js.
     relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>')
   };
 

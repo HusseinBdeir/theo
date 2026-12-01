@@ -12532,7 +12532,8 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 /* Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live". Faint = waiting for a quiet
-   release line, full = being timed now, amber = slower than the build before. Static, like every release glyph. */
+   release line, full = being timed now, amber = slow screens found, or the check could not run (the tip says which).
+   Static, like every release glyph. */
 .ide-row-pill.rel-pill .rel-watch {
   display: inline-flex;
   align-items: center;
@@ -12547,7 +12548,8 @@ html[data-theme="light"] .sb-q-btn.primary {
   opacity: 0.5;
 }
 
-.ide-row-pill.rel-pill .rel-watch.is-slower {
+.ide-row-pill.rel-pill .rel-watch.is-slower,
+.ide-row-pill.rel-pill .rel-watch.is-untimed {
   color: var(--amber);
   border-left-color: var(--amber-line);
 }

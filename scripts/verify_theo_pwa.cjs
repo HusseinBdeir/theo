@@ -11968,7 +11968,7 @@ async function main() {
         );
         assert.strictEqual(mobCheck.sessRelGlyphs, mobCheck.sessRelTexts.length, 'v110: every Mobile Session release pill draws its glyph');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-        console.log('[PASS] Adversarial #35: v105/v109/v110/v114 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
+        console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, stopwatch after Live while the speed check runs, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {
