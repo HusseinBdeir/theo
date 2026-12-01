@@ -740,6 +740,27 @@
     return devId;
   }
 
+  // v119: what holds the release line on one PC, gathered over every host that is online now. `entries` =
+  // [deviceId, snapshot] pairs. Main failing a check: the newest record still inside its 30 minutes. Checks set aside:
+  // each gate once, while its time has not run out. A host that is offline keeps its last snapshot here, and what it
+  // said then is not shown as current. Returns { mainRed: object | null, gatesAside: [] } (at most 9 gates).
+  function pickFleetReleaseHolds(entries, isOnline, nowMs) {
+    let mainRed = null;
+    const aside = new Map();
+    for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
+      const rq = snap && typeof snap === 'object' ? snap.releaseQueue : null;
+      if (!rq || typeof rq !== 'object' || !isOnline(devId)) continue;
+      const mr = rq.mainRed;
+      if (mr && typeof mr === 'object' && Number(mr.until) > nowMs && (!mainRed || Number(mr.at) > Number(mainRed.at))) {
+        mainRed = mr;
+      }
+      for (const g of Array.isArray(rq.gatesAside) ? rq.gatesAside : []) {
+        if (g && g.gate && Number(g.until) > nowMs && !aside.has(g.gate)) aside.set(g.gate, g);
+      }
+    }
+    return { mainRed, gatesAside: Array.from(aside.values()).slice(0, 9) };
+  }
+
   function rebuildUnifiedAppState(preferredDeviceId = '') {
     if (hostSnapshotsByDevice.size === 0) return S.appState;
     const entries = Array.from(hostSnapshotsByDevice.entries()).sort((a, b) => {
@@ -794,20 +815,12 @@
     const leftOutWakeMeta = new Map();
     // v119: what stops the line on one PC (main failing a check, checks set aside) is that PC's own fact, read from
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
-    let fleetMainRed = null;
-    const fleetGatesAside = new Map();
+    const fleetHolds = pickFleetReleaseHolds(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false, Date.now());
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
       if (snap && 'releaseQueue' in snap && fleetDevicesMap.get(devId)?.online !== false) {
-        const mr = snap.releaseQueue?.mainRed;
-        if (mr && Number(mr.until) > Date.now() && (!fleetMainRed || Number(mr.at) > Number(fleetMainRed.at))) {
-          fleetMainRed = mr;
-        }
-        for (const g of Array.isArray(snap.releaseQueue?.gatesAside) ? snap.releaseQueue.gatesAside : []) {
-          if (g?.gate && Number(g.until) > Date.now() && !fleetGatesAside.has(g.gate)) fleetGatesAside.set(g.gate, g);
-        }
         if (Array.isArray(snap.releaseQueue?.leftOut)) {
           for (const le of snap.releaseQueue.leftOut) {
             if (le?.id && le.wakeState && !leftOutWakeMeta.has(le.id)) {
@@ -979,8 +992,8 @@
     const mergedReleaseQueue = bestReleaseQueue
       ? {
           ...bestQueueOnly,
-          ...(fleetMainRed ? { mainRed: fleetMainRed } : {}),
-          ...(fleetGatesAside.size ? { gatesAside: Array.from(fleetGatesAside.values()).slice(0, 9) } : {}),
+          ...(fleetHolds.mainRed ? { mainRed: fleetHolds.mainRed } : {}),
+          ...(fleetHolds.gatesAside.length ? { gatesAside: fleetHolds.gatesAside } : {}),
           bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
           leftOut: Array.isArray(bestReleaseQueue.leftOut)
             ? bestReleaseQueue.leftOut.map((le) => {
@@ -4939,6 +4952,7 @@
   if (S.isHeadlessBrowser) {
     try {
       window.__theoDescribePcSetupReply = describePcSetupReply;
+      window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
     } catch {}
   }

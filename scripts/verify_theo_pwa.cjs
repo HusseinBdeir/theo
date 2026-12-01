@@ -12039,6 +12039,49 @@ async function main() {
         assert.strictEqual(v119.xss, 0, 'v119: a reason or a check name must not execute');
         assert.strictEqual(v119.rawEls, 0, 'v119: no markup from a reason or a check name reaches the DOM');
         assert.strictEqual(v119.overflow, 0, 'v119: no row overflows the sidebar');
+        // Holds are each PC's own, so they are gathered over the fleet: the newest "main fails a check" among the
+        // hosts online now, each gate set aside once, nothing whose time is up, and nothing from a host that is offline
+        // (its last snapshot stays in the app and must not read as current).
+        const fleet119 = await evalJs(`(() => {
+          const now = Date.now();
+          const pick = window.__theoPickFleetReleaseHolds;
+          const entries = [
+            ['host-a', { releaseQueue: { v: 1, waiting: [] } }],
+            ['host-b', { releaseQueue: { v: 1, mainRed: { label: 'main:boot', at: now - 240000, until: now + 1560000 },
+              gatesAside: [{ gate: 'isabi-app/build/verify_table_craft.mjs', name: 'verify_table_craft', since: now - 1000, until: now + 3600000 },
+                           { gate: 'isabi-app/build/verify_over.mjs', name: 'verify_over', since: now - 9000, until: now - 1 }] } }],
+            ['host-c', { releaseQueue: { v: 1, mainRed: { label: 'from the offline host', at: now - 60000, until: now + 1740000 },
+              gatesAside: [{ gate: 'isabi-app/build/verify_offline_only.mjs', name: 'verify_offline_only', since: now - 1000, until: now + 3600000 }] } }],
+            ['host-d', { releaseQueue: { v: 1, mainRed: { label: 'older on another online host', at: now - 600000, until: now + 1200000 },
+              gatesAside: [{ gate: 'isabi-app/build/verify_table_craft.mjs', name: 'the same gate again', since: now - 500, until: now + 3600000 }] } }],
+            ['host-e', { releaseQueue: { v: 1, mainRed: { label: 'ended', at: now - 3600000, until: now - 1800000 } } }],
+            ['host-f', null],
+            ['host-g', { rows: [] }]
+          ];
+          const online = (id) => id !== 'host-c';
+          const got = pick(entries, online, now);
+          const none = pick([entries[0], entries[2], entries[4]], online, now);
+          const src = String(window.__theoPickFleetReleaseHolds);
+          return {
+            fn: typeof pick,
+            label: got.mainRed && got.mainRed.label,
+            gates: got.gatesAside.map((g) => g.name),
+            none: [none.mainRed, none.gatesAside.length],
+            merged: window.__theoTestWs.getState()?.releaseQueue?.mainRed?.label || '',
+            usesNow: /nowMs/.test(src)
+          };
+        })()`);
+        assert.strictEqual(fleet119.fn, 'function', 'v119: the fleet pick is reachable from the browser check');
+        assert.strictEqual(fleet119.label, 'main:boot', 'v119: the newest main-fails-a-check among online hosts wins; an offline host and an ended record never do');
+        assert.deepStrictEqual(fleet119.gates, ['verify_table_craft'], 'v119: each gate once, not from an offline host, not past its time');
+        assert.deepStrictEqual(fleet119.none, [null, 0], 'v119: only an offline host and an ended record: nothing is held');
+        assert.ok(/^verify_perk_values/.test(fleet119.merged), 'v119: the unified state carries the hold of the host that sent it (the merge runs through the pick)');
+        const transportSrc119 = fs.readFileSync(path.join(__dirname, '..', 'js', 'transport.js'), 'utf8');
+        const rebuild119 = transportSrc119.slice(transportSrc119.indexOf('function rebuildUnifiedAppState'), transportSrc119.indexOf('releaseQueue: mergedReleaseQueue'));
+        assert.ok(/pickFleetReleaseHolds\(entries, \(devId\) => fleetDevicesMap\.get\(devId\)\?\.online !== false, Date\.now\(\)\)/.test(rebuild119)
+          && /mainRed: _bestMainRed, gatesAside: _bestGatesAside, \.\.\.bestQueueOnly/.test(rebuild119)
+          && rebuild119.includes('fleetHolds.mainRed') && rebuild119.includes('fleetHolds.gatesAside'),
+          'v119: the unified state takes holds only from the pick, never straight from the chosen copy of the line');
         if (process.env.THEO_PWA_SHOT_DIR) {
           const shot119 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 420, height: 900, scale: 2 } }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-line-holds-desktop.png'), Buffer.from(shot119.data, 'base64'));

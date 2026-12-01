@@ -475,7 +475,7 @@
     if (q?.mainRed && Number(q.mainRed.until) > Date.now()) {
       const tip = `${q.mainRed.label} failed on main itself, with no waiting change in the tree. Nothing is released until main moves, or ${releaseUntilText(q.mainRed.until)} at the latest.`;
       parts.push(
-        `<div class="ide-rl-caption is-alert" data-micro-tip="${S.esc(tip)}"><span>Main fails a check: ${S.esc(q.mainRed.label)}</span><span class="tabular">${S.esc(releaseUntilText(q.mainRed.until))}</span></div>`
+        `<div class="ide-rl-caption is-alert" data-micro-tip="${S.esc(tip)}"><span>Main fails a check: ${S.esc(q.mainRed.name || q.mainRed.label)}</span><span class="ide-rl-when tabular">${S.esc(releaseUntilText(q.mainRed.until))}</span></div>`
       );
     }
     const aside = (Array.isArray(q?.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now());

@@ -9192,6 +9192,10 @@ html[data-theme="light"] .sb-q-btn.primary {
   font-weight: 600;
 }
 
+.ide-rl-caption > .ide-rl-when {
+  flex: none;
+}
+
 .ide-rl-row {
   cursor: default;
 }
