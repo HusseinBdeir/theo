@@ -68,11 +68,13 @@
     if (clean === '__new__') {
       exitNewSessionModeToReply('', { allowResurrectClosed: false });
       renderIdeSidebar();
+      S.renderSessionsView();
       return;
     }
     removeEditorTabIds([clean], true);
     S.renderChatView(true);
     renderIdeSidebar();
+    S.renderSessionsView();
   }
 
   function syncAndRenderEditorTabs() {
@@ -542,7 +544,10 @@
     }
     if (!releaseMarks.size) return null;
     const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
-    return releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+    const mark = releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+    // Shipped ("Live") shows only while the session is open; unfinished stages stay visible on closed rows too.
+    if (mark && mark.cls === 'is-live' && !isSessionOpenTab(r)) return null;
+    return mark;
   }
 
   // The release pill of a session, same markup on the desktop tree row and the mobile session card.

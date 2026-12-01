@@ -8340,7 +8340,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=115', { updateViaCache: 'none' })
+        .register('sw.js?v=116', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -11681,7 +11681,8 @@ async function main() {
             { id: 'fb85cc06-9999-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Releasing Session', status: 'idle', open: false, unread: false, at: now35 - 3100, deviceId: 'host-35' },
             { id: 'c51115ed-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Waiting Session', status: 'idle', open: false, unread: false, at: now35 - 3200, deviceId: 'host-35' },
             { id: 'ab0bdebb-aaaa-bbbb-cccc-dddddddddddd', provider: 'claude', title: 'Left Out Session', status: 'idle', open: false, unread: false, at: now35 - 3300, deviceId: 'host-35' },
-            { id: '0000aaaa-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Shipped Session', status: 'idle', open: false, unread: false, at: now35 - 3400, deviceId: 'host-35' }
+            { id: '0000aaaa-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Shipped Session', status: 'idle', open: true, unread: false, at: now35 - 3400, deviceId: 'host-35' },
+            { id: '0000bbbb-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Closed Shipped Session', status: 'idle', open: false, unread: false, at: now35 - 3500, deviceId: 'host-35' }
           ],
           releaseQueue: {
             v: 1,
@@ -11699,6 +11700,7 @@ async function main() {
             // v110: a shipped change marks its session Live; one older than a later left-out entry stays history.
             shipped: [
               { id: 'sh-1', label: 'shipped-one', summary: 'Went live', version: '19.6.499', shippedAt: now35 - 30000, speed: 'running', session: { provider: 'antigravity', idPrefix: '0000aaaa' } },
+              { id: 'sh-2', label: 'shipped-closed', summary: 'Went live earlier', version: '19.6.498', shippedAt: now35 - 40000, speed: 'waiting', session: { provider: 'antigravity', idPrefix: '0000bbbb' } },
               { id: 'sh-old', label: 'shipped-before-left', summary: 'Earlier ship', version: '19.6.480', shippedAt: now35 - 900000, session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
             ]
           }
@@ -11814,6 +11816,25 @@ async function main() {
         assert.strictEqual(v115Marks.waiting.opacity, '0.5', 'v115: a speed check still waiting for a quiet line is drawn faint');
         assert.strictEqual(v115Marks.running.opacity, '1', 'v115: a speed check running now is drawn at full strength');
         assert.notStrictEqual(v115Marks.slower.color, v115Marks.running.color, 'v115: a slower result takes the amber hue, not the Live green');
+
+        // v116 (user 2026-12-01: "when the session is not open then you shouldnt show 'live'"): a closed shipped
+        // session carries no Live pill, while unfinished stages on closed sessions stay visible; closing an open
+        // shipped tab hides its Live pill immediately and reopening restores it.
+        const v116Check = await evalJs(`(async () => {
+          const closedLiveBefore = Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000bbbb-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill'));
+          const closeBtn = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] [data-close-editor-tab]');
+          closeBtn?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const liveAfterClose = Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill'));
+          document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const liveAfterReopen = (document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill')?.textContent || '').trim();
+          return { closedLiveBefore, hasCloseBtn: Boolean(closeBtn), liveAfterClose, liveAfterReopen };
+        })()`);
+        assert.strictEqual(v116Check.closedLiveBefore, false, 'v116: a closed shipped session must not show a Live pill');
+        assert.strictEqual(v116Check.hasCloseBtn, true, 'v116: open shipped session exposes close-tab button');
+        assert.strictEqual(v116Check.liveAfterClose, false, 'v116: closing an open shipped session removes its Live pill immediately');
+        assert.strictEqual(v116Check.liveAfterReopen, 'Live', 'v116: reopening the shipped session restores its Live pill');
 
         // v114 (user 2026-12-01: "when i look at a thread it now only shows icons, i cant see the words anymore"): a
         // hovered row keeps its name. It shows Stop, Pin and the menu only, and the word of its release pill folds to
@@ -11951,8 +11972,9 @@ async function main() {
           const sessRelPills = Array.from(document.querySelectorAll('#sessions-full-list .session-card .rel-pill'));
           const sessRelTexts = sessRelPills.map((el) => el.textContent.trim());
           const sessRelGlyphs = sessRelPills.filter((el) => el.querySelector('svg.ui-icon')).length;
+          const closedShippedCardPill = Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="0000bbbb-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill'));
           const overflowSess = document.documentElement.scrollWidth > window.innerWidth + 1;
-          return { overflowPulse, wakeCount, sessRelTexts, sessRelGlyphs, overflowSess };
+          return { overflowPulse, wakeCount, sessRelTexts, sessRelGlyphs, closedShippedCardPill, overflowSess };
         })()`);
         if (process.env.THEO_PWA_SHOT_DIR) {
           const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
@@ -11961,6 +11983,7 @@ async function main() {
         assert.strictEqual(mobCheck.wakeCount, 2, 'Mobile Pulse release card exposes Retry buttons');
         assert.strictEqual(mobCheck.overflowPulse, false, 'Mobile Pulse release card must cause 0px horizontal overflow');
         assert.strictEqual(mobCheck.overflowSess, false, 'Mobile Sessions release pills must cause 0px horizontal overflow');
+        assert.strictEqual(mobCheck.closedShippedCardPill, false, 'v116: closed shipped Mobile Session card must not show a Live pill');
         assert.ok(mobCheck.sessRelTexts.includes('Needs decision'), `Mobile Session card shows Needs decision pill (got ${JSON.stringify(mobCheck.sessRelTexts)})`);
         assert.ok(
           ['Releasing', '#1', 'Live', 'Left out'].every((s) => mobCheck.sessRelTexts.includes(s)),
