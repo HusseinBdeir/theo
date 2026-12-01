@@ -509,8 +509,29 @@
           ) {
             continue;
           }
-          const tip = [`Live${e.version ? ` in v${e.version}` : ''}`, e.label, e.summary].filter(Boolean).join(' · ');
-          m.set(k, { rank: 4, pos: 0, cls: 'is-live', icon: 'relLive', text: 'Live', tip, at: shippedAt, shippedAt });
+          // The stopwatch half of the ISABI speed gate runs after the release (owner 2026-12-01): a live change still
+          // to be timed, being timed, or found slower carries a stopwatch after "Live". One that passed shows "Live" alone.
+          const speed = e.speed === 'waiting' || e.speed === 'running' || e.speed === 'slower' ? e.speed : '';
+          const speedText =
+            speed === 'running'
+              ? 'Speed check running now'
+              : speed === 'waiting'
+                ? 'Speed check waiting for a quiet release line'
+                : speed === 'slower'
+                  ? `Slower than the build before${e.speedNote ? `: ${e.speedNote}` : ''}`
+                  : '';
+          const tip = [`Live${e.version ? ` in v${e.version}` : ''}`, speedText, e.label, e.summary].filter(Boolean).join(' · ');
+          m.set(k, {
+            rank: 4,
+            pos: 0,
+            cls: 'is-live',
+            icon: 'relLive',
+            text: 'Live',
+            tip,
+            at: shippedAt,
+            shippedAt,
+            ...(speed ? { speed, speedText } : {})
+          });
         }
       }
       releaseMarks = m;
@@ -528,7 +549,10 @@
   }
   function renderReleasePillHtml(relMark) {
     if (!relMark) return '';
-    return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span></span>`;
+    const watch = relMark.speed
+      ? `<i class="rel-watch is-${S.esc(relMark.speed)}" aria-hidden="true">${S.UI_ICONS.relWatch || ''}</i>`
+      : '';
+    return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span>${watch}</span>`;
   }
 
   // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.

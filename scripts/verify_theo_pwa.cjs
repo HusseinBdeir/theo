@@ -11698,7 +11698,7 @@ async function main() {
             ],
             // v110: a shipped change marks its session Live; one older than a later left-out entry stays history.
             shipped: [
-              { id: 'sh-1', label: 'shipped-one', summary: 'Went live', version: '19.6.499', shippedAt: now35 - 30000, session: { provider: 'antigravity', idPrefix: '0000aaaa' } },
+              { id: 'sh-1', label: 'shipped-one', summary: 'Went live', version: '19.6.499', shippedAt: now35 - 30000, speed: 'running', session: { provider: 'antigravity', idPrefix: '0000aaaa' } },
               { id: 'sh-old', label: 'shipped-before-left', summary: 'Earlier ship', version: '19.6.480', shippedAt: now35 - 900000, session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
             ]
           }
@@ -11771,6 +11771,49 @@ async function main() {
         );
         assert.strictEqual(v110Pills.pausedRowAmber, true, 'v110: a row paused for the owner is drawn in the paused hue');
         assert.strictEqual(v110Pills.rowOverflow, 0, 'v110: the Live pill must not overflow its session row');
+
+        // v115 (user 2026-12-01: "create an icon for the stopwatch after the live icon so that i can know it is being
+        // worked on"): the stopwatch half of the ISABI speed gate runs after the release, and a live change that is
+        // still being timed carries a stopwatch after the word "Live". Static glyph, on a Live pill only.
+        const v115Watch = await evalJs(`(() => {
+          const pill = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill');
+          const watch = pill ? pill.querySelector('.rel-watch') : null;
+          const svg = watch ? watch.querySelector('svg.ui-icon') : null;
+          const word = pill ? pill.querySelector(':scope > span') : null;
+          const first = pill ? pill.querySelector(':scope > svg.ui-icon') : null;
+          return {
+            cls: watch ? watch.className : '',
+            w: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+            afterWord: Boolean(watch && word && (word.compareDocumentPosition(watch) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            differs: Boolean(svg && first && svg.innerHTML !== first.innerHTML),
+            animated: svg ? getComputedStyle(svg).animationName : '',
+            tip: pill ? pill.getAttribute('data-micro-tip') || '' : '',
+            others: document.querySelectorAll('.ide-tree-row .rel-pill:not(.is-live) .rel-watch').length
+          };
+        })()`);
+        assert.ok(
+          /rel-watch is-running/.test(v115Watch.cls) && v115Watch.w === 10 && v115Watch.afterWord && v115Watch.differs,
+          `v115: a live change being timed carries a 10px stopwatch after the word Live (got ${JSON.stringify(v115Watch)})`
+        );
+        assert.ok(/Live in v19\.6\.499 . Speed check running now/.test(v115Watch.tip), `v115: the tip says the speed check is running (got ${v115Watch.tip})`);
+        assert.strictEqual(v115Watch.animated, 'none', 'v115: the stopwatch is a static glyph, never a spinner');
+        assert.strictEqual(v115Watch.others, 0, 'v115: only a Live pill carries the stopwatch');
+        const v115Marks = await evalJs(`(() => {
+          const S = window.THEO_PWA || window.S || null;
+          const render = (speed, note) => {
+            const host = document.createElement('div');
+            host.innerHTML = '<span class="ide-row-pill rel-pill is-live rel-word"><span>Live</span><i class="rel-watch is-' + speed + '"><svg class="ui-icon" viewBox="0 0 16 16"></svg></i></span>';
+            document.body.appendChild(host);
+            const i = host.querySelector('.rel-watch');
+            const out = { color: getComputedStyle(i).color, opacity: getComputedStyle(i.querySelector('svg')).opacity };
+            host.remove();
+            return out;
+          };
+          return { waiting: render('waiting'), running: render('running'), slower: render('slower') };
+        })()`);
+        assert.strictEqual(v115Marks.waiting.opacity, '0.5', 'v115: a speed check still waiting for a quiet line is drawn faint');
+        assert.strictEqual(v115Marks.running.opacity, '1', 'v115: a speed check running now is drawn at full strength');
+        assert.notStrictEqual(v115Marks.slower.color, v115Marks.running.color, 'v115: a slower result takes the amber hue, not the Live green');
 
         // v114 (user 2026-12-01: "when i look at a thread it now only shows icons, i cant see the words anymore"): a
         // hovered row keeps its name. It shows Stop, Pin and the menu only, and the word of its release pill folds to

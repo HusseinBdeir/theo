@@ -12531,6 +12531,27 @@ html[data-theme="light"] .sb-q-btn.primary {
   border-color: var(--amber-line);
 }
 
+/* Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live". Faint = waiting for a quiet
+   release line, full = being timed now, amber = slower than the build before. Static, like every release glyph. */
+.ide-row-pill.rel-pill .rel-watch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 1px;
+  padding-left: 4px;
+  border-left: 1px solid var(--emerald-line);
+  font-style: normal;
+}
+
+.ide-row-pill.rel-pill .rel-watch.is-waiting .ui-icon {
+  opacity: 0.5;
+}
+
+.ide-row-pill.rel-pill .rel-watch.is-slower {
+  color: var(--amber);
+  border-left-color: var(--amber-line);
+}
+
 .ide-tree-group-hdr {
   display: flex;
   align-items: center;
