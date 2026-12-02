@@ -757,6 +757,8 @@
           }))
         : prevSnap.workspaces || [],
       groups: Array.isArray(snap.groups) ? snap.groups : prevSnap.groups || [],
+      groupOrder: Array.isArray(snap.groupOrder) ? snap.groupOrder : prevSnap.groupOrder || [],
+      groupOrderUpdatedAt: Number(snap.groupOrderUpdatedAt ?? prevSnap.groupOrderUpdatedAt ?? 0) || 0,
       providers: snap.providers || prevSnap.providers || null,
       accountOrder: Array.isArray(snap.accountOrder) ? snap.accountOrder : prevSnap.accountOrder || [],
       summary: snap.summary || prevSnap.summary || null,
@@ -833,6 +835,14 @@
         ? {
             value: primarySnap.hideClaudeDesktop,
             updatedAt: Number(primarySnap.hideClaudeDesktopUpdatedAt || 0)
+          }
+        : null;
+    let bestGroupOrder =
+      Array.isArray(primarySnap?.groupOrder) &&
+      (Number(primarySnap?.groupOrderUpdatedAt || 0) > 0 || primarySnap.groupOrder.length > 0)
+        ? {
+            order: primarySnap.groupOrder,
+            updatedAt: Number(primarySnap.groupOrderUpdatedAt || 0)
           }
         : null;
 
@@ -1005,6 +1015,21 @@
           grpMap.set(g.id, { ...g });
         }
       }
+      if (Array.isArray(snap.groupOrder)) {
+        const snapOrderAt = Number(snap.groupOrderUpdatedAt || 0);
+        if (
+          !bestGroupOrder ||
+          snapOrderAt > bestGroupOrder.updatedAt ||
+          (snapOrderAt === bestGroupOrder.updatedAt &&
+            bestGroupOrder.order.length === 0 &&
+            snap.groupOrder.length > 0)
+        ) {
+          bestGroupOrder = {
+            order: snap.groupOrder,
+            updatedAt: snapOrderAt
+          };
+        }
+      }
     }
 
     if (bestClaudeMode) {
@@ -1051,7 +1076,24 @@
       ),
       approvals: Array.from(appMap.values()),
       workspaces: Array.from(wsMap.values()),
-      groups: Array.from(grpMap.values()),
+      groups: S.sortGroupsByOrder
+        ? S.sortGroupsByOrder(
+            Array.from(grpMap.values()),
+            Number(S.prefs.groupOrderUpdatedAt || 0) >= Number(bestGroupOrder?.updatedAt || 0) &&
+              Array.isArray(S.prefs.groupOrder) &&
+              S.prefs.groupOrder.length
+              ? S.prefs.groupOrder
+              : bestGroupOrder?.order || S.prefs.groupOrder || []
+          )
+        : Array.from(grpMap.values()),
+      groupOrder: bestGroupOrder
+        ? [...bestGroupOrder.order]
+        : Array.isArray(primarySnap?.groupOrder)
+          ? [...primarySnap.groupOrder]
+          : [],
+      groupOrderUpdatedAt: bestGroupOrder
+        ? bestGroupOrder.updatedAt
+        : Number(primarySnap?.groupOrderUpdatedAt || 0),
       providers: chosenProviders || S.appState?.providers || {},
       accountOrder: chosenAccountOrder.length ? chosenAccountOrder : S.appState?.accountOrder || [],
       summary: chosenSummary || S.appState?.summary || null,
@@ -1075,6 +1117,33 @@
           }
         : {})
     };
+  }
+
+  function reconcileIncomingGroupOrder(stateObj) {
+    if (!stateObj || typeof stateObj !== 'object') return;
+    const snapOrderAt = Number(stateObj.groupOrderUpdatedAt || 0);
+    const localOrderAt = Number(S.prefs.groupOrderUpdatedAt || 0);
+    const snapOrder = Array.isArray(stateObj.groupOrder)
+      ? Array.from(new Set(stateObj.groupOrder.map((x) => String(x || '').trim()).filter(Boolean)))
+      : [];
+    const localOrder = Array.isArray(S.prefs.groupOrder) ? S.prefs.groupOrder : [];
+    if (
+      Array.isArray(stateObj.groupOrder) &&
+      (snapOrderAt > localOrderAt || (snapOrder.length > 0 && localOrderAt === 0 && localOrder.length === 0))
+    ) {
+      const same =
+        localOrder.length === snapOrder.length && localOrder.every((id, idx) => id === snapOrder[idx]);
+      if (!same || (snapOrderAt > 0 && localOrderAt !== snapOrderAt)) {
+        S.prefs.groupOrder = snapOrder;
+        if (snapOrderAt > 0) S.prefs.groupOrderUpdatedAt = snapOrderAt;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+      stateObj.groups = S.sortGroupsByOrder(stateObj.groups || [], snapOrder);
+    } else if (localOrder.length > 0) {
+      stateObj.groupOrder = [...localOrder];
+      stateObj.groupOrderUpdatedAt = localOrderAt;
+      stateObj.groups = S.sortGroupsByOrder(stateObj.groups || [], localOrder);
+    }
   }
 
   function ingestIncomingHostState(st, sourceDeviceId = '') {
@@ -1169,6 +1238,8 @@
         nextState.hideClaudeDesktopUpdatedAt = localDeskAt;
       }
     }
+
+    reconcileIncomingGroupOrder(nextState);
 
     for (const [tid, live] of liveStreamsByThreadId.entries()) {
       if (live && live.status === 'working' && Date.now() - Number(live.receivedAt || 0) < 45000) {
@@ -2676,6 +2747,7 @@
             }
             const unified = rebuildUnifiedAppState();
             if (unified) {
+              reconcileIncomingGroupOrder(unified);
               S.applyStoppedSessionOverrides(unified);
               S.applyAnsweredQuestionOverrides(unified);
               S.applyPendingLocalOverrides(unified);

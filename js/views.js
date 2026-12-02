@@ -1726,14 +1726,24 @@
     items = [],
     isCollapsed = false,
     isCustomGroup = false,
+    canMoveUp = false,
+    canMoveDown = false,
     archivableIds = []
   }) {
     const bodyHtml = items.length
       ? items.map((r) => renderSessionCardHtml(r)).join('')
       : `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Use <strong>Group</strong> on any session card to move it here.</div>`;
 
+    const moveUpBtnHtml = canMoveUp
+      ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-up" data-group-id="${S.esc(id)}" data-micro-tip="Move group up" aria-label="Move ${S.esc(name)} up">${S.UI_ICONS.arrowUp}</button>`
+      : '';
+    const moveDownBtnHtml = canMoveDown
+      ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-down" data-group-id="${S.esc(id)}" data-micro-tip="Move group down" aria-label="Move ${S.esc(name)} down">${S.UI_ICONS.arrowDown}</button>`
+      : '';
     const actionsHtml = isCustomGroup
       ? `
+        ${moveUpBtnHtml}
+        ${moveDownBtnHtml}
         <button type="button" class="group-act-btn" data-group-act="new-in-group" data-group-id="${S.esc(id)}" data-micro-tip="Start new session in group" aria-label="Start new session">+ New</button>
         <button type="button" class="group-act-btn" data-group-act="rename" data-group-id="${S.esc(id)}" data-group-name="${S.esc(name)}" data-micro-tip="Rename group" aria-label="Rename group">✎</button>
         <button type="button" class="group-act-btn" data-group-act="delete" data-group-id="${S.esc(id)}" data-group-name="${S.esc(name)}" data-micro-tip="Delete group" aria-label="Delete group">✕</button>
@@ -1994,11 +2004,16 @@
     if (!q && groups.length > 0 && S.prefs.sessStatus !== 'archived') {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
       let sectionsHtml = unpairedBannerHtml;
-      groups.forEach((g, idx) => {
+      const orderedGroups = S.sortGroupsByOrder ? S.sortGroupsByOrder(groups, S.prefs.groupOrder) : groups;
+      const visibleCustomGroups = [];
+      orderedGroups.forEach((g, idx) => {
         const gItems = filtered.filter((r) => r.group === g.id);
         if ((q || S.prefs.sessStatus !== 'all') && gItems.length === 0) {
           return;
         }
+        visibleCustomGroups.push({ g, gItems, origIdx: idx });
+      });
+      visibleCustomGroups.forEach(({ g, gItems, origIdx }, gi) => {
         const isCollapsed =
           q || S.prefs.sessStatus !== 'all'
             ? false
@@ -2006,10 +2021,12 @@
         sectionsHtml += renderSessionGroupSectionHtml({
           id: g.id,
           name: g.name || 'Group',
-          color: g.color || groupPalette[idx % groupPalette.length],
+          color: g.color || groupPalette[origIdx % groupPalette.length],
           items: gItems,
           isCollapsed,
-          isCustomGroup: true
+          isCustomGroup: true,
+          canMoveUp: gi > 0,
+          canMoveDown: gi < visibleCustomGroups.length - 1
         });
       });
 

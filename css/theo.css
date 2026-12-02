@@ -14751,6 +14751,36 @@ mark.chat-search-mark.is-current {
   font-variant-numeric: tabular-nums;
 }
 
+.ide-tree-group-hdr[draggable="true"] {
+  cursor: grab;
+}
+
+.ide-tree-group-hdr.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.ide-tree-group-hdr.drag-over-before {
+  box-shadow: inset 0 2px 0 var(--brass);
+}
+
+.ide-tree-group-hdr.drag-over-after {
+  box-shadow: inset 0 -2px 0 var(--brass);
+}
+
+.group-act-btn.group-move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  min-width: 24px;
+}
+
+.group-act-btn.group-move-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own
    title bar (drag region, app icon, search) beside the minimise / maximise / close buttons. */
 .wco-titlebar {

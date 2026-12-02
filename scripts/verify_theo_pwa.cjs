@@ -14287,6 +14287,537 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #41: Custom session group reordering (desktop buttons, context menu, Alt+Arrows, HTML5 DnD, filtered visibleGroupIds, LWW sync, mobile 390px dark/light 0px overflow) ----
+    {
+      const nodeCrypto40 = require('crypto');
+      const wsSockets40 = new Set();
+      const recvGroupCmds40 = [];
+      const now40 = Date.now();
+      const baseGroups40 = [
+        { id: 'grp-40-a', name: 'Alpha Group', color: 'blue', collapsed: false },
+        { id: 'grp-40-b', name: 'Beta Group', color: 'green', collapsed: false },
+        { id: 'grp-40-c', name: 'Gamma Group', color: 'amber', collapsed: false }
+      ];
+      const baseRows40 = [
+        {
+          id: 'w40-a-run',
+          key: 'antigravity:w40-a-run',
+          deviceId: 'w40-dev-local',
+          provider: 'antigravity',
+          title: 'Alpha Active Session',
+          status: 'working',
+          dot: 'running',
+          group: 'grp-40-a',
+          open: true,
+          at: now40 - 1000
+        },
+        {
+          id: 'w40-b-closed',
+          key: 'claude:w40-b-closed',
+          deviceId: 'w40-dev-local',
+          provider: 'claude',
+          title: 'Beta Completed Session',
+          status: 'completed',
+          dot: 'idle',
+          group: 'grp-40-b',
+          open: false,
+          at: now40 - 2000
+        },
+        {
+          id: 'w40-c-run',
+          key: 'claude:w40-c-run',
+          deviceId: 'w40-dev-local',
+          provider: 'claude',
+          title: 'Gamma Active Session',
+          status: 'working',
+          dot: 'running',
+          group: 'grp-40-c',
+          open: true,
+          at: now40 - 3000
+        },
+        {
+          id: 'w40-ug',
+          key: 'claude:w40-ug',
+          deviceId: 'w40-dev-local',
+          provider: 'claude',
+          title: 'Ungrouped Item 40',
+          status: 'completed',
+          dot: 'idle',
+          open: false,
+          at: now40 - 4000
+        },
+        {
+          id: 'w40-arc',
+          key: 'claude:w40-arc',
+          deviceId: 'w40-dev-local',
+          provider: 'claude',
+          title: 'Archived Item 40',
+          status: 'completed',
+          dot: 'closed',
+          archived: true,
+          open: false,
+          at: now40 - 5000
+        }
+      ];
+      const sendWsJson40 = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) header = Buffer.from([0x81, len]);
+        else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        sock.write(Buffer.concat([header, payload]));
+        return true;
+      };
+      const wsSrv40 = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      wsSrv40.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto40
+          .createHash('sha1')
+          .update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+          .digest('base64');
+        socket.write(
+          ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n')
+        );
+        wsSockets40.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWsJson40(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'w40-dev-local', name: 'Work Local 40', role: 'host' },
+                devices: [{ id: 'w40-dev-local', name: 'Work Local 40', online: true, local: true }],
+                state: {
+                  generatedAt: now40,
+                  device: { id: 'w40-dev-local', name: 'Work Local 40' },
+                  groups: baseGroups40.map((g) => ({ ...g })),
+                  groupOrder: ['grp-40-a', 'grp-40-b', 'grp-40-c'],
+                  groupOrderUpdatedAt: now40,
+                  rows: baseRows40.map((r) => ({ ...r }))
+                }
+              });
+            } else if (m && m.type === 'rpc' && m.cmd?.action === 'groupReorder') {
+              recvGroupCmds40.push(m.cmd);
+              sendWsJson40(socket, { type: 'rpc_result', reqId: m.reqId, ok: true, result: { ok: true } });
+            }
+          }
+        });
+        socket.on('close', () => wsSockets40.delete(socket));
+        socket.on('error', () => wsSockets40.delete(socket));
+      });
+      const wsPort40 = await new Promise((resolve) => wsSrv40.listen(0, '127.0.0.1', () => resolve(wsSrv40.address().port)));
+      const waitCond40 = async (fn, desc, timeoutMs = 4500) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Timed out waiting for: ${desc}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            collapsedSessionGroups: { 'grp-40-a': false, 'grp-40-b': false, 'grp-40-c': false, ungrouped: false, archived: true }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #41 clean boot reload committed'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${wsPort40}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group="grp-40-a"]').length === 1`),
+          'Adversarial #41 groups rendered in IDE sidebar'
+        );
+
+        // 1. Check initial order, boundary buttons, 26px header height & zero banned glyphs
+        const init40 = await evalJs(`(() => {
+          const grps = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup);
+          const a = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-a"]');
+          const c = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-c"]');
+          const hdrH = Math.round(a.querySelector('.ide-tree-group-hdr').getBoundingClientRect().height);
+          return {
+            grps,
+            aUp: Boolean(a.querySelector('[data-group-act="move-up"]')),
+            aDown: Boolean(a.querySelector('[data-group-act="move-down"]')),
+            cUp: Boolean(c.querySelector('[data-group-act="move-up"]')),
+            cDown: Boolean(c.querySelector('[data-group-act="move-down"]')),
+            hdrH
+          };
+        })()`);
+        assert.deepStrictEqual(init40.grps, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.strictEqual(init40.aUp, false);
+        assert.strictEqual(init40.aDown, true);
+        assert.strictEqual(init40.cUp, true);
+        assert.strictEqual(init40.cDown, false);
+        assert.strictEqual(init40.hdrH, 26, 'Group header must stay exact 26px height with move buttons');
+
+        // 2. Click hover Move Down on Alpha -> Beta, Alpha, Gamma
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-a"] [data-group-act="move-down"]')?.click();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`window.__theoLastQuarantinedCmd?.action === 'groupReorder'`),
+          'Move Down quarantined command recorded'
+        );
+        const afterBtn40 = await evalJs(`(() => ({
+          grps: Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup),
+          prefOrder: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').groupOrder,
+          cmd: window.__theoLastQuarantinedCmd
+        }))()`);
+        assert.deepStrictEqual(afterBtn40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(afterBtn40.prefOrder, ['grp-40-b', 'grp-40-a', 'grp-40-c']);
+        assert.strictEqual(afterBtn40.cmd.group, 'grp-40-a');
+        assert.strictEqual(afterBtn40.cmd.direction, 'down');
+
+        // 3. Context menu Move Group Up on Alpha -> back to Alpha, Beta, Gamma
+        await evalJs(`(() => {
+          const hdr = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-a"] .ide-tree-group-hdr');
+          const r = hdr.getBoundingClientRect();
+          hdr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 10 }));
+          return true;
+        })()`);
+        const ctx40 = await evalJs(`(() => {
+          const upBtn = document.querySelector('#ide-context-menu [data-group-act="move-up"][data-group-id="grp-40-a"]');
+          const downBtn = document.querySelector('#ide-context-menu [data-group-act="move-down"][data-group-id="grp-40-a"]');
+          const hasUp = Boolean(upBtn);
+          const hasDown = Boolean(downBtn);
+          upBtn?.click();
+          return { hasUp, hasDown };
+        })()`);
+        assert.strictEqual(ctx40.hasUp, true);
+        assert.strictEqual(ctx40.hasDown, true);
+        const afterCtx40 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)`);
+        assert.deepStrictEqual(afterCtx40, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped', 'archived']);
+
+        // 4. Keyboard Alt+ArrowDown on Alpha keeps focus on moved group button
+        const kbdRes40 = await evalJs(`(async () => {
+          const btn = document.querySelector('#ide-sidebar-tree .ide-tree-group-btn[data-group-id="grp-40-a"]');
+          btn.focus();
+          btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
+          await new Promise(r => setTimeout(r, 40));
+          return {
+            grps: Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup),
+            focusedId: document.activeElement?.dataset?.groupId || ''
+          };
+        })()`);
+        assert.deepStrictEqual(kbdRes40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.strictEqual(kbdRes40.focusedId, 'grp-40-a', 'Alt+ArrowDown must keep focus on moved group header button');
+
+        // 5. HTML5 Drag-and-Drop Gamma before Beta -> Gamma, Beta, Alpha
+        const dnd40 = await evalJs(`(async () => {
+          window.__theoLastQuarantinedCmd = null;
+          const srcHdr = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-c"] .ide-tree-group-hdr');
+          const dstHdr = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-b"] .ide-tree-group-hdr');
+          const dt = new DataTransfer();
+          srcHdr.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          const r = dstHdr.getBoundingClientRect();
+          dstHdr.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 3, dataTransfer: dt }));
+          dstHdr.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 3, dataTransfer: dt }));
+          srcHdr.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          await new Promise(r2 => setTimeout(r2, 40));
+          return {
+            grps: Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup),
+            cmd: window.__theoLastQuarantinedCmd
+          };
+        })()`);
+        assert.deepStrictEqual(dnd40.grps, ['grp-40-c', 'grp-40-b', 'grp-40-a', 'ungrouped', 'archived']);
+        assert.strictEqual(dnd40.cmd?.targetGroup, 'grp-40-b');
+        assert.strictEqual(dnd40.cmd?.position, 'before');
+
+        // 6. Filtered view (sidebarFilter = 'working' hides empty Beta -> only Gamma & Alpha visible): Move Up Alpha swaps Alpha with Gamma
+        const filteredRes40 = await evalJs(`(async () => {
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click();
+          await new Promise(r => setTimeout(r, 30));
+          const visBefore = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup);
+          document.querySelector('#ide-sidebar-tree [data-ide-group="grp-40-a"] [data-group-act="move-up"]')?.click();
+          await new Promise(r => setTimeout(r, 30));
+          const visAfter = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup);
+          const visCmd = window.__theoLastQuarantinedCmd;
+          document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
+          await new Promise(r => setTimeout(r, 30));
+          const allAfter = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup);
+          return { visBefore, visAfter, visCmd, allAfter };
+        })()`);
+        assert.deepStrictEqual(filteredRes40.visBefore, ['grp-40-c', 'grp-40-a']);
+        assert.deepStrictEqual(filteredRes40.visAfter, ['grp-40-a', 'grp-40-c']);
+        assert.deepStrictEqual(filteredRes40.visCmd?.visibleGroupIds, ['grp-40-c', 'grp-40-a']);
+        assert.deepStrictEqual(filteredRes40.allAfter, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped', 'archived']);
+
+        // 7. LWW snapshot sync: stale timestamp ignored, newer timestamp adopted
+        for (const s of wsSockets40) {
+          sendWsJson40(s, {
+            type: 'state',
+            seq: 2,
+            state: {
+              generatedAt: Date.now() + 1000,
+              device: { id: 'w40-dev-local', name: 'Work Local 40' },
+              groups: baseGroups40.map((g) => ({ ...g })),
+              groupOrder: ['grp-40-c', 'grp-40-b', 'grp-40-a'],
+              groupOrderUpdatedAt: 1000,
+              rows: baseRows40.map((r) => ({ ...r }))
+            }
+          });
+        }
+        await new Promise((r) => setTimeout(r, 80));
+        const afterStale40 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)`);
+        assert.deepStrictEqual(afterStale40, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped', 'archived'], 'Stale remote groupOrderUpdatedAt must not clobber local move');
+
+        const newerTs40 = Date.now() + 120000;
+        for (const s of wsSockets40) {
+          sendWsJson40(s, {
+            type: 'state',
+            seq: 3,
+            state: {
+              generatedAt: newerTs40,
+              device: { id: 'w40-dev-local', name: 'Work Local 40' },
+              groups: [baseGroups40[1], baseGroups40[2], baseGroups40[0]],
+              groupOrder: ['grp-40-b', 'grp-40-c', 'grp-40-a'],
+              groupOrderUpdatedAt: newerTs40,
+              rows: baseRows40.map((r) => ({ ...r }))
+            }
+          });
+        }
+        await waitCond40(
+          () => evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)[0] === 'grp-40-b'`),
+          'Newer remote groupOrderUpdatedAt updates sidebar order'
+        );
+
+        // 8. Mobile 390x844 dark + light Sessions tab reorder + 0px horizontal overflow
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const mob40 = await evalJs(`(async () => {
+          document.querySelector('[data-tab="sessions"]')?.click();
+          await new Promise(r => setTimeout(r, 60));
+          const beforeMob = Array.from(document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')).map(el => el.dataset.sessionGroup);
+          document.querySelector('#view-sessions [data-session-group="grp-40-b"] [data-group-act="move-down"]')?.click();
+          await new Promise(r => setTimeout(r, 50));
+          const afterMob = Array.from(document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')).map(el => el.dataset.sessionGroup);
+          const darkOver = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.documentElement.setAttribute('data-theme', 'light');
+          await new Promise(r => setTimeout(r, 30));
+          const lightOver = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.documentElement.setAttribute('data-theme', 'dark');
+          return { beforeMob, afterMob, darkOver, lightOver };
+        })()`);
+        assert.deepStrictEqual(mob40.beforeMob, ['grp-40-b', 'grp-40-c', 'grp-40-a', 'ungrouped']);
+        assert.deepStrictEqual(mob40.afterMob, ['grp-40-c', 'grp-40-b', 'grp-40-a', 'ungrouped']);
+        assert.strictEqual(mob40.darkOver, 0, 'Mobile dark mode must have 0px overflow with move buttons');
+        assert.strictEqual(mob40.lightOver, 0, 'Mobile light mode must have 0px overflow with move buttons');
+
+        // 9. groupCreate with empty S.prefs.groupOrder appends at bottom instead of teleporting to top
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            groupOrder: [],
+            groupOrderUpdatedAt: 0
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #41 step 9 clean reload'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${wsPort40}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group="grp-40-a"]').length === 1`),
+          'Step 9 groups hydrated'
+        );
+        for (const s of wsSockets40) {
+          sendWsJson40(s, {
+            type: 'state',
+            seq: 10,
+            state: {
+              generatedAt: Date.now(),
+              device: { id: 'w40-dev-local', name: 'Work Local 40' },
+              groups: baseGroups40.map((g) => ({ ...g })),
+              groupOrder: [],
+              groupOrderUpdatedAt: 0,
+              rows: baseRows40.map((r) => ({ ...r }))
+            }
+          });
+        }
+        await waitCond40(
+          () => evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)[0] === 'grp-40-a'`),
+          'Step 9 baseline [a,b,c] ready with empty groupOrder'
+        );
+        const createRes40 = await evalJs(`(async () => {
+          const curP = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const origPrompt = window.prompt;
+          window.prompt = () => 'Delta 40 Group';
+          document.querySelector('[data-group-act="create"]')?.click();
+          window.prompt = origPrompt;
+          await new Promise(r => setTimeout(r, 50));
+          const grps = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup);
+          const nextP = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { grps, prefOrder: nextP.groupOrder, hadZeroStart: (curP.groupOrder || []).length === 0 };
+        })()`);
+        assert.strictEqual(createRes40.grps.length, 6, 'Must render 4 custom groups + ungrouped + archived');
+        assert.deepStrictEqual(createRes40.grps.slice(0, 3), ['grp-40-a', 'grp-40-b', 'grp-40-c'], 'New group must NOT teleport to top when prefs.groupOrder started empty');
+        assert.deepStrictEqual(createRes40.grps.slice(4), ['ungrouped', 'archived']);
+        assert.strictEqual(createRes40.prefOrder.length, 4);
+        assert.strictEqual(createRes40.prefOrder[3], createRes40.grps[3]);
+
+        // 10. Cloud Relay get_theo LWW sync updates S.prefs.groupOrder and DOM order
+        const cloudSyncTs40 = Date.now() + 900000;
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            cloudUrl: ${JSON.stringify(baseUrl)} + '/mock-store-40',
+            cloudKey: 'mock-cloud-key-40',
+            groupOrder: ['grp-40-a', 'grp-40-b', 'grp-40-c'],
+            groupOrderUpdatedAt: 1000
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #41 step 10 clean reload'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__origFetch40 = window.fetch;
+          window.fetch = async (url, init) => {
+            const u = String(url || '');
+            if (u.includes('/mock-store-40')) {
+              return new Response(JSON.stringify({
+                ok: true,
+                docs: {
+                  device_states: {
+                    'w40-dev-local': {
+                      updatedAt: ${cloudSyncTs40},
+                      device: { id: 'w40-dev-local', name: 'Work Local 40' },
+                      snapshot: {
+                        generatedAt: ${cloudSyncTs40},
+                        device: { id: 'w40-dev-local', name: 'Work Local 40' },
+                        groups: ${JSON.stringify(baseGroups40)},
+                        groupOrder: ['grp-40-c', 'grp-40-a', 'grp-40-b'],
+                        groupOrderUpdatedAt: ${cloudSyncTs40},
+                        rows: ${JSON.stringify(baseRows40)}
+                      }
+                    }
+                  }
+                }
+              }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (u.includes('/api/ping') || u.includes('/api/state')) {
+              return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+            }
+            return window.__origFetch40(url, init);
+          };
+          window.dispatchEvent(new Event('focus'));
+          return true;
+        })()`);
+        await waitCond40(
+          () => evalJs(`Number(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').groupOrderUpdatedAt || 0) === ${cloudSyncTs40}`),
+          'Cloud Relay get_theo LWW updated prefs.groupOrderUpdatedAt'
+        );
+        const cloudRes40 = await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          if (window.__origFetch40) { window.fetch = window.__origFetch40; delete window.__origFetch40; }
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            prefOrder: p.groupOrder,
+            domOrder: Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)
+          };
+        })()`);
+        assert.deepStrictEqual(cloudRes40.prefOrder, ['grp-40-c', 'grp-40-a', 'grp-40-b']);
+        assert.deepStrictEqual(cloudRes40.domOrder, ['grp-40-c', 'grp-40-a', 'grp-40-b', 'ungrouped', 'archived']);
+
+        console.log('[PASS] Adversarial #41: Group reordering (desktop buttons, context menu, Alt+Arrows, HTML5 DnD, filtered visibleGroupIds, LWW sync, groupCreate bottom placement, get_theo LWW, mobile 390px dark/light) verified');
+      } finally {
+        try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
+        for (const s of wsSockets40) { try { s.destroy(); } catch {} }
+        try { wsSrv40.closeAllConnections?.(); } catch {}
+        await new Promise((r) => wsSrv40.close(r));
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

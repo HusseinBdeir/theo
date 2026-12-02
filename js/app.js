@@ -222,6 +222,8 @@
     claudePermissionMode: null,
     hideThirdPartyQuota: false,
     hideClaudeDesktop: false,
+    groupOrder: [],
+    groupOrderUpdatedAt: 0,
     notif: { ...DEFAULT_NOTIF }
   };
 
@@ -496,6 +498,10 @@
         )
       ).slice(0, 14)
     : [];
+  prefs.groupOrder = Array.isArray(prefs.groupOrder)
+    ? Array.from(new Set(prefs.groupOrder.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)))
+    : [];
+  prefs.groupOrderUpdatedAt = Number.isFinite(Number(prefs.groupOrderUpdatedAt)) ? Number(prefs.groupOrderUpdatedAt) : 0;
   if (!prefs.sessProvider) prefs.sessProvider = 'all';
   if (!prefs.sessStatus) prefs.sessStatus = 'all';
   if (!prefs.telemetryProv) prefs.telemetryProv = 'all';
@@ -733,6 +739,8 @@
       if (pk === 'notif' && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
+      if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
+      if (pk === 'groupOrderUpdatedAt' && !Number.isFinite(Number(pv))) continue;
       out[pk] = stripProtoDeep(pv);
     }
     return out;
@@ -6323,9 +6331,12 @@
           S.noteGroupOverride(newId, { op: 'create', name: cleanName });
           if (appState) {
             appState.groups = [...(appState.groups || []), { id: newId, name: cleanName, collapsed: false }];
+            S.recordCreatedGroupOrder(newId);
             S.persistCache();
             S.renderSessionsView();
             S.renderIdeSidebar();
+          } else {
+            S.recordCreatedGroupOrder(newId);
           }
           await S.dispatchRemoteCommand({
             type: 'sessionAction',
@@ -6379,8 +6390,8 @@
           }
           if (prefs.collapsedSessionGroups && typeof prefs.collapsedSessionGroups === 'object') {
             delete prefs.collapsedSessionGroups[gId];
-            saveJson(STORAGE_KEYS.PREFS, prefs);
           }
+          S.recordDeletedGroupOrder(gId);
           if (appState) {
             appState.groups = (appState.groups || []).filter((g) => g.id !== gId);
             for (const r of appState.rows || []) {
@@ -6402,6 +6413,10 @@
             name: victimName
           });
           showToast(`Removed group "${gName || 'Group'}"`);
+          return;
+        }
+        if ((act === 'move-up' || act === 'move-down') && gId) {
+          await S.handleGroupMoveAct(groupAct, act, gId);
           return;
         }
         if (act === 'new-in-group') {
@@ -6564,6 +6579,7 @@
             if (appState) {
               appState.groups = [...groups, { id: newId, name: clean, collapsed: false }];
             }
+            S.recordCreatedGroupOrder(newId);
             targetRow.group = newId;
             S.persistCache();
             renderAll();
@@ -7385,6 +7401,7 @@
     };
     attachAcctReorderDnd($('ide-sidebar-accounts'));
     attachAcctReorderDnd($('pulse-quota-grid'));
+    S.attachGroupReorderDnd($('ide-sidebar-tree'));
 
     // Desktop Sidebar Rich Hover Card, Pointer-Hover Order Freeze, Keyboard & Right-Click Context Menu
     const sideTree = $('ide-sidebar-tree');
@@ -7437,6 +7454,7 @@
           document.activeElement?.closest?.('.ide-tree-group-btn[data-group-id]');
         const rowEl = activeRowOrTarget || null;
         const grpBtn = activeGrpOrTarget || null;
+        if (await S.handleSidebarGroupMoveKeydown(e, sideTree, grpBtn)) return;
         if (e.key === 'F2') {
           e.preventDefault();
           if (rowEl && rowEl.dataset.ideOpenSession) {
@@ -8546,7 +8564,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=121', { updateViaCache: 'none' })
+        .register('sw.js?v=122', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

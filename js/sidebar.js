@@ -1260,10 +1260,35 @@
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
     ideMenuPinFreeze = true;
+    const visibleIds = Array.from(
+      document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')
+    )
+      .map((el) => el.dataset.ideGroup)
+      .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+    const allCustomIds = (S.appState?.groups || []).map((g) => g?.id).filter(Boolean);
+    const rankList = visibleIds.length ? visibleIds : allCustomIds;
+    const gIdx = rankList.indexOf(groupId);
+    const canMoveUp = gIdx > 0;
+    const canMoveDown = gIdx !== -1 && gIdx < rankList.length - 1;
+    const moveUpMenuHtml = canMoveUp
+      ? `<button type="button" class="ctx-menu-item" data-group-act="move-up" data-group-id="${S.esc(grp.id)}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowUp}</span><span>Move Group Up</span></span><span class="meta-timestamp">Alt+↑</span>
+      </button>`
+      : '';
+    const moveDownMenuHtml = canMoveDown
+      ? `<button type="button" class="ctx-menu-item" data-group-act="move-down" data-group-id="${S.esc(grp.id)}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowDown}</span><span>Move Group Down</span></span><span class="meta-timestamp">Alt+↓</span>
+      </button>`
+      : '';
+    const moveSepHtml = canMoveUp || canMoveDown ? '<div class="ctx-menu-sep"></div>' : '';
     menuEl.innerHTML = `
       <button type="button" class="ctx-menu-item" data-group-act="new-in-group" data-group-id="${S.esc(grp.id)}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.plus}</span><span>New Session in Group</span></span>
       </button>
+      ${moveSepHtml}
+      ${moveUpMenuHtml}
+      ${moveDownMenuHtml}
+      <div class="ctx-menu-sep"></div>
       <button type="button" class="ctx-menu-item" data-group-act="rename" data-group-id="${S.esc(grp.id)}" data-group-name="${S.esc(grp.name || '')}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Group</span></span><span class="meta-timestamp">F2</span>
       </button>
@@ -1848,6 +1873,15 @@
       const wantGrpCls = `ide-tree-group${spec.collapsed ? ' collapsed' : ''}`;
       if (grpEl.className !== wantGrpCls) grpEl.className = wantGrpCls;
       if (grpEl.dataset.ideGroup !== spec.key) grpEl.dataset.ideGroup = spec.key;
+
+      const hdrEl = grpEl.querySelector(':scope > .ide-tree-group-hdr');
+      if (hdrEl) {
+        if (spec.draggable) {
+          if (hdrEl.getAttribute('draggable') !== 'true') hdrEl.setAttribute('draggable', 'true');
+        } else if (hdrEl.hasAttribute('draggable')) {
+          hdrEl.removeAttribute('draggable');
+        }
+      }
 
       const hdrBtn = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-btn');
       if (hdrBtn) {
@@ -2748,25 +2782,42 @@
     }
 
     if (!q && S.prefs.sidebarFilter !== 'archived' && groups.length > 0) {
-      const groupSpecs = [];
-      for (const g of groups) {
+      const orderedGroups = sortGroupsByOrder(groups, S.prefs.groupOrder);
+      const visibleCustom = [];
+      for (const g of orderedGroups) {
         const gItems = applyFrozenIdeOrder(
           g.id,
           filtered.filter((r) => r.group === g.id),
           false
         );
         if (S.prefs.sidebarFilter !== 'all' && gItems.length === 0) continue;
+        visibleCustom.push({ g, gItems });
+      }
+      const groupSpecs = [];
+      for (let gi = 0; gi < visibleCustom.length; gi++) {
+        const { g, gItems } = visibleCustom[gi];
+        const canMoveUp = gi > 0;
+        const canMoveDown = gi < visibleCustom.length - 1;
         const collapsed =
           S.prefs.sidebarFilter !== 'all'
             ? false
             : S.isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+        const moveUpHtml = canMoveUp
+          ? `<button type="button" class="ide-group-act-btn" data-group-act="move-up" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group up (Alt+Up)" aria-label="Move ${S.esc(g.name || 'group')} up">${S.UI_ICONS.arrowUp}</button>`
+          : '';
+        const moveDownHtml = canMoveDown
+          ? `<button type="button" class="ide-group-act-btn" data-group-act="move-down" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group down (Alt+Down)" aria-label="Move ${S.esc(g.name || 'group')} down">${S.UI_ICONS.arrowDown}</button>`
+          : '';
         groupSpecs.push({
           key: g.id,
           name: g.name || 'Group',
           collapsed,
+          draggable: visibleCustom.length > 1,
           items: gItems,
           alwaysShowActions: false,
           actionsHtml: `
+            ${moveUpHtml}
+            ${moveDownHtml}
             <button type="button" class="ide-group-act-btn" data-group-act="new-in-group" data-group-id="${S.esc(g.id)}" data-micro-tip="New session in group" aria-label="New session in ${S.esc(g.name || 'group')}">${S.UI_ICONS.plus}</button>
             <button type="button" class="ide-group-act-btn" data-group-ctx-menu="${S.esc(g.id)}" data-micro-tip="Group actions" aria-label="Group actions for ${S.esc(g.name || 'group')}">${S.UI_ICONS.more}</button>
           `
@@ -3248,6 +3299,72 @@
     S.showToast(val ? 'Pinned chat' : 'Unpinned chat');
   }
 
+  function sortGroupsByOrder(groups, orderIds) {
+    const list = Array.isArray(groups) ? groups.slice() : [];
+    const order = Array.isArray(orderIds) ? orderIds : [];
+    if (!list.length || !order.length) return list;
+    const rank = new Map();
+    order.forEach((rawId, idx) => {
+      const id = String(rawId || '').trim();
+      if (id && !rank.has(id)) rank.set(id, idx);
+    });
+    if (!rank.size) return list;
+    return list
+      .map((g, origIdx) => ({
+        g,
+        origIdx,
+        r: g && rank.has(g.id) ? rank.get(g.id) : Number.MAX_SAFE_INTEGER
+      }))
+      .sort((a, b) => (a.r !== b.r ? a.r - b.r : a.origIdx - b.origIdx))
+      .map((entry) => entry.g);
+  }
+
+  function computeNextGroupOrder(currentIds, opts = {}) {
+    const ids = [];
+    const seen = new Set();
+    for (const rawId of currentIds || []) {
+      const id = String(rawId || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    const groupId = String(opts.group || opts.groupId || '').trim();
+    if (!groupId || !seen.has(groupId) || ids.length < 2) return null;
+    const next = [...ids];
+    const targetId = String(opts.targetGroup || opts.targetGroupId || '').trim();
+    if (targetId && targetId !== groupId && seen.has(targetId)) {
+      const fromIdx = next.indexOf(groupId);
+      next.splice(fromIdx, 1);
+      const targetIdx = next.indexOf(targetId);
+      if (targetIdx === -1) return null;
+      const insertAt = opts.position === 'after' ? targetIdx + 1 : targetIdx;
+      next.splice(insertAt, 0, groupId);
+    } else {
+      const dir = opts.direction === 'up' ? 'up' : opts.direction === 'down' ? 'down' : '';
+      if (!dir) return null;
+      const vis = [];
+      const visSeen = new Set();
+      for (const rawId of Array.isArray(opts.visibleGroupIds) && opts.visibleGroupIds.length ? opts.visibleGroupIds : next) {
+        const id = String(rawId || '').trim();
+        if (!id || visSeen.has(id) || !seen.has(id)) continue;
+        visSeen.add(id);
+        vis.push(id);
+      }
+      if (!visSeen.has(groupId)) return null;
+      const vIdx = vis.indexOf(groupId);
+      const swapIdx = dir === 'up' ? vIdx - 1 : vIdx + 1;
+      if (swapIdx < 0 || swapIdx >= vis.length) return null;
+      const partnerId = vis[swapIdx];
+      const without = next.filter((id) => id !== groupId);
+      const nIdx = without.indexOf(partnerId);
+      if (nIdx === -1) return null;
+      without.splice(dir === 'up' ? nIdx : nIdx + 1, 0, groupId);
+      next.splice(0, next.length, ...without);
+    }
+    const changed = next.some((id, idx) => id !== ids[idx]);
+    return changed ? next : null;
+  }
+
   function noteGroupOverride(gId, patch) {
     const cleanId = String(gId || '').trim();
     if (!cleanId || !patch) return;
@@ -3260,9 +3377,89 @@
     });
   }
 
+  let pendingGroupOrderOverride = null;
+
+  function noteGroupOrderOverride(orderIds, updatedAt) {
+    const clean = Array.from(
+      new Set((Array.isArray(orderIds) ? orderIds : []).map((x) => String(x || '').trim()).filter(Boolean))
+    );
+    pendingGroupOrderOverride = {
+      order: clean,
+      updatedAt: Number(updatedAt) || Date.now(),
+      at: Date.now()
+    };
+  }
+
+  async function reorderSessionGroup(groupId, opts = {}) {
+    if (S.isPinLocked() || !groupId || !Array.isArray(S.appState?.groups) || S.appState.groups.length < 2) {
+      return false;
+    }
+    const currentGroups = S.appState.groups;
+    const currentIds = [];
+    const seen = new Set();
+    for (const id of Array.isArray(S.prefs.groupOrder) ? S.prefs.groupOrder : []) {
+      const clean = String(id || '').trim();
+      if (clean && !seen.has(clean) && currentGroups.some((g) => g && g.id === clean)) {
+        seen.add(clean);
+        currentIds.push(clean);
+      }
+    }
+    for (const g of currentGroups) {
+      if (g?.id && !seen.has(g.id)) {
+        seen.add(g.id);
+        currentIds.push(g.id);
+      }
+    }
+    const nextOrder = computeNextGroupOrder(currentIds, {
+      groupId,
+      direction: opts.direction,
+      targetGroup: opts.targetGroup,
+      position: opts.position,
+      visibleGroupIds: opts.visibleGroupIds
+    });
+    if (!nextOrder) return false;
+    const ts = Math.max(
+      Date.now(),
+      Number(S.prefs.groupOrderUpdatedAt || 0) + 1,
+      Number(S.appState?.groupOrderUpdatedAt || 0) + 1
+    );
+    S.prefs.groupOrder = nextOrder;
+    S.prefs.groupOrderUpdatedAt = ts;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    noteGroupOrderOverride(nextOrder, ts);
+    S.appState.groups = sortGroupsByOrder(currentGroups, nextOrder);
+    S.appState.groupOrder = [...nextOrder];
+    S.appState.groupOrderUpdatedAt = ts;
+    S.haptic?.(10);
+    S.persistCache();
+    S.renderSessionsView();
+    S.renderIdeSidebar();
+    if (opts.restoreFocus) {
+      for (const el of document.querySelectorAll('#ide-sidebar-tree .ide-tree-group-btn[data-group-id]')) {
+        if (el.dataset.groupId === groupId) {
+          el.focus({ preventScroll: true });
+          break;
+        }
+      }
+    }
+    await S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'groupReorder',
+      subAction: 'groupReorder',
+      group: groupId,
+      direction: opts.direction || '',
+      targetGroup: opts.targetGroup || '',
+      targetGroupId: opts.targetGroup || '',
+      position: opts.position || '',
+      visibleGroupIds: Array.isArray(opts.visibleGroupIds) ? opts.visibleGroupIds : [],
+      updatedAt: ts
+    });
+    return true;
+  }
+
   function applyPendingLocalOverrides(stateObj) {
     if (!stateObj || typeof stateObj !== 'object') return;
-    if (pendingRowOverrides.size === 0 && pendingGroupOverrides.size === 0) return;
+    if (pendingRowOverrides.size === 0 && pendingGroupOverrides.size === 0 && !pendingGroupOrderOverride) return;
     const now = Date.now();
     if (!Array.isArray(stateObj.groups)) stateObj.groups = [];
     const rows = Array.isArray(stateObj.rows) ? stateObj.rows : [];
@@ -3293,12 +3490,21 @@
         }
         const byName = rec.nameKey ? stateObj.groups.find((g) => g && nameKeyOf(g) === rec.nameKey) : null;
         if (byName) {
-          // Workstation minted its own id for the same group — re-point pending row moves.
+          // Workstation minted its own id for the same group — re-point pending row moves and group order.
           for (const rr of pendingRowOverrides.values()) {
             if (rr.group === gId) rr.group = byName.id;
           }
           for (const r of rows) {
             if (r && r.group === gId) r.group = byName.id;
+          }
+          const remapOrder = (arr) =>
+            Array.from(new Set((arr || []).map((x) => (x === gId ? byName.id : x)).filter(Boolean)));
+          if (Array.isArray(S.prefs.groupOrder) && S.prefs.groupOrder.includes(gId)) {
+            S.prefs.groupOrder = remapOrder(S.prefs.groupOrder);
+            S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+          }
+          if (pendingGroupOrderOverride && pendingGroupOrderOverride.order.includes(gId)) {
+            pendingGroupOrderOverride.order = remapOrder(pendingGroupOrderOverride.order);
           }
           pendingGroupOverrides.delete(gId);
           continue;
@@ -3309,6 +3515,32 @@
         if (!g) continue;
         if (g.name === rec.name) pendingGroupOverrides.delete(gId);
         else g.name = rec.name;
+      }
+    }
+
+    if (pendingGroupOrderOverride) {
+      if (now - pendingGroupOrderOverride.at > PENDING_OVERRIDE_TTL_MS) {
+        pendingGroupOrderOverride = null;
+      } else {
+        const srvOrderAt = Number(stateObj.groupOrderUpdatedAt || 0);
+        if (srvOrderAt > pendingGroupOrderOverride.updatedAt) {
+          pendingGroupOrderOverride = null;
+        } else {
+          const wantOrder = pendingGroupOrderOverride.order;
+          stateObj.groups = sortGroupsByOrder(stateObj.groups, wantOrder);
+          stateObj.groupOrder = [...wantOrder];
+          stateObj.groupOrderUpdatedAt = Math.max(srvOrderAt, pendingGroupOrderOverride.updatedAt);
+          if (srvOrderAt >= pendingGroupOrderOverride.updatedAt) {
+            const wantPos = new Map(wantOrder.map((id, idx) => [id, idx]));
+            const curKnown = stateObj.groups
+              .map((g) => g?.id)
+              .filter((id) => id && wantPos.has(id));
+            const expectedKnown = wantOrder.filter((id) => stateObj.groups.some((g) => g && g.id === id));
+            const matches =
+              curKnown.length === expectedKnown.length && curKnown.every((id, idx) => id === expectedKnown[idx]);
+            if (matches) pendingGroupOrderOverride = null;
+          }
+        }
       }
     }
 
@@ -3406,6 +3638,173 @@
     );
   }
 
+  function recordCreatedGroupOrder(newId) {
+    const cleanId = String(newId || '').trim();
+    if (!cleanId) return;
+    const orderNow = Math.max(
+      Date.now(),
+      Number(S.prefs.groupOrderUpdatedAt || 0) + 1,
+      Number(S.appState?.groupOrderUpdatedAt || 0) + 1
+    );
+    const baseIds = [];
+    const seen = new Set();
+    for (const id of [
+      ...(Array.isArray(S.prefs.groupOrder) ? S.prefs.groupOrder : []),
+      ...(Array.isArray(S.appState?.groups) ? S.appState.groups.map((g) => g?.id) : [])
+    ]) {
+      const gid = String(id || '').trim();
+      if (gid && gid !== cleanId && !seen.has(gid)) {
+        seen.add(gid);
+        baseIds.push(gid);
+      }
+    }
+    baseIds.push(cleanId);
+    S.prefs.groupOrder = baseIds;
+    S.prefs.groupOrderUpdatedAt = orderNow;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    noteGroupOrderOverride(S.prefs.groupOrder, orderNow);
+    if (S.appState) {
+      S.appState.groups = sortGroupsByOrder(S.appState.groups || [], S.prefs.groupOrder);
+      S.appState.groupOrder = [...S.prefs.groupOrder];
+      S.appState.groupOrderUpdatedAt = orderNow;
+    }
+  }
+
+  function recordDeletedGroupOrder(gId) {
+    if (Array.isArray(S.prefs.groupOrder) && S.prefs.groupOrder.includes(gId)) {
+      S.prefs.groupOrder = S.prefs.groupOrder.filter((id) => id !== gId);
+      S.prefs.groupOrderUpdatedAt = Math.max(
+        Date.now(),
+        Number(S.prefs.groupOrderUpdatedAt || 0) + 1,
+        Number(S.appState?.groupOrderUpdatedAt || 0) + 1
+      );
+      noteGroupOrderOverride(S.prefs.groupOrder, S.prefs.groupOrderUpdatedAt);
+    }
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    if (S.appState) {
+      S.appState.groupOrder = Array.isArray(S.prefs.groupOrder) ? [...S.prefs.groupOrder] : [];
+      if (S.prefs.groupOrderUpdatedAt) S.appState.groupOrderUpdatedAt = S.prefs.groupOrderUpdatedAt;
+    }
+  }
+
+  async function handleGroupMoveAct(groupActEl, act, gId) {
+    if (!gId || (act !== 'move-up' && act !== 'move-down')) return false;
+    let visibleGroupIds = [];
+    if (groupActEl?.closest?.('#ide-sidebar-tree')) {
+      visibleGroupIds = Array.from(
+        document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')
+      )
+        .map((el) => el.dataset.ideGroup)
+        .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+    } else if (groupActEl?.closest?.('#view-sessions')) {
+      visibleGroupIds = Array.from(
+        document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')
+      )
+        .map((el) => el.dataset.sessionGroup)
+        .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+    }
+    return reorderSessionGroup(gId, {
+      direction: act === 'move-up' ? 'up' : 'down',
+      visibleGroupIds
+    });
+  }
+
+  async function handleSidebarGroupMoveKeydown(e, sideTree, grpBtn) {
+    if (
+      !e ||
+      !e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') ||
+      !grpBtn?.dataset?.groupId ||
+      grpBtn.dataset.groupId === 'ungrouped' ||
+      grpBtn.dataset.groupId === 'archived'
+    ) {
+      return false;
+    }
+    e.preventDefault();
+    const gid = grpBtn.dataset.groupId;
+    const visibleGroupIds = Array.from(sideTree.querySelectorAll('.ide-tree-group[data-ide-group]'))
+      .map((el) => el.dataset.ideGroup)
+      .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+    await reorderSessionGroup(gid, {
+      direction: e.key === 'ArrowUp' ? 'up' : 'down',
+      visibleGroupIds,
+      restoreFocus: true
+    });
+    return true;
+  }
+
+  function attachGroupReorderDnd(treeEl) {
+    if (!treeEl || treeEl.dataset.groupDndAttached) return;
+    treeEl.dataset.groupDndAttached = '1';
+    let draggedGroupId = '';
+    const clearDragState = () => {
+      treeEl
+        .querySelectorAll('.ide-tree-group-hdr.is-dragging, .ide-tree-group-hdr.drag-over-before, .ide-tree-group-hdr.drag-over-after')
+        .forEach((el) => el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after'));
+    };
+    treeEl.addEventListener('dragstart', (e) => {
+      if (S.isPinLocked() || activeIdeRename) return;
+      const hdr = e.target.closest?.('.ide-tree-group-hdr[draggable="true"]');
+      if (!hdr) return;
+      if (e.target.closest?.('.ide-group-act-btn, input, textarea, [contenteditable="true"]')) {
+        e.preventDefault();
+        return;
+      }
+      const grp = hdr.closest?.('.ide-tree-group[data-ide-group]');
+      const gid = grp?.dataset?.ideGroup || '';
+      if (!gid || gid === 'ungrouped' || gid === 'archived') return;
+      draggedGroupId = gid;
+      hdr.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('text/plain', `group:${gid}`);
+        } catch {}
+      }
+    });
+    treeEl.addEventListener('dragover', (e) => {
+      if (!draggedGroupId) return;
+      const hdr = e.target.closest?.('.ide-tree-group-hdr');
+      const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
+      const targetId = grp?.dataset?.ideGroup || '';
+      if (!hdr || !targetId || targetId === 'ungrouped' || targetId === 'archived' || targetId === draggedGroupId) return;
+      e.preventDefault();
+      const rect = hdr.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      treeEl.querySelectorAll('.ide-tree-group-hdr.drag-over-before, .ide-tree-group-hdr.drag-over-after').forEach((el) => {
+        if (el !== hdr) el.classList.remove('drag-over-before', 'drag-over-after');
+      });
+      hdr.classList.toggle('drag-over-before', before);
+      hdr.classList.toggle('drag-over-after', !before);
+    });
+    treeEl.addEventListener('dragleave', (e) => {
+      const hdr = e.target.closest?.('.ide-tree-group-hdr');
+      if (hdr && !hdr.contains(e.relatedTarget)) {
+        hdr.classList.remove('drag-over-before', 'drag-over-after');
+      }
+    });
+    treeEl.addEventListener('drop', async (e) => {
+      if (!draggedGroupId) return;
+      const hdr = e.target.closest?.('.ide-tree-group-hdr');
+      const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
+      const targetId = grp?.dataset?.ideGroup || '';
+      const srcId = draggedGroupId;
+      draggedGroupId = '';
+      clearDragState();
+      if (!hdr || !targetId || targetId === 'ungrouped' || targetId === 'archived' || targetId === srcId) return;
+      e.preventDefault();
+      const rect = hdr.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      await reorderSessionGroup(srcId, { targetGroup: targetId, position });
+    });
+    treeEl.addEventListener('dragend', () => {
+      draggedGroupId = '';
+      clearDragState();
+    });
+  }
+
   function applyStoppedSessionOverrides(stateObj) {
     if (!stateObj || !Array.isArray(stateObj.rows) || stoppedSessionsById.size === 0) return;
     const now = Date.now();
@@ -3434,6 +3833,8 @@
 
   Object.assign(S, {
     applyPendingLocalOverrides,
+    attachGroupReorderDnd,
+    computeNextGroupOrder,
     applyStoppedSessionOverrides,
     beginIdeInlineRename,
     bindDraftThreadToRealSession,
@@ -3461,10 +3862,15 @@
     renderReleaseBadgeHtml,
     countCollapsedGroupUnread,
     countCollapsedGroupWorking,
+    handleGroupMoveAct,
+    handleSidebarGroupMoveKeydown,
     isNewSessionMode,
     isRowActivelyWorkedOn,
     isRowUnreadInGroup,
     isSessionOpenTab,
+    noteGroupOrderOverride,
+    recordCreatedGroupOrder,
+    recordDeletedGroupOrder,
     noteGroupOverride,
     noteRowOverride,
     openAccountContextMenu,
@@ -3482,9 +3888,11 @@
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,
     renderIdeSidebar,
+    reorderSessionGroup,
     resolveCurrentActiveSessionGroupId,
     resolveLiveAccountHostForAdd,
     showSidebarHoverCard,
+    sortGroupsByOrder,
     stoppedSessionsById,
     submitAddAccountTray,
     syncAndRenderEditorTabs,
