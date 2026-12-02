@@ -837,6 +837,13 @@
             updatedAt: Number(primarySnap.hideClaudeDesktopUpdatedAt || 0)
           }
         : null;
+    let bestSmartFold =
+      typeof primarySnap?.smartFold === 'boolean'
+        ? {
+            value: primarySnap.smartFold,
+            updatedAt: Number(primarySnap.smartFoldUpdatedAt || 0)
+          }
+        : null;
     let bestGroupOrder =
       Array.isArray(primarySnap?.groupOrder) &&
       (Number(primarySnap?.groupOrderUpdatedAt || 0) > 0 || primarySnap.groupOrder.length > 0)
@@ -899,6 +906,12 @@
         const candAt = Number(snap.hideClaudeDesktopUpdatedAt || 0);
         if (!bestHideDesktop || candAt > bestHideDesktop.updatedAt) {
           bestHideDesktop = { value: snap.hideClaudeDesktop, updatedAt: candAt };
+        }
+      }
+      if (typeof snap?.smartFold === 'boolean') {
+        const candAt = Number(snap.smartFoldUpdatedAt || 0);
+        if (!bestSmartFold || candAt > bestSmartFold.updatedAt) {
+          bestSmartFold = { value: snap.smartFold, updatedAt: candAt };
         }
       }
       const candMode = S.extractClaudeModeFields(
@@ -1122,8 +1135,58 @@
             hideClaudeDesktop: bestHideDesktop.value,
             hideClaudeDesktopUpdatedAt: bestHideDesktop.updatedAt
           }
+        : {}),
+      ...(bestSmartFold
+        ? {
+            smartFold: bestSmartFold.value,
+            smartFoldUpdatedAt: bestSmartFold.updatedAt
+          }
         : {})
     };
+  }
+
+  function reconcileIncomingSmartFold(stateObj, rawIncoming = null) {
+    if (!stateObj || typeof stateObj !== 'object') return;
+    const nowMs = Date.now();
+    if (S.pendingSmartFold) {
+      if (nowMs >= S.pendingSmartFold.expiresAt) {
+        S.pendingSmartFold = null;
+      } else if (
+        typeof stateObj.smartFold === 'boolean' &&
+        stateObj.smartFold === S.pendingSmartFold.value &&
+        Number(stateObj.smartFoldUpdatedAt || 0) >= S.pendingSmartFold.startedAt
+      ) {
+        S.pendingSmartFold = null;
+      } else {
+        stateObj.smartFold = S.pendingSmartFold.value;
+        stateObj.smartFoldUpdatedAt = S.pendingSmartFold.startedAt;
+        return;
+      }
+    }
+    const snapSfAt = Number(stateObj.smartFoldUpdatedAt || 0);
+    const localSfAt = Number(S.prefs.smartFoldGroupsUpdatedAt || 0);
+    const rawHasSmartFold = typeof rawIncoming?.smartFold === 'boolean';
+    if (
+      typeof stateObj.smartFold === 'boolean' &&
+      (typeof S.prefs.smartFoldGroups !== 'boolean' ||
+        snapSfAt > localSfAt ||
+        (localSfAt === 0 && rawHasSmartFold))
+    ) {
+      if (
+        S.prefs.smartFoldGroups !== stateObj.smartFold ||
+        (snapSfAt > 0 && localSfAt !== snapSfAt)
+      ) {
+        if (S.prefs.smartFoldGroups !== stateObj.smartFold) {
+          S.clearSmartFoldOverrides?.();
+        }
+        S.prefs.smartFoldGroups = stateObj.smartFold;
+        if (snapSfAt > 0) S.prefs.smartFoldGroupsUpdatedAt = snapSfAt;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+    } else if (typeof S.prefs.smartFoldGroups === 'boolean') {
+      stateObj.smartFold = S.prefs.smartFoldGroups;
+      stateObj.smartFoldUpdatedAt = localSfAt;
+    }
   }
 
   function reconcileIncomingGroupOrder(stateObj) {
@@ -1246,6 +1309,7 @@
       }
     }
 
+    reconcileIncomingSmartFold(nextState, st);
     reconcileIncomingGroupOrder(nextState);
 
     for (const [tid, live] of liveStreamsByThreadId.entries()) {
@@ -2754,6 +2818,7 @@
             }
             const unified = rebuildUnifiedAppState();
             if (unified) {
+              reconcileIncomingSmartFold(unified);
               reconcileIncomingGroupOrder(unified);
               S.applyStoppedSessionOverrides(unified);
               S.applyAnsweredQuestionOverrides(unified);

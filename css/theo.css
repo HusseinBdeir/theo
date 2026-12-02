@@ -1629,8 +1629,69 @@ html[data-theme="dark"] .sess-act-btn.stop-btn {
 .toolbar-title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
+  min-width: 0;
+}
+
+.toolbar-title-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.sess-smart-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sess-smart-fold-btn .ui-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.sess-smart-fold-btn:hover {
+  color: var(--text-heading);
+  border-color: var(--border-strong);
+}
+
+.sess-smart-fold-btn.active {
+  background: var(--tint-2);
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.sess-smart-fold-btn[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 480px) {
+  .toolbar-title-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+}
+
+@media (max-width: 380px) {
+  .sess-smart-fold-btn {
+    padding: 0 8px;
+  }
 }
 
 .toolbar-new-btns {
@@ -12716,7 +12777,8 @@ html[data-theme="light"] .sb-q-btn.primary {
   justify-content: center;
 }
 
-.ide-hide-desktop-chip.active {
+.ide-hide-desktop-chip.active,
+.ide-smart-fold-chip.active {
   background: var(--tint-2);
   border-color: var(--border-strong);
   color: var(--text-heading);
@@ -13632,11 +13694,24 @@ html[data-theme="dark"] .btn-approve {
     height: 11px;
   }
 
-  .ide-side-summary .ide-link-pill.ide-hide-desktop-chip.active {
+  .ide-side-summary .ide-link-pill.ide-hide-desktop-chip.active,
+  .ide-side-summary .ide-link-pill.ide-smart-fold-chip.active {
     padding: 1px 6px;
     background: var(--tint-2);
     border: 1px solid var(--border-strong);
     color: var(--text-heading);
+    text-decoration: none;
+  }
+
+  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip .ide-smart-fold-label {
+    display: none;
+  }
+
+  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    justify-content: center;
   }
 
   .ide-tree-group-acts {

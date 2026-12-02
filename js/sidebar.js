@@ -800,6 +800,188 @@
   let ideMenuPinFreeze = false;
   let ideDeferredTreeOrderChanged = false;
   const ideFrozenOrderByGroup = new Map();
+  let pendingSmartFold = null;
+  const smartFoldOverrides = new Map();
+  const lastRenderedSmartFoldCollapsed = new Map();
+
+  function isSmartFoldEnabled() {
+    if (pendingSmartFold) {
+      if (Date.now() < pendingSmartFold.expiresAt) {
+        return pendingSmartFold.value;
+      }
+      pendingSmartFold = null;
+    }
+    if (typeof S.prefs.smartFoldGroups === 'boolean') {
+      return S.prefs.smartFoldGroups;
+    }
+    if (typeof S.appState?.smartFold === 'boolean') {
+      return S.appState.smartFold;
+    }
+    return false;
+  }
+
+  async function setSmartFoldRemote(enabled) {
+    const next = Boolean(enabled);
+    const nowMs = Date.now();
+    S.prefs.smartFoldGroups = next;
+    S.prefs.smartFoldGroupsUpdatedAt = nowMs;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    pendingSmartFold = { value: next, startedAt: nowMs, expiresAt: nowMs + 10000 };
+    clearSmartFoldOverrides();
+    if (S.appState && typeof S.appState === 'object') {
+      S.appState.smartFold = next;
+      S.appState.smartFoldUpdatedAt = nowMs;
+      S.persistCache();
+    }
+    renderIdeSidebar();
+    S.renderSessionsView();
+    S.showToast(next ? 'Smart Fold on: quiet read groups collapsed' : 'Smart Fold off: manual group folds restored');
+    S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'setSmartFold',
+      subAction: 'setSmartFold',
+      value: next,
+      updatedAt: nowMs
+    }).catch(() => {});
+  }
+
+  function toggleSessionGroupCollapsed(groupAct, gId) {
+    if (!groupAct || !gId) return;
+    const inMobileSess = Boolean(groupAct.closest('#sessions-full-list'));
+    const activeQuery = inMobileSess
+      ? (S.$('sess-search-input')?.value || '').trim()
+      : (S.$('ide-sidebar-search')?.value || '').trim();
+    const activeStatusFilter = inMobileSess ? S.prefs.sessStatus : S.prefs.sidebarFilter;
+    const smartFoldApplies =
+      isSmartFoldEnabled() &&
+      gId !== 'archived' &&
+      !activeQuery &&
+      activeStatusFilter === 'all';
+    const attrExpanded = groupAct.getAttribute('aria-expanded');
+    if (smartFoldApplies) {
+      const curCollapsed =
+        attrExpanded === 'false' || attrExpanded === 'true' ? attrExpanded === 'false' : false;
+      toggleSmartFoldGroupOverride(gId, !curCollapsed);
+      return;
+    }
+    if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+      S.prefs.collapsedSessionGroups = {};
+    }
+    const grpObj = (S.appState?.groups || []).find((g) => g.id === gId);
+    const cur =
+      attrExpanded === 'false' || attrExpanded === 'true'
+        ? attrExpanded === 'false'
+        : S.isSessionGroupCollapsed(gId, Boolean(grpObj?.collapsed));
+    const next = !cur;
+    S.prefs.collapsedSessionGroups[gId] = next;
+    if (grpObj) grpObj.collapsed = next;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.persistCache();
+    S.renderSessionsView();
+    renderIdeSidebar();
+    if (gId !== 'ungrouped' && gId !== 'archived') {
+      S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'groupToggle',
+        subAction: 'groupToggle',
+        group: gId,
+        value: next
+      }).catch(() => {});
+    }
+  }
+
+  function clearSmartFoldOverrides() {
+    smartFoldOverrides.clear();
+    lastRenderedSmartFoldCollapsed.clear();
+  }
+
+  function isRowSelectedInSmartFold(r) {
+    if (!r || !r.id || isNewSessionMode()) return false;
+    const curSelected = String(S.prefs.selectedThreadId || '').trim();
+    return Boolean(curSelected && r.id === curSelected);
+  }
+
+  function groupHasSmartFoldActivity(items, opts = {}) {
+    if (opts.groupId && activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === opts.groupId) {
+      return true;
+    }
+    if (!Array.isArray(items) || items.length === 0) return false;
+    for (const r of items) {
+      if (!r || !r.id || r.archived || r.draft) continue;
+      if (isRowActivelyWorkedOn(r)) return true;
+      if (!r.claudeDesktopScratch && (r.status === 'waiting' || Boolean(r.pendingQuestion) || getSessionPendingQuestionCount(r) > 0)) {
+        return true;
+      }
+      if (isRowUnreadInGroup(r)) return true;
+      if (isRowSelectedInSmartFold(r)) return true;
+    }
+    return false;
+  }
+
+  function resolveSmartFoldCollapsed(groupId, manualCollapsed, items, opts = {}) {
+    if (!S.isSmartFoldEnabled?.() || opts.excluded || !opts.smartFoldScope) {
+      return Boolean(manualCollapsed);
+    }
+    const key = String(groupId || '').trim() || 'ungrouped';
+    const hasAttention = groupHasSmartFoldActivity(items, opts);
+    let effective = !hasAttention;
+    if (smartFoldOverrides.has(key)) {
+      const ov = smartFoldOverrides.get(key);
+      if (ov && ov.hadAttention === hasAttention) {
+        effective = Boolean(ov.collapsed);
+      } else {
+        smartFoldOverrides.delete(key);
+      }
+    }
+    if (opts.allowHoverFreeze) {
+      const isRenamingThisGroup = Boolean(
+        opts.groupId && activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === opts.groupId
+      );
+      const freezeOn = Boolean(
+        !isRenamingThisGroup &&
+          (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) &&
+          !opts.qActive
+      );
+      if (freezeOn && lastRenderedSmartFoldCollapsed.has(key)) {
+        const frozenVal = Boolean(lastRenderedSmartFoldCollapsed.get(key));
+        if (frozenVal !== effective) ideDeferredTreeOrderChanged = true;
+        effective = frozenVal;
+      } else {
+        lastRenderedSmartFoldCollapsed.set(key, effective);
+      }
+    }
+    return effective;
+  }
+
+  function toggleSmartFoldGroupOverride(groupId, nextCollapsed) {
+    const key = String(groupId || '').trim();
+    if (!key || key === 'archived') return;
+    const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
+    const devFilter =
+      S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+        ? S.prefs.selectedDeviceFilter
+        : '';
+    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
+    const groupIds = new Set(groups.map((g) => g.id));
+    const liveRows = (S.appState?.rows || []).filter(
+      (r) =>
+        r &&
+        r.id &&
+        !r.archived &&
+        (!devFilter || !r.deviceId || r.deviceId === devFilter) &&
+        (!hideDesktop || !S.isClaudeDesktopRow?.(r))
+    );
+    const items =
+      key === 'ungrouped'
+        ? liveRows.filter((r) => !r.group || !groupIds.has(r.group))
+        : liveRows.filter((r) => r.group === key);
+    const hasAttention = groupHasSmartFoldActivity(items, { groupId: key === 'ungrouped' ? '' : key });
+    const want = Boolean(nextCollapsed);
+    smartFoldOverrides.set(key, { collapsed: want, hadAttention: hasAttention });
+    lastRenderedSmartFoldCollapsed.set(key, want);
+    S.renderSessionsView?.();
+    renderIdeSidebar();
+  }
 
   function flushDeferredIdeTreeOrder() {
     if (!idePointerInsideTree && !ideMenuPinFreeze && !activeIdeRename && ideDeferredTreeOrderChanged) {
@@ -1262,6 +1444,9 @@
     const rawNext = String(el?.textContent || '').replace(/\s+/g, ' ').trim();
     if (!commit || !rawNext || rawNext === origText) {
       if (el) el.textContent = origText;
+      if (kind === 'group' && isSmartFoldEnabled()) {
+        ideDeferredTreeOrderChanged = true;
+      }
       flushDeferredIdeTreeOrder();
       return;
     }
@@ -1304,6 +1489,9 @@
       }).catch(() => {});
       S.showToast(`Renamed group to "${rawNext}"`);
     }
+    if (kind === 'group' && isSmartFoldEnabled()) {
+      ideDeferredTreeOrderChanged = true;
+    }
     flushDeferredIdeTreeOrder();
   }
 
@@ -1334,10 +1522,18 @@
         );
         targetEl = rowEl?.querySelector('.ide-tree-title') || null;
       } else if (kind === 'group') {
+        if (isSmartFoldEnabled()) {
+          activeIdeRename = { kind: 'group', id, origText: '', el: null };
+          renderIdeSidebar();
+        }
         const grpEl = Array.from(treeEl.querySelectorAll('.ide-tree-group[data-ide-group]')).find(
           (n) => n.dataset.ideGroup === id
         );
         targetEl = grpEl?.querySelector('.ide-tree-group-name') || null;
+        if (!targetEl && activeIdeRename?.kind === 'group' && activeIdeRename.id === id) {
+          activeIdeRename = null;
+          renderIdeSidebar();
+        }
       }
     }
     if (!targetEl) return false;
@@ -2600,6 +2796,15 @@
         ? 'Show Claude Desktop app chats'
         : 'Hide Claude Desktop app chats';
     }
+    const smartFoldOn = Boolean(S.isSmartFoldEnabled?.());
+    const smartFoldBtn = S.$('ide-smart-fold-btn');
+    if (smartFoldBtn) {
+      smartFoldBtn.classList.toggle('active', smartFoldOn);
+      smartFoldBtn.setAttribute('aria-pressed', smartFoldOn ? 'true' : 'false');
+      smartFoldBtn.dataset.microTip = smartFoldOn
+        ? 'Smart Fold on: quiet read groups collapsed'
+        : 'Smart Fold: auto-collapse quiet all-read groups';
+    }
     const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
     const allRows = visibleHostRows.filter((r) => !r.archived);
     const archivedRows = visibleHostRows.filter((r) => r.archived);
@@ -2940,6 +3145,7 @@
     }
 
     if (!q && S.prefs.sidebarFilter !== 'archived' && groups.length > 0) {
+      const smartFoldScope = S.prefs.sidebarFilter === 'all';
       const orderedGroups = sortGroupsByOrder(groups, S.prefs.groupOrder);
       const visibleCustom = [];
       for (const g of orderedGroups) {
@@ -2956,10 +3162,16 @@
         const { g, gItems } = visibleCustom[gi];
         const canMoveUp = gi > 0;
         const canMoveDown = gi < visibleCustom.length - 1;
-        const collapsed =
+        const manualCollapsed =
           S.prefs.sidebarFilter !== 'all'
             ? false
             : S.isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+        const collapsed = resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
+          groupId: g.id,
+          smartFoldScope,
+          allowHoverFreeze: true,
+          qActive: false
+        });
         const moveUpHtml = canMoveUp
           ? `<button type="button" class="ide-group-act-btn" data-group-act="move-up" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group up (Alt+Up)" aria-label="Move ${S.esc(g.name || 'group')} up">${S.UI_ICONS.arrowUp}</button>`
           : '';
@@ -2987,8 +3199,13 @@
         false
       );
       if (ungrouped.length > 0) {
-        const ugCollapsed =
+        const manualUgCollapsed =
           S.prefs.sidebarFilter !== 'all' ? false : S.isSessionGroupCollapsed('ungrouped', false);
+        const ugCollapsed = resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungrouped, {
+          smartFoldScope,
+          allowHoverFreeze: true,
+          qActive: false
+        });
         const archivableCount = ungrouped.filter(
           (r) =>
             r.id &&
@@ -4000,6 +4217,7 @@
     buildSearchBandHtml,
     closeAccountDetailsModal,
     closeAddAccountTray,
+    clearSmartFoldOverrides,
     closeEditorTab,
     closeIdeContextMenu,
     ensureEditorTabOpen,
@@ -4018,6 +4236,7 @@
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getSessionReleaseMark,
+    groupHasSmartFoldActivity,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
     countCollapsedGroupUnread,
@@ -4028,6 +4247,7 @@
     isRowActivelyWorkedOn,
     isRowUnreadInGroup,
     isSessionOpenTab,
+    isSmartFoldEnabled,
     noteGroupOrderOverride,
     recordCreatedGroupOrder,
     recordDeletedGroupOrder,
@@ -4051,12 +4271,16 @@
     reorderSessionGroup,
     resolveCurrentActiveSessionGroupId,
     resolveLiveAccountHostForAdd,
+    resolveSmartFoldCollapsed,
+    setSmartFoldRemote,
     showSidebarHoverCard,
     sortGroupsByOrder,
     stoppedSessionsById,
     submitAddAccountTray,
     syncAndRenderEditorTabs,
-    toggleSessionPin
+    toggleSessionGroupCollapsed,
+    toggleSessionPin,
+    toggleSmartFoldGroupOverride
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },
@@ -4064,7 +4288,8 @@
     addAccountTrayState: { get: () => addAccountTrayState, set: (v) => { addAccountTrayState = v; }, enumerable: true, configurable: true },
     ideMenuPinFreeze: { get: () => ideMenuPinFreeze, set: (v) => { ideMenuPinFreeze = v; }, enumerable: true, configurable: true },
     idePointerInsideTree: { get: () => idePointerInsideTree, set: (v) => { idePointerInsideTree = v; }, enumerable: true, configurable: true },
-    pendingNewSessionBind: { get: () => pendingNewSessionBind, set: (v) => { pendingNewSessionBind = v; }, enumerable: true, configurable: true }
+    pendingNewSessionBind: { get: () => pendingNewSessionBind, set: (v) => { pendingNewSessionBind = v; }, enumerable: true, configurable: true },
+    pendingSmartFold: { get: () => pendingSmartFold, set: (v) => { pendingSmartFold = v; }, enumerable: true, configurable: true }
   });
 
   });

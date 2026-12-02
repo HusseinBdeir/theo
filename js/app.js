@@ -223,6 +223,8 @@
     claudePermissionMode: null,
     hideThirdPartyQuota: false,
     hideClaudeDesktop: false,
+    smartFoldGroups: false,
+    smartFoldGroupsUpdatedAt: 0,
     groupOrder: [],
     groupOrderUpdatedAt: 0,
     notif: { ...DEFAULT_NOTIF }
@@ -368,6 +370,8 @@
   if (!['all', 'antigravity', 'claude'].includes(prefs.sidebarProvider)) {
     prefs.sidebarProvider = 'all';
   }
+  prefs.smartFoldGroups = Boolean(prefs.smartFoldGroups);
+  prefs.smartFoldGroupsUpdatedAt = Math.max(0, Number(prefs.smartFoldGroupsUpdatedAt || 0) || 0);
   const rawStoredModelExplicit =
     rawStoredPrefs?.modelSelectionExplicit &&
     typeof rawStoredPrefs.modelSelectionExplicit === 'object' &&
@@ -6119,6 +6123,13 @@
         return;
       }
 
+      if (e.target.closest('[data-toggle-smart-fold]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        await S.setSmartFoldRemote(!S.isSmartFoldEnabled());
+        return;
+      }
+
       const grpCtxBtn = e.target.closest('[data-group-ctx-menu]');
       if (grpCtxBtn) {
         e.preventDefault();
@@ -6286,31 +6297,7 @@
           if (appState) appState.groups = [];
         }
         if (act === 'toggle' && gId) {
-          if (!prefs.collapsedSessionGroups || typeof prefs.collapsedSessionGroups !== 'object') {
-            prefs.collapsedSessionGroups = {};
-          }
-          const grpObj = (appState?.groups || []).find((g) => g.id === gId);
-          const attrExpanded = groupAct.getAttribute('aria-expanded');
-          const cur =
-            attrExpanded === 'false' || attrExpanded === 'true'
-              ? attrExpanded === 'false'
-              : S.isSessionGroupCollapsed(gId, Boolean(grpObj?.collapsed));
-          const next = !cur;
-          prefs.collapsedSessionGroups[gId] = next;
-          if (grpObj) grpObj.collapsed = next;
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          S.persistCache();
-          S.renderSessionsView();
-          S.renderIdeSidebar();
-          if (gId !== 'ungrouped' && gId !== 'archived') {
-            S.dispatchRemoteCommand({
-              type: 'sessionAction',
-              action: 'groupToggle',
-              subAction: 'groupToggle',
-              group: gId,
-              value: next
-            }).catch(() => {});
-          }
+          S.toggleSessionGroupCollapsed(groupAct, gId);
           return;
         }
         if (act === 'create') {
@@ -7255,6 +7242,8 @@
           S.setInspectorOpen(!prefs.inspectorOpen);
         } else if (act === 'toggle-3p-quota') {
           await setHideThirdPartyQuota(!isThirdPartyQuotaHidden());
+        } else if (act === 'toggle-smart-fold') {
+          await S.setSmartFoldRemote(!S.isSmartFoldEnabled());
         } else if (act === 'palette') {
           const pPop = $('theme-palette-popover');
           if (pPop) {
@@ -8554,7 +8543,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=124', { updateViaCache: 'none' })
+        .register('sw.js?v=125', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

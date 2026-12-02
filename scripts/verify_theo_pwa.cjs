@@ -15110,6 +15110,600 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #42: Smart Fold sidebar mode (auto-fold quiet read groups/Ungrouped, keep active/waiting/unread/selected open, Hide Desktop co-visibility, manual peek, hover-freeze rowPatch, Cmd+K, mobile 390/320px dark/light, v125 SW & reload) ----
+    {
+      const swSrc42 = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
+      assert.ok(swSrc42.includes("const CACHE_NAME = 'theo-remote-v125'"), 'sw.js must declare theo-remote-v125');
+      const nodeCrypto42 = require('crypto');
+      const wsSockets42 = new Set();
+      const recvCmds42 = [];
+      const now42 = Date.now();
+      const baseGroups42 = [
+        { id: 'grp-sf-quiet', name: 'Quiet Group', color: 'blue', collapsed: false },
+        { id: 'grp-sf-run', name: 'Running Group', color: 'green', collapsed: true },
+        { id: 'grp-sf-wait', name: 'Waiting Group', color: 'amber', collapsed: true },
+        { id: 'grp-sf-unread', name: 'Unread Group', color: 'purple', collapsed: true },
+        { id: 'grp-sf-sel', name: 'Selected Group', color: 'steel', collapsed: true }
+      ];
+      const baseRows42 = [
+        {
+          id: 'sf-quiet-1',
+          key: 'claude:sf-quiet-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Quiet Read Thread',
+          status: 'completed',
+          dot: 'idle',
+          unread: false,
+          group: 'grp-sf-quiet',
+          open: true,
+          at: now42 - 1000
+        },
+        {
+          id: 'sf-run-1',
+          key: 'antigravity:sf-run-1',
+          deviceId: 'sf-dev-local',
+          provider: 'antigravity',
+          title: 'Running Thread',
+          status: 'working',
+          dot: 'running',
+          unread: false,
+          group: 'grp-sf-run',
+          open: true,
+          at: now42 - 2000
+        },
+        {
+          id: 'sf-wait-1',
+          key: 'claude:sf-wait-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Waiting Question Thread',
+          status: 'waiting',
+          dot: 'waiting',
+          unread: false,
+          group: 'grp-sf-wait',
+          pendingQuestion: {
+            questions: [{ id: 'q-sf', header: 'Confirm', question: 'Proceed?', options: [{ label: 'Yes' }] }]
+          },
+          open: true,
+          at: now42 - 3000
+        },
+        {
+          id: 'sf-unread-1',
+          key: 'antigravity:sf-unread-1',
+          deviceId: 'sf-dev-local',
+          provider: 'antigravity',
+          title: 'Unread Reply Thread',
+          status: 'completed',
+          dot: 'unread',
+          unread: true,
+          group: 'grp-sf-unread',
+          open: false,
+          at: now42 - 4000
+        },
+        {
+          id: 'sf-sel-1',
+          key: 'claude:sf-sel-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Active Selected Thread',
+          status: 'completed',
+          dot: 'idle',
+          unread: false,
+          group: 'grp-sf-sel',
+          open: true,
+          at: now42 - 5000
+        },
+        {
+          id: 'sf-ug-1',
+          key: 'claude:sf-ug-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Quiet Ungrouped Thread',
+          status: 'completed',
+          dot: 'idle',
+          unread: false,
+          open: false,
+          at: now42 - 6000
+        },
+        {
+          id: 'sf-desktop-1',
+          key: 'claude:sf-desktop-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Desktop Claude Quiet Chat',
+          status: 'completed',
+          dot: 'closed',
+          claudeDesktop: true,
+          origin: 'desktop',
+          claudeOrigin: 'desktop',
+          unread: false,
+          open: false,
+          at: now42 - 7000
+        },
+        {
+          id: 'sf-arc-1',
+          key: 'claude:sf-arc-1',
+          deviceId: 'sf-dev-local',
+          provider: 'claude',
+          title: 'Archived Smart Fold Item',
+          status: 'completed',
+          dot: 'closed',
+          archived: true,
+          open: false,
+          at: now42 - 8000
+        }
+      ];
+      let serverSmartFold42 = false;
+      let serverSmartFoldTs42 = 0;
+      const sendWsJson42 = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) header = Buffer.from([0x81, len]);
+        else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        sock.write(Buffer.concat([header, payload]));
+        return true;
+      };
+      const wsSrv42 = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      wsSrv42.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto42
+          .createHash('sha1')
+          .update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+          .digest('base64');
+        socket.write(
+          ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n')
+        );
+        wsSockets42.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWsJson42(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'sf-dev-local', name: 'Work Local 42', role: 'host' },
+                devices: [{ id: 'sf-dev-local', name: 'Work Local 42', online: true, local: true }],
+                state: {
+                  generatedAt: now42,
+                  device: { id: 'sf-dev-local', name: 'Work Local 42' },
+                  groups: baseGroups42.map((g) => ({ ...g })),
+                  groupOrder: baseGroups42.map((g) => g.id),
+                  groupOrderUpdatedAt: now42,
+                  smartFold: serverSmartFold42,
+                  smartFoldUpdatedAt: serverSmartFoldTs42,
+                  collapsed: { ungrouped: false, archived: true },
+                  rows: baseRows42.map((r) => ({ ...r }))
+                }
+              });
+            } else if (m && m.type === 'rpc') {
+              recvCmds42.push(m.cmd);
+              if (m.cmd?.type === 'setSmartFold' || m.cmd?.action === 'setSmartFold') {
+                const ts = Number(m.cmd.updatedAt || Date.now());
+                if (ts >= serverSmartFoldTs42) {
+                  serverSmartFold42 = Boolean(m.cmd.value);
+                  serverSmartFoldTs42 = ts;
+                }
+              }
+              sendWsJson42(socket, { type: 'rpc_result', reqId: m.reqId, ok: true, result: { ok: true, smartFold: serverSmartFold42, smartFoldUpdatedAt: serverSmartFoldTs42 } });
+            }
+          }
+        });
+        socket.on('close', () => wsSockets42.delete(socket));
+        socket.on('error', () => wsSockets42.delete(socket));
+      });
+      await new Promise((r) => wsSrv42.listen(0, '127.0.0.1', r));
+      const wsPort42 = wsSrv42.address().port;
+      const waitCond42 = async (fn, label, timeoutMs = 4500) => {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Adversarial #42 timeout: ${label}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs?.disconnectAll?.();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            selectedThreadId: 'sf-sel-1',
+            composerMode: 'reply',
+            smartFoldGroups: false,
+            smartFoldGroupsUpdatedAt: 0,
+            collapsedSessionGroups: {
+              'grp-sf-quiet': false,
+              'grp-sf-run': true,
+              'grp-sf-wait': true,
+              'grp-sf-unread': true,
+              'grp-sf-sel': true,
+              ungrouped: false,
+              archived: true
+            }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'clean boot for Adversarial #42'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${wsPort42}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group="grp-sf-quiet"]').length === 1`),
+          'Smart Fold fixture tree hydrated'
+        );
+
+        // 1. Check baseline collapse states & Hide Desktop co-visibility (no clipping, 0px overflow)
+        const preCheck42 = await evalJs(`(() => {
+          const isExp = (g) => document.querySelector('#ide-sidebar-tree [data-ide-group="' + g + '"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
+          const hdrLbl = document.querySelector('.ide-side-summary-left > span:not(.ide-chevron):not(.ide-side-count)');
+          const sfBtn = document.getElementById('ide-smart-fold-btn');
+          const hideBtn = document.getElementById('ide-hide-desktop-chip');
+          const sideEl = document.getElementById('ide-explorer-sidebar');
+          return {
+            quietOpen: isExp('grp-sf-quiet'),
+            runOpen: isExp('grp-sf-run'),
+            ugOpen: isExp('ungrouped'),
+            arcOpen: isExp('archived'),
+            hideVisible: Boolean(hideBtn && !hideBtn.hidden),
+            sfVisible: Boolean(sfBtn && !sfBtn.hidden),
+            sfHasTitle: Boolean(sfBtn?.hasAttribute('title')),
+            sessionsClipped: Boolean(hdrLbl && hdrLbl.scrollWidth > hdrLbl.clientWidth + 1),
+            sideOverflow: Math.max(0, (sideEl?.scrollWidth || 0) - (sideEl?.clientWidth || 0))
+          };
+        })()`);
+        assert.strictEqual(preCheck42.quietOpen, true, 'Quiet group starts open manually');
+        assert.strictEqual(preCheck42.runOpen, false, 'Running group starts collapsed manually');
+        assert.strictEqual(preCheck42.ugOpen, true, 'Ungrouped starts open manually');
+        assert.strictEqual(preCheck42.arcOpen, false, 'Archived starts collapsed');
+        assert.strictEqual(preCheck42.hideVisible, true, 'Hide Desktop chip should be visible when Desktop rows exist');
+        assert.strictEqual(preCheck42.sfVisible, true, 'Smart Fold chip should be visible beside Hide Desktop');
+        assert.strictEqual(preCheck42.sfHasTitle, false, 'Smart Fold button must not carry native title=');
+        assert.strictEqual(preCheck42.sessionsClipped, false, 'SESSIONS label must not clip when Hide Desktop and Smart Fold co-exist');
+        assert.strictEqual(preCheck42.sideOverflow, 0, '300px sidebar must have 0px horizontal overflow with both header chips');
+
+        // 2. Toggle Smart Fold ON and verify auto-fold + keep-open semantics
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.getElementById('ide-smart-fold-btn')?.click(); return true; })()`);
+        await waitCond42(
+          () => evalJs(`document.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'true'`),
+          'Smart Fold toggle ON'
+        );
+        const onCheck42 = await evalJs(`(() => {
+          const isExp = (g) => document.querySelector('#ide-sidebar-tree [data-ide-group="' + g + '"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
+          return {
+            quietOpen: isExp('grp-sf-quiet'),
+            runOpen: isExp('grp-sf-run'),
+            waitOpen: isExp('grp-sf-wait'),
+            unreadOpen: isExp('grp-sf-unread'),
+            selOpen: isExp('grp-sf-sel'),
+            ugOpen: isExp('ungrouped'),
+            arcOpen: isExp('archived')
+          };
+        })()`);
+        assert.strictEqual(onCheck42.quietOpen, false, 'Smart Fold ON must collapse quiet custom group');
+        assert.strictEqual(onCheck42.ugOpen, false, 'Smart Fold ON must collapse quiet Ungrouped');
+        assert.strictEqual(onCheck42.runOpen, true, 'Smart Fold ON must expand running group');
+        assert.strictEqual(onCheck42.waitOpen, true, 'Smart Fold ON must expand waiting-question group');
+        assert.strictEqual(onCheck42.unreadOpen, true, 'Smart Fold ON must expand unread group');
+        assert.strictEqual(onCheck42.selOpen, true, 'Smart Fold ON must keep active selected-row group open');
+        assert.strictEqual(onCheck42.arcOpen, false, 'Smart Fold ON must never auto-expand Archived');
+        await waitCond42(
+          () => evalJs(`window.__theoLastQuarantinedCmd?.action === 'setSmartFold' && window.__theoLastQuarantinedCmd?.value === true`),
+          'quarantined setSmartFold=true command recorded'
+        );
+
+        // 3. Manual peek override expands quiet group without mutating persisted collapse prefs or sending groupToggle
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-quiet"] [data-group-act="toggle"]')?.click(); return true; })()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-quiet"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true'`),
+          'Manual peek expands quiet group'
+        );
+        const peekCheck42 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { quietCollapsedPref: p.collapsedSessionGroups?.['grp-sf-quiet'] };
+        })()`);
+        assert.strictEqual(peekCheck42.quietCollapsedPref, false, 'Manual peek must not overwrite saved collapsedSessionGroups');
+        assert.strictEqual(
+          await evalJs(`window.__theoLastQuarantinedCmd`),
+          null,
+          'Manual peek under Smart Fold must not emit groupToggle RPC'
+        );
+
+        // 4. Hover-freeze anti-jitter: transitioning sf-run-1 to completed while pointer is inside #ide-sidebar-tree defers fold until pointerleave
+        await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))`);
+        for (const s of wsSockets42) {
+          sendWsJson42(s, {
+            type: 'rowPatch',
+            deviceId: 'sf-dev-local',
+            seq: 2,
+            generatedAt: Date.now(),
+            upserts: [{ ...baseRows42[1], status: 'completed', category: 'completed', dot: 'idle', open: true, at: Date.now() }],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await new Promise((r) => setTimeout(r, 90));
+        const frozenWhileHovered = await evalJs(
+          `document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true'`
+        );
+        assert.strictEqual(frozenWhileHovered, true, 'Hover-freeze must keep Running Group open while pointer is inside tree');
+        await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'false'`),
+          'Settled Running Group folds after pointerleave'
+        );
+
+        // 4b. Boundary exclusions: status filter ('open') and flat search disable Smart Fold auto-collapse; inline group rename opens quiet group & re-folds on commit
+        await evalJs(`document.querySelector('.ide-filter-strip [data-side-filter="open"]')?.click()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true'`),
+          'Non-all filter disables Smart Fold auto-collapse for quiet open group'
+        );
+        await evalJs(`document.querySelector('.ide-filter-strip [data-side-filter="all"]')?.click()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'false'`),
+          'Returning to All filter re-applies Smart Fold collapse'
+        );
+        await evalJs(`(() => {
+          const sInp = document.getElementById('ide-sidebar-search');
+          sInp.value = 'Quiet Read Thread';
+          sInp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-quiet"]') === null && document.querySelectorAll('#ide-sidebar-tree [data-ide-open-session="sf-quiet-1"]').length === 1`),
+          'Flat search excludes Smart Fold grouping and shows flat matching row'
+        );
+        await evalJs(`(() => {
+          const sInp = document.getElementById('ide-sidebar-search');
+          sInp.value = '';
+          sInp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'false'`),
+          'Clearing flat search restores Smart Fold collapse'
+        );
+        // Inline group rename on folded quiet group opens it and mounts contenteditable, then re-folds on Enter commit
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] [data-group-ctx-menu]')?.click();
+          document.querySelector('#ide-context-menu [data-group-act="rename"]')?.click();
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-name[contenteditable="true"]') && document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true')`),
+          'Inline group rename opens folded quiet group'
+        );
+        await evalJs(`(() => {
+          const el = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-name[contenteditable="true"]');
+          if (el) {
+            el.textContent = 'Running Group Renamed';
+            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          }
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-run"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'false'`),
+          'Quiet group re-folds after inline rename commits'
+        );
+
+        // 5. Toggle Smart Fold OFF restores pre-existing manual collapse states
+        await evalJs(`document.getElementById('ide-smart-fold-btn')?.click()`);
+        await waitCond42(
+          () => evalJs(`document.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'false'`),
+          'Smart Fold toggle OFF'
+        );
+        const offCheck42 = await evalJs(`(() => {
+          const isExp = (g) => document.querySelector('#ide-sidebar-tree [data-ide-group="' + g + '"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
+          return {
+            quietOpen: isExp('grp-sf-quiet'),
+            waitOpen: isExp('grp-sf-wait'),
+            unreadOpen: isExp('grp-sf-unread'),
+            selOpen: isExp('grp-sf-sel'),
+            ugOpen: isExp('ungrouped')
+          };
+        })()`);
+        assert.strictEqual(offCheck42.quietOpen, true, 'Smart Fold OFF must restore Quiet Group open');
+        assert.strictEqual(offCheck42.waitOpen, false, 'Smart Fold OFF must restore Waiting Group collapsed');
+        assert.strictEqual(offCheck42.unreadOpen, false, 'Smart Fold OFF must restore Unread Group collapsed');
+        assert.strictEqual(offCheck42.selOpen, false, 'Smart Fold OFF must restore Selected Group collapsed');
+        assert.strictEqual(offCheck42.ugOpen, true, 'Smart Fold OFF must restore Ungrouped open');
+
+        // 6. Command Palette toggle-smart-fold turns Smart Fold back ON
+        await evalJs(`(() => {
+          document.getElementById('open-cmd-palette')?.click();
+          const inp = document.getElementById('cmd-input');
+          if (inp) {
+            inp.value = 'smart fold';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.querySelector('#cmd-results [data-cmd-act="toggle-smart-fold"]')?.click();
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`document.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'true'`),
+          'Cmd+K toggle-smart-fold enabled Smart Fold'
+        );
+
+        // 7. Mobile 390x844 (dark & light) + 320x568 zero horizontal overflow + #btn-sess-smart-fold toggle
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const mob42 = await evalJs(`(async () => {
+          document.querySelector('[data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const btn = document.getElementById('btn-sess-smart-fold');
+          const pressedOn = btn?.getAttribute('aria-pressed') === 'true';
+          const isExp = (g) => document.querySelector('#sessions-full-list [data-session-group="' + g + '"] [data-group-act="toggle"]')?.getAttribute('aria-expanded') === 'true';
+          const quietFoldedMob = isExp('grp-sf-quiet') === false;
+          const waitOpenMob = isExp('grp-sf-wait') === true;
+          const over390Dark = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.documentElement.setAttribute('data-theme', 'light');
+          await new Promise((r) => setTimeout(r, 30));
+          const over390Light = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.documentElement.setAttribute('data-theme', 'dark');
+          return { btnExists: Boolean(btn), pressedOn, quietFoldedMob, waitOpenMob, over390Dark, over390Light };
+        })()`);
+        assert.strictEqual(mob42.btnExists, true, 'Mobile #btn-sess-smart-fold must exist');
+        assert.strictEqual(mob42.pressedOn, true, 'Mobile #btn-sess-smart-fold must reflect Smart Fold ON');
+        assert.strictEqual(mob42.quietFoldedMob, true, 'Mobile Sessions Smart Fold must fold quiet group');
+        assert.strictEqual(mob42.waitOpenMob, true, 'Mobile Sessions Smart Fold must keep waiting group open');
+        assert.strictEqual(mob42.over390Dark, 0, 'Mobile 390x844 dark mode must have 0px horizontal overflow');
+        assert.strictEqual(mob42.over390Light, 0, 'Mobile 390x844 light mode must have 0px horizontal overflow');
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const over320 = await evalJs(`(async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+        })()`);
+        assert.strictEqual(over320, 0, 'Mobile 320x568 must have 0px horizontal overflow with Smart Fold button');
+
+        // 8. Reload continuity keeps smartFoldGroups=true
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => { window.__theoPreReload = 1; location.reload(); return true; })()`);
+        await waitCond42(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'reload continuity for Adversarial #42'
+        );
+        const reloadOn42 = await evalJs(
+          `JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').smartFoldGroups === true`
+        );
+        assert.strictEqual(reloadOn42, true, 'Reload must retain smartFoldGroups=true preference');
+
+        // 9. Cloud Relay get_theo LWW reconciles newer smartFold=false from peer device into S.prefs.smartFoldGroups
+        const cloudSfTs42 = Date.now() + 950000;
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            cloudUrl: ${JSON.stringify(baseUrl)} + '/mock-store-42',
+            cloudKey: 'mock-cloud-key-42',
+            smartFoldGroups: true,
+            smartFoldGroupsUpdatedAt: 1000
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #42 Cloud Relay reload'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__origFetch42 = window.fetch;
+          window.fetch = async (url, init) => {
+            const u = String(url || '');
+            if (u.includes('/mock-store-42')) {
+              return new Response(JSON.stringify({
+                ok: true,
+                docs: {
+                  device_states: {
+                    'sf-dev-local': {
+                      updatedAt: ${cloudSfTs42},
+                      device: { id: 'sf-dev-local', name: 'Work Local 42' },
+                      snapshot: {
+                        generatedAt: ${cloudSfTs42},
+                        device: { id: 'sf-dev-local', name: 'Work Local 42' },
+                        groups: ${JSON.stringify(baseGroups42)},
+                        smartFold: false,
+                        smartFoldUpdatedAt: ${cloudSfTs42},
+                        rows: ${JSON.stringify(baseRows42)}
+                      }
+                    }
+                  }
+                }
+              }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (u.includes('/api/ping') || u.includes('/api/state')) {
+              return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+            }
+            return window.__origFetch42(url, init);
+          };
+          window.dispatchEvent(new Event('focus'));
+          return true;
+        })()`);
+        await waitCond42(
+          () => evalJs(`(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.smartFoldGroups === false && Number(p.smartFoldGroupsUpdatedAt || 0) === ${cloudSfTs42}; })()`),
+          'Cloud Relay get_theo LWW updates smartFoldGroups=false'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          if (window.__origFetch42) { window.fetch = window.__origFetch42; delete window.__origFetch42; }
+          return true;
+        })()`);
+
+        console.log('[PASS] Adversarial #42: Smart Fold sidebar mode (desktop/mobile/Cmd+K, quiet fold, running/waiting/unread/selected keep-open, Hide Desktop co-visibility, filter/search exclusions, inline rename, manual peek, hover-freeze rowPatch, Cloud Relay LWW, 390/320px dark/light 0px overflow, v125 continuity) verified');
+      } finally {
+        try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
+        for (const s of wsSockets42) { try { s.destroy(); } catch {} }
+        try { wsSrv42.closeAllConnections?.(); } catch {}
+        await new Promise((r) => wsSrv42.close(r));
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

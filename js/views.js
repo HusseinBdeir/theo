@@ -1836,6 +1836,16 @@
         groups.length > 0 ? ` · ${groups.length} Group${groups.length === 1 ? '' : 's'}` : '';
       sumPill.textContent = `${runPart}${activeTotalAll} Sessions${grpPart}`;
     }
+    const sessSmartFoldOn = Boolean(S.isSmartFoldEnabled?.());
+    const sessSmartFoldBtn = S.$('btn-sess-smart-fold');
+    if (sessSmartFoldBtn) {
+      sessSmartFoldBtn.hidden = groups.length === 0 && !sessSmartFoldOn;
+      sessSmartFoldBtn.classList.toggle('active', sessSmartFoldOn);
+      sessSmartFoldBtn.setAttribute('aria-pressed', sessSmartFoldOn ? 'true' : 'false');
+      sessSmartFoldBtn.dataset.microTip = sessSmartFoldOn
+        ? 'Smart Fold on: quiet read groups collapsed'
+        : 'Smart Fold: auto-collapse quiet all-read groups';
+    }
 
     // Sync active state & live counts on provider segmented buttons
     const provCounts = {
@@ -2033,11 +2043,19 @@
         }
         visibleCustomGroups.push({ g, gItems, origIdx: idx });
       });
+      const mobileSmartFoldScope = Boolean(!q && S.prefs.sessStatus === 'all');
       visibleCustomGroups.forEach(({ g, gItems, origIdx }, gi) => {
+        const manualCollapsed = isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
         const isCollapsed =
           q || S.prefs.sessStatus !== 'all'
             ? false
-            : isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+            : S.resolveSmartFoldCollapsed
+              ? S.resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
+                  groupId: g.id,
+                  smartFoldScope: mobileSmartFoldScope,
+                  allowHoverFreeze: false
+                })
+              : manualCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: g.id,
           name: g.name || 'Group',
@@ -2063,10 +2081,17 @@
               !r.unread
           )
           .map((r) => r.id);
+        const manualUgCollapsed = isSessionGroupCollapsed('ungrouped', false);
         const isUngroupedCollapsed =
           q || S.prefs.sessStatus !== 'all'
             ? false
-            : isSessionGroupCollapsed('ungrouped', false);
+            : S.resolveSmartFoldCollapsed
+              ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
+                  groupId: '',
+                  smartFoldScope: mobileSmartFoldScope,
+                  allowHoverFreeze: false
+                })
+              : manualUgCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: 'ungrouped',
           name: 'Ungrouped',
@@ -2810,6 +2835,7 @@
       })(),
       { title: 'Sync with the PC & Cloud Relay Now', sub: 'Connectivity', act: 'sync' },
       { title: 'Open THEO Memory Vault (Reports, Notes & Docs)', sub: 'Cloudflare Vault · memory.husseinbdeir.workers.dev', act: 'open-memory-vault' },
+      { title: `${S.isSmartFoldEnabled?.() ? 'Disable' : 'Enable'} Smart Fold Sidebar Mode (Auto-Collapse Quiet Read Groups)`, sub: 'Session Groups · Keep Running, Waiting, Unread & Active Open', act: 'toggle-smart-fold' },
       { title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT Quota Pool`, sub: 'Quota Display', act: 'toggle-3p-quota' },
       { title: 'Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', sub: `Workbench · ${S.MOD_KEY}I`, act: 'inspector' },
       { title: 'Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', sub: 'Appearance', act: 'palette' },
