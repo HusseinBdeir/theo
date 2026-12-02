@@ -1055,9 +1055,16 @@
             ? bestReleaseQueue.leftOut.map((le) => {
                 const meta = le?.id ? leftOutWakeMeta.get(le.id) : null;
                 if (!meta) return le;
+                const nextWakeState = le.wakeState || meta.wakeState;
+                const base = nextWakeState
+                  ? (() => {
+                      const { waitBatchVer: _wbv, waitBatchKind: _wbk, ...rest } = le;
+                      return rest;
+                    })()
+                  : le;
                 return {
-                  ...le,
-                  wakeState: le.wakeState || meta.wakeState,
+                  ...base,
+                  wakeState: nextWakeState,
                   wakeDeviceId: le.wakeDeviceId || meta.wakeDeviceId || bestReleaseQueueDevId || ''
                 };
               })
@@ -5689,6 +5696,7 @@
     try {
       window.__theoDescribePcSetupReply = describePcSetupReply;
       window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
+      window.__theoIngestHostState = ingestIncomingHostState;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
     } catch {}
   }

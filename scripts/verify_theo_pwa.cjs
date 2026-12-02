@@ -12204,6 +12204,186 @@ async function main() {
         assert.strictEqual(mob119.xss, 0, 'v119: nothing executes on the phone either');
         assert.strictEqual(mob119.rawEls, 0, 'v119: no markup reaches the Pulse card');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+        // v123: leftOut entry waiting on an active blocking batch (waitBatchVer + waitBatchKind) renders calmly without Retry or attention tone
+        const v123Payload = {
+          ...p35Payload,
+          rows: [
+            ...(p35Payload.rows || []),
+            { id: '88881234-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Rebase Wait Session', status: 'idle', open: false, unread: false, at: now35 - 2500, deviceId: 'host-35' }
+          ],
+          releaseQueue: {
+            v: 1,
+            lock: { holder: 'agy-fb85cc06 (rel-now)', label: 'rel-now', pc: 'HB-Office', version: '19.6.507', acquiredAt: now35 - 60000, deployed: 0 },
+            releasing: [{ id: 'r-now', holder: 'agy-fb85cc06 (rel-now)', label: 'rel-now', summary: 'Shipping batch', branch: 'wt/rel-now', session: { provider: 'antigravity', idPrefix: 'fb85cc06' } }],
+            waiting: [],
+            waitingTotal: 0,
+            nextBatchSize: 3,
+            stale: [],
+            leftOut: [
+              { id: 'lo-wait-batch', label: 'rebase-wait', summary: 'Conflict waiting on batch <img src=x onerror="window.__XSS_WB=1">', branch: 'wt/rebase-wait', leftOutAt: now35 - 30000, why: 'does not merge cleanly with main', waitBatchVer: '19.6.507', waitBatchKind: 'rebase', session: { provider: 'antigravity', idPrefix: '88881234' } }
+            ],
+            shipped: []
+          }
+        };
+        srv.mockStatePayload = v123Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35v123Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v123Payload))})`);
+        let v123DeskOk = false;
+        for (let i = 0; i < 60 && !v123DeskOk; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v123DeskOk = await evalJs(`!window.__p35v123Old && document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-release .ide-rl-wake-pill.is-wait'))`).catch(() => false);
+        }
+        assert.strictEqual(v123DeskOk, true, 'v123: desktop #ide-sidebar-release must render .ide-rl-wake-pill.is-wait');
+        const v123Desk = await evalJs(`(() => {
+          const pill = document.querySelector('#ide-sidebar-release .ide-rl-wake-pill.is-wait');
+          const retryCount = document.querySelectorAll('#ide-sidebar-release [data-rl-retry]').length;
+          const row = document.querySelector('.ide-tree-row[data-ide-open-session="88881234-aaaa-bbbb-cccc-dddddddddddd"]');
+          const sessPill = row?.querySelector('.rel-pill');
+          return {
+            waitText: pill ? pill.textContent.trim() : '',
+            retryCount,
+            sessPillText: sessPill ? sessPill.textContent.trim() : '',
+            sessPillCls: sessPill ? sessPill.className : '',
+            sessPillTip: sessPill ? (sessPill.getAttribute('data-micro-tip') || '') : '',
+            rowOverflow: row ? Number(row.scrollWidth > row.clientWidth + 1) : -1,
+            xss: window.__XSS_WB || 0
+          };
+        })()`);
+        assert.strictEqual(v123Desk.waitText, 'Rebases after v19.6.507');
+        assert.strictEqual(v123Desk.retryCount, 0, 'v123: calm wait state renders zero Retry buttons');
+        assert.strictEqual(v123Desk.sessPillText, 'Left out', 'v123: narrow desktop tree row keeps compact Left out pill');
+        assert.ok(/is-left/.test(v123Desk.sessPillCls) && !/is-amber/.test(v123Desk.sessPillCls));
+        assert.ok(v123Desk.sessPillTip.includes('Waiting for v19.6.507 to push main before auto-rebase'), `v123: desktop tip includes wait reason (got ${v123Desk.sessPillTip})`);
+        assert.strictEqual(v123Desk.rowOverflow, 0);
+        assert.strictEqual(v123Desk.xss, 0);
+
+        // Mobile 390x844 check for v123 Pulse & Sessions
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.clear(); } catch {}
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.activeTab = 'pulse';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__p35Mob123Old = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v123Payload))})`);
+        let mob123Ok = false;
+        for (let i = 0; i < 60 && !mob123Ok; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          mob123Ok = await evalJs(`(() => {
+            if (window.__p35Mob123Old || document.readyState !== 'complete') return false;
+            if (!document.getElementById('view-pulse')?.classList.contains('active')) {
+              document.querySelector('[data-tab="pulse"]')?.click();
+            }
+            return Boolean(document.querySelector('#pulse-release-line-card .ide-rl-wake-pill.is-wait'));
+          })()`).catch(() => false);
+        }
+        assert.strictEqual(mob123Ok, true, 'v123: mobile Pulse card must render .ide-rl-wake-pill.is-wait');
+        const mob123 = await evalJs(`(async () => {
+          const card = document.getElementById('pulse-release-line-card');
+          const sub = (card?.querySelector('.meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim();
+          const isPartial = Boolean(card?.classList.contains('is-partial'));
+          const waitPill = card?.querySelector('.ide-rl-wake-pill.is-wait')?.textContent?.trim() || '';
+          const retryCount = card?.querySelectorAll('[data-rl-retry]')?.length || 0;
+          const pulseOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+          document.querySelector('[data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const sessPill = document.querySelector('#sessions-full-list .session-card[data-session-id="88881234-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill');
+          const sessOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+          return {
+            sub,
+            isPartial,
+            waitPill,
+            retryCount,
+            pulseOverflow,
+            sessPillText: sessPill ? sessPill.textContent.trim() : '',
+            sessOverflow,
+            xss: window.__XSS_WB || 0
+          };
+        })()`);
+        assert.ok(mob123.sub.includes('1 left out (rebases after v19.6.507)') && !mob123.sub.includes('needs wake check'), `v123: Pulse subtitle explains wait calmly (got "${mob123.sub}")`);
+        assert.strictEqual(mob123.isPartial, false, 'v123: calm batch wait must not mark Pulse card is-partial');
+        assert.strictEqual(mob123.waitPill, 'Rebases after v19.6.507');
+        assert.strictEqual(mob123.retryCount, 0);
+        assert.strictEqual(mob123.pulseOverflow, false);
+        assert.strictEqual(mob123.sessPillText, 'Left out · rebases after v19.6.507');
+        assert.strictEqual(mob123.sessOverflow, false);
+        assert.strictEqual(mob123.xss, 0);
+
+        // Multi-host wakeState override + waitBatchKind: 'wake' + multi-row/mixed-version Pulse subtitles + malformed waitBatchVer guard
+        const v123Extra = await evalJs(`(() => {
+          document.querySelector('[data-tab="pulse"]')?.click();
+          const ingestRq = (devId, genAt, changedAt, leftOut) => {
+            window.__theoIngestHostState({
+              device: { id: devId, name: devId, online: true },
+              deviceId: devId,
+              deviceName: devId,
+              online: true,
+              generatedAt: genAt,
+              rows: [
+                { id: '88881234-aaaa-bbbb-cccc-dddddddddddd', provider: 'antigravity', title: 'Wake Wait Session', status: 'idle', open: false, unread: false, at: genAt, deviceId: devId }
+              ],
+              releaseQueue: {
+                v: 1, changedAt, lock: { version: '19.6.507', acquiredAt: genAt }, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [],
+                leftOut
+              }
+            }, devId);
+          };
+          const t0 = Date.now();
+          // 1) Malformed waitBatchVer ('v' / '   ') must not render a wait pill
+          ingestRq('host-35', t0, t0, [
+            { id: 'lo-bad1', label: 'bad1', leftOutAt: t0, why: 'conflict', waitBatchVer: 'v', waitBatchKind: 'rebase' },
+            { id: 'lo-bad2', label: 'bad2', leftOutAt: t0, why: 'conflict', waitBatchVer: '   ', waitBatchKind: 'rebase' }
+          ]);
+          const badPillCount = document.querySelectorAll('#pulse-release-line-card .ide-rl-wake-pill.is-wait').length;
+
+          // 2) Same-version multi-row leftOut (one wake, one rebase) -> '2 left out (after v19.6.507)' + 'Wakes after v19.6.507' + Sessions card 'Left out · wakes after v19.6.507'
+          ingestRq('host-35', t0 + 100, t0 + 100, [
+            { id: 'lo-w1', label: 'w1', leftOutAt: t0, why: 'verify_mfg failed', waitBatchVer: '19.6.507', waitBatchKind: 'wake', session: { provider: 'antigravity', idPrefix: '88881234' } },
+            { id: 'lo-w2', label: 'w2', leftOutAt: t0, why: 'conflict', waitBatchVer: '19.6.507', waitBatchKind: 'rebase' }
+          ]);
+          const sameVerSub = (document.querySelector('#pulse-release-line-card .meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim();
+          const wakeWaitPill = document.querySelector('#pulse-release-line-card .ide-rl-wake-pill.is-wait')?.textContent?.trim() || '';
+          document.querySelector('[data-tab="sessions"]')?.click();
+          const wakeCardText = document.querySelector('#sessions-full-list .session-card[data-session-id="88881234-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill')?.textContent?.trim() || '';
+
+          // 3) Mixed-version multi-row leftOut -> falls back cleanly to '2 left out' without '(after v...)'
+          document.querySelector('[data-tab="pulse"]')?.click();
+          ingestRq('host-35', t0 + 200, t0 + 200, [
+            { id: 'lo-w1', label: 'w1', leftOutAt: t0, why: 'verify_mfg failed', waitBatchVer: '19.6.507', waitBatchKind: 'wake' },
+            { id: 'lo-w2', label: 'w2', leftOutAt: t0, why: 'conflict', waitBatchVer: '19.6.508', waitBatchKind: 'rebase' }
+          ]);
+          const mixedVerSub = (document.querySelector('#pulse-release-line-card .meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim();
+
+          // 4) Multi-host merge: Host A reports waitBatchVer/Kind (newer changedAt), Host B reports wakeState for same entry id
+          ingestRq('host-a', t0 + 300, t0 + 5000, [
+            { id: 'lo-merge-1', label: 'm', leftOutAt: t0, why: 'conflict', waitBatchVer: '19.6.507', waitBatchKind: 'rebase' }
+          ]);
+          ingestRq('host-b', t0 + 400, t0 + 1000, [
+            { id: 'lo-merge-1', label: 'm', leftOutAt: t0, why: 'conflict', wakeState: 'circuit_breaker', wakeDeviceId: 'host-b' }
+          ]);
+          const loMerged = window.__theoTestWs.getState()?.releaseQueue?.leftOut?.[0] || null;
+          return { badPillCount, sameVerSub, wakeWaitPill, wakeCardText, mixedVerSub, loMerged };
+        })()`);
+        assert.strictEqual(v123Extra.badPillCount, 0, 'v123: bare "v" / whitespace waitBatchVer must not render wait pills');
+        assert.ok(v123Extra.sameVerSub.includes('2 left out (after v19.6.507)'), `v123: same-version multi-row Pulse subtitle (got "${v123Extra.sameVerSub}")`);
+        assert.strictEqual(v123Extra.wakeWaitPill, 'Wakes after v19.6.507');
+        assert.strictEqual(v123Extra.wakeCardText, 'Left out · wakes after v19.6.507');
+        assert.ok(v123Extra.mixedVerSub.includes('2 left out') && !v123Extra.mixedVerSub.includes('(after v19.6.507)'), `v123: mixed-version multi-row falls back cleanly (got "${v123Extra.mixedVerSub}")`);
+        assert.strictEqual(v123Extra.loMerged?.wakeState, 'circuit_breaker', 'v123: peer wakeState overrides bestReleaseQueue waitBatchVer');
+        assert.strictEqual(v123Extra.loMerged?.waitBatchVer, undefined, 'v123: waitBatchVer stripped when peer wakeState wins');
+        assert.strictEqual(v123Extra.loMerged?.waitBatchKind, undefined, 'v123: waitBatchKind stripped when peer wakeState wins');
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, stopwatch after Live while the speed check runs, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;

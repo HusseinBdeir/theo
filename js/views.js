@@ -175,6 +175,7 @@
       return '';
     }
     const formatBadge = typeof S.formatReleaseWakeBadge === 'function' ? S.formatReleaseWakeBadge : () => null;
+    const formatWait = typeof S.formatReleaseLeftOutWait === 'function' ? S.formatReleaseLeftOutWait : () => null;
     // v119: a change with no entry ticket or held back, main failing a check, a check set aside (see sidebar.js).
     const waitHold = typeof S.formatReleaseWaitHold === 'function' ? S.formatReleaseWaitHold : () => null;
     const holdCaptions = typeof S.renderReleaseHoldCaptionsHtml === 'function' ? S.renderReleaseHoldCaptionsHtml(q) : '';
@@ -206,8 +207,9 @@
       const linked = findRow(e?.session);
       const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatBadge(e?.wakeState) : null;
+      const waitInfo = cls === 'is-left' && !wb ? formatWait(e) : null;
       const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
-      const tip = [e?.summary, e?.branch, wb?.tip, e?.why].filter(Boolean).join(' · ');
+      const tip = [e?.summary, e?.branch, wb?.tip || waitInfo?.tip, e?.why].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
         : '';
@@ -215,7 +217,9 @@
       const wakeCtrl = wb
         ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
-        : '';
+        : waitInfo
+          ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
+          : '';
       parts.push(`
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${S.renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
@@ -262,7 +266,23 @@
     if (noTicketCount) subParts.push(`${noTicketCount} without a ticket`);
     if (asideCount) subParts.push(`${asideCount} check${asideCount > 1 ? 's' : ''} set aside`);
     if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
-    else if (leftOut.length) subParts.push(`${leftOut.length} left out`);
+    else if (leftOut.length) {
+      const waits = leftOut.map((e) => formatWait(e)).filter(Boolean);
+      const vers = waits.length === leftOut.length
+        ? [...new Set(leftOut.map((e) => {
+            const v = String(e?.waitBatchVer || '').trim();
+            return v === 'batch' ? 'batch' : v.replace(/^v/i, '').trim();
+          }))]
+        : [];
+      if (leftOut.length === 1 && waits.length === 1) {
+        subParts.push(`1 left out (${waits[0].label.toLowerCase()})`);
+      } else if (waits.length === leftOut.length && vers.length === 1 && vers[0]) {
+        const afterTxt = vers[0] === 'batch' ? 'after batch' : `after v${vers[0]}`;
+        subParts.push(`${leftOut.length} left out (${afterTxt})`);
+      } else {
+        subParts.push(`${leftOut.length} left out`);
+      }
+    }
     if (stale.length) subParts.push(`${stale.length} stale`);
     const sub = subParts.length ? subParts.join(' · ') : 'Release lock active';
     return `
@@ -1657,7 +1677,7 @@
             </div>
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
-              ${relMark ? S.renderReleasePillHtml(relMark) : ''}
+              ${relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
               ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}

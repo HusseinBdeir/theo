@@ -14336,6 +14336,12 @@ html[data-theme="dark"] .btn-approve {
   border: 1px solid var(--crimson-line);
 }
 
+.ide-rl-wake-pill.is-wait {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
 .ide-rl-retry-btn {
   flex-shrink: 0;
   white-space: nowrap;

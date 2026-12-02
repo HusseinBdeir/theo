@@ -443,6 +443,23 @@
     return null;
   }
 
+  function formatReleaseLeftOutWait(e) {
+    if (e?.wakeState || !e?.waitBatchVer) return null;
+    const ver = String(e.waitBatchVer).trim();
+    const cleanVer = ver.replace(/^v/i, '').trim();
+    if (!ver || (ver !== 'batch' && !cleanVer)) return null;
+    const target = ver === 'batch' ? 'active batch' : `v${cleanVer}`;
+    const shortAfter = target === 'active batch' ? 'batch' : target;
+    const isWake = e.waitBatchKind === 'wake';
+    return {
+      label: isWake ? `Wakes after ${shortAfter}` : `Rebases after ${shortAfter}`,
+      cardText: isWake ? `Left out · wakes after ${shortAfter}` : `Left out · rebases after ${shortAfter}`,
+      tip: isWake
+        ? `Waiting for ${target} to finish before auto-wake`
+        : `Waiting for ${target} to push main before auto-rebase`
+    };
+  }
+
   // v119 (owner 2026-12-01): why a waiting change is not led though its turn may have come (theo-hub unsaved-work.js
   // releaseWaitingHoldView). No entry ticket: its session has to run the entry check and join again. Held: it failed a
   // shared check alone and goes out beside another change, or when the hold runs out. Amber and the "paused" glyph,
@@ -543,13 +560,15 @@
         });
         for (const e of Array.isArray(q.leftOut) ? q.leftOut : []) {
           const wb = formatReleaseWakeBadge(e.wakeState);
+          const waitInfo = !wb ? formatReleaseLeftOutWait(e) : null;
           put(e, {
             rank: 2,
             pos: 0,
             cls: wb?.tone === 'amber' ? 'is-left is-amber' : 'is-left',
             icon: wb ? wb.icon : 'relLeft',
             text: wb ? wb.label : 'Left out',
-            tip: `${wb ? `${wb.tip} · ` : ''}Left out of the batch: ${e.why || 'no reason given'}`
+            ...(waitInfo ? { cardText: waitInfo.cardText } : {}),
+            tip: `${wb ? `${wb.tip} · ` : waitInfo ? `${waitInfo.tip} · ` : ''}Left out of the batch: ${e.why || 'no reason given'}`
           });
         }
         for (const e of Array.isArray(q.stale) ? q.stale : []) {
@@ -1405,7 +1424,7 @@
     const relMark = getSessionReleaseMark(r);
     card.innerHTML = `
       <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
-      ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.text)}</span></div>` : ''}
+      ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
         <span>${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
         ${r.folder ? `<span>· ${S.esc(r.folder)}</span>` : ''}
@@ -2034,8 +2053,9 @@
       const linked = findRow(e.session);
       const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatReleaseWakeBadge(e.wakeState) : null;
+      const waitInfo = cls === 'is-left' && !wb ? formatReleaseLeftOutWait(e) : null;
       const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
-      const tip = [e.summary, e.branch, e.holder, wb?.tip, extraTip].filter(Boolean).join(' · ');
+      const tip = [e.summary, e.branch, e.holder, wb?.tip || waitInfo?.tip, extraTip].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
         : '';
@@ -2043,7 +2063,9 @@
       const wakeCtrl = wb
         ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
-        : '';
+        : waitInfo
+          ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
+          : '';
       return `
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
@@ -3849,6 +3871,7 @@
     exitNewSessionModeToReply,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
+    formatReleaseLeftOutWait,
     formatReleaseWakeBadge,
     formatReleaseWaitHold,
     renderReleaseHoldCaptionsHtml,
