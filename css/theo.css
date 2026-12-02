@@ -14612,6 +14612,86 @@ mark.chat-search-mark.is-current {
   color: var(--brass);
 }
 
+/* Authenticator App Fleet Enrollment & QR Setup */
+.fleet-totp-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.fleet-totp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.fleet-totp-pill.is-enrolled {
+  border-color: var(--emerald-line);
+  background: var(--emerald-tint);
+  color: var(--emerald);
+}
+
+.fleet-qr-panel {
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--brass-line);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.fleet-qr-frame {
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.fleet-qr-frame svg {
+  display: block;
+  width: 210px;
+  max-width: 100%;
+  height: auto;
+}
+
+.fleet-passcode-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.fleet-passcode-lbl {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.fleet-passcode-val {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--brass);
+  font-variant-numeric: tabular-nums;
+}
+
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own
    title bar (drag region, app icon, search) beside the minimise / maximise / close buttons. */
 .wco-titlebar {

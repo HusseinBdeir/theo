@@ -2548,6 +2548,62 @@
           </div>
         </div>
 
+        <div class="pairing-card" id="fleet-auth-qr-card">
+          <div class="eyebrow">Authenticator App (Permanent 6-Digit Sign-In)</div>
+          <p class="meta-timestamp" style="margin:6px 0">Replace temporary pairing codes across <strong>THEO</strong>, <strong>Planner</strong>, <strong>Memory Vault</strong>, and <strong>Fitness</strong> with 1-scan permanent SHA-256 authenticator codes &amp; your <code>Private/</code> E2EE key.</p>
+          ${(() => {
+            const st = S.fleetTotpStatus || {};
+            const apps = st.apps && typeof st.apps === 'object' ? st.apps : {};
+            const labels = [
+              ['theo', 'THEO Remote'],
+              ['planner', 'Planner'],
+              ['memory', 'Memory Vault'],
+              ['fitness', 'Fitness']
+            ];
+            return `<div class="fleet-totp-grid">${labels
+              .map(([k, lbl]) => {
+                const info = apps[k];
+                const on = Boolean(info && info.enrolled);
+                return `<span class="fleet-totp-pill ${on ? 'is-enrolled' : ''}">${on ? '●' : '○'} ${lbl}${on ? ` · v${Number(info.enrollGen || 1)}` : ''}</span>`;
+              })
+              .join('')}</div>`;
+          })()}
+          ${
+            S.fleetTotpStatus?.loaded && S.fleetTotpStatus?.fitnessReady === false
+              ? `<p class="meta-timestamp" style="color:var(--amber);margin:4px 0">Note: <code>FITNESS_KEY</code> is not configured on this Edge Relay yet (Fitness TOTP stays skipped until deployed).</p>`
+              : ''
+          }
+          ${
+            S.fleetTotpStatus?.error
+              ? `<p class="meta-timestamp" style="color:var(--crimson);margin:4px 0">${S.esc(S.fleetTotpStatus.error)}</p>`
+              : ''
+          }
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="btn-brass-sm" id="btn-gen-fleet-qr" ${!isPaired || S.fleetTotpBusy ? 'disabled' : ''}>${S.fleetTotpBusy ? 'Working…' : S.fleetTotpStatus?.enrolled ? 'Rotate Fleet Setup QR' : 'Generate Fleet Setup QR'}</button>
+            ${
+              S.fleetTotpStatus?.enrolled
+                ? `<button type="button" class="btn-ghost-sm" id="btn-revoke-fleet-totp" ${S.fleetTotpBusy ? 'disabled' : ''}>Revoke All</button>`
+                : ''
+            }
+          </div>
+          ${
+            S.activeFleetSetupQr
+              ? `<div class="fleet-qr-panel">
+                  <div class="fleet-qr-frame">${S.activeFleetSetupQr.svg}</div>
+                  <div class="fleet-passcode-box">
+                    <span class="fleet-passcode-lbl">6-Digit Setup Passcode</span>
+                    <span class="fleet-passcode-val" id="fleet-setup-passcode">${S.esc(S.activeFleetSetupQr.passcodeFormatted)}</span>
+                  </div>
+                  <p class="meta-timestamp" style="margin:0">Open <strong>Authenticator</strong> → <strong>+ Add</strong> → Scan QR (or paste URI), then enter this passcode. Auto-hides in 2 minutes.</p>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+                    <button type="button" class="btn-ghost-sm" id="btn-copy-fleet-uri">Copy Encrypted Setup URI</button>
+                    <button type="button" class="btn-ghost-sm" id="btn-hide-fleet-qr">Hide QR</button>
+                  </div>
+                </div>`
+              : ''
+          }
+        </div>
+
         <div class="pairing-card">
           <div class="eyebrow">Bridge Endpoints</div>
           <p class="meta-timestamp" style="margin:6px 0">Loopback WebSocket (<code>127.0.0.1:4318/ws</code>), Cloudflare Edge WS, and Cloud Relay backstop.</p>

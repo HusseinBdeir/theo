@@ -1347,9 +1347,10 @@ async function main() {
 
       window.__THEO_ALLOW_PAIR_MOCK_FETCH = true;
       window.fetch = async (url, init) => {
-        if (String(url).endsWith('/pair/claim')) {
+        if (String(url).endsWith('/pair/totp-claim')) {
           claimCalls += 1;
           const body = JSON.parse(init?.body || '{}');
+          if (body.app !== 'theo') throw new Error('THEO claim must scope app=theo');
           if (body.code === '000000') {
             return new Response(JSON.stringify({ ok: false, error: 'Invalid or expired 6-digit code' }), {
               status: 401,
@@ -3604,6 +3605,12 @@ async function main() {
         if (u.endsWith('/pair/create')) {
           pairCreateCalled += 1;
           return new Response(JSON.stringify({ ok: true, code: '739184', formatted: '739-184', expiresAt: Date.now() + 600000 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (u.endsWith('/pair/totp-status')) {
+          return new Response(JSON.stringify({ ok: true, enrolled: false, allEnrolled: false, fitnessReady: true, apps: {} }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' }
           });
@@ -13564,8 +13571,185 @@ async function main() {
       } finally {
         try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
         for (const s of workSockets) { try { s.destroy(); } catch {} }
+        try { workWsServer.closeAllConnections?.(); } catch {}
         await new Promise((r) => workWsServer.close(r));
       }
+    }
+
+    // ---- Adversarial #39: Phase 2 Encrypted Fleet Setup QR Generator, Memory E2EE zero-knowledge derivation & 390px layout ----
+    {
+      const edgeKey39 = 'd'.repeat(64);
+      const nodeCrypto = require('node:crypto');
+      const expectedAuthToken39 = nodeCrypto.createHash('sha256').update(`theo-edge-v1:${edgeKey39}`).digest('hex');
+      const expectedPrivKey39 = nodeCrypto.createHash('sha256').update(`theo-memory-priv-v1:${edgeKey39}`).digest('hex');
+      const mockSecrets39 = {
+        theo: 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPI======',
+        planner: 'KRUGKIDROVUWG2ZAMJZG653OEBTG66BANJ2W24DTEBXXMZLS',
+        memory: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+        fitness: 'NB2W45DFOIZA====NB2W45DFOIZA====NB2W45DFOIZA===='
+      };
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+      const enrollRes39 = await evalJs(`(async () => {
+        const prevPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ ...prevPrefs, edgeAccessKey: ${JSON.stringify(edgeKey39)}, edgeRelayUrl: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws' }));
+        window.__THEO_ALLOW_PAIR_MOCK_FETCH = true;
+        const origFetch = window.fetch;
+        let enrolledSentAuth = '';
+        let enrollReqBody = null;
+        let revokeCalled = false;
+        let postRevokeStatusDone = false;
+        let enrolledNow = false;
+        window.fetch = async (url, init) => {
+          const u = String(url);
+          if (u.endsWith('/pair/totp-status')) {
+            if (revokeCalled) postRevokeStatusDone = true;
+            return new Response(JSON.stringify({
+              ok: true,
+              enrolled: enrolledNow,
+              allEnrolled: enrolledNow,
+              fitnessReady: true,
+              apps: {
+                theo: { enrolled: enrolledNow, enrollGen: enrolledNow ? 1 : 0 },
+                planner: { enrolled: enrolledNow, enrollGen: enrolledNow ? 1 : 0 },
+                memory: { enrolled: enrolledNow, enrollGen: enrolledNow ? 1 : 0 },
+                fitness: { enrolled: enrolledNow, enrollGen: enrolledNow ? 1 : 0 }
+              }
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (u.endsWith('/pair/totp-enroll')) {
+            const h = init?.headers;
+            enrolledSentAuth = (h && typeof h.get === 'function') ? (h.get('Authorization') || '') : (h?.Authorization || '');
+            enrollReqBody = JSON.parse(init?.body || '{}');
+            enrolledNow = true;
+            return new Response(JSON.stringify({
+              ok: true,
+              fitnessReady: true,
+              entries: [
+                { id: 'theo', secret: ${JSON.stringify(mockSecrets39.theo)} },
+                { id: 'planner', secret: ${JSON.stringify(mockSecrets39.planner)} },
+                { id: 'memory', secret: ${JSON.stringify(mockSecrets39.memory)} },
+                { id: 'fitness', secret: ${JSON.stringify(mockSecrets39.fitness)} }
+              ]
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (u.endsWith('/pair/totp-revoke')) {
+            revokeCalled = true;
+            enrolledNow = false;
+            return new Response(JSON.stringify({ ok: true, revoked: ['theo', 'planner', 'memory', 'fitness'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          return origFetch(url, init);
+        };
+        try {
+          const pairTok = btoa(JSON.stringify({ v: 1, r: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws', e: ${JSON.stringify(edgeKey39)}, u: '', k: '', p: 4318 }))
+            .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+          location.hash = '#pair=' + pairTok;
+          await new Promise((r) => setTimeout(r, 80));
+          document.querySelector('.dock-btn[data-tab="analytics"]')?.click();
+          for (let i = 0; i < 20; i++) {
+            const vOk = document.getElementById('view-analytics')?.classList.contains('active');
+            const b = document.getElementById('btn-gen-fleet-qr');
+            if (vOk && b && !b.disabled) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          const genBtn = document.getElementById('btn-gen-fleet-qr');
+          if (!genBtn || genBtn.disabled) throw new Error('Missing or disabled #btn-gen-fleet-qr in Settings');
+          genBtn.click();
+          for (let i = 0; i < 40; i++) {
+            if (document.getElementById('fleet-setup-passcode')) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          const passText = (document.getElementById('fleet-setup-passcode')?.textContent || '').replace(/\\D+/g, '');
+          const svgMarkup = document.querySelector('.fleet-qr-frame svg')?.outerHTML || '';
+          const overflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          let copiedUri = '';
+          const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          navigator.clipboard.writeText = async (t) => { copiedUri = t; };
+          document.getElementById('btn-copy-fleet-uri')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          if (origWrite) navigator.clipboard.writeText = origWrite;
+
+          document.getElementById('btn-hide-fleet-qr')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const panelHiddenOnHideBtn = !document.querySelector('.fleet-qr-panel');
+
+          document.getElementById('btn-revoke-fleet-totp')?.click();
+          for (let i = 0; i < 40; i++) {
+            if (revokeCalled && postRevokeStatusDone && !document.querySelector('.fleet-qr-panel') && !document.getElementById('btn-revoke-fleet-totp')) break;
+            await new Promise((r) => setTimeout(r, 25));
+          }
+          const panelGoneAfterRevoke = !document.querySelector('.fleet-qr-panel');
+          return {
+            enrolledSentAuth,
+            enrollBodyKeys: Object.keys(enrollReqBody || {}),
+            passText,
+            svgHasViewBox: /viewBox="0 0 \\d+ \\d+"/.test(svgMarkup),
+            svgHasBgRect: svgMarkup.includes('fill="#FFFFFF"'),
+            svgHasPath: svgMarkup.includes('<path d="M'),
+            overflowX,
+            copiedUri,
+            panelHiddenOnHideBtn,
+            revokeCalled,
+            panelGoneAfterRevoke
+          };
+        } finally {
+          window.fetch = origFetch;
+          window.__THEO_ALLOW_PAIR_MOCK_FETCH = false;
+        }
+      })()`);
+
+      assert.strictEqual(
+        enrollRes39.enrolledSentAuth,
+        `Bearer ${expectedAuthToken39}`,
+        'Enroll must authenticate with SHA-256 authToken Bearer'
+      );
+      assert.strictEqual(enrollRes39.enrollBodyKeys.includes('e2eeKeyHex'), false, 'THEO must NEVER send E2EE key to relay');
+      assert.strictEqual(enrollRes39.enrollBodyKeys.includes('privateKeyHex'), false, 'THEO must NEVER send private key to relay');
+      assert.ok(/^\d{6}$/.test(enrollRes39.passText), 'Setup passcode must be 6 digits');
+      assert.strictEqual(enrollRes39.svgHasViewBox, true, 'QR SVG must have viewBox');
+      assert.strictEqual(enrollRes39.svgHasBgRect, true, 'QR SVG must include white background rect');
+      assert.strictEqual(enrollRes39.svgHasPath, true, 'Pure-JS QR encoder must render valid SVG <path>');
+      assert.strictEqual(enrollRes39.overflowX, 0, 'Fleet QR Setup card must have 0px horizontal overflow at 390x844');
+      assert.ok(enrollRes39.copiedUri.startsWith('bhfauth://enroll?e='), 'Encrypted setup URI must use bhfauth://enroll?e=');
+      assert.strictEqual(enrollRes39.copiedUri.includes(edgeKey39), false, 'Encrypted URI must not leak plaintext edgeAccessKey');
+      assert.strictEqual(enrollRes39.panelHiddenOnHideBtn, true, 'Hide QR button must clear QR panel and passcode');
+      assert.strictEqual(enrollRes39.revokeCalled, true);
+      assert.strictEqual(enrollRes39.panelGoneAfterRevoke, true);
+
+      // Decrypt the generated bhfauth://enroll?e=... URI in Node using exact AuthCrypto binary spec
+      const u39 = new URL(enrollRes39.copiedUri);
+      const outer39 = Buffer.from(u39.searchParams.get('e'), 'base64url');
+      assert.strictEqual(outer39[0], 0x01);
+      const salt39 = outer39.subarray(1, 17);
+      const iv39 = outer39.subarray(17, 29);
+      const ctAndTag39 = outer39.subarray(29);
+      const tag39 = ctAndTag39.subarray(ctAndTag39.length - 16);
+      const ct39 = ctAndTag39.subarray(0, ctAndTag39.length - 16);
+      const derivedKey39 = nodeCrypto.pbkdf2Sync(enrollRes39.passText, salt39, 310000, 32, 'sha256');
+      const dec39 = nodeCrypto.createDecipheriv('aes-256-gcm', derivedKey39, iv39);
+      dec39.setAAD(Buffer.from('bhf-auth-fleet-e1', 'utf8'));
+      dec39.setAuthTag(tag39);
+      const plain39 = Buffer.concat([dec39.update(ct39), dec39.final()]);
+      assert.strictEqual(plain39[0], 0x01);
+      assert.strictEqual(plain39[1], 4);
+      let off39 = 2;
+      const appMap39 = { 1: 'theo', 2: 'planner', 3: 'memory', 4: 'fitness' };
+      const parsedEntries39 = {};
+      for (let i = 0; i < plain39[1]; i++) {
+        const appKey = appMap39[plain39[off39++]];
+        const secLen = plain39[off39++];
+        off39 += secLen;
+        const flags = plain39[off39++];
+        let e2eeHex = '';
+        if (flags & 1) {
+          e2eeHex = plain39.subarray(off39, off39 + 32).toString('hex');
+          off39 += 32;
+        }
+        parsedEntries39[appKey] = { secLen, e2eeHex };
+      }
+      assert.strictEqual(off39, plain39.length, 'Binary fleet bundle must parse cleanly with no trailing bytes');
+      assert.ok(parsedEntries39.theo && parsedEntries39.planner && parsedEntries39.memory && parsedEntries39.fitness);
+      assert.strictEqual(parsedEntries39.memory.e2eeHex, expectedPrivKey39, 'Memory entry in Fleet QR must carry exact sha256(theo-memory-priv-v1:edgeKey)');
+      console.log('[PASS] Adversarial #39: Phase 2 Encrypted Fleet Setup QR SVG + AuthCrypto binary roundtrip + zero-knowledge Memory E2EE verified');
     }
 
     // Final error & network quarantine assertions (#21)

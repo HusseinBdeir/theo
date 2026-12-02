@@ -6,8 +6,39 @@
   let pairCodeGenInFlight = false;
   let activeGeneratedPairCode = null;
   let showQuickPairLinkFallback = false;
+  let fleetTotpBusy = false;
+  let fleetTotpStatus = {
+    loading: false,
+    loaded: false,
+    enrolled: false,
+    allEnrolled: false,
+    fitnessReady: false,
+    apps: {},
+    error: ''
+  };
+  let activeFleetSetupQr = null;
+  let fleetSetupQrTimer = null;
+
+  function clearActiveFleetSetupQr(silent = false) {
+    if (fleetSetupQrTimer) {
+      clearTimeout(fleetSetupQrTimer);
+      fleetSetupQrTimer = null;
+    }
+    if (activeFleetSetupQr) {
+      activeFleetSetupQr.passcode = '';
+      activeFleetSetupQr.passcodeFormatted = '';
+      activeFleetSetupQr.uri = '';
+      activeFleetSetupQr.svg = '';
+      activeFleetSetupQr = null;
+    }
+    if (!silent && typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') {
+      S.renderAnalyticsView();
+    }
+  }
 
   function resetTransportsForFreshPairing() {
+    clearActiveFleetSetupQr(true);
+    fleetTotpStatus = { loading: false, loaded: false, enrolled: false, allEnrolled: false, fitnessReady: false, apps: {}, error: '' };
     lastLocalProbeFailedAt = 0;
     cachedBridgeTokenHex = '';
     cachedBridgeTokenSrc = '';
@@ -3979,7 +4010,7 @@
     if (pairClaimInFlight) return false;
     const digits = String(rawCode || '').replace(/\D+/g, '');
     if (digits.length !== 6) {
-      S.showToast('Enter the 6-digit pairing code shown on your PC');
+      S.showToast('Enter the 6-digit Authenticator or PC pairing code');
       return false;
     }
     if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) {
@@ -3996,10 +4027,10 @@
     try {
       const ctrl = new AbortController();
       timer = setTimeout(() => ctrl.abort(), 10000);
-      const res = await fetch(`${httpBase}/pair/claim`, {
+      const res = await fetch(`${httpBase}/pair/totp-claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: digits }),
+        body: JSON.stringify({ app: 'theo', code: digits }),
         signal: ctrl.signal
       });
       const data = await res.json().catch(() => ({}));
@@ -4019,6 +4050,627 @@
     } finally {
       if (timer) clearTimeout(timer);
       pairClaimInFlight = false;
+    }
+  }
+
+  // ---- Pure-JS ISO/IEC 18004 Byte-mode ECC-L QR SVG Encoder (Versions 1..15) + Encrypted Fleet Setup QR ----
+  const QR_EC_L_TABLE = [
+    null,
+    [26, 19, 7, 1, 19, 0, 0],
+    [44, 34, 10, 1, 34, 0, 0],
+    [70, 55, 15, 1, 55, 0, 0],
+    [100, 80, 20, 1, 80, 0, 0],
+    [134, 108, 26, 1, 108, 0, 0],
+    [172, 136, 18, 2, 68, 0, 0],
+    [196, 156, 20, 2, 78, 0, 0],
+    [242, 194, 24, 2, 97, 0, 0],
+    [292, 232, 30, 2, 116, 0, 0],
+    [346, 274, 18, 2, 68, 2, 69],
+    [404, 324, 20, 4, 81, 0, 0],
+    [466, 370, 24, 2, 92, 2, 93],
+    [532, 428, 26, 4, 107, 0, 0],
+    [581, 461, 30, 3, 115, 1, 116],
+    [655, 523, 22, 5, 87, 1, 88]
+  ];
+  const QR_ALIGN_TABLE = [
+    [],
+    [],
+    [6, 18],
+    [6, 22],
+    [6, 26],
+    [6, 30],
+    [6, 34],
+    [6, 22, 38],
+    [6, 24, 42],
+    [6, 26, 46],
+    [6, 28, 50],
+    [6, 30, 54],
+    [6, 32, 58],
+    [6, 34, 62],
+    [6, 26, 46, 66],
+    [6, 26, 48, 70]
+  ];
+  const QR_GF_EXP = new Uint8Array(512);
+  const QR_GF_LOG = new Uint8Array(256);
+  (() => {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      QR_GF_EXP[i] = x;
+      QR_GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+  })();
+
+  function qrGfMul(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+  }
+
+  function qrRsComputeEc(dataBytes, ecLen) {
+    let gen = [1];
+    for (let i = 0; i < ecLen; i++) {
+      const next = new Array(gen.length + 1).fill(0);
+      const root = QR_GF_EXP[i];
+      for (let j = 0; j < gen.length; j++) {
+        next[j] ^= gen[j];
+        next[j + 1] ^= qrGfMul(gen[j], root);
+      }
+      gen = next;
+    }
+    const rem = new Array(dataBytes.length + ecLen).fill(0);
+    for (let i = 0; i < dataBytes.length; i++) rem[i] = dataBytes[i];
+    for (let i = 0; i < dataBytes.length; i++) {
+      const factor = rem[i];
+      if (factor !== 0) {
+        for (let j = 1; j < gen.length; j++) {
+          rem[i + j] ^= qrGfMul(gen[j], factor);
+        }
+      }
+    }
+    return rem.slice(dataBytes.length);
+  }
+
+  function qrBchDigit(val) {
+    let d = 0;
+    while (val !== 0) {
+      d++;
+      val >>>= 1;
+    }
+    return d;
+  }
+
+  function qrFormatBits(maskIdx) {
+    const data = (0b01 << 3) | (maskIdx & 7); // ECC L = 01
+    let rem = data << 10;
+    const poly = 0x537;
+    while (qrBchDigit(rem) >= 11) {
+      rem ^= poly << (qrBchDigit(rem) - 11);
+    }
+    return ((data << 10) | rem) ^ 0x5412;
+  }
+
+  function qrVersionBits(ver) {
+    let rem = ver << 12;
+    const poly = 0x1f25;
+    while (qrBchDigit(rem) >= 13) {
+      rem ^= poly << (qrBchDigit(rem) - 13);
+    }
+    return (ver << 12) | rem;
+  }
+
+  function encodeQrCodeSvg(text) {
+    const payload = new TextEncoder().encode(String(text || ''));
+    let ver = 0;
+    for (let v = 1; v < QR_EC_L_TABLE.length; v++) {
+      const ccBytes = v <= 9 ? 2 : 3;
+      if (payload.length + ccBytes <= QR_EC_L_TABLE[v][1]) {
+        ver = v;
+        break;
+      }
+    }
+    if (!ver) throw new Error('Payload too large for QR SVG encoder.');
+    const [, dataCap, ecPerBlock, g1Count, g1Data, g2Count, g2Data] = QR_EC_L_TABLE[ver];
+
+    const bits = [];
+    const pushBits = (val, n) => {
+      for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+    };
+    pushBits(0b0100, 4); // Byte mode
+    pushBits(payload.length, ver <= 9 ? 8 : 16);
+    for (let i = 0; i < payload.length; i++) pushBits(payload[i], 8);
+    const maxBits = dataCap * 8;
+    for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
+    while (bits.length % 8 !== 0) bits.push(0);
+    const padBytes = [0xec, 0x11];
+    let padIdx = 0;
+    while (bits.length < maxBits) {
+      pushBits(padBytes[padIdx % 2], 8);
+      padIdx++;
+    }
+    const rawData = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let b = 0;
+      for (let k = 0; k < 8; k++) b = (b << 1) | bits[i + k];
+      rawData.push(b);
+    }
+
+    const dataBlocks = [];
+    const ecBlocks = [];
+    let off = 0;
+    for (let i = 0; i < g1Count; i++) {
+      const blk = rawData.slice(off, off + g1Data);
+      off += g1Data;
+      dataBlocks.push(blk);
+      ecBlocks.push(qrRsComputeEc(blk, ecPerBlock));
+    }
+    for (let i = 0; i < g2Count; i++) {
+      const blk = rawData.slice(off, off + g2Data);
+      off += g2Data;
+      dataBlocks.push(blk);
+      ecBlocks.push(qrRsComputeEc(blk, ecPerBlock));
+    }
+
+    const allBits = [];
+    const maxBlkLen = Math.max(g1Data, g2Data);
+    for (let col = 0; col < maxBlkLen; col++) {
+      for (const blk of dataBlocks) {
+        if (col < blk.length) {
+          for (let b = 7; b >= 0; b--) allBits.push((blk[col] >>> b) & 1);
+        }
+      }
+    }
+    for (let col = 0; col < ecPerBlock; col++) {
+      for (const ec of ecBlocks) {
+        for (let b = 7; b >= 0; b--) allBits.push((ec[col] >>> b) & 1);
+      }
+    }
+
+    const size = ver * 4 + 17;
+    const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+    const base = Array.from({ length: size }, () => new Uint8Array(size));
+    const setF = (r, c, v) => {
+      if (r < 0 || c < 0 || r >= size || c >= size) return;
+      base[r][c] = v ? 1 : 0;
+      isFunc[r][c] = 1;
+    };
+    const drawFinder = (r0, c0) => {
+      for (let dr = -1; dr <= 7; dr++) {
+        for (let dc = -1; dc <= 7; dc++) {
+          const r = r0 + dr;
+          const c = c0 + dc;
+          if (r < 0 || c < 0 || r >= size || c >= size) continue;
+          const dark =
+            dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+            (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          setF(r, c, dark);
+        }
+      }
+    };
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    for (let i = 8; i < size - 8; i++) {
+      setF(6, i, i % 2 === 0);
+      setF(i, 6, i % 2 === 0);
+    }
+    setF(size - 8, 8, 1);
+
+    const aligns = QR_ALIGN_TABLE[ver] || [];
+    for (const cr of aligns) {
+      for (const cc of aligns) {
+        if ((cr <= 8 && cc <= 8) || (cr <= 8 && cc >= size - 9) || (cr >= size - 9 && cc <= 8)) continue;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+            setF(cr + dr, cc + dc, dark);
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i <= 8; i++) {
+      if (i !== 6) {
+        setF(8, i, 0);
+        setF(i, 8, 0);
+      }
+    }
+    for (let i = 0; i < 8; i++) setF(8, size - 1 - i, 0);
+    for (let i = 0; i < 7; i++) setF(size - 1 - i, 8, 0);
+
+    if (ver >= 7) {
+      const vBits = qrVersionBits(ver);
+      for (let i = 0; i < 18; i++) {
+        const bit = (vBits >>> i) & 1;
+        const a = Math.floor(i / 3);
+        const b = (i % 3) + size - 11;
+        setF(a, b, bit);
+        setF(b, a, bit);
+      }
+    }
+
+    let bitIdx = 0;
+    let upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let step = 0; step < size; step++) {
+        const r = upward ? size - 1 - step : step;
+        for (let dx = 0; dx < 2; dx++) {
+          const c = right - dx;
+          if (!isFunc[r][c]) {
+            base[r][c] = bitIdx < allBits.length ? allBits[bitIdx] : 0;
+            bitIdx++;
+          }
+        }
+      }
+      upward = !upward;
+    }
+
+    const applyMaskAndFormat = (mask) => {
+      const g = base.map((row) => new Uint8Array(row));
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (isFunc[r][c]) continue;
+          let inv = false;
+          if (mask === 0) inv = (r + c) % 2 === 0;
+          else if (mask === 1) inv = r % 2 === 0;
+          else if (mask === 2) inv = c % 3 === 0;
+          else if (mask === 3) inv = (r + c) % 3 === 0;
+          else if (mask === 4) inv = (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+          else if (mask === 5) inv = ((r * c) % 2 + (r * c) % 3) === 0;
+          else if (mask === 6) inv = (((r * c) % 2 + (r * c) % 3) % 2) === 0;
+          else inv = (((r + c) % 2 + (r * c) % 3) % 2) === 0;
+          if (inv) g[r][c] ^= 1;
+        }
+      }
+      const fBits = qrFormatBits(mask);
+      for (let i = 0; i <= 5; i++) g[8][i] = (fBits >>> i) & 1;
+      g[8][7] = (fBits >>> 6) & 1;
+      g[8][8] = (fBits >>> 7) & 1;
+      g[7][8] = (fBits >>> 8) & 1;
+      for (let i = 9; i < 15; i++) g[14 - i][8] = (fBits >>> i) & 1;
+      for (let i = 0; i < 8; i++) g[8][size - 1 - i] = (fBits >>> i) & 1;
+      for (let i = 8; i < 15; i++) g[size - 15 + i][8] = (fBits >>> i) & 1;
+      return g;
+    };
+
+    const penaltyScore = (g) => {
+      let score = 0;
+      for (let r = 0; r < size; r++) {
+        let runColor = g[r][0];
+        let runLen = 1;
+        for (let c = 1; c < size; c++) {
+          if (g[r][c] === runColor) {
+            runLen++;
+          } else {
+            if (runLen >= 5) score += 3 + (runLen - 5);
+            runColor = g[r][c];
+            runLen = 1;
+          }
+        }
+        if (runLen >= 5) score += 3 + (runLen - 5);
+      }
+      for (let c = 0; c < size; c++) {
+        let runColor = g[0][c];
+        let runLen = 1;
+        for (let r = 1; r < size; r++) {
+          if (g[r][c] === runColor) {
+            runLen++;
+          } else {
+            if (runLen >= 5) score += 3 + (runLen - 5);
+            runColor = g[r][c];
+            runLen = 1;
+          }
+        }
+        if (runLen >= 5) score += 3 + (runLen - 5);
+      }
+      for (let r = 0; r < size - 1; r++) {
+        for (let c = 0; c < size - 1; c++) {
+          const sum = g[r][c] + g[r + 1][c] + g[r][c + 1] + g[r + 1][c + 1];
+          if (sum === 0 || sum === 4) score += 3;
+        }
+      }
+      return score;
+    };
+
+    let bestGrid = null;
+    let bestScore = Infinity;
+    for (let m = 0; m < 8; m++) {
+      const cand = applyMaskAndFormat(m);
+      const s = penaltyScore(cand);
+      if (s < bestScore) {
+        bestScore = s;
+        bestGrid = cand;
+      }
+    }
+
+    const qz = 2;
+    const dim = size + qz * 2;
+    const paths = [];
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (bestGrid[r][c]) paths.push(`M${c + qz},${r + qz}h1v1h-1z`);
+      }
+    }
+    return `<svg viewBox="0 0 ${dim} ${dim}" role="img" aria-label="Encrypted Authenticator Fleet Setup QR Code"><rect width="100%" height="100%" fill="#FFFFFF"/><path d="${paths.join('')}" fill="#111111"/></svg>`;
+  }
+
+  function fleetB32DecodeBytes(b32) {
+    const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    const clean = String(b32 || '').toUpperCase().replace(/[\s=-]+/g, '');
+    let bits = 0;
+    let val = 0;
+    const out = [];
+    for (let i = 0; i < clean.length; i++) {
+      const idx = alpha.indexOf(clean[i]);
+      if (idx < 0) throw new Error('Invalid Base32 secret from relay.');
+      val = (val << 5) | idx;
+      bits += 5;
+      if (bits >= 8) {
+        out.push((val >>> (bits - 8)) & 0xff);
+        bits -= 8;
+      }
+    }
+    return new Uint8Array(out);
+  }
+
+  function bytesToB64UrlSafe(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  async function encryptTheoFleetQrUri(entries, passcode) {
+    const appCodes = { theo: 1, planner: 2, memory: 3, fitness: 4 };
+    const enc = new TextEncoder();
+    const parts = [];
+    let totalLen = 2;
+    const toZero = [];
+    try {
+      for (const e of entries) {
+        const appKey = String(e.id || e.appKey || '').toLowerCase();
+        const code = appCodes[appKey];
+        if (!code) throw new Error(`Unsupported fleet app "${appKey}"`);
+        const secBytes = fleetB32DecodeBytes(e.secret);
+        toZero.push(secBytes);
+        let e2eeBytes = null;
+        if (/^[0-9a-f]{64}$/i.test(String(e.e2eeKeyHex || ''))) {
+          e2eeBytes = new Uint8Array(32);
+          const hex = String(e.e2eeKeyHex).toLowerCase();
+          for (let i = 0; i < 32; i++) e2eeBytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+          toZero.push(e2eeBytes);
+        }
+        parts.push({ code, secBytes, e2eeBytes });
+        totalLen += 1 + 1 + secBytes.length + 1 + (e2eeBytes ? 32 : 0);
+      }
+      const plain = new Uint8Array(totalLen);
+      toZero.push(plain);
+      let off = 0;
+      plain[off++] = 0x01;
+      plain[off++] = parts.length;
+      for (const p of parts) {
+        plain[off++] = p.code;
+        plain[off++] = p.secBytes.length;
+        plain.set(p.secBytes, off);
+        off += p.secBytes.length;
+        plain[off++] = p.e2eeBytes ? 1 : 0;
+        if (p.e2eeBytes) {
+          plain.set(p.e2eeBytes, off);
+          off += 32;
+        }
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const baseKey = await crypto.subtle.importKey('raw', enc.encode(String(passcode)), 'PBKDF2', false, ['deriveKey']);
+      const aesKey = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 310000 },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt']
+      );
+      const ctBuf = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: enc.encode('bhf-auth-fleet-e1'), tagLength: 128 },
+        aesKey,
+        plain
+      );
+      const ctBytes = new Uint8Array(ctBuf);
+      const outer = new Uint8Array(1 + 16 + 12 + ctBytes.length);
+      outer[0] = 0x01;
+      outer.set(salt, 1);
+      outer.set(iv, 17);
+      outer.set(ctBytes, 29);
+      return `bhfauth://enroll?e=${bytesToB64UrlSafe(outer)}`;
+    } finally {
+      for (const b of toZero) b.fill(0);
+    }
+  }
+
+  function randomSixDigitPasscode() {
+    const limit = 4294000000;
+    const arr = new Uint32Array(1);
+    while (true) {
+      crypto.getRandomValues(arr);
+      if (arr[0] < limit) {
+        return String(arr[0] % 1000000).padStart(6, '0');
+      }
+    }
+  }
+
+  async function fetchFleetTotpStatus(opts = {}) {
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) {
+      fleetTotpStatus = { ...fleetTotpStatus, loaded: true, loading: false };
+      return fleetTotpStatus;
+    }
+    const httpBase = getEdgeHttpBaseUrl();
+    refreshCloudConfig();
+    const edgeKey = String(cloudCfg.edgeAccessKey || S.prefs.edgeAccessKey || '').trim();
+    const authToken = edgeKey ? getEdgeStoreKeyHex(edgeKey) : '';
+    if (!httpBase || !authToken) {
+      fleetTotpStatus = { loading: false, loaded: true, enrolled: false, allEnrolled: false, fitnessReady: false, apps: {}, error: '' };
+      return fleetTotpStatus;
+    }
+    fleetTotpStatus = { ...fleetTotpStatus, loading: true, error: '' };
+    try {
+      const res = await fetch(`${httpBase}/pair/totp-status`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        fleetTotpStatus = { ...fleetTotpStatus, loading: false, loaded: true, error: data?.error || 'Could not read Authenticator status.' };
+      } else {
+        fleetTotpStatus = {
+          loading: false,
+          loaded: true,
+          enrolled: Boolean(data.enrolled),
+          allEnrolled: Boolean(data.allEnrolled),
+          fitnessReady: Boolean(data.fitnessReady),
+          apps: data.apps && typeof data.apps === 'object' ? data.apps : {},
+          error: ''
+        };
+      }
+    } catch {
+      fleetTotpStatus = { ...fleetTotpStatus, loading: false, loaded: false, error: 'Relay unreachable.' };
+    }
+    if (!opts.silent && typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') {
+      S.renderAnalyticsView();
+    }
+    return fleetTotpStatus;
+  }
+
+  async function enrollFleetAuthenticatorQr() {
+    if (fleetTotpBusy) return null;
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) {
+      S.showToast('Headless quarantine active');
+      return null;
+    }
+    refreshCloudConfig();
+    const httpBase = getEdgeHttpBaseUrl();
+    const edgeKey = String(cloudCfg.edgeAccessKey || S.prefs.edgeAccessKey || '').trim();
+    const authToken = edgeKey ? getEdgeStoreKeyHex(edgeKey) : '';
+    if (!httpBase || !edgeKey || !authToken) {
+      S.showToast('Pair THEO with your PC first before generating a Fleet Setup QR.');
+      return null;
+    }
+    const theoBundle = typeof S.encodePairTokenString === 'function'
+      ? S.encodePairTokenString({
+          cloudUrl: S.prefs.cloudUrl || '',
+          cloudKey: S.prefs.cloudKey || '',
+          edgeAccessKey: edgeKey,
+          edgeRelayUrl: S.prefs.edgeRelayUrl || DEFAULT_EDGE_RELAY_URL,
+          port: cloudCfg.port || 4318
+        })
+      : '';
+    if (!theoBundle) {
+      S.showToast('Could not construct pairing bundle.');
+      return null;
+    }
+    fleetTotpBusy = true;
+    if (typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') S.renderAnalyticsView();
+    try {
+      const targetApps = ['theo', 'planner', 'memory'];
+      if (fleetTotpStatus.fitnessReady !== false) targetApps.push('fitness');
+      let res = await fetch(`${httpBase}/pair/totp-enroll`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ bundle: theoBundle, apps: targetApps, enrolledBy: 'theo-pwa' })
+      });
+      let data = await res.json().catch(() => ({}));
+      if (res.status === 500 && targetApps.includes('fitness') && /FITNESS_KEY/i.test(String(data?.error || ''))) {
+        res = await fetch(`${httpBase}/pair/totp-enroll`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ bundle: theoBundle, apps: ['theo', 'planner', 'memory'], enrolledBy: 'theo-pwa' })
+        });
+        data = await res.json().catch(() => ({}));
+      }
+      if (!res.ok || !data?.ok || !Array.isArray(data.entries)) {
+        S.showToast(data?.error || 'Authenticator enrollment failed.');
+        return null;
+      }
+      const privKeyHex = sha256HexSync(`theo-memory-priv-v1:${edgeKey}`);
+      const enriched = data.entries.map((entry) =>
+        String(entry.id || '').toLowerCase() === 'memory'
+          ? { ...entry, e2eeKeyHex: privKeyHex }
+          : entry
+      );
+      const passcode = randomSixDigitPasscode();
+      const passcodeFormatted = `${passcode.slice(0, 3)} ${passcode.slice(3)}`;
+      const uri = await encryptTheoFleetQrUri(enriched, passcode);
+      const svg = encodeQrCodeSvg(uri);
+      clearActiveFleetSetupQr(true);
+      const expiresAt = Date.now() + 120000;
+      activeFleetSetupQr = {
+        uri,
+        svg,
+        passcode,
+        passcodeFormatted,
+        createdAt: Date.now(),
+        expiresAt,
+        apps: data.entries.map((e) => e.id)
+      };
+      fleetSetupQrTimer = setTimeout(() => {
+        clearActiveFleetSetupQr(false);
+      }, 120000);
+      await fetchFleetTotpStatus({ silent: true });
+      if (typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') {
+        S.renderAnalyticsView();
+      }
+      S.showToast('Encrypted Fleet Setup QR ready (auto-hides in 2m)');
+      return activeFleetSetupQr;
+    } catch {
+      S.showToast('Could not enroll Authenticator secrets on Edge Relay.');
+      return null;
+    } finally {
+      fleetTotpBusy = false;
+      if (typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') S.renderAnalyticsView();
+    }
+  }
+
+  async function revokeFleetAuthenticator(targetApp = 'all') {
+    if (fleetTotpBusy) return false;
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) return false;
+    refreshCloudConfig();
+    const httpBase = getEdgeHttpBaseUrl();
+    const edgeKey = String(cloudCfg.edgeAccessKey || S.prefs.edgeAccessKey || '').trim();
+    const authToken = edgeKey ? getEdgeStoreKeyHex(edgeKey) : '';
+    if (!httpBase || !authToken) return false;
+    fleetTotpBusy = true;
+    try {
+      const res = await fetch(`${httpBase}/pair/totp-revoke`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ app: targetApp })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        S.showToast(data?.error || 'Could not revoke Authenticator secrets.');
+        return false;
+      }
+      clearActiveFleetSetupQr(true);
+      await fetchFleetTotpStatus({ silent: true });
+      if (typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') {
+        S.renderAnalyticsView();
+      }
+      S.showToast('Revoked Authenticator secrets across relay');
+      return true;
+    } catch {
+      S.showToast('Could not reach Edge Relay to revoke.');
+      return false;
+    } finally {
+      fleetTotpBusy = false;
     }
   }
 
@@ -4217,7 +4869,7 @@
           <span class="pill-count amber">One-Time Setup</span>
         </div>
         <p class="meta-timestamp quick-pair-desc">
-          Enter the <strong>6-digit code</strong> from your PC (works inside iOS Home Screen apps), or paste your <code>#pair=</code> link.
+          Enter your <strong>Authenticator</strong> 6-digit <strong>THEO Remote</strong> code (or a temporary 6-digit PC pairing code), or paste a <code>#pair=</code> link.
         </p>
         <div class="quick-pair-row">
           <input
@@ -4227,9 +4879,10 @@
             maxlength="24"
             class="input-field mono quick-pair-code-input"
             data-pair-code-input
-            placeholder="6-digit code (e.g. 482-917)"
-            aria-label="6-digit device pairing code"
+            placeholder="6-digit code (e.g. 482 917)"
+            aria-label="6-digit Authenticator or device pairing code"
           >
+          <button type="button" class="btn-ghost-sm quick-pair-btn" data-pair-paste-code>Paste Code</button>
           <button type="button" class="btn-brass-sm quick-pair-btn" data-pair-code-submit>Connect</button>
         </div>
         <div class="quick-pair-subrow">
@@ -4331,6 +4984,7 @@
         <button type="button" class="btn-ghost-sm" id="conn-modal-pulse-btn" data-goto-tab="pulse">Pulse &amp; Accounts</button>
         <button type="button" class="btn-ghost-sm" id="conn-modal-sessions-btn" data-goto-tab="sessions">All Sessions</button>
         <button type="button" class="btn-ghost-sm" id="conn-modal-settings-btn" data-goto-tab="analytics">Settings &amp; Usage</button>
+        <button type="button" class="btn-ghost-sm" id="conn-modal-auth-btn" data-goto-tab="analytics" data-focus-fleet-qr="1">Setup Authenticator</button>
         <button type="button" class="btn-ghost-sm" data-download-pc-setup="1">⬇ Download PC Setup</button>
         ${
           pushActive
@@ -4855,6 +5509,7 @@
     canonicalizeInlinePreviewPathClient,
     claimSixDigitPairCode,
     cleanTargetThreadId,
+    clearActiveFleetSetupQr,
     closeAccountSignInModal,
     closeConnModal,
     cloudCfg,
@@ -4866,6 +5521,10 @@
     dispatchRemoteCommand,
     downloadPcSetupLauncher,
     emitPrewarmHint,
+    encodeQrCodeSvg,
+    encryptTheoFleetQrUri,
+    enrollFleetAuthenticatorQr,
+    fetchFleetTotpStatus,
     fetchInlineImagePreview,
     fetchPairingInfoFromBridge,
     fetchThreadDetail,
@@ -4904,10 +5563,12 @@
     renderTheoMigrationBannerHtml,
     requestTranscriptSearch,
     resetTransportsForFreshPairing,
+    revokeFleetAuthenticator,
     sanitizeFleetUnsavedWork,
     saveEdgeRelayConfig,
     scheduleTranscriptSearch,
     sendWsRpc,
+    sha256HexSync,
     startAccountSignIn,
     storeHostSnapshotEntry,
     syncData,
@@ -4917,6 +5578,7 @@
   });
   Object.defineProperties(S, {
     acctSignIn: { get: () => acctSignIn, set: (v) => { acctSignIn = v; }, enumerable: true, configurable: true },
+    activeFleetSetupQr: { get: () => activeFleetSetupQr, set: (v) => { activeFleetSetupQr = v; }, enumerable: true, configurable: true },
     activeGeneratedPairCode: { get: () => activeGeneratedPairCode, set: (v) => { activeGeneratedPairCode = v; }, enumerable: true, configurable: true },
     cachedPairingInfo: { get: () => cachedPairingInfo, set: (v) => { cachedPairingInfo = v; }, enumerable: true, configurable: true },
     connMode: { get: () => connMode, set: (v) => { connMode = v; }, enumerable: true, configurable: true },
@@ -4925,6 +5587,8 @@
     edgeWsAuthed: { get: () => edgeWsAuthed, set: (v) => { edgeWsAuthed = v; }, enumerable: true, configurable: true },
     edgeWsReconnectTimer: { get: () => edgeWsReconnectTimer, set: (v) => { edgeWsReconnectTimer = v; }, enumerable: true, configurable: true },
     edgeWsRttMs: { get: () => edgeWsRttMs, set: (v) => { edgeWsRttMs = v; }, enumerable: true, configurable: true },
+    fleetTotpBusy: { get: () => fleetTotpBusy, set: (v) => { fleetTotpBusy = v; }, enumerable: true, configurable: true },
+    fleetTotpStatus: { get: () => fleetTotpStatus, set: (v) => { fleetTotpStatus = v; }, enumerable: true, configurable: true },
     hasProvidersHydrated: { get: () => hasProvidersHydrated, set: (v) => { hasProvidersHydrated = v; }, enumerable: true, configurable: true },
     lastCloudQueue: { get: () => lastCloudQueue, set: (v) => { lastCloudQueue = v; }, enumerable: true, configurable: true },
     localBridgeBase: { get: () => localBridgeBase, set: (v) => { localBridgeBase = v; }, enumerable: true, configurable: true },

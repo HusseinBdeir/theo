@@ -4043,6 +4043,9 @@
       S.renderWorkspacesView();
     } else if (target === 'analytics') {
       S.renderAnalyticsView();
+      if (typeof S.fetchFleetTotpStatus === 'function' && !S.fleetTotpStatus?.loaded && !S.fleetTotpStatus?.loading) {
+        S.fetchFleetTotpStatus().catch(() => {});
+      }
     }
     S.renderIdeSidebar();
     updateAppBadgeCount(false);
@@ -4160,6 +4163,7 @@
       return;
     }
     overlay.hidden = false;
+    S.clearActiveFleetSetupQr?.(true);
     S.teardownDeliverableInspectorFrames();
     if (appShell) appShell.inert = true;
     closeFloatingUiMenus();
@@ -4236,6 +4240,17 @@
 
     document.addEventListener('input', (e) => {
       if (isPinLocked() && !e.target?.closest?.('#pin-overlay')) return;
+      const pairInp = e.target.closest('[data-pair-code-input], #input-pair-six-code');
+      if (pairInp) {
+        const raw = String(pairInp.value || '').trim();
+        const digits = raw.replace(/\D+/g, '');
+        if (digits.length === 6 && /^[\d\s-]+$/.test(raw)) {
+          S.claimSixDigitPairCode(digits).then((ok) => {
+            if (ok && pairInp) pairInp.value = '';
+          });
+        }
+        return;
+      }
       const qInput = e.target.closest('[data-q-writein-input]');
       if (qInput) {
         const cardKey = qInput.dataset.cardKey || '';
@@ -5672,6 +5687,11 @@
         clearPinnedNav();
         S.closeConnModal();
         switchTab(gotoBtn.dataset.gotoTab);
+        if (gotoBtn.dataset.focusFleetQr) {
+          setTimeout(() => {
+            $('fleet-auth-qr-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 50);
+        }
         return;
       }
 
@@ -6876,6 +6896,55 @@
         const val = ($('input-pair-six-code')?.value || '').trim();
         const ok = await S.claimSixDigitPairCode(val);
         if (ok && $('input-pair-six-code')) $('input-pair-six-code').value = '';
+        return;
+      }
+
+      if (e.target.closest('#btn-gen-fleet-qr')) {
+        await S.enrollFleetAuthenticatorQr();
+        return;
+      }
+
+      if (e.target.closest('#btn-revoke-fleet-totp')) {
+        await S.revokeFleetAuthenticator('all');
+        return;
+      }
+
+      if (e.target.closest('#btn-hide-fleet-qr')) {
+        S.clearActiveFleetSetupQr(false);
+        return;
+      }
+
+      if (e.target.closest('#btn-copy-fleet-uri')) {
+        const uri = S.activeFleetSetupQr?.uri || '';
+        if (uri) {
+          try {
+            await navigator.clipboard.writeText(uri);
+            showToast('Copied Encrypted Fleet Setup URI');
+          } catch {
+            showToast('Clipboard unavailable — scan the QR code instead');
+          }
+        }
+        return;
+      }
+
+      const pasteCodeBtn = e.target.closest('[data-pair-paste-code]');
+      if (pasteCodeBtn) {
+        let clipText = '';
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+            clipText = String((await navigator.clipboard.readText()) || '').trim();
+          }
+        } catch {}
+        const card = pasteCodeBtn.closest('.quick-pair-card');
+        const inp = card?.querySelector('[data-pair-code-input]');
+        const onlyDigits = clipText.replace(/\D+/g, '');
+        if (onlyDigits.length === 6 && /^[\d\s-]+$/.test(clipText)) {
+          if (inp) inp.value = onlyDigits;
+          await S.claimSixDigitPairCode(onlyDigits);
+        } else {
+          if (inp) inp.focus({ preventScroll: true });
+          showToast(clipText ? 'Clipboard does not contain a 6-digit code' : 'Paste your 6-digit Authenticator code');
+        }
         return;
       }
 
@@ -8477,7 +8546,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=119', { updateViaCache: 'none' })
+        .register('sw.js?v=120', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
