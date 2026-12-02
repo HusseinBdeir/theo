@@ -1444,6 +1444,35 @@
     return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}"><span class="${dotClsName}" aria-hidden="true"></span><span class="group-work-cnt">${cnt}</span></span>`;
   }
 
+  function isRowUnreadInGroup(r) {
+    if (!r || !r.id || r.archived || r.draft || !r.unread || r.releaseHold) return false;
+    if (isRowActivelyWorkedOn(r)) return false;
+    if (r.status === 'waiting' || getSessionPendingQuestionCount(r) > 0) return false;
+    return true;
+  }
+
+  function countCollapsedGroupUnread(items, isCollapsed, secKey = '') {
+    if (!isCollapsed || secKey === 'archived' || !Array.isArray(items) || items.length === 0) return 0;
+    let cnt = 0;
+    for (const r of items) {
+      if (isRowUnreadInGroup(r)) cnt += 1;
+    }
+    return cnt;
+  }
+
+  function renderCollapsedGroupUnreadBadgeHtml(
+    items,
+    isCollapsed,
+    clsName,
+    dotClsName = 'group-unread-dot',
+    secKey = ''
+  ) {
+    const cnt = countCollapsedGroupUnread(items, isCollapsed, secKey);
+    if (cnt <= 0) return '';
+    const tip = cnt === 1 ? '1 unread session' : `${cnt} unread sessions`;
+    return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}"><span class="${dotClsName}" aria-hidden="true"></span><span class="group-unread-cnt">${cnt}</span></span>`;
+  }
+
   function renderCollapsedGroupPinBadgeHtml(items, isCollapsed, clsName) {
     if (!isCollapsed || !Array.isArray(items) || items.length === 0) return '';
     const cnt = items.filter((r) => r && r.id && S.isRowPinned(r)).length;
@@ -1807,6 +1836,7 @@
               <span class="ide-chevron-sm"></span>
               <span class="ide-tree-group-name"></span>
               <span class="ide-group-work-slot"></span>
+              <span class="ide-group-unread-slot"></span>
               <span class="ide-group-pin-slot"></span>
             </button>
             <div class="ide-tree-group-acts"></div>
@@ -1857,6 +1887,32 @@
           }
         }
         const pinSlot = hdrBtn.querySelector('.ide-group-pin-slot');
+        let unreadSlot = hdrBtn.querySelector('.ide-group-unread-slot');
+        if (!unreadSlot) {
+          unreadSlot = document.createElement('span');
+          unreadSlot.className = 'ide-group-unread-slot';
+          hdrBtn.insertBefore(unreadSlot, pinSlot || null);
+        }
+        const unreadCnt = countCollapsedGroupUnread(spec.items, spec.collapsed, spec.key);
+        const wantUnreadSig = unreadCnt > 0 ? String(unreadCnt) : '';
+        if (!wantUnreadSig) {
+          if (unreadSlot.dataset.unreadSig) {
+            unreadSlot.dataset.unreadSig = '';
+            unreadSlot.innerHTML = '';
+          }
+        } else if (unreadSlot.dataset.unreadSig !== wantUnreadSig) {
+          const unreadTip = unreadCnt === 1 ? '1 unread session' : `${unreadCnt} unread sessions`;
+          const badgeEl = unreadSlot.querySelector('.ide-group-unread-badge');
+          if (!badgeEl) {
+            unreadSlot.innerHTML = `<span class="ide-group-unread-badge tabular" role="img" aria-label="${unreadTip}" data-micro-tip="${unreadTip}"><span class="ide-group-unread-dot" aria-hidden="true"></span><span class="ide-group-unread-cnt">${unreadCnt}</span></span>`;
+          } else {
+            badgeEl.setAttribute('aria-label', unreadTip);
+            badgeEl.dataset.microTip = unreadTip;
+            const cntEl = badgeEl.querySelector('.ide-group-unread-cnt');
+            if (cntEl) cntEl.textContent = String(unreadCnt);
+          }
+          unreadSlot.dataset.unreadSig = wantUnreadSig;
+        }
         const wantPinHtml = renderCollapsedGroupPinBadgeHtml(
           spec.items,
           Boolean(spec.collapsed && spec.key !== 'archived'),
@@ -3403,9 +3459,11 @@
     getSessionReleaseMark,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
+    countCollapsedGroupUnread,
     countCollapsedGroupWorking,
     isNewSessionMode,
     isRowActivelyWorkedOn,
+    isRowUnreadInGroup,
     isSessionOpenTab,
     noteGroupOverride,
     noteRowOverride,
@@ -3419,6 +3477,7 @@
     removeEditorTabIds,
     renderAddAccountTrayHtml,
     renderCollapsedGroupPinBadgeHtml,
+    renderCollapsedGroupUnreadBadgeHtml,
     renderCollapsedGroupWorkingBadgeHtml,
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,

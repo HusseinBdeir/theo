@@ -1749,6 +1749,13 @@
       'group-work-dot',
       id
     );
+    const unreadBadgeHtml = S.renderCollapsedGroupUnreadBadgeHtml(
+      items,
+      isCollapsed,
+      'group-unread-badge',
+      'group-unread-dot',
+      id
+    );
     const pinBadgeHtml = S.renderCollapsedGroupPinBadgeHtml(items, isCollapsed, 'group-pin-badge');
 
     return `
@@ -1758,7 +1765,7 @@
             <svg class="group-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
             <span class="group-color-dot ${S.esc(color)}"></span>
             <span class="group-title">${S.esc(name)}</span>
-            ${workBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
+            ${workBadgeHtml}${unreadBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
           </button>
           <div class="session-group-actions">
             ${actionsHtml}

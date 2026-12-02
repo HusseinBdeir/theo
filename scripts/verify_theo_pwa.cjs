@@ -13752,6 +13752,541 @@ async function main() {
       console.log('[PASS] Adversarial #39: Phase 2 Encrypted Fleet Setup QR SVG + AuthCrypto binary roundtrip + zero-knowledge Memory E2EE verified');
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial #40: v121 Collapsed Group & Ungrouped Unread-Sessions Badge
+    // -------------------------------------------------------------------------
+    {
+      const nodeCrypto40 = require('crypto');
+      const unreadSockets = new Set();
+      const now40 = Date.now();
+      const unreadRows = [
+        {
+          id: 'u40-grp-run-unread',
+          key: 'antigravity:u40-grp-run-unread',
+          deviceId: 'u40-dev-local',
+          provider: 'antigravity',
+          title: 'AGY Running Also Unread',
+          status: 'working',
+          dot: 'running',
+          unread: true,
+          group: 'grp-u40-a',
+          open: true,
+          pinned: true,
+          pinnedAt: now40 - 5000,
+          pinUpdatedAt: now40 - 5000,
+          at: now40 - 2000
+        },
+        {
+          id: 'u40-grp-unread-1',
+          key: 'claude:u40-grp-unread-1',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Claude Unread In Group',
+          status: 'completed',
+          dot: 'unread',
+          unread: true,
+          group: 'grp-u40-a',
+          open: true,
+          at: now40 - 3000
+        },
+        {
+          id: 'u40-grp-wait-unread',
+          key: 'claude:u40-grp-wait-unread',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Waiting Question Unread',
+          status: 'waiting',
+          dot: 'waiting',
+          unread: true,
+          group: 'grp-u40-a',
+          open: true,
+          pendingQuestion: { questions: [{ id: 'q40', question: 'Proceed?' }] },
+          at: now40 - 4000
+        },
+        {
+          id: 'u40-grp-held-unread',
+          key: 'claude:u40-grp-held-unread',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Held Unread Excluded',
+          status: 'completed',
+          dot: 'queued',
+          unread: true,
+          releaseHold: 'waiting',
+          group: 'grp-u40-a',
+          open: true,
+          at: now40 - 4500
+        },
+        {
+          id: 'u40-grp-idle-read',
+          key: 'antigravity:u40-grp-idle-read',
+          deviceId: 'u40-dev-local',
+          provider: 'antigravity',
+          title: 'AGY Read Idle In Group',
+          status: 'completed',
+          dot: 'idle',
+          unread: false,
+          group: 'grp-u40-a',
+          open: true,
+          at: now40 - 5500
+        },
+        {
+          id: 'u40-ug-unread-1',
+          key: 'claude:u40-ug-unread-1',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Claude Unread Ungrouped',
+          status: 'completed',
+          dot: 'unread',
+          unread: true,
+          open: true,
+          at: now40 - 1500
+        },
+        {
+          id: 'u40-ug-offline-unread',
+          key: 'antigravity:u40-ug-offline-unread',
+          deviceId: 'u40-dev-offline',
+          provider: 'antigravity',
+          title: 'Offline Peer Unread Ungrouped',
+          status: 'completed',
+          dot: 'unread',
+          unread: true,
+          open: false,
+          at: now40 - 2500
+        },
+        {
+          id: 'u40-ug-idle',
+          key: 'claude:u40-ug-idle',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Closed Idle Ungrouped',
+          status: 'completed',
+          dot: 'closed',
+          unread: false,
+          open: false,
+          at: now40 - 60000
+        },
+        {
+          id: 'u40-arc-unread',
+          key: 'claude:u40-arc-unread',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Archived Unread Excluded',
+          status: 'completed',
+          dot: 'unread',
+          unread: true,
+          archived: true,
+          open: false,
+          at: now40 - 90000
+        }
+      ];
+
+      const encodeUnreadWsFrame = (obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) header = Buffer.from([0x81, len]);
+        else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        return Buffer.concat([header, payload]);
+      };
+      const sendUnreadWsJson = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        sock.write(encodeUnreadWsFrame(obj));
+        return true;
+      };
+
+      const unreadWsServer = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      unreadWsServer.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto40
+          .createHash('sha1')
+          .update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+          .digest('base64');
+        socket.write(
+          ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n')
+        );
+        unreadSockets.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendUnreadWsJson(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'u40-dev-local', name: 'Unread Local PC', role: 'host' },
+                devices: [
+                  { id: 'u40-dev-local', name: 'Unread Local PC', online: true, local: true },
+                  { id: 'u40-dev-offline', name: 'Unread Offline PC', online: false, local: false }
+                ],
+                state: {
+                  generatedAt: now40,
+                  device: { id: 'u40-dev-local', name: 'Unread Local PC' },
+                  groups: [
+                    { id: 'grp-u40-a', name: 'Very Long Project Group Name Truncating Cleanly Beside Unread Badges', color: 'blue', collapsed: false }
+                  ],
+                  rows: unreadRows.map((r) => ({ ...r }))
+                }
+              });
+            }
+          }
+        });
+        socket.on('close', () => unreadSockets.delete(socket));
+        socket.on('error', () => unreadSockets.delete(socket));
+      });
+
+      const unreadPort = await new Promise((resolve) => unreadWsServer.listen(0, '127.0.0.1', () => resolve(unreadWsServer.address().port)));
+      const waitUnreadCond = async (fn, desc, timeoutMs = 4500) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Timed out waiting for: ${desc}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs.disconnectAll();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            sidebarFilter: 'all',
+            collapsedSessionGroups: { 'grp-u40-a': false, ungrouped: false, archived: true }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitUnreadCond(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #40 clean boot reload committed'
+        );
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${unreadPort}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitUnreadCond(
+          () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-tree-row[data-ide-open-session="u40-grp-unread-1"]'))`),
+          'Adversarial #40 desktop expanded rows rendered'
+        );
+
+        // 1. Expanded groups + collapsed Archived must render 0 unread badges
+        const expandedU = await evalJs(`({
+          ideBadges: document.querySelectorAll('#ide-sidebar-tree .ide-group-unread-badge').length,
+          arcBadges: document.querySelectorAll('#ide-sidebar-tree [data-ide-group="archived"] .ide-group-unread-badge').length
+        })`);
+        assert.strictEqual(expandedU.ideBadges, 0, 'Expanded groups and collapsed Archived must render 0 .ide-group-unread-badge');
+        assert.strictEqual(expandedU.arcBadges, 0);
+
+        // 2. Collapse grp-u40-a (1 running, 1 unread, 1 pin) & ungrouped (2 unread incl. offline peer) -> slot order work -> unread -> pin
+        await evalJs(`(() => {
+          document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-u40-a"]')?.click();
+          document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="ungrouped"]')?.click();
+          return true;
+        })()`);
+        await waitUnreadCond(
+          () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge'))`),
+          'Collapsed grp-u40-a shows .ide-group-unread-badge'
+        );
+        const collapsedUCheck = await evalJs(`(() => {
+          const grpEl = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"]');
+          const ugEl = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]');
+          const grpWork = grpEl?.querySelector('.ide-group-work-badge');
+          const grpUnread = grpEl?.querySelector('.ide-group-unread-badge');
+          const grpPin = grpEl?.querySelector('.ide-group-pin-badge');
+          const ugUnread = ugEl?.querySelector('.ide-group-unread-badge');
+          const grpBtnChildren = [...(grpEl?.querySelector('.ide-tree-group-btn')?.children || [])];
+          const wIdx = grpBtnChildren.indexOf(grpEl?.querySelector('.ide-group-work-slot'));
+          const uIdx = grpBtnChildren.indexOf(grpEl?.querySelector('.ide-group-unread-slot'));
+          const pIdx = grpBtnChildren.indexOf(grpEl?.querySelector('.ide-group-pin-slot'));
+          const grpName = grpEl?.querySelector('.ide-tree-group-name');
+          return {
+            grpWorkText: grpWork?.textContent?.trim() || '',
+            grpUnreadText: grpUnread?.textContent?.trim() || '',
+            grpUnreadTip: grpUnread?.dataset?.microTip || '',
+            grpUnreadAria: grpUnread?.getAttribute('aria-label') || '',
+            grpPinText: grpPin?.textContent?.trim() || '',
+            ugUnreadText: ugUnread?.textContent?.trim() || '',
+            ugUnreadTip: ugUnread?.dataset?.microTip || '',
+            orderOk: wIdx >= 0 && uIdx > wIdx && pIdx > uIdx,
+            grpTruncates: Boolean(grpName && grpName.scrollWidth > grpName.clientWidth),
+            sideOverflowX: document.getElementById('ide-explorer-sidebar')?.scrollWidth > document.getElementById('ide-explorer-sidebar')?.clientWidth,
+            arcBadges: document.querySelectorAll('#ide-sidebar-tree [data-ide-group="archived"] .ide-group-unread-badge').length
+          };
+        })()`);
+        assert.strictEqual(collapsedUCheck.grpWorkText, '1');
+        assert.strictEqual(collapsedUCheck.grpUnreadText, '1');
+        assert.strictEqual(collapsedUCheck.grpUnreadTip, '1 unread session');
+        assert.strictEqual(collapsedUCheck.grpUnreadAria, '1 unread session');
+        assert.strictEqual(collapsedUCheck.grpPinText, '1');
+        assert.strictEqual(collapsedUCheck.ugUnreadText, '2');
+        assert.strictEqual(collapsedUCheck.ugUnreadTip, '2 unread sessions');
+        assert.strictEqual(collapsedUCheck.orderOk, true, 'Desktop group slots must order work -> unread -> pin');
+        assert.strictEqual(collapsedUCheck.grpTruncates, true, 'Long group name must truncate cleanly beside work + unread + pin badges');
+        assert.strictEqual(collapsedUCheck.sideOverflowX, false, 'Desktop sidebar must have 0px horizontal overflow');
+        assert.strictEqual(collapsedUCheck.arcBadges, 0, 'Archived sessions header must never show unread badge');
+
+        // 3. Hover .ide-group-unread-badge -> #ide-micro-tip opens, rowPatch 1 -> 2 refreshes tip live, stream_delta working avoids double-count, rowPatch -> 0 dismisses tip
+        const uHdrPt = await evalJs(`(() => {
+          const h = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-tree-group-hdr');
+          h?.scrollIntoView({ block: 'center' });
+          const r = h?.getBoundingClientRect();
+          return r ? { cx: Math.round(r.left + 28), cy: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        assert.ok(uHdrPt);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 30));
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: uHdrPt.cx, y: uHdrPt.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const uBadgePt = await evalJs(`(() => {
+          const b = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge');
+          const r = b?.getBoundingClientRect();
+          return r ? { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        assert.ok(uBadgePt);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: uBadgePt.cx, y: uBadgePt.cy }, sessionId);
+        await waitUnreadCond(
+          () => evalJs(`!document.getElementById('ide-micro-tip')?.hidden && document.getElementById('ide-micro-tip')?.textContent === '1 unread session'`),
+          '#ide-micro-tip opens on .ide-group-unread-badge hover'
+        );
+
+        const ts40Patch1 = Date.now() + 5000;
+        for (const s of unreadSockets) {
+          sendUnreadWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'u40-dev-local',
+            seq: 2,
+            generatedAt: ts40Patch1,
+            upserts: [
+              { ...unreadRows[4], dot: 'unread', unread: true, at: ts40Patch1 }
+            ],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitUnreadCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge')?.textContent?.trim() === '2'`),
+          'rowPatch updates collapsed grp-u40-a unread badge from 1 -> 2'
+        );
+        const liveTipBump40 = await evalJs(`({
+          hidden: document.getElementById('ide-micro-tip')?.hidden,
+          text: document.getElementById('ide-micro-tip')?.textContent || ''
+        })`);
+        assert.strictEqual(liveTipBump40.hidden, false);
+        assert.strictEqual(liveTipBump40.text, '2 unread sessions', 'Hovered #ide-micro-tip must update live from 1 -> 2 unread sessions');
+
+        // Starting a live stream on an unread row must switch it to working without double-counting unread
+        for (const s of unreadSockets) {
+          sendUnreadWsJson(s, {
+            type: 'stream_delta',
+            threadId: 'u40-grp-idle-read',
+            provider: 'antigravity',
+            runId: 'run40-switch',
+            status: 'working',
+            fullText: 'Resumed turn on previously unread thread...'
+          });
+        }
+        await waitUnreadCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge')?.textContent?.trim() === '1' && document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-work-badge')?.textContent?.trim() === '2'`),
+          'stream_delta working transitions row from unread -> working cleanly'
+        );
+        for (const s of unreadSockets) {
+          sendUnreadWsJson(s, {
+            type: 'stream_delta',
+            threadId: 'u40-grp-idle-read',
+            provider: 'antigravity',
+            runId: 'run40-switch',
+            status: 'done',
+            fullText: 'Finished turn.'
+          });
+        }
+
+        const ts40Patch2 = ts40Patch1 + 5000;
+        for (const s of unreadSockets) {
+          sendUnreadWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'u40-dev-local',
+            seq: 3,
+            generatedAt: ts40Patch2,
+            upserts: [
+              { ...unreadRows[1], dot: 'idle', unread: false, at: ts40Patch2 },
+              { ...unreadRows[4], dot: 'idle', unread: false, at: ts40Patch2 }
+            ],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitUnreadCond(
+          () => evalJs(`document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge').length === 0`),
+          'rowPatch marking all unread sessions read hides .ide-group-unread-badge'
+        );
+        const tipZero40 = await evalJs(`Boolean(document.getElementById('ide-micro-tip')?.hidden)`);
+        assert.strictEqual(tipZero40, true, 'Hiding hovered .ide-group-unread-badge must dismiss #ide-micro-tip');
+
+        // Restore 1 unread session and click badge to expand group (clearing badge)
+        const ts40Patch3 = ts40Patch2 + 5000;
+        for (const s of unreadSockets) {
+          sendUnreadWsJson(s, {
+            type: 'rowPatch',
+            deviceId: 'u40-dev-local',
+            seq: 4,
+            generatedAt: ts40Patch3,
+            upserts: [
+              { ...unreadRows[1], dot: 'unread', unread: true, at: ts40Patch3 }
+            ],
+            removedIds: [],
+            removedKeys: []
+          });
+        }
+        await waitUnreadCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge')?.textContent?.trim() === '1'`),
+          'Restored unread session shows .ide-group-unread-badge'
+        );
+        await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge')?.click()`);
+        await waitUnreadCond(
+          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-group="grp-u40-a"]')?.classList.contains('collapsed')`),
+          'Clicking .ide-group-unread-badge expands group'
+        );
+        assert.strictEqual(
+          await evalJs(`document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-u40-a"] .ide-group-unread-badge').length`),
+          0
+        );
+        await evalJs(`document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-u40-a"]')?.click()`);
+
+        // 4. Mobile 390x844 Sessions view (dark & light themes, work + unread + pin + count, 0px overflow)
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`document.querySelector('[data-tab="sessions"]')?.click()`);
+        await waitUnreadCond(
+          () => evalJs(`Boolean(document.querySelector('#view-sessions [data-session-group="ungrouped"] .group-unread-badge'))`),
+          'Mobile Sessions collapsed Ungrouped renders .group-unread-badge'
+        );
+        for (const theme of ['dark', 'light']) {
+          const mobU = await evalJs(`(() => {
+            document.documentElement.setAttribute('data-theme', '${theme}');
+            const grpUnread = document.querySelector('#view-sessions [data-session-group="grp-u40-a"] .group-unread-badge');
+            const ugUnread = document.querySelector('#view-sessions [data-session-group="ungrouped"] .group-unread-badge');
+            const toggleKids = [...(document.querySelector('#view-sessions [data-session-group="grp-u40-a"] .session-group-toggle')?.children || [])];
+            const wIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-u40-a"] .group-work-badge'));
+            const uIdx = toggleKids.indexOf(grpUnread);
+            const pIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-u40-a"] .group-pin-badge'));
+            const cIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-u40-a"] .group-count-pill'));
+            const res = {
+              grpText: grpUnread?.textContent?.trim() || '',
+              grpTip: grpUnread?.dataset?.microTip || '',
+              ugText: ugUnread?.textContent?.trim() || '',
+              ugTip: ugUnread?.dataset?.microTip || '',
+              orderOk: wIdx >= 0 && uIdx > wIdx && pIdx > uIdx && cIdx > pIdx,
+              badgeColor: ugUnread ? getComputedStyle(ugUnread).color : '',
+              overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+            };
+            document.documentElement.setAttribute('data-theme', 'dark');
+            return res;
+          })()`);
+          assert.strictEqual(mobU.grpText, '1');
+          assert.strictEqual(mobU.grpTip, '1 unread session');
+          assert.strictEqual(mobU.ugText, '2');
+          assert.strictEqual(mobU.ugTip, '2 unread sessions');
+          assert.strictEqual(mobU.orderOk, true, 'Mobile toggle must render work -> unread -> pin -> count order');
+          assert.strictEqual(mobU.overflowX, 0, `Mobile ${theme} must have 0px horizontal overflow with simultaneous badges & long title`);
+          if (theme === 'light') {
+            assert.strictEqual(mobU.badgeColor, 'rgb(196, 90, 58)', 'Light theme .group-unread-badge must use --claude (#C45A3A)');
+          }
+        }
+
+        // 5. v120 -> v121 localStorage upgrade continuity + light IDE contrast check
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            collapsedSessionGroups: { ungrouped: true }
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitUnreadCond(
+          () => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`),
+          'Adversarial #40 v120->v121 reload committed'
+        );
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${unreadPort}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="chat"]')?.click();
+          return true;
+        })()`);
+        await waitUnreadCond(
+          () => evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-unread-badge')?.textContent?.trim() === '2'`),
+          'v120->v121 reload preserves collapsed Ungrouped unread badge'
+        );
+        const ideUnreadLightColor = await evalJs(`(() => {
+          document.documentElement.setAttribute('data-theme', 'light');
+          const c = getComputedStyle(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-unread-badge')).color;
+          document.documentElement.setAttribute('data-theme', 'dark');
+          return c;
+        })()`);
+        assert.strictEqual(ideUnreadLightColor, 'rgb(196, 90, 58)', 'Light theme .ide-group-unread-badge must use --claude (#C45A3A)');
+
+        console.log('[PASS] Adversarial #40: v121 collapsed custom group & Ungrouped unread-sessions badge (desktop + mobile 390px + live rowPatch + micro-tip + exclusions + v120->v121 continuity) verified');
+      } finally {
+        try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
+        for (const s of unreadSockets) { try { s.destroy(); } catch {} }
+        try { unreadWsServer.closeAllConnections?.(); } catch {}
+        await new Promise((r) => unreadWsServer.close(r));
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
