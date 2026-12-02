@@ -188,6 +188,7 @@
     sidebarFilter: 'all',
     sidebarProvider: 'all',
     openEditorTabs: [],
+    closedEditorTabIds: [],
     inspectorOpen: false,
     inspectorTab: 'files',
     inspectorViewMode: 'source',
@@ -468,36 +469,24 @@
         const mOk = Boolean(catMatch);
         const customOk = typeof cfg.customModel === 'string' && cfg.customModel.trim().length > 0;
         const effLow = String(cfg.effort || '').trim().toLowerCase();
-        const eOk =
-          ['low', 'medium', 'high', 'xhigh'].includes(effLow) ||
-          (effLow === '' && catMatch?.supportsEffort === false);
+        const eOk = ['low', 'medium', 'high', 'xhigh'].includes(effLow) || (effLow === '' && catMatch?.supportsEffort === false);
         return (mOk || customOk) && eOk;
       })
       .sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
       .slice(0, 100);
     for (const [tid, cfg] of validEntries) {
       const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
-      const customModel =
-        typeof cfg.customModel === 'string' ? cfg.customModel.trim().slice(0, 80) : '';
-      cleanThreadModelCfg[tid] = {
-        modelId: customModel ? '' : String(cfg.modelId),
-        ...(customModel ? { customModel } : {}),
-        effort: String(cfg.effort).toLowerCase(),
-        provider: prov,
-        updatedAt: Number(cfg.updatedAt || Date.now())
-      };
+      const customModel = typeof cfg.customModel === 'string' ? cfg.customModel.trim().slice(0, 80) : '';
+      cleanThreadModelCfg[tid] = { modelId: customModel ? '' : String(cfg.modelId), ...(customModel ? { customModel } : {}), effort: String(cfg.effort).toLowerCase(), provider: prov, updatedAt: Number(cfg.updatedAt || Date.now()) };
     }
     prefs.threadModelConfig = cleanThreadModelCfg;
   }
-  prefs.openEditorTabs = Array.isArray(prefs.openEditorTabs)
-    ? Array.from(
-        new Set(
-          prefs.openEditorTabs
-            .map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : ''))
-            .filter((x) => x && x !== '__new__')
-        )
-      ).slice(0, 14)
-    : [];
+  const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))) : [];
+  const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
+  const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
+  prefs.openEditorTabs = rawOpenEditorTabs.length > 64 ? rawOpenEditorTabs.filter((id, idx) => idx >= rawOpenEditorTabs.length - 64 || id === bootSelTid).slice(-64) : rawOpenEditorTabs;
+  const openBootTabSet = new Set(prefs.openEditorTabs);
+  prefs.closedEditorTabIds = cleanTabIdList(prefs.closedEditorTabIds).filter((x) => !openBootTabSet.has(x)).slice(-200);
   prefs.groupOrder = Array.isArray(prefs.groupOrder)
     ? Array.from(new Set(prefs.groupOrder.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)))
     : [];
@@ -739,6 +728,7 @@
       if (pk === 'notif' && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
+      if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
       if (pk === 'groupOrderUpdatedAt' && !Number.isFinite(Number(pv))) continue;
       out[pk] = stripProtoDeep(pv);
@@ -1853,7 +1843,7 @@
       const raw = sessionStorage.getItem(PINNED_NAV_SESSION_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.threadId && Number(parsed.until || 0) > Date.now()) {
+      if (parsed && parsed.threadId && Number(parsed.until || 0) > Date.now() && !(Array.isArray(prefs.closedEditorTabIds) && prefs.closedEditorTabIds.includes(String(parsed.threadId)))) {
         pinnedNavThreadId = String(parsed.threadId);
         pinnedNavProvider = String(parsed.provider || '');
         pinnedNavTitle = String(parsed.title || '');
@@ -8564,7 +8554,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=123', { updateViaCache: 'none' })
+        .register('sw.js?v=124', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

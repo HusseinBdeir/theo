@@ -5,18 +5,128 @@
   let pendingNewSessionBind = null;
   let lastRenderedActiveTabId = '';
   const closedEditorTabIds = new Set();
+  let lastSyncedClosedPrefRef = null;
+  let lastKnownReleaseQueue = null;
+  const RELEASE_SHIPPED_KEEP_MS = 24 * 60 * 60 * 1000;
+
+  function syncClosedEditorTabIds() {
+    const arr = Array.isArray(S.prefs?.closedEditorTabIds) ? S.prefs.closedEditorTabIds : null;
+    if (arr === lastSyncedClosedPrefRef) return closedEditorTabIds;
+    closedEditorTabIds.clear();
+    if (arr) {
+      for (const item of arr) {
+        const clean = typeof item === 'string' || typeof item === 'number' ? String(item).trim() : '';
+        if (clean && clean !== '__new__') closedEditorTabIds.add(clean);
+      }
+    }
+    lastSyncedClosedPrefRef = arr;
+    return closedEditorTabIds;
+  }
+
+  function persistClosedEditorTabIds() {
+    while (closedEditorTabIds.size > 200) {
+      const oldest = closedEditorTabIds.values().next().value;
+      if (!oldest) break;
+      closedEditorTabIds.delete(oldest);
+    }
+    const nextArr = Array.from(closedEditorTabIds);
+    S.prefs.closedEditorTabIds = nextArr;
+    lastSyncedClosedPrefRef = nextArr;
+  }
+
+  function isProtectedByReleaseQueueFallback(r, nowMs = Date.now()) {
+    if (!r?.id || r.archived || S.appState?.releaseQueue || !lastKnownReleaseQueue) return false;
+    const pfx = String(r.id).slice(0, 8).toLowerCase();
+    if (!/^[0-9a-f]{8}$/.test(pfx)) return false;
+    const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+    const matchEntry = (e) => {
+      const s = e?.session;
+      if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return false;
+      const eProv = s.provider === 'claude' ? 'claude' : 'antigravity';
+      return eProv === prov && String(s.idPrefix).toLowerCase() === pfx;
+    };
+    const q = lastKnownReleaseQueue;
+    for (const stage of ['releasing', 'waiting', 'leftOut', 'stale']) {
+      if ((Array.isArray(q[stage]) ? q[stage] : []).some(matchEntry)) return true;
+    }
+    for (const e of Array.isArray(q.shipped) ? q.shipped : []) {
+      if (!matchEntry(e)) continue;
+      const speed = String(e.speed || e.speedCheck?.state || '').toLowerCase();
+      const shippedMs = Number(e.shippedAt || 0);
+      if (
+        speed === 'waiting' ||
+        speed === 'pending' ||
+        speed === 'running' ||
+        (shippedMs > 0 && nowMs - shippedMs < RELEASE_SHIPPED_KEEP_MS)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isEditorTabProtectedFromEviction(id, rowById = null) {
+    const clean = String(id || '').trim();
+    if (!clean) return false;
+    if (clean.startsWith('draft-new-')) return Boolean(S.threadsCache[clean]);
+    let r = rowById instanceof Map ? rowById.get(clean) : null;
+    if (!r && Array.isArray(S.appState?.rows)) {
+      r = S.appState.rows.find((item) => item && item.id === clean) || null;
+    }
+    if (!r || r.archived) return false;
+    if (getRawSessionReleaseMark(r) || isProtectedByReleaseQueueFallback(r)) return true;
+    if (
+      r.status === 'working' ||
+      r.status === 'waiting' ||
+      Boolean(r.unread) ||
+      Boolean(r.pinned) ||
+      Boolean(r.pendingQuestion) ||
+      Number(r.bgRunningCount || 0) > 0 ||
+      S.isSessionActivelyRunning?.(clean)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function trimOpenEditorTabsList(list, { keepIds = [], rowById = null, maxTabs = 12 } = {}) {
+    if (!Array.isArray(list) || list.length <= maxTabs) return list;
+    const keepSet = new Set(
+      (Array.isArray(keepIds) ? keepIds : [keepIds]).map((x) => String(x || '').trim()).filter(Boolean)
+    );
+    const out = [...list];
+    let idx = 0;
+    while (out.length > maxTabs && idx < out.length) {
+      const cand = out[idx];
+      if (keepSet.has(cand) || isEditorTabProtectedFromEviction(cand, rowById)) {
+        idx += 1;
+      } else {
+        out.splice(idx, 1);
+      }
+    }
+    return out;
+  }
 
   function ensureEditorTabOpen(tid) {
     const clean = String(tid || '').trim();
     if (!clean || clean === '__new__') return;
-    closedEditorTabIds.delete(clean);
+    syncClosedEditorTabIds();
+    const wasClosed = closedEditorTabIds.delete(clean);
+    if (wasClosed) persistClosedEditorTabIds();
     if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
+    let changed = wasClosed;
     if (!S.prefs.openEditorTabs.includes(clean)) {
       S.prefs.openEditorTabs.push(clean);
-      if (S.prefs.openEditorTabs.length > 12) {
-        const dropIdx = S.prefs.openEditorTabs.findIndex((id) => id !== clean && id !== S.prefs.selectedThreadId);
-        if (dropIdx >= 0) S.prefs.openEditorTabs.splice(dropIdx, 1);
+      const hasHydratedRows = Array.isArray(S.appState?.rows) && S.appState.rows.length > 0;
+      if (hasHydratedRows && S.prefs.openEditorTabs.length > 12) {
+        S.prefs.openEditorTabs = trimOpenEditorTabsList(S.prefs.openEditorTabs, {
+          keepIds: [clean, S.prefs.selectedThreadId],
+          maxTabs: 12
+        });
       }
+      changed = true;
+    }
+    if (changed) {
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
   }
@@ -28,9 +138,17 @@
         .filter(Boolean)
     );
     if (!rmSet.size) return;
-    for (const id of rmSet) closedEditorTabIds.add(id);
+    syncClosedEditorTabIds();
+    for (const id of rmSet) {
+      closedEditorTabIds.delete(id);
+      closedEditorTabIds.add(id);
+    }
+    persistClosedEditorTabIds();
     if (S.prefs.lastReplyThreadId && rmSet.has(S.prefs.lastReplyThreadId)) {
       S.prefs.lastReplyThreadId = '';
+    }
+    if (S.pinnedNavThreadId && rmSet.has(S.pinnedNavThreadId)) {
+      S.clearPinnedNav?.();
     }
     const curList = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const activeWasRemoved = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
@@ -80,6 +198,10 @@
   function syncAndRenderEditorTabs() {
     const tabsEl = S.$('ide-editor-tabs');
     if (!tabsEl) return;
+    syncClosedEditorTabIds();
+    if (S.appState?.releaseQueue && typeof S.appState.releaseQueue === 'object') {
+      lastKnownReleaseQueue = S.appState.releaseQueue;
+    }
     const prevSerialized = JSON.stringify(S.prefs.openEditorTabs || []);
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft);
     const rowById = new Map(rows.map((r) => [r.id, r]));
@@ -104,13 +226,15 @@
       });
     }
 
-    if (list.length === 0 && rows.length > 0) {
+    if (list.length === 0 && rows.length > 0 && !(isNewDraft && closedEditorTabIds.size > 0)) {
       const candidates = rows
         .filter((r) => !r.archived && !closedEditorTabIds.has(r.id) && (r.open || r.status === 'working' || r.status === 'waiting'))
         .slice(0, 6);
       const seedRows = candidates.length > 0
         ? candidates
-        : rows.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4);
+        : closedEditorTabIds.size === 0
+          ? rows.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4)
+          : [];
       list = seedRows.map((r) => r.id);
     }
 
@@ -122,8 +246,12 @@
       }
     }
 
-    if (list.length > 12) {
-      list = list.filter((id, idx) => idx >= list.length - 12 || id === curTid).slice(-12);
+    if (rows.length > 0 && list.length > 12) {
+      list = trimOpenEditorTabsList(list, {
+        keepIds: [curTid],
+        rowById,
+        maxTabs: 12
+      });
     }
     S.prefs.openEditorTabs = list;
     if (JSON.stringify(list) !== prevSerialized) {
@@ -330,6 +458,7 @@
   function isSessionOpenTab(r) {
     const sid = String(r?.id || '').trim();
     if (!sid) return false;
+    syncClosedEditorTabIds();
     if (Array.isArray(S.prefs.openEditorTabs) && S.prefs.openEditorTabs.includes(sid)) {
       return true;
     }
@@ -509,9 +638,12 @@
 
   let releaseMarksFor;
   let releaseMarks = new Map();
-  function getSessionReleaseMark(r) {
+  function getRawSessionReleaseMark(r) {
     if (!r?.id || r.archived) return null;
     const q = S.appState?.releaseQueue || null;
+    if (q && typeof q === 'object') {
+      lastKnownReleaseQueue = q;
+    }
     if (q !== releaseMarksFor) {
       releaseMarksFor = q;
       const m = new Map();
@@ -622,7 +754,11 @@
     }
     if (!releaseMarks.size) return null;
     const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
-    const mark = releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+    return releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+  }
+
+  function getSessionReleaseMark(r) {
+    const mark = getRawSessionReleaseMark(r);
     // Shipped ("Live") shows only while the session is open; unfinished stages stay visible on closed rows too.
     if (mark && mark.cls === 'is-live' && !isSessionOpenTab(r)) return null;
     return mark;
@@ -3007,6 +3143,7 @@
   }
 
   function exitNewSessionModeToReply(explicitThreadId = '', opts = {}) {
+    syncClosedEditorTabIds();
     const allowResurrectClosed = opts.allowResurrectClosed !== false;
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
     const isUsableReplyTarget = (id, respectClosed = true) => {

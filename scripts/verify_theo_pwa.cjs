@@ -11855,6 +11855,118 @@ async function main() {
         assert.strictEqual(v116Check.liveAfterClose, false, 'v116: closing an open shipped session removes its Live pill immediately');
         assert.strictEqual(v116Check.liveAfterReopen, 'Live', 'v116: reopening the shipped session restores its Live pill');
 
+        // v124 (user 2026-12-02: "i want when something is done to show live and the session does not close
+        // but when the session closes the live button stops showing"):
+        // (a) inactive Live tab at eviction slot 0 (with r.open=false) survives >12 openEditorTabs trimming while
+        //     3 plain idle tabs are evicted down to 12;
+        // (b) closing an open shipped session (even while host reports r.open=true) persists closedEditorTabIds
+        //     across page reloads so Live stays hidden until reopened.
+        const v123IdleIds = Array.from({ length: 14 }, (_, idx) => `1111${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
+        const v123EvictPayload = {
+          ...v109Payload,
+          rows: [
+            ...v109Payload.rows.map((r) =>
+              r.id === '0000aaaa-aaaa-bbbb-cccc-dddddddddddd' ? { ...r, open: false } : r
+            ),
+            ...v123IdleIds.map((id, idx) => ({
+              id,
+              provider: 'antigravity',
+              title: `Idle Fill ${idx + 1}`,
+              status: 'idle',
+              open: false,
+              unread: false,
+              pinned: false,
+              at: now35 - 50000 - idx * 1000,
+              deviceId: 'host-35'
+            }))
+          ]
+        };
+        const savedBeforeV123Prefs = await evalJs(`localStorage.getItem('theo_remote_prefs_v1')`);
+        srv.mockStatePayload = v123EvictPayload;
+        await evalJs(`((snapJson, idleIds) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.activeTab = 'chat';
+          prefs.composerMode = 'reply';
+          prefs.selectedThreadId = idleIds[idleIds.length - 1];
+          prefs.openEditorTabs = ['0000aaaa-aaaa-bbbb-cccc-dddddddddddd', ...idleIds];
+          prefs.closedEditorTabIds = [];
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__p35v123EvictOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v123EvictPayload))}, ${JSON.stringify(v123IdleIds)})`);
+        let v123EvictReady = false;
+        for (let i = 0; i < 60 && !v123EvictReady; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v123EvictReady = await evalJs(`!window.__p35v123EvictOld && document.readyState === 'complete' && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'))`).catch(() => false);
+        }
+        assert.strictEqual(v123EvictReady, true, 'v123: reload onto 15-tab eviction payload must complete');
+        const v123EvictRes = await evalJs(`(() => {
+          const afterPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const tabs = Array.isArray(afterPrefs.openEditorTabs) ? afterPrefs.openEditorTabs : [];
+          const livePill = (document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill')?.textContent || '').trim();
+          return {
+            tabLen: tabs.length,
+            liveKept: tabs.includes('0000aaaa-aaaa-bbbb-cccc-dddddddddddd'),
+            firstIdleEvicted: !tabs.includes('11110001-aaaa-bbbb-cccc-dddddddddddd'),
+            livePill
+          };
+        })()`);
+        assert.strictEqual(v123EvictRes.tabLen, 12, `v123: 15 tabs with 1 protected Live + 14 idle must trim to 12 (got ${v123EvictRes.tabLen})`);
+        assert.strictEqual(v123EvictRes.liveKept, true, 'v123: inactive Live tab at eviction slot 0 must never be auto-closed');
+        assert.strictEqual(v123EvictRes.firstIdleEvicted, true, 'v123: oldest unprotected idle tab must be evicted instead');
+        assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
+
+        // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
+        srv.mockStatePayload = v109Payload;
+        await evalJs(`((snapJson, rawPrefsBefore) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          if (rawPrefsBefore) localStorage.setItem('theo_remote_prefs_v1', rawPrefsBefore);
+          window.__p35v123CloseBootOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v109Payload))}, ${JSON.stringify(savedBeforeV123Prefs)})`);
+        let v123CloseBootReady = false;
+        for (let i = 0; i < 60 && !v123CloseBootReady; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v123CloseBootReady = await evalJs(`!window.__p35v123CloseBootOld && document.readyState === 'complete' && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] [data-close-editor-tab]'))`).catch(() => false);
+        }
+        assert.strictEqual(v123CloseBootReady, true, 'v123: v109Payload baseline restored before reload-close check');
+        const v123CloseImmediate = await evalJs(`(async () => {
+          document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] [data-close-editor-tab]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const hiddenNow = !document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill');
+          const persistedClosed = Array.isArray(p.closedEditorTabIds) && p.closedEditorTabIds.includes('0000aaaa-aaaa-bbbb-cccc-dddddddddddd');
+          window.__p35v123AfterCloseReloadOld = true;
+          location.reload();
+          return { hiddenNow, persistedClosed };
+        })()`);
+        assert.strictEqual(v123CloseImmediate.hiddenNow, true, 'v123: closing Live tab hides Live immediately');
+        assert.strictEqual(v123CloseImmediate.persistedClosed, true, 'v123: closedEditorTabIds persisted to localStorage');
+        let v123AfterCloseReloadReady = false;
+        for (let i = 0; i < 60 && !v123AfterCloseReloadReady; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          v123AfterCloseReloadReady = await evalJs(`!window.__p35v123AfterCloseReloadOld && document.readyState === 'complete' && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'))`).catch(() => false);
+        }
+        assert.strictEqual(v123AfterCloseReloadReady, true, 'v123: reload after closing Live tab completed');
+        const v123AfterReload = await evalJs(`(async () => {
+          const stillHiddenAfterReload = !document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill');
+          // Reopen for downstream v114 & mobile checks
+          document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const restoredLive = (document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill')?.textContent || '').trim();
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const clearedClosed = !Array.isArray(p.closedEditorTabIds) || !p.closedEditorTabIds.includes('0000aaaa-aaaa-bbbb-cccc-dddddddddddd');
+          return { stillHiddenAfterReload, restoredLive, clearedClosed };
+        })()`);
+        assert.strictEqual(v123AfterReload.stillHiddenAfterReload, true, 'v123: closed Live session must NOT resurrect Live pill across page reload');
+        assert.strictEqual(v123AfterReload.restoredLive, 'Live', 'v123: reopening closed session restores Live pill');
+        assert.strictEqual(v123AfterReload.clearedClosed, true, 'v123: reopening clears session from closedEditorTabIds');
+
         // v114 (user 2026-12-01: "when i look at a thread it now only shows icons, i cant see the words anymore"): a
         // hovered row keeps its name. It shows Stop, Pin and the menu only, and the word of its release pill folds to
         // the glyph; the word comes back when the pointer leaves. Close tab, Rename and Archive are in the menu.
