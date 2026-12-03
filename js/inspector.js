@@ -68,9 +68,9 @@
     const parsed = parsePreviewTargetClient(rawTarget);
     let clean = String(parsed.filePath || '').replace(/\\/g, '/').trim();
     if (!clean) return '';
-    const memIdx = clean.toLowerCase().indexOf('/bhfirms/memory/');
-    if (memIdx >= 0) {
-      clean = clean.slice(memIdx + '/bhfirms/memory/'.length);
+    const memMatch = clean.match(/^(?:.*\/)?bhfirms\/memory\/(.+)$/i);
+    if (memMatch && memMatch[1]) {
+      clean = memMatch[1];
     } else if (/^[A-Za-z]:\//.test(clean) || clean.startsWith('/')) {
       return '';
     } else {
@@ -744,7 +744,7 @@
       const td = S.threadsCache[sid] || null;
       const msgs = S.coalesceThreadMessages(td?.messages || []);
       const provKey = (td?.provider || matchedRow?.provider) === 'claude' ? 'claude' : 'antigravity';
-      renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), true);
+      renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), false);
     }
     return result;
   }
@@ -957,7 +957,7 @@
       const td = S.threadsCache[sid] || null;
       const msgs = S.coalesceThreadMessages(td?.messages || []);
       const provKey = (td?.provider || matchedRow?.provider) === 'claude' ? 'claude' : 'antigravity';
-      renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), true);
+      renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), false);
     }
     return result;
   }
@@ -1361,6 +1361,10 @@
     if (S.prefs.inspectorTab === 'files') {
       if (!activeInspectorFileTarget && mergedFiles.length > 0) {
         activeInspectorFileTarget = mergedFiles[0].target;
+        const parsedAuto = parsePreviewTargetClient(activeInspectorFileTarget);
+        if (getDeliverableKindClient(parsedAuto.filePath) && !parsedAuto.startLine) {
+          S.prefs.inspectorViewMode = 'preview';
+        }
       }
       const parsed = parsePreviewTargetClient(activeInspectorFileTarget);
       const cacheKey = parsed.filePath
@@ -1413,15 +1417,15 @@
       const effectiveMode =
         S.prefs.inspectorViewMode === 'diff' && hasDiff
           ? 'diff'
-          : deliverableKind && S.prefs.inspectorViewMode === 'preview'
-            ? 'preview'
-            : hasSource && allowSourceTab
+          : deliverableKind
+            ? S.prefs.inspectorViewMode === 'source' && allowSourceTab
+              ? 'source'
+              : 'preview'
+            : hasSource
               ? 'source'
               : hasDiff
                 ? 'diff'
-                : deliverableKind
-                  ? 'preview'
-                  : 'source';
+                : 'source';
 
       paneEl.classList.toggle('is-deliverable-wide', Boolean(deliverableKind && effectiveMode === 'preview'));
       paneEl.classList.toggle('is-full-stage', Boolean(deliverableKind && effectiveMode === 'preview' && S.prefs.inspectorFullStage));

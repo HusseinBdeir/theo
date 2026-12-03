@@ -2644,10 +2644,11 @@
             changedChips.length > 0
               ? `<div class="turn-changeset-strip">
                   <div class="turn-cs-files"><span class="turn-cs-kicker">Changed</span>${changedChips
-                    .map(
-                      (cf) =>
-                        `<button type="button" class="turn-cs-chip" data-preview-file="${S.esc(cf.target)}" data-preview-mode="diff"><span>${S.esc(cf.base)}</span>${cf.added > 0 ? `<span class="turn-cs-add tabular">+${cf.added}</span>` : ''}${cf.removed > 0 ? `<span class="turn-cs-del tabular">-${cf.removed}</span>` : ''}</button>`
-                    )
+                    .map((cf) => {
+                      const isDlv = Boolean(S.getDeliverableKindClient?.(cf.target));
+                      const modeAttr = isDlv ? '' : ' data-preview-mode="diff"';
+                      return `<button type="button" class="turn-cs-chip" data-preview-file="${S.esc(cf.target)}"${modeAttr}><span>${S.esc(cf.base)}</span>${cf.added > 0 ? `<span class="turn-cs-add tabular">+${cf.added}</span>` : ''}${cf.removed > 0 ? `<span class="turn-cs-del tabular">-${cf.removed}</span>` : ''}</button>`;
+                    })
                     .join('')}</div>
                   ${
                     isTurnActivelyWorking
@@ -2927,6 +2928,11 @@
     src = src.replace(
       /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
       (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
+    );
+    // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
+    src = src.replace(
+      /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|csv|tsv|docx?|md|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|webp)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+      (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
     );
     // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
     src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {

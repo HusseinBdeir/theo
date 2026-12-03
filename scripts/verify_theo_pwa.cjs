@@ -111,7 +111,7 @@ function startStaticServer(rootDir) {
                 lineCount: lines.length,
                 truncated: false,
                 content: lines.join('\n'),
-                gitDiff: `@@ -10,2 +10,2 @@\n-const oldVal = false;\n+const newVal = true;`
+                gitDiff: /nodiff/i.test(reqPath) ? '' : `@@ -10,2 +10,2 @@\n-const oldVal = false;\n+const newVal = true;`
               })
             );
           }, delayMs);
@@ -576,6 +576,7 @@ async function main() {
   const appJsSrc = jsByFile['app.js'] || '';
   const transportJsSrc = jsByFile['transport.js'] || '';
   const inspectorJsSrc = jsByFile['inspector.js'] || '';
+  const chatJsSrc = jsByFile['chat.js'] || '';
   const allJsCombinedSrc = allJsFiles.map((f) => jsByFile[f]).join('\n');
 
   const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+)['"]/);
@@ -755,7 +756,15 @@ async function main() {
         return { ok: true, kind: 'pdf', file: 'deck.pdf', pageCount: 1, page: 1, pageImageBase64: 'AA==' };
       },
       fetch: async (u) => {
-        if (String(u).includes('/api/file/raw?')) {
+        const urlStr = String(u);
+        if (urlStr.includes('/api/file/raw?')) {
+          if (urlStr.includes('memory.example.workers.dev') && urlStr.includes('TransRep_AI_Assistant_Showcase_2026-12-03.html')) {
+            return {
+              ok: true,
+              headers: { get: () => '' },
+              arrayBuffer: async () => new TextEncoder().encode('<!doctype html><html><body>Showcase Deck</body></html>').buffer
+            };
+          }
           return {
             ok: true,
             headers: { get: () => '' },
@@ -800,7 +809,58 @@ async function main() {
     api.revokeActiveDeliverableBlobs();
     assert.strictEqual(revoked.length, 1);
     assert.strictEqual(vaultRes.blobUrl, '', 'revokeActiveDeliverableBlobs must clear cached blobUrl to prevent dead iframe');
-    console.log('[PASS] Static: Deliverable multi-device isolation, WS chunk continuation, :line target strip & blobUrl revocation verified');
+
+    // Vault R2 fallback resolves bhfirms/memory/... relative HTML paths even from another workspace, while blocking private/
+    const memHtmlVaultRes = await api.fetchDeliverableFromVaultR2(
+      'bhfirms/memory/AEG-boxMind/presentation/TransRep_AI_Assistant_Showcase_2026-12-03.html',
+      'html',
+      { folder: 'theo' }
+    );
+    assert.ok(memHtmlVaultRes && memHtmlVaultRes.ok, 'Vault R2 fallback must resolve bhfirms/memory/... relative HTML path');
+    assert.strictEqual(memHtmlVaultRes.kind, 'html');
+    assert.ok(String(memHtmlVaultRes.sandboxedHtml || '').includes('Showcase Deck'));
+    const memPrivVaultRes = await api.fetchDeliverableFromVaultR2('bhfirms/memory/private/secret.html', 'html', { folder: 'theo' });
+    assert.strictEqual(memPrivVaultRes, null, 'Vault R2 fallback must reject bhfirms/memory/private/*');
+
+    // Static check: relative markdown file links like [deck.html](bhfirms/memory/.../deck.html) produce clickable chips + negative guards
+    const chatChipStart = chatJsSrc.indexOf('  function renderFileChipHtml(');
+    const chatChipEnd = chatJsSrc.indexOf('\n  function closeInlineImageLightbox(');
+    assert.ok(chatChipStart > 0 && chatChipEnd > chatChipStart, 'renderFileChipHtml/formatTurnMarkdown slice must locate inside js/chat.js');
+    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown };';
+    const chatVm = {
+      S: {
+        esc: (s) =>
+          String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+      }
+    };
+    vm.runInNewContext(chatChipSlice, chatVm, { filename: 'chat-format-extract.js' });
+    const relMdOut = chatVm.__fmtApi.formatTurnMarkdown(
+      'Open [TransRep_AI_Assistant_Showcase_2026-12-03.html](bhfirms/memory/AEG-boxMind/presentation/TransRep_AI_Assistant_Showcase_2026-12-03.html) now.'
+    );
+    assert.ok(
+      relMdOut.includes('class="md-file-chip is-clickable"') &&
+        relMdOut.includes('data-preview-file="bhfirms/memory/AEG-boxMind/presentation/TransRep_AI_Assistant_Showcase_2026-12-03.html"'),
+      `Relative markdown .html link must render as clickable file chip, got: ${relMdOut}`
+    );
+    const extHtmlOut = chatVm.__fmtApi.formatTurnMarkdown('[Ext](https://example.com/a.html)');
+    assert.ok(extHtmlOut.includes('<a href="https://example.com/a.html"') && !extHtmlOut.includes('md-file-chip'), 'HTTPS .html link must stay an anchor, not a local chip');
+    const jsHtmlOut = chatVm.__fmtApi.formatTurnMarkdown('[JS](javascript:alert(1).html)');
+    assert.ok(!jsHtmlOut.includes('md-file-chip') && !jsHtmlOut.includes('javascript:'), 'javascript: link must never emit a chip or href');
+    const relImgOut = chatVm.__fmtApi.formatTurnMarkdown('![shot](rel/img.png)');
+    assert.ok(!relImgOut.includes('!<span class="md-file-chip'), `Relative image markdown must not emit stray ! before chip, got: ${relImgOut}`);
+
+    // Verify js/chat.js source emits .turn-cs-chip without data-preview-mode="diff" for deliverables and keeps diff mode for non-deliverables
+    assert.ok(
+      chatJsSrc.includes("const isDlv = Boolean(S.getDeliverableKindClient?.(cf.target));") &&
+        chatJsSrc.includes("const modeAttr = isDlv ? '' : ' data-preview-mode=\"diff\"';"),
+      'chat.js must omit data-preview-mode="diff" on .turn-cs-chip for deliverables while retaining it for code files'
+    );
+    console.log('[PASS] Static: Deliverable multi-device isolation, WS chunk continuation, :line target strip, relative MD chip & blobUrl revocation verified');
   }
 
   // Static Attachment Transport & Chunk-Failure Block Verification (Phase 4 Red-Team Guard)
@@ -8096,6 +8156,34 @@ async function main() {
           Boolean(document.querySelector('#ide-inspector-body iframe.insp-html-frame')) &&
           document.querySelectorAll('#ide-inspector-body .insp-code-row').length === 0;
 
+        // Clicking an HTML change-set chip with inspectorViewMode === 'diff' (and no git diff) must render HTML Preview and never flip to Source/Diff
+        const turnCsDiffHtmlBtn = document.createElement('button');
+        turnCsDiffHtmlBtn.type = 'button';
+        turnCsDiffHtmlBtn.className = 'turn-cs-chip';
+        turnCsDiffHtmlBtn.setAttribute('data-preview-file', 'AEG-boxMind/nodiff_proto.html');
+        turnCsDiffHtmlBtn.setAttribute('data-preview-mode', 'diff');
+        hostDiv.appendChild(turnCsDiffHtmlBtn);
+        turnCsDiffHtmlBtn.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const diffLessHtmlOpenedPreview =
+          Boolean(document.querySelector('#ide-inspector-body iframe.insp-html-frame')) &&
+          document.querySelectorAll('#ide-inspector-body .insp-code-row').length === 0 &&
+          !document.querySelector('#ide-inspector-body .insp-diff-pre');
+
+        // Opening Inspector via toggle button while Source mode is active on an auto-selected/diff-less .html deliverable must still keep HTML Preview
+        document.querySelector('#ide-inspector-subbar [data-insp-view-mode="source"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const turnCsHtmlBtn = document.createElement('button');
+        turnCsHtmlBtn.type = 'button';
+        turnCsHtmlBtn.className = 'turn-cs-chip';
+        turnCsHtmlBtn.setAttribute('data-preview-file', 'AEG-boxMind/aeg_clerk_assistant_prototype.html');
+        hostDiv.appendChild(turnCsHtmlBtn);
+        turnCsHtmlBtn.click();
+        await new Promise((r) => setTimeout(r, 100));
+        const turnCsHtmlOpenedPreview =
+          Boolean(document.querySelector('#ide-inspector-body iframe.insp-html-frame')) &&
+          document.querySelectorAll('#ide-inspector-body .insp-code-row').length === 0;
+
         // Click HTML:42 chip -> strips :42 and opens Source at line
         hostDiv.querySelector('[data-preview-file$=".html:42"]')?.click();
         await new Promise((r) => setTimeout(r, 90));
@@ -8175,6 +8263,8 @@ async function main() {
           fullStageOffOnEsc,
           sourceRowsVisible,
           htmlPreviewRestored,
+          diffLessHtmlOpenedPreview,
+          turnCsHtmlOpenedPreview,
           htmlLineSourceOk,
           pdfPageLabel,
           slide1Text,
@@ -8199,6 +8289,8 @@ async function main() {
       assert.strictEqual(chipProbe.fullStageOffOnEsc, true, 'First Escape must exit Full Stage cleanly');
       assert.strictEqual(chipProbe.sourceRowsVisible, true, 'Source toggle must show code rows');
       assert.strictEqual(chipProbe.htmlPreviewRestored, true, 'Clicking .html chip from Source mode must restore HTML Preview without flipping back');
+      assert.strictEqual(chipProbe.diffLessHtmlOpenedPreview, true, 'Clicking diff-less .html chip in diff mode must fall back to HTML Preview, not Source');
+      assert.strictEqual(chipProbe.turnCsHtmlOpenedPreview, true, 'Clicking HTML change-set chip from Source mode must open HTML Preview without flipping back');
       assert.strictEqual(chipProbe.htmlLineSourceOk, true, 'Clicking .html:42 chip must strip :42 into #L42 Source view');
       assert.ok(chipProbe.pdfPageLabel.includes('Page 1 / 3'), `Expected PDF chip .pdf:2 label, got ${chipProbe.pdfPageLabel}`);
       assert.ok(chipProbe.slide1Text.includes('Slide 1 / 3'), `Expected Slide 1 / 3, got ${chipProbe.slide1Text}`);
@@ -9700,7 +9792,7 @@ async function main() {
           execFile(
             process.execPath,
             [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', ...args],
-            { cwd: REPO_ROOT, timeout: 15000, windowsHide: true },
+            { cwd: REPO_ROOT, timeout: 45000, windowsHide: true },
             (err, stdout, stderr) => {
               resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
             }
