@@ -1101,30 +1101,50 @@ html[data-theme="light"] .kpi-tile {
   cursor: default;
 }
 
-.quota-nick-pill {
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  padding: 1px 7px;
-  margin-left: 4px;
+.quota-nick-pill,
+.quota-nick-pill.claude {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  margin-left: 0;
   border-radius: var(--r-pill);
-  background: var(--agy-soft);
-  color: var(--agy);
-  border: 1px solid var(--agy-line);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  background: var(--tint-1);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  max-width: 170px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.quota-nick-pill.claude {
-  background: var(--claude-soft);
-  color: var(--claude);
-  border-color: var(--claude-line);
+.quota-nick-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-nick-pill.is-active,
+.quota-nick-pill.claude.is-active {
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  font-weight: 600;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald-line);
 }
 
 .quota-active-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  height: 20px;
   font-size: var(--fs-xs);
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 0 8px;
   border-radius: var(--r-pill);
   background: var(--emerald-soft);
   color: var(--emerald);
@@ -1132,22 +1152,35 @@ html[data-theme="light"] .kpi-tile {
 }
 
 .quota-active-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--emerald);
+  box-shadow: none;
+  flex-shrink: 0;
 }
 
 .quota-switch-btn {
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 0 8px;
   border-radius: var(--r-pill);
   background: var(--bg-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.quota-switch-btn .ui-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
 }
 
 .quota-switch-btn:hover {
@@ -7953,18 +7986,42 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
 }
 
 .ide-acct-role {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
   font-size: var(--fs-2xs);
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: var(--r-sm);
-  background: var(--bg-elevated);
+  font-weight: 500;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--tint-1);
   color: var(--text-secondary);
-  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ide-acct-role-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ide-acct-role.primary {
-  background: var(--agy-soft);
-  color: var(--steel);
+  background: var(--tint-1);
+  color: var(--text-secondary);
+}
+
+.ide-acct-role.is-active,
+.ide-acct-role.primary.is-active {
+  gap: 4px;
+  padding: 0 6px 0 5px;
+  font-weight: 600;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald-line);
 }
 
 .ide-acct-actions {
@@ -7977,11 +8034,12 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  height: 16px;
   white-space: nowrap;
   flex-shrink: 0;
   font-size: var(--fs-2xs);
   font-weight: 600;
-  padding: 2px 6px;
+  padding: 0 6px;
   border-radius: var(--r-pill);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -7999,9 +8057,10 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
 }
 
 .ide-acct-live-pill {
+  height: 16px;
   font-size: var(--fs-2xs);
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 0 6px;
   border-radius: var(--r-pill);
   background: var(--emerald-soft);
   border: 1px solid var(--emerald-line);
@@ -12513,9 +12572,9 @@ html[data-theme="light"] .sb-q-btn.primary {
 .ide-acct-move-group.dual .ide-acct-move-btn,
 .ide-acct-move-group.dual .quota-nick-btn {
   width: 15px;
-  height: 10px;
+  height: 9px;
   min-width: 15px;
-  min-height: 10px;
+  min-height: 9px;
   padding: 0;
   border-radius: var(--r-sm);
   display: inline-flex;
@@ -12535,10 +12594,11 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 .ide-acct-active-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--emerald);
+  box-shadow: none;
   flex-shrink: 0;
 }
 
@@ -13527,14 +13587,19 @@ html[data-theme="dark"] .btn-approve {
   }
 
   .ide-acct-role,
-  .ide-acct-role.primary {
-    background: var(--agy-soft);
-    color: var(--steel);
+  .ide-acct-role.primary,
+  .ide-acct-card[data-account-prov="claude"] .ide-acct-role {
+    background: var(--tint-1);
+    color: var(--text-secondary);
+    border-color: var(--border-subtle);
   }
 
-  .ide-acct-card[data-account-prov="claude"] .ide-acct-role {
-    background: var(--claude-soft);
-    color: var(--claude);
+  .ide-acct-role.is-active,
+  .ide-acct-role.primary.is-active,
+  .ide-acct-card[data-account-prov="claude"] .ide-acct-role.is-active {
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    border-color: var(--emerald-line);
   }
 
   /* Side agents and tasks: one 26px line each, as the extension lists them, five before scrolling */
@@ -14034,6 +14099,12 @@ html[data-theme="dark"] .btn-approve {
   .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-move-group,
   .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-move-btn,
   .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-icon-btn[data-account-label] {
+    display: none;
+  }
+}
+
+@media (hover: hover) {
+  .quota-card:not(:hover):not(:focus-within) .ide-acct-move-group {
     display: none;
   }
 }

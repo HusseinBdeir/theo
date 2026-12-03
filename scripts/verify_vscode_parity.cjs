@@ -845,6 +845,54 @@ async function runParity() {
       const codeRgb = codeCs ? rgbNums(codeCs.color) : [];
       const codeSpread = codeRgb.length === 3 ? Math.max(...codeRgb) - Math.min(...codeRgb) : 0;
 
+      const hubActivePills = [...hd.querySelectorAll('#account-cards-list .account-nick-pill.is-active')];
+      const pwaActivePills = [...pd.querySelectorAll('#ide-sidebar-accounts .ide-acct-role.is-active')];
+      const hubActiveDots = hubActivePills.map((p) => {
+        const d = p.querySelector('.account-active-dot');
+        if (!d) return null;
+        const r = d.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), shadow: hw.getComputedStyle(d).boxShadow };
+      });
+      const pwaActiveDots = pwaActivePills.map((p) => {
+        const d = p.querySelector('.ide-acct-active-dot');
+        if (!d) return null;
+        const r = d.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), shadow: pw.getComputedStyle(d).boxShadow };
+      });
+      const hubStandbyStyles = [...hd.querySelectorAll('#account-cards-list .account-nick-pill:not(.is-active)')].map((p) => {
+        const cs = hw.getComputedStyle(p);
+        const bg = rgbNums(cs.backgroundColor);
+        const fg = rgbNums(cs.color);
+        return {
+          bgSpread: bg.length >= 3 ? Math.max(...bg.slice(0, 3)) - Math.min(...bg.slice(0, 3)) : 99,
+          fgSpread: fg.length >= 3 ? Math.max(...fg.slice(0, 3)) - Math.min(...fg.slice(0, 3)) : 99
+        };
+      });
+      const pwaStandbyStyles = [...pd.querySelectorAll('#ide-sidebar-accounts .ide-acct-role:not(.is-active)')].map((p) => {
+        const cs = pw.getComputedStyle(p);
+        const bg = rgbNums(cs.backgroundColor);
+        const fg = rgbNums(cs.color);
+        return {
+          bgSpread: bg.length >= 3 ? Math.max(...bg.slice(0, 3)) - Math.min(...bg.slice(0, 3)) : 99,
+          fgSpread: fg.length >= 3 ? Math.max(...fg.slice(0, 3)) - Math.min(...fg.slice(0, 3)) : 99
+        };
+      });
+      const acctPillHeights = [
+        ...[...hd.querySelectorAll('#account-cards-list .account-nick-pill, #account-cards-list .account-switch-btn')].map((el) => ({ cls: el.className, h: Math.round(el.getBoundingClientRect().height) })),
+        ...[...pd.querySelectorAll('#ide-sidebar-accounts .ide-acct-role, #ide-sidebar-accounts .ide-acct-use-btn')].map((el) => ({ cls: el.className, h: Math.round(el.getBoundingClientRect().height) }))
+      ];
+      const hubMoveGrp = hd.querySelector('#account-cards-list .account-move-group.dual') || hd.querySelector('#account-cards-list .account-move-group');
+      const hubMoveHdr = hubMoveGrp ? hubMoveGrp.closest('.provider-card-header') : null;
+      const hubMoveDisplayRest = hubMoveGrp ? hw.getComputedStyle(hubMoveGrp).display : 'missing';
+      const hubMoveHdrHRest = hubMoveHdr ? Math.round(hubMoveHdr.getBoundingClientRect().height) : -1;
+      let hubMoveHdrHHover = -1;
+      if (hubMoveGrp && hubMoveHdr) {
+        const prevDisp = hubMoveGrp.style.display;
+        hubMoveGrp.style.display = 'inline-flex';
+        hubMoveHdrHHover = Math.round(hubMoveHdr.getBoundingClientRect().height);
+        hubMoveGrp.style.display = prevDisp;
+      }
+
       return {
         hubSidebarBg,
         pwaSidebarBg,
@@ -901,7 +949,16 @@ async function runParity() {
         codeBorder: codeCs ? codeCs.borderTopStyle : '',
         codeRgb,
         codeSpread,
-        qSubmitBg: qSubmitBtn ? pw.getComputedStyle(qSubmitBtn).backgroundColor : ''
+        qSubmitBg: qSubmitBtn ? pw.getComputedStyle(qSubmitBtn).backgroundColor : '',
+        hubActiveDots,
+        pwaActiveDots,
+        hubSeparateActiveCount: hd.querySelectorAll('#account-cards-list .account-active-pill').length,
+        pwaSeparateActiveCount: pd.querySelectorAll('#ide-sidebar-accounts .ide-acct-live-pill').length,
+        hubStandbyStyles,
+        pwaStandbyStyles,
+        acctPillHeights,
+        hubMoveDisplayRest,
+        hubMoveHdrShift: hubMoveHdrHRest >= 0 && hubMoveHdrHHover >= 0 ? Math.abs(hubMoveHdrHHover - hubMoveHdrHRest) : 99
       };
     })()`);
 
@@ -979,6 +1036,22 @@ async function runParity() {
         `Graphite inline code colour must be calm warm sand-amber (rgb=${JSON.stringify(r.codeRgb)}, spread=${r.codeSpread})`
       );
       assert.strictEqual(r.qSubmitBg, 'rgb(59, 130, 246)', `Graphite question submit button must use --steel (got ${r.qSubmitBg})`);
+      assert.strictEqual(r.hubActiveDots.length, 2, `Expected 2 active Hub account pills (got ${r.hubActiveDots.length})`);
+      assert.strictEqual(r.pwaActiveDots.length, 2, `Expected 2 active PWA account pills (got ${r.pwaActiveDots.length})`);
+      for (const dot of [...r.hubActiveDots, ...r.pwaActiveDots]) {
+        assert.ok(dot && dot.w === 5 && dot.h === 5 && dot.shadow === 'none', `Active account dot must be crisp 5x5 without box-shadow (got ${JSON.stringify(dot)})`);
+      }
+      assert.strictEqual(r.hubSeparateActiveCount, 0, 'Multi-account Hub cards must fold Active into name pill (0 separate .account-active-pill)');
+      assert.strictEqual(r.pwaSeparateActiveCount, 0, 'Multi-account PWA cards must fold Active into name pill (0 separate .ide-acct-live-pill)');
+      assert.ok(r.hubStandbyStyles.length >= 2 && r.pwaStandbyStyles.length >= 2, 'Expected >=2 standby account pills in both Hub and PWA');
+      for (const st of [...r.hubStandbyStyles, ...r.pwaStandbyStyles]) {
+        assert.ok(st.bgSpread <= 4 && st.fgSpread <= 4, `Standby account pill must be neutral grey (got ${JSON.stringify(st)})`);
+      }
+      for (const ph of r.acctPillHeights) {
+        assert.strictEqual(ph.h, 16, `Sidebar account pill "${ph.cls}" must be 16px tall (got ${ph.h}px)`);
+      }
+      assert.strictEqual(r.hubMoveDisplayRest, 'none', `Hub account reorder arrows must stay hidden at rest under (hover: hover) (got ${r.hubMoveDisplayRest})`);
+      assert.strictEqual(r.hubMoveHdrShift, 0, `Revealing Hub reorder arrows on hover must cause 0px header height shift (got ${r.hubMoveHdrShift}px)`);
     }
 
     validateParity(report);
@@ -998,12 +1071,16 @@ async function runParity() {
       const docScrollX = hd.documentElement.scrollWidth > hd.documentElement.clientWidth;
       const longCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-long'));
       const shortCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-short'));
+      const clippedNicks = [...hd.querySelectorAll('#account-cards-list .account-nick-text')]
+        .filter((el) => el.scrollWidth > el.clientWidth)
+        .map((el) => ({ text: el.textContent, scrollW: el.scrollWidth, clientW: el.clientWidth }));
       const result = {
         tops,
         scrollX,
         docScrollX,
         longHidden: longCs.display === 'none',
-        shortShown: shortCs.display !== 'none'
+        shortShown: shortCs.display !== 'none',
+        clippedNicks
       };
       fh.style.width = origW;
       await new Promise((r) => setTimeout(r, 50));
@@ -1018,6 +1095,7 @@ async function runParity() {
     assert.strictEqual(narrowToolbarCheck.docScrollX, false, 'Narrow 240px Hub sidebar must not overflow horizontally');
     assert.strictEqual(narrowToolbarCheck.longHidden, true, 'Narrow 240px Hub toolbar must hide "Running / Unread"');
     assert.strictEqual(narrowToolbarCheck.shortShown, true, 'Narrow 240px Hub toolbar must show short "Active" label');
+    assert.deepStrictEqual(narrowToolbarCheck.clippedNicks, [], `240px narrow Hub sidebar must fit 8-char account pills without clipping: ${JSON.stringify(narrowToolbarCheck.clippedNicks)}`);
 
     // Verify in-place DOM preservation when switching editor tabs (no innerHTML tear-down)
     const tabReuseCheck = await evalJs(`(async () => {

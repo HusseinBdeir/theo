@@ -2664,14 +2664,9 @@
               isActive && !multi
                 ? `<span class="ide-plan-tag" data-micro-tip="${S.esc(email ? `${email} · ${plan}` : plan)}">${S.esc(plan)}</span>`
                 : '';
-            const cardTip = email ? `${label}${nick ? ` (${nick})` : ''} · ${email}` : label;
-            const suppressHeaderBadge = Boolean(
-              !isCollapsed &&
-                email &&
-                badgeTxt &&
-                (badgeTxt.toLowerCase() === email.toLowerCase() ||
-                  badgeTxt.toLowerCase() === shortEmail.toLowerCase())
-            );
+            const roleActive = Boolean(multi && isActive && badgeTxt);
+            const cardTipBase = email ? `${label}${nick ? ` (${nick})` : ''} · ${email}` : label;
+            const cardTip = roleActive ? `Active · ${cardTipBase} drives new ${label} sessions` : cardTipBase;
             const knownPcts = limits
               .filter((l) => l && l.known !== false)
               .map((l) => {
@@ -2697,13 +2692,13 @@
                     <span class="ide-chevron-sm">${isCollapsed ? S.CHEVRON_RIGHT_SVG : S.CHEVRON_DOWN_SVG}</span>
                     <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
                     <span class="ide-acct-name">${S.esc(label)}</span>
-                    ${badgeTxt && !suppressHeaderBadge ? `<span class="ide-acct-role${isActive ? ' primary' : ''}">${S.esc(badgeTxt)}</span>` : ''}
+                    ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span>` : ''}
                   </button>
                   <div class="ide-acct-actions">
                     ${
                       !isActive
                         ? `${collapsedPctHtml}<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}">${S.UI_ICONS.swap}<span>Use</span></button>`
-                        : multi
+                        : multi && !roleActive
                           ? `${collapsedPctHtml}${headerPlanHtml}<span class="ide-acct-live-pill"><span class="ide-acct-active-dot"></span><span>Active</span></span>`
                           : `${collapsedPctHtml}${headerPlanHtml}`
                     }

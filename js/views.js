@@ -1734,15 +1734,15 @@
 
     const shortEmail = email.includes('@') ? email.split('@')[0] : email;
     const shortPlan = /^Google AI\s+/i.test(plan) ? plan.replace(/^Google AI\s+/i, '') : plan;
-    const headerNickHtml = nick
-      ? `<span class="quota-nick-pill${key === 'claude' ? ' claude' : ''}">${S.esc(nick)}</span>`
-      : multi && shortEmail
-        ? `<span class="quota-nick-pill${key === 'claude' ? ' claude' : ''}">${S.esc(shortEmail)}</span>`
-        : '';
+    const nickText = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Standby') : '');
+    const nickActive = Boolean(multi && isActive && nickText);
+    const headerNickHtml = nickText
+      ? `<span class="quota-nick-pill${key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
+      : '';
 
     const statusControlHtml = !isActive
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Switch active ${S.esc(label)} account to ${S.esc(email || label)} (keeps other accounts signed in)">${S.UI_ICONS.swap}<span>Use</span></button>`
-      : multi
+      : multi && !nickActive
         ? `<span class="quota-active-pill" aria-label="Currently active for new ${S.esc(label)} sessions"><span class="quota-active-dot"></span>Active</span>`
         : '';
 
