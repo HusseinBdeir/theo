@@ -1806,6 +1806,19 @@
       })
     ].join('');
 
+    const opusRoutes = Array.isArray(S.OPUS_WORKLOAD_ROUTES) ? S.OPUS_WORKLOAD_ROUTES : [];
+    const activeOpusWorkload = String(S.activeOpusRouteWorkload || '').trim();
+    const opusChipsHtml =
+      opusRoutes.length && typeof S.resolveBestOpusPoolRoute === 'function'
+        ? opusRoutes
+            .map((spec) => {
+              const route = S.resolveBestOpusPoolRoute(spec.id);
+              const isAct = activeOpusWorkload === spec.id;
+              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"><span>${S.esc(spec.label)}</span><span class="lp-opus-pool-tag tabular">${S.esc(route.poolBadge)}</span></button>`;
+            })
+            .join('')
+        : '';
+
     return `
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
         <div class="lp-head">
@@ -1833,6 +1846,11 @@
         ${
           rankedWorkspaces.length > 0
             ? `<div class="lp-scope-row" role="group" aria-label="Workspace scope">${scopeChips}</div>`
+            : ''
+        }
+        ${
+          opusChipsHtml
+            ? `<div class="lp-opus-route-row" role="group" aria-label="Route workload to healthiest Opus 5.5 pool">${opusChipsHtml}</div>`
             : ''
         }
       </div>
@@ -2326,6 +2344,15 @@
     S.renderSplitInspector(activeRow, threadDetail, messages, provKey, isNewDraft);
 
     // Conversation Stream
+    const compInpEl = S.$('composer-input');
+    if (compInpEl) {
+      const activeOpusSpec =
+        isNewDraft && S.activeOpusRouteWorkload
+          ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
+          : null;
+      compInpEl.placeholder =
+        activeOpusSpec?.hint || 'Ask anything, @ to mention workspace, / for actions…';
+    }
     const streamEl = S.$('chat-stream');
     if (!streamEl) return;
     if (isNewDraft) {
@@ -3354,6 +3381,9 @@
     { id: '/goal', label: '/goal', desc: 'Autonomous thorough execution until goal is achieved', kind: 'prompt', insert: '/goal ', baseWeight: 80 },
     { id: '/new-agy', label: '/new-agy', desc: 'Start a fresh Google Antigravity session tab', kind: 'action', act: 'new-agy', baseWeight: 76 },
     { id: '/new-claude', label: '/new-claude', desc: 'Start a fresh Claude Code session tab', kind: 'action', act: 'new-claude', baseWeight: 74 },
+    { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
+    { id: '/opus-propagate', label: '/opus-propagate', desc: 'Route 5-vertical propagation to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-propagate', baseWeight: 73.4 },
+    { id: '/opus-prose', label: '/opus-prose', desc: 'Route EN | عربي | FR or docs to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-prose', baseWeight: 73.3 },
     { id: '/mode-bypass', label: '/mode-bypass', desc: 'Fleet Claude Mode: Bypass (full control across every PC)', kind: 'action', act: 'claude-mode-bypass', baseWeight: 73 },
     { id: '/mode-auto', label: '/mode-auto', desc: 'Fleet Claude Mode: Auto (classifier safety check across every PC)', kind: 'action', act: 'claude-mode-auto', baseWeight: 71 },
     { id: '/mode-plan', label: '/mode-plan', desc: 'Fleet Claude Mode: Plan (read-only planning across every PC)', kind: 'action', act: 'claude-mode-plan', baseWeight: 70 },
@@ -3586,9 +3616,17 @@
       if (item.act === 'compact') {
         await triggerActiveSessionCompact();
       } else if (item.act === 'new-agy') {
+        S.activeOpusRouteWorkload = '';
         S.enterNewSessionMode('antigravity');
       } else if (item.act === 'new-claude') {
+        S.activeOpusRouteWorkload = '';
         S.enterNewSessionMode('claude');
+      } else if (item.act === 'opus-audit') {
+        S.applyOpusWorkloadRoute('cross-check');
+      } else if (item.act === 'opus-propagate') {
+        S.applyOpusWorkloadRoute('propagate');
+      } else if (item.act === 'opus-prose') {
+        S.applyOpusWorkloadRoute('prose');
       } else if (item.act === 'claude-mode-bypass') {
         await S.setFleetClaudeModeRemote('bypassPermissions');
       } else if (item.act === 'claude-mode-auto') {
@@ -4419,6 +4457,8 @@
       S.prefs.selectedThreadId = draftId;
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
+      S.activeOpusRouteWorkload = '';
+      S.newDraftModelOverride = null;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.persistCache();
       updateComposerModePills();

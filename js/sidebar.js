@@ -3337,6 +3337,10 @@
   }
 
   function enterNewSessionMode(provider = 'antigravity', opts = {}) {
+    if (!opts.preserveOpusRoute) {
+      S.activeOpusRouteWorkload = '';
+      S.newDraftModelOverride = null;
+    }
     S.clearPinnedNav();
     S.recentResumeUntil = 0;
     if ('caches' in window) {
@@ -3387,6 +3391,8 @@
   }
 
   function exitNewSessionModeToReply(explicitThreadId = '', opts = {}) {
+    S.activeOpusRouteWorkload = '';
+    S.newDraftModelOverride = null;
     syncClosedEditorTabIds();
     const allowResurrectClosed = opts.allowResurrectClosed !== false;
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);

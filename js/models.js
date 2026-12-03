@@ -44,13 +44,47 @@
     ],
     claude: [
       {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        shortLabel: 'Claude Opus 5.5',
+        badge: '1M',
+        desc: 'Primary 1M-context reasoning & multi-file coding model',
+        cliModel: 'claude-opus-5-5',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'xhigh',
+        contextLimit: 1000000,
+        isDefault: true
+      },
+      {
+        id: 'claude-sonnet-5-5',
+        label: 'Claude Sonnet 5.5',
+        shortLabel: 'Claude Sonnet 5.5',
+        badge: '1M',
+        desc: 'Fast multi-file coding & verification across 1M context',
+        cliModel: 'claude-sonnet-5-5',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high']
+      },
+      {
+        id: 'claude-fable-5-2',
+        label: 'Fable 5.2',
+        shortLabel: 'Fable 5.2',
+        badge: 'Frontier',
+        desc: 'Frontier synthesis & deep architectural review',
+        cliModel: 'claude-fable-5-2',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh']
+      },
+      {
         id: 'claude-opus-4-7',
         label: 'Claude Opus 4.7 (1M)',
         shortLabel: 'Claude Opus 4.7',
-        badge: '1M Context',
+        badge: '1M',
         desc: 'Deep reasoning across 1M-token context window',
         cliModel: 'claude-opus-4-7',
-        supportsEffort: true
+        supportsEffort: true,
+        contextLimit: 1000000
       },
       {
         id: 'claude-sonnet-4-6',
@@ -59,15 +93,6 @@
         badge: 'Balanced',
         desc: 'Fast multi-file coding & verification',
         cliModel: 'claude-sonnet-4-6',
-        supportsEffort: true
-      },
-      {
-        id: 'fable-5-1',
-        label: 'Fable 5.1',
-        shortLabel: 'Fable 5.1',
-        badge: 'Frontier',
-        desc: 'Frontier autonomous synthesis & verification',
-        cliModel: 'fable-5-1',
         supportsEffort: true
       }
     ]
@@ -345,6 +370,7 @@
           cliModel: m.cliValue || m.modelId,
           supportsEffort: effList.length > 0,
           efforts: effList,
+          defaultEffort: m.defaultEffort || (m.supportsXHigh && m.family === 'opus' ? 'xhigh' : 'high'),
           contextLimit: Number(m.contextLimit || 200000),
           isDefault: Boolean(liveClaudeCatalog.activeDefaultModelId && m.modelId === liveClaudeCatalog.activeDefaultModelId),
           liveCatalogEntry: m
@@ -536,7 +562,10 @@
         return effCatalog.find((m) => m.id.includes('sonnet'))?.id || 'claude-sonnet-4-6';
       }
       if (low.includes('opus')) {
-        return effCatalog.find((m) => m.id.includes('opus'))?.id || 'claude-opus-4-7';
+        return (
+          effCatalog.find((m) => m.id === 'claude-opus-5-5' || m.id.includes('opus'))?.id ||
+          'claude-opus-5-5'
+        );
       }
       return '';
     }
@@ -767,6 +796,9 @@
     if (liveClaudeMatch && liveClaudeMatch.label) {
       return `${liveClaudeMatch.label}${claudeSuffix}`;
     }
+    if (low.includes('opus-4-7') || low.includes('opus 4.7')) {
+      return `Claude Opus 4.7 (1M)${claudeSuffix}`;
+    }
     if (low.includes('opus-5-5') || low.includes('opus 5.5')) return `Claude Opus 5.5${claudeSuffix}`;
     if (low.includes('sonnet-5-5') || low.includes('sonnet 5.5')) return `Claude Sonnet 5.5${claudeSuffix}`;
     if (low.includes('haiku-5-5') || low.includes('haiku 5.5')) return `Claude Haiku 5.5${claudeSuffix}`;
@@ -777,8 +809,8 @@
     if (low.includes('fable')) {
       return `Fable 5.1${claudeSuffix}`;
     }
-    if (!s || low === 'claude' || low.includes('opus-4-7') || low.includes('opus 4.7') || low.includes('opus')) {
-      return `Claude Opus 4.7 (1M)${claudeSuffix}`;
+    if (!s || low === 'claude' || low.includes('opus')) {
+      return `Claude Opus 5.5${claudeSuffix}`;
     }
     if (low.includes('haiku')) return `Claude Haiku 4.5${claudeSuffix}`;
     return s;
@@ -970,9 +1002,19 @@
         S.prefs.selectedModelByProvider[cleanProv]) ||
       defaultModelObj.id;
 
+    const draftOv =
+      isNewDraft &&
+      S.newDraftModelOverride &&
+      S.newDraftModelOverride.provider === cleanProv &&
+      catalog.some((m) => m.id === S.newDraftModelOverride.modelId)
+        ? S.newDraftModelOverride
+        : null;
+
     // If the user explicitly changed their thread config (and server isn't newer), honor it over generic server defaults
     if (savedCatalogMatch) {
       modelId = savedThreadCfg.modelId;
+    } else if (draftOv) {
+      modelId = draftOv.modelId;
     } else if (
       isNewDraft ||
       !rawRowModel ||
@@ -1000,15 +1042,22 @@
     if (modelSupportsEffort) {
       const validEffs = new Set(allowedEfforts);
       const savedEff = String(savedThreadCfg?.effort || '').toLowerCase();
+      const draftEff = String(draftOv?.effort || '').toLowerCase();
       const prefEff = String(S.prefs.selectedThinkingEffort?.[cleanProv] || '').toLowerCase();
+      const catalogDefaultEff =
+        cleanProv === 'claude' && modelEntry?.defaultEffort
+          ? String(modelEntry.defaultEffort).toLowerCase()
+          : '';
       effort = isNonCatalogSessionModel
         ? (validEffs.has(savedEff) && savedEff) ||
           (validEffs.has(inferredRowEffort) && inferredRowEffort) ||
           (validEffs.has(prefEff) && prefEff) ||
           'high'
         : (validEffs.has(savedEff) && savedEff) ||
+          (validEffs.has(draftEff) && draftEff) ||
           (validEffs.has(inferredRowEffort) && inferredRowEffort) ||
           (validEffs.has(prefEff) && prefEff) ||
+          (validEffs.has(catalogDefaultEff) && catalogDefaultEff) ||
           (validEffs.has('high') ? 'high' : allowedEfforts[allowedEfforts.length - 1] || 'high');
     }
 
@@ -1047,7 +1096,7 @@
     };
   }
 
-  function setSessionModelConfig({ modelId, effort, provider, threadId } = {}) {
+  function setSessionModelConfig({ modelId, effort, provider, threadId, persistProviderDefault = true } = {}) {
     const targetTidArg = String(threadId || '').trim();
     const isNewDraft = !targetTidArg && S.isNewSessionMode();
     const lookupTid = targetTidArg || S.prefs.selectedThreadId;
@@ -1106,17 +1155,26 @@
       S.prefs.threadModelConfig = {};
     }
 
-    if (nextModelId) {
-      S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
-      if (explicitCatalogModelId) {
-        if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
-          S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+    if (isNewDraft && persistProviderDefault === false) {
+      S.newDraftModelOverride = {
+        provider: cleanProv,
+        modelId: nextModelId || current.modelId || defaultMod.id,
+        effort: nextEffort
+      };
+    } else {
+      if (isNewDraft) S.newDraftModelOverride = null;
+      if (nextModelId) {
+        S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
+        if (explicitCatalogModelId) {
+          if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
+            S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+          }
+          S.prefs.modelSelectionExplicit[cleanProv] = true;
         }
-        S.prefs.modelSelectionExplicit[cleanProv] = true;
       }
-    }
-    if (nextEffort) {
-      S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
+      if (nextEffort) {
+        S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
+      }
     }
 
     const nowAt = Date.now();
@@ -1348,9 +1406,198 @@
     `;
   }
 
+  const OPUS_WORKLOAD_ROUTES = [
+    {
+      id: 'cross-check',
+      label: 'Cross-Check',
+      tip: 'Adversarial Opus 5.5 diff or spec check from the healthiest free Opus pool',
+      hint: 'Paste diff, commit, or spec for adversarial Opus 5.5 verification…'
+    },
+    {
+      id: 'propagate',
+      label: 'Propagate 5×',
+      tip: 'Apply a verified vertical #1 spec across the other 5 ISABI verticals or verify_* gates',
+      hint: 'Describe vertical #1 mechanism or verify_* gate to propagate across verticals…'
+    },
+    {
+      id: 'prose',
+      label: 'Trilingual / Docs',
+      tip: 'Draft EN | عربي | FR copy or human-prepared .docx / .pptx / .pdf deliverables on Opus 5.5',
+      hint: 'Draft EN | عربي | FR copy or human-prepared .docx / .pptx / .pdf deliverable…'
+    }
+  ];
+
+  function readPoolRemainingFromLimits(limits, predicate) {
+    if (!Array.isArray(limits) || limits.length === 0) return null;
+    const nowMs = Date.now();
+    const rems = [];
+    for (const bar of limits) {
+      if (!bar || typeof bar !== 'object') continue;
+      if (predicate && !predicate(bar)) continue;
+      const passed = Boolean(bar.expired || (bar.reset && bar.reset <= nowMs));
+      if (passed) {
+        rems.push(100);
+        continue;
+      }
+      if (bar.known === false) continue;
+      const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
+      if (typeof rawPct === 'number' && Number.isFinite(rawPct)) {
+        rems.push(Math.max(0, Math.min(100, Math.round(100 - rawPct))));
+      }
+    }
+    return rems.length ? Math.min(...rems) : null;
+  }
+
+  function resolveActiveProviderAccount(provKey) {
+    const accts = S.appState?.providers?.[provKey]?.accounts;
+    if (!Array.isArray(accts) || accts.length === 0) return null;
+    const signedIn = accts.filter((a) => {
+      if (!a || a.signedOut || a.signedIn === false) return false;
+      if (a.account) return !a.account.signedOut && Boolean(a.account.available || a.account.email);
+      return Boolean(a.available || a.email || a.signedIn);
+    });
+    if (!signedIn.length) return null;
+    return signedIn.find((a) => a.active !== false) || signedIn[0];
+  }
+
+  function resolveBestOpusPoolRoute(workloadId = 'cross-check') {
+    const spec = OPUS_WORKLOAD_ROUTES.find((w) => w.id === workloadId) || OPUS_WORKLOAD_ROUTES[0];
+    const agyAcct = resolveActiveProviderAccount('antigravity');
+    const clAcct = resolveActiveProviderAccount('claude');
+    const agyLimits = agyAcct?.usage?.limits?.length ? agyAcct.usage.limits : agyAcct?.usage?.allLimits || [];
+    const clLimits = clAcct?.usage?.limits?.length ? clAcct.usage.limits : clAcct?.usage?.allLimits || [];
+
+    const agy3pChecker = (b) =>
+      typeof S.isThirdPartyQuotaBar === 'function'
+        ? S.isThirdPartyQuotaBar(b)
+        : b?.pool === '3p' || /^3p-/i.test(String(b?.key || ''));
+    const agy3pRem = readPoolRemainingFromLimits(agyLimits, agy3pChecker);
+    const claudeWkRem = readPoolRemainingFromLimits(
+      clLimits,
+      (b) => String(b?.key || '').toLowerCase() !== 'fable' && !/fable/i.test(String(b?.label || ''))
+    );
+
+    const agyCat = getEffectiveModelCatalog('antigravity');
+    const clCat = getEffectiveModelCatalog('claude');
+    const agyOpusEntry = agyCat.find((m) => m.id.includes('opus')) || null;
+    const clOpusEntry =
+      clCat.find((m) => m.id === 'claude-opus-5-5') ||
+      clCat.find((m) => m.id.includes('opus')) ||
+      clCat[0] ||
+      null;
+
+    const agyHasOpus = Boolean(agyAcct && agyOpusEntry);
+    const clHasOpus = Boolean(clAcct && clOpusEntry);
+    if (!agyHasOpus && !clHasOpus) {
+      return {
+        workloadId: spec.id,
+        label: spec.label,
+        tip: spec.tip,
+        hint: spec.hint,
+        unavailable: true,
+        provider: 'claude',
+        modelId: 'claude-opus-5-5',
+        effort: 'xhigh',
+        poolBadge: 'Sign in',
+        poolLabel: 'No signed-in Opus pool',
+        remainingPct: null,
+        agy3pRem,
+        claudeWkRem
+      };
+    }
+
+    const MIN_OPUS_HEADROOM = 8;
+    const effAgyRem = agyHasOpus ? (agy3pRem !== null ? agy3pRem : 50) : -1;
+    const effClRem = clHasOpus ? (claudeWkRem !== null ? claudeWkRem : 40) : -1;
+
+    let provider = 'antigravity';
+    if (!agyHasOpus && clHasOpus) {
+      provider = 'claude';
+    } else if (agyHasOpus && !clHasOpus) {
+      provider = 'antigravity';
+    } else if (effAgyRem <= 0 && effClRem > 0) {
+      provider = 'claude';
+    } else if (effClRem <= 0 && effAgyRem > 0) {
+      provider = 'antigravity';
+    } else if (effAgyRem < MIN_OPUS_HEADROOM && effClRem >= MIN_OPUS_HEADROOM) {
+      provider = 'claude';
+    } else if (effClRem < MIN_OPUS_HEADROOM && effAgyRem >= MIN_OPUS_HEADROOM) {
+      provider = 'antigravity';
+    } else if (spec.id === 'propagate') {
+      provider = effClRem >= 15 && effAgyRem - effClRem < 35 ? 'claude' : 'antigravity';
+    } else if (spec.id === 'prose') {
+      provider = effAgyRem >= effClRem ? 'antigravity' : 'claude';
+    } else {
+      provider = effAgyRem >= 15 || effAgyRem >= effClRem - 15 ? 'antigravity' : 'claude';
+    }
+
+    const modelId =
+      provider === 'claude'
+        ? clOpusEntry?.id || 'claude-opus-5-5'
+        : agyOpusEntry?.id || 'claude-opus-5-5';
+    const effort = provider === 'claude' ? 'xhigh' : 'high';
+    const remainingPct = provider === 'claude' ? claudeWkRem : agy3pRem;
+    const poolShort = provider === 'claude' ? 'Wk' : '3P';
+    const poolBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : provider === 'claude' ? 'XHigh' : '3P';
+    const poolLabel =
+      provider === 'claude'
+        ? `Claude Weekly (${remainingPct !== null ? `${remainingPct}% free` : 'XHigh'})`
+        : `Antigravity 3P (${remainingPct !== null ? `${remainingPct}% free` : 'Opus 5.5 High'})`;
+
+    return {
+      workloadId: spec.id,
+      label: spec.label,
+      tip: spec.tip,
+      hint: spec.hint,
+      unavailable: false,
+      provider,
+      modelId,
+      effort,
+      poolBadge,
+      poolLabel,
+      remainingPct,
+      agy3pRem,
+      claudeWkRem
+    };
+  }
+
+  function applyOpusWorkloadRoute(workloadId = 'cross-check') {
+    if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
+    const route = resolveBestOpusPoolRoute(workloadId);
+    if (route.unavailable) {
+      S.showToast?.('Connect host or sign in to Claude Code to route Opus 5.5 workloads');
+      return null;
+    }
+    S.activeOpusRouteWorkload = route.workloadId;
+    if (typeof S.isNewSessionMode === 'function' && !S.isNewSessionMode()) {
+      S.enterNewSessionMode?.(route.provider, { preserveOpusRoute: true });
+    } else if (S.prefs) {
+      S.prefs.composerMode = route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
+      S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      S.updateComposerModePills?.();
+    }
+    const cfg = setSessionModelConfig({
+      provider: route.provider,
+      modelId: route.modelId,
+      effort: route.effort,
+      persistProviderDefault: false
+    });
+    const inp = S.$?.('composer-input');
+    if (inp) {
+      if (route.hint) inp.placeholder = route.hint;
+      if (!window.matchMedia?.('(pointer: coarse)')?.matches) {
+        inp.focus({ preventScroll: true });
+      }
+    }
+    S.showToast?.(`${route.label}: ${cfg.compactLabel} (${route.poolLabel})`);
+    return route;
+  }
+
   Object.assign(S, {
     CHEVRON_DOWN_SVG,
     CHEVRON_RIGHT_SVG,
+    OPUS_WORKLOAD_ROUTES,
+    applyOpusWorkloadRoute,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
     inferDefaultContextLimit,
@@ -1359,6 +1606,7 @@
     normalizeDisplayModel,
     positionModelPickerPopover,
     renderModelPickerPopover,
+    resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     setSessionModelConfig
   });

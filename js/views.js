@@ -3031,6 +3031,9 @@
       ...(hasSignedInProviderRemote('claude')
         ? [{ title: '+ New Claude Code Session', sub: 'Action', act: 'new-claude' }]
         : []),
+      { title: 'Opus 5.5: Cross-Check Diff / Spec (Free Pool)', sub: 'Opus Pool Route', act: 'opus-audit' },
+      { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
+      { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
       { title: 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
       { title: 'Open All Sessions (Filter, Search & Bulk Archive)', sub: 'View', act: 'tab-sessions' },
       { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },

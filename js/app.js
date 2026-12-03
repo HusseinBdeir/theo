@@ -217,8 +217,8 @@
     composerMode: 'reply',
     composerRepoPrefix: '',
     customBridgeUrl: '',
-    selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-opus-4-7' },
-    selectedThinkingEffort: { antigravity: 'high', claude: 'high' },
+    selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' },
+    selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
     threadModelConfig: {},
     claudePermissionMode: null,
     hideThirdPartyQuota: false,
@@ -398,15 +398,13 @@
           ),
       claude: rawStoredModelExplicit
         ? Boolean(rawStoredModelExplicit.claude)
-        : Boolean(
-            rawSavedModels?.claude && String(rawSavedModels.claude).trim() !== 'claude-opus-4-7'
-          )
+        : Boolean(rawSavedModels?.claude && !['claude-opus-4-7', 'claude-opus-5-5'].includes(String(rawSavedModels.claude).trim()))
     };
   }
   const effAgyCat = S.getEffectiveModelCatalog('antigravity');
   const effClaudeCat = S.getEffectiveModelCatalog('claude');
   const defaultAgyModelId = effAgyCat.find((m) => m.isDefault)?.id || effAgyCat[0]?.id || 'gemini-4-argon';
-  const defaultClaudeModelId = effClaudeCat.find((m) => m.isDefault)?.id || effClaudeCat[0]?.id || 'claude-opus-4-7';
+  const defaultClaudeModelId = effClaudeCat.find((m) => m.isDefault)?.id || effClaudeCat[0]?.id || 'claude-opus-5-5';
   if (
     !prefs.selectedModelByProvider ||
     typeof prefs.selectedModelByProvider !== 'object' ||
@@ -435,25 +433,23 @@
     const liveDefId = effCat.find((m) => m.isDefault)?.id || effCat[0]?.id || '';
     if (!liveDefId) return;
     if (!prefs.selectedModelByProvider || typeof prefs.selectedModelByProvider !== 'object') {
-      prefs.selectedModelByProvider = { antigravity: 'gemini-4-argon', claude: 'claude-opus-4-7' };
+      prefs.selectedModelByProvider = { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' };
     }
     prefs.selectedModelByProvider[cleanProv] = liveDefId;
   }
-  if (
-    !prefs.selectedThinkingEffort ||
-    typeof prefs.selectedThinkingEffort !== 'object' ||
-    Array.isArray(prefs.selectedThinkingEffort)
-  ) {
-    prefs.selectedThinkingEffort = { antigravity: 'high', claude: 'high' };
+  if (!prefs.selectedThinkingEffort || typeof prefs.selectedThinkingEffort !== 'object' || Array.isArray(prefs.selectedThinkingEffort)) {
+    prefs.selectedThinkingEffort = { antigravity: 'high', claude: 'xhigh' };
   } else {
     const agyEff = String(prefs.selectedThinkingEffort.antigravity || '').trim().toLowerCase();
-    prefs.selectedThinkingEffort.antigravity = ['low', 'medium', 'high', 'xhigh'].includes(agyEff)
-      ? agyEff
-      : 'high';
+    prefs.selectedThinkingEffort.antigravity = ['low', 'medium', 'high', 'xhigh'].includes(agyEff) ? agyEff : 'high';
     const clEff = String(prefs.selectedThinkingEffort.claude || '').trim().toLowerCase();
-    prefs.selectedThinkingEffort.claude = ['low', 'medium', 'high', 'xhigh'].includes(clEff)
-      ? clEff
-      : 'high';
+    prefs.selectedThinkingEffort.claude = ['low', 'medium', 'high', 'xhigh'].includes(clEff) ? clEff : 'xhigh';
+  }
+  if (rawStoredPrefs && !rawStoredPrefs.opus55XhighDefaultMigrated) {
+    if (!prefs.modelSelectionExplicit?.claude || prefs.selectedModelByProvider.claude === 'claude-opus-4-7') prefs.selectedModelByProvider.claude = defaultClaudeModelId;
+    if (!rawStoredPrefs.effortSelectionExplicit?.claude && prefs.selectedThinkingEffort.claude === 'high') prefs.selectedThinkingEffort.claude = 'xhigh';
+    prefs.opus55XhighDefaultMigrated = 1;
+    saveJson(STORAGE_KEYS.PREFS, prefs);
   }
   if (
     !prefs.threadModelConfig ||
@@ -4545,15 +4541,20 @@
       }
       const selEffortBtn = e.target.closest('[data-select-ai-effort]');
       if (selEffortBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        haptic(8);
+        e.preventDefault(); e.stopPropagation(); haptic(8);
         const effId = selEffortBtn.dataset.selectAiEffort || '';
-        const prov = selEffortBtn.dataset.modelProv || '';
         if (effId) {
-          const cfg = S.setSessionModelConfig({ effort: effId, provider: prov });
+          const cfg = S.setSessionModelConfig({ effort: effId, provider: selEffortBtn.dataset.modelProv || '' });
+          prefs.effortSelectionExplicit = { ...(prefs.effortSelectionExplicit || {}), [cfg.provider]: true };
+          saveJson(STORAGE_KEYS.PREFS, prefs);
           showToast(`Thinking level set to ${cfg.effortLabel} (${cfg.displayLabel})`);
         }
+        return;
+      }
+      const opusRouteBtn = e.target.closest('[data-opus-route]');
+      if (opusRouteBtn) {
+        e.preventDefault(); e.stopPropagation(); haptic(8);
+        S.applyOpusWorkloadRoute(opusRouteBtn.dataset.opusRoute || 'cross-check');
         return;
       }
       const lpScopeBtn = e.target.closest('[data-launchpad-scope]');
@@ -7234,10 +7235,10 @@
           window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'open-memory-vault') {
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
-        } else if (act === 'new-agy') {
-          S.enterNewSessionMode('antigravity');
-        } else if (act === 'new-claude') {
-          S.enterNewSessionMode('claude');
+        } else if (act === 'new-agy' || act === 'new-claude') {
+          S.enterNewSessionMode(act === 'new-claude' ? 'claude' : 'antigravity');
+        } else if (act === 'opus-audit' || act === 'opus-propagate' || act === 'opus-prose') {
+          S.applyOpusWorkloadRoute(act === 'opus-audit' ? 'cross-check' : act.slice(5));
         } else if (act === 'claude-mode-bypass') {
           await setFleetClaudeModeRemote('bypassPermissions');
         } else if (act === 'claude-mode-auto') {
@@ -8561,7 +8562,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=133', { updateViaCache: 'none' })
+        .register('sw.js?v=134', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8929,6 +8930,7 @@
   }
 
   Object.assign(S, {
+    isThirdPartyQuotaBar,
     renderAll,
     switchTab
   });

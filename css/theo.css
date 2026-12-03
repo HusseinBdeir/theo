@@ -10911,6 +10911,47 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: var(--brass-glow);
 }
 
+.lp-opus-route-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.lp-opus-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  background: var(--bg-ink);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.lp-opus-chip:hover {
+  border-color: var(--brass);
+  color: var(--text-heading);
+}
+
+.lp-opus-chip.active {
+  border-color: var(--brass);
+  color: var(--text-heading);
+  background: color-mix(in srgb, var(--brass) 14%, transparent);
+}
+
+.lp-opus-pool-tag {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+.lp-opus-chip.active .lp-opus-pool-tag {
+  color: var(--brass);
+}
+
 /* ==========================================================================
    v63 — VS Code-Grade Interactive Thinking & Execution Mode
    ========================================================================== */

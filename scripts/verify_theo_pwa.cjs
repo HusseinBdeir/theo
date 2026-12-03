@@ -16449,6 +16449,357 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #45: v134 Default Claude Opus 5.5 (XHigh) + Quota-Aware
+    // 1-Tap Opus Pool Routing (Cross-Check / Propagate 5× / Trilingual / Docs)
+    // -------------------------------------------------------------------------
+    {
+      const now45 = Date.now();
+      const mkSnap45 = (agy3pPct, claudeWkPct, fablePct = 97) => ({
+        ok: true,
+        serverTime: now45,
+        device: { id: 'host-45', name: 'Theo' },
+        antigravityModelCatalog: {
+          updatedAt: now45,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
+          models: [
+            {
+              modelId: 'MODEL_PLACEHOLDER_M427',
+              slugId: 'gemini-4-carbon-high',
+              label: 'Gemini 4 Carbon (High)',
+              baseLabel: 'Gemini 4 Carbon',
+              isFirstPartyGemini: true,
+              supportsThinking: true,
+              effortTier: 'high',
+              inClientPicker: true,
+              sortOrder: 0
+            },
+            {
+              modelId: 'MODEL_PLACEHOLDER_M402',
+              slugId: 'claude-opus-5-5-high',
+              label: 'Claude Opus 5.5 (High)',
+              baseLabel: 'Claude Opus 5.5',
+              isClaudeLike: true,
+              supportsThinking: true,
+              effortTier: 'high',
+              maxContextTokens: 840000,
+              inClientPicker: true,
+              sortOrder: 1
+            }
+          ]
+        },
+        providers: {
+          antigravity: {
+            accounts: [
+              {
+                id: 'antigravity:test',
+                active: true,
+                available: true,
+                account: { email: 'agy-test@example.com', available: true, plan: 'Google AI Ultra' },
+                usage: {
+                  limits: [
+                    { label: 'Weekly (7 day)', pct: 54, pool: 'gemini', key: 'weekly', expired: false, reset: now45 + 3600000 },
+                    { label: 'Claude & GPT (5hr)', pct: 0, pool: '3p', key: '3p-session', expired: false, reset: now45 + 3600000 },
+                    { label: 'Claude & GPT (7 day)', pct: agy3pPct, pool: '3p', key: '3p-weekly', expired: false, reset: now45 + 86400000 }
+                  ]
+                }
+              }
+            ]
+          },
+          claude: {
+            accounts: [
+              {
+                id: 'claude:test',
+                active: true,
+                available: true,
+                account: { email: 'claude-test@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: {
+                  limits: [
+                    { label: 'Weekly (7 day)', pct: claudeWkPct, key: 'weekly', expired: false, reset: now45 + 86400000 },
+                    { label: 'Fable limit', pct: fablePct, key: 'fable', expired: false, reset: now45 + 86400000 }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        workspaces: [{ id: 'isabi-app', name: 'isabi-app', dirtyCount: 0 }],
+        rows: [
+          {
+            id: 's45-agy',
+            provider: 'antigravity',
+            title: 'Check 45 Seed',
+            status: 'completed',
+            folder: 'isabi-app',
+            open: true,
+            at: now45 - 5000
+          }
+        ],
+        groups: [],
+        approvals: []
+      });
+
+      const prevMock45 = srv.mockStatePayload;
+      try {
+        const snap45A = mkSnap45(0, 62, 97);
+        srv.mockStatePayload = snap45A;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((snapJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          delete prefs.opus55XhighDefaultMigrated;
+          delete prefs.effortSelectionExplicit;
+          prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+          prefs.selectedModelByProvider = { antigravity: 'gemini-4-argon', claude: 'claude-opus-4-7' };
+          prefs.selectedThinkingEffort = { antigravity: 'high', claude: 'high' };
+          prefs.activeTab = 'chat';
+          prefs.composerMode = 'new-claude';
+          prefs.selectedThreadId = '__new__';
+          prefs.customBridgeUrl = originUrl;
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45OldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45A))}, ${JSON.stringify(baseUrl)})`);
+
+        let ready45 = false;
+        for (let i = 0; i < 80 && !ready45; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45 = await evalJs(`!window.__p45OldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .lp-opus-route-row [data-opus-route="cross-check"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45, true, 'Adversarial #45 must render .lp-opus-route-row chips on Launchpad');
+
+        const probe45A = await evalJs(`(async () => {
+          const bootPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const claudeDefaultLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const inp = document.getElementById('composer-input');
+          if (inp) inp.value = 'Keep this draft prompt intact';
+          const crossBadge = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const afterCrossLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const afterCrossDraft = document.getElementById('composer-input')?.value || '';
+          const afterCrossProv = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
+
+          // PIN lock negative guard: must block [data-opus-route] mutation
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          document.querySelector('[data-opus-route="propagate"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const afterPinLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          return {
+            migratedFlag: bootPrefs.opus55XhighDefaultMigrated,
+            migratedModel: bootPrefs.selectedModelByProvider?.claude,
+            migratedEffort: bootPrefs.selectedThinkingEffort?.claude,
+            claudeDefaultLabel,
+            crossBadge,
+            afterCrossLabel,
+            afterCrossDraft,
+            afterCrossProv,
+            afterPinLabel,
+            titleCount: document.querySelectorAll('[title]').length
+          };
+        })()`);
+        assert.strictEqual(probe45A.migratedFlag, 1);
+        assert.strictEqual(probe45A.migratedModel, 'claude-opus-5-5');
+        assert.strictEqual(probe45A.migratedEffort, 'xhigh');
+        assert.strictEqual(probe45A.claudeDefaultLabel, 'Claude Opus 5.5 (XHigh)', 'Claude Launchpad must default to Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(probe45A.crossBadge, '3P 100%', 'Cross-Check pill must surface untouched Antigravity 3P headroom');
+        assert.strictEqual(probe45A.afterCrossProv, 'antigravity', 'Cross-Check must route to Antigravity 3P when untouched');
+        assert.strictEqual(probe45A.afterCrossLabel, 'Claude Opus 5.5 (High)');
+        assert.strictEqual(probe45A.afterCrossDraft, 'Keep this draft prompt intact', '1-tap Opus pool routing must preserve typed composer input');
+        assert.strictEqual(probe45A.afterPinLabel, 'Claude Opus 5.5 (High)', 'PIN lock must block [data-opus-route] switches');
+        assert.strictEqual(probe45A.titleCount, 0);
+
+        // Failover when 3P is 95% used (5% free) and Claude Weekly is 35% used (65% free)
+        const snap45B = mkSnap45(95, 35, 99);
+        srv.mockStatePayload = snap45B;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45bOldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45B))})`);
+        let ready45B = false;
+        for (let i = 0; i < 80 && !ready45B; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45B = await evalJs(`!window.__p45bOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45B, true);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const probe45B = await evalJs(`(async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          const crossBadgeB = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          return {
+            crossBadgeB,
+            provB: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
+            labelB: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+            over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(probe45B.crossBadgeB, 'Wk 65%');
+        assert.strictEqual(probe45B.provB, 'claude', 'When 3P < 15% free, Cross-Check must shift to Claude Weekly pool');
+        assert.strictEqual(probe45B.labelB, 'Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(probe45B.over390, 0, 'Mobile 390x844 Launchpad with Opus route chips must have 0px overflow');
+
+        // Additional Red-Team Gate #45 boundary, isolation & slash checks
+        // 1) Propagate when Claude Weekly has 65% free vs Antigravity 3P 5% free -> claude
+        const propRes = await evalJs(`(async () => {
+          document.querySelector('[data-opus-route="propagate"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          return {
+            prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
+            label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
+          };
+        })()`);
+        assert.strictEqual(propRes.prov, 'claude');
+        assert.strictEqual(propRes.label, 'Claude Opus 5.5 (XHigh)');
+
+        // 2) Prose on 3P 100% vs Claude Wk 38% + non-pollution on regular + New Antigravity + /opus-audit slash
+        srv.mockStatePayload = snap45A;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45cOldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45A))})`);
+        let ready45C = false;
+        for (let i = 0; i < 80 && !ready45C; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45C = await evalJs(`!window.__p45cOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="prose"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45C, true);
+        const proseAndResetRes = await evalJs(`(async () => {
+          document.querySelector('[data-opus-route="prose"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const proseProv = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
+          const proseLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          document.querySelector('[data-comp-mode="new-antigravity"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const resetLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const resetPlaceholder = document.getElementById('composer-input')?.placeholder || '';
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.focus();
+            inp.value = '/opus-audit';
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 25));
+            document.querySelector('#composer-slash-popover .slash-pop-item[data-slash-pick="0"]')?.click();
+            await new Promise((r) => setTimeout(r, 25));
+          }
+          const slashLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const slashProv = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
+          return { proseProv, proseLabel, resetLabel, resetPlaceholder, slashLabel, slashProv };
+        })()`);
+        assert.strictEqual(proseAndResetRes.proseProv, 'antigravity', 'Prose must prefer Antigravity 3P (100% free) over Claude Wk (38% free)');
+        assert.strictEqual(proseAndResetRes.proseLabel, 'Claude Opus 5.5 (High)');
+        assert.strictEqual(/Opus/i.test(proseAndResetRes.resetLabel), false, 'Normal + Antigravity session after Opus route must keep its Gemini default');
+        assert.strictEqual(proseAndResetRes.resetPlaceholder.includes('Ask anything'), true, 'Regular new session must reset Opus route placeholder');
+        assert.strictEqual(proseAndResetRes.slashProv, 'antigravity');
+        assert.strictEqual(proseAndResetRes.slashLabel, 'Claude Opus 5.5 (High)');
+
+        // 3) Exhausted 3P (100% used = 0% free) vs 10%-free Claude Weekly (90% used) -> picks claude (Wk 10%)
+        const snap45Exh = mkSnap45(100, 90, 99);
+        srv.mockStatePayload = snap45Exh;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45dOldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45Exh))})`);
+        let ready45D = false;
+        for (let i = 0; i < 80 && !ready45D; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45D = await evalJs(`!window.__p45dOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45D, true);
+        const exhRes = await evalJs(`(async () => {
+          const badge = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          return {
+            badge,
+            prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
+            label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
+          };
+        })()`);
+        assert.strictEqual(exhRes.badge, 'Wk 10%');
+        assert.strictEqual(exhRes.prov, 'claude', 'Exhausted 0% 3P must lose to 10%-free Claude Weekly');
+        assert.strictEqual(exhRes.label, 'Claude Opus 5.5 (XHigh)');
+
+        // 4) Signed-out Claude + low 3P (95% used -> 5% free) with catalog present must NOT route to signed-out Claude
+        const snap45NoCl = mkSnap45(95, 20, 99);
+        snap45NoCl.providers.claude.accounts = [];
+        srv.mockStatePayload = snap45NoCl;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45eOldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45NoCl))})`);
+        let ready45E = false;
+        for (let i = 0; i < 80 && !ready45E; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45E = await evalJs(`!window.__p45eOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45E, true);
+        const signedOutRes = await evalJs(`(async () => {
+          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          return {
+            prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
+            label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
+          };
+        })()`);
+        assert.strictEqual(signedOutRes.prov, 'antigravity', 'Signed-out Claude must never win Cross-Check routing');
+        assert.strictEqual(signedOutRes.label, 'Claude Opus 5.5 (High)');
+
+        // 5) Missing antigravityModelCatalog must fail over to Claude Weekly (when signed in) and never downgrade to Gemini 4 Argon;
+        //    when Claude is also signed out, route.unavailable fails closed without selecting Argon.
+        const snap45NoCat = mkSnap45(0, 35, 99);
+        delete snap45NoCat.antigravityModelCatalog;
+        srv.mockStatePayload = snap45NoCat;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p45fOldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap45NoCat))})`);
+        let ready45F = false;
+        for (let i = 0; i < 80 && !ready45F; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready45F = await evalJs(`!window.__p45fOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+        }
+        assert.strictEqual(ready45F, true);
+        const noCatFailoverRes = await evalJs(`(async () => {
+          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          return {
+            prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
+            label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
+          };
+        })()`);
+        assert.strictEqual(noCatFailoverRes.prov, 'claude', 'Absent antigravityModelCatalog must fail over to Claude Weekly');
+        assert.strictEqual(noCatFailoverRes.label, 'Claude Opus 5.5 (XHigh)', 'Missing antigravityModelCatalog must never downgrade to Gemini 4 Argon');
+
+        console.log('[PASS] Adversarial #45: Default Claude Opus 5.5 (XHigh) + Quota-Aware Opus Pool Routing verified (0px mobile overflow)');
+      } finally {
+        srv.mockStatePayload = prevMock45 || null;
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
