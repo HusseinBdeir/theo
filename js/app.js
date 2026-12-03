@@ -6965,6 +6965,8 @@
         return;
       }
 
+      if (S.handleQuickPairPushAction && S.handleQuickPairPushAction(e.target)) return;
+
       const quickToggleBtn = e.target.closest('[data-pair-toggle-link-box]');
       if (quickToggleBtn) {
         S.showQuickPairLinkFallback = !S.showQuickPairLinkFallback;
@@ -8559,7 +8561,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=128', { updateViaCache: 'none' })
+        .register('sw.js?v=129', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

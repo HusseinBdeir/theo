@@ -4157,6 +4157,7 @@
   }
 
   async function finalizeInteractivePairSuccess(parsed) {
+    stopPushPairChallenge();
     if (!S.applyPairPayloadToPrefs(parsed)) return false;
     refreshCloudConfig();
     resetTransportsForFreshPairing();
@@ -4218,6 +4219,126 @@
     } finally {
       if (timer) clearTimeout(timer);
       pairClaimInFlight = false;
+    }
+  }
+
+  let activePushPair = null;
+
+  function renderPushPairBoxInCard(card) {
+    if (!card) return;
+    const box = card.querySelector('[data-pair-push-box]');
+    if (!box) return;
+    if (!activePushPair) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    const remSec = Math.max(0, Math.ceil((activePushPair.expiresAt - Date.now()) / 1000));
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="quick-pair-push-num tabular-nums">${S.esc(activePushPair.matchNumber)}</div>
+      <div class="quick-pair-push-meta">
+        <div><strong>Tap ${S.esc(activePushPair.matchNumber)} in Authenticator</strong></div>
+        <div class="meta-timestamp">${remSec > 0 ? `Waiting for phone approval · ${remSec}s` : 'Request expired'}</div>
+      </div>
+      <button type="button" class="btn-ghost-sm" data-pair-push-cancel>Cancel</button>
+    `;
+  }
+
+  function stopPushPairChallenge() {
+    if (activePushPair) {
+      if (activePushPair.pollTimer) clearTimeout(activePushPair.pollTimer);
+      if (activePushPair.tickTimer) clearInterval(activePushPair.tickTimer);
+    }
+    activePushPair = null;
+    for (const card of document.querySelectorAll('.quick-pair-card')) {
+      renderPushPairBoxInCard(card);
+    }
+  }
+
+  async function startPushPairChallenge(cardEl) {
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) {
+      S.showToast('Headless quarantine active');
+      return false;
+    }
+    const httpBase = getEdgeHttpBaseUrl();
+    if (!httpBase) {
+      S.showToast('Edge Relay URL is not configured');
+      return false;
+    }
+    stopPushPairChallenge();
+    const btn = cardEl?.querySelector('[data-pair-push-start]');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(`${httpBase}/pair/push-start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ app: 'theo' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 404 || data?.noPushDevice) {
+        for (const b of document.querySelectorAll('[data-pair-push-start]')) b.hidden = true;
+        S.showToast(data?.error || 'Enable Push in Authenticator Settings or enter a 6-digit code.');
+        return false;
+      }
+      if (!res.ok || !data?.ok || !data?.challengeId) {
+        S.showToast(data?.error || 'Could not start phone approval');
+        return false;
+      }
+      const state = {
+        challengeId: String(data.challengeId),
+        claimSecret: String(data.claimSecret || ''),
+        matchNumber: String(data.matchNumber || ''),
+        expiresAt: Number(data.expiresAt || Date.now() + 60000),
+        pollTimer: null,
+        tickTimer: null
+      };
+      activePushPair = state;
+      const updateAll = () => {
+        for (const c of document.querySelectorAll('.quick-pair-card')) renderPushPairBoxInCard(c);
+      };
+      updateAll();
+      state.tickTimer = setInterval(() => {
+        if (activePushPair !== state) return;
+        updateAll();
+        if (Date.now() >= state.expiresAt) {
+          stopPushPairChallenge();
+          S.showToast('Phone approval timed out');
+        }
+      }, 1000);
+      const pollOnce = async () => {
+        if (activePushPair !== state) return;
+        try {
+          const pRes = await fetch(`${httpBase}/pair/push-poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ app: 'theo', challengeId: state.challengeId, claimSecret: state.claimSecret })
+          });
+          const pJson = await pRes.json().catch(() => ({}));
+          if (activePushPair !== state) return;
+          if (pJson?.status === 'approved' && pJson?.bundle) {
+            stopPushPairChallenge();
+            const parsed = S.decodePairTokenString(pJson.bundle);
+            if (parsed) await finalizeInteractivePairSuccess(parsed);
+            return;
+          }
+          if (pJson?.status === 'denied' || pJson?.status === 'expired' || pJson?.status === 'claimed') {
+            stopPushPairChallenge();
+            S.showToast(pJson.status === 'denied' ? 'Approval denied on phone' : 'Phone approval expired');
+            return;
+          }
+        } catch {}
+        if (activePushPair === state && Date.now() < state.expiresAt) {
+          state.pollTimer = setTimeout(pollOnce, 1500);
+        }
+      };
+      state.pollTimer = setTimeout(pollOnce, 1500);
+      return true;
+    } catch {
+      S.showToast('Could not reach Edge Relay');
+      return false;
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -5054,10 +5175,12 @@
           <button type="button" class="btn-brass-sm quick-pair-btn" data-pair-code-submit>Connect</button>
         </div>
         <div class="quick-pair-subrow">
+          <button type="button" class="btn-brass-sm" data-pair-push-start>Approve on Phone</button>
           <button type="button" class="btn-ghost-sm" data-pair-paste-clipboard>Paste Pair Link</button>
           <button type="button" class="btn-ghost-sm" data-pair-toggle-link-box>${showQuickPairLinkFallback ? 'Hide Link Box' : 'Type / Paste Manually'}</button>
           <button type="button" class="btn-ghost-sm" data-download-pc-setup="1">⬇ Download PC Setup</button>
         </div>
+        <div class="quick-pair-push-box" data-pair-push-box hidden></div>
         <div class="quick-pair-manual" data-pair-manual-wrap ${showQuickPairLinkFallback ? '' : 'hidden'}>
           <input
             type="text"
@@ -5676,6 +5799,14 @@
     calcAttachmentsPayloadChars,
     canonicalizeInlinePreviewPathClient,
     claimSixDigitPairCode,
+    startPushPairChallenge,
+    stopPushPairChallenge,
+    handleQuickPairPushAction(el) {
+      if (el?.closest?.('[data-pair-push-cancel]')) { stopPushPairChallenge(); return true; }
+      const startBtn = el?.closest?.('[data-pair-push-start]');
+      if (startBtn) { startPushPairChallenge(startBtn.closest('.quick-pair-card')); return true; }
+      return false;
+    },
     cleanTargetThreadId,
     clearActiveFleetSetupQr,
     closeAccountSignInModal,

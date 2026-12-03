@@ -6028,6 +6028,38 @@ html[data-theme="light"] .code-diff-stat .diff-add {
   flex-wrap: wrap;
 }
 
+.quick-pair-push-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--brass-glow);
+}
+
+.quick-pair-push-box[hidden] {
+  display: none !important;
+}
+
+.quick-pair-push-num {
+  font-size: var(--fs-xl);
+  font-weight: 800;
+  color: var(--brass);
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+}
+
+.quick-pair-push-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+}
+
 .pair-code-live-banner {
   margin: 8px 0 4px;
   padding: 9px 12px;

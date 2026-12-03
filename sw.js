@@ -1,7 +1,7 @@
 /* THEO PWA Service Worker, v127 (2026-12-03).
    App shell: network-first (cache: no-cache) for HTML/JS/CSS, cache-first for static assets.
    Web Push: RFC 8291 aes128gcm push listener + synchronous in-memory & serialized push deduplication + W3C Badging API (navigator.setAppBadge) + durable Cache Storage & postMessage notificationclick handoff. */
-const CACHE_NAME = 'theo-remote-v128';
+const CACHE_NAME = 'theo-remote-v129';
 const NAV_CACHE = 'theo-nav-handoff-v1';
 const PENDING_NAV_URL = './__theo_pending_nav.json';
 const LAST_PUSH_NAV_URL = './__theo_last_push_nav.json';
@@ -50,23 +50,23 @@ function checkAndMarkInMemoryNotif(tag, title) {
 const CORE_SHELL = [
   './',
   './index.html',
-  './css/theo.css?v=128',
-  './js/endpoints.js?v=128',
-  './js/models.js?v=128',
-  './js/transport.js?v=128',
-  './js/sidebar.js?v=128',
-  './js/inspector.js?v=128',
-  './js/chat.js?v=128',
-  './js/views.js?v=128',
-  './js/app.js?v=128',
-  './manifest.json?v=128'
+  './css/theo.css?v=129',
+  './js/endpoints.js?v=129',
+  './js/models.js?v=129',
+  './js/transport.js?v=129',
+  './js/sidebar.js?v=129',
+  './js/inspector.js?v=129',
+  './js/chat.js?v=129',
+  './js/views.js?v=129',
+  './js/app.js?v=129',
+  './manifest.json?v=129'
 ];
 
 const OPTIONAL_SHELL = [
-  './icon.svg?v=128',
-  './icon-180.png?v=128',
-  './icon-192.png?v=128',
-  './icon-512.png?v=128',
+  './icon.svg?v=129',
+  './icon-180.png?v=129',
+  './icon-192.png?v=129',
+  './icon-512.png?v=129',
   './brand/theo-wordmark-dark.svg',
   './brand/theo-wordmark-light.svg',
   './brand/theo-mark-on-dark.svg'
