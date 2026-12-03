@@ -15085,6 +15085,29 @@ mark.chat-search-mark.is-current {
   height: 13px;
 }
 
+/* v133: Tap-to-copy inline code pills in assistant replies (subtle in-place flash, 0px shift) */
+#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code) {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+@media (hover: hover) {
+  #view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover {
+    background: var(--tint-1);
+  }
+}
+
+#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active {
+  background: var(--tint-2);
+}
+
+#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code.is-copied,
+#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code.is-copied:hover {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+}
+
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own
    title bar (drag region, app icon, search) beside the minimise / maximise / close buttons. */
 .wco-titlebar {

@@ -3213,10 +3213,40 @@
   if (typeof document !== 'undefined' && !window.__theoChatCopyListenersInstalled) {
     window.__theoChatCopyListenersInstalled = true;
     document.addEventListener('click', (ev) => {
+      if (S.isPinLocked?.()) return;
       const copyTurnBtn = ev.target?.closest?.('[data-copy-turn]');
       const copyCodeBtn = !copyTurnBtn ? ev.target?.closest?.('[data-copy-code-block]') : null;
       const btn = copyTurnBtn || copyCodeBtn;
-      if (!btn) return;
+      if (!btn) {
+        const inlineCodeEl = ev.target?.closest?.('#chat-stream .turn-bubble.assistant .turn-text .md-inline-code');
+        if (!inlineCodeEl) return;
+        if (inlineCodeEl.closest('a, button, summary, [role="button"]')) return;
+        const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+        if (sel && !sel.isCollapsed && String(sel.toString() || '').length > 0) return;
+        const inlinePayload = inlineCodeEl.textContent || '';
+        if (!inlinePayload) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        writeClipboardText(inlinePayload).then((ok) => {
+          if (!ok) {
+            S.showToast?.('Could not copy to clipboard');
+            return;
+          }
+          if (!inlineCodeEl.isConnected) return;
+          const prevTimer = copyButtonResetTimers.get(inlineCodeEl);
+          if (prevTimer) clearTimeout(prevTimer);
+          inlineCodeEl.classList.add('is-copied');
+          inlineCodeEl.setAttribute('data-copied', '1');
+          const t = setTimeout(() => {
+            copyButtonResetTimers.delete(inlineCodeEl);
+            if (!inlineCodeEl.isConnected) return;
+            inlineCodeEl.classList.remove('is-copied');
+            inlineCodeEl.removeAttribute('data-copied');
+          }, 1400);
+          copyButtonResetTimers.set(inlineCodeEl, t);
+        });
+        return;
+      }
       ev.preventDefault();
       ev.stopPropagation();
       let payload = '';

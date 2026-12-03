@@ -16230,7 +16230,21 @@ async function main() {
               createdAt: new Date(now44 - 5000).toISOString()
             },
             { id: 'u-44c', role: 'user', text: 'show sql', createdAt: new Date(now44 - 4000).toISOString() },
-            { id: 'a-44c', role: 'assistant', text: 'Run this:\n\n```sql\nSELECT 1;\n```', createdAt: new Date(now44 - 2000).toISOString() }
+            { id: 'a-44c', role: 'assistant', text: 'Run this:\n\n```sql\nSELECT 1;\n```', createdAt: new Date(now44 - 2000).toISOString() },
+            { id: 'u-44d', role: 'user', text: 'check `USER-NO-COPY` please', createdAt: new Date(now44 - 1500).toISOString() },
+            {
+              id: 'a-44d',
+              role: 'assistant',
+              text: 'Deployed Worker `7107f808` with flag `--until 2026-12-02`; see [`--docs`](https://example.com/docs).',
+              artifacts: [
+                {
+                  title: 'Walkthrough',
+                  summary: 'Summary with `SUMMARY-NO-COPY`',
+                  content: 'Body token `ART-BODY-TOKEN`.'
+                }
+              ],
+              createdAt: new Date(now44 - 1000).toISOString()
+            }
           ]
         }
       };
@@ -16289,20 +16303,96 @@ async function main() {
             const stream = document.getElementById('chat-stream');
             const turnBtn = stream?.querySelector('[data-copy-turn]');
             const codeBtn = stream?.querySelector('[data-copy-code-block]');
-            const titleCount = stream?.querySelectorAll('[data-copy-turn][title], [data-copy-code-block][title]')?.length || 0;
+            const titleCount = stream?.querySelectorAll('[data-copy-turn][title], [data-copy-code-block][title], .md-inline-code[title]')?.length || 0;
             turnBtn?.click();
             await new Promise((r) => setTimeout(r, 30));
             const turnBtnCopiedCls = Boolean(turnBtn?.classList.contains('is-copied'));
             codeBtn?.click();
             await new Promise((r) => setTimeout(r, 30));
             const codeBtnCopiedCls = Boolean(codeBtn?.classList.contains('is-copied'));
+
+            const toastCountBefore = document.querySelectorAll('#toast-stack .toast').length;
+            const inlineCodes = Array.from(stream?.querySelectorAll('.turn-bubble.assistant .turn-text .md-inline-code') || []);
+            const workerCode = inlineCodes.find((el) => el.textContent === '7107f808');
+            const flagCode = inlineCodes.find((el) => el.textContent === '--until 2026-12-02');
+            const linkCode = inlineCodes.find((el) => el.textContent === '--docs');
+            const artBodyCode = stream?.querySelector('.vs-artifact-body.turn-text .md-inline-code');
+            const artSummaryCode = stream?.querySelector('.vs-artifact-summary .md-inline-code');
+            const userCode = stream?.querySelector('.turn-bubble.user .md-inline-code');
+            linkCode?.closest('a')?.addEventListener('click', (e) => e.preventDefault(), { once: true });
+
+            const rectBefore = workerCode?.getBoundingClientRect();
+            workerCode?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const rectAfter = workerCode?.getBoundingClientRect();
+            const workerWidthDelta = rectBefore && rectAfter ? Math.abs(rectAfter.width - rectBefore.width) : -1;
+            const workerHeightDelta = rectBefore && rectAfter ? Math.abs(rectAfter.height - rectBefore.height) : -1;
+            const workerCopiedCls = Boolean(workerCode?.classList.contains('is-copied') && workerCode?.getAttribute('data-copied') === '1');
+            const workerTextUnchanged = workerCode?.textContent === '7107f808';
+
+            flagCode?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const flagCopiedCls = Boolean(flagCode?.classList.contains('is-copied'));
+
+            artBodyCode?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const artBodyCopiedCls = Boolean(artBodyCode?.classList.contains('is-copied'));
+
+            const copiedCountBeforeIgnored = copied.length;
+            linkCode?.click();
+            artSummaryCode?.click();
+            userCode?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const ignoredCopiedDelta = copied.length - copiedCountBeforeIgnored;
+
+            // Non-collapsed selection guard
+            let selIgnoredDelta = -1;
+            if (flagCode && flagCode.firstChild && typeof window.getSelection === 'function') {
+              const range = document.createRange();
+              range.setStart(flagCode.firstChild, 0);
+              range.setEnd(flagCode.firstChild, 5);
+              const sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+              const beforeSel = copied.length;
+              flagCode.click();
+              await new Promise((r) => setTimeout(r, 30));
+              selIgnoredDelta = copied.length - beforeSel;
+              sel.removeAllRanges();
+            }
+
+            // Highlighted <mark class="chat-search-hit"> child preservation
+            let markPreserved = false;
+            let markCopiedVal = '';
+            if (workerCode) {
+              workerCode.innerHTML = '<mark class="chat-search-hit">7107</mark>f808';
+              const beforeMark = copied.length;
+              workerCode.click();
+              await new Promise((r) => setTimeout(r, 30));
+              markPreserved = Boolean(workerCode.querySelector('mark.chat-search-hit'));
+              markCopiedVal = copied.length > beforeMark ? copied[copied.length - 1] : '';
+            }
+
+            const toastCountAfter = document.querySelectorAll('#toast-stack .toast').length;
+
             return {
               hasTurnBtn: Boolean(turnBtn),
               hasCodeBtn: Boolean(codeBtn),
               titleCount,
               copied,
               turnBtnCopiedCls,
-              codeBtnCopiedCls
+              codeBtnCopiedCls,
+              workerWidthDelta,
+              workerHeightDelta,
+              workerCopiedCls,
+              workerTextUnchanged,
+              flagCopiedCls,
+              artBodyCopiedCls,
+              ignoredCopiedDelta,
+              selIgnoredDelta,
+              markPreserved,
+              markCopiedVal,
+              toastAdded: toastCountAfter - toastCountBefore
             };
           } finally {
             if (origWrite && navigator.clipboard) navigator.clipboard.writeText = origWrite;
@@ -16310,20 +16400,50 @@ async function main() {
         })()`);
         assert.strictEqual(copyRes44.hasTurnBtn, true, 'Assistant turn must render [data-copy-turn] button');
         assert.strictEqual(copyRes44.hasCodeBtn, true, 'Fenced code block must render [data-copy-code-block] button');
-        assert.strictEqual(copyRes44.titleCount, 0, 'Copy buttons must have zero native [title] attributes');
+        assert.strictEqual(copyRes44.titleCount, 0, 'Copy controls and inline code pills must have zero native [title] attributes');
         assert.strictEqual(copyRes44.copied[0], 'EA8W-WH4E-4873', 'Assistant copy must exclude "Ran..." tool text, pre-tool narration, and surrounding backticks');
         assert.strictEqual(copyRes44.copied[1], 'SELECT 1;', 'Code block copy button must copy exact inner fenced code');
+        assert.strictEqual(copyRes44.copied[2], '7107f808', 'Inline code pill click must copy exact token text');
+        assert.strictEqual(copyRes44.copied[3], '--until 2026-12-02', 'Inline code pill with spaces/flags must copy exact text');
+        assert.strictEqual(copyRes44.copied[4], 'ART-BODY-TOKEN', 'Inline code pill inside .vs-artifact-body.turn-text must copy exact text');
         assert.strictEqual(copyRes44.turnBtnCopiedCls, true);
         assert.strictEqual(copyRes44.codeBtnCopiedCls, true);
+        assert.strictEqual(copyRes44.workerCopiedCls, true);
+        assert.strictEqual(copyRes44.workerTextUnchanged, true);
+        assert.strictEqual(copyRes44.workerWidthDelta, 0, 'Inline code copied flash must cause 0px width shift');
+        assert.strictEqual(copyRes44.workerHeightDelta, 0, 'Inline code copied flash must cause 0px height shift');
+        assert.strictEqual(copyRes44.flagCopiedCls, true);
+        assert.strictEqual(copyRes44.artBodyCopiedCls, true);
+        assert.strictEqual(copyRes44.ignoredCopiedDelta, 0, 'Inline code inside links, artifact summary, or user turns must not tap-copy');
+        assert.strictEqual(copyRes44.selIgnoredDelta, 0, 'Non-collapsed text selection across inline code must not hijack click to copy');
+        assert.strictEqual(copyRes44.markPreserved, true, 'Tap-to-copy must preserve child <mark class="chat-search-hit"> nodes');
+        assert.strictEqual(copyRes44.markCopiedVal, '7107f808', 'Tap-to-copy with <mark> highlight must still copy exact textContent');
+        assert.strictEqual(copyRes44.toastAdded, 0, 'Inline code tap-to-copy must not spam toast notifications');
 
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         const mob44 = await evalJs(`(async () => {
           await new Promise((r) => setTimeout(r, 40));
-          return { over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+          const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          const mobCopied = [];
+          try {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText = async (t) => { mobCopied.push(String(t)); };
+            }
+            const pill = document.querySelector('#chat-stream .turn-bubble.assistant .turn-text .md-inline-code');
+            pill?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            return {
+              over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+              mobCopied
+            };
+          } finally {
+            if (origWrite && navigator.clipboard) navigator.clipboard.writeText = origWrite;
+          }
         })()`);
         assert.strictEqual(mob44.over390, 0, 'Mobile 390x844 copy buttons view must have 0px overflow');
+        assert.strictEqual(mob44.mobCopied.length, 1, 'Mobile 390x844 tap on inline code pill must copy');
 
-        console.log('[PASS] Adversarial #44: Assistant response copy button & fenced code block copy button verified (0px mobile overflow)');
+        console.log('[PASS] Adversarial #44: Assistant response copy, fenced code copy & inline code tap-to-copy verified (0px mobile overflow)');
       } finally {
         srv.mockStatePayload = prevMock44 || null;
       }
