@@ -2819,7 +2819,7 @@
     let ico = 'File';
     let icoCls = '';
     const extProbe = `${clean} ${href.split('?')[0]}`;
-    if (/\.md(#|$|\s)/i.test(extProbe)) {
+    if (/\.(md|markdown|mdx)(#|$|\s)/i.test(extProbe)) {
       ico = 'M↓';
       icoCls = ' md';
     } else if (/\.py(#|$|\s)/i.test(extProbe)) {
@@ -2846,7 +2846,7 @@
     } else if (/\.(pptx|ppsx|pptm)(#|$|\s)/i.test(extProbe)) {
       ico = 'PPT';
       icoCls = ' ppt';
-    } else if (/\.(xlsx|xlsm|xls|xlsb|csv|tsv)(#|$|\s)/i.test(extProbe)) {
+    } else if (/\.(xlsx|xlsm|xls|xlsb|ods|csv|tsv)(#|$|\s)/i.test(extProbe)) {
       ico = 'XLS';
       icoCls = ' xls';
     } else if (/\.(docx?)(#|$|\s)/i.test(extProbe)) {
@@ -2855,7 +2855,13 @@
     } else if (/\.(html?|xhtml)(#|$|\s)/i.test(extProbe)) {
       ico = 'HTML';
       icoCls = ' html';
-    } else if (/\.(css|svg)(#|$|\s)/i.test(extProbe)) {
+    } else if (/\.svg(#|$|\s)/i.test(extProbe)) {
+      ico = 'SVG';
+      icoCls = ' css';
+    } else if (/\.(png|jpe?g|gif|webp|bmp|ico|avif)(#|$|\s)/i.test(extProbe)) {
+      ico = 'IMG';
+      icoCls = ' css';
+    } else if (/\.css(#|$|\s)/i.test(extProbe)) {
       ico = '<>';
       icoCls = ' css';
     }
@@ -2871,7 +2877,7 @@
     } else if (href) {
       previewTarget = href;
     } else if (
-      /\.(md|py|js|jsx|ts|tsx|cjs|mjs|json|css|html?|xhtml|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|csv|tsv|docx?|png|jpe?g|webp)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?|$)/i.test(
+      /\.(md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|html?|xhtml|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|png|jpe?g|gif|webp|bmp|ico|avif)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?|$)/i.test(
         clean
       )
     ) {
@@ -2958,7 +2964,7 @@
     );
     // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
     src = src.replace(
-      /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|csv|tsv|docx?|md|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|webp)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+      /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
       (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
     );
     // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
@@ -2978,7 +2984,7 @@
       const trimmedCode = String(code || '').trim();
       if (
         !/[\s"'`<>|;&$]/.test(trimmedCode) &&
-        /\.(html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|csv|tsv|docx?)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?$/i.test(
+        /\.(html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?$/i.test(
           trimmedCode
         )
       ) {
@@ -2991,7 +2997,7 @@
 
     // Convert bare deliverable filenames (e.g. "open aeg_clerk_assistant_prototype.html.") into clickable chips
     src = src.replace(
-      /(^|[\s(])(?!https?:\/\/|file:\/\/\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb))(?=$|[\s.,;:!?)\n])/gi,
+      /(^|[\s(])(?!https?:\/\/|file:\/\/\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg))(?=$|[\s.,;:!?)\n])/gi,
       (_, prefix, fileName) => `${prefix}${pushChip(fileName, fileName)}`
     );
 

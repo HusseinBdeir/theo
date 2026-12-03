@@ -130,10 +130,16 @@ function startStaticServer(rootDir) {
             res.end(JSON.stringify({ ok: false, error: 'Page 2 failed to rasterize' }));
             return;
           }
-          const isHtml = /\.html?$/i.test(reqPath);
-          const isPptx = /\.pptx$/i.test(reqPath);
+          const isHtml = /\.(html?|xhtml)$/i.test(reqPath);
+          const isPptx = /\.(pptx|ppsx|pptm)$/i.test(reqPath);
+          const isDocx = /\.(docx|doc)$/i.test(reqPath);
+          const isMd = /\.(md|markdown|mdx)$/i.test(reqPath);
+          const isSvg = /\.svg$/i.test(reqPath);
+          const isRasterImg = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(reqPath);
+          const isCsv = /\.(csv|tsv)$/i.test(reqPath);
           const isPdf = /\.pdf$/i.test(reqPath);
           const samplePngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+          const sampleSvgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#10b981"/></svg>', 'utf8').toString('base64');
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           if (isHtml) {
             res.end(JSON.stringify({
@@ -144,6 +150,53 @@ function startStaticServer(rootDir) {
               size: 1200,
               sourceHtml: '<!doctype html><html><body><h1>Demo Prototype</h1></body></html>',
               sandboxedHtml: '<!doctype html><html><body><h1 id="proto-h1">Demo Prototype</h1></body></html>'
+            }));
+          } else if (isDocx) {
+            res.end(JSON.stringify({
+              ok: true,
+              kind: 'docx',
+              sourceKind: 'ooxml-doc',
+              file: path.basename(reqPath),
+              relPath: reqPath,
+              size: 2048,
+              blocks: [
+                { type: 'heading', level: 1, text: 'Executive Word Brief' },
+                { type: 'p', text: 'Zero raw binary in Inspector preview.' },
+                { type: 'table', rows: [['Metric', 'Value'], ['EBITDA', '14.2%']] }
+              ]
+            }));
+          } else if (isMd) {
+            res.end(JSON.stringify({
+              ok: true,
+              kind: 'markdown',
+              file: path.basename(reqPath),
+              relPath: reqPath,
+              size: 512,
+              frontmatter: [{ key: 'title', val: 'Architecture Brief' }],
+              sourceHtml: '---\ntitle: Architecture Brief\n---\n# Clean Markdown Preview\n\nRendered in Inspector **Preview** mode.',
+              renderedHtml: '<h1>Clean Markdown Preview</h1><p>Rendered in Inspector <strong>Preview</strong> mode.</p>'
+            }));
+          } else if (isSvg || isRasterImg) {
+            res.end(JSON.stringify({
+              ok: true,
+              kind: 'image',
+              isSvg,
+              file: path.basename(reqPath),
+              relPath: reqPath,
+              size: 256,
+              imageDataUri: isSvg ? `data:image/svg+xml;base64,${sampleSvgB64}` : `data:image/png;base64,${samplePngB64}`,
+              sourceHtml: isSvg ? '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>' : undefined
+            }));
+          } else if (isCsv) {
+            res.end(JSON.stringify({
+              ok: true,
+              kind: 'spreadsheet',
+              isCsvTsv: true,
+              file: path.basename(reqPath),
+              relPath: reqPath,
+              size: 256,
+              sourceHtml: 'Entity,Revenue\nWTC,125000\n',
+              sheets: [{ name: 'CSV', rowCount: 2, colCount: 2, totalRowsInSheet: 2, grid: [[{ t: 'Entity' }, { t: 'Revenue' }], [{ t: 'WTC' }, { t: '125000', a: 'right' }]] }]
             }));
           } else {
             res.end(JSON.stringify({
@@ -16798,6 +16851,78 @@ async function main() {
       } finally {
         srv.mockStatePayload = prevMock45 || null;
       }
+    }
+
+    // Adversarial Check #46: v135 No-Raw-Source Rich Previews (.pdf, .docx, .md, .svg, .csv, .png) default to Preview
+    {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      const richPreviewProbe = await evalJs(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const host = document.createElement('div');
+        host.id = 'p46-chip-host';
+        host.style.cssText = 'position:fixed;bottom:8px;left:8px;z-index:9999;display:flex;gap:4px';
+        const targets = [
+          'Reports/investment-study/study_v2.pdf',
+          'Reports/board_brief.docx',
+          'Reports/architecture.md',
+          'Reports/chart.svg',
+          'Reports/metrics.csv',
+          'Reports/preview.png'
+        ];
+        targets.forEach((t) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-preview-file', t);
+          btn.textContent = t;
+          host.appendChild(btn);
+        });
+        document.body.appendChild(host);
+
+        const clickAndInspect = async (target, checkFn) => {
+          const el = host.querySelector('[data-preview-file="' + target + '"]');
+          el.click();
+          for (let i = 0; i < 40; i++) {
+            await wait(35);
+            if (checkFn()) break;
+          }
+          const body = document.getElementById('ide-inspector-body');
+          const sub = document.getElementById('ide-inspector-subbar');
+          const activeMode = sub?.querySelector('.insp-mini-btn.active[data-insp-view-mode]')?.getAttribute('data-insp-view-mode') || '';
+          const hasCodeSurface = Boolean(body?.querySelector('.insp-code-surface'));
+          const inlineSvgCount = body ? body.querySelectorAll('svg').length : -1;
+          const overflow = document.documentElement.scrollWidth - window.innerWidth;
+          return {
+            target,
+            activeMode,
+            hasCodeSurface,
+            inlineSvgCount,
+            overflow,
+            ok: Boolean(checkFn())
+          };
+        };
+
+        try {
+          const resPdf = await clickAndInspect('Reports/investment-study/study_v2.pdf', () => Boolean(document.querySelector('#ide-inspector-body .insp-page-card img')));
+          const resDocx = await clickAndInspect('Reports/board_brief.docx', () => (document.querySelector('#ide-inspector-body .insp-doc-card')?.textContent || '').includes('Executive Word Brief'));
+          const resMd = await clickAndInspect('Reports/architecture.md', () => Boolean(document.querySelector('#ide-inspector-body .insp-doc-fm-pill')) && (document.querySelector('#ide-inspector-body .insp-doc-card')?.textContent || '').includes('Clean Markdown Preview'));
+          const resSvg = await clickAndInspect('Reports/chart.svg', () => Boolean(document.querySelector('#ide-inspector-body .insp-page-card img[src^="data:image/svg+xml;base64,"]')));
+          const resCsv = await clickAndInspect('Reports/metrics.csv', () => Boolean(document.querySelector('#ide-inspector-body .insp-sheet-grid')));
+          const resPng = await clickAndInspect('Reports/preview.png', () => Boolean(document.querySelector('#ide-inspector-body .insp-page-card img[src^="data:image/png;base64,"]')));
+          return { resPdf, resDocx, resMd, resSvg, resCsv, resPng };
+        } finally {
+          host.remove();
+        }
+      })()`);
+
+      for (const key of ['resPdf', 'resDocx', 'resMd', 'resSvg', 'resCsv', 'resPng']) {
+        const item = richPreviewProbe[key];
+        assert.strictEqual(item.ok, true, `${key} (${item.target}) must render rich preview DOM`);
+        assert.strictEqual(item.activeMode, 'preview', `${key} must default to Preview tab`);
+        assert.strictEqual(item.hasCodeSurface, false, `${key} must not show raw .insp-code-surface on click`);
+        assert.strictEqual(item.overflow, 0, `${key} must have 0px overflow`);
+      }
+      assert.strictEqual(richPreviewProbe.resSvg.inlineSvgCount, 0, 'SVG preview must render strictly inside <img> without inline <svg>');
+      console.log('[PASS] Adversarial #46: v135 Rich Previews (.pdf, .docx, .md, .svg, .csv, .png) default to Preview with 0px overflow');
     }
 
     // Final error & network quarantine assertions (#21)

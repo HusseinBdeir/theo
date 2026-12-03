@@ -49,8 +49,103 @@
     if (/\.(html?|xhtml)$/i.test(s)) return 'html';
     if (/\.pdf$/i.test(s)) return 'pdf';
     if (/\.(pptx|ppsx|pptm)$/i.test(s)) return 'pptx';
-    if (/\.(xlsx|xlsm|xls|xlsb|csv|tsv)$/i.test(s)) return 'spreadsheet';
+    if (/\.(docx|doc)$/i.test(s)) return 'docx';
+    if (/\.(md|markdown|mdx)$/i.test(s)) return 'markdown';
+    if (/\.(xlsx|xlsm|xls|xlsb|ods|csv|tsv)$/i.test(s)) return 'spreadsheet';
+    if (/\.(svg|png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(s)) return 'image';
     return '';
+  }
+
+  function uint8ToBase64Client(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function guessImageMimeClient(filePath) {
+    const ext = String(filePath || '').split('.').pop().toLowerCase();
+    const map = {
+      svg: 'image/svg+xml',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      bmp: 'image/bmp',
+      ico: 'image/x-icon',
+      avif: 'image/avif'
+    };
+    return map[ext] || 'image/png';
+  }
+
+  function parseFrontmatterClient(mdText) {
+    const src = String(mdText || '');
+    const match = src.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!match) return { frontmatter: [], body: src };
+    const fm = [];
+    for (const line of match[1].split(/\r?\n/)) {
+      const kv = /^([A-Za-z0-9_.-]+)\s*:\s*(.+)$/.exec(line.trim());
+      if (kv) {
+        fm.push({
+          key: kv[1],
+          val: kv[2].replace(/^["']|["']$/g, '').trim()
+        });
+      }
+    }
+    return { frontmatter: fm, body: src.slice(match[0].length) };
+  }
+
+  function normalizeFrontmatterEntriesClient(rawFm) {
+    if (Array.isArray(rawFm)) {
+      return rawFm.filter((it) => it && it.key && it.val !== undefined && it.val !== '');
+    }
+    if (rawFm && typeof rawFm === 'object') {
+      return Object.entries(rawFm)
+        .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map(([key, val]) => ({ key, val: String(val) }));
+    }
+    return [];
+  }
+
+  function parseDelimitedTextClient(text, delimiter) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const rows = [];
+    for (let i = 0; i < lines.length && rows.length < 250; i++) {
+      if (i === lines.length - 1 && lines[i] === '') continue;
+      const line = lines[i];
+      const cells = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let j = 0; j < line.length; j++) {
+        const ch = line[j];
+        if (ch === '"') {
+          if (inQuotes && line[j + 1] === '"') {
+            cur += '"';
+            j++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === delimiter && !inQuotes) {
+          cells.push(cur);
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur);
+      rows.push(cells.slice(0, 40).map((v) => ({ t: v, a: /^-?\d+(?:\.\d+)?%?$/.test(v.trim()) ? 'right' : 'left' })));
+    }
+    const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    return {
+      name: delimiter === '\t' ? 'TSV' : 'CSV',
+      rowCount: rows.length,
+      colCount,
+      totalRowsInSheet: lines.length,
+      grid: rows
+    };
   }
 
   function injectOpaqueStorageShimClient(rawHtml) {
@@ -139,8 +234,63 @@
           sandboxedHtml: injectOpaqueStorageShimClient(sourceHtml)
         };
       }
-      if (kind === 'pdf' || kind === 'pptx') {
-        const probeRel = kind === 'pptx' ? rel.replace(/\.(pptx|ppsx|pptm)$/i, '.pdf') : rel;
+      if (kind === 'markdown') {
+        const got = await tryVaultRaw(rel);
+        if (!got) return null;
+        const sourceHtml = new TextDecoder('utf-8', { fatal: false }).decode(got.buf);
+        const parsedFm = parseFrontmatterClient(sourceHtml);
+        return {
+          ok: true,
+          kind: 'markdown',
+          sourceKind: 'vault-r2',
+          file: rel.split('/').pop() || rel,
+          relPath: rel,
+          size: got.buf.length,
+          sourceHtml,
+          frontmatter: parsedFm.frontmatter
+        };
+      }
+      if (kind === 'image') {
+        const got = await tryVaultRaw(rel);
+        if (!got) return null;
+        const mime = guessImageMimeClient(rel);
+        const isSvg = mime === 'image/svg+xml';
+        return {
+          ok: true,
+          kind: 'image',
+          isSvg,
+          sourceKind: 'vault-r2',
+          file: rel.split('/').pop() || rel,
+          relPath: rel,
+          size: got.buf.length,
+          imageDataUri: `data:${mime};base64,${uint8ToBase64Client(got.buf)}`,
+          sourceHtml: isSvg ? new TextDecoder('utf-8', { fatal: false }).decode(got.buf) : undefined
+        };
+      }
+      if (kind === 'spreadsheet' && /\.(csv|tsv)$/i.test(rel)) {
+        const got = await tryVaultRaw(rel);
+        if (!got) return null;
+        const sourceHtml = new TextDecoder('utf-8', { fatal: false }).decode(got.buf);
+        const sheet = parseDelimitedTextClient(sourceHtml, /\.tsv$/i.test(rel) ? '\t' : ',');
+        return {
+          ok: true,
+          kind: 'spreadsheet',
+          isCsvTsv: true,
+          sourceKind: 'vault-r2',
+          file: rel.split('/').pop() || rel,
+          relPath: rel,
+          size: got.buf.length,
+          sourceHtml,
+          sheets: [sheet]
+        };
+      }
+      if (kind === 'pdf' || kind === 'pptx' || kind === 'docx') {
+        const probeRel =
+          kind === 'pptx'
+            ? rel.replace(/\.(pptx|ppsx|pptm)$/i, '.pdf')
+            : kind === 'docx'
+              ? rel.replace(/\.(docx|doc)$/i, '.pdf')
+              : rel;
         const got = await tryVaultRaw(probeRel);
         if (got && hasPdfMagicHeaderClient(got.buf)) {
           const blob = new Blob([got.buf], { type: 'application/pdf' });
@@ -159,19 +309,24 @@
             rawBytes: got.buf
           };
         }
-        if (kind === 'pptx') {
-          const rawPpt = await tryVaultRaw(rel);
-          if (rawPpt) {
+        if (kind === 'pptx' || kind === 'docx') {
+          const rawOffice = await tryVaultRaw(rel);
+          if (rawOffice) {
             return {
               ok: true,
-              kind: 'pptx',
+              kind,
               sourceKind: 'vault-r2-download',
               file: rel.split('/').pop() || rel,
               downloadFile: rel.split('/').pop() || rel,
-              rawMime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              rawMime:
+                kind === 'pptx'
+                  ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+                  : /\.docx$/i.test(rel)
+                    ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                    : 'application/msword',
               relPath: rel,
-              size: rawPpt.buf.length,
-              rawBytes: rawPpt.buf
+              size: rawOffice.buf.length,
+              rawBytes: rawOffice.buf
             };
           }
         }
@@ -359,6 +514,13 @@
       pos += c.length;
     }
     const decoded = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+    if (firstPayload.kind === 'markdown') {
+      return {
+        ...firstPayload,
+        chunked: false,
+        renderedHtml: decoded
+      };
+    }
     return {
       ...firstPayload,
       chunked: false,
@@ -382,7 +544,7 @@
     const pageKey = `${cacheKey}::p${page}`;
 
     if (!forceRefresh) {
-      if (kind === 'pdf' || kind === 'pptx') {
+      if (kind === 'pdf' || kind === 'pptx' || kind === 'docx') {
         const cachedPage = deliverablePageCache.get(pageKey);
         if (cachedPage && cachedPage.ok) return cachedPage;
       } else {
@@ -435,7 +597,7 @@
           );
           const payload = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
           if (payload && typeof payload === 'object' && ('ok' in payload || 'error' in payload)) {
-            if (payload.ok && payload.chunked && payload.kind === 'html') {
+            if (payload.ok && payload.chunked && (payload.kind === 'html' || payload.kind === 'markdown')) {
               result = await reassembleChunkedDeliverable(
                 payload,
                 parsed.filePath,
@@ -482,7 +644,7 @@
         }
         deliverablePreviewCache.set(cacheKey, result);
       }
-      if (kind === 'pdf' || kind === 'pptx') {
+      if (kind === 'pdf' || kind === 'pptx' || kind === 'docx') {
         if (deliverablePageCache.size >= 80 && !deliverablePageCache.has(pageKey)) {
           const oldestP = deliverablePageCache.keys().next().value;
           if (oldestP) deliverablePageCache.delete(oldestP);
@@ -512,7 +674,7 @@
       !opts.batchRender &&
       result &&
       result.ok &&
-      (kind === 'pdf' || kind === 'pptx') &&
+      (kind === 'pdf' || kind === 'pptx' || kind === 'docx') &&
       Number(result.pageCount || 0) > page &&
       !result.blobUrl &&
       !deliverablePageCache.has(`${cacheKey}::p${page + 1}`) &&
@@ -1156,6 +1318,10 @@
       activeDeliverableSheetIdx = 0;
       if (opts.viewMode && ['preview', 'source', 'diff'].includes(opts.viewMode)) {
         S.prefs.inspectorViewMode = opts.viewMode;
+      } else {
+        const parsedNew = parsePreviewTargetClient(activeInspectorFileTarget);
+        const newKind = getDeliverableKindClient(parsedNew.filePath);
+        S.prefs.inspectorViewMode = newKind && !parsedNew.startLine ? 'preview' : 'source';
       }
     } else if (
       S.prefs.inspectorOpen &&
@@ -1374,7 +1540,7 @@
       const pageCacheKey = `${cacheKey}::p${activeDeliverablePage}`;
       const cached = cacheKey ? filePreviewCache.get(cacheKey) : null;
       const delivCached =
-        deliverableKind === 'pdf' || deliverableKind === 'pptx'
+        deliverableKind === 'pdf' || deliverableKind === 'pptx' || deliverableKind === 'docx'
           ? deliverablePageCache.get(pageCacheKey) || deliverablePreviewCache.get(cacheKey)
           : deliverablePreviewCache.get(cacheKey);
 
@@ -1399,7 +1565,7 @@
       if (!parsed.filePath) {
         paneEl.classList.remove('is-deliverable-wide', 'is-full-stage');
         if (subbarEl) subbarEl.hidden = true;
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Click any file chip in the conversation, change-set strip, or Git tab to inspect deliverables (HTML, PDF, PPTX, Excel), view source with <code class="md-inline-code">@L</code> line quoting, or review diffs.</div>`;
+        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Click any file chip in the conversation, change-set strip, or Git tab to inspect deliverables (PDF, Word, PPTX, Excel/CSV, Markdown, HTML, SVG/Images), view source with <code class="md-inline-code">@L</code> line quoting, or review diffs.</div>`;
         return;
       }
 
@@ -1413,7 +1579,12 @@
         (cached && cached.ok && typeof cached.content === 'string' && !cached.fallbackOnly) ||
           (delivCached && delivCached.ok && typeof delivCached.sourceHtml === 'string')
       );
-      const allowSourceTab = !deliverableKind || deliverableKind === 'html';
+      const allowSourceTab =
+        !deliverableKind ||
+        deliverableKind === 'html' ||
+        deliverableKind === 'markdown' ||
+        (deliverableKind === 'image' && Boolean(delivCached?.isSvg || /\.svg$/i.test(parsed.filePath))) ||
+        (deliverableKind === 'spreadsheet' && Boolean(delivCached?.isCsvTsv || /\.(csv|tsv)$/i.test(parsed.filePath)));
       const effectiveMode =
         S.prefs.inspectorViewMode === 'diff' && hasDiff
           ? 'diff'
@@ -1476,10 +1647,18 @@
           return;
         }
         const docMeta = deliverablePreviewCache.get(cacheKey);
-        if (!delivCached.ok && !(docMeta && docMeta.ok && (deliverableKind === 'pdf' || deliverableKind === 'pptx'))) {
+        if (
+          !delivCached.ok &&
+          !(docMeta && docMeta.ok && (deliverableKind === 'pdf' || deliverableKind === 'pptx' || deliverableKind === 'docx'))
+        ) {
           bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.esc(delivCached.error || 'Unable to preview deliverable.')}</div>`;
           return;
         }
+        const canOpenBridgeApp = Boolean(
+          (S.connMode === 'local' && S.localBridgeBase) ||
+            S.prefs.customBridgeUrl ||
+            (S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1)
+        );
         if (deliverableKind === 'html') {
           const existingFrame = bodyEl.querySelector('iframe.insp-html-frame');
           if (existingFrame && existingFrame.dataset.dlvKey === cacheKey) {
@@ -1492,6 +1671,43 @@
             fr.dataset.dlvKey = cacheKey;
             fr.srcdoc = String(delivCached.sandboxedHtml || delivCached.sourceHtml || '');
           }
+          return;
+        }
+        if (deliverableKind === 'markdown') {
+          const fmEntries = normalizeFrontmatterEntriesClient(delivCached.frontmatter);
+          const fmHtml = fmEntries.length
+            ? `<div class="insp-doc-fm">${fmEntries
+                .map((f) => `<span class="insp-doc-fm-pill"><strong>${S.esc(f.key)}:</strong> ${S.esc(f.val)}</span>`)
+                .join('')}</div>`
+            : '';
+          let mdBodyHtml = '';
+          if (delivCached.renderedHtml) {
+            mdBodyHtml = String(delivCached.renderedHtml);
+          } else if (delivCached.sourceHtml && typeof S.formatTurnMarkdown === 'function') {
+            const stripped = parseFrontmatterClient(delivCached.sourceHtml).body;
+            mdBodyHtml = S.formatTurnMarkdown(stripped);
+          } else {
+            mdBodyHtml = `<pre class="mono">${S.esc(delivCached.sourceHtml || '')}</pre>`;
+          }
+          const mdBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Markdown</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open App</button>` : ''}</span></div>`;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${mdBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card">${fmHtml}<div class="md-body">${mdBodyHtml}</div></div></div></div>`;
+          return;
+        }
+        if (deliverableKind === 'image') {
+          const widthStyle = activeDeliverableZoomPct > 0 ? ` style="width:${activeDeliverableZoomPct}%"` : '';
+          const imgStyle = activeDeliverableZoomPct > 0 ? ' style="width:100%"' : '';
+          const imgBarHtml = `
+            <div class="insp-deliverable-bar">
+              <span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)}${delivCached.isSvg ? ' · SVG' : ' · Image'}</span>
+              <span class="insp-deliverable-grp">
+                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out">−</button>
+                <button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button>
+                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in">+</button>
+                ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open App</button>` : ''}
+              </span>
+            </div>
+          `;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${imgBarHtml}<div class="insp-deck-stage"><div class="insp-page-card"${widthStyle}><img src="${S.esc(delivCached.imageDataUri || '')}" alt="${S.esc(delivCached.file || displayPath)}"${imgStyle}><div class="insp-page-cap">${S.esc(delivCached.file || displayPath)}</div></div></div></div>`;
           return;
         }
         if (deliverableKind === 'spreadsheet') {
@@ -1533,23 +1749,56 @@
           bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · ${sh.totalRowsInSheet || maxRows} rows</span><span class="insp-deliverable-grp"><button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open in Excel</button></span></div><div class="insp-sheet-tabs">${tabsHtml}</div><div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><thead>${hdrCols}</thead><tbody>${bodyRowsHtml}</tbody></table></div></div>`;
           return;
         }
-        // PDF or PPTX deck stage
+        if (
+          deliverableKind === 'docx' &&
+          !delivCached.blobUrl &&
+          !delivCached.pageImageBase64 &&
+          (Array.isArray(delivCached.blocks) || delivCached.sourceKind === 'vault-r2-download' || delivCached.legacyBinary || delivCached.unsupportedBinary)
+        ) {
+          const wordBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Word Document</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Word</button>` : ''}</span></div>`;
+          let docInnerHtml = '';
+          if (delivCached.sourceKind === 'vault-r2-download') {
+            docInnerHtml = `<div class="insp-empty">${S.esc(delivCached.file)} (${Math.round((delivCached.size || 0) / 1024)} KB) is stored in Memory Vault without a PDF twin. Connect to workstation or tap Download / Share above to open in Word.</div>`;
+          } else if (delivCached.legacyBinary || delivCached.unsupportedBinary) {
+            docInnerHtml = `<div class="insp-empty">${S.esc(delivCached.file || displayPath)} is a legacy binary Word (.doc) file — click Word or Download above to open it.</div>`;
+          } else if (!Array.isArray(delivCached.blocks) || delivCached.blocks.length === 0) {
+            docInnerHtml = `<div class="insp-empty">No readable paragraphs found in this document.</div>`;
+          } else {
+            docInnerHtml = delivCached.blocks
+              .map((blk) => {
+                if (!blk) return '';
+                if (blk.type === 'heading') {
+                  const tag = Number(blk.level || 2) <= 2 ? 'h2' : 'h3';
+                  return `<${tag} dir="auto">${S.esc(blk.text || '')}</${tag}>`;
+                }
+                if (blk.type === 'table' && Array.isArray(blk.rows)) {
+                  const trs = blk.rows
+                    .map(
+                      (rowCells) =>
+                        `<tr>${(Array.isArray(rowCells) ? rowCells : []).map((c) => `<td dir="auto">${S.esc(c)}</td>`).join('')}</tr>`
+                    )
+                    .join('');
+                  return `<div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><tbody>${trs}</tbody></table></div>`;
+                }
+                return `<p dir="auto">${S.esc(blk.text || '')}</p>`;
+              })
+              .join('');
+          }
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${wordBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card"><div class="md-body">${docInnerHtml}</div></div></div></div>`;
+          return;
+        }
+        // PDF, Word-PDF, or PPTX deck stage
         const unitLabel = deliverableKind === 'pptx' ? 'Slide' : 'Page';
         const pageMetaSrc = delivCached.ok ? delivCached : (deliverablePreviewCache.get(cacheKey) || delivCached);
         const pageCount = Math.max(1, Number(pageMetaSrc.pageCount || (Array.isArray(pageMetaSrc.slides) ? pageMetaSrc.slides.length : 1) || 1));
         const curPage = Math.max(1, Math.min(pageCount, activeDeliverablePage));
         activeDeliverablePage = curPage;
-        const canOpenBridgeApp = Boolean(
-          (S.connMode === 'local' && S.localBridgeBase) ||
-            S.prefs.customBridgeUrl ||
-            (S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1)
-        );
         if (!delivCached.blobUrl && delivCached.rawBytes instanceof Uint8Array && (delivCached.sourceKind === 'vault-r2-pdf' || deliverableKind === 'pdf')) {
           const freshBlob = new Blob([delivCached.rawBytes], { type: delivCached.rawMime || 'application/pdf' });
           delivCached.blobUrl = URL.createObjectURL(freshBlob);
           activeDeliverableBlobUrls.add(delivCached.blobUrl);
         }
-        const appBtnLabel = deliverableKind === 'pptx' ? 'PowerPoint' : 'Open App';
+        const appBtnLabel = deliverableKind === 'pptx' ? 'PowerPoint' : deliverableKind === 'docx' ? 'Word' : 'Open App';
         const barHtml = `
           <div class="insp-deliverable-bar">
             <span class="insp-deliverable-grp">
@@ -1620,16 +1869,21 @@
       }
 
       if (!cached) {
-        if (deliverableKind === 'html' && delivCached && delivCached.ok && delivCached.sourceHtml) {
-          // Allow instant Source view from already-loaded HTML deliverable
+        if (
+          (deliverableKind === 'html' || deliverableKind === 'markdown' || deliverableKind === 'image' || deliverableKind === 'spreadsheet') &&
+          delivCached &&
+          delivCached.ok &&
+          delivCached.sourceHtml
+        ) {
+          // Allow instant Source view from already-loaded deliverable
         } else {
           bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Loading preview for <span class="mono">${S.esc(displayPath)}</span>…</div>`;
           return;
         }
       }
 
-      if (cached && !cached.ok && !hasDiff) {
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.esc(cached.error || 'Unable to preview this file path.')}</div>`;
+      if (cached && (!cached.ok || cached.isBinary) && !hasDiff) {
+        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.esc(cached.isBinary ? 'Binary file — open in Preview or external app instead of raw source.' : cached.error || 'Unable to preview this file path.')}</div>`;
         return;
       }
 

@@ -4852,16 +4852,17 @@
         const fileTarget = previewFileEl.dataset.previewFile || '';
         const parsedClicked = S.parsePreviewTargetClient(fileTarget);
         const dlvKind = S.getDeliverableKindClient(parsedClicked.filePath);
+        const lineJumpAllowed =
+          parsedClicked.startLine > 0 &&
+          (!dlvKind || dlvKind === 'html' || dlvKind === 'markdown' || dlvKind === 'spreadsheet' || dlvKind === 'image');
         const viewMode =
           previewFileEl.dataset.previewMode === 'diff'
             ? 'diff'
-            : dlvKind && dlvKind !== 'html'
-              ? 'preview'
-              : parsedClicked.startLine > 0
-                ? 'source'
-                : dlvKind
-                  ? 'preview'
-                  : 'source';
+            : lineJumpAllowed
+              ? 'source'
+              : dlvKind
+                ? 'preview'
+                : 'source';
         if (fileTarget) {
           if (prefs.activeTab !== 'chat') switchTab('chat');
           S.setInspectorOpen(true, 'files', { fileTarget, viewMode });
@@ -8199,7 +8200,7 @@
         );
         const parsedCur = S.parsePreviewTargetClient(S.activeInspectorFileTarget);
         const dKind = S.getDeliverableKindClient(parsedCur.filePath);
-        if (!inField && (dKind === 'pdf' || dKind === 'pptx')) {
+        if (!inField && (dKind === 'pdf' || dKind === 'pptx' || dKind === 'docx')) {
           const sid = String(prefs.selectedThreadId || '').trim();
           const activeRow = (appState?.rows || []).find((r) => r && r.id === sid) || null;
           const wsId = S.resolveSessionWorkspaceContext(activeRow, threadsCache[sid] || null).wsId;
@@ -8359,7 +8360,7 @@
       if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
       const parsedCur = S.parsePreviewTargetClient(S.activeInspectorFileTarget);
       const dKind = S.getDeliverableKindClient(parsedCur.filePath);
-      if (dKind !== 'pdf' && dKind !== 'pptx') return;
+      if (dKind !== 'pdf' && dKind !== 'pptx' && dKind !== 'docx') return;
       const sid = String(prefs.selectedThreadId || '').trim();
       const activeRow = (appState?.rows || []).find((r) => r && r.id === sid) || null;
       const wsId = S.resolveSessionWorkspaceContext(activeRow, threadsCache[sid] || null).wsId;
@@ -8562,7 +8563,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=134', { updateViaCache: 'none' })
+        .register('sw.js?v=135', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
