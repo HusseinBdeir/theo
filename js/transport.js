@@ -1465,12 +1465,8 @@
       }
     }
     if (live.status !== 'working') {
-      turnEl.classList.remove('is-streaming');
-      if (thinkWrap) {
-        thinkWrap.classList.remove('is-streaming');
-        const lbl = thinkWrap.querySelector('.vs-thought-lbl');
-        if (lbl) lbl.textContent = 'Thought process';
-      }
+      S.renderChatView(false);
+      return;
     }
     if (wasNearBottom) {
       streamEl.scrollTop = streamEl.scrollHeight;

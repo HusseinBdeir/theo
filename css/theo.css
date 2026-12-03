@@ -2365,6 +2365,38 @@ html[data-theme="dark"] .turn-bubble.user {
   margin-top: 8px;
 }
 
+.turn-foot-assistant {
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.turn-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.13s ease, background 0.13s ease, border-color 0.13s ease;
+}
+
+.turn-copy-btn:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.turn-copy-btn.is-copied {
+  color: var(--emerald);
+}
+
 .turn-role {
   font-weight: 700;
   text-transform: uppercase;
@@ -2774,6 +2806,45 @@ html[data-theme="dark"] .vs-artifact-card {
   vertical-align: top;
 }
 
+.md-code-block {
+  position: relative;
+  margin: 4px 0;
+}
+
+.md-code-block > pre {
+  margin: 0;
+  padding-right: 36px;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  cursor: pointer;
+  z-index: 2;
+  transition: color 0.13s ease, border-color 0.13s ease;
+}
+
+.code-copy-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.code-copy-btn.is-copied {
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
+
 .turn-text pre {
   background: var(--bg-plate);
   color: var(--text-primary);
@@ -2820,6 +2891,8 @@ html[data-theme="dark"] .tools-details {
   justify-content: space-between;
   gap: 8px;
   list-style: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .tools-details summary::-webkit-details-marker {
@@ -7493,6 +7566,8 @@ html[data-theme="dark"] #view-chat .turn-bubble.user {
   padding: 2px 7px;
   border-radius: var(--r-sm);
   color: var(--text-muted);
+  user-select: none;
+  -webkit-user-select: none;
   transition: background 0.12s ease, color 0.12s ease;
 }
 
@@ -8909,6 +8984,7 @@ h1, h2, h3, .page-title, .section-title, .hero-headline {
   font-size: var(--fs-sm);
   color: var(--text-muted);
   user-select: none;
+  -webkit-user-select: none;
   transition: color 0.13s ease, background 0.13s ease;
 }
 

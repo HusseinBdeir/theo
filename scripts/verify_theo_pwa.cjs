@@ -16097,6 +16097,146 @@ async function main() {
       }
     }
 
+    // Adversarial #44: Assistant response copy button & fenced code copy button (#view-chat)
+    {
+      const now44 = Date.now();
+      const sid44 = 's44-copy';
+      const snap44 = {
+        generatedAt: now44,
+        device: { id: 'dev-44', name: 'Office PC' },
+        groups: [],
+        rows: [
+          {
+            id: sid44,
+            key: `antigravity:${sid44}`,
+            provider: 'antigravity',
+            deviceId: 'dev-44',
+            title: 'Accessing The Sandbox',
+            status: 'completed',
+            open: true,
+            at: now44
+          }
+        ]
+      };
+      const threads44 = {
+        [sid44]: {
+          id: sid44,
+          provider: 'antigravity',
+          messages: [
+            { id: 'u-44', role: 'user', text: 'whats the password?', createdAt: new Date(now44 - 25000).toISOString() },
+            {
+              id: 'a-44a',
+              role: 'assistant',
+              text: 'Let me check that first.',
+              toolCalls: [{ name: 'run_command', kind: 'command', label: 'Ran', summary: 'Read demo_passcode from aeg-cloudflare-demo.json' }],
+              createdAt: new Date(now44 - 20000).toISOString()
+            },
+            {
+              id: 'a-44b',
+              role: 'assistant',
+              text: '`EA8W-WH4E-4873`',
+              createdAt: new Date(now44 - 5000).toISOString()
+            },
+            { id: 'u-44c', role: 'user', text: 'show sql', createdAt: new Date(now44 - 4000).toISOString() },
+            { id: 'a-44c', role: 'assistant', text: 'Run this:\n\n```sql\nSELECT 1;\n```', createdAt: new Date(now44 - 2000).toISOString() }
+          ]
+        }
+      };
+
+      const prevMock44 = srv.mockStatePayload;
+      try {
+        srv.mockStatePayload = snap44;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((snapJson, threadsJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const threads = JSON.parse(threadsJson);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.theme = 'dark';
+          prefs.themeUserSet = true;
+          prefs.palette = 'graphite';
+          prefs.activeTab = 'chat';
+          prefs.composerMode = 'reply';
+          prefs.newSessionGroupId = '';
+          prefs.desktopWorkbenchBootV92 = true;
+          prefs.selectedThreadId = 's44-copy';
+          prefs.openEditorTabs = ['s44-copy'];
+          prefs.customBridgeUrl = originUrl;
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          window.__p44OldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(snap44))}, ${JSON.stringify(JSON.stringify(threads44))}, ${JSON.stringify(baseUrl)})`);
+
+        let ready44 = false;
+        for (let i = 0; i < 80 && !ready44; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          ready44 = await evalJs(`!window.__p44OldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-copy-turn]')) && Boolean(document.querySelector('#chat-stream [data-copy-code-block]'))`).catch(() => false);
+        }
+        if (!ready44) {
+          const diag44 = await evalJs(`({
+            oldPage: Boolean(window.__p44OldPage),
+            readyState: document.readyState,
+            prefs: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'),
+            turnCount: document.querySelectorAll('#chat-stream [data-copy-turn]').length,
+            codeCount: document.querySelectorAll('#chat-stream [data-copy-code-block]').length,
+            streamHtml: (document.getElementById('chat-stream')?.innerHTML || '').slice(0, 600)
+          })`).catch((e) => ({ err: String(e) }));
+          throw new Error('Adversarial #44 reload diag: ' + JSON.stringify(diag44));
+        }
+        assert.strictEqual(ready44, true, 'Adversarial #44 reload must render [data-copy-turn] and [data-copy-code-block]');
+
+        const copyRes44 = await evalJs(`(async () => {
+          const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          const copied = [];
+          try {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText = async (t) => { copied.push(String(t)); };
+            }
+            const stream = document.getElementById('chat-stream');
+            const turnBtn = stream?.querySelector('[data-copy-turn]');
+            const codeBtn = stream?.querySelector('[data-copy-code-block]');
+            const titleCount = stream?.querySelectorAll('[data-copy-turn][title], [data-copy-code-block][title]')?.length || 0;
+            turnBtn?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const turnBtnCopiedCls = Boolean(turnBtn?.classList.contains('is-copied'));
+            codeBtn?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const codeBtnCopiedCls = Boolean(codeBtn?.classList.contains('is-copied'));
+            return {
+              hasTurnBtn: Boolean(turnBtn),
+              hasCodeBtn: Boolean(codeBtn),
+              titleCount,
+              copied,
+              turnBtnCopiedCls,
+              codeBtnCopiedCls
+            };
+          } finally {
+            if (origWrite && navigator.clipboard) navigator.clipboard.writeText = origWrite;
+          }
+        })()`);
+        assert.strictEqual(copyRes44.hasTurnBtn, true, 'Assistant turn must render [data-copy-turn] button');
+        assert.strictEqual(copyRes44.hasCodeBtn, true, 'Fenced code block must render [data-copy-code-block] button');
+        assert.strictEqual(copyRes44.titleCount, 0, 'Copy buttons must have zero native [title] attributes');
+        assert.strictEqual(copyRes44.copied[0], 'EA8W-WH4E-4873', 'Assistant copy must exclude "Ran..." tool text, pre-tool narration, and surrounding backticks');
+        assert.strictEqual(copyRes44.copied[1], 'SELECT 1;', 'Code block copy button must copy exact inner fenced code');
+        assert.strictEqual(copyRes44.turnBtnCopiedCls, true);
+        assert.strictEqual(copyRes44.codeBtnCopiedCls, true);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const mob44 = await evalJs(`(async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          return { over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+        })()`);
+        assert.strictEqual(mob44.over390, 0, 'Mobile 390x844 copy buttons view must have 0px overflow');
+
+        console.log('[PASS] Adversarial #44: Assistant response copy button & fenced code block copy button verified (0px mobile overflow)');
+      } finally {
+        srv.mockStatePayload = prevMock44 || null;
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

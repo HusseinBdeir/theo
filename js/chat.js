@@ -5,6 +5,59 @@
   let lastRenderedThreadId = '';
   let lastRenderedMsgCount = 0;
   const stepKindFilterByTurnKey = new Map();
+  const copyableTurnTextByKey = new Map();
+  const copyButtonResetTimers = new WeakMap();
+  const COPY_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4"/><path d="M3.5 10.5H3A1.2 1.2 0 0 1 1.8 9.3V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6"/></svg>';
+  const CHECK_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+
+  function unwrapSingleCodeCopyText(raw) {
+    if (typeof raw !== 'string' || !raw) return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return raw;
+    const fenceMatch = trimmed.match(/^```[^\r\n`]*\r?\n([\s\S]*?)\r?\n?```$/);
+    if (fenceMatch && !/^[ \t]*```/m.test(fenceMatch[1])) {
+      return fenceMatch[1];
+    }
+    const dblMatch = trimmed.match(/^``((?:(?!``)[^\r\n])+)``$/);
+    if (dblMatch) {
+      const inner = dblMatch[1];
+      return inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ')
+        ? inner.slice(1, -1)
+        : inner;
+    }
+    const singleMatch = trimmed.match(/^`([^`\r\n]+)`$/);
+    if (singleMatch) {
+      return singleMatch[1];
+    }
+    return raw;
+  }
+
+  async function writeClipboardText(text) {
+    const val = String(text ?? '');
+    if (!val) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
 
   // ---------- Interactive Question & Recommendation Cards (VS Code Parity) ----------
   const questionDrafts = new Map();
@@ -705,6 +758,14 @@
 
   function coalesceThreadMessages(rawMessages) {
     if (!Array.isArray(rawMessages) || rawMessages.length === 0) return [];
+    const hasSubstantiveTools = (tcs) =>
+      Array.isArray(tcs) &&
+      tcs.some(
+        (tc) =>
+          !/^(?:update_focus|update_steps|task_boundary|send_message_to_user|notify_user)$/i.test(
+            String(tc?.name || '').trim()
+          )
+      );
     const merged = [];
     for (const m of rawMessages) {
       if (!m) continue;
@@ -750,6 +811,14 @@
           Number(prev.turnDurationSec || 0) + Number(m.turnDurationSec || 0);
         if (Array.isArray(m.toolCalls) && m.toolCalls.length) {
           prev.toolCalls = [...(prev.toolCalls || []), ...m.toolCalls].slice(-32);
+          if (hasSubstantiveTools(m.toolCalls)) {
+            prev._postToolText = '';
+            delete prev.finalReplyText;
+          } else if (m.text) {
+            prev._postToolText = prev._postToolText ? `${prev._postToolText}\n\n${m.text}` : m.text;
+          }
+        } else if (m.text) {
+          prev._postToolText = prev._postToolText ? `${prev._postToolText}\n\n${m.text}` : m.text;
         }
         if (Array.isArray(m.questions) && m.questions.length) {
           prev.questions = [...(prev.questions || []), ...m.questions];
@@ -776,8 +845,20 @@
               : [],
           toolCalls: Array.isArray(m.toolCalls) ? [...m.toolCalls] : [],
           questions: Array.isArray(m.questions) ? [...m.questions] : [],
-          artifacts: Array.isArray(m.artifacts) ? [...m.artifacts] : []
+          artifacts: Array.isArray(m.artifacts) ? [...m.artifacts] : [],
+          ...(m.role === 'assistant'
+            ? { _postToolText: hasSubstantiveTools(m.toolCalls) ? '' : (m.text || '') }
+            : {})
         });
+      }
+    }
+    for (const entry of merged) {
+      if (entry && entry.role === 'assistant') {
+        const postTxt = String(entry._postToolText || '').trim();
+        if (postTxt && postTxt !== String(entry.text || '').trim()) {
+          entry.finalReplyText = entry._postToolText;
+        }
+        delete entry._postToolText;
       }
     }
     return merged;
@@ -2248,6 +2329,7 @@
     const streamEl = S.$('chat-stream');
     if (!streamEl) return;
     if (isNewDraft) {
+      copyableTurnTextByKey.clear();
       const grpObj = S.prefs.newSessionGroupId
         ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
         : null;
@@ -2325,6 +2407,7 @@
         .join('');
 
     if (messages.length === 0) {
+      copyableTurnTextByKey.clear();
       streamEl.innerHTML = `
         <div class="turn-bubble">
           <div class="turn-head">
@@ -2347,6 +2430,7 @@
       const savedOpenMap = S.getThreadOpenDetailsMap(S.prefs.selectedThreadId, false);
       const sessionBgTasks = S.getSessionBackgroundTasks(activeRow, threadDetail);
       const isThreadActivelyWorking = isSessionActivelyRunning(S.prefs.selectedThreadId);
+      copyableTurnTextByKey.clear();
       let lastSubstantiveIdx = -1;
       for (let i = messages.length - 1; i >= 0; i--) {
         if (!isNonSubstantiveUserTurn(messages[i])) {
@@ -2631,7 +2715,21 @@
             : cleanedText
               ? `<div class="turn-text md-rich">${formatTurnMarkdown(cleanedText)}</div>`
               : '';
-          const showTurnFoot = Boolean(timeLabel && !(liveAct && !cleanedText));
+          const rawCopySource =
+            m.finalReplyText && String(m.finalReplyText).trim()
+              ? resolveQuestionsForTurn({ ...m, text: m.finalReplyText }, effectiveTurnApproval).cleanedText || cleanedText
+              : cleanedText;
+          const turnCopyPayload =
+            cleanedText && !isLiveStreamingTurn
+              ? unwrapSingleCodeCopyText(rawCopySource || cleanedText)
+              : '';
+          if (turnCopyPayload) {
+            copyableTurnTextByKey.set(turnIdKey, turnCopyPayload);
+          }
+          const copyBtnHtml = turnCopyPayload
+            ? `<button type="button" class="turn-copy-btn" data-copy-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy response" aria-label="Copy response">${COPY_TURN_SVG}</button>`
+            : '';
+          const showTurnFoot = Boolean((timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
 
           return `
             <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
@@ -2644,7 +2742,7 @@
               ${streamTextHtml}
               ${artifactsHtml}
               ${questionCardHtml}
-              ${showTurnFoot ? `<div class="turn-foot tabular">${S.esc(timeLabel)}</div>` : ''}
+              ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time">${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
             </div>
           `;
         })
@@ -2801,7 +2899,9 @@
     const codeBlocks = [];
     src = src.replace(/```(\w*)\n([\s\S]*?)```/g, (_, _lang, code) => {
       const idx = codeBlocks.length;
-      codeBlocks.push(`<pre><code>${S.esc(code.replace(/\n$/, ''))}</code></pre>`);
+      codeBlocks.push(
+        `<div class="md-code-block"><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button><pre><code>${S.esc(code.replace(/\n$/, ''))}</code></pre></div>`
+      );
       return `\n\x00CODEBLOCK_${idx}\x00\n`;
     });
 
@@ -3101,6 +3201,52 @@
         ev.preventDefault();
         closeInlineImageLightbox();
       }
+    });
+  }
+
+  if (typeof document !== 'undefined' && !window.__theoChatCopyListenersInstalled) {
+    window.__theoChatCopyListenersInstalled = true;
+    document.addEventListener('click', (ev) => {
+      const copyTurnBtn = ev.target?.closest?.('[data-copy-turn]');
+      const copyCodeBtn = !copyTurnBtn ? ev.target?.closest?.('[data-copy-code-block]') : null;
+      const btn = copyTurnBtn || copyCodeBtn;
+      if (!btn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      let payload = '';
+      let resetLabel = 'Copy response';
+      if (copyTurnBtn) {
+        const key = copyTurnBtn.getAttribute('data-copy-turn') || '';
+        payload = copyableTurnTextByKey.get(key) || '';
+      } else if (copyCodeBtn) {
+        resetLabel = 'Copy code';
+        const codeEl = copyCodeBtn.closest('.md-code-block')?.querySelector('pre > code');
+        payload = codeEl ? codeEl.textContent || '' : '';
+      }
+      if (!payload) return;
+      writeClipboardText(payload).then((ok) => {
+        if (!ok) {
+          S.showToast?.('Could not copy to clipboard');
+          return;
+        }
+        const prevTimer = copyButtonResetTimers.get(btn);
+        if (prevTimer) clearTimeout(prevTimer);
+        btn.classList.add('is-copied');
+        btn.innerHTML = CHECK_TURN_SVG;
+        btn.setAttribute('data-micro-tip', 'Copied');
+        btn.setAttribute('aria-label', 'Copied');
+        S.reconcileIdeMicroTip?.();
+        S.showToast?.('Copied to clipboard');
+        const t = setTimeout(() => {
+          copyButtonResetTimers.delete(btn);
+          if (!btn.isConnected) return;
+          btn.classList.remove('is-copied');
+          btn.innerHTML = COPY_TURN_SVG;
+          btn.setAttribute('data-micro-tip', resetLabel);
+          btn.setAttribute('aria-label', resetLabel);
+        }, 2000);
+        copyButtonResetTimers.set(btn, t);
+      });
     });
   }
 
@@ -4742,6 +4888,7 @@
     submitInteractiveQuestionCard,
     syncComposerRoutingSelectors,
     triggerActiveSessionCompact,
+    unwrapSingleCodeCopyText,
     updateComposerActionButton,
     updateComposerModePills,
     updateComposerSlashPopover,
