@@ -752,6 +752,26 @@ async function runParity() {
       const pwaProvBar = pd.getElementById('ide-provider-bar');
       const pwaProvTabs = [...pd.querySelectorAll('#ide-provider-bar .ide-provider-tab')];
 
+      const searchActionsEl = hd.querySelector('.search-actions');
+      const hubToolbarBtns = ['filter-button', 'active-toggle', 'smart-fold-toggle', 'new-group'].map((id) => hd.getElementById(id));
+      const hubToolbarTops = hubToolbarBtns.filter(Boolean).map((b) => Math.round(b.getBoundingClientRect().top));
+      const hubToolbarScrollX = Boolean(searchActionsEl && searchActionsEl.scrollWidth > searchActionsEl.clientWidth);
+      const hubIconBtns = ['smart-fold-toggle', 'new-group'].map((id) => {
+        const b = hd.getElementById(id);
+        const r = b ? b.getBoundingClientRect() : null;
+        return {
+          id,
+          width: r ? Math.round(r.width) : 0,
+          height: r ? Math.round(r.height) : 0,
+          text: b ? b.textContent.trim() : '',
+          hasSvg: Boolean(b && b.querySelector('svg')),
+          hasTip: Boolean(b && b.dataset && b.dataset.tip),
+          hasTitle: Boolean(b && b.hasAttribute('title'))
+        };
+      });
+      const hubLongLblShown = isShown(hd.querySelector('#active-toggle .active-lbl-long'));
+      const hubShortLblShown = isShown(hd.querySelector('#active-toggle .active-lbl-short'));
+
       const hubRunDot = hd.querySelector('.status-dot.running');
       const pwaRunDot = pd.querySelector('#ide-sidebar-tree .ide-dot.working');
       const hubWaitDot = hd.querySelector('.status-dot.waiting');
@@ -833,6 +853,11 @@ async function runParity() {
         pwaSideWidth: Math.round(pwaSideEl.getBoundingClientRect().width),
         hubScrollX: hd.documentElement.scrollWidth > hd.documentElement.clientWidth,
         pwaScrollX: pwaSideEl.scrollWidth > pwaSideEl.clientWidth,
+        hubToolbarTops,
+        hubToolbarScrollX,
+        hubIconBtns,
+        hubLongLblShown,
+        hubShortLblShown,
         hubRowH: hubRow ? Math.round(hubRow.getBoundingClientRect().height) : 0,
         pwaRowH: pwaRow ? Math.round(pwaRow.getBoundingClientRect().height) : 0,
         hubGrpH: hubGrp ? Math.round(hubGrp.getBoundingClientRect().height) : 0,
@@ -885,6 +910,22 @@ async function runParity() {
       assert.ok(r.sidebarBgDiff <= 3, `Sidebar bg drift vs Hub: ${r.hubSidebarBg} vs ${r.pwaSidebarBg}`);
       assert.strictEqual(r.hubScrollX, false, 'Hub sidebar must not scroll horizontally');
       assert.strictEqual(r.pwaScrollX, false, 'PWA sidebar must not scroll horizontally');
+      assert.strictEqual(r.hubToolbarTops.length, 4, `Hub .search-actions must have 4 toolbar buttons (got ${r.hubToolbarTops.length})`);
+      assert.ok(
+        Math.max(...r.hubToolbarTops) - Math.min(...r.hubToolbarTops) <= 1,
+        `Hub .search-actions toolbar wrapped onto multiple lines: tops=${JSON.stringify(r.hubToolbarTops)}`
+      );
+      assert.strictEqual(r.hubToolbarScrollX, false, 'Hub .search-actions toolbar must not overflow horizontally');
+      for (const ib of r.hubIconBtns) {
+        assert.strictEqual(ib.width, 26, `Hub #${ib.id} width must be 26px (got ${ib.width})`);
+        assert.strictEqual(ib.height, 26, `Hub #${ib.id} height must be 26px (got ${ib.height})`);
+        assert.strictEqual(ib.text, '', `Hub #${ib.id} must be icon-only with no visible text (got "${ib.text}")`);
+        assert.strictEqual(ib.hasSvg, true, `Hub #${ib.id} must contain an SVG icon`);
+        assert.strictEqual(ib.hasTip, true, `Hub #${ib.id} must carry a data-tip tooltip`);
+        assert.strictEqual(ib.hasTitle, false, `Hub #${ib.id} must not use native title=`);
+      }
+      assert.strictEqual(r.hubLongLblShown, true, 'At 300px Hub #active-toggle must show "Running / Unread"');
+      assert.strictEqual(r.hubShortLblShown, false, 'At 300px Hub #active-toggle must hide short "Active" label');
       assert.strictEqual(r.hubRowH, 28, `Hub session row must be 28px (got ${r.hubRowH})`);
       assert.strictEqual(r.pwaRowH, 28, `PWA session row must be 28px (got ${r.pwaRowH})`);
       assert.strictEqual(r.hubGrpH, 26, `Hub group header must be 26px (got ${r.hubGrpH})`);
@@ -941,6 +982,42 @@ async function runParity() {
     }
 
     validateParity(report);
+
+    // Verify narrow-sidebar @container fallback (<=248px) shortens "Running / Unread" to "Active" on 1 line
+    const narrowToolbarCheck = await evalJs(`(async () => {
+      const fh = document.getElementById('frame-hub');
+      const hd = fh.contentDocument;
+      const hw = fh.contentWindow;
+      const origW = fh.style.width;
+      fh.style.width = '240px';
+      await new Promise((r) => setTimeout(r, 50));
+      const sa = hd.querySelector('.search-actions');
+      const btns = ['filter-button', 'active-toggle', 'smart-fold-toggle', 'new-group'].map((id) => hd.getElementById(id));
+      const tops = btns.filter(Boolean).map((b) => Math.round(b.getBoundingClientRect().top));
+      const scrollX = Boolean(sa && sa.scrollWidth > sa.clientWidth);
+      const docScrollX = hd.documentElement.scrollWidth > hd.documentElement.clientWidth;
+      const longCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-long'));
+      const shortCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-short'));
+      const result = {
+        tops,
+        scrollX,
+        docScrollX,
+        longHidden: longCs.display === 'none',
+        shortShown: shortCs.display !== 'none'
+      };
+      fh.style.width = origW;
+      await new Promise((r) => setTimeout(r, 50));
+      return result;
+    })()`);
+    assert.strictEqual(narrowToolbarCheck.tops.length, 4, 'Narrow Hub toolbar must still render all 4 buttons');
+    assert.ok(
+      Math.max(...narrowToolbarCheck.tops) - Math.min(...narrowToolbarCheck.tops) <= 1,
+      `Narrow 240px Hub toolbar must stay on 1 line: tops=${JSON.stringify(narrowToolbarCheck.tops)}`
+    );
+    assert.strictEqual(narrowToolbarCheck.scrollX, false, 'Narrow 240px Hub toolbar must not overflow horizontally');
+    assert.strictEqual(narrowToolbarCheck.docScrollX, false, 'Narrow 240px Hub sidebar must not overflow horizontally');
+    assert.strictEqual(narrowToolbarCheck.longHidden, true, 'Narrow 240px Hub toolbar must hide "Running / Unread"');
+    assert.strictEqual(narrowToolbarCheck.shortShown, true, 'Narrow 240px Hub toolbar must show short "Active" label');
 
     // Verify in-place DOM preservation when switching editor tabs (no innerHTML tear-down)
     const tabReuseCheck = await evalJs(`(async () => {
@@ -1204,6 +1281,7 @@ async function runParity() {
 
     // Negative planted-regression self-tests (ensuring parity checks cannot silently pass on broken DOM)
     const plantedChecks = [
+      ['wrapped Hub search-actions toolbar', { ...report, hubToolbarTops: [report.hubToolbarTops[0], report.hubToolbarTops[0], report.hubToolbarTops[0] + 28, report.hubToolbarTops[0] + 28] }],
       ['wrapped filter chips', { ...report, filterChips: [...report.filterChips.slice(0, 5), { text: 'Archived', top: report.filterChips[0].top + 26, right: report.filterChips[5].right, bottom: report.filterChips[0].top + 48 }] }],
       ['horizontally clipped filter chip', { ...report, filterStripScrollX: true }],
       ['missing footer label', { ...report, footBtns: report.footBtns.map((f, i) => (i === 0 ? { ...f, lblVisible: false } : f)) }],
