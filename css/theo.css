@@ -14458,6 +14458,50 @@ html[data-theme="dark"] .btn-approve {
   text-overflow: ellipsis;
 }
 
+/* Pulse headless Manufacturing Top-Up card */
+.pulse-mfg-topup-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.pulse-mfg-topup-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pulse-mfg-topup-sub {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.pulse-mfg-topup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.pulse-mfg-topup-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 22%, transparent);
+  overflow-wrap: anywhere;
+}
+.pulse-mfg-topup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Transcript content search ("Mentioned in conversation"), jump bar, and snippet highlights */
 .sess-empty-panel {
   display: flex;

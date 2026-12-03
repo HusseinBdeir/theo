@@ -5507,11 +5507,22 @@
         return;
       }
 
+      const mfgTopupBtn = e.target.closest('[data-mfg-topup-act]');
+      if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
+        e.preventDefault();
+        e.stopPropagation();
+        await S.handleMfgTopupAction?.(
+          String(mfgTopupBtn.dataset.mfgTopupAct || '').trim(),
+          String(mfgTopupBtn.dataset.mfgDevice || '').trim()
+        );
+        return;
+      }
+
       const ideOpenRow = e.target.closest('[data-ide-open-session]');
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-open-search-hit], [contenteditable="true"]')
+        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
@@ -8548,7 +8559,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=126', { updateViaCache: 'none' })
+        .register('sw.js?v=127', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

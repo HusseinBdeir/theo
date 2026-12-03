@@ -860,6 +860,21 @@
     // last snapshot stays here and would show an old line as current).
     let bestReleaseQueue = null;
     let bestReleaseQueueDevId = '';
+    let bestMfgTopup = null;
+    const mfgTopupRank = (mt) => {
+      if (!mt || typeof mt !== 'object') return -1;
+      const ph = String(mt.phase || '').trim();
+      if (ph === 'preparing' || ph === 'extracting' || ph === 'verifying' || ph === 'reconciling' || ph === 'releasing') {
+        return 3e15 + (Number(mt.startedAtMs || 0) || 0);
+      }
+      if (ph === 'done' || ph === 'failed') {
+        return 2e15 + (Number(mt.finishedAtMs || mt.startedAtMs || 0) || 0);
+      }
+      if (mt.behind === true) {
+        return 1e15 + (Number(mt.totalAddedDays || 0) || 0) * 1000 + (Number(mt.totalEditedDays || 0) || 0);
+      }
+      return -1;
+    };
     const leftOutWakeMeta = new Map();
     // v119: what stops the line on one PC (main failing a check, checks set aside) is that PC's own fact, read from
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
@@ -895,6 +910,14 @@
       }
       if (!activePendingLogin && snap?.pendingAccountLogin?.active) {
         activePendingLogin = { ...snap.pendingAccountLogin, hostId: snap.pendingAccountLogin.hostId || devId };
+      }
+      if (snap?.mfgTopup && typeof snap.mfgTopup === 'object' && fleetDevicesMap.get(devId)?.online !== false) {
+        if (mfgTopupRank(snap.mfgTopup) > mfgTopupRank(bestMfgTopup)) {
+          bestMfgTopup = {
+            ...snap.mfgTopup,
+            hostDeviceId: snap.mfgTopup.hostDeviceId || devId
+          };
+        }
       }
       if (typeof snap?.hideThirdPartyQuota === 'boolean') {
         const candAt = Number(snap.hideThirdPartyQuotaUpdatedAt || 0);
@@ -1124,6 +1147,7 @@
       claudePermissionMode: { ...S.claudeModeState },
       pendingAccountLogin: activePendingLogin || null,
       releaseQueue: mergedReleaseQueue,
+      mfgTopup: bestMfgTopup || null,
       ...(bestHide3p
         ? {
             hideThirdPartyQuota: bestHide3p.value,

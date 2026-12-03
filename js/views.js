@@ -299,6 +299,193 @@
     `;
   }
 
+  function formatUsdMetric(val) {
+    const num = Number(val || 0) || 0;
+    return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function renderPulseMfgTopupCardHtml() {
+    const mt = S.appState?.mfgTopup;
+    if (!mt || (!mt.behind && !mt.phase)) return '';
+    const ph = String(mt.phase || '').trim();
+    const isRunning = ['preparing', 'extracting', 'verifying', 'reconciling', 'releasing'].includes(ph);
+    const devAttr = `data-mfg-device="${S.esc(mt.hostDeviceId || '')}"`;
+    let tone = 'is-pending';
+    let title = 'Manufacturing Workbooks Ahead of Seed';
+    let sub = '';
+    let chipsHtml = '';
+    let actionsHtml = '';
+
+    if (isRunning) {
+      tone = 'is-pending is-running';
+      title = 'Manufacturing Top-Up Running';
+      const elapsedSec = mt.startedAtMs ? Math.max(0, Math.floor((Date.now() - Number(mt.startedAtMs)) / 1000)) : 0;
+      const elapsedTxt =
+        elapsedSec >= 60
+          ? `${Math.floor(elapsedSec / 60)}m ${String(elapsedSec % 60).padStart(2, '0')}s`
+          : `${elapsedSec}s`;
+      sub = [mt.phaseLabel || ph, mt.untilDate ? `through ${mt.untilDate}` : '', elapsedTxt]
+        .filter(Boolean)
+        .join(' · ');
+      actionsHtml = `<button type="button" class="btn-ghost-sm" disabled>Running…</button>`;
+    } else if (ph === 'done') {
+      tone = 'is-ready';
+      const sc = mt.summaryCard && typeof mt.summaryCard === 'object' ? mt.summaryCard : null;
+      const noChanges = Boolean(mt.noChanges || sc?.noChanges);
+      title = noChanges ? 'Manufacturing Seed Already in Sync' : 'Manufacturing Top-Up Live';
+      if (noChanges) {
+        sub = mt.untilDate ? `No new workbook changes through ${mt.untilDate}` : 'No new workbook changes detected';
+      } else {
+        const until = sc?.untilDate || mt.untilDate || mt.cutoff || '';
+        const parts = [];
+        if (until) parts.push(`Through ${until}`);
+        parts.push(`+${Number(sc?.addedCount || 0) || 0} new`);
+        parts.push(`${Number(sc?.editedCount || 0) || 0} edited`);
+        if (Number(sc?.foldedCount || 0) > 0) parts.push(`${Number(sc.foldedCount)} folded`);
+        if (sc?.coreHash) parts.push(`seed ${sc.coreHash}`);
+        sub = parts.join(' · ');
+        const chipList = [];
+        if (sc) {
+          chipList.push(`Sales TTC ${formatUsdMetric(sc.salesTtcUsd)}`);
+          chipList.push(`Op Profit ${formatUsdMetric(sc.opProfitUsd)}`);
+          if (Number(sc.elapsedSec || 0) > 0) chipList.push(`${Number(sc.elapsedSec)}s`);
+        }
+        if (chipList.length) {
+          chipsHtml = `<div class="pulse-mfg-topup-chips">${chipList
+            .map((c) => `<span class="pulse-mfg-topup-chip tabular">${S.esc(c)}</span>`)
+            .join('')}</div>`;
+        }
+      }
+      actionsHtml = `<button type="button" class="btn-ghost-sm" data-mfg-topup-act="dismiss" ${devAttr}>Dismiss</button>`;
+    } else if (ph === 'failed') {
+      tone = 'is-off';
+      title = 'Manufacturing Top-Up Stopped';
+      sub = [
+        mt.failedStage ? `Stage: ${mt.failedStage}` : '',
+        mt.errorSummary || mt.phaseLabel || 'Check host logs.'
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      actionsHtml = [
+        `<button type="button" class="btn-brass-sm" data-mfg-topup-act="diagnose" ${devAttr}>Diagnose in Session</button>`,
+        `<button type="button" class="btn-ghost-sm" data-mfg-topup-act="run" ${devAttr}>Retry</button>`,
+        `<button type="button" class="btn-ghost-sm" data-mfg-topup-act="dismiss" ${devAttr}>Dismiss</button>`
+      ].join('');
+    } else {
+      tone = 'is-pending';
+      title = 'Manufacturing Workbooks Ahead of Seed';
+      const addN = Number(mt.totalAddedDays || 0) || 0;
+      const editN = Number(mt.totalEditedDays || 0) || 0;
+      sub = [
+        mt.cutoff ? `Live cutoff ${mt.cutoff}` : 'Live cutoff pending',
+        `+${addN} new day${addN === 1 ? '' : 's'}`,
+        `${editN} edited day${editN === 1 ? '' : 's'}`
+      ].join(' · ');
+      const companies = Array.isArray(mt.companies) ? mt.companies : [];
+      if (companies.length) {
+        chipsHtml = `<div class="pulse-mfg-topup-chips">${companies
+          .map((c) => {
+            const co = String(c?.company || '').trim();
+            const a = Number(c?.addedDays || 0) || 0;
+            const e = Number(c?.editedDays || 0) || 0;
+            const segs = [];
+            if (a > 0) segs.push(`+${a}d`);
+            if (e > 0) segs.push(`${e}d ed`);
+            return `<span class="pulse-mfg-topup-chip tabular">${S.esc(co || 'Site')}: ${S.esc(segs.join(' / ') || '0d')}</span>`;
+          })
+          .join('')}</div>`;
+      }
+      actionsHtml = `<button type="button" class="btn-brass-sm" data-mfg-topup-act="run" ${devAttr}>Run Manufacturing Top-Up</button>`;
+    }
+
+    return `
+      <div class="pwa-ready-card pulse-mfg-topup-card ${tone}" id="pulse-mfg-topup-card">
+        <div class="pulse-mfg-topup-inner">
+          <div class="pulse-mfg-topup-head">
+            <span class="pwa-ready-title">${S.esc(title)}</span>
+            <span class="meta-timestamp pulse-mfg-topup-sub">${S.esc(sub)}</span>
+          </div>
+          ${chipsHtml}
+          <div class="pulse-mfg-topup-actions">${actionsHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  async function handleMfgTopupAction(act, targetDeviceId = '') {
+    if (act === 'diagnose') {
+      const diagPrompt =
+        String(S.appState?.mfgTopup?.diagnosticPrompt || '').trim() ||
+        'Headless Manufacturing top-up failed. Inspect ~/.theo/mfg-topup/status.json and ~/.theo/mfg-topup/run.log and fix the issue.';
+      S.enterNewSessionMode('antigravity', { repoPrefix: 'isabi-app' });
+      const applyDiagPrompt = () => {
+        const inp = S.$('composer-input');
+        if (!inp) return;
+        inp.value = diagPrompt;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.focus();
+      };
+      applyDiagPrompt();
+      setTimeout(applyDiagPrompt, 45);
+      return;
+    }
+    if (act === 'dismiss') {
+      const prevMt = S.appState?.mfgTopup || null;
+      if (S.appState) {
+        S.appState.mfgTopup = prevMt?.behind
+          ? {
+              ...prevMt,
+              phase: '',
+              phaseLabel: '',
+              summaryCard: null,
+              errorSummary: '',
+              failedStage: '',
+              diagnosticPrompt: ''
+            }
+          : null;
+      }
+      renderPulseView();
+      await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'dismissMfgTopupResult',
+        subAction: 'dismissMfgTopupResult',
+        liveOnly: true,
+        ...(targetDeviceId ? { targetDeviceId } : {})
+      }).catch(() => null);
+      return;
+    }
+    if (act === 'run') {
+      const prevMt = S.appState?.mfgTopup || null;
+      if (S.appState) {
+        S.appState.mfgTopup = {
+          ...(prevMt || {}),
+          phase: 'preparing',
+          phaseLabel: 'Preparing isolated top-up worktrees',
+          startedAtMs: Date.now()
+        };
+      }
+      renderPulseView();
+      const runRes = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'runMfgTopup',
+        subAction: 'runMfgTopup',
+        liveOnly: true,
+        ...(targetDeviceId ? { targetDeviceId } : {})
+      }).catch(() => null);
+      const reply = S.readDirectPcReply ? S.readDirectPcReply(runRes)?.reply : runRes?.out;
+      const ok = Boolean(runRes && runRes.ok !== false && reply?.ok !== false);
+      if (ok) {
+        S.showToast(reply?.alreadyRunning ? 'Manufacturing top-up is already running…' : 'Started headless Manufacturing top-up…');
+      } else {
+        if (S.appState) {
+          S.appState.mfgTopup = prevMt;
+          renderPulseView();
+        }
+        S.showToast(String(reply?.error || runRes?.error || 'Could not start Manufacturing top-up on host'));
+      }
+    }
+  }
+
   function renderPulseNotifBannerHtml() {
     const migHtml = S.renderTheoMigrationBannerHtml();
     if (
@@ -309,7 +496,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -2992,6 +3179,7 @@
     getBgStateBadgeInfo,
     getOrderedPulseQuotaCards,
     getSessionBackgroundTasks,
+    handleMfgTopupAction,
     hasSignedInProviderRemote,
     isRowHostOffline,
     isSessionGroupCollapsed,

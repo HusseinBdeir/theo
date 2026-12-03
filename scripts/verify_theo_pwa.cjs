@@ -15110,10 +15110,11 @@ async function main() {
       }
     }
 
-    // ---- Adversarial #42: Smart Fold sidebar mode (open-tab-only chats, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, manual header peek, hover-freeze rowPatch, immediate close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, v126 SW & reload) ----
+    // ---- Adversarial #42: Smart Fold sidebar mode (open-tab-only chats, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, manual header peek, hover-freeze rowPatch, immediate close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, v126+ SW & reload) ----
     {
       const swSrc42 = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
-      assert.ok(swSrc42.includes("const CACHE_NAME = 'theo-remote-v126'"), 'sw.js must declare theo-remote-v126');
+      const swVerMatch42 = swSrc42.match(/const CACHE_NAME = 'theo-remote-v(\d+)'/);
+      assert.ok(swVerMatch42 && Number(swVerMatch42[1]) >= 127, 'sw.js must declare theo-remote-v127+');
       const nodeCrypto42 = require('crypto');
       const wsSockets42 = new Set();
       const recvCmds42 = [];
@@ -15853,6 +15854,246 @@ async function main() {
         for (const s of wsSockets42) { try { s.destroy(); } catch {} }
         try { wsSrv42.closeAllConnections?.(); } catch {}
         await new Promise((r) => wsSrv42.close(r));
+      }
+    }
+
+    // ---- Adversarial #43: Pulse Manufacturing Top-Up card (behind -> Run CTA, running, done -> summary + Dismiss, failed -> Diagnose in Session, desktop + 390/320 mobile 0px overflow, v126 SW) ----
+    {
+      const nodeCrypto43 = require('crypto');
+      const wsSockets43 = new Set();
+      const recvCmds43 = [];
+      let mfgState43 = {
+        behind: true,
+        cutoff: '2026-12-02',
+        reportDate: '2026-12-03',
+        coreHash: '01105f7d13',
+        totalAddedDays: 3,
+        totalEditedDays: 1,
+        companies: [
+          { company: 'WTC', addedDays: 2, editedDays: 1, editedNetUsd: 420 },
+          { company: 'BBConstruction', addedDays: 1, editedDays: 0, editedNetUsd: 0 }
+        ],
+        phase: '',
+        phaseLabel: '',
+        runId: '',
+        trigger: '',
+        untilDate: '',
+        startedAtMs: 0,
+        finishedAtMs: 0,
+        noChanges: false,
+        summaryCard: null,
+        failedStage: '',
+        errorSummary: '',
+        diagnosticPrompt: ''
+      };
+      const sendWsJson43 = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) {
+          header = Buffer.from([0x81, len]);
+        } else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        sock.write(Buffer.concat([header, payload]));
+        return true;
+      };
+      const pushState43 = () => {
+        const snap = {
+          generatedAt: Date.now(),
+          device: { id: 'mfg-dev-1', name: 'Office Desktop' },
+          mfgTopup: { ...mfgState43 },
+          groups: [],
+          rows: []
+        };
+        for (const s of wsSockets43) {
+          sendWsJson43(s, {
+            type: 'state',
+            device: { id: 'mfg-dev-1', name: 'Office Desktop', role: 'host' },
+            devices: [{ id: 'mfg-dev-1', name: 'Office Desktop', online: true, local: true }],
+            state: snap
+          });
+        }
+      };
+      const wsSrv43 = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+      wsSrv43.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto43.createHash('sha1').update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+        wsSockets43.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); offset = 4; }
+            else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); offset = 10; }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWsJson43(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'mfg-dev-1', name: 'Office Desktop', role: 'host' },
+                devices: [{ id: 'mfg-dev-1', name: 'Office Desktop', online: true, local: true }],
+                state: { generatedAt: Date.now(), device: { id: 'mfg-dev-1', name: 'Office Desktop' }, mfgTopup: { ...mfgState43 }, groups: [], rows: [] }
+              });
+            } else if (m && m.type === 'rpc') {
+              recvCmds43.push(m.cmd);
+              const act = m.cmd?.action || m.cmd?.subAction || '';
+              if (act === 'runMfgTopup') {
+                mfgState43 = { ...mfgState43, phase: 'extracting', phaseLabel: 'Extracting SharePoint workbooks', runId: 'run-43', startedAtMs: Date.now() - 12000, untilDate: '2026-12-02' };
+                sendWsJson43(socket, { type: 'rpc_result', reqId: m.reqId, ok: true, result: { ok: true, started: true, runId: 'run-43' } });
+                pushState43();
+              } else if (act === 'dismissMfgTopupResult') {
+                mfgState43 = { ...mfgState43, behind: false, phase: '', phaseLabel: '', summaryCard: null, errorSummary: '', failedStage: '', diagnosticPrompt: '' };
+                sendWsJson43(socket, { type: 'rpc_result', reqId: m.reqId, ok: true, result: { ok: true, dismissed: true } });
+                pushState43();
+              } else {
+                sendWsJson43(socket, { type: 'rpc_result', reqId: m.reqId, ok: true, result: { ok: true } });
+              }
+            }
+          }
+        });
+        socket.on('close', () => wsSockets43.delete(socket));
+        socket.on('error', () => wsSockets43.delete(socket));
+      });
+      await new Promise((r) => wsSrv43.listen(0, '127.0.0.1', r));
+      const wsPort43 = wsSrv43.address().port;
+      const waitCond43 = async (fn, label, timeoutMs = 4500) => {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Adversarial #43 timeout: ${label}`);
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs?.disconnectAll?.();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'pulse', sidebarFilter: 'all', sessStatus: 'all' }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond43(() => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`), 'clean boot #43');
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${wsPort43}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="pulse"]')?.click();
+          return true;
+        })()`);
+        await waitCond43(() => evalJs(`Boolean(document.querySelector('#pulse-mfg-topup-card [data-mfg-topup-act="run"]'))`), 'behind CTA rendered');
+
+        const behindInfo43 = await evalJs(`(() => {
+          const card = document.getElementById('pulse-mfg-topup-card');
+          const chips = Array.from(card?.querySelectorAll('.pulse-mfg-topup-chip') || []).map((el) => el.textContent.trim());
+          return { text: card?.textContent || '', chips, over: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+        })()`);
+        assert.ok(behindInfo43.text.includes('Manufacturing Workbooks Ahead of Seed'), 'Behind card title mismatch');
+        assert.ok(behindInfo43.chips.some((c) => c.includes('WTC: +2d / 1d ed')), 'Behind card company chip mismatch');
+        assert.strictEqual(behindInfo43.over, 0, 'Desktop Pulse behind card must have 0px overflow');
+
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('#pulse-mfg-topup-card [data-mfg-topup-act="run"]')?.click(); return true; })()`);
+        await waitCond43(() => evalJs(`window.__theoLastQuarantinedCmd?.action === 'runMfgTopup' && window.__theoLastQuarantinedCmd?.targetDeviceId === 'mfg-dev-1'`), 'runMfgTopup command dispatched');
+        await waitCond43(() => evalJs(`Boolean(document.getElementById('pulse-mfg-topup-card')?.classList.contains('is-running'))`), 'optimistic running card rendered');
+
+        mfgState43 = { ...mfgState43, phase: 'extracting', phaseLabel: 'Extracting SharePoint workbooks', runId: 'run-43', startedAtMs: Date.now() - 12000, untilDate: '2026-12-02' };
+        pushState43();
+        await waitCond43(() => evalJs(`String(document.getElementById('pulse-mfg-topup-card')?.textContent || '').includes('Extracting SharePoint workbooks')`), 'ws extracting phase rendered');
+
+        mfgState43 = {
+          ...mfgState43,
+          behind: false,
+          phase: 'done',
+          phaseLabel: 'Live',
+          finishedAtMs: Date.now(),
+          summaryCard: {
+            untilDate: '2026-12-02',
+            coreHash: '01105f7d13',
+            recordsHash: '9d4284e821',
+            addedCount: 4,
+            editedCount: 1,
+            foldedCount: 2,
+            salesTtcUsd: 123456.78,
+            opProfitUsd: 23456.78,
+            elapsedSec: 47,
+            noChanges: false
+          }
+        };
+        pushState43();
+        await waitCond43(() => evalJs(`Boolean(document.querySelector('#pulse-mfg-topup-card.is-ready [data-mfg-topup-act="dismiss"]'))`), 'done card rendered');
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const doneMob43 = await evalJs(`(async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          const card = document.getElementById('pulse-mfg-topup-card');
+          return { text: card?.textContent || '', over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+        })()`);
+        assert.ok(doneMob43.text.includes('Sales TTC $123,456.78') && doneMob43.text.includes('Op Profit $23,456.78'), 'Done card must display financial summary chips');
+        assert.strictEqual(doneMob43.over390, 0, 'Mobile 390x844 done card must have 0px overflow');
+
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('#pulse-mfg-topup-card [data-mfg-topup-act="dismiss"]')?.click(); return true; })()`);
+        await waitCond43(() => evalJs(`window.__theoLastQuarantinedCmd?.action === 'dismissMfgTopupResult'`), 'dismissMfgTopupResult command dispatched');
+        await waitCond43(() => evalJs(`!document.getElementById('pulse-mfg-topup-card')`), 'dismiss removes card');
+
+        mfgState43 = {
+          ...mfgState43,
+          behind: true,
+          phase: 'failed',
+          phaseLabel: 'Stopped at extracting',
+          finishedAtMs: Date.now(),
+          failedStage: 'extracting',
+          errorSummary: 'Graph timeout on WTC workbook',
+          diagnosticPrompt: 'Diagnose Graph timeout in topup_from_sharepoint.py for WTC'
+        };
+        pushState43();
+        await waitCond43(() => evalJs(`Boolean(document.querySelector('#pulse-mfg-topup-card.is-off [data-mfg-topup-act="diagnose"]'))`), 'failed card rendered');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const over320Failed = await evalJs(`(async () => { await new Promise((r) => setTimeout(r, 40)); return Math.max(0, document.documentElement.scrollWidth - window.innerWidth); })()`);
+        assert.strictEqual(over320Failed, 0, 'Mobile 320x568 failed card must have 0px overflow');
+
+        await evalJs(`(() => { document.querySelector('#pulse-mfg-topup-card [data-mfg-topup-act="diagnose"]')?.click(); return true; })()`);
+        await waitCond43(() => evalJs(`String(document.getElementById('composer-input')?.value || '').includes('Diagnose Graph timeout')`), 'diagnose populates composer input');
+
+        console.log('[PASS] Adversarial #43: Pulse Manufacturing Top-Up card (behind CTA, running state, done summary + Dismiss, failed Diagnose-in-Session, 390/320px 0px overflow) verified');
+      } finally {
+        try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
+        for (const s of wsSockets43) { try { s.destroy(); } catch {} }
+        try { wsSrv43.closeAllConnections?.(); } catch {}
+        await new Promise((r) => wsSrv43.close(r));
       }
     }
 
