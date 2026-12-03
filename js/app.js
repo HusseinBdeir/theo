@@ -4074,14 +4074,19 @@
     } catch (err) {
       console.warn('[THEO] Outbox badge error:', err?.message || err);
     }
-    S.renderPulseView();
-    S.renderSessionsView();
-    S.renderIdeSidebar();
+    try {
+      S.ensureSelectedThread();
+    } catch (err) {
+      console.warn('[THEO] Selected thread reconcile error:', err?.message || err);
+    }
     try {
       S.syncAndRenderEditorTabs();
     } catch (err) {
       console.warn('[THEO] Editor tabs render error:', err?.message || err);
     }
+    S.renderPulseView();
+    S.renderSessionsView();
+    S.renderIdeSidebar();
     if (prefs.activeTab === 'chat') S.renderChatView();
     if (prefs.activeTab === 'workspaces') S.renderWorkspacesView();
     if (prefs.activeTab === 'analytics') S.renderAnalyticsView();
@@ -8543,7 +8548,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=125', { updateViaCache: 'none' })
+        .register('sw.js?v=126', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -1705,6 +1705,11 @@
               : ''
           }
           ${
+            !r.archived && r.id && S.isSessionOpenTab(r)
+              ? `<button type="button" class="sess-act-btn" data-close-editor-tab="${S.esc(r.id)}" aria-label="Close session tab">Close Tab</button>`
+              : ''
+          }
+          ${
             !r.archived && r.id
               ? `<button type="button" class="sess-act-btn pin-btn${isPinnedCard ? ' active' : ''}" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${!isPinnedCard}" aria-pressed="${isPinnedCard}" aria-label="${isPinnedCard ? 'Unpin chat' : 'Pin chat'}">${isPinnedCard ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}<span>${isPinnedCard ? 'Pinned' : 'Pin'}</span></button>`
               : ''
@@ -1839,12 +1844,12 @@
     const sessSmartFoldOn = Boolean(S.isSmartFoldEnabled?.());
     const sessSmartFoldBtn = S.$('btn-sess-smart-fold');
     if (sessSmartFoldBtn) {
-      sessSmartFoldBtn.hidden = groups.length === 0 && !sessSmartFoldOn;
+      sessSmartFoldBtn.hidden = false;
       sessSmartFoldBtn.classList.toggle('active', sessSmartFoldOn);
       sessSmartFoldBtn.setAttribute('aria-pressed', sessSmartFoldOn ? 'true' : 'false');
       sessSmartFoldBtn.dataset.microTip = sessSmartFoldOn
-        ? 'Smart Fold on: quiet read groups collapsed'
-        : 'Smart Fold: auto-collapse quiet all-read groups';
+        ? 'Smart Fold on: showing open tab chats only'
+        : 'Smart Fold: hide chats not open in a tab';
     }
 
     // Sync active state & live counts on provider segmented buttons
@@ -1929,6 +1934,7 @@
       }
     });
 
+    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sessStatus !== 'archived';
     const rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
@@ -1938,6 +1944,7 @@
         if (S.prefs.sessStatus === 'working' && r.status !== 'working') return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
+        if (smartFoldActive && !S.isRowOpenInSmartFold(r)) return false;
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
@@ -1994,11 +2001,18 @@
         String(tsState.query || '').trim().toLowerCase() === q
     );
 
+    const hasVisibleSmartFoldEmptyGroup = Boolean(
+      !q &&
+        S.prefs.sessStatus !== 'archived' &&
+        groups.some((g) => g && S.isSessionCreatedGroup?.(g.id))
+    );
+
     if (
       filtered.length === 0 &&
+      !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
       !searchIsLoading &&
-      (q || S.prefs.sessStatus !== 'all' || groups.length === 0)
+      (q || S.prefs.sessStatus !== 'all' || smartFoldActive || groups.length === 0)
     ) {
       const hasActiveFilters = S.prefs.sessProvider !== 'all' || S.prefs.sessStatus !== 'all' || Boolean(q);
       const emptyLabel =
@@ -2008,7 +2022,9 @@
             ? tsState.includeOutput
               ? 'No matches in session titles or conversations.'
               : 'No matches in session titles or messages.'
-            : 'No sessions match the current filter.';
+            : smartFoldActive && S.prefs.sessStatus === 'all' && !q
+              ? 'No open session tabs.'
+              : 'No sessions match the current filter.';
       const footerOnlyHtml = showContentSearch
         ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
         : '';
@@ -2016,6 +2032,11 @@
         <div class="ledger-panel sess-empty-panel">
           <div class="meta-timestamp">${emptyLabel}</div>
           <div class="sess-empty-actions">
+            ${
+              smartFoldActive
+                ? `<button type="button" class="btn-ghost-sm" data-toggle-smart-fold="1">Turn Off Smart Fold (Show All ${rows.filter((r) => !r.archived).length} Sessions)</button>`
+                : ''
+            }
             ${
               hasActiveFilters
                 ? `<button type="button" class="btn-ghost-sm" id="btn-reset-sess-filters">Reset Filters (Show All ${rows.filter((r) => !r.archived).length} Sessions)</button>`
@@ -2038,24 +2059,26 @@
       const visibleCustomGroups = [];
       orderedGroups.forEach((g, idx) => {
         const gItems = filtered.filter((r) => r.group === g.id);
-        if ((q || S.prefs.sessStatus !== 'all') && gItems.length === 0) {
+        if ((q || S.prefs.sessStatus !== 'all' || smartFoldActive) && gItems.length === 0 && !S.isSessionCreatedGroup?.(g.id)) {
           return;
         }
         visibleCustomGroups.push({ g, gItems, origIdx: idx });
       });
-      const mobileSmartFoldScope = Boolean(!q && S.prefs.sessStatus === 'all');
+      const mobileSmartFoldScope = Boolean(!q && S.prefs.sessStatus !== 'archived');
       visibleCustomGroups.forEach(({ g, gItems, origIdx }, gi) => {
-        const manualCollapsed = isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
-        const isCollapsed =
+        const manualCollapsed =
           q || S.prefs.sessStatus !== 'all'
             ? false
-            : S.resolveSmartFoldCollapsed
-              ? S.resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
-                  groupId: g.id,
-                  smartFoldScope: mobileSmartFoldScope,
-                  allowHoverFreeze: false
-                })
-              : manualCollapsed;
+            : isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+        const isCollapsed = S.resolveSmartFoldCollapsed
+          ? S.resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
+              groupId: g.id,
+              smartFoldScope: mobileSmartFoldScope,
+              allowHoverFreeze: false
+            })
+          : q || S.prefs.sessStatus !== 'all'
+            ? false
+            : manualCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: g.id,
           name: g.name || 'Group',
@@ -2081,17 +2104,17 @@
               !r.unread
           )
           .map((r) => r.id);
-        const manualUgCollapsed = isSessionGroupCollapsed('ungrouped', false);
-        const isUngroupedCollapsed =
-          q || S.prefs.sessStatus !== 'all'
+        const manualUgCollapsed =
+          q || S.prefs.sessStatus !== 'all' ? false : isSessionGroupCollapsed('ungrouped', false);
+        const isUngroupedCollapsed = S.resolveSmartFoldCollapsed
+          ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
+              groupId: '',
+              smartFoldScope: mobileSmartFoldScope,
+              allowHoverFreeze: false
+            })
+          : q || S.prefs.sessStatus !== 'all'
             ? false
-            : S.resolveSmartFoldCollapsed
-              ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
-                  groupId: '',
-                  smartFoldScope: mobileSmartFoldScope,
-                  allowHoverFreeze: false
-                })
-              : manualUgCollapsed;
+            : manualUgCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: 'ungrouped',
           name: 'Ungrouped',
@@ -2835,7 +2858,7 @@
       })(),
       { title: 'Sync with the PC & Cloud Relay Now', sub: 'Connectivity', act: 'sync' },
       { title: 'Open THEO Memory Vault (Reports, Notes & Docs)', sub: 'Cloudflare Vault · memory.husseinbdeir.workers.dev', act: 'open-memory-vault' },
-      { title: `${S.isSmartFoldEnabled?.() ? 'Disable' : 'Enable'} Smart Fold Sidebar Mode (Auto-Collapse Quiet Read Groups)`, sub: 'Session Groups · Keep Running, Waiting, Unread & Active Open', act: 'toggle-smart-fold' },
+      { title: `${S.isSmartFoldEnabled?.() ? 'Disable' : 'Enable'} Smart Fold Sidebar Mode (Open Tab Chats Only)`, sub: 'Sessions · Hide Chats Not Currently Opened as a Tab', act: 'toggle-smart-fold' },
       { title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT Quota Pool`, sub: 'Quota Display', act: 'toggle-3p-quota' },
       { title: 'Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', sub: `Workbench · ${S.MOD_KEY}I`, act: 'inspector' },
       { title: 'Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', sub: 'Appearance', act: 'palette' },

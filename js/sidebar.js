@@ -142,6 +142,7 @@
     for (const id of rmSet) {
       closedEditorTabIds.delete(id);
       closedEditorTabIds.add(id);
+      lastRenderedSmartFoldOpenIds.delete(id);
     }
     persistClosedEditorTabIds();
     if (S.prefs.lastReplyThreadId && rmSet.has(S.prefs.lastReplyThreadId)) {
@@ -157,13 +158,15 @@
     S.prefs.openEditorTabs = nextList;
 
     if (advanceIfActive && activeWasRemoved) {
+      const smartFoldOn = isSmartFoldEnabled();
       const nonArchived = (S.appState?.rows || []).filter(
         (r) => r && r.id && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
       );
+      const openFallbackRow = nonArchived.find((r) => Boolean(r.open));
       const fallbackTabId =
         nextList.length > 0
           ? nextList[Math.max(0, Math.min(removedIdx, nextList.length - 1))]
-          : nonArchived[0]?.id || '';
+          : openFallbackRow?.id || (smartFoldOn ? '' : nonArchived[0]?.id || '');
       if (fallbackTabId) {
         S.prefs.selectedThreadId = fallbackTabId;
         S.prefs.lastReplyThreadId = fallbackTabId;
@@ -226,13 +229,19 @@
       });
     }
 
-    if (list.length === 0 && rows.length > 0 && !(isNewDraft && closedEditorTabIds.size > 0)) {
+    const smartFoldOn = isSmartFoldEnabled();
+    if (list.length === 0 && rows.length > 0 && !(isNewDraft && (closedEditorTabIds.size > 0 || smartFoldOn))) {
       const candidates = rows
-        .filter((r) => !r.archived && !closedEditorTabIds.has(r.id) && (r.open || r.status === 'working' || r.status === 'waiting'))
+        .filter(
+          (r) =>
+            !r.archived &&
+            !closedEditorTabIds.has(r.id) &&
+            (smartFoldOn ? Boolean(r.open) : r.open || r.status === 'working' || r.status === 'waiting')
+        )
         .slice(0, 6);
       const seedRows = candidates.length > 0
         ? candidates
-        : closedEditorTabIds.size === 0
+        : !smartFoldOn && closedEditorTabIds.size === 0
           ? rows.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4)
           : [];
       list = seedRows.map((r) => r.id);
@@ -803,6 +812,8 @@
   let pendingSmartFold = null;
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
+  const lastRenderedSmartFoldOpenIds = new Set();
+  const sessionCreatedGroupIds = new Set();
 
   function isSmartFoldEnabled() {
     if (pendingSmartFold) {
@@ -835,7 +846,7 @@
     }
     renderIdeSidebar();
     S.renderSessionsView();
-    S.showToast(next ? 'Smart Fold on: quiet read groups collapsed' : 'Smart Fold off: manual group folds restored');
+    S.showToast(next ? 'Smart Fold on: showing open tab chats only' : 'Smart Fold off: all chats restored');
     S.dispatchRemoteCommand({
       type: 'sessionAction',
       action: 'setSmartFold',
@@ -856,7 +867,7 @@
       isSmartFoldEnabled() &&
       gId !== 'archived' &&
       !activeQuery &&
-      activeStatusFilter === 'all';
+      activeStatusFilter !== 'archived';
     const attrExpanded = groupAct.getAttribute('aria-expanded');
     if (smartFoldApplies) {
       const curCollapsed =
@@ -893,6 +904,8 @@
   function clearSmartFoldOverrides() {
     smartFoldOverrides.clear();
     lastRenderedSmartFoldCollapsed.clear();
+    lastRenderedSmartFoldOpenIds.clear();
+    sessionCreatedGroupIds.clear();
   }
 
   function isRowSelectedInSmartFold(r) {
@@ -901,46 +914,48 @@
     return Boolean(curSelected && r.id === curSelected);
   }
 
-  function groupHasSmartFoldActivity(items, opts = {}) {
-    if (opts.groupId && activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === opts.groupId) {
+  function isRowOpenInSmartFold(r, opts = {}) {
+    if (!r || !r.id || r.archived) return false;
+    const isRenamingThisSession = Boolean(
+      activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id
+    );
+    if (isSessionOpenTab(r) || isRowSelectedInSmartFold(r) || isRenamingThisSession) {
       return true;
     }
-    if (!Array.isArray(items) || items.length === 0) return false;
-    for (const r of items) {
-      if (!r || !r.id || r.archived || r.draft) continue;
-      if (isRowActivelyWorkedOn(r)) return true;
-      if (!r.claudeDesktopScratch && (r.status === 'waiting' || Boolean(r.pendingQuestion) || getSessionPendingQuestionCount(r) > 0)) {
-        return true;
-      }
-      if (isRowUnreadInGroup(r)) return true;
-      if (isRowSelectedInSmartFold(r)) return true;
+    if (
+      opts.allowHoverFreeze &&
+      (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) &&
+      lastRenderedSmartFoldOpenIds.has(r.id)
+    ) {
+      ideDeferredTreeOrderChanged = true;
+      return true;
     }
     return false;
+  }
+
+  function isSessionCreatedGroup(gId) {
+    const clean = String(gId || '').trim();
+    return Boolean(clean && sessionCreatedGroupIds.has(clean));
   }
 
   function resolveSmartFoldCollapsed(groupId, manualCollapsed, items, opts = {}) {
     if (!S.isSmartFoldEnabled?.() || opts.excluded || !opts.smartFoldScope) {
       return Boolean(manualCollapsed);
     }
+    const isRenamingThisGroup = Boolean(
+      opts.groupId && activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === opts.groupId
+    );
+    if (isRenamingThisGroup) {
+      return false;
+    }
     const key = String(groupId || '').trim() || 'ungrouped';
-    const hasAttention = groupHasSmartFoldActivity(items, opts);
-    let effective = !hasAttention;
+    let effective = false;
     if (smartFoldOverrides.has(key)) {
-      const ov = smartFoldOverrides.get(key);
-      if (ov && ov.hadAttention === hasAttention) {
-        effective = Boolean(ov.collapsed);
-      } else {
-        smartFoldOverrides.delete(key);
-      }
+      effective = Boolean(smartFoldOverrides.get(key).collapsed);
     }
     if (opts.allowHoverFreeze) {
-      const isRenamingThisGroup = Boolean(
-        opts.groupId && activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === opts.groupId
-      );
       const freezeOn = Boolean(
-        !isRenamingThisGroup &&
-          (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) &&
-          !opts.qActive
+        (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !opts.qActive
       );
       if (freezeOn && lastRenderedSmartFoldCollapsed.has(key)) {
         const frozenVal = Boolean(lastRenderedSmartFoldCollapsed.get(key));
@@ -956,28 +971,8 @@
   function toggleSmartFoldGroupOverride(groupId, nextCollapsed) {
     const key = String(groupId || '').trim();
     if (!key || key === 'archived') return;
-    const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
-    const devFilter =
-      S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
-        ? S.prefs.selectedDeviceFilter
-        : '';
-    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
-    const groupIds = new Set(groups.map((g) => g.id));
-    const liveRows = (S.appState?.rows || []).filter(
-      (r) =>
-        r &&
-        r.id &&
-        !r.archived &&
-        (!devFilter || !r.deviceId || r.deviceId === devFilter) &&
-        (!hideDesktop || !S.isClaudeDesktopRow?.(r))
-    );
-    const items =
-      key === 'ungrouped'
-        ? liveRows.filter((r) => !r.group || !groupIds.has(r.group))
-        : liveRows.filter((r) => r.group === key);
-    const hasAttention = groupHasSmartFoldActivity(items, { groupId: key === 'ungrouped' ? '' : key });
     const want = Boolean(nextCollapsed);
-    smartFoldOverrides.set(key, { collapsed: want, hadAttention: hasAttention });
+    smartFoldOverrides.set(key, { collapsed: want });
     lastRenderedSmartFoldCollapsed.set(key, want);
     S.renderSessionsView?.();
     renderIdeSidebar();
@@ -2802,8 +2797,8 @@
       smartFoldBtn.classList.toggle('active', smartFoldOn);
       smartFoldBtn.setAttribute('aria-pressed', smartFoldOn ? 'true' : 'false');
       smartFoldBtn.dataset.microTip = smartFoldOn
-        ? 'Smart Fold on: quiet read groups collapsed'
-        : 'Smart Fold: auto-collapse quiet all-read groups';
+        ? 'Smart Fold on: showing open tab chats only'
+        : 'Smart Fold: hide chats not open in a tab';
     }
     const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
     const allRows = visibleHostRows.filter((r) => !r.archived);
@@ -3063,9 +3058,17 @@
 
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const groupIds = new Set(groups.map((g) => g.id));
+    for (const gid of Array.from(sessionCreatedGroupIds)) {
+      if (!groupIds.has(gid)) sessionCreatedGroupIds.delete(gid);
+    }
     const searchEl = S.$('ide-sidebar-search');
     const q = (searchEl?.value || '').trim().toLowerCase();
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
+
+    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
+    const freezeSmartFold = Boolean(smartFoldActive && (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename));
+    if (!smartFoldActive) lastRenderedSmartFoldOpenIds.clear();
+    const nextSmartFoldOpenIds = new Set();
 
     const rawFiltered = filterSourceRows.filter((r) => {
       const rowProv = r.provider === 'claude' ? 'claude' : 'antigravity';
@@ -3074,6 +3077,10 @@
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
       if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r)) return false;
+      if (smartFoldActive) {
+        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true })) return false;
+        if (r.id) nextSmartFoldOpenIds.add(r.id);
+      }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
         const hay = `${r.title || ''} ${r.folder || ''} ${r.branch || ''} ${r.model || ''} ${r.provider || ''} ${grpName}`.toLowerCase();
@@ -3081,6 +3088,10 @@
       }
       return true;
     });
+    if (smartFoldActive && !freezeSmartFold) {
+      lastRenderedSmartFoldOpenIds.clear();
+      for (const id of nextSmartFoldOpenIds) lastRenderedSmartFoldOpenIds.add(id);
+    }
 
     // When searching (q !== ''), rank by exact match + operational frequency descending (Hard Rule #11).
     // When not searching (!q), order chronologically by most recently worked on (active running first, then lastWorkedMs desc).
@@ -3115,11 +3126,23 @@
         String(tsState.query || '').trim().toLowerCase() === q
     );
 
+    const hasVisibleSmartFoldEmptyGroup = Boolean(
+      !q &&
+        S.prefs.sidebarFilter !== 'archived' &&
+        groups.some(
+          (g) =>
+            g &&
+            ((activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === g.id) ||
+              sessionCreatedGroupIds.has(g.id))
+        )
+    );
+
     if (
       filtered.length === 0 &&
+      !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
       !searchIsLoading &&
-      !(S.prefs.sidebarFilter === 'all' && !q && archivedRows.length > 0)
+      !(S.prefs.sidebarFilter === 'all' && !q && !smartFoldActive && archivedRows.length > 0)
     ) {
       const emptyTxt =
         S.prefs.sidebarFilter === 'archived'
@@ -3130,7 +3153,9 @@
               ? tsState.includeOutput
                 ? 'No matches in titles or conversations.'
                 : 'No matches in titles or messages.'
-              : 'No matching sessions.';
+              : smartFoldActive && S.prefs.sidebarFilter === 'all'
+                ? 'No open session tabs · Turn off Smart Fold to view all chats.'
+                : 'No matching sessions.';
       const footerOnlyHtml = showContentSearch
         ? `<div class="ide-search-band" data-ide-search-band="1">${buildSearchBandHtml({
             query: q,
@@ -3145,7 +3170,7 @@
     }
 
     if (!q && S.prefs.sidebarFilter !== 'archived' && groups.length > 0) {
-      const smartFoldScope = S.prefs.sidebarFilter === 'all';
+      const smartFoldScope = S.prefs.sidebarFilter !== 'archived';
       const orderedGroups = sortGroupsByOrder(groups, S.prefs.groupOrder);
       const visibleCustom = [];
       for (const g of orderedGroups) {
@@ -3154,7 +3179,14 @@
           filtered.filter((r) => r.group === g.id),
           false
         );
-        if (S.prefs.sidebarFilter !== 'all' && gItems.length === 0) continue;
+        if (
+          (S.prefs.sidebarFilter !== 'all' || smartFoldActive) &&
+          gItems.length === 0 &&
+          !(activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === g.id) &&
+          !sessionCreatedGroupIds.has(g.id)
+        ) {
+          continue;
+        }
         visibleCustom.push({ g, gItems });
       }
       const groupSpecs = [];
@@ -3228,7 +3260,7 @@
               : ''
         });
       }
-      if (S.prefs.sidebarFilter === 'all' && archivedRows.length > 0) {
+      if (S.prefs.sidebarFilter === 'all' && !smartFoldActive && archivedRows.length > 0) {
         const arcSorted = applyFrozenIdeOrder('archived', sortRowsChrono(archivedRows), false);
         const arcCollapsed = S.isSessionGroupCollapsed('archived', true);
         groupSpecs.push({
@@ -3593,6 +3625,8 @@
     if (String(S.prefs.selectedThreadId || '').startsWith('draft-new-')) {
       return;
     }
+    syncClosedEditorTabIds();
+    const smartFoldOn = isSmartFoldEnabled();
     const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft && !r.archived);
     const curRowObj = (S.appState?.rows || []).find((r) => r && r.id === S.prefs.selectedThreadId);
     if (curRowObj?.archived) {
@@ -3610,9 +3644,24 @@
       return;
     }
     if (!S.prefs.selectedThreadId || (rows.length > 0 && !rows.some((r) => r.id === S.prefs.selectedThreadId))) {
-      const openOrRecent = rows.find((r) => r.active) || rows.find((r) => r.open) || rows[0];
+      const rowById = new Map(rows.map((r) => [r.id, r]));
+      const existingTabRow = (Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [])
+        .map((id) => rowById.get(id))
+        .find(Boolean);
+      const openCandidates = rows.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
+      const openOrRecent =
+        existingTabRow ||
+        openCandidates.find((r) => r.active) ||
+        openCandidates.find((r) => r.open) ||
+        (smartFoldOn ? null : rows.find((r) => r.active) || rows.find((r) => r.open) || rows[0]);
       if (openOrRecent) {
         S.prefs.selectedThreadId = openOrRecent.id;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      } else if (smartFoldOn && rows.length > 0) {
+        S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity')
+          ? 'new-antigravity'
+          : 'new-claude';
+        S.prefs.selectedThreadId = '__new__';
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       }
     }
@@ -4017,6 +4066,7 @@
   function recordCreatedGroupOrder(newId) {
     const cleanId = String(newId || '').trim();
     if (!cleanId) return;
+    if (isSmartFoldEnabled()) sessionCreatedGroupIds.add(cleanId);
     const orderNow = Math.max(
       Date.now(),
       Number(S.prefs.groupOrderUpdatedAt || 0) + 1,
@@ -4047,6 +4097,7 @@
   }
 
   function recordDeletedGroupOrder(gId) {
+    sessionCreatedGroupIds.delete(gId);
     if (Array.isArray(S.prefs.groupOrder) && S.prefs.groupOrder.includes(gId)) {
       S.prefs.groupOrder = S.prefs.groupOrder.filter((id) => id !== gId);
       S.prefs.groupOrderUpdatedAt = Math.max(
@@ -4236,7 +4287,8 @@
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getSessionReleaseMark,
-    groupHasSmartFoldActivity,
+    isRowOpenInSmartFold,
+    isSessionCreatedGroup,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
     countCollapsedGroupUnread,

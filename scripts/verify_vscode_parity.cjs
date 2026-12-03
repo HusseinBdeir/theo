@@ -1103,13 +1103,15 @@ async function runParity() {
       const hubHasTitle = hubSfBtn.hasAttribute('title');
       const pwaHasTitle = pwaSfBtn.hasAttribute('title');
 
-      // Expand quiet group 'Later' first on both surfaces so manual state is open before enabling Smart Fold
+      // Expand closed-only group 'Later' first on both surfaces so manual state is open before enabling Smart Fold
       hd.querySelector('.group-header[data-group="grp-later"]')?.click();
       pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-later"] .ide-tree-group-btn')?.click();
       await new Promise((r) => setTimeout(r, 80));
 
       const hubLaterOpenBefore = hd.querySelector('.group-header[data-group="grp-later"]')?.getAttribute('aria-expanded') === 'true';
       const pwaLaterOpenBefore = pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-later"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
+      const hubClosedBefore = Boolean(hd.querySelector('.session-item[data-key="claude:sess-closed"]'));
+      const pwaClosedBefore = Boolean(pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-closed"]'));
 
       hubSfBtn.click();
       pwaSfBtn.click();
@@ -1117,23 +1119,29 @@ async function runParity() {
 
       const hubPressedOn = hd.getElementById('smart-fold-toggle')?.getAttribute('aria-pressed') === 'true';
       const pwaPressedOn = pd.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'true';
-      const hubLaterCollapsed = hd.querySelector('.group-header[data-group="grp-later"]')?.getAttribute('aria-expanded') === 'false';
-      const pwaLaterCollapsed = pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-later"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'false';
+      const hubLaterHidden = !hd.querySelector('.group-header[data-group="grp-later"]');
+      const pwaLaterHidden = !pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-later"]');
+      const hubClosedHidden = !hd.querySelector('.session-item[data-key="claude:sess-closed"]') && !hd.querySelector('.session-item[data-key="antigravity:sess-later"]');
+      const pwaClosedHidden = !pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-closed"]') && !pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-later"]');
+      const hubOpenKept = Boolean(hd.querySelector('.session-item[data-key="antigravity:sess-run"]')) && Boolean(hd.querySelector('.session-item[data-key="claude:sess-wait"]')) && Boolean(hd.querySelector('.session-item[data-key="claude:sess-boxmind"]'));
+      const pwaOpenKept = Boolean(pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-run"]')) && Boolean(pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-wait"]')) && Boolean(pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-boxmind"]'));
       const hubBoxMindOpen = hd.querySelector('.group-header[data-group="grp-boxmind"]')?.getAttribute('aria-expanded') === 'true';
       const pwaBoxMindOpen = pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-boxmind"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
       const hubScrollX = hd.documentElement.scrollWidth > hd.documentElement.clientWidth;
       const pwaSideEl = pd.getElementById('ide-explorer-sidebar');
       const pwaScrollX = pwaSideEl.scrollWidth > pwaSideEl.clientWidth;
 
-      // Toggle Smart Fold OFF and confirm manual open state of Later is restored
+      // Toggle Smart Fold OFF and confirm closed chats and pre-existing manual open state of Later return
       hd.getElementById('smart-fold-toggle')?.click();
-      pd.getElementById('ide-smart-fold-btn')?.click();
+      pwaSfBtn.click();
       await new Promise((r) => setTimeout(r, 90));
 
       const hubPressedOff = hd.getElementById('smart-fold-toggle')?.getAttribute('aria-pressed') === 'false';
       const pwaPressedOff = pd.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'false';
       const hubLaterRestoredOpen = hd.querySelector('.group-header[data-group="grp-later"]')?.getAttribute('aria-expanded') === 'true';
       const pwaLaterRestoredOpen = pd.querySelector('#ide-sidebar-tree [data-ide-group="grp-later"] .ide-tree-group-btn')?.getAttribute('aria-expanded') === 'true';
+      const hubClosedRestored = Boolean(hd.querySelector('.session-item[data-key="claude:sess-closed"]'));
+      const pwaClosedRestored = Boolean(pd.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-closed"]'));
 
       // Leave Later re-collapsed to match initial fixture
       hd.querySelector('.group-header[data-group="grp-later"]')?.click();
@@ -1146,10 +1154,16 @@ async function runParity() {
         pwaHasTitle,
         hubLaterOpenBefore,
         pwaLaterOpenBefore,
+        hubClosedBefore,
+        pwaClosedBefore,
         hubPressedOn,
         pwaPressedOn,
-        hubLaterCollapsed,
-        pwaLaterCollapsed,
+        hubLaterHidden,
+        pwaLaterHidden,
+        hubClosedHidden,
+        pwaClosedHidden,
+        hubOpenKept,
+        pwaOpenKept,
         hubBoxMindOpen,
         pwaBoxMindOpen,
         hubScrollX,
@@ -1157,7 +1171,9 @@ async function runParity() {
         hubPressedOff,
         pwaPressedOff,
         hubLaterRestoredOpen,
-        pwaLaterRestoredOpen
+        pwaLaterRestoredOpen,
+        hubClosedRestored,
+        pwaClosedRestored
       };
     })()`);
     assert.strictEqual(smartFoldParity.found, true, 'Both Hub #smart-fold-toggle and PWA #ide-smart-fold-btn must exist');
@@ -1165,18 +1181,26 @@ async function runParity() {
     assert.strictEqual(smartFoldParity.pwaHasTitle, false, 'PWA #ide-smart-fold-btn must not use native title=');
     assert.strictEqual(smartFoldParity.hubLaterOpenBefore, true, 'Hub Later group must expand before Smart Fold check');
     assert.strictEqual(smartFoldParity.pwaLaterOpenBefore, true, 'PWA Later group must expand before Smart Fold check');
+    assert.strictEqual(smartFoldParity.hubClosedBefore, true, 'Hub closed sessions visible before Smart Fold');
+    assert.strictEqual(smartFoldParity.pwaClosedBefore, true, 'PWA closed sessions visible before Smart Fold');
     assert.strictEqual(smartFoldParity.hubPressedOn, true, 'Hub #smart-fold-toggle must set aria-pressed="true"');
     assert.strictEqual(smartFoldParity.pwaPressedOn, true, 'PWA #ide-smart-fold-btn must set aria-pressed="true"');
-    assert.strictEqual(smartFoldParity.hubLaterCollapsed, true, 'Hub Smart Fold must collapse quiet read group Later');
-    assert.strictEqual(smartFoldParity.pwaLaterCollapsed, true, 'PWA Smart Fold must collapse quiet read group Later');
-    assert.strictEqual(smartFoldParity.hubBoxMindOpen, true, 'Hub Smart Fold must keep unread group BoxMind open');
-    assert.strictEqual(smartFoldParity.pwaBoxMindOpen, true, 'PWA Smart Fold must keep unread group BoxMind open');
+    assert.strictEqual(smartFoldParity.hubLaterHidden, true, 'Hub Smart Fold must hide 0-open-tab group Later');
+    assert.strictEqual(smartFoldParity.pwaLaterHidden, true, 'PWA Smart Fold must hide 0-open-tab group Later');
+    assert.strictEqual(smartFoldParity.hubClosedHidden, true, 'Hub Smart Fold must hide closed chats');
+    assert.strictEqual(smartFoldParity.pwaClosedHidden, true, 'PWA Smart Fold must hide closed chats');
+    assert.strictEqual(smartFoldParity.hubOpenKept, true, 'Hub Smart Fold must keep all open-tab chats visible');
+    assert.strictEqual(smartFoldParity.pwaOpenKept, true, 'PWA Smart Fold must keep all open-tab chats visible');
+    assert.strictEqual(smartFoldParity.hubBoxMindOpen, true, 'Hub Smart Fold must keep open-tab group BoxMind expanded');
+    assert.strictEqual(smartFoldParity.pwaBoxMindOpen, true, 'PWA Smart Fold must keep open-tab group BoxMind expanded');
     assert.strictEqual(smartFoldParity.hubScrollX, false, 'Hub Smart Fold toggle must not cause horizontal overflow');
     assert.strictEqual(smartFoldParity.pwaScrollX, false, 'PWA Smart Fold toggle must not cause horizontal overflow');
     assert.strictEqual(smartFoldParity.hubPressedOff, true, 'Hub Smart Fold second click must restore aria-pressed="false"');
     assert.strictEqual(smartFoldParity.pwaPressedOff, true, 'PWA Smart Fold second click must restore aria-pressed="false"');
     assert.strictEqual(smartFoldParity.hubLaterRestoredOpen, true, 'Hub Smart Fold OFF must restore pre-existing open group Later');
     assert.strictEqual(smartFoldParity.pwaLaterRestoredOpen, true, 'PWA Smart Fold OFF must restore pre-existing open group Later');
+    assert.strictEqual(smartFoldParity.hubClosedRestored, true, 'Hub Smart Fold OFF must restore closed chats');
+    assert.strictEqual(smartFoldParity.pwaClosedRestored, true, 'PWA Smart Fold OFF must restore closed chats');
 
     // Negative planted-regression self-tests (ensuring parity checks cannot silently pass on broken DOM)
     const plantedChecks = [
