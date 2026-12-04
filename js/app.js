@@ -31,7 +31,8 @@
     NOTIFS: 'theo_remote_notifications_v1',
     CHECKED_NOTIFS: 'theo_remote_checked_notifs_v1',
     ANSWERED_QUESTIONS: 'theo_remote_answered_questions_v1',
-    SEEN_QUOTA_ALERTS: 'theo_remote_seen_quota_alerts_v1'
+    SEEN_QUOTA_ALERTS: 'theo_remote_seen_quota_alerts_v1',
+    DELIVERABLE_VIEW_STATE: 'theo_deliverable_view_state_v1'
   };
   const PINNED_NAV_SESSION_KEY = 'theo_pinned_nav_v1';
   const NAV_HANDOFF_CACHE = 'theo-nav-handoff-v1';
@@ -8563,7 +8564,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=135', { updateViaCache: 'none' })
+        .register('sw.js?v=136', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

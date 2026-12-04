@@ -137,6 +137,7 @@ function startStaticServer(rootDir) {
           const isSvg = /\.svg$/i.test(reqPath);
           const isRasterImg = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(reqPath);
           const isCsv = /\.(csv|tsv)$/i.test(reqPath);
+          const isXlsx = /\.(xlsx|xlsm|xls|xlsb|ods)$/i.test(reqPath);
           const isPdf = /\.pdf$/i.test(reqPath);
           const samplePngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
           const sampleSvgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#10b981"/></svg>', 'utf8').toString('base64');
@@ -187,16 +188,22 @@ function startStaticServer(rootDir) {
               imageDataUri: isSvg ? `data:image/svg+xml;base64,${sampleSvgB64}` : `data:image/png;base64,${samplePngB64}`,
               sourceHtml: isSvg ? '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>' : undefined
             }));
-          } else if (isCsv) {
+          } else if (isCsv || isXlsx) {
             res.end(JSON.stringify({
               ok: true,
               kind: 'spreadsheet',
-              isCsvTsv: true,
+              isCsvTsv: isCsv,
               file: path.basename(reqPath),
               relPath: reqPath,
               size: 256,
-              sourceHtml: 'Entity,Revenue\nWTC,125000\n',
-              sheets: [{ name: 'CSV', rowCount: 2, colCount: 2, totalRowsInSheet: 2, grid: [[{ t: 'Entity' }, { t: 'Revenue' }], [{ t: 'WTC' }, { t: '125000', a: 'right' }]] }]
+              sourceHtml: isCsv ? 'Entity,Revenue\nWTC,125000\n' : undefined,
+              sheets: isXlsx
+                ? [
+                    { name: 'Summary', rowCount: 2, colCount: 2, totalRowsInSheet: 2, grid: [[{ t: 'Entity' }, { t: 'Revenue' }], [{ t: 'WTC' }, { t: '125000', a: 'right' }]] },
+                    { name: 'Cashflow', rowCount: 2, colCount: 2, totalRowsInSheet: 2, grid: [[{ t: 'Week' }, { t: 'Net' }], [{ t: 'W48' }, { t: '42000', a: 'right' }]] },
+                    { name: 'Notes', rowCount: 1, colCount: 1, totalRowsInSheet: 1, grid: [[{ t: 'Approved' }]] }
+                  ]
+                : [{ name: 'CSV', rowCount: 2, colCount: 2, totalRowsInSheet: 2, grid: [[{ t: 'Entity' }, { t: 'Revenue' }], [{ t: 'WTC' }, { t: '125000', a: 'right' }]] }]
             }));
           } else {
             res.end(JSON.stringify({
@@ -206,7 +213,7 @@ function startStaticServer(rootDir) {
               file: path.basename(reqPath),
               relPath: reqPath,
               size: 4096,
-              pageCount: 3,
+              pageCount: reqPath.includes('q4_review_deck') ? 5 : 3,
               page,
               width: 1920,
               height: 1080,
@@ -16923,6 +16930,125 @@ async function main() {
       }
       assert.strictEqual(richPreviewProbe.resSvg.inlineSvgCount, 0, 'SVG preview must render strictly inside <img> without inline <svg>');
       console.log('[PASS] Adversarial #46: v135 Rich Previews (.pdf, .docx, .md, .svg, .csv, .png) default to Preview with 0px overflow');
+    }
+
+    // Adversarial Check #47: v136 Per-file Deliverable View State persistence & 100-item LRU
+    {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      const viewStateProbe = await evalJs(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const STORE_KEY = 'theo_deliverable_view_state_v1';
+        localStorage.removeItem(STORE_KEY);
+        const host = document.createElement('div');
+        host.id = 'p47-chip-host';
+        host.style.cssText = 'position:fixed;bottom:8px;left:8px;z-index:9999;display:flex;gap:4px';
+        const targets = [
+          'file:///C:/Users/example/bhfirms/memory/Reports/q4_review_deck.pdf',
+          'Reports/q4_workbook.xlsx',
+          'Reports/q4_readme.md'
+        ];
+        targets.forEach((t) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-preview-file', t);
+          btn.textContent = t;
+          host.appendChild(btn);
+        });
+        document.body.appendChild(host);
+
+        const waitUntil = async (fn, tries = 40) => {
+          for (let i = 0; i < tries; i++) {
+            await wait(30);
+            if (fn()) return true;
+          }
+          return false;
+        };
+
+        try {
+          // 1. Open PDF -> advance to Page 3, zoom to 115%, switch to All mode
+          host.querySelector('[data-preview-file$="q4_review_deck.pdf"]').click();
+          await waitUntil(() => (document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '').includes('Page 1 / 5'));
+          document.querySelector('#ide-inspector-body [data-insp-dlv-page="3"]')?.click();
+          await waitUntil(() => (document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '').includes('Page 3 / 5'));
+          document.querySelector('#ide-inspector-body [data-insp-dlv-zoom="in"]')?.click();
+          await wait(25);
+          document.querySelector('#ide-inspector-body [data-insp-dlv-deck-mode="all"]')?.click();
+          await wait(35);
+
+          // 2. Open XLSX -> select Sheet 2 ("Cashflow")
+          host.querySelector('[data-preview-file="Reports/q4_workbook.xlsx"]').click();
+          await waitUntil(() => Boolean(document.querySelector('#ide-inspector-body [data-insp-sheet-idx="1"]')));
+          document.querySelector('#ide-inspector-body [data-insp-sheet-idx="1"]')?.click();
+          await wait(30);
+
+          // 3. Switch to Markdown, then re-open PDF (via alternate slash/case path) & XLSX -> verify saved state restores
+          host.querySelector('[data-preview-file="Reports/q4_readme.md"]').click();
+          await waitUntil(() => (document.querySelector('#ide-inspector-body .insp-doc-card')?.textContent || '').includes('Clean Markdown Preview'));
+
+          host.querySelector('[data-preview-file$="q4_review_deck.pdf"]').click();
+          const pdfRestored = await waitUntil(() => (document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '').includes('Page 3 / 5'));
+          const restoredZoomText = document.querySelector('#ide-inspector-body [data-insp-dlv-zoom="fit"]')?.textContent?.trim() || '';
+          const restoredAllActive = Boolean(document.querySelector('#ide-inspector-body [data-insp-dlv-deck-mode="all"].active'));
+
+          host.querySelector('[data-preview-file="Reports/q4_workbook.xlsx"]').click();
+          const xlsxRestored = await waitUntil(() => document.querySelector('#ide-inspector-body [data-insp-sheet-idx="1"]')?.classList.contains('active'));
+
+          // 4. Verify Equal-Hosts bhfirms/ canonicalization (different host user path -> same key)
+          const rawStoredAfterNav = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+          const canonKeyPresent = Array.isArray(rawStoredAfterNav.items) && rawStoredAfterNav.items.some((e) => e[0] === 'theo-memory::reports/q4_review_deck.pdf');
+
+          // 5. Reset PDF back to Page 1 / Fit / Single -> verify default entry is pruned
+          host.querySelector('[data-preview-file$="q4_review_deck.pdf"]').click();
+          await waitUntil(() => (document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '').includes('Page 3 / 5'));
+          document.querySelector('#ide-inspector-body [data-insp-dlv-page="1"]')?.click();
+          await wait(25);
+          document.querySelector('#ide-inspector-body [data-insp-dlv-zoom="fit"]')?.click();
+          await wait(25);
+          document.querySelector('#ide-inspector-body [data-insp-dlv-deck-mode="single"]')?.click();
+          await wait(25);
+          const afterResetStored = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+          const prunedDefault = Array.isArray(afterResetStored.items) && !afterResetStored.items.some((e) => e[0] === 'theo-memory::reports/q4_review_deck.pdf');
+
+          // 6. Seed 105 entries, save one more, and assert 100-item LRU cap evicts oldest entries
+          const seeded = [];
+          for (let i = 0; i < 105; i++) {
+            seeded.push(['theo-memory::reports/old_' + i + '.pdf', { page: 2, zoomPct: 0, deckMode: 'single', sheetIdx: 0, ts: 1000 + i }]);
+          }
+          localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, items: seeded }));
+          document.querySelector('#ide-inspector-body [data-insp-dlv-page="2"]')?.click();
+          await wait(25);
+          const afterCapStored = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+          const capCount = Array.isArray(afterCapStored.items) ? afterCapStored.items.length : -1;
+          const oldestEvicted = Array.isArray(afterCapStored.items) && !afterCapStored.items.some((e) => e[0] === 'theo-memory::reports/old_0.pdf');
+          const newestPresent = Array.isArray(afterCapStored.items) && afterCapStored.items[afterCapStored.items.length - 1]?.[0] === 'theo-memory::reports/q4_review_deck.pdf';
+
+          return {
+            pdfRestored,
+            restoredZoomText,
+            restoredAllActive,
+            xlsxRestored,
+            canonKeyPresent,
+            prunedDefault,
+            capCount,
+            oldestEvicted,
+            newestPresent
+          };
+        } finally {
+          localStorage.removeItem(STORE_KEY);
+          host.remove();
+        }
+      })()`);
+
+      assert.strictEqual(viewStateProbe.pdfRestored, true, 'PDF must restore to Page 3 / 5 after switching files');
+      assert.strictEqual(viewStateProbe.restoredZoomText, '115%', `PDF zoom must restore to 115% (got ${viewStateProbe.restoredZoomText})`);
+      assert.strictEqual(viewStateProbe.restoredAllActive, true, 'PDF deck mode must restore to All');
+      assert.strictEqual(viewStateProbe.xlsxRestored, true, 'XLSX must restore to Sheet 2 (Cashflow)');
+      assert.strictEqual(viewStateProbe.canonKeyPresent, true, 'bhfirms/memory path must canonicalize to theo-memory::');
+      assert.strictEqual(viewStateProbe.prunedDefault, true, 'Resetting to Page 1 / Fit / Single must prune default entry');
+      assert.strictEqual(viewStateProbe.capCount, 100, `LRU store must cap at 100 entries (got ${viewStateProbe.capCount})`);
+      assert.strictEqual(viewStateProbe.oldestEvicted, true, 'Oldest LRU entry must be evicted past 100');
+      assert.strictEqual(viewStateProbe.newestPresent, true, 'Newest touched entry must be at tail of LRU');
+      console.log('[PASS] Adversarial #47: v136 Per-file Deliverable View State persistence & 100-item LRU verified');
     }
 
     // Final error & network quarantine assertions (#21)

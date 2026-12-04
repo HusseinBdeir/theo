@@ -19,6 +19,141 @@
   let activeDeliverableZoomPct = 0;
   let activeDeliverableSheetIdx = 0;
 
+  const DELIVERABLE_VIEW_LRU_CAP = 100;
+  const UNLOADED_VIEW_STATE = Symbol('unloaded');
+  let deliverableViewStateMap = null;
+  let lastLoadedDeliverableViewRaw = UNLOADED_VIEW_STATE;
+
+  function sanitizeDeliverableViewState(raw) {
+    const rawPage = Math.trunc(Number(raw?.page));
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(5000, rawPage) : 1;
+    const rawZoom = Math.trunc(Number(raw?.zoomPct));
+    const zoomPct = rawZoom === 0 || !Number.isFinite(rawZoom) ? 0 : Math.max(40, Math.min(200, rawZoom));
+    const deckMode = raw?.deckMode === 'all' ? 'all' : 'single';
+    const rawSheet = Math.trunc(Number(raw?.sheetIdx));
+    const sheetIdx = Number.isFinite(rawSheet) && rawSheet >= 0 ? Math.min(500, rawSheet) : 0;
+    return { page, zoomPct, deckMode, sheetIdx };
+  }
+
+  function isDefaultDeliverableViewState(st) {
+    return st.page === 1 && st.zoomPct === 0 && st.deckMode === 'single' && st.sheetIdx === 0;
+  }
+
+  function ensureDeliverableViewStateMap() {
+    const storeKey = S.STORAGE_KEYS?.DELIVERABLE_VIEW_STATE || '';
+    if (typeof localStorage !== 'undefined' && storeKey) {
+      let raw = null;
+      try { raw = localStorage.getItem(storeKey); } catch {}
+      if (deliverableViewStateMap && raw === lastLoadedDeliverableViewRaw) {
+        return deliverableViewStateMap;
+      }
+      const nextMap = new Map();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+            for (const entry of parsed.items) {
+              if (!Array.isArray(entry) || entry.length < 2) continue;
+              const k = String(entry[0] || '');
+              if (!k || k.length > 320 || /(?:^|\/|::)(?:__proto__|constructor|prototype)(?:\/|$)/i.test(k)) continue;
+              const st = sanitizeDeliverableViewState(entry[1]);
+              if (isDefaultDeliverableViewState(st)) continue;
+              nextMap.set(k, { ...st, ts: Number(entry[1]?.ts) || Date.now() });
+            }
+          }
+        } catch {}
+      }
+      while (nextMap.size > DELIVERABLE_VIEW_LRU_CAP) {
+        const oldest = nextMap.keys().next().value;
+        if (oldest !== undefined) nextMap.delete(oldest);
+        else break;
+      }
+      deliverableViewStateMap = nextMap;
+      lastLoadedDeliverableViewRaw = raw;
+      return deliverableViewStateMap;
+    }
+    if (!deliverableViewStateMap) deliverableViewStateMap = new Map();
+    return deliverableViewStateMap;
+  }
+
+  function saveDeliverableViewStateMap(map) {
+    while (map.size > DELIVERABLE_VIEW_LRU_CAP) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+      else break;
+    }
+    const storeKey = S.STORAGE_KEYS?.DELIVERABLE_VIEW_STATE || '';
+    if (typeof localStorage !== 'undefined' && storeKey) {
+      const payload = { v: 1, items: Array.from(map.entries()) };
+      try {
+        if (typeof S.saveJson === 'function') S.saveJson(storeKey, payload);
+        else localStorage.setItem(storeKey, JSON.stringify(payload));
+        lastLoadedDeliverableViewRaw = localStorage.getItem(storeKey);
+      } catch {}
+    }
+  }
+
+  function getDeliverableViewStateKey(rawTarget, activeRow = null) {
+    const parsed = parsePreviewTargetClient(rawTarget);
+    if (!parsed.filePath || !getDeliverableKindClient(parsed.filePath)) return '';
+    let p = parsed.filePath.replace(/\\/g, '/').trim().toLowerCase();
+    if (!p || p.length > 320) return '';
+    if (p.split('/').some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) return '';
+    const bh = p.match(/^(?:.*\/)?bhfirms\/([^/]+)\/(.+)$/);
+    if (bh && bh[1] && bh[2]) {
+      const repoKey = bh[1] === 'memory' ? 'theo-memory' : bh[1] === 'command' ? 'planner' : bh[1];
+      return `${repoKey}::${bh[2]}`.slice(0, 320);
+    }
+    if (/^[a-z]:\//.test(p) || p.startsWith('/')) {
+      return `abs::${p}`.slice(0, 320);
+    }
+    const sid = String(activeRow?.id || S.prefs?.selectedThreadId || '').trim();
+    const wsId = String(resolveSessionWorkspaceContext(activeRow, S.threadsCache?.[sid] || null)?.wsId || 'global').trim().toLowerCase();
+    const wsKey = wsId === 'memory' ? 'theo-memory' : wsId === 'command' ? 'planner' : wsId;
+    p = p.replace(/^(?:\.\/)+/, '');
+    return `${wsKey}::${p}`.slice(0, 320);
+  }
+
+  function readDeliverableViewState(rawTarget, activeRow = null) {
+    const key = getDeliverableViewStateKey(rawTarget, activeRow);
+    if (!key) return { page: 1, zoomPct: 0, deckMode: 'single', sheetIdx: 0 };
+    const map = ensureDeliverableViewStateMap();
+    const entry = map.get(key);
+    if (!entry) return { page: 1, zoomPct: 0, deckMode: 'single', sheetIdx: 0 };
+    map.delete(key);
+    map.set(key, entry);
+    return sanitizeDeliverableViewState(entry);
+  }
+
+  function persistActiveDeliverableViewState(activeRow = null) {
+    const row = activeRow || (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null;
+    const key = getDeliverableViewStateKey(activeInspectorFileTarget, row);
+    if (!key) return;
+    const map = ensureDeliverableViewStateMap();
+    const st = sanitizeDeliverableViewState({
+      page: activeDeliverablePage,
+      zoomPct: activeDeliverableZoomPct,
+      deckMode: activeDeliverableDeckMode,
+      sheetIdx: activeDeliverableSheetIdx
+    });
+    if (isDefaultDeliverableViewState(st)) {
+      if (map.delete(key)) saveDeliverableViewStateMap(map);
+      return;
+    }
+    map.delete(key);
+    map.set(key, { ...st, ts: Date.now() });
+    saveDeliverableViewStateMap(map);
+  }
+
+  function applyRestoredDeliverableViewState(rawTarget, activeRow = null) {
+    const st = readDeliverableViewState(rawTarget, activeRow);
+    activeDeliverablePage = st.page;
+    activeDeliverableDeckMode = st.deckMode;
+    activeDeliverableZoomPct = st.zoomPct;
+    activeDeliverableSheetIdx = st.sheetIdx;
+    return st;
+  }
+
   function revokeActiveDeliverableBlobs() {
     for (const u of activeDeliverableBlobUrls) {
       try { URL.revokeObjectURL(u); } catch {}
@@ -650,6 +785,9 @@
           if (oldestP) deliverablePageCache.delete(oldestP);
         }
         deliverablePageCache.set(pageKey, result);
+        if (result.ok && Number(result.page || 0) >= 1 && Number(result.page) !== page) {
+          deliverablePageCache.set(`${cacheKey}::p${Number(result.page)}`, result);
+        }
       }
     }
 
@@ -1310,12 +1448,11 @@
     if (!S.prefs.inspectorOpen || S.prefs.inspectorTab !== 'files') {
       S.prefs.inspectorFullStage = false;
     }
+    const sidPre = S.prefs.selectedThreadId || '';
+    const rowPre = (S.appState?.rows || []).find((r) => r && r.id === sidPre) || null;
     if (opts.fileTarget !== undefined) {
       activeInspectorFileTarget = String(opts.fileTarget || '');
-      activeDeliverablePage = 1;
-      activeDeliverableDeckMode = 'single';
-      activeDeliverableZoomPct = 0;
-      activeDeliverableSheetIdx = 0;
+      applyRestoredDeliverableViewState(activeInspectorFileTarget, rowPre);
       if (opts.viewMode && ['preview', 'source', 'diff'].includes(opts.viewMode)) {
         S.prefs.inspectorViewMode = opts.viewMode;
       } else {
@@ -1531,6 +1668,7 @@
         if (getDeliverableKindClient(parsedAuto.filePath) && !parsedAuto.startLine) {
           S.prefs.inspectorViewMode = 'preview';
         }
+        applyRestoredDeliverableViewState(activeInspectorFileTarget, activeRow);
       }
       const parsed = parsePreviewTargetClient(activeInspectorFileTarget);
       const cacheKey = parsed.filePath
@@ -1717,6 +1855,10 @@
             return;
           }
           const idx = Math.max(0, Math.min(sheets.length - 1, activeDeliverableSheetIdx));
+          if (idx !== activeDeliverableSheetIdx) {
+            activeDeliverableSheetIdx = idx;
+            persistActiveDeliverableViewState(activeRow);
+          }
           const sh = sheets[idx];
           const tabsHtml = sheets
             .map((s, si) => `<button type="button" class="insp-thumb-btn${si === idx ? ' active' : ''}" data-insp-sheet-idx="${si}">${S.esc(s.name || `Sheet${si + 1}`)}</button>`)
@@ -1790,9 +1932,17 @@
         // PDF, Word-PDF, or PPTX deck stage
         const unitLabel = deliverableKind === 'pptx' ? 'Slide' : 'Page';
         const pageMetaSrc = delivCached.ok ? delivCached : (deliverablePreviewCache.get(cacheKey) || delivCached);
-        const pageCount = Math.max(1, Number(pageMetaSrc.pageCount || (Array.isArray(pageMetaSrc.slides) ? pageMetaSrc.slides.length : 1) || 1));
-        const curPage = Math.max(1, Math.min(pageCount, activeDeliverablePage));
-        activeDeliverablePage = curPage;
+        const explicitPageCount = Number(
+          pageMetaSrc.pageCount || (Array.isArray(pageMetaSrc.slides) ? pageMetaSrc.slides.length : 0) || 0
+        );
+        const pageCount = Math.max(1, explicitPageCount || 1);
+        const curPage = delivCached.blobUrl && explicitPageCount === 0
+          ? Math.max(1, activeDeliverablePage)
+          : Math.max(1, Math.min(pageCount, activeDeliverablePage));
+        if ((!delivCached.blobUrl || explicitPageCount > 0) && curPage !== activeDeliverablePage) {
+          activeDeliverablePage = curPage;
+          persistActiveDeliverableViewState(activeRow);
+        }
         if (!delivCached.blobUrl && delivCached.rawBytes instanceof Uint8Array && (delivCached.sourceKind === 'vault-r2-pdf' || deliverableKind === 'pdf')) {
           const freshBlob = new Blob([delivCached.rawBytes], { type: delivCached.rawMime || 'application/pdf' });
           delivCached.blobUrl = URL.createObjectURL(freshBlob);
@@ -1820,7 +1970,7 @@
           if (isStandaloneTouch) {
             stageHtml = `<div class="insp-empty">PDF ready from Memory Vault (${S.esc(delivCached.file)}). Tap <strong>Share</strong> above to open full-screen in iOS QuickLook or Files.</div>`;
           } else {
-            stageHtml = `<iframe class="insp-html-frame" src="${S.esc(delivCached.blobUrl)}"></iframe>`;
+            stageHtml = `<iframe class="insp-html-frame" src="${S.esc(delivCached.blobUrl)}${curPage > 1 ? `#page=${curPage}` : ''}"></iframe>`;
           }
         } else if (delivCached.sourceKind === 'vault-r2-download') {
           stageHtml = `<div class="insp-empty">${S.esc(delivCached.file)} (${Math.round((delivCached.size || 0) / 1024)} KB) is stored in Memory Vault without a PDF twin. Connect to workstation or tap Download / Share above to open in PowerPoint.</div>`;
@@ -2190,9 +2340,11 @@
     fetchStudioCapabilities,
     filePreviewCache,
     getDeliverableKindClient,
+    getDeliverableViewStateKey,
     getThreadOpenDetailsMap,
     openActiveDeliverableInApp,
     parsePreviewTargetClient,
+    readDeliverableViewState,
     renderSplitInspector,
     renderSplitWatchPane,
     resolveSessionWorkspaceContext,
@@ -2200,10 +2352,45 @@
     teardownDeliverableInspectorFrames
   });
   Object.defineProperties(S, {
-    activeDeliverableDeckMode: { get: () => activeDeliverableDeckMode, set: (v) => { activeDeliverableDeckMode = v; }, enumerable: true, configurable: true },
-    activeDeliverablePage: { get: () => activeDeliverablePage, set: (v) => { activeDeliverablePage = v; }, enumerable: true, configurable: true },
-    activeDeliverableSheetIdx: { get: () => activeDeliverableSheetIdx, set: (v) => { activeDeliverableSheetIdx = v; }, enumerable: true, configurable: true },
-    activeDeliverableZoomPct: { get: () => activeDeliverableZoomPct, set: (v) => { activeDeliverableZoomPct = v; }, enumerable: true, configurable: true },
+    activeDeliverableDeckMode: {
+      get: () => activeDeliverableDeckMode,
+      set: (v) => {
+        activeDeliverableDeckMode = v === 'all' ? 'all' : 'single';
+        persistActiveDeliverableViewState();
+      },
+      enumerable: true,
+      configurable: true
+    },
+    activeDeliverablePage: {
+      get: () => activeDeliverablePage,
+      set: (v) => {
+        const n = Math.trunc(Number(v));
+        activeDeliverablePage = Number.isFinite(n) && n >= 1 ? Math.min(5000, n) : 1;
+        persistActiveDeliverableViewState();
+      },
+      enumerable: true,
+      configurable: true
+    },
+    activeDeliverableSheetIdx: {
+      get: () => activeDeliverableSheetIdx,
+      set: (v) => {
+        const n = Math.trunc(Number(v));
+        activeDeliverableSheetIdx = Number.isFinite(n) && n >= 0 ? Math.min(500, n) : 0;
+        persistActiveDeliverableViewState();
+      },
+      enumerable: true,
+      configurable: true
+    },
+    activeDeliverableZoomPct: {
+      get: () => activeDeliverableZoomPct,
+      set: (v) => {
+        const n = Math.trunc(Number(v));
+        activeDeliverableZoomPct = n === 0 || !Number.isFinite(n) ? 0 : Math.max(40, Math.min(200, n));
+        persistActiveDeliverableViewState();
+      },
+      enumerable: true,
+      configurable: true
+    },
     activeInspectorFileTarget: { get: () => activeInspectorFileTarget, set: (v) => { activeInspectorFileTarget = v; }, enumerable: true, configurable: true }
   });
 
