@@ -1313,7 +1313,7 @@
       }
     }
 
-    const workingCount = rows.filter((r) => r.status === 'working' && !r.archived).length;
+    const workingCount = rows.filter((r) => !r.archived && !isRowHostOffline(r) && r.status === 'working').length;
     const unreadCount = rows.filter((r) => r.unread && !r.archived).length;
     const openCount = rows.filter((r) => r.open && !r.archived).length;
 
@@ -2020,7 +2020,8 @@
     const q = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
 
     const activeTotalAll = rows.filter((r) => !r.archived).length;
-    const runningNowCount = rows.filter((r) => !r.archived && r.status === 'working').length;
+    const isWorkingRow = (r) => !r.archived && !isRowHostOffline(r) && r.status === 'working';
+    const runningNowCount = rows.filter(isWorkingRow).length;
     const sumPill = S.$('sess-header-summary-pill');
     if (sumPill) {
       const runPart = runningNowCount > 0 ? `${runningNowCount} Running · ` : '';
@@ -2100,7 +2101,7 @@
     const chipCounts = {
       all: provRows.filter((r) => !r.archived).length,
       needs_input: provRows.filter((r) => !r.archived && r.status === 'waiting').length,
-      working: provRows.filter((r) => !r.archived && r.status === 'working').length,
+      working: provRows.filter(isWorkingRow).length,
       unread: provRows.filter((r) => !r.archived && r.unread).length,
       open: provRows.filter((r) => !r.archived && S.isSessionOpenTab(r)).length,
       archived: provRows.filter((r) => r.archived).length
@@ -2128,7 +2129,7 @@
       } else {
         if (r.archived) return false;
         if (S.prefs.sessStatus === 'needs_input' && r.status !== 'waiting') return false;
-        if (S.prefs.sessStatus === 'working' && r.status !== 'working') return false;
+        if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
         if (smartFoldActive && !S.isRowOpenInSmartFold(r)) return false;

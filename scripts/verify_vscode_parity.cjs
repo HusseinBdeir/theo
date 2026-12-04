@@ -769,8 +769,7 @@ async function runParity() {
           hasTitle: Boolean(b && b.hasAttribute('title'))
         };
       });
-      const hubLongLblShown = isShown(hd.querySelector('#active-toggle .active-lbl-long'));
-      const hubShortLblShown = isShown(hd.querySelector('#active-toggle .active-lbl-short'));
+      const hubActiveText = (hd.getElementById('active-toggle')?.textContent || '').replace(/\s+/g, ' ').trim();
 
       const hubRunDot = hd.querySelector('.status-dot.running');
       const pwaRunDot = pd.querySelector('#ide-sidebar-tree .ide-dot.working');
@@ -904,8 +903,7 @@ async function runParity() {
         hubToolbarTops,
         hubToolbarScrollX,
         hubIconBtns,
-        hubLongLblShown,
-        hubShortLblShown,
+        hubActiveText,
         hubRowH: hubRow ? Math.round(hubRow.getBoundingClientRect().height) : 0,
         pwaRowH: pwaRow ? Math.round(pwaRow.getBoundingClientRect().height) : 0,
         hubGrpH: hubGrp ? Math.round(hubGrp.getBoundingClientRect().height) : 0,
@@ -981,8 +979,7 @@ async function runParity() {
         assert.strictEqual(ib.hasTip, true, `Hub #${ib.id} must carry a data-tip tooltip`);
         assert.strictEqual(ib.hasTitle, false, `Hub #${ib.id} must not use native title=`);
       }
-      assert.strictEqual(r.hubLongLblShown, true, 'At 300px Hub #active-toggle must show "Running / Unread"');
-      assert.strictEqual(r.hubShortLblShown, false, 'At 300px Hub #active-toggle must hide short "Active" label');
+      assert.strictEqual(r.hubActiveText, 'Active · 2', `At 300px Hub #active-toggle must display "Active · 2" excluding idle unread rows (got "${r.hubActiveText}")`);
       assert.strictEqual(r.hubRowH, 28, `Hub session row must be 28px (got ${r.hubRowH})`);
       assert.strictEqual(r.pwaRowH, 28, `PWA session row must be 28px (got ${r.pwaRowH})`);
       assert.strictEqual(r.hubGrpH, 26, `Hub group header must be 26px (got ${r.hubGrpH})`);
@@ -1056,7 +1053,7 @@ async function runParity() {
 
     validateParity(report);
 
-    // Verify narrow-sidebar @container fallback (<=248px) shortens "Running / Unread" to "Active" on 1 line
+    // Verify narrow 240px Hub toolbar keeps "Active · 2" on 1 line with zero overflow
     const narrowToolbarCheck = await evalJs(`(async () => {
       const fh = document.getElementById('frame-hub');
       const hd = fh.contentDocument;
@@ -1069,8 +1066,7 @@ async function runParity() {
       const tops = btns.filter(Boolean).map((b) => Math.round(b.getBoundingClientRect().top));
       const scrollX = Boolean(sa && sa.scrollWidth > sa.clientWidth);
       const docScrollX = hd.documentElement.scrollWidth > hd.documentElement.clientWidth;
-      const longCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-long'));
-      const shortCs = hw.getComputedStyle(hd.querySelector('#active-toggle .active-lbl-short'));
+      const activeText = (hd.getElementById('active-toggle')?.textContent || '').replace(/\\s+/g, ' ').trim();
       const clippedNicks = [...hd.querySelectorAll('#account-cards-list .account-nick-text')]
         .filter((el) => el.scrollWidth > el.clientWidth)
         .map((el) => ({ text: el.textContent, scrollW: el.scrollWidth, clientW: el.clientWidth }));
@@ -1078,8 +1074,7 @@ async function runParity() {
         tops,
         scrollX,
         docScrollX,
-        longHidden: longCs.display === 'none',
-        shortShown: shortCs.display !== 'none',
+        activeText,
         clippedNicks
       };
       fh.style.width = origW;
@@ -1093,8 +1088,7 @@ async function runParity() {
     );
     assert.strictEqual(narrowToolbarCheck.scrollX, false, 'Narrow 240px Hub toolbar must not overflow horizontally');
     assert.strictEqual(narrowToolbarCheck.docScrollX, false, 'Narrow 240px Hub sidebar must not overflow horizontally');
-    assert.strictEqual(narrowToolbarCheck.longHidden, true, 'Narrow 240px Hub toolbar must hide "Running / Unread"');
-    assert.strictEqual(narrowToolbarCheck.shortShown, true, 'Narrow 240px Hub toolbar must show short "Active" label');
+    assert.strictEqual(narrowToolbarCheck.activeText, 'Active · 2', `Narrow 240px Hub toolbar must show "Active · 2" (got "${narrowToolbarCheck.activeText}")`);
     assert.deepStrictEqual(narrowToolbarCheck.clippedNicks, [], `240px narrow Hub sidebar must fit 8-char account pills without clipping: ${JSON.stringify(narrowToolbarCheck.clippedNicks)}`);
 
     // Verify in-place DOM preservation when switching editor tabs (no innerHTML tear-down)

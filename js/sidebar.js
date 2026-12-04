@@ -2099,7 +2099,7 @@
     );
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
-    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
+    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
     const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
     const hitGroup =
       qCur.length >= 3 &&

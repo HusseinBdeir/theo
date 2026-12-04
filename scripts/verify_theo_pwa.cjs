@@ -12007,6 +12007,114 @@ async function main() {
         assert.strictEqual(v116Check.liveAfterClose, false, 'v116: closing an open shipped session removes its Live pill immediately');
         assert.strictEqual(v116Check.liveAfterReopen, 'Live', 'v116: reopening the shipped session restores its Live pill');
 
+        // v137: Keep PWA Running strictly for non-offline working turns (excluding finished Live rows, unread rows,
+        // releaseHold, and offline peer hosts), while relSig reconciles Live speed stopwatch changes cleanly.
+        const v137States = [
+          { label: 'working_host_online', speed: 'waiting', unread: false, status: 'working', expectLiveInWorking: true, expectWatchCls: 'is-waiting' },
+          { label: 'waiting_stopwatch_idle', speed: 'waiting', unread: false, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-waiting' },
+          { label: 'running_stopwatch_idle', speed: 'running', unread: false, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-running' },
+          { label: 'passed_unread', speed: '', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: '' },
+          { label: 'slower_unread', speed: 'slower', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-slower' },
+          { label: 'untimed_unread', speed: 'untimed', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-untimed' },
+          { label: 'release_hold_only', speed: '', unread: false, status: 'completed', releaseHold: 'waiting', expectLiveInWorking: false, expectWatchCls: '' },
+          { label: 'offline_host_working', speed: 'waiting', unread: false, offlineHost: true, status: 'working', expectLiveInWorking: false, expectWatchCls: 'is-waiting' }
+        ];
+        for (const stCase of v137States) {
+          const casePayload = {
+            ...v109Payload,
+            ...(stCase.offlineHost
+              ? {
+                  devices: [
+                    ...(v109Payload.devices || []),
+                    { id: 'offline-peer-host', name: 'Offline Peer', online: false, lastSeenAt: Date.now() - 600000 }
+                  ]
+                }
+              : {}),
+            rows: v109Payload.rows.map((r) =>
+              r.id === '0000aaaa-aaaa-bbbb-cccc-dddddddddddd'
+                ? {
+                    ...r,
+                    unread: stCase.unread,
+                    status: stCase.status || 'completed',
+                    ...(stCase.releaseHold ? { releaseHold: stCase.releaseHold } : {}),
+                    ...(stCase.offlineHost ? { deviceId: 'offline-peer-host', deviceName: 'Offline Peer' } : {})
+                  }
+                : r
+            ),
+            releaseQueue: {
+              ...v109Payload.releaseQueue,
+              shipped: v109Payload.releaseQueue.shipped.map((e) =>
+                e.id === 'sh-1' ? { ...e, ...(stCase.speed ? { speed: stCase.speed } : { speed: undefined }) } : e
+              )
+            }
+          };
+          srv.mockStatePayload = casePayload;
+          await evalJs(`((snapJson) => {
+            const snap = JSON.parse(snapJson);
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+            window.__p35v137Old = true;
+            location.reload();
+            return true;
+          })(${JSON.stringify(JSON.stringify(casePayload))})`);
+          let reloaded137 = false;
+          for (let i = 0; i < 60 && !reloaded137; i++) {
+            await new Promise((r) => setTimeout(r, 80));
+            reloaded137 = await evalJs(`!window.__p35v137Old && document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-filters [data-side-filter="working"]'))`).catch(() => false);
+          }
+          assert.strictEqual(reloaded137, true, `v137 (${stCase.label}): page must reload cleanly`);
+          const res137 = await evalJs(`(async () => {
+            const watchCls = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-watch')?.className || '';
+            document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click();
+            await new Promise((r) => setTimeout(r, 60));
+            const inDesktopWorking = Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'));
+            document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const desktopWorkingCnt = Number(document.querySelector('#ide-sidebar-filters [data-side-filter="working"] .ide-fchip-cnt')?.textContent || 0);
+            const pulseTab = document.querySelector('[data-tab="pulse"]');
+            pulseTab?.click();
+            await new Promise((r) => setTimeout(r, 60));
+            const pulseWorkingCnt = Number([...document.querySelectorAll('#pulse-kpis .kpi-tile')].find((t) => /Running Now/i.test(t.textContent))?.querySelector('.kpi-val')?.textContent || 0);
+            document.querySelector('[data-tab="sessions"]')?.click();
+            await new Promise((r) => setTimeout(r, 60));
+            document.querySelector('#sess-provider-seg [data-prov="all"]')?.click();
+            document.querySelector('#sess-device-chips [data-fleet-filter="all"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const sessWorkingCnt = Number(document.querySelector('#sess-status-chips [data-status-filter="working"] .chip-count')?.textContent || 0);
+            const hdrRunMatch = (document.getElementById('sess-header-summary-pill')?.textContent || '').match(/^(\\d+)\\s+Running/);
+            const hdrWorkingCnt = hdrRunMatch ? Number(hdrRunMatch[1]) : 0;
+            document.querySelector('#sess-status-chips [data-status-filter="working"]')?.click();
+            await new Promise((r) => setTimeout(r, 50));
+            const inSessWorking = Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'));
+            document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
+            document.querySelector('[data-tab="chat"]')?.click();
+            return { watchCls, inDesktopWorking, desktopWorkingCnt, pulseWorkingCnt, sessWorkingCnt, hdrWorkingCnt, inSessWorking };
+          })()`);
+          if (stCase.expectWatchCls) {
+            assert.ok(res137.watchCls.includes(stCase.expectWatchCls), `v137 (${stCase.label}): expected .rel-watch.${stCase.expectWatchCls} (got "${res137.watchCls}")`);
+          } else {
+            assert.strictEqual(res137.watchCls, '', `v137 (${stCase.label}): expected no .rel-watch when speed is empty (got "${res137.watchCls}")`);
+          }
+          assert.strictEqual(res137.inDesktopWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Desktop Running visibility mismatch`);
+          assert.strictEqual(res137.inSessWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Mobile Sessions Running Now visibility mismatch`);
+          assert.strictEqual(res137.desktopWorkingCnt, res137.pulseWorkingCnt, `v137 (${stCase.label}): Desktop Running count must match Pulse Running Now`);
+          assert.strictEqual(res137.desktopWorkingCnt, res137.sessWorkingCnt, `v137 (${stCase.label}): Desktop Running count must match Mobile Sessions Running Now`);
+          assert.strictEqual(res137.hdrWorkingCnt, res137.sessWorkingCnt, `v137 (${stCase.label}): Sessions header Running summary pill must match Running Now chip`);
+        }
+        // Restore v109Payload for subsequent v124/v119 checks
+        srv.mockStatePayload = v109Payload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          window.__p35v137Restore = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(v109Payload))})`);
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          const ok = await evalJs(`!window.__p35v137Restore && document.readyState === 'complete' && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'))`).catch(() => false);
+          if (ok) break;
+        }
+
         // v124 (user 2026-12-02: "i want when something is done to show live and the session does not close
         // but when the session closes the live button stops showing"):
         // (a) inactive Live tab at eviction slot 0 (with r.open=false) survives >12 openEditorTabs trimming while
