@@ -1694,6 +1694,23 @@
       : provInfo?.usage?.allLimits || [];
 
     const nowMs = Date.now();
+    const visibleLimits =
+      key === 'antigravity' && S.isThirdPartyQuotaHidden()
+        ? limits.filter((l) => !S.isThirdPartyQuotaBar(l))
+        : limits;
+    const knownPcts = visibleLimits
+      .filter((l) => l && l.known !== false)
+      .map((l) => {
+        const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
+        const rawP = l.pct !== undefined ? l.pct : l.usedPercent;
+        return passed ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawP || 0))));
+      });
+    const peakPct = knownPcts.length ? Math.max(...knownPcts) : null;
+    const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
+    const collapsedPctHtml =
+      isCollapsed && peakPct !== null
+        ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}%</span>`
+        : '';
     const renderPulseBar = (l, isThirdParty) => {
       const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
       const known = l.known !== false;
@@ -1775,6 +1792,7 @@
             </div>
           </button>
           <div class="quota-head-actions">
+            ${collapsedPctHtml}
             ${statusControlHtml}
             ${isCollapsed && !multi ? `<span class="plan-pill">${S.esc(shortPlan)}</span>` : ''}
             ${moveBtnsHtml}
@@ -1980,6 +1998,12 @@
       'group-work-dot',
       id
     );
+    const inputBadgeHtml = S.renderCollapsedGroupInputBadgeHtml?.(
+      items,
+      isCollapsed,
+      'group-input-badge',
+      id
+    ) || '';
     const unreadBadgeHtml = S.renderCollapsedGroupUnreadBadgeHtml(
       items,
       isCollapsed,
@@ -1999,7 +2023,7 @@
             <svg class="group-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
             <span class="group-color-dot ${S.esc(color)}"></span>
             <span class="group-title">${S.esc(name)}</span>
-            ${workBadgeHtml}${unreadBadgeHtml}${draftBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
+            ${workBadgeHtml}${inputBadgeHtml}${unreadBadgeHtml}${draftBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
           </button>
           <div class="session-group-actions">
             ${actionsHtml}

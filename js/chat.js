@@ -11,6 +11,10 @@
   const inFlightEditThreadIds = new Set();
   let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
+  const mermaidSourceViewKeys = new Set();
+  const openStepsCardKeys = new Set();
+  const closedStepsCardKeys = new Set();
+  const resolvedPlanArtifactKeys = new Set();
   const copyButtonResetTimers = new WeakMap();
   const CHAT_JUMP_BOTTOM_THRESHOLD_PX = 120;
   let hasUnseenOffscreenStream = false;
@@ -28,6 +32,15 @@
   const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
   const EDIT_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2.5 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7.5"/></svg>';
   const WRAP_CODE_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h8.5a2.2 2.2 0 1 1 0 4.4H8.2"/><path d="M9.8 10.8L8 12.4l1.8 1.6"/><path d="M2.5 12.4h3.2"/></svg>';
+  const CHAT_FIND_PREV_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>';
+  const CHAT_FIND_NEXT_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+  const CHAT_FIND_CLOSE_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  const STEP_DONE_SVG = '<svg class="ui-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.5l3.1 3.1L12.8 4.8"/></svg>';
+  const STEP_FAIL_SVG = '<svg class="ui-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+  const STEP_SKIP_SVG = '<svg class="ui-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 8h8"/></svg>';
+  const STEP_PENDING_SVG = '<svg class="ui-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg>';
+  const PLAN_PROCEED_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  const PLAN_REVISE_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l.6-2.6 7-7a1.2 1.2 0 0 1 1.7 0l.3.3a1.2 1.2 0 0 1 0 1.7l-7 7z"/></svg>';
 
   function parseTurnTimestampMs(rawTs) {
     if (rawTs == null || rawTs === '') return 0;
@@ -948,6 +961,12 @@
           }
           prev.artifacts = nextArts.slice(-6);
         }
+        if (Array.isArray(m.stepsChecklist) && m.stepsChecklist.length) {
+          prev.stepsChecklist = m.stepsChecklist;
+        }
+        if (m.focusText) {
+          prev.focusText = m.focusText;
+        }
         if (m.createdAt) prev.createdAt = m.createdAt;
       } else {
         merged.push({
@@ -961,6 +980,8 @@
           toolCalls: Array.isArray(m.toolCalls) ? [...m.toolCalls] : [],
           questions: Array.isArray(m.questions) ? [...m.questions] : [],
           artifacts: Array.isArray(m.artifacts) ? [...m.artifacts] : [],
+          stepsChecklist: Array.isArray(m.stepsChecklist) ? m.stepsChecklist.map((s) => ({ ...s })) : [],
+          focusText: m.focusText || '',
           ...(m.role === 'assistant'
             ? { _postToolText: hasSubstantiveTools(m.toolCalls) ? '' : (m.text || '') }
             : {})
@@ -1866,6 +1887,38 @@
       }
     }
 
+    const agyModeBtn = S.$('composer-agy-mode-btn');
+    if (agyModeBtn) {
+      if (provKey === 'antigravity') {
+        const curAgyMode =
+          String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
+            ? 'plan'
+            : 'orchestrator';
+        const longLbl = curAgyMode === 'plan' ? 'Plan' : 'Orchestrator';
+        const shortLbl = curAgyMode === 'plan' ? 'Plan' : 'Orch';
+        agyModeBtn.hidden = false;
+        agyModeBtn.className = `composer-agy-mode-pill ${curAgyMode === 'plan' ? 'is-plan' : 'is-orchestrator'}`;
+        agyModeBtn.dataset.curAgyMode = curAgyMode;
+        agyModeBtn.dataset.microTip =
+          curAgyMode === 'plan'
+            ? 'Antigravity Plan mode (click to switch to Orchestrator)'
+            : 'Antigravity Orchestrator mode (click to switch to Plan)';
+        agyModeBtn.setAttribute(
+          'aria-label',
+          curAgyMode === 'plan'
+            ? 'Antigravity mode Plan, click to switch to Orchestrator'
+            : 'Antigravity mode Orchestrator, click to switch to Plan'
+        );
+        const modeSig = `${curAgyMode}:${longLbl}`;
+        if (agyModeBtn.dataset.modeHtmlSig !== modeSig) {
+          agyModeBtn.dataset.modeHtmlSig = modeSig;
+          agyModeBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span class="agy-mode-long">${S.esc(longLbl)}</span><span class="agy-mode-short">${S.esc(shortLbl)}</span>`;
+        }
+      } else {
+        agyModeBtn.hidden = true;
+      }
+    }
+
     const gitStripEl = S.$('composer-git-strip');
     if (!gitStripEl) return;
     if (isNewDraft || !activeRow?.id || activeRow.id === '__new__') {
@@ -1925,6 +1978,111 @@
       `;
     }
     gitStripEl.hidden = false;
+  }
+
+  function renderLiveFocusBannerHtml(focusText, isWorking = true) {
+    const clean = String(focusText || '').trim();
+    if (!isWorking || !clean) return '';
+    return `<div class="turn-live-focus"><span class="turn-live-focus-dot" aria-hidden="true"></span><span class="turn-live-focus-lbl">${S.esc(clean)}</span></div>`;
+  }
+
+  function renderStepsChecklistCardHtml(steps, cardKey, isWorking = false, opts = {}) {
+    if (!Array.isArray(steps) || steps.length === 0) return '';
+    const key = String(cardKey || 'steps');
+    let doneCnt = 0;
+    let hasInProg = false;
+    const rowsHtml = steps
+      .map((st) => {
+        if (!st) return '';
+        const status = String(st.status || 'pending').toLowerCase();
+        if (status === 'done') doneCnt += 1;
+        if (status === 'in_progress') hasInProg = true;
+        const ico =
+          status === 'done'
+            ? STEP_DONE_SVG
+            : status === 'in_progress'
+              ? '<span class="vs-step-pulse" aria-hidden="true"></span>'
+              : status === 'failed'
+                ? STEP_FAIL_SVG
+                : status === 'skipped'
+                  ? STEP_SKIP_SVG
+                  : STEP_PENDING_SVG;
+        return `<div class="vs-step-row is-${S.esc(status)}"><span class="vs-step-ico">${ico}</span><span class="vs-step-title">${S.esc(st.title || '')}</span></div>`;
+      })
+      .filter(Boolean)
+      .join('');
+    if (!rowsHtml) return '';
+    const isOpen = Boolean(
+      opts.alwaysOpen || (!closedStepsCardKeys.has(key) && (isWorking || hasInProg || openStepsCardKeys.has(key)))
+    );
+    const focusLine =
+      opts.focusText && isWorking
+        ? renderLiveFocusBannerHtml(opts.focusText, true)
+        : '';
+    return `<div class="vs-steps-card${isOpen ? ' is-open' : ''}" data-steps-card-key="${S.esc(key)}"><button type="button" class="vs-steps-head" data-toggle-steps-card="${S.esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="vs-steps-head-left"><span>Plan Steps</span><span class="vs-steps-count tabular">${doneCnt}/${steps.length}</span></span><span class="vs-steps-chev" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span></button><div class="vs-steps-list"${isOpen ? '' : ' hidden'}>${focusLine}${rowsHtml}</div></div>`;
+  }
+
+  function cycleAntigravityComposerMode() {
+    if (S.isPinLocked?.()) return;
+    const cur =
+      String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
+        ? 'plan'
+        : 'orchestrator';
+    const next = cur === 'plan' ? 'orchestrator' : 'plan';
+    S.prefs.agyComposerMode = next;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    updateComposerModePills();
+    S.showToast?.(`Antigravity mode: ${next === 'plan' ? 'Plan' : 'Orchestrator'}`);
+  }
+
+  async function submitQuickPromptToSession(sessionId, provKey, promptText) {
+    const cleanTid = S.cleanTargetThreadId(sessionId);
+    const text = String(promptText || '').trim();
+    if (!cleanTid || !text) return false;
+    const provider = provKey === 'claude' ? 'claude' : 'antigravity';
+    const activeRow = (S.appState?.rows || []).find((r) => r && r.id === cleanTid) || null;
+    const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, false);
+    const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const workedNowMs = Date.now();
+    if (activeRow) {
+      activeRow.pendingQuestion = null;
+      activeRow.status = 'working';
+      activeRow.statusLabel = 'Running';
+      activeRow.dot = 'running';
+      activeRow.at = workedNowMs;
+      activeRow.lastWorkedAt = workedNowMs;
+    }
+    if (!S.threadsCache[cleanTid]) {
+      S.threadsCache[cleanTid] = { id: cleanTid, provider, model: modelCfg.displayLabel, messages: [] };
+    }
+    S.threadsCache[cleanTid].messages.push({
+      id: optMsgId,
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      text,
+      toolCalls: [],
+      optimistic: true,
+      optimisticAt: workedNowMs
+    });
+    S.persistCache();
+    S.renderAll();
+    const res = await S.dispatchRemoteCommand({
+      type: 'send',
+      id: cleanTid,
+      threadId: cleanTid,
+      provider,
+      model: modelCfg.cliModel,
+      effort: modelCfg.effort,
+      displayModel: modelCfg.displayLabel,
+      prompt: text,
+      ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {})
+    });
+    if (res && res.ok === false) {
+      S.showToast?.(res.error || 'Failed to send prompt');
+      return false;
+    }
+    S.showToast?.('Sent to session');
+    return true;
   }
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
@@ -2951,9 +3109,23 @@
           const artifactsHtml = artifacts
             .map((art, aIdx) => {
               const artKey = `${turnIdKey}:art:${aIdx}`;
-              const isArtOpen = Boolean(savedOpenMap && savedOpenMap.get(artKey) === true);
+              const needsPlanFeedback = Boolean(
+                art &&
+                  art.requestFeedback &&
+                  !art.feedbackResolved &&
+                  isLastTurn &&
+                  !isThreadActivelyWorking &&
+                  !resolvedPlanArtifactKeys.has(artKey)
+              );
+              const isArtOpen =
+                savedOpenMap && savedOpenMap.has(artKey)
+                  ? savedOpenMap.get(artKey) === true
+                  : needsPlanFeedback;
+              const feedbackBarHtml = needsPlanFeedback
+                ? `<div class="vs-artifact-actions" data-artifact-actions-key="${S.esc(artKey)}"><button type="button" class="vs-art-btn is-primary" data-artifact-proceed="${S.esc(artKey)}" data-sess-id="${S.esc(S.prefs.selectedThreadId || '')}" data-prov="${S.esc(provKey)}">${PLAN_PROCEED_SVG}<span>Proceed</span></button><button type="button" class="vs-art-btn" data-artifact-changes="${S.esc(artKey)}">${PLAN_REVISE_SVG}<span>Request Changes</span></button></div>`
+                : '';
               return `
-                <details class="vs-artifact-card" data-chat-detail-key="${S.esc(artKey)}" data-rendered-open="${isArtOpen ? '1' : '0'}"${isArtOpen ? ' open' : ''}>
+                <details class="vs-artifact-card${needsPlanFeedback ? ' is-needs-feedback' : ''}" data-chat-detail-key="${S.esc(artKey)}" data-rendered-open="${isArtOpen ? '1' : '0'}"${isArtOpen ? ' open' : ''}>
                   <summary class="vs-artifact-summary">
                     <div class="vs-artifact-head">
                       <svg class="vs-artifact-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -2965,6 +3137,7 @@
                     ${art.summary ? `<div class="vs-artifact-desc">${formatTurnMarkdown(art.summary)}</div>` : ''}
                   </summary>
                   ${art.content ? `<div class="vs-artifact-body turn-text md-rich">${formatTurnMarkdown(art.content)}</div>` : ''}
+                  ${feedbackBarHtml}
                 </details>
               `;
             })
@@ -3088,6 +3261,20 @@
           const liveHeadHtml = isLiveStreamingTurn
             ? `<div class="stream-live-head"><span data-stream-status-lbl="1">Live Stream${m.deviceName ? ` · ${S.esc(m.deviceName)}` : ''}</span></div>`
             : '';
+          const liveFocusBanner = renderLiveFocusBannerHtml(
+            isLiveStreamingTurn ? m.focusText : '',
+            Boolean(isLiveStreamingTurn || (isLastTurn && isThreadActivelyWorking))
+          );
+          const liveFocusSlotHtml = isLiveStreamingTurn
+            ? `<div class="turn-live-focus-slot" data-stream-focus-slot="1" data-focus-sig="" ${liveFocusBanner ? '' : 'hidden'}>${liveFocusBanner}</div>`
+            : '';
+          const stepsCardHtml = isLiveStreamingTurn
+            ? `<div class="vs-steps-slot" data-stream-steps-slot="1" data-steps-sig="" ${Array.isArray(m.stepsChecklist) && m.stepsChecklist.length ? '' : 'hidden'}>${renderStepsChecklistCardHtml(m.stepsChecklist, `stream-${S.prefs.selectedThreadId || ''}`, true)}</div>`
+            : renderStepsChecklistCardHtml(
+                m.stepsChecklist,
+                `${turnIdKey}:checklist`,
+                Boolean(isLastTurn && isThreadActivelyWorking)
+              );
           const liveToolHtml = isLiveStreamingTurn
             ? `<div class="live-tool-chip mono" data-stream-tool-slot="1" ${m.activeTool ? '' : 'hidden'}>${m.activeTool ? `${S.esc(m.activeTool)}` : ''}</div>`
             : '';
@@ -3116,6 +3303,8 @@
             <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
               ${liveHeadHtml}
               ${liveActivityHtml}
+              ${liveFocusSlotHtml}
+              ${stepsCardHtml}
               ${streamThinkHtml}
               ${liveToolHtml}
               ${subagentsHtml}
@@ -3325,10 +3514,367 @@
     return CODE_LANG_ALIASES[tok] || tok;
   }
 
+  function stripMermaidQuotes(s) {
+    const t = String(s || '').trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      return t.slice(1, -1).trim();
+    }
+    return t;
+  }
+
+  function parseMermaidNodeExpr(rawToken) {
+    const raw = String(rawToken || '').trim();
+    if (!raw) return null;
+    let m;
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\(\(([\s\S]+?)\)\)$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'circle' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\(\[([\s\S]+?)\]\)$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'pill' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\[\[([\s\S]+?)\]\]$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'rect' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\[([\s\S]+?)\]$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'rect' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\(([\s\S]+?)\)$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'pill' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)\s*\{([\s\S]+?)\}$/))) return { id: m[1], label: stripMermaidQuotes(m[2]), shape: 'diamond' };
+    if ((m = raw.match(/^([A-Za-z0-9_.-]+)$/))) return { id: m[1], label: m[1] === '[*]' ? '' : m[1], shape: 'rect' };
+    if (raw === '[*]') return { id: '__star__', label: '', shape: 'circle' };
+    return null;
+  }
+
+  function renderLayeredGraphSvg(nodesMap, edges, dir = 'TD') {
+    const nodes = Array.from(nodesMap.values());
+    if (!nodes.length) return null;
+    const isHoriz = dir === 'LR' || dir === 'RL';
+    const reversed = dir === 'BT' || dir === 'RL';
+    const inDeg = new Map(nodes.map((n) => [n.id, 0]));
+    const adj = new Map(nodes.map((n) => [n.id, []]));
+    for (const e of edges) {
+      if (!adj.has(e.from) || !adj.has(e.to)) continue;
+      adj.get(e.from).push(e.to);
+      inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+    }
+    const level = new Map(nodes.map((n) => [n.id, 0]));
+    const queue = nodes.filter((n) => (inDeg.get(n.id) || 0) === 0).map((n) => n.id);
+    if (!queue.length) queue.push(nodes[0].id);
+    const visits = new Map();
+    while (queue.length) {
+      const cur = queue.shift();
+      const curLvl = level.get(cur) || 0;
+      for (const nxt of adj.get(cur) || []) {
+        const vc = (visits.get(`${cur}->${nxt}`) || 0) + 1;
+        if (vc > 2) continue;
+        visits.set(`${cur}->${nxt}`, vc);
+        if ((level.get(nxt) || 0) <= curLvl) {
+          level.set(nxt, Math.min(12, curLvl + 1));
+          queue.push(nxt);
+        }
+      }
+    }
+    const maxLvl = Math.max(0, ...level.values());
+    const layers = new Map();
+    for (const n of nodes) {
+      const rawLvl = level.get(n.id) || 0;
+      const lvl = reversed ? maxLvl - rawLvl : rawLvl;
+      if (!layers.has(lvl)) layers.set(lvl, []);
+      layers.get(lvl).push(n);
+    }
+    const padX = 24;
+    const padY = 20;
+    const boxH = 34;
+    const colGap = 48;
+    const rowGap = 24;
+    const coords = new Map();
+    for (const n of nodes) {
+      n.w = n.shape === 'circle' && !n.label ? 24 : Math.max(88, Math.min(200, (n.label || n.id).length * 7.2 + 24));
+      n.h = n.shape === 'circle' && !n.label ? 24 : boxH;
+    }
+    let maxW = 260;
+    let maxH = 110;
+    const sortedLvls = Array.from(layers.keys()).sort((a, b) => a - b);
+    if (isHoriz) {
+      let curX = padX;
+      for (const l of sortedLvls) {
+        const colNodes = layers.get(l);
+        const colW = Math.max(...colNodes.map((n) => n.w));
+        let curY = padY;
+        for (const n of colNodes) {
+          coords.set(n.id, { x: curX + (colW - n.w) / 2, y: curY, w: n.w, h: n.h, cx: curX + colW / 2, cy: curY + n.h / 2 });
+          curY += n.h + rowGap;
+          maxH = Math.max(maxH, curY + padY - rowGap);
+        }
+        curX += colW + colGap;
+        maxW = Math.max(maxW, curX + padX - colGap);
+      }
+    } else {
+      const layerWidths = sortedLvls.map((l) => {
+        const rowNodes = layers.get(l);
+        return rowNodes.reduce((acc, n) => acc + n.w, 0) + Math.max(0, rowNodes.length - 1) * colGap;
+      });
+      const contentW = Math.max(220, ...layerWidths);
+      maxW = contentW + padX * 2;
+      let curY = padY;
+      for (const l of sortedLvls) {
+        const rowNodes = layers.get(l);
+        const rowW = rowNodes.reduce((acc, n) => acc + n.w, 0) + Math.max(0, rowNodes.length - 1) * colGap;
+        let curX = padX + Math.max(0, (contentW - rowW) / 2);
+        for (const n of rowNodes) {
+          coords.set(n.id, { x: curX, y: curY, w: n.w, h: n.h, cx: curX + n.w / 2, cy: curY + n.h / 2 });
+          curX += n.w + colGap;
+        }
+        curY += boxH + rowGap + 12;
+        maxH = Math.max(maxH, curY + padY - rowGap);
+      }
+    }
+    const defs = '<defs><marker id="theo-mmd-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--text-secondary)"/></marker></defs>';
+    const edgeParts = edges.map((e) => {
+      const a = coords.get(e.from);
+      const b = coords.get(e.to);
+      if (!a || !b) return '';
+      const x1 = isHoriz ? (b.cx >= a.cx ? a.x + a.w : a.x) : a.cx;
+      const y1 = isHoriz ? a.cy : (b.cy >= a.cy ? a.y + a.h : a.y);
+      const x2 = isHoriz ? (b.cx >= a.cx ? b.x : b.x + b.w) : b.cx;
+      const y2 = isHoriz ? b.cy : (b.cy >= a.cy ? b.y : b.y + b.h);
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      const d = isHoriz ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+      const dashAttr = e.dashed ? ' stroke-dasharray="4 3"' : '';
+      const sw = e.thick ? '2.2' : '1.4';
+      const markerAttr = e.noArrow ? '' : ' marker-end="url(#theo-mmd-arrow)"';
+      const lblHtml = e.label ? `<rect x="${mx - Math.min(80, e.label.length * 3.6 + 8)}" y="${my - 9}" width="${Math.min(160, e.label.length * 7.2 + 16)}" height="18" rx="4" fill="var(--bg-obsidian)" stroke="var(--border-subtle)" stroke-width="1"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">${S.esc(e.label)}</text>` : '';
+      return `<path d="${d}" fill="none" stroke="var(--text-secondary)" stroke-width="${sw}"${dashAttr}${markerAttr}/>${lblHtml}`;
+    }).join('');
+    const nodeParts = nodes.map((n) => {
+      const c = coords.get(n.id);
+      if (!c) return '';
+      let shapeEl = '';
+      if (n.shape === 'circle') {
+        const r = Math.min(c.w, c.h) / 2;
+        shapeEl = `<circle cx="${c.cx}" cy="${c.cy}" r="${r}" fill="${n.label ? 'var(--bg-ink)' : 'var(--steel)'}" stroke="var(--steel)" stroke-width="1.4"/>`;
+      } else if (n.shape === 'diamond') {
+        shapeEl = `<polygon points="${c.cx},${c.y} ${c.x + c.w},${c.cy} ${c.cx},${c.y + c.h} ${c.x},${c.cy}" fill="var(--bg-ink)" stroke="var(--amber)" stroke-width="1.3"/>`;
+      } else {
+        const rx = n.shape === 'pill' ? '17' : '6';
+        shapeEl = `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="${rx}" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/>`;
+      }
+      const txtEl = n.label ? `<text x="${c.cx}" y="${c.cy + 4}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="500">${S.esc(n.label.slice(0, 28))}</text>` : '';
+      return `${shapeEl}${txtEl}`;
+    }).join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${Math.ceil(maxH)}" width="${Math.ceil(maxW)}" height="${Math.ceil(maxH)}" role="img" aria-label="Mermaid diagram">${defs}${edgeParts}${nodeParts}</svg>`;
+  }
+
+  function renderMermaidSequenceSvg(lines) {
+    const participants = [];
+    const partMap = new Map();
+    const ensurePart = (id, label = '') => {
+      const cleanId = String(id || '').trim();
+      if (!cleanId) return null;
+      if (!partMap.has(cleanId)) {
+        const obj = { id: cleanId, label: stripMermaidQuotes(label || cleanId) };
+        partMap.set(cleanId, obj);
+        participants.push(obj);
+      } else if (label) {
+        partMap.get(cleanId).label = stripMermaidQuotes(label);
+      }
+      return partMap.get(cleanId);
+    };
+    const msgs = [];
+    for (const line of lines.slice(1)) {
+      let m;
+      if ((m = line.match(/^(?:participant|actor)\s+([A-Za-z0-9_.-]+)(?:\s+as\s+(.+))?$/i))) {
+        ensurePart(m[1], m[2] || m[1]);
+        continue;
+      }
+      if ((m = line.match(/^([A-Za-z0-9_.-]+)\s*(--?>>|--?>|-x)\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/))) {
+        ensurePart(m[1]);
+        ensurePart(m[3]);
+        msgs.push({ from: m[1], arrow: m[2], to: m[3], text: m[4].trim() });
+      }
+    }
+    if (!participants.length || !msgs.length) return null;
+    const colW = 148;
+    const padX = 24;
+    const topY = 16;
+    const boxH = 30;
+    const rowH = 36;
+    const w = Math.max(300, padX * 2 + (participants.length - 1) * colW + 120);
+    const totalH = topY + boxH + msgs.length * rowH + 34;
+    const xByPart = new Map(participants.map((p, idx) => [p.id, padX + 60 + idx * colW]));
+    const defs = '<defs><marker id="theo-seq-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--steel)"/></marker></defs>';
+    const lifeHtml = participants.map((p) => {
+      const cx = xByPart.get(p.id);
+      return `<line x1="${cx}" y1="${topY + boxH}" x2="${cx}" y2="${totalH - 14}" stroke="var(--border-subtle)" stroke-dasharray="4 3" stroke-width="1.2"/><rect x="${cx - 56}" y="${topY}" width="112" height="${boxH}" rx="6" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/><text x="${cx}" y="${topY + 19}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="600">${S.esc(p.label.slice(0, 18))}</text>`;
+    }).join('');
+    const msgHtml = msgs.map((m, idx) => {
+      const x1 = xByPart.get(m.from);
+      const x2 = xByPart.get(m.to);
+      const y = topY + boxH + 22 + idx * rowH;
+      const dashed = m.arrow.startsWith('--') ? ' stroke-dasharray="4 3"' : '';
+      if (x1 === x2) {
+        return `<path d="M ${x1} ${y - 6} h 32 v 16 h -32" fill="none" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#theo-seq-arrow)"/><text x="${x1 + 36}" y="${y + 5}" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 32))}</text>`;
+      }
+      const midX = (x1 + x2) / 2;
+      return `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#theo-seq-arrow)"/><text x="${midX}" y="${y - 6}" text-anchor="middle" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 34))}</text>`;
+    }).join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${totalH}" width="${w}" height="${totalH}" role="img" aria-label="Sequence diagram">${defs}${lifeHtml}${msgHtml}</svg>`;
+  }
+
+  function renderMermaidXyChartSvg(lines) {
+    let title = '';
+    let xCats = [];
+    let barVals = [];
+    let lineVals = [];
+    for (const line of lines.slice(1)) {
+      let m;
+      if ((m = line.match(/^title\s+(.+)$/i))) title = stripMermaidQuotes(m[1]);
+      else if ((m = line.match(/^x-axis(?:\s+"[^"]*")?\s*\[([^\]]+)\]/i))) {
+        xCats = m[1].split(',').map((s) => stripMermaidQuotes(s));
+      } else if ((m = line.match(/^bar\s*\[([^\]]+)\]/i))) {
+        barVals = m[1].split(',').map((v) => Number(v.trim())).filter((n) => Number.isFinite(n));
+      } else if ((m = line.match(/^line\s*\[([^\]]+)\]/i))) {
+        lineVals = m[1].split(',').map((v) => Number(v.trim())).filter((n) => Number.isFinite(n));
+      }
+    }
+    const allNums = [...barVals, ...lineVals];
+    if (!allNums.length) return null;
+    const count = Math.max(xCats.length, barVals.length, lineVals.length, 1);
+    const maxVal = Math.max(1, ...allNums);
+    const w = 540;
+    const h = 210;
+    const padL = 44;
+    const padR = 20;
+    const padT = title ? 32 : 18;
+    const padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const slotW = plotW / count;
+    const barsHtml = barVals.map((val, i) => {
+      const bh = Math.max(2, (val / maxVal) * plotH);
+      const bw = Math.min(34, slotW * 0.54);
+      const bx = padL + i * slotW + (slotW - bw) / 2;
+      const by = padT + plotH - bh;
+      return `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="3" fill="var(--steel)" fill-opacity="0.78"/><text x="${bx + bw / 2}" y="${Math.max(12, by - 4)}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">${val}</text>`;
+    }).join('');
+    let lineHtml = '';
+    if (lineVals.length) {
+      const pts = lineVals.map((val, i) => `${padL + i * slotW + slotW / 2},${padT + plotH - (val / maxVal) * plotH}`);
+      lineHtml = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" points="${pts.join(' ')}"/>` +
+        lineVals.map((val, i) => `<circle cx="${padL + i * slotW + slotW / 2}" cy="${padT + plotH - (val / maxVal) * plotH}" r="3.5" fill="var(--amber)"/>`).join('');
+    }
+    const xLbls = Array.from({ length: count }, (_, i) => {
+      const lx = padL + i * slotW + slotW / 2;
+      const lbl = xCats[i] || String(i + 1);
+      return `<text x="${lx}" y="${h - 12}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">${S.esc(lbl.slice(0, 12))}</text>`;
+    }).join('');
+    const titleEl = title ? `<text x="${w / 2}" y="18" text-anchor="middle" fill="var(--text-heading)" font-size="12" font-weight="600">${S.esc(title)}</text>` : '';
+    const axes = `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1.2"/><line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1.2"/>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="XY Chart">${titleEl}${axes}${barsHtml}${lineHtml}${xLbls}</svg>`;
+  }
+
+  function renderMermaidDiagramSvg(code) {
+    const rawLines = String(code || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('%%'));
+    if (!rawLines.length) return null;
+    const head = rawLines[0].toLowerCase();
+    if (head.startsWith('sequencediagram')) return renderMermaidSequenceSvg(rawLines);
+    if (head.startsWith('xychart')) return renderMermaidXyChartSvg(rawLines);
+    if (/^(flowchart|graph|statediagram(?:-v2)?)\b/.test(head)) {
+      const dirMatch = head.match(/\b(td|tb|lr|rl|bt)\b/i);
+      const dir = dirMatch ? dirMatch[1].toUpperCase() : 'TD';
+      const nodesMap = new Map();
+      const edges = [];
+      const upsertNode = (spec) => {
+        if (!spec || !spec.id) return null;
+        if (!nodesMap.has(spec.id)) {
+          nodesMap.set(spec.id, { ...spec });
+        } else {
+          const cur = nodesMap.get(spec.id);
+          if (spec.label && spec.label !== spec.id && cur.label === cur.id) cur.label = spec.label;
+          if (spec.shape !== 'rect' && cur.shape === 'rect') cur.shape = spec.shape;
+        }
+        return nodesMap.get(spec.id);
+      };
+      for (const rawLine of rawLines.slice(1)) {
+        const line = rawLine.replace(/;+$/, '').trim();
+        if (!line || /^(?:subgraph|end|classDef|class|style|linkStyle|click|direction)\b/i.test(line)) continue;
+        const seqStateMatch = line.match(/^(\[\*\]|[A-Za-z0-9_.-]+)\s*:\s*(.+)$/);
+        if (head.startsWith('statediagram') && seqStateMatch && !line.includes('-->')) {
+          upsertNode({ id: seqStateMatch[1] === '[*]' ? '__star__' : seqStateMatch[1], label: stripMermaidQuotes(seqStateMatch[2]), shape: 'rect' });
+          continue;
+        }
+        const edgeRx = /\s*(?:-->\|([^|]+)\||-\.->\|([^|]+)\||==>\|([^|]+)\||--\s+([^->\n]+?)\s+-->|-->|-\.->|==>|---)\s*/;
+        if (edgeRx.test(line)) {
+          const parts = line.split(/\s*(?:-->\|[^|]+\||-\.->\|[^|]+\||==>\|[^|]+\||--\s+[^->\n]+?\s+-->|-->|-\.->|==>|---)\s*/);
+          const ops = line.match(/-->\|[^|]+\||-\.->\|[^|]+\||==>\|[^|]+\||--\s+[^->\n]+?\s+-->|-->|-\.->|==>|---/g) || [];
+          for (let i = 0; i < ops.length && i + 1 < parts.length; i++) {
+            const fromSpec = parseMermaidNodeExpr(parts[i]);
+            let rightRaw = parts[i + 1];
+            let stateLbl = '';
+            if (head.startsWith('statediagram') && rightRaw.includes(':')) {
+              const colonIdx = rightRaw.indexOf(':');
+              stateLbl = rightRaw.slice(colonIdx + 1).trim();
+              rightRaw = rightRaw.slice(0, colonIdx).trim();
+            }
+            const toSpec = parseMermaidNodeExpr(rightRaw);
+            if (!fromSpec || !toSpec) continue;
+            const fromId = fromSpec.id === '__star__' ? '__start__' : fromSpec.id;
+            const toId = toSpec.id === '__star__' ? '__end__' : toSpec.id;
+            upsertNode({ ...fromSpec, id: fromId });
+            upsertNode({ ...toSpec, id: toId });
+            const op = ops[i];
+            const pipeM = op.match(/\|([^|]+)\|/) || op.match(/^--\s+(.+?)\s+-->$/);
+            edges.push({
+              from: fromId,
+              to: toId,
+              label: (pipeM ? pipeM[1].trim() : '') || stateLbl,
+              dashed: op.includes('-.'),
+              thick: op.includes('=='),
+              noArrow: op === '---'
+            });
+          }
+          continue;
+        }
+        const lone = parseMermaidNodeExpr(line);
+        if (lone) upsertNode(lone);
+      }
+      return nodesMap.size ? renderLayeredGraphSvg(nodesMap, edges, dir) : null;
+    }
+    return null;
+  }
+
+  function renderLatexToHtml(rawExpr) {
+    let s = S.esc(String(rawExpr || '').trim());
+    const symMap = [
+      [/\\alpha\b/g, 'α'], [/\\beta\b/g, 'β'], [/\\gamma\b/g, 'γ'], [/\\delta\b/g, 'δ'],
+      [/\\epsilon\b/g, 'ε'], [/\\theta\b/g, 'θ'], [/\\lambda\b/g, 'λ'], [/\\mu\b/g, 'μ'],
+      [/\\pi\b/g, 'π'], [/\\sigma\b/g, 'σ'], [/\\phi\b/g, 'φ'], [/\\omega\b/g, 'ω'],
+      [/\\Delta\b/g, 'Δ'], [/\\Sigma\b/g, 'Σ'], [/\\Omega\b/g, 'Ω'],
+      [/\\sum\b/g, '∑'], [/\\prod\b/g, '∏'], [/\\int\b/g, '∫'], [/\\infty\b/g, '∞'],
+      [/\\pm\b/g, '±'], [/\\times\b/g, '×'], [/\\cdot\b/g, '·'], [/\\div\b/g, '÷'],
+      [/\\leq?\b/g, '≤'], [/\\geq?\b/g, '≥'], [/\\neq\b/g, '≠'], [/\\approx\b/g, '≈'],
+      [/\\in\b/g, '∈'], [/\\notin\b/g, '∉'], [/\\subset\b/g, '⊂'],
+      [/\\Rightarrow\b/g, '⇒'], [/\\rightarrow\b|\\to\b/g, '→'], [/\\leftarrow\b/g, '←']
+    ];
+    for (const [rx, rep] of symMap) s = s.replace(rx, rep);
+    for (let pass = 0; pass < 3; pass++) {
+      s = s.replace(/\\(?:text|mathrm|mathbf|operatorname)\{([^{}]*)\}/g, '<span class="md-math-rm">$1</span>');
+      s = s.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '<span class="md-frac"><span class="md-frac-num">$1</span><span class="md-frac-den">$2</span></span>');
+      s = s.replace(/\\sqrt\{([^{}]*)\}/g, '<span class="md-sqrt">√<span class="md-sqrt-body">$1</span></span>');
+    }
+    s = s.replace(/\^\{([^{}]*)\}/g, '<sup>$1</sup>').replace(/\^([A-Za-z0-9])/g, '<sup>$1</sup>');
+    s = s.replace(/\_\{([^{}]*)\}/g, '<sub>$1</sub>').replace(/\_([A-Za-z0-9])/g, '<sub>$1</sub>');
+    s = s.replace(/\\([,;:])/g, ' ');
+    return s;
+  }
+
   function renderCodeBlockHtml(rawInfo, rawCode) {
     const cleanLang = normalizeCodeFenceLang(rawInfo);
     const trimmedCode = String(rawCode || '').replace(/\n$/, '');
     const codeKey = `${S.prefs.selectedThreadId || 'doc'}:${cleanLang}:${trimmedCode.slice(0, 48)}`;
+    if (cleanLang === 'mermaid') {
+      const mmdSvg = renderMermaidDiagramSvg(trimmedCode);
+      if (mmdSvg) {
+        const showSource = mermaidSourceViewKeys.has(codeKey);
+        return `<div class="md-code-block md-mermaid-block${showSource ? ' is-source' : ''}" data-code-lang="mermaid" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">mermaid</span><div class="md-code-actions"><button type="button" class="md-mermaid-mode-btn${!showSource ? ' active' : ''}" data-mermaid-view="diagram" aria-pressed="${!showSource ? 'true' : 'false'}">Diagram</button><button type="button" class="md-mermaid-mode-btn${showSource ? ' active' : ''}" data-mermaid-view="source" aria-pressed="${showSource ? 'true' : 'false'}">Source</button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><div class="md-mermaid-stage">${mmdSvg}</div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
+      }
+    }
     const isWrapped = wrappedCodeBlockKeys.has(codeKey);
     return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
   }
@@ -3407,6 +3953,32 @@
       return `\x00INLINECODE_${idx}\x00`;
     });
 
+    // Protect escaped \$ and parse display/inline LaTeX math after inline backtick spans are already tokenized
+    src = src.replace(/\\\$/g, '\x00ESCAPEDDOLLAR\x00');
+    const mathDisplays = [];
+    const pushMathDisp = (expr) => {
+      const idx = mathDisplays.length;
+      mathDisplays.push(`<div class="md-math-display">${renderLatexToHtml(expr)}</div>`);
+      return `\n\x00MATHDISP_${idx}\x00\n`;
+    };
+    src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMathDisp(expr));
+    src = src.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => pushMathDisp(expr));
+
+    const mathInlines = [];
+    const pushMathInline = (expr) => {
+      const idx = mathInlines.length;
+      mathInlines.push(`<span class="md-math-inline">${renderLatexToHtml(expr)}</span>`);
+      return `\x00MATHINLINE_${idx}\x00`;
+    };
+    src = src.replace(/\\\(([^)\n]+?)\\\)/g, (_, expr) => pushMathInline(expr));
+    src = src.replace(/\$(?!\s)([^$\n]+?\S|\S)\$(?!\d)/g, (full, expr, off, fullStr) => {
+      const prevChar = off > 0 ? fullStr[off - 1] : '';
+      if (/\d/.test(prevChar)) return full;
+      const trimmedExpr = String(expr || '').trim();
+      if (/^\d[\d,.\s]*(?:[kmb]|million|billion)?$/i.test(trimmedExpr)) return full;
+      return pushMathInline(trimmedExpr);
+    });
+
     // Convert bare deliverable filenames (e.g. "open aeg_clerk_assistant_prototype.html.") into clickable chips
     src = src.replace(
       /(^|[\s(])(?!https?:\/\/|file:\/\/\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg))(?=$|[\s.,;:!?)\n])/gi,
@@ -3427,6 +3999,8 @@
         }
         return `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
       });
+      s = s.replace(/\x00MATHINLINE_(\d+)\x00/g, (_, i) => mathInlines[Number(i)] || '');
+      s = s.replace(/\x00ESCAPEDDOLLAR\x00/g, '$');
       s = s.replace(/\x00INLINECODE_(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || '');
       s = s.replace(/\x00CHIP_(\d+)\x00/g, (_, i) => chips[Number(i)] || '');
       s = s.replace(/\x00INLINEIMG_(\d+)\x00/g, (_, i) => {
@@ -3465,6 +4039,13 @@
       if (cbMatch) {
         flushPara();
         out.push(codeBlocks[Number(cbMatch[1])] || '');
+        continue;
+      }
+
+      const mdDispMatch = trimmed.match(/^\x00MATHDISP_(\d+)\x00$/);
+      if (mdDispMatch) {
+        flushPara();
+        out.push(mathDisplays[Number(mdDispMatch[1])] || '');
         continue;
       }
 
@@ -3800,6 +4381,73 @@
     window.__theoChatCopyListenersInstalled = true;
     document.addEventListener('click', (ev) => {
       if (S.isPinLocked?.()) return;
+      const mmdBtn = ev.target?.closest?.('[data-mermaid-view]');
+      if (mmdBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const blockEl = mmdBtn.closest('.md-mermaid-block');
+        if (!blockEl) return;
+        const wantSource = mmdBtn.getAttribute('data-mermaid-view') === 'source';
+        blockEl.classList.toggle('is-source', wantSource);
+        blockEl.querySelectorAll('[data-mermaid-view]').forEach((b) => {
+          const act = (b.getAttribute('data-mermaid-view') === 'source') === wantSource;
+          b.classList.toggle('active', act);
+          b.setAttribute('aria-pressed', act ? 'true' : 'false');
+        });
+        const codeKey = blockEl.getAttribute('data-code-key') || '';
+        if (codeKey) {
+          if (wantSource) mermaidSourceViewKeys.add(codeKey);
+          else mermaidSourceViewKeys.delete(codeKey);
+        }
+        return;
+      }
+      const stepsToggleBtn = ev.target?.closest?.('[data-toggle-steps-card]');
+      if (stepsToggleBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const card = stepsToggleBtn.closest('.vs-steps-card');
+        const list = card?.querySelector('.vs-steps-list');
+        const key = stepsToggleBtn.getAttribute('data-toggle-steps-card') || '';
+        const nextOpen = card ? !card.classList.contains('is-open') : true;
+        if (card) card.classList.toggle('is-open', nextOpen);
+        if (list) list.hidden = !nextOpen;
+        stepsToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        if (key) {
+          if (nextOpen) {
+            openStepsCardKeys.add(key);
+            closedStepsCardKeys.delete(key);
+          } else {
+            closedStepsCardKeys.add(key);
+            openStepsCardKeys.delete(key);
+          }
+        }
+        return;
+      }
+      const proceedBtn = ev.target?.closest?.('[data-artifact-proceed]');
+      if (proceedBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const artKey = proceedBtn.getAttribute('data-artifact-proceed') || '';
+        const sessId = proceedBtn.getAttribute('data-sess-id') || S.prefs.selectedThreadId || '';
+        const prov = proceedBtn.getAttribute('data-prov') || 'antigravity';
+        if (artKey) resolvedPlanArtifactKeys.add(artKey);
+        submitQuickPromptToSession(sessId, prov, 'Proceed with the plan.');
+        return;
+      }
+      const changesBtn = ev.target?.closest?.('[data-artifact-changes]');
+      if (changesBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const inp = S.$('composer-input');
+        insertComposerPrefill('Please revise the plan: ');
+        try {
+          inp?.focus?.({ preventScroll: true });
+          if (inp && typeof inp.setSelectionRange === 'function') {
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          }
+        } catch {}
+        return;
+      }
       const wrapCodeBtn = ev.target?.closest?.('[data-wrap-code-block]');
       if (wrapCodeBtn) {
         ev.preventDefault();
@@ -6874,6 +7522,7 @@
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
+      ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
@@ -6965,6 +7614,7 @@
               threadId: targetId,
               draftThreadId: draftId || undefined,
               provider,
+              ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
               model: modelCfg.cliModel,
               effort: modelCfg.effort,
               displayModel: modelCfg.displayLabel,
@@ -7013,6 +7663,36 @@
     S.reconcileIdeMicroTip?.();
   }
 
+  function openChatFindBar(initialQuery = '') {
+    const sid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId || '');
+    if (!sid || S.isNewSessionMode?.()) {
+      S.showToast?.('Open a session thread to search inside it');
+      return false;
+    }
+    const q = String(initialQuery || activeChatSearchJump?.query || '').trim();
+    activeChatSearchJump = {
+      sessionId: sid,
+      query: q,
+      includeOutput: false,
+      hits: [],
+      activeHitIdx: 0,
+      domMarkCount: 0,
+      scrollPending: Boolean(q),
+      isFindBar: true
+    };
+    applyActiveChatSearchHighlight();
+    const inp = S.$('chat-find-input');
+    if (inp) {
+      try {
+        inp.focus({ preventScroll: true });
+        inp.select?.();
+      } catch {
+        inp.focus?.();
+      }
+    }
+    return true;
+  }
+
   function renderChatSearchNavBar() {
     const navBar = S.$('chat-search-nav-bar');
     if (!navBar) return;
@@ -7029,19 +7709,62 @@
       ? Math.max(0, Math.min(totalHits - 1, Number(activeChatSearchJump.activeHitIdx || 0))) + 1
       : 0;
     const isHistWin = Boolean(S.historicalThreadWindowById?.has?.(sid));
+    const qStr = String(activeChatSearchJump.query || '');
+    const countLabel = qStr
+      ? (totalHits > 0 ? `${curIdx} / ${totalHits}` : '0 / 0')
+      : 'Find';
     navBar.hidden = false;
+    const existingInput = navBar.querySelector('#chat-find-input');
+    if (existingInput && navBar.dataset.findMode === '1') {
+      if (document.activeElement !== existingInput && existingInput.value !== qStr) {
+        existingInput.value = qStr;
+      }
+      const lbl = navBar.querySelector('.chat-search-nav-label');
+      if (lbl) lbl.textContent = countLabel;
+      const prevBtn = navBar.querySelector('[data-chat-search-nav="prev"]');
+      const nextBtn = navBar.querySelector('[data-chat-search-nav="next"]');
+      if (prevBtn) prevBtn.disabled = totalHits <= 1;
+      if (nextBtn) nextBtn.disabled = totalHits <= 1;
+      S.reconcileIdeMicroTip?.();
+      return;
+    }
+    navBar.dataset.findMode = '1';
     navBar.innerHTML =
-      `<span class="chat-search-nav-label tabular">${
-        totalHits > 0 ? `Match ${curIdx} of ${totalHits}` : `Search: ${S.esc(activeChatSearchJump.query || '')}`
-      }</span>` +
+      `<div class="chat-find-input-wrap">` +
+        `<input type="search" id="chat-find-input" class="chat-find-input" placeholder="Find in thread" autocomplete="off" value="${S.esc(qStr)}" aria-label="Find in thread">` +
+        `<span class="chat-search-nav-label tabular">${S.esc(countLabel)}</span>` +
+      `</div>` +
       `<div class="chat-search-nav-actions">` +
-        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="prev" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Previous match" aria-label="Previous match">↑</button>` +
-        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="next" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Next match" aria-label="Next match">↓</button>` +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="prev" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Previous match" aria-label="Previous match">${CHAT_FIND_PREV_SVG}</button>` +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="next" ${totalHits <= 1 ? 'disabled' : ''} data-micro-tip="Next match" aria-label="Next match">${CHAT_FIND_NEXT_SVG}</button>` +
         (isHistWin
-          ? `<button type="button" class="chat-search-jump-latest" data-chat-search-nav="latest">Jump to latest ↓</button>`
+          ? `<button type="button" class="chat-search-jump-latest" data-chat-search-nav="latest">Jump to latest</button>`
           : '') +
-        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="close" data-micro-tip="Close search bar" aria-label="Close search bar">✕</button>` +
+        `<button type="button" class="chat-search-nav-btn" data-chat-search-nav="close" data-micro-tip="Close search bar" aria-label="Close search bar">${CHAT_FIND_CLOSE_SVG}</button>` +
       `</div>`;
+    const findInp = navBar.querySelector('#chat-find-input');
+    if (findInp && !findInp.dataset.boundFind) {
+      findInp.dataset.boundFind = '1';
+      findInp.addEventListener('input', (ev) => {
+        if (!activeChatSearchJump) return;
+        activeChatSearchJump.query = String(ev.target.value || '');
+        activeChatSearchJump.hits = [];
+        activeChatSearchJump.activeHitIdx = 0;
+        activeChatSearchJump.scrollPending = true;
+        applyActiveChatSearchHighlight();
+      });
+      findInp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearChatSearchHighlight();
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          handleChatSearchNavAction(ev.shiftKey ? 'prev' : 'next');
+        }
+      });
+    }
     S.reconcileIdeMicroTip?.();
   }
 
@@ -7064,7 +7787,7 @@
           if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
           const p = node.parentElement;
           if (!p) return NodeFilter.FILTER_REJECT;
-          if (p.closest('script, style, textarea, button, .md-code-head, .code-copy-btn, .turn-foot, .vs-thought-chev')) {
+          if (p.closest('script, style, textarea, button, .md-code-head, .md-mermaid-stage, .code-copy-btn, .turn-foot, .vs-thought-chev')) {
             return NodeFilter.FILTER_REJECT;
           }
           rx.lastIndex = 0;
@@ -7285,6 +8008,13 @@
       S.openCommandPalette?.();
       return true;
     }
+    if (e.target.closest('#btn-chat-more-find')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      openChatFindBar('');
+      return true;
+    }
     if (e.target.closest('#btn-chat-more-rename')) {
       e.preventDefault();
       e.stopPropagation();
@@ -7400,15 +8130,24 @@
     tabsEl.addEventListener('contextmenu', (e) => {
       if (tabHoldTimer || (touchRenameArmedAt && Date.now() - touchRenameArmedAt < 1200)) {
         e.preventDefault();
+        return;
       }
+      if (S.isPinLocked?.()) return;
+      const tab = e.target.closest('.ide-editor-tab:not(.is-draft)[data-editor-tab-id]');
+      const tid = tab?.dataset.editorTabId || '';
+      if (!tid || tid === '__new__') return;
+      e.preventDefault();
+      e.stopPropagation();
+      S.openEditorTabContextMenu?.(tid, e.clientX, e.clientY);
     });
     tabsEl.addEventListener('pointerdown', (e) => {
       cancelTabHold();
       if (S.isPinLocked?.() || e.pointerType !== 'touch') return;
       if (e.target.closest('[data-close-editor-tab]')) return;
-      const tab = e.target.closest('.ide-editor-tab.active:not(.is-draft)[data-editor-tab-id]');
-      const tid = tab?.dataset.editorTabId || '';
+      const anyTab = e.target.closest('.ide-editor-tab:not(.is-draft)[data-editor-tab-id]');
+      const tid = anyTab?.dataset.editorTabId || '';
       if (!tid || tid === '__new__') return;
+      const isActiveTab = anyTab.classList.contains('active');
       tabHoldStartX = e.clientX;
       tabHoldStartY = e.clientY;
       tabHoldTimer = setTimeout(() => {
@@ -7416,8 +8155,12 @@
         if (S.isPinLocked?.()) return;
         touchRenameArmedAt = Date.now();
         S.haptic?.(12);
-        if (!S.beginIdeInlineRename?.('chat-session', tid)) {
-          S.beginIdeInlineRename?.('session', tid);
+        if (isActiveTab) {
+          if (!S.beginIdeInlineRename?.('chat-session', tid)) {
+            S.beginIdeInlineRename?.('session', tid);
+          }
+        } else {
+          S.openEditorTabContextMenu?.(tid, tabHoldStartX, tabHoldStartY);
         }
       }, 500);
     });
@@ -8141,6 +8884,7 @@
     closeSlashPopover,
     coalesceThreadMessages,
     countDraftSelections,
+    cycleAntigravityComposerMode,
     extractQuestionsStepIndex,
     flushComposerDraftSave,
     formatTurnMarkdown,
@@ -8164,6 +8908,7 @@
     normalizeFrontendQuestions,
     onChatStreamScroll,
     openBgTaskDetails,
+    openChatFindBar,
     openRepoFilePicker,
     openSessionAtSearchHit,
     openUserTurnEdit,
@@ -8171,6 +8916,8 @@
     renderChatView,
     renderComposerAttachments,
     renderInteractiveQuestionCardHtml,
+    renderLiveFocusBannerHtml,
+    renderStepsChecklistCardHtml,
     renderedQuestionsByCardKey,
     resolveQuestionsForApproval,
     resolveQuestionsForTurn,

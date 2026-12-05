@@ -1868,9 +1868,35 @@
     const wasNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight <= 120;
     const thinkWrap = turnEl.querySelector('[data-stream-think-wrap]');
     const thinkBody = turnEl.querySelector('[data-stream-think-body]');
+    const focusSlot = turnEl.querySelector('[data-stream-focus-slot]');
+    const stepsSlot = turnEl.querySelector('[data-stream-steps-slot]');
     const textWrap = turnEl.querySelector('[data-stream-text-body]');
     const toolSlot = turnEl.querySelector('[data-stream-tool-slot]');
     const statusLbl = turnEl.querySelector('[data-stream-status-lbl]');
+
+    if (focusSlot && typeof S.renderLiveFocusBannerHtml === 'function') {
+      const nextFocusHtml = S.renderLiveFocusBannerHtml(
+        live.status === 'working' ? live.focusText || '' : '',
+        live.status === 'working'
+      );
+      if (focusSlot.dataset.focusSig !== nextFocusHtml) {
+        focusSlot.dataset.focusSig = nextFocusHtml;
+        focusSlot.innerHTML = nextFocusHtml;
+        focusSlot.hidden = !nextFocusHtml;
+      }
+    }
+    if (stepsSlot && typeof S.renderStepsChecklistCardHtml === 'function') {
+      const nextStepsHtml = S.renderStepsChecklistCardHtml(
+        Array.isArray(live.stepsChecklist) ? live.stepsChecklist : [],
+        `stream-${tid}`,
+        live.status === 'working'
+      );
+      if (stepsSlot.dataset.stepsSig !== nextStepsHtml) {
+        stepsSlot.dataset.stepsSig = nextStepsHtml;
+        stepsSlot.innerHTML = nextStepsHtml;
+        stepsSlot.hidden = !nextStepsHtml;
+      }
+    }
 
     if (thinkWrap && thinkBody) {
       if (live.fullThinking) {
@@ -2065,6 +2091,8 @@
         text: mergedDelta.fullText || '',
         thinking: mergedDelta.fullThinking || '',
         toolCalls: Array.isArray(mergedDelta.toolSteps) ? mergedDelta.toolSteps : [],
+        stepsChecklist: Array.isArray(mergedDelta.stepsChecklist) ? mergedDelta.stepsChecklist : [],
+        focusText: isWorking ? String(mergedDelta.focusText || '') : '',
         activeTool: mergedDelta.activeTool || '',
         deviceName: mergedDelta.deviceName || '',
         isStreaming: isWorking
@@ -2074,6 +2102,8 @@
       if (mergedDelta.fullText !== undefined) streamMsg.text = mergedDelta.fullText;
       if (mergedDelta.fullThinking !== undefined) streamMsg.thinking = mergedDelta.fullThinking;
       if (Array.isArray(mergedDelta.toolSteps)) streamMsg.toolCalls = mergedDelta.toolSteps;
+      if (Array.isArray(mergedDelta.stepsChecklist)) streamMsg.stepsChecklist = mergedDelta.stepsChecklist;
+      streamMsg.focusText = isWorking ? String(mergedDelta.focusText || '') : '';
       streamMsg.activeTool = isWorking ? mergedDelta.activeTool || '' : '';
       streamMsg.isStreaming = isWorking;
       if (mergedDelta.deviceName) streamMsg.deviceName = mergedDelta.deviceName;
@@ -6797,6 +6827,8 @@
     quietHostLeftText,
     refreshQuietHostPills,
     getFleetStalledWtCount,
+    getLiveStreamForThread: (tid) =>
+      liveStreamsByThreadId.get(cleanTargetThreadId(tid) || String(tid || '').trim()) || null,
     getUnifiedFleetDevices,
     handleAccountSignInAct,
     hasAnyPairingCredentials,

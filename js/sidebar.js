@@ -1666,6 +1666,98 @@
     menuEl.style.top = `${Math.max(8, Math.min(clientY, vh - (rect.height || 180) - 8))}px`;
   }
 
+  function openEditorTabContextMenu(tabId, clientX, clientY) {
+    if (S.isPinLocked() || !tabId || tabId === '__new__') return;
+    const menuEl = S.$('ide-context-menu');
+    if (!menuEl) return;
+    S.hideIdeMicroTip();
+    const hoverCard = S.$('ide-hover-card');
+    if (hoverCard) hoverCard.hidden = true;
+    const r = (S.appState?.rows || []).find((x) => x && x.id === tabId);
+    const provKey = r?.provider === 'claude' ? 'claude' : 'antigravity';
+    const openTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs.filter((id) => id && id !== '__new__') : [];
+    const hasOthers = openTabs.some((id) => id !== tabId);
+    const isPinned = Boolean(r && S.isRowPinned(r));
+    menuEl.innerHTML = `
+      <button type="button" class="ctx-menu-item" data-ctx-menu-act="close-tab" data-id="${S.esc(tabId)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.close}</span><span>Close Tab</span></span>
+      </button>
+      ${
+        hasOthers
+          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="close-others" data-id="${S.esc(tabId)}" data-prov="${provKey}">
+        <span>Close Others</span>
+      </button>`
+          : ''
+      }
+      <button type="button" class="ctx-menu-item" data-ctx-menu-act="close-read-tabs" data-id="${S.esc(tabId)}" data-prov="${provKey}">
+        <span>Close Read Tabs</span>
+      </button>
+      ${
+        r && !r.archived
+          ? `<button type="button" class="ctx-menu-item" data-sess-act="pin" data-id="${S.esc(tabId)}" data-val="${isPinned ? 'false' : 'true'}">
+        <span>${isPinned ? 'Unpin Chat' : 'Pin Chat'}</span>
+      </button>
+      <button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(tabId)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Session</span></span>
+      </button>`
+          : ''
+      }
+    `;
+    menuEl.hidden = false;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const rect = menuEl.getBoundingClientRect();
+    menuEl.style.left = `${Math.max(8, Math.min(clientX, vw - (rect.width || 210) - 8))}px`;
+    menuEl.style.top = `${Math.max(8, Math.min(clientY, vh - (rect.height || 180) - 8))}px`;
+  }
+
+  function closeOtherEditorTabs(keepId) {
+    const cleanKeep = String(keepId || '').trim();
+    if (!cleanKeep || cleanKeep === '__new__') return;
+    const curTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
+    const victims = curTabs.filter((id) => id && id !== cleanKeep && id !== '__new__');
+    if (!victims.length) {
+      S.showToast?.('No other open tabs to close');
+      return;
+    }
+    removeEditorTabIds(victims, false);
+    if (S.prefs.selectedThreadId !== cleanKeep) {
+      S.prefs.selectedThreadId = cleanKeep;
+      S.prefs.lastReplyThreadId = cleanKeep;
+      S.prefs.composerMode = 'reply';
+      ensureEditorTabOpen(cleanKeep);
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      S.fetchThreadDetail(cleanKeep).catch(() => {});
+    }
+    S.renderChatView(true);
+    renderIdeSidebar();
+    S.renderSessionsView();
+  }
+
+  function closeReadEditorTabs(keepActiveId = S.prefs.selectedThreadId) {
+    const curActive = String(keepActiveId || '').trim();
+    const curTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
+    const rowById = new Map((S.appState?.rows || []).filter((r) => r && r.id).map((r) => [r.id, r]));
+    const victims = curTabs.filter((id) => {
+      if (!id || id === '__new__' || id === curActive) return false;
+      const r = rowById.get(id);
+      if (!r) return true;
+      if (S.isRowPinned(r) || isRowActivelyWorkedOn(r) || isRowNeedsInputInGroup(r) || r.unread) {
+        return false;
+      }
+      return true;
+    });
+    if (!victims.length) {
+      S.showToast?.('No idle read tabs to close');
+      return;
+    }
+    removeEditorTabIds(victims, true);
+    S.renderChatView(true);
+    renderIdeSidebar();
+    S.renderSessionsView();
+    S.showToast?.(`Closed ${victims.length} read tab${victims.length === 1 ? '' : 's'}`);
+  }
+
   function openSessionContextMenu(sessionId, clientX, clientY) {
     if (S.isPinLocked() || !sessionId) return;
     const menuEl = S.$('ide-context-menu');
@@ -1793,13 +1885,13 @@
 
   function isRowActivelyWorkedOn(r) {
     if (!r || !r.id || r.archived || r.draft) return false;
+    if (S.isRowHostOffline?.(r)) return false;
+    if (isRowNeedsInputInGroup(r)) return false;
     const inState =
       Array.isArray(S.appState?.rows) && S.appState.rows.some((row) => row && row.id === r.id);
     if (inState) {
       return Boolean(S.isSessionActivelyRunning(r.id));
     }
-    if (S.isRowHostOffline?.(r)) return false;
-    if (r.status === 'waiting' || r.pendingQuestion) return false;
     return Boolean(
       r.status === 'working' ||
         r.dot === 'running' ||
@@ -1831,10 +1923,31 @@
     return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}"><span class="${dotClsName}" aria-hidden="true"></span><span class="group-work-cnt">${cnt}</span></span>`;
   }
 
+  function isRowNeedsInputInGroup(r) {
+    if (!r || !r.id || r.archived || r.draft) return false;
+    return r.status === 'waiting' || r.category === 'needs_input' || getSessionPendingQuestionCount(r) > 0;
+  }
+
+  function countCollapsedGroupNeedsInput(items, isCollapsed, secKey = '') {
+    if (!isCollapsed || secKey === 'archived' || !Array.isArray(items) || items.length === 0) return 0;
+    let cnt = 0;
+    for (const r of items) {
+      if (isRowNeedsInputInGroup(r)) cnt += 1;
+    }
+    return cnt;
+  }
+
+  function renderCollapsedGroupInputBadgeHtml(items, isCollapsed, clsName, secKey = '') {
+    const cnt = countCollapsedGroupNeedsInput(items, isCollapsed, secKey);
+    if (cnt <= 0) return '';
+    const tip = cnt === 1 ? '1 session needs input' : `${cnt} sessions need input`;
+    return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}">${S.UI_ICONS.question}<span class="group-input-cnt">${cnt}</span></span>`;
+  }
+
   function isRowUnreadInGroup(r) {
     if (!r || !r.id || r.archived || r.draft || !r.unread || r.releaseHold) return false;
     if (isRowActivelyWorkedOn(r)) return false;
-    if (r.status === 'waiting' || getSessionPendingQuestionCount(r) > 0) return false;
+    if (isRowNeedsInputInGroup(r)) return false;
     return true;
   }
 
@@ -2321,6 +2434,7 @@
               <span class="ide-chevron-sm"></span>
               <span class="ide-tree-group-name"></span>
               <span class="ide-group-work-slot"></span>
+              <span class="ide-group-input-slot"></span>
               <span class="ide-group-unread-slot"></span>
               <span class="ide-group-draft-slot"></span>
               <span class="ide-group-pin-slot"></span>
@@ -2387,6 +2501,32 @@
           unreadSlot = document.createElement('span');
           unreadSlot.className = 'ide-group-unread-slot';
           hdrBtn.insertBefore(unreadSlot, pinSlot || null);
+        }
+        let inputSlot = hdrBtn.querySelector('.ide-group-input-slot');
+        if (!inputSlot) {
+          inputSlot = document.createElement('span');
+          inputSlot.className = 'ide-group-input-slot';
+          hdrBtn.insertBefore(inputSlot, unreadSlot || pinSlot || null);
+        }
+        const inputCnt = countCollapsedGroupNeedsInput(spec.items, spec.collapsed, spec.key);
+        const wantInputSig = inputCnt > 0 ? String(inputCnt) : '';
+        if (!wantInputSig) {
+          if (inputSlot.dataset.inputSig) {
+            inputSlot.dataset.inputSig = '';
+            inputSlot.innerHTML = '';
+          }
+        } else if (inputSlot.dataset.inputSig !== wantInputSig) {
+          const inputTip = inputCnt === 1 ? '1 session needs input' : `${inputCnt} sessions need input`;
+          const badgeEl = inputSlot.querySelector('.ide-group-input-badge');
+          if (!badgeEl) {
+            inputSlot.innerHTML = `<span class="ide-group-input-badge tabular" role="img" aria-label="${inputTip}" data-micro-tip="${inputTip}">${S.UI_ICONS.question}<span class="ide-group-input-cnt">${inputCnt}</span></span>`;
+          } else {
+            badgeEl.setAttribute('aria-label', inputTip);
+            badgeEl.dataset.microTip = inputTip;
+            const cntEl = badgeEl.querySelector('.ide-group-input-cnt');
+            if (cntEl) cntEl.textContent = String(inputCnt);
+          }
+          inputSlot.dataset.inputSig = wantInputSig;
         }
         const unreadCnt = countCollapsedGroupUnread(spec.items, spec.collapsed, spec.key);
         const wantUnreadSig = unreadCnt > 0 ? String(unreadCnt) : '';
@@ -3181,6 +3321,29 @@
     }
     const draftsFilterOn = S.prefs.sidebarFilter === 'drafts';
     syncIdeDraftsChip(draftRowCount, provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length);
+    const isSidebarRowActive = (r) => {
+      if (!r || r.archived || r.draft) return false;
+      const rel = getSessionReleaseMark(r);
+      const pendingLiveStopwatch = Boolean(
+        rel && rel.cls === 'rel-live' && (rel.speed === 'waiting' || rel.speed === 'running')
+      );
+      return Boolean(
+        isRowActivelyWorkedOn(r) ||
+          isRowNeedsInputInGroup(r) ||
+          (r.category && r.category !== 'completed') ||
+          Boolean(r.releaseHold) ||
+          pendingLiveStopwatch
+      );
+    };
+    const activeToggleBtn = S.$('ide-active-toggle-btn');
+    const activeCountEl = S.$('ide-active-count');
+    const activeToggleCnt = provActiveRows.filter(isSidebarRowActive).length;
+    if (activeCountEl) activeCountEl.textContent = String(activeToggleCnt);
+    if (activeToggleBtn) {
+      const actOn = Boolean(S.prefs.sideActiveOnly);
+      activeToggleBtn.classList.toggle('is-on', actOn);
+      activeToggleBtn.setAttribute('aria-pressed', String(actOn));
+    }
     const filterChipCounts = {
       working: provActiveRows.filter(isRowWorking).length,
       needs_input: provActiveRows.filter(isRowNeedsInput).length,
@@ -3226,6 +3389,7 @@
     const nextSmartFoldOpenIds = new Set();
     const nextDraftsFilterIds = new Set();
 
+    const activeOnlySide = Boolean(S.prefs.sideActiveOnly) && !q && S.prefs.sidebarFilter !== 'archived';
     const rawFiltered = filterSourceRows.filter((r) => {
       const rowProv = r.provider === 'claude' ? 'claude' : 'antigravity';
       if (provScope !== 'all' && rowProv !== provScope) return false;
@@ -3245,6 +3409,7 @@
           return false;
         }
       }
+      if (activeOnlySide && !isSidebarRowActive(r)) return false;
       if (smartFoldActive) {
         if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
@@ -4465,6 +4630,8 @@
     clearSmartFoldOverrides,
     closeEditorTab,
     closeIdeContextMenu,
+    closeOtherEditorTabs,
+    closeReadEditorTabs,
     ensureEditorTabOpen,
     ensureSelectedThread,
     enterNewSessionMode,
@@ -4488,12 +4655,14 @@
     toggleSidebarDraftsFilter,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
+    countCollapsedGroupNeedsInput,
     countCollapsedGroupUnread,
     countCollapsedGroupWorking,
     handleGroupMoveAct,
     handleSidebarGroupMoveKeydown,
     isNewSessionMode,
     isRowActivelyWorkedOn,
+    isRowNeedsInputInGroup,
     isRowUnreadInGroup,
     isSessionOpenTab,
     isSmartFoldEnabled,
@@ -4505,6 +4674,7 @@
     openAccountContextMenu,
     openAccountDetailsModal,
     openAddAccountTray,
+    openEditorTabContextMenu,
     openGroupContextMenu,
     openSessionContextMenu,
     pendingRowOverrides,
@@ -4512,6 +4682,7 @@
     removeEditorTabIds,
     renderAddAccountTrayHtml,
     renderCollapsedGroupDraftBadgeHtml,
+    renderCollapsedGroupInputBadgeHtml,
     renderCollapsedGroupPinBadgeHtml,
     renderCollapsedGroupUnreadBadgeHtml,
     renderCollapsedGroupWorkingBadgeHtml,

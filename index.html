@@ -271,10 +271,17 @@
             </button>
           </div>
 
-          <div class="ide-search-wrap">
-            <svg class="ide-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>
-            <input type="search" id="ide-sidebar-search" placeholder="Search sessions" autocomplete="off" aria-label="Filter sidebar sessions">
-            <button type="button" class="ide-search-clear" id="ide-sidebar-search-clear" aria-label="Clear session search"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+          <div class="ide-search-row">
+            <div class="ide-search-wrap">
+              <svg class="ide-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>
+              <input type="search" id="ide-sidebar-search" placeholder="Search sessions" autocomplete="off" aria-label="Filter sidebar sessions">
+              <button type="button" class="ide-search-clear" id="ide-sidebar-search-clear" aria-label="Clear session search"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            </div>
+            <button type="button" class="ide-active-toggle-btn" id="ide-active-toggle-btn" aria-pressed="false" data-micro-tip="Show active sessions only">
+              <span class="ide-active-dot" aria-hidden="true"></span>
+              <span>Active</span>
+              <span class="ide-active-count tabular" id="ide-active-count">0</span>
+            </button>
           </div>
 
           <div class="ide-filter-strip" id="ide-sidebar-filters">
@@ -594,6 +601,10 @@
                       <span>Search &amp; Switch</span>
                       <kbd class="meta-timestamp">⌘K</kbd>
                     </button>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-find" data-chat-more-act="find-in-thread" role="menuitem">
+                      <span>Find in Thread</span>
+                      <kbd class="meta-timestamp">⌘F</kbd>
+                    </button>
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
                       <span>Rename Session</span>
                       <span class="meta-timestamp">F2</span>
@@ -754,6 +765,7 @@
                         <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="4.5" r="1.5"/><circle cx="12" cy="11.5" r="1.5"/><path d="M5.5 4.5h3a2 2 0 0 1 2 2v3.5"/></svg><span id="composer-route-pill-label">Route</span>
                       </button>
                       <button type="button" class="composer-claude-mode-pill" id="composer-claude-mode-btn" data-cycle-claude-mode="1" data-micro-tip="Claude Code permission mode (click to cycle)" aria-label="Cycle Claude Code permission mode" hidden></button>
+                      <button type="button" class="composer-agy-mode-pill" id="composer-agy-mode-btn" data-cycle-agy-mode="1" data-micro-tip="Antigravity execution mode (click to cycle)" aria-label="Cycle Antigravity execution mode" hidden></button>
                       <button type="button" class="composer-model-pill tabular" id="composer-model-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Change Model and Thinking Level">
                         <span id="composer-model-label">Gemini 4 Argon · High</span>
                         <span class="model-pill-chev" aria-hidden="true"><svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6L8 9.5L11.5 6"/></svg></span>

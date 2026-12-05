@@ -2311,7 +2311,38 @@
           .join('')
       : `<div class="meta-timestamp">Discovering allowlisted workspace checks…</div>`;
 
+    const liveStream = sid ? S.getLiveStreamForThread?.(sid) : null;
+    let latestChecklist =
+      liveStream && Array.isArray(liveStream.stepsChecklist) && liveStream.stepsChecklist.length
+        ? liveStream.stepsChecklist
+        : [];
+    let latestFocus = liveStream && liveStream.status === 'working' ? String(liveStream.focusText || '').trim() : '';
+    if (!latestChecklist.length) {
+      for (let i = (messages || []).length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (!m) continue;
+        if (!latestFocus && m.focusText) latestFocus = String(m.focusText || '').trim();
+        if (Array.isArray(m.stepsChecklist) && m.stepsChecklist.length > 0) {
+          latestChecklist = m.stepsChecklist;
+          break;
+        }
+      }
+    }
+    const planStepsHtml = latestChecklist.length
+      ? S.renderStepsChecklistCardHtml?.(latestChecklist, `${sid || 'sess'}:insp`, Boolean(liveStream?.status === 'working'), {
+          alwaysOpen: true,
+          focusText: latestFocus
+        }) || ''
+      : latestFocus
+        ? S.renderLiveFocusBannerHtml?.(latestFocus, Boolean(liveStream?.status === 'working')) || ''
+        : '';
+
     bodyEl.innerHTML = `
+      ${
+        planStepsHtml
+          ? `<div class="studio-lens-section"><div class="studio-lens-head"><span class="studio-lens-title">Live Plan Steps (${latestChecklist.filter((s) => s.status === 'done').length}/${latestChecklist.length || 1})</span></div>${planStepsHtml}</div>`
+          : ''
+      }
       <div class="studio-lens-section">
         <div class="studio-lens-head"><span class="studio-lens-title">Turn &amp; Artifact Outline (${outlineItems.length})</span></div>
         ${outlineHtml}

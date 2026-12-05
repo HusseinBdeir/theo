@@ -1248,16 +1248,20 @@ async function runParity() {
 
       const hubCollapsedHdr = hd.querySelector('.group-header[data-section="ungrouped"]');
       const hubWorkBadge = hubCollapsedHdr?.querySelector('.group-work-badge');
+      const hubInputBadge = hubCollapsedHdr?.querySelector('.group-input-badge');
       const hubUnreadBadge = hubCollapsedHdr?.querySelector('.group-unread-badge');
       const hubPinBadge = hubCollapsedHdr?.querySelector('.group-pin-badge');
       const pwaCollapsedHdr = pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-group-hdr');
       const pwaWorkBadge = pwaCollapsedHdr?.querySelector('.ide-group-work-badge');
+      const pwaInputBadge = pwaCollapsedHdr?.querySelector('.ide-group-input-badge');
       const pwaUnreadBadge = pwaCollapsedHdr?.querySelector('.ide-group-unread-badge');
       const pwaPinBadge = pwaCollapsedHdr?.querySelector('.ide-group-pin-badge');
       const pwaSideEl = pd.getElementById('ide-explorer-sidebar');
 
       const hubColor = hubWorkBadge ? hw.getComputedStyle(hubWorkBadge).color : '';
       const pwaColor = pwaWorkBadge ? pw.getComputedStyle(pwaWorkBadge).color : '';
+      const hubInputColor = hubInputBadge ? hw.getComputedStyle(hubInputBadge).color : '';
+      const pwaInputColor = pwaInputBadge ? pw.getComputedStyle(pwaInputBadge).color : '';
       const hubUnreadColor = hubUnreadBadge ? hw.getComputedStyle(hubUnreadBadge).color : '';
       const pwaUnreadColor = pwaUnreadBadge ? pw.getComputedStyle(pwaUnreadBadge).color : '';
       const parseRgb = (s) => (s.match(/\\d+/g) || []).slice(0, 3).map(Number);
@@ -1265,6 +1269,11 @@ async function runParity() {
       const pr = parseRgb(pwaColor);
       const colorDiff = hr.length === 3 && pr.length === 3
         ? Math.max(Math.abs(hr[0] - pr[0]), Math.abs(hr[1] - pr[1]), Math.abs(hr[2] - pr[2]))
+        : 999;
+      const hir = parseRgb(hubInputColor);
+      const pir = parseRgb(pwaInputColor);
+      const inputColorDiff = hir.length === 3 && pir.length === 3
+        ? Math.max(Math.abs(hir[0] - pir[0]), Math.abs(hir[1] - pir[1]), Math.abs(hir[2] - pir[2]))
         : 999;
       const hur = parseRgb(hubUnreadColor);
       const pur = parseRgb(pwaUnreadColor);
@@ -1276,16 +1285,20 @@ async function runParity() {
       const pwaKids = [...(pwaCollapsedHdr?.querySelector('.ide-tree-group-btn')?.children || [])];
       const hubOrderOk = Boolean(
         hubWorkBadge &&
+          hubInputBadge &&
           hubUnreadBadge &&
           hubPinBadge &&
-          hubKids.indexOf(hubWorkBadge) < hubKids.indexOf(hubUnreadBadge) &&
+          hubKids.indexOf(hubWorkBadge) < hubKids.indexOf(hubInputBadge) &&
+          hubKids.indexOf(hubInputBadge) < hubKids.indexOf(hubUnreadBadge) &&
           hubKids.indexOf(hubUnreadBadge) < hubKids.indexOf(hubPinBadge)
       );
       const pwaOrderOk = Boolean(
         pwaWorkBadge &&
+          pwaInputBadge &&
           pwaUnreadBadge &&
           pwaPinBadge &&
-          pwaKids.indexOf(pwaWorkBadge.closest('.ide-group-work-slot')) < pwaKids.indexOf(pwaUnreadBadge.closest('.ide-group-unread-slot')) &&
+          pwaKids.indexOf(pwaWorkBadge.closest('.ide-group-work-slot')) < pwaKids.indexOf(pwaInputBadge.closest('.ide-group-input-slot')) &&
+          pwaKids.indexOf(pwaInputBadge.closest('.ide-group-input-slot')) < pwaKids.indexOf(pwaUnreadBadge.closest('.ide-group-unread-slot')) &&
           pwaKids.indexOf(pwaUnreadBadge.closest('.ide-group-unread-slot')) < pwaKids.indexOf(pwaPinBadge.closest('.ide-group-pin-slot'))
       );
 
@@ -1293,6 +1306,8 @@ async function runParity() {
         found: true,
         hubText: hubWorkBadge?.textContent?.trim() || '',
         pwaText: pwaWorkBadge?.textContent?.trim() || '',
+        hubInputText: hubInputBadge?.textContent?.trim() || '',
+        pwaInputText: pwaInputBadge?.textContent?.trim() || '',
         hubUnreadText: hubUnreadBadge?.textContent?.trim() || '',
         pwaUnreadText: pwaUnreadBadge?.textContent?.trim() || '',
         hubOrderOk,
@@ -1302,6 +1317,7 @@ async function runParity() {
         hubScrollX: hd.documentElement.scrollWidth > hd.documentElement.clientWidth,
         pwaScrollX: pwaSideEl.scrollWidth > pwaSideEl.clientWidth,
         colorDiff,
+        inputColorDiff,
         unreadColorDiff
       };
 
@@ -1311,6 +1327,8 @@ async function runParity() {
 
       res.hubClearedOnExpand = !hd.querySelector('.group-header[data-section="ungrouped"] .group-work-badge:not([hidden])');
       res.pwaClearedOnExpand = !pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-work-badge');
+      res.hubInputClearedOnExpand = !hd.querySelector('.group-header[data-section="ungrouped"] .group-input-badge:not([hidden])');
+      res.pwaInputClearedOnExpand = !pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-input-badge');
       res.hubUnreadClearedOnExpand = !hd.querySelector('.group-header[data-section="ungrouped"] .group-unread-badge:not([hidden])');
       res.pwaUnreadClearedOnExpand = !pd.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-group-unread-badge');
       return res;
@@ -1318,20 +1336,72 @@ async function runParity() {
     assert.strictEqual(collapsedWorkParity.found, true, 'Both Hub and PWA Ungrouped headers must exist');
     assert.strictEqual(collapsedWorkParity.hubText, '1', `Hub collapsed Ungrouped must show working badge "1" (got ${collapsedWorkParity.hubText})`);
     assert.strictEqual(collapsedWorkParity.pwaText, '1', `PWA collapsed Ungrouped must show working badge "1" (got ${collapsedWorkParity.pwaText})`);
+    assert.strictEqual(collapsedWorkParity.hubInputText, '1', `Hub collapsed Ungrouped must show needs-input badge "1" (got ${collapsedWorkParity.hubInputText})`);
+    assert.strictEqual(collapsedWorkParity.pwaInputText, '1', `PWA collapsed Ungrouped must show needs-input badge "1" (got ${collapsedWorkParity.pwaInputText})`);
     assert.strictEqual(collapsedWorkParity.hubUnreadText, '1', `Hub collapsed Ungrouped must show unread badge "1" (got ${collapsedWorkParity.hubUnreadText})`);
     assert.strictEqual(collapsedWorkParity.pwaUnreadText, '1', `PWA collapsed Ungrouped must show unread badge "1" (got ${collapsedWorkParity.pwaUnreadText})`);
-    assert.strictEqual(collapsedWorkParity.hubOrderOk, true, 'Hub collapsed Ungrouped must keep work < unread < pin order');
-    assert.strictEqual(collapsedWorkParity.pwaOrderOk, true, 'PWA collapsed Ungrouped must keep work < unread < pin order');
+    assert.strictEqual(collapsedWorkParity.hubOrderOk, true, 'Hub collapsed Ungrouped must keep work < input < unread < pin order');
+    assert.strictEqual(collapsedWorkParity.pwaOrderOk, true, 'PWA collapsed Ungrouped must keep work < input < unread < pin order');
     assert.strictEqual(collapsedWorkParity.hubGrpH, 26, `Hub collapsed Ungrouped header must stay 26px (got ${collapsedWorkParity.hubGrpH})`);
     assert.strictEqual(collapsedWorkParity.pwaGrpH, 26, `PWA collapsed Ungrouped header must stay 26px (got ${collapsedWorkParity.pwaGrpH})`);
     assert.strictEqual(collapsedWorkParity.hubScrollX, false, 'Collapsed Ungrouped badge must not overflow Hub sidebar');
     assert.strictEqual(collapsedWorkParity.pwaScrollX, false, 'Collapsed Ungrouped badge must not overflow PWA sidebar');
     assert.ok(collapsedWorkParity.colorDiff <= 2, `Collapsed working badge emerald mismatch Hub vs PWA (diff=${collapsedWorkParity.colorDiff})`);
+    assert.ok(collapsedWorkParity.inputColorDiff <= 2, `Collapsed needs-input badge steel mismatch Hub vs PWA (diff=${collapsedWorkParity.inputColorDiff})`);
     assert.ok(collapsedWorkParity.unreadColorDiff <= 2, `Collapsed unread badge orange mismatch Hub vs PWA (diff=${collapsedWorkParity.unreadColorDiff})`);
     assert.strictEqual(collapsedWorkParity.hubClearedOnExpand, true, 'Re-expanding Hub Ungrouped must hide .group-work-badge');
     assert.strictEqual(collapsedWorkParity.pwaClearedOnExpand, true, 'Re-expanding PWA Ungrouped must remove .ide-group-work-badge');
+    assert.strictEqual(collapsedWorkParity.hubInputClearedOnExpand, true, 'Re-expanding Hub Ungrouped must hide .group-input-badge');
+    assert.strictEqual(collapsedWorkParity.pwaInputClearedOnExpand, true, 'Re-expanding PWA Ungrouped must remove .ide-group-input-badge');
     assert.strictEqual(collapsedWorkParity.hubUnreadClearedOnExpand, true, 'Re-expanding Hub Ungrouped must hide .group-unread-badge');
     assert.strictEqual(collapsedWorkParity.pwaUnreadClearedOnExpand, true, 'Re-expanding PWA Ungrouped must remove .ide-group-unread-badge');
+
+    // Verify PWA desktop #ide-active-toggle-btn in .ide-search-row & mobile/tablet single-row composer footer parity
+    const activeToggleAndResponsive = await evalJs(`(async () => {
+      const pd = document.getElementById('frame-pwa').contentDocument;
+      const fp = document.getElementById('frame-pwa');
+      const btn = pd.getElementById('ide-active-toggle-btn');
+      const cnt = pd.getElementById('ide-active-count')?.textContent?.trim() || '';
+      const inSearchRow = Boolean(btn && btn.closest('.ide-search-row'));
+      btn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      const activePressed = btn?.getAttribute('aria-pressed') === 'true';
+      const activeFilteredCount = pd.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length;
+      btn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      const restoredPressed = btn?.getAttribute('aria-pressed') === 'false';
+      const restoredCount = pd.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length;
+
+      const origStyleW = fp.style.width;
+      const checkVp = async (wPx) => {
+        fp.style.width = wPx + 'px';
+        await new Promise((r) => setTimeout(r, 70));
+        const bar = pd.querySelector('.composer-footer-bar');
+        const vis = bar ? [...bar.querySelectorAll('button')].filter((el) => {
+          const cs = pd.defaultView.getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+        }) : [];
+        const tops = vis.map((b) => Math.round(b.getBoundingClientRect().top));
+        return {
+          wrapDelta: tops.length ? Math.max(...tops) - Math.min(...tops) : 99,
+          scrollX: pd.documentElement.scrollWidth > pd.documentElement.clientWidth
+        };
+      };
+      const tablet = await checkVp(768);
+      const mobile = await checkVp(390);
+      fp.style.width = origStyleW;
+      await new Promise((r) => setTimeout(r, 50));
+      return { found: Boolean(btn), inSearchRow, cnt, activePressed, activeFilteredCount, restoredPressed, restoredCount, tablet, mobile };
+    })()`);
+    assert.strictEqual(activeToggleAndResponsive.found, true, '#ide-active-toggle-btn must exist in PWA sidebar');
+    assert.strictEqual(activeToggleAndResponsive.inSearchRow, true, '#ide-active-toggle-btn must sit in .ide-search-row beside .ide-search-wrap');
+    assert.strictEqual(activeToggleAndResponsive.cnt, '2', `PWA #ide-active-count must match Hub "Active · 2" (got "${activeToggleAndResponsive.cnt}")`);
+    assert.strictEqual(activeToggleAndResponsive.activePressed, true, 'Clicking #ide-active-toggle-btn must set aria-pressed="true"');
+    assert.ok(activeToggleAndResponsive.activeFilteredCount >= 2 && activeToggleAndResponsive.activeFilteredCount < activeToggleAndResponsive.restoredCount, 'Active toggle must filter non-active sessions');
+    assert.strictEqual(activeToggleAndResponsive.restoredPressed, true, 'Second click on #ide-active-toggle-btn must restore aria-pressed="false"');
+    assert.ok(activeToggleAndResponsive.tablet.wrapDelta <= 2 && !activeToggleAndResponsive.tablet.scrollX, `768px tablet composer footer wrapped/overflowed: ${JSON.stringify(activeToggleAndResponsive.tablet)}`);
+    assert.ok(activeToggleAndResponsive.mobile.wrapDelta <= 2 && !activeToggleAndResponsive.mobile.scrollX, `390px mobile composer footer wrapped/overflowed: ${JSON.stringify(activeToggleAndResponsive.mobile)}`);
 
     // Side-by-side Smart Fold sidebar mode parity (Hub #smart-fold-toggle vs PWA #ide-smart-fold-btn)
     const smartFoldParity = await evalJs(`(async () => {

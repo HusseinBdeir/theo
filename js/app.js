@@ -224,6 +224,8 @@
     selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
     threadModelConfig: {},
     claudePermissionMode: null,
+    agyComposerMode: 'orchestrator',
+    sideActiveOnly: false,
     hideThirdPartyQuota: false,
     hideClaudeDesktop: false,
     smartFoldGroups: false,
@@ -5034,6 +5036,12 @@
         } else if (cAct === 'close-tab') {
           haptic(8);
           S.closeEditorTab(sid);
+        } else if (cAct === 'close-others') {
+          haptic(8);
+          S.closeOtherEditorTabs?.(sid);
+        } else if (cAct === 'close-read-tabs') {
+          haptic(8);
+          S.closeReadEditorTabs?.(sid);
         } else if (cAct === 'pin-bg') {
           prefs.pinnedBgSessionId = prefs.pinnedBgSessionId === sid ? '' : sid;
           saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -5299,6 +5307,22 @@
         }
         S.scheduleTranscriptSearch('', { immediate: true });
         S.renderIdeSidebar();
+        return;
+      }
+
+      if (e.target.closest('#ide-active-toggle-btn')) {
+        e.preventDefault();
+        e.stopPropagation();
+        prefs.sideActiveOnly = !prefs.sideActiveOnly;
+        saveJson(STORAGE_KEYS.PREFS, prefs);
+        S.renderIdeSidebar();
+        return;
+      }
+
+      if (e.target.closest('[data-cycle-agy-mode]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.cycleAntigravityComposerMode?.();
         return;
       }
 
@@ -7918,6 +7942,16 @@
         e.preventDefault();
         if (prefs.activeTab !== 'chat') switchTab('chat');
         S.setInspectorOpen(!prefs.inspectorOpen);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'f' &&
+        prefs.activeTab === 'chat' &&
+        !S.isNewSessionMode()
+      ) {
+        e.preventDefault();
+        S.openChatFindBar?.('');
       } else if (
         e.key === 'F2' &&
         !e.metaKey &&
