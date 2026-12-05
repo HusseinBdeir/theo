@@ -1096,7 +1096,7 @@
     };
   }
 
-  function setSessionModelConfig({ modelId, effort, provider, threadId, persistProviderDefault = true } = {}) {
+  function setSessionModelConfig({ modelId, effort, provider, threadId, persistProviderDefault = true, accountId = '' } = {}) {
     const targetTidArg = String(threadId || '').trim();
     const isNewDraft = !targetTidArg && S.isNewSessionMode();
     const lookupTid = targetTidArg || S.prefs.selectedThreadId;
@@ -1155,25 +1155,29 @@
       S.prefs.threadModelConfig = {};
     }
 
+    const cleanAcctId = String(accountId || '').trim();
     if (isNewDraft && persistProviderDefault === false) {
       S.newDraftModelOverride = {
         provider: cleanProv,
         modelId: nextModelId || current.modelId || defaultMod.id,
-        effort: nextEffort
+        effort: nextEffort,
+        ...(cleanAcctId ? { accountId: cleanAcctId } : {})
       };
     } else {
       if (isNewDraft) S.newDraftModelOverride = null;
-      if (nextModelId) {
-        S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
-        if (explicitCatalogModelId) {
-          if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
-            S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+      if (persistProviderDefault !== false) {
+        if (nextModelId) {
+          S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
+          if (explicitCatalogModelId) {
+            if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
+              S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+            }
+            S.prefs.modelSelectionExplicit[cleanProv] = true;
           }
-          S.prefs.modelSelectionExplicit[cleanProv] = true;
         }
-      }
-      if (nextEffort) {
-        S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
+        if (nextEffort) {
+          S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
+        }
       }
     }
 
@@ -1185,6 +1189,7 @@
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
         effort: nextEffort,
         provider: cleanProv,
+        ...(cleanAcctId ? { accountId: cleanAcctId } : {}),
         updatedAt: nowAt
       };
       const keys = Object.keys(S.prefs.threadModelConfig);
@@ -1427,58 +1432,1146 @@
     }
   ];
 
-  function readPoolRemainingFromLimits(limits, predicate) {
-    if (!Array.isArray(limits) || limits.length === 0) return null;
-    const nowMs = Date.now();
-    const rems = [];
-    for (const bar of limits) {
-      if (!bar || typeof bar !== 'object') continue;
-      if (predicate && !predicate(bar)) continue;
-      const passed = Boolean(bar.expired || (bar.reset && bar.reset <= nowMs));
-      if (passed) {
-        rems.push(100);
-        continue;
-      }
-      if (bar.known === false) continue;
-      const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
-      if (typeof rawPct === 'number' && Number.isFinite(rawPct)) {
-        rems.push(Math.max(0, Math.min(100, Math.round(100 - rawPct))));
-      }
-    }
-    return rems.length ? Math.min(...rems) : null;
+  function getOrderedAccountSortMap() {
+    const orderSource =
+      Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
+        ? S.appState.accountOrder
+        : Array.isArray(S.prefs?.accountOrder)
+          ? S.prefs.accountOrder
+          : [];
+    const map = new Map();
+    orderSource.forEach((id, idx) => {
+      if (id && !map.has(id)) map.set(id, idx);
+    });
+    return map;
   }
 
-  function resolveActiveProviderAccount(provKey) {
-    const accts = S.appState?.providers?.[provKey]?.accounts;
-    if (!Array.isArray(accts) || accts.length === 0) return null;
-    const signedIn = accts.filter((a) => {
-      if (!a || a.signedOut || a.signedIn === false) return false;
-      if (a.account) return !a.account.signedOut && Boolean(a.account.available || a.account.email);
-      return Boolean(a.available || a.email || a.signedIn);
+  function inferAccountPlanMultiplier(plan = '', tierId = '') {
+    const p = String(plan || '');
+    const t = String(tierId || '').trim().toLowerCase();
+    if (/\(20x\)/i.test(p) || t === 'g1-ultra-tier') return 20;
+    if (/\(10x\)/i.test(p)) return 10;
+    if (/\(5x\)|\bmax\b/i.test(p) || t === 'g1-ultra-lite-tier') return 5;
+    return 1;
+  }
+
+  function isAccountEntrySignedIn(entry) {
+    if (!entry || entry.signedOut || entry.signedIn === false) return false;
+    if (entry.account) {
+      return !entry.account.signedOut && Boolean(entry.account.available || entry.account.email);
+    }
+    return Boolean(entry.available || entry.email || entry.signedIn);
+  }
+
+  function getSignedInProviderAccounts(provKey = 'antigravity') {
+    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const rawProv = S.appState?.providers?.[cleanProv];
+    if (!rawProv) return [];
+    const hasExplicitAccounts = Array.isArray(rawProv.accounts);
+    const rawList = hasExplicitAccounts ? rawProv.accounts : [rawProv];
+    const signedIn = rawList.filter(isAccountEntrySignedIn);
+    if (!signedIn.length) return [];
+
+    const orderMap = getOrderedAccountSortMap();
+    const explicitActiveIdx = signedIn.findIndex((a) => a.active === true);
+    const fallbackActiveIdx = explicitActiveIdx >= 0 ? explicitActiveIdx : signedIn.findIndex((a) => a.active !== false);
+    const effectiveActiveIdx = fallbackActiveIdx;
+
+    return signedIn
+      .map((a, idx) => {
+        const email = String(a.email || a.account?.email || '').trim();
+        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
+        const nickname = String(a.nickname || a.account?.nickname || '').trim();
+        const isActive = idx === effectiveActiveIdx;
+        const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
+        const plan = String(
+          a.plan || a.account?.plan || (cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
+        ).trim();
+        const tierId = String(a.tierId || a.account?.tierId || '').trim();
+        const limits =
+          Array.isArray(a?.usage?.allLimits) && a.usage.allLimits.length
+            ? a.usage.allLimits
+            : Array.isArray(a?.usage?.limits)
+              ? a.usage.limits
+              : [];
+        const relevantLimits = limits.filter((b) => {
+          if (!b || typeof b !== 'object') return false;
+          const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
+          return !kl.includes('fable') && !/extra\s+usage/i.test(kl);
+        });
+        const unprobed =
+          relevantLimits.length === 0 || relevantLimits.every((b) => b.known === false);
+        const id = String(a.id || `${cleanProv}:${email || (isActive ? 'default' : `acct-${idx}`)}`);
+        return {
+          id,
+          provider: cleanProv,
+          email,
+          shortEmail,
+          nickname,
+          displayName,
+          plan,
+          tierId,
+          planMultiplier: inferAccountPlanMultiplier(plan, tierId),
+          active: isActive,
+          limits,
+          unprobed,
+          sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
+          raw: a,
+          _origIdx: idx
+        };
+      })
+      .sort((a, b) => {
+        const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 1000 + a.sortOrder;
+        const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 1000 + b.sortOrder;
+        return ia !== ib ? ia - ib : a._origIdx - b._origIdx;
+      })
+      .map(({ _origIdx, ...rest }) => rest);
+  }
+
+  function resolveAccountHostDeviceId(targetDeviceId = '') {
+    const rawArg = String(targetDeviceId || '').trim();
+    const prefFilterDev = String(S.prefs?.selectedDeviceFilter || '').trim();
+    if (rawArg && rawArg !== 'all' && rawArg !== 'auto') {
+      return rawArg;
+    }
+    if (prefFilterDev && prefFilterDev !== 'all' && prefFilterDev !== 'auto') {
+      return prefFilterDev;
+    }
+    return String(S.appState?.device?.id || S.localWsDevice?.id || '').trim();
+  }
+
+  function inspectHostBusySessions(targetDeviceId = '') {
+    const rows = Array.isArray(S.appState?.rows)
+      ? S.appState.rows
+      : Array.isArray(S.appState?.sessions)
+        ? S.appState.sessions
+        : [];
+    const directRuns = Array.isArray(S.appState?.activeDirectRuns)
+      ? S.appState.activeDirectRuns
+      : [];
+    const devices = Array.isArray(S.appState?.devices) ? S.appState.devices : [];
+    const offlineIds = new Set(
+      devices.filter((d) => d && d.online === false && d.id).map((d) => String(d.id))
+    );
+
+    const effectiveDeviceId = resolveAccountHostDeviceId(targetDeviceId);
+
+    const claudeSet = new Set();
+    const agySet = new Set();
+    const matchesTargetDevice = (row) => {
+      if (!row || row.archived) return false;
+      const devId = String(row.deviceId || '').trim();
+      if (devId && offlineIds.has(devId)) return false;
+      if (effectiveDeviceId) return !devId || devId === effectiveDeviceId;
+      return !row.remotePeer;
+    };
+
+    for (const r of rows) {
+      if (!matchesTargetDevice(r)) continue;
+      const sid = String(r.id || r.sessionId || '').trim();
+      if (!sid) continue;
+      const activeRun =
+        typeof S.isSessionActivelyRunning === 'function' && S.isSessionActivelyRunning(sid);
+      if (r.status !== 'working' && !activeRun) continue;
+      if (r.elsewhere && r.status !== 'working' && !activeRun) continue;
+      if (r.provider === 'claude') claudeSet.add(sid);
+      else agySet.add(sid);
+    }
+    for (const run of directRuns) {
+      if (!run || run.done || run.finished) continue;
+      const devId = String(run.deviceId || '').trim();
+      if (devId && offlineIds.has(devId)) continue;
+      if (effectiveDeviceId && devId && devId !== effectiveDeviceId) continue;
+      const sid = String(run.id || run.sessionId || run.threadId || '').trim();
+      if (!sid) continue;
+      if (run.provider === 'claude') claudeSet.add(sid);
+      else agySet.add(sid);
+    }
+    const pendingBind = S.pendingNewSessionBind;
+    if (
+      pendingBind &&
+      (!pendingBind.createdAt || Date.now() - Number(pendingBind.createdAt) < 90000)
+    ) {
+      const bindDev = String(pendingBind.targetDeviceId || '').trim();
+      if (!bindDev || !effectiveDeviceId || bindDev === effectiveDeviceId) {
+        const bindId = String(pendingBind.draftThreadId || pendingBind.draftId || '__pending_new__');
+        if (pendingBind.provider === 'claude') claudeSet.add(bindId);
+        else agySet.add(bindId);
+      }
+    }
+
+    const claudeBusyIds = Array.from(claudeSet);
+    const antigravityBusyIds = Array.from(agySet);
+    return {
+      deviceId: effectiveDeviceId,
+      claudeBusyIds,
+      antigravityBusyIds,
+      claudeBusy: claudeBusyIds.length > 0,
+      claudeSwitchBlocked: claudeBusyIds.length > 0,
+      antigravityBusy: antigravityBusyIds.length > 0,
+      antigravitySwitchDeferred: antigravityBusyIds.length > 0
+    };
+  }
+
+  function isExcludedQuotaBar(bar) {
+    if (!bar || typeof bar !== 'object') return true;
+    const key = String(bar.key || bar.bucketId || '').toLowerCase();
+    const label = String(bar.label || '').toLowerCase();
+    return (
+      key === 'fable' ||
+      key === 'claude-fable' ||
+      key === 'claude-extra-usage' ||
+      /\bfable\b/.test(label) ||
+      /extra\s+usage/.test(label)
+    );
+  }
+
+  function evaluateQuotaBar(bar, nowMs = Date.now()) {
+    if (!bar || typeof bar !== 'object' || isExcludedQuotaBar(bar)) return null;
+    const resetRaw = Number(bar.reset || 0);
+    const passed = Boolean(bar.expired || (resetRaw > 0 && resetRaw <= nowMs));
+    if (passed) {
+      return {
+        remainingPct: 100,
+        expired: true,
+        resetAtMs: null,
+        resetInMs: null,
+        label: String(bar.label || bar.key || '').trim()
+      };
+    }
+    if (bar.known === false) return null;
+    const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
+    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) return null;
+    const remainingPct = Math.max(0, Math.min(100, Math.round(100 - rawPct)));
+    const resetAtMs = resetRaw > nowMs ? resetRaw : null;
+    const resetInMs = resetAtMs ? resetAtMs - nowMs : null;
+    return {
+      remainingPct,
+      expired: false,
+      resetAtMs,
+      resetInMs,
+      label: String(bar.label || bar.key || '').trim()
+    };
+  }
+
+  function buildSubPoolMetric(evals, liveFractionPct = null, liveLabel = '') {
+    const valid = evals.filter(Boolean);
+    if (typeof liveFractionPct === 'number' && Number.isFinite(liveFractionPct)) {
+      valid.push({
+        remainingPct: Math.max(0, Math.min(100, Math.round(liveFractionPct))),
+        expired: false,
+        resetAtMs: null,
+        resetInMs: null,
+        label: liveLabel || 'Model quota'
+      });
+    }
+    if (!valid.length) {
+      return {
+        remainingPct: null,
+        bottleneckLabel: '',
+        resetAtMs: null,
+        resetInMs: null,
+        expiringSoonHours: null
+      };
+    }
+    let minRem = valid[0].remainingPct;
+    let bottleneck = valid[0];
+    let longestResetIn = null;
+    for (const ev of valid) {
+      if (
+        ev.remainingPct < minRem ||
+        (ev.remainingPct === minRem && ev.resetInMs !== null && (bottleneck.resetInMs === null || ev.resetInMs < bottleneck.resetInMs))
+      ) {
+        minRem = ev.remainingPct;
+        bottleneck = ev;
+      }
+      if (ev.resetInMs !== null && ev.resetInMs > 0 && (longestResetIn === null || ev.resetInMs > longestResetIn)) {
+        longestResetIn = ev.resetInMs;
+      }
+    }
+    const effResetAt = bottleneck.resetAtMs;
+    const effResetIn = bottleneck.resetInMs;
+    const hasLongerWindow = longestResetIn !== null && longestResetIn > 12 * 3600 * 1000;
+    const expiringSoonHours =
+      minRem >= 15 && effResetIn !== null && effResetIn > 0 && effResetIn <= 12 * 3600 * 1000 && !hasLongerWindow
+        ? +(effResetIn / 3600000).toFixed(1)
+        : null;
+    return {
+      remainingPct: minRem,
+      bottleneckLabel: bottleneck.label,
+      resetAtMs: effResetAt,
+      resetInMs: effResetIn,
+      expiringSoonHours
+    };
+  }
+
+  function readLiveAntigravitySubPoolFractions() {
+    const out = { carbonHydrogen: null, argon: null, flash: null, thirdParty: null };
+    const models = Array.isArray(liveAntigravityCatalog?.models) ? liveAntigravityCatalog.models : [];
+    const pushMin = (key, pct) => {
+      if (out[key] === null || pct < out[key]) out[key] = pct;
+    };
+    for (const m of models) {
+      if (!m || typeof m.quotaRemainingFraction !== 'number' || !Number.isFinite(m.quotaRemainingFraction)) {
+        continue;
+      }
+      const idLbl = `${m.modelId || ''} ${m.label || ''} ${m.baseLabel || ''}`.toLowerCase();
+      if (m.isNeon || /\bneon\b/.test(idLbl)) continue;
+      const pct = Math.max(0, Math.min(100, Math.round(m.quotaRemainingFraction * 100)));
+      if (/\bargon\b/.test(idLbl)) {
+        pushMin('argon', pct);
+      } else if (/\bflash\b|fast[- ]lite/.test(idLbl)) {
+        pushMin('flash', pct);
+      } else if (m.isClaudeLike || /\b(claude|opus|sonnet|gpt[-_\s]*oss)\b/.test(idLbl)) {
+        pushMin('thirdParty', pct);
+      } else if (m.isFirstPartyGemini || /\b(carbon|hydrogen|orchestrator)\b/.test(idLbl)) {
+        pushMin('carbonHydrogen', pct);
+      }
+    }
+    return out;
+  }
+
+  function extractAccountPoolSnapshot(acctEntry, nowMs = Date.now()) {
+    const cleanProv = acctEntry?.provider === 'claude' ? 'claude' : 'antigravity';
+    const rawLimits = Array.isArray(acctEntry?.limits)
+      ? acctEntry.limits
+      : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
+        ? acctEntry.usage.allLimits
+        : Array.isArray(acctEntry?.usage?.limits)
+          ? acctEntry.usage.limits
+          : [];
+    const thirdPartyChecker = (b) =>
+      typeof S.isThirdPartyQuotaBar === 'function'
+        ? S.isThirdPartyQuotaBar(b)
+        : b?.pool === '3p' || /^3p-/i.test(String(b?.key || b?.bucketId || ''));
+
+    if (cleanProv === 'antigravity') {
+      const geminiEvals = [];
+      const argonEvals = [];
+      const tpEvals = [];
+      for (const b of rawLimits) {
+        const ev = evaluateQuotaBar(b, nowMs);
+        if (!ev) continue;
+        const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
+        if (thirdPartyChecker(b)) tpEvals.push(ev);
+        else if (/argon/.test(kl)) argonEvals.push(ev);
+        else geminiEvals.push(ev);
+      }
+      // Only the active account's liveAntigravityCatalog reflects its own per-model fractions.
+      const liveFrac = acctEntry?.active ? readLiveAntigravitySubPoolFractions() : {};
+      return {
+        carbonHydrogen: buildSubPoolMetric(geminiEvals, liveFrac.carbonHydrogen ?? null, 'Gemini live quota'),
+        argon: buildSubPoolMetric([...geminiEvals, ...argonEvals], liveFrac.argon ?? null, 'Argon live quota'),
+        flash: buildSubPoolMetric(geminiEvals, liveFrac.flash ?? null, 'Flash live quota'),
+        thirdParty: buildSubPoolMetric(tpEvals, liveFrac.thirdParty ?? null, 'Claude & GPT 3P')
+      };
+    }
+
+    const coreEvals = [];
+    const opusEvals = [];
+    const sonnetEvals = [];
+    for (const b of rawLimits) {
+      const ev = evaluateQuotaBar(b, nowMs);
+      if (!ev) continue;
+      const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
+      if (/opus/.test(kl)) opusEvals.push(ev);
+      else if (/sonnet/.test(kl)) sonnetEvals.push(ev);
+      else coreEvals.push(ev);
+    }
+    return {
+      claudeOpus: buildSubPoolMetric([...coreEvals, ...opusEvals]),
+      claudeSonnet: buildSubPoolMetric([...coreEvals, ...sonnetEvals])
+    };
+  }
+
+  function classifyPromptIntent(promptText = '', context = {}) {
+    const raw = String(promptText || '');
+    const trimmed = raw.trim();
+    const low = trimmed.toLowerCase();
+    const activeRow = context.activeRow || null;
+    const isNewDraft =
+      context.isNewDraft !== undefined
+        ? Boolean(context.isNewDraft)
+        : typeof S.isNewSessionMode === 'function'
+          ? S.isNewSessionMode()
+          : !activeRow;
+    const attachments = Array.isArray(context.attachments) ? context.attachments : [];
+    const activeUsedTokens =
+      Number(
+        context.usedTokens ??
+          S.threadsCache?.[activeRow?.id]?.contextWindow?.usedTokens ??
+          activeRow?.usedTokens ??
+          0
+      ) || 0;
+
+    const isMetaRecommendationQuery =
+      /^\s*\/recommend\b/i.test(raw) ||
+      (trimmed.length > 0 &&
+        trimmed.length <= 160 &&
+        /\b(which|what)\s+(ai\s+)?(model|account|pool)\s+(should|do|to)\s+(i\s+)?(use|pick|choose)|recommend\s+(a\s+|the\s+|best\s+)?(model|account)\b/i.test(
+          trimmed
+        ));
+
+    const workspaceNames = new Set([
+      'isabi-app',
+      'isabi',
+      'isabi-site',
+      'theo-hub',
+      'theo',
+      'command',
+      'pos',
+      'attendance',
+      'fitness',
+      'auth',
+      'memory'
+    ]);
+    for (const w of S.appState?.workspaces || []) {
+      const nm = String(w?.name || w?.id || '').trim().toLowerCase();
+      if (nm) workspaceNames.add(nm);
+    }
+    let mentionedRepos = 0;
+    for (const nm of workspaceNames) {
+      if (nm.length < 3) continue;
+      const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(^|[^a-z0-9_-])${escaped}([^a-z0-9_-]|$)`, 'i').test(low)) {
+        mentionedRepos += 1;
+      }
+    }
+
+    const hasLargeCtxSignal =
+      (!isNewDraft && activeUsedTokens >= 450000) ||
+      /(?:(?<!\w)>\s*[4-9]\d\d\s*k\b|\b(?:1\s*m\s*(?:context|tokens?)|whole[- ]monorepo|entire\s+codebase\s+audit|full\s+transcript\s+audit)\b)/i.test(
+        trimmed
+      );
+    const hasDeliverableSignal =
+      /^\s*\/opus-prose\b/i.test(raw) ||
+      /(?:(?<!\.)\.(?:docx|pptx|pdf|xlsx)\b|\b(?:en\s*\|\s*عربي\s*\|\s*fr|trilingual|arabic\s+rtl|executive\s+pack|board\s+deck)\b)/i.test(
+        trimmed
+      ) ||
+      (/[\u0600-\u06FF]/.test(trimmed) && /\b(translate|arabic|french|trilingual|copy|i18n)\b/i.test(trimmed));
+    const hasDeepSignal =
+      /^\s*\/(plan|boost|opus-audit|opus-propagate)\b/i.test(raw) ||
+      /\b(red[- ]team|cross[- ]check|adversarial|schema|migration|vat|ttc|fifo|3[- ]leg|ledger|reconcil\w*|accounting|double[- ]entry|coa|auth|totp|passkey|rls|crypto|security|race\s+condition|deadlock|root[- ]cause|architect\w*)\b/i.test(
+        trimmed
+      );
+    const hasOrchestratorSignal =
+      !/^\s*\/opus-propagate\b/i.test(raw) &&
+      (/^\s*\/goal\b/i.test(raw) ||
+        /\b(commence\s+phase|implement\s+phase|build\s+and\s+deploy|build\s*\+\s*verify|verify\s+and\s+deploy|parallel\s+subagent|subagent\s+sweep|(?:5|6)[- ]vertical|cross[- ]industry\s+propagat|ship\s+live|release\s+batch)\b/i.test(
+          trimmed
+        ) ||
+        mentionedRepos >= 2);
+    const hasVisualSignal =
+      /\b(localhost:\d+|devtools|cdp|browser\s+subagent|viewport|overflow|responsive\s+css|screenshot|visual\s+review|ui\s+layout|mobile\s+layout|css\s+debug)\b/i.test(
+        trimmed
+      ) ||
+      attachments.some((a) => /image/i.test(String(a?.kind || a?.type || a?.mimeType || '')));
+
+    let kind = 'general_coding';
+    let targetEffort = 'high';
+    let minContextTokens = activeUsedTokens > 0 ? Math.ceil(activeUsedTokens * 1.05) : 0;
+    let prefersOrchestrator = false;
+    let browserHint = hasVisualSignal;
+    let opusWorkload = '';
+
+    if (hasLargeCtxSignal) {
+      kind = 'large_context';
+      targetEffort = 'high';
+      minContextTokens = Math.max(520000, Math.ceil(activeUsedTokens * 1.08));
+    } else if (hasDeliverableSignal) {
+      kind = 'deliverable_trilingual';
+      targetEffort = 'high';
+      opusWorkload = 'prose';
+    } else if (hasDeepSignal) {
+      kind = 'deep_reasoning';
+      targetEffort = 'xhigh';
+      opusWorkload = /^\s*\/opus-propagate\b/i.test(raw) ? 'propagate' : 'cross-check';
+    } else if (hasOrchestratorSignal) {
+      kind = 'orchestrator';
+      targetEffort = '';
+      prefersOrchestrator = true;
+    } else if (hasVisualSignal) {
+      kind = 'visual_browser_ui';
+      targetEffort = 'high';
+      browserHint = true;
+    } else if (
+      trimmed.length > 0 &&
+      trimmed.length <= 140 &&
+      !/\b(refactor|implement|build|migrate|redesign|audit|debug|multi[- ]file)\b/i.test(trimmed)
+    ) {
+      kind = 'quick_lookup';
+      targetEffort = 'low';
+    }
+
+    return {
+      kind,
+      targetEffort,
+      minContextTokens,
+      activeUsedTokens,
+      prefersOrchestrator,
+      browserHint,
+      opusWorkload,
+      isMetaRecommendationQuery,
+      mentionedRepos,
+      promptLength: trimmed.length
+    };
+  }
+
+  function isExcludedCandidateModel(m) {
+    if (!m || !m.id) return true;
+    const idLbl = `${m.id} ${m.label || ''}`.toLowerCase();
+    const tag = String(m.tagTitle || m.badge || '').toLowerCase();
+    return (
+      Boolean(m.isNeon) ||
+      /\bneon\b/.test(idLbl) ||
+      /\bfable\b/.test(idLbl) ||
+      /leaving\s+soon/.test(tag) ||
+      /^model_placeholder_/i.test(String(m.label || ''))
+    );
+  }
+
+  function resolveModelSubPoolKey(provKey, modelEntry) {
+    if (provKey === 'claude') {
+      return /opus/i.test(`${modelEntry?.id || ''} ${modelEntry?.label || ''}`)
+        ? 'claudeOpus'
+        : 'claudeSonnet';
+    }
+    const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
+    if (/argon/.test(idLbl)) return 'argon';
+    if (/flash|fast[- ]lite/.test(idLbl)) return 'flash';
+    if (/claude|opus|sonnet|gpt[-_\s]*oss/.test(idLbl)) return 'thirdParty';
+    return 'carbonHydrogen';
+  }
+
+  function calibrateCandidateEffort(modelEntry, targetEffort, poolMetric, intentKind) {
+    const supportsEff =
+      modelEntry?.supportsEffort !== false &&
+      (!Array.isArray(modelEntry?.efforts) || modelEntry.efforts.length > 0);
+    if (!supportsEff || modelEntry?.isOrchestrator) {
+      return {
+        effort: '',
+        effortLabel: modelEntry?.isOrchestrator ? 'Auto' : '',
+        effortSteppedDown: false,
+        steppedDownFrom: ''
+      };
+    }
+    const allowed =
+      Array.isArray(modelEntry?.efforts) && modelEntry.efforts.length
+        ? modelEntry.efforts
+        : ['low', 'medium', 'high'];
+    const order = ['low', 'medium', 'high', 'xhigh'];
+    const wantIdx = Math.max(0, order.indexOf(targetEffort || 'high'));
+    let chosen = '';
+    for (let i = wantIdx; i >= 0; i--) {
+      if (allowed.includes(order[i])) {
+        chosen = order[i];
+        break;
+      }
+    }
+    if (!chosen) chosen = allowed[allowed.length - 1] || 'high';
+
+    let effortSteppedDown = false;
+    let steppedDownFrom = '';
+    const rem = poolMetric?.remainingPct;
+    const burnImminent = poolMetric?.expiringSoonHours !== null && poolMetric?.expiringSoonHours <= 3;
+    if (chosen === 'xhigh' && rem !== null && rem < 25 && !burnImminent && allowed.includes('high')) {
+      steppedDownFrom = 'xhigh';
+      chosen = 'high';
+      effortSteppedDown = true;
+    } else if (
+      chosen === 'high' &&
+      rem !== null &&
+      rem < 12 &&
+      intentKind !== 'deep_reasoning' &&
+      !burnImminent &&
+      allowed.includes('medium')
+    ) {
+      steppedDownFrom = 'high';
+      chosen = 'medium';
+      effortSteppedDown = true;
+    }
+    return {
+      effort: chosen,
+      effortLabel: formatEffortWord(chosen) || 'High',
+      effortSteppedDown,
+      steppedDownFrom
+    };
+  }
+
+  function scoreCapabilityFit(provKey, modelEntry, intent, acctEntry) {
+    const idLbl = `${modelEntry.id || ''} ${modelEntry.label || ''}`.toLowerCase();
+    const isOrch = Boolean(modelEntry.isOrchestrator || /orchestrator/.test(idLbl));
+    const isOrchCarbon = isOrch && /carbon/.test(idLbl);
+    const isOrchArgon = isOrch && /argon/.test(idLbl);
+    const isOpus55 = /opus[-_\s]*5[-_\s.]*5/.test(idLbl) || (provKey === 'claude' && /opus/.test(idLbl));
+    const isOpus = /opus/.test(idLbl);
+    const isSonnet55 = /sonnet[-_\s]*5/.test(idLbl);
+    const isSonnet = /sonnet/.test(idLbl);
+    const isHaiku = /haiku/.test(idLbl);
+    const isCarbon = !isOrch && /carbon/.test(idLbl);
+    const isHydrogen = !isOrch && /hydrogen/.test(idLbl);
+    const isArgon = !isOrch && /argon/.test(idLbl);
+    const isFlash = /flash|fast[- ]lite/.test(idLbl);
+    const ctxLim = inferDefaultContextLimit(provKey, modelEntry.label || modelEntry.id);
+
+    switch (intent.kind) {
+      case 'orchestrator':
+        if (isOrchCarbon) return 44;
+        if (isOrchArgon) return 41;
+        if (isOrch) return 39;
+        if (isOpus55) return 35;
+        if (isCarbon) return 34;
+        if (isHydrogen) return 33;
+        if (isSonnet55 || isSonnet) return 26;
+        if (isFlash || isHaiku) return 10;
+        return 28;
+      case 'deep_reasoning':
+        if (isOpus55) return provKey === 'claude' ? 44 : 42;
+        if (isOpus) return provKey === 'claude' ? 40 : 38;
+        if (isHydrogen) return 39;
+        if (isCarbon || isArgon) return 37;
+        if (isOrchCarbon) return 34;
+        if (isOrch) return 31;
+        if (isSonnet55 || isSonnet) return 22;
+        if (isFlash || isHaiku) return 6;
+        return 24;
+      case 'deliverable_trilingual':
+        if (isOpus55) return 44;
+        if (isOpus) return 40;
+        if (isCarbon) return 35;
+        if (isOrchCarbon) return 33;
+        if (isSonnet55 || isSonnet) return 28;
+        if (isFlash || isHaiku) return 8;
+        return 26;
+      case 'visual_browser_ui': {
+        if (provKey === 'antigravity') {
+          if (isOrchCarbon) return 43;
+          if (isCarbon) return 41;
+          if (isArgon || isOrchArgon) return 36;
+          if (isOpus55) return 35;
+          if (isFlash) return 18;
+          return 30;
+        }
+        const hasBrowserAcct = /hbdeir(16|22)/i.test(acctEntry?.email || '');
+        const base = isOpus55 || isOpus ? 33 : isSonnet55 || isSonnet ? 27 : 18;
+        return hasBrowserAcct ? base + 3 : base;
+      }
+      case 'large_context':
+        if (ctxLim >= 950000) return isOpus55 || isOpus ? 44 : 38;
+        if (ctxLim >= 800000) return isOpus55 || isOpus ? 40 : 34;
+        if (ctxLim >= 500000) return isOrchCarbon || isCarbon ? 26 : 22;
+        return 10;
+      case 'quick_lookup':
+        if (isFlash) return 43;
+        if (isHaiku) return 40;
+        if (isSonnet55 || isSonnet) return 38;
+        if (isCarbon || isArgon) return 36;
+        if (isOrch) return 18;
+        if (isOpus55 || isOpus) return 14;
+        return 26;
+      case 'general_coding':
+      default:
+        if (isOrchCarbon) return 40;
+        if (isCarbon || isOpus55) return 39;
+        if (isHydrogen || isSonnet55) return 36;
+        if (isArgon || isOrchArgon || isSonnet) return 35;
+        if (isFlash) return 22;
+        return 28;
+    }
+  }
+
+  function scoreQuotaHeadroom(remainingPct, isStandby = false) {
+    if (remainingPct === null) return isStandby ? -12 : 12;
+    if (remainingPct <= 2) return -60;
+    if (remainingPct < 8) return -32;
+    if (remainingPct < 15) return -14;
+    if (remainingPct < 30) return 8 + Math.round(((remainingPct - 15) / 14) * 9);
+    return 18 + Math.round(((remainingPct - 30) / 70) * 14);
+  }
+
+  function scoreExpiryUrgency(poolMetric) {
+    const rem = poolMetric?.remainingPct;
+    if (rem === null) return 0;
+    if (poolMetric.expiringSoonHours !== null) {
+      if (poolMetric.expiringSoonHours <= 3) return 14;
+      if (poolMetric.expiringSoonHours <= 6) return 10;
+      return 6;
+    }
+    if (rem < 20 && poolMetric.resetInMs !== null && poolMetric.resetInMs > 24 * 3600 * 1000) {
+      return -10;
+    }
+    return 0;
+  }
+
+  function scorePlanMultiplier(mult) {
+    if (mult >= 20) return 8;
+    if (mult >= 10) return 6;
+    if (mult >= 5) return 4;
+    return 0;
+  }
+
+  function evaluateSelectionAgainstPools(provKey, acctEntry, modelEntry, effort, intent, activeUsedTokens, nowMs) {
+    if (!acctEntry || !modelEntry) return null;
+    const pools = extractAccountPoolSnapshot(acctEntry, nowMs);
+    const subPoolKey = resolveModelSubPoolKey(provKey, modelEntry);
+    const pool = pools[subPoolKey] || {
+      remainingPct: null,
+      bottleneckLabel: '',
+      resetAtMs: null,
+      resetInMs: null,
+      expiringSoonHours: null
+    };
+    const contextLimit = inferDefaultContextLimit(provKey, modelEntry.label || modelEntry.id);
+    const minReq = Math.max(intent.minContextTokens || 0, activeUsedTokens > 0 ? Math.ceil(activeUsedTokens * 1.05) : 0);
+    const contextTooSmall = Boolean(minReq > 0 && contextLimit < minReq);
+    const exhausted = pool.remainingPct !== null && pool.remainingPct <= 2;
+
+    const capabilityScore = scoreCapabilityFit(provKey, modelEntry, intent, acctEntry);
+    const quotaScore = scoreQuotaHeadroom(pool.remainingPct, !acctEntry.active);
+    const expiryScore = scoreExpiryUrgency(pool);
+    const planScore = !acctEntry.active && pool.remainingPct === null ? 0 : scorePlanMultiplier(acctEntry.planMultiplier);
+    const continuityScore = acctEntry.active ? 4 : 0;
+    const contextPenalty = contextTooSmall ? -80 : 0;
+    const score = capabilityScore + quotaScore + expiryScore + planScore + continuityScore + contextPenalty;
+
+    return {
+      provider: provKey,
+      accountId: acctEntry.id,
+      accountLabel: acctEntry.displayName,
+      modelId: modelEntry.id,
+      modelLabel: modelEntry.label,
+      effort,
+      effortLabel: modelEntry.isOrchestrator ? 'Auto' : formatEffortWord(effort),
+      subPoolKey,
+      remainingPct: pool.remainingPct,
+      expiringSoonHours: pool.expiringSoonHours,
+      contextLimit,
+      contextTooSmall,
+      exhausted,
+      isNeon: Boolean(modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id} ${modelEntry.label}`)),
+      isFable: /\bfable\b/i.test(`${modelEntry.id} ${modelEntry.label}`),
+      isLeavingSoon: /leaving\s+soon/i.test(String(modelEntry.tagTitle || modelEntry.badge || '')),
+      score
+    };
+  }
+
+  function scoreRegisteredAccountPools(intentOrPrompt = '', options = {}) {
+    const nowMs = Number(options.nowMs || Date.now());
+    const activeRow =
+      options.activeRow !== undefined
+        ? options.activeRow
+        : !S.isNewSessionMode?.()
+          ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+          : null;
+    const isNewDraft =
+      options.isNewDraft !== undefined
+        ? Boolean(options.isNewDraft)
+        : typeof S.isNewSessionMode === 'function'
+          ? S.isNewSessionMode()
+          : !activeRow;
+    const intent =
+      intentOrPrompt && typeof intentOrPrompt === 'object' && intentOrPrompt.kind
+        ? intentOrPrompt
+        : classifyPromptIntent(intentOrPrompt, {
+            activeRow,
+            isNewDraft,
+            attachments: options.attachments,
+            usedTokens: options.usedTokens
+          });
+
+    const hostBusy = inspectHostBusySessions(options.targetDeviceId || '');
+    const currentProvider =
+      options.currentProvider ||
+      (isNewDraft
+        ? S.prefs?.composerMode === 'new-claude'
+          ? 'claude'
+          : 'antigravity'
+        : activeRow?.provider === 'claude'
+          ? 'claude'
+          : 'antigravity');
+
+    const accountsByProvider = {
+      antigravity: getSignedInProviderAccounts('antigravity'),
+      claude: getSignedInProviderAccounts('claude')
+    };
+    const catalogs = {
+      antigravity: getEffectiveModelCatalog('antigravity').filter((m) => !isExcludedCandidateModel(m)),
+      claude: getEffectiveModelCatalog('claude').filter((m) => !isExcludedCandidateModel(m))
+    };
+
+    const candidates = [];
+    for (const provKey of ['antigravity', 'claude']) {
+      const accts = accountsByProvider[provKey];
+      const cat = catalogs[provKey];
+      if (!accts.length || !cat.length) continue;
+
+      for (const acct of accts) {
+        const pools = extractAccountPoolSnapshot(acct, nowMs);
+        const isStandby = !acct.active;
+        const switchBlockedByBusy = Boolean(isStandby && provKey === 'claude' && hostBusy.claudeSwitchBlocked);
+        const switchDeferredByBusy = Boolean(isStandby && provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
+
+        for (const modelEntry of cat) {
+          const subPoolKey = resolveModelSubPoolKey(provKey, modelEntry);
+          const pool = pools[subPoolKey] || {
+            remainingPct: null,
+            bottleneckLabel: '',
+            resetAtMs: null,
+            resetInMs: null,
+            expiringSoonHours: null
+          };
+          const eff = calibrateCandidateEffort(modelEntry, intent.targetEffort, pool, intent.kind);
+          const contextLimit = inferDefaultContextLimit(provKey, modelEntry.label || modelEntry.id);
+          const minReq = Math.max(
+            intent.minContextTokens || 0,
+            !isNewDraft && intent.activeUsedTokens > 0 ? Math.ceil(intent.activeUsedTokens * 1.05) : 0
+          );
+          const contextTooSmall = Boolean(minReq > 0 && contextLimit < minReq);
+          const exhausted = pool.remainingPct !== null && pool.remainingPct <= 2;
+
+          const capabilityScore = scoreCapabilityFit(provKey, modelEntry, intent, acct);
+          const quotaScore = scoreQuotaHeadroom(pool.remainingPct, isStandby);
+          const expiryScore = scoreExpiryUrgency(pool);
+          const planScore = isStandby && pool.remainingPct === null ? 0 : scorePlanMultiplier(acct.planMultiplier);
+          const continuityScore =
+            !isStandby && provKey === currentProvider
+              ? 4
+              : switchBlockedByBusy || switchDeferredByBusy
+                ? -120
+                : 0;
+          const contextPenalty = contextTooSmall ? -80 : 0;
+          const score =
+            capabilityScore + quotaScore + expiryScore + planScore + continuityScore + contextPenalty;
+
+          let switchMode = 'none';
+          if (isStandby) {
+            if (!isNewDraft && provKey !== activeRow?.provider) {
+              switchMode = switchBlockedByBusy || switchDeferredByBusy ? 'new_session_stage' : 'new_session_immediate';
+            } else {
+              switchMode = switchBlockedByBusy || switchDeferredByBusy ? 'stage_on_send' : 'immediate';
+            }
+          } else if (!isNewDraft && provKey !== activeRow?.provider) {
+            switchMode = 'new_session_immediate';
+          }
+
+          candidates.push({
+            provider: provKey,
+            accountId: acct.id,
+            accountLabel: acct.displayName,
+            accountEmail: acct.email,
+            accountPlan: acct.plan,
+            planMultiplier: acct.planMultiplier,
+            isStandbyAccount: isStandby,
+            unprobedStandby: Boolean(isStandby && pool.remainingPct === null),
+            modelId: modelEntry.id,
+            modelLabel: modelEntry.label,
+            shortLabel: modelEntry.shortLabel || modelEntry.label,
+            isOrchestrator: Boolean(modelEntry.isOrchestrator),
+            supportsEffort: Boolean(eff.effort),
+            effort: eff.effort,
+            effortLabel: eff.effortLabel,
+            effortSteppedDown: eff.effortSteppedDown,
+            steppedDownFrom: eff.steppedDownFrom,
+            subPoolKey,
+            remainingPct: pool.remainingPct,
+            bottleneckLabel: pool.bottleneckLabel,
+            resetAtMs: pool.resetAtMs,
+            resetInMs: pool.resetInMs,
+            expiringSoonHours: pool.expiringSoonHours,
+            contextLimit,
+            contextTooSmall,
+            exhausted,
+            switchBlockedByBusy,
+            switchDeferredByBusy,
+            switchMode,
+            score,
+            breakdown: {
+              capabilityScore,
+              quotaScore,
+              expiryScore,
+              planScore,
+              continuityScore,
+              contextPenalty
+            }
+          });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.isStandbyAccount !== b.isStandbyAccount) return a.isStandbyAccount ? 1 : -1;
+      return (b.remainingPct ?? -1) - (a.remainingPct ?? -1);
     });
-    if (!signedIn.length) return null;
-    return signedIn.find((a) => a.active !== false) || signedIn[0];
+
+    return { intent, hostBusy, candidates, currentProvider, activeRow, isNewDraft, nowMs };
+  }
+
+  function recommendAccountAndModel(options = {}) {
+    const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const promptText = String(options.promptText || '');
+    const scored = scoreRegisteredAccountPools(promptText, options);
+    const { intent, hostBusy, candidates, currentProvider, activeRow, isNewDraft, nowMs } = scored;
+
+    const crossAccountRecommendation = candidates[0] || null;
+    const inPlaceRecommendation = !isNewDraft
+      ? candidates.find((c) => c.provider === currentProvider) || null
+      : null;
+    const recommended = isNewDraft
+      ? crossAccountRecommendation
+      : inPlaceRecommendation || crossAccountRecommendation;
+    const runnerUp =
+      candidates.find(
+        (c) =>
+          c !== recommended &&
+          (c.accountId !== recommended?.accountId || c.modelId !== recommended?.modelId)
+      ) || null;
+
+    const suggestNewSession = Boolean(
+      !isNewDraft &&
+        crossAccountRecommendation &&
+        inPlaceRecommendation &&
+        crossAccountRecommendation.provider !== inPlaceRecommendation.provider &&
+        (inPlaceRecommendation.exhausted ||
+          inPlaceRecommendation.contextTooSmall ||
+          (inPlaceRecommendation.remainingPct !== null &&
+            inPlaceRecommendation.remainingPct < 15 &&
+            (crossAccountRecommendation.remainingPct ?? 50) >= 35) ||
+          crossAccountRecommendation.score - inPlaceRecommendation.score >= 18)
+    );
+
+    const curCfg =
+      options.currentConfig ||
+      getEffectiveSessionModelConfig(activeRow, currentProvider, isNewDraft);
+    const curAccts = getSignedInProviderAccounts(currentProvider);
+    const stagedThreadAcctId =
+      !isNewDraft && activeRow?.id ? S.prefs?.threadModelConfig?.[activeRow.id]?.accountId || '' : '';
+    const curAcct =
+      (isNewDraft && S.newDraftModelOverride?.accountId
+        ? curAccts.find((a) => a.id === S.newDraftModelOverride.accountId)
+        : stagedThreadAcctId
+          ? curAccts.find((a) => a.id === stagedThreadAcctId)
+          : null) ||
+      curAccts.find((a) => a.active) ||
+      curAccts[0] ||
+      null;
+    const fullCurCatalog = getEffectiveModelCatalog(currentProvider);
+    const curModelEntry =
+      fullCurCatalog.find((m) => m.id === curCfg.modelId) ||
+      curCfg.modelEntry ||
+      fullCurCatalog[0] ||
+      null;
+    const currentSelection = evaluateSelectionAgainstPools(
+      currentProvider,
+      curAcct,
+      curModelEntry,
+      curCfg.effort || '',
+      intent,
+      intent.activeUsedTokens,
+      nowMs
+    );
+
+    // Decision #1 (a): passive composer hint appears only on clear mismatches.
+    const effectiveWinner = suggestNewSession ? crossAccountRecommendation : recommended;
+    let shouldHintInComposer = false;
+    let hintReason = '';
+    if (effectiveWinner && currentSelection) {
+      const sameTarget =
+        effectiveWinner.provider === currentSelection.provider &&
+        effectiveWinner.accountId === currentSelection.accountId &&
+        effectiveWinner.modelId === currentSelection.modelId &&
+        (effectiveWinner.effort || '') === (currentSelection.effort || '');
+      const recRem = effectiveWinner.remainingPct;
+      const curRem = currentSelection.remainingPct;
+      const isCurLowQuick =
+        /\b(flash|haiku)\b/i.test(currentSelection.modelId) || currentSelection.effort === 'low';
+      const isCurOpusXHigh =
+        /opus/i.test(currentSelection.modelId) && currentSelection.effort === 'xhigh';
+      const scoreDiff = effectiveWinner.score - currentSelection.score;
+
+      if (currentSelection.isNeon) {
+        shouldHintInComposer = true;
+        hintReason = 'avoid_neon';
+      } else if (currentSelection.isFable) {
+        shouldHintInComposer = true;
+        hintReason = 'avoid_fable';
+      } else if (currentSelection.isLeavingSoon) {
+        shouldHintInComposer = true;
+        hintReason = 'avoid_leaving_soon';
+      } else if (
+        currentSelection.contextLimit > 0 &&
+        intent.activeUsedTokens >= Math.round(currentSelection.contextLimit * 0.85) &&
+        effectiveWinner.contextLimit > currentSelection.contextLimit
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'context_headroom';
+      } else if (
+        curRem !== null &&
+        curRem < 15 &&
+        (recRem === null || recRem >= 30) &&
+        !sameTarget
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'low_quota_failover';
+      } else if (
+        isCurLowQuick &&
+        (intent.kind === 'orchestrator' || intent.kind === 'deep_reasoning') &&
+        !sameTarget
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'underpowered_for_task';
+      } else if (
+        isCurOpusXHigh &&
+        intent.kind === 'quick_lookup' &&
+        curRem !== null &&
+        curRem < 40 &&
+        !sameTarget
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'overpowered_quick_lookup';
+      } else if (
+        intent.promptLength >= 24 &&
+        scoreDiff >= 14 &&
+        !sameTarget
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'stronger_match';
+      }
+    }
+
+    let switchMode = 'none';
+    if (effectiveWinner) {
+      if (suggestNewSession || (!isNewDraft && effectiveWinner.provider !== currentProvider)) {
+        switchMode =
+          effectiveWinner.switchBlockedByBusy || effectiveWinner.switchDeferredByBusy
+            ? 'new_session_stage'
+            : 'new_session_immediate';
+      } else if (effectiveWinner.isStandbyAccount) {
+        switchMode =
+          effectiveWinner.switchBlockedByBusy || effectiveWinner.switchDeferredByBusy
+            ? 'stage_on_send'
+            : 'immediate';
+      }
+    }
+
+    const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    return {
+      recommended,
+      inPlaceRecommendation,
+      crossAccountRecommendation,
+      suggestNewSession,
+      runnerUp,
+      currentSelection,
+      shouldHintInComposer,
+      hintReason,
+      switchMode,
+      intent,
+      hostBusy,
+      candidates,
+      elapsedMs: +(t1 - t0).toFixed(2)
+    };
+  }
+
+  function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
+    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanAcctId = String(accountId || '').trim();
+    if (!cleanAcctId) return false;
+    const provList = S.appState?.providers?.[cleanProv]?.accounts;
+    if (Array.isArray(provList) && provList.some((item) => item && item.id === cleanAcctId)) {
+      for (const item of provList) {
+        if (!item) continue;
+        item.active = item.id === cleanAcctId;
+      }
+      S.persistCache?.();
+      S.renderPulseView?.();
+      S.renderIdeSidebar?.();
+    }
+    const resolvedDev = String(targetDeviceId || resolveAccountHostDeviceId()).trim();
+    S.dispatchRemoteCommand?.({
+      type: 'sessionAction',
+      action: 'accountSwitch',
+      subAction: 'accountSwitch',
+      accountId: cleanAcctId,
+      provider: cleanProv,
+      ...(resolvedDev ? { targetDeviceId: resolvedDev } : {})
+    })?.catch?.(() => {});
+    return true;
+  }
+
+  function applyModelRecommendation(recOrResult, opts = {}) {
+    if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
+    if (!recOrResult) return null;
+    const isWrapper = Boolean(recOrResult.recommended || recOrResult.crossAccountRecommendation);
+    const target = isWrapper
+      ? opts.preferNewSession && recOrResult.crossAccountRecommendation
+        ? recOrResult.crossAccountRecommendation
+        : recOrResult.suggestNewSession && recOrResult.crossAccountRecommendation
+          ? recOrResult.crossAccountRecommendation
+          : recOrResult.recommended
+      : recOrResult;
+    if (!target || !target.modelId) return null;
+
+    const cleanProv = target.provider === 'claude' ? 'claude' : 'antigravity';
+    const curIsNew = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+    const activeRow = !curIsNew
+      ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+      : null;
+    const needNewSession = Boolean(
+      opts.forceNewSession ||
+        (!curIsNew && activeRow && activeRow.provider !== cleanProv) ||
+        target.switchMode === 'new_session_immediate' ||
+        target.switchMode === 'new_session_stage'
+    );
+
+    if (needNewSession && !curIsNew) {
+      S.enterNewSessionMode?.(cleanProv, { preserveOpusRoute: true });
+    } else if (curIsNew && S.prefs) {
+      const nextMode = cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      if (S.prefs.composerMode !== nextMode) {
+        S.prefs.composerMode = nextMode;
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.updateComposerModePills?.();
+      }
+    }
+
+    const liveBusy = inspectHostBusySessions();
+    const providerBusyNow =
+      cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
+    const immediateSwitch = Boolean(
+      target.isStandbyAccount &&
+        target.accountId &&
+        !providerBusyNow &&
+        (target.switchMode === 'immediate' || target.switchMode === 'new_session_immediate')
+    );
+    if (immediateSwitch) {
+      applyAccountSwitchOptimistically(cleanProv, target.accountId, liveBusy.deviceId);
+    }
+
+    const willStageAcct = Boolean(target.accountId && (immediateSwitch || target.isStandbyAccount));
+    const cfg = setSessionModelConfig({
+      provider: cleanProv,
+      modelId: target.modelId,
+      effort: target.effort,
+      persistProviderDefault: false,
+      accountId: willStageAcct ? target.accountId : ''
+    });
+
+    return {
+      applied: true,
+      target,
+      config: cfg,
+      switchedAccountImmediately: immediateSwitch,
+      stagedAccountId: willStageAcct ? target.accountId : '',
+      openedNewSession: Boolean(needNewSession && !curIsNew)
+    };
   }
 
   function resolveBestOpusPoolRoute(workloadId = 'cross-check') {
     const spec = OPUS_WORKLOAD_ROUTES.find((w) => w.id === workloadId) || OPUS_WORKLOAD_ROUTES[0];
-    const agyAcct = resolveActiveProviderAccount('antigravity');
-    const clAcct = resolveActiveProviderAccount('claude');
-    const agyLimits = agyAcct?.usage?.limits?.length ? agyAcct.usage.limits : agyAcct?.usage?.allLimits || [];
-    const clLimits = clAcct?.usage?.limits?.length ? clAcct.usage.limits : clAcct?.usage?.allLimits || [];
-
-    const agy3pChecker = (b) =>
-      typeof S.isThirdPartyQuotaBar === 'function'
-        ? S.isThirdPartyQuotaBar(b)
-        : b?.pool === '3p' || /^3p-/i.test(String(b?.key || ''));
-    const agy3pRem = readPoolRemainingFromLimits(agyLimits, agy3pChecker);
-    const claudeWkRem = readPoolRemainingFromLimits(
-      clLimits,
-      (b) => String(b?.key || '').toLowerCase() !== 'fable' && !/fable/i.test(String(b?.label || ''))
-    );
-
-    const agyCat = getEffectiveModelCatalog('antigravity');
-    const clCat = getEffectiveModelCatalog('claude');
+    const nowMs = Date.now();
+    const hostBusy = inspectHostBusySessions();
+    const agyCat = getEffectiveModelCatalog('antigravity').filter((m) => !isExcludedCandidateModel(m));
+    const clCat = getEffectiveModelCatalog('claude').filter((m) => !isExcludedCandidateModel(m));
     const agyOpusEntry = agyCat.find((m) => m.id.includes('opus')) || null;
     const clOpusEntry =
       clCat.find((m) => m.id === 'claude-opus-5-5') ||
@@ -1486,9 +2579,43 @@
       clCat[0] ||
       null;
 
-    const agyHasOpus = Boolean(agyAcct && agyOpusEntry);
-    const clHasOpus = Boolean(clAcct && clOpusEntry);
-    if (!agyHasOpus && !clHasOpus) {
+    const pickBestProviderCandidate = (provKey, modelEntry) => {
+      const accts = getSignedInProviderAccounts(provKey);
+      if (!accts.length || !modelEntry) return null;
+      let best = null;
+      for (const acct of accts) {
+        const isStandby = !acct.active;
+        // Phase 1 has no send-time consumer for staged accounts yet, so never route Opus
+        // onto a standby account that cannot be switched immediately.
+        if (
+          isStandby &&
+          ((provKey === 'claude' && hostBusy.claudeSwitchBlocked) ||
+            (provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+        ) {
+          continue;
+        }
+        const pools = extractAccountPoolSnapshot(acct, nowMs);
+        const pool = provKey === 'antigravity' ? pools.thirdParty : pools.claudeOpus;
+        const rem = pool?.remainingPct ?? null;
+        // Keep unprobed standby below MIN_OPUS_HEADROOM so known active accounts win over unknown standby.
+        const effRem = rem !== null ? rem : isStandby ? 5 : provKey === 'antigravity' ? 50 : 40;
+        const expiryBonus = pool?.expiringSoonHours !== null ? (pool.expiringSoonHours <= 3 ? 14 : 7) : 0;
+        const planBonus = acct.planMultiplier >= 20 ? 5 : acct.planMultiplier >= 10 ? 3 : 0;
+        const activeBonus = acct.active ? 2 : 0;
+        const rank = effRem + expiryBonus + planBonus + activeBonus;
+        if (!best || rank > best.rank) {
+          best = { acct, pool, rem, effRem, rank, isStandby };
+        }
+      }
+      return best;
+    };
+
+    const bestAgy = pickBestProviderCandidate('antigravity', agyOpusEntry);
+    const bestCl = pickBestProviderCandidate('claude', clOpusEntry);
+    const agy3pRem = bestAgy ? bestAgy.rem : null;
+    const claudeWkRem = bestCl ? bestCl.rem : null;
+
+    if (!bestAgy && !bestCl) {
       return {
         workloadId: spec.id,
         label: spec.label,
@@ -1502,18 +2629,23 @@
         poolLabel: 'No signed-in Opus pool',
         remainingPct: null,
         agy3pRem,
-        claudeWkRem
+        claudeWkRem,
+        accountId: '',
+        accountLabel: '',
+        isStandbyAccount: false,
+        switchMode: 'none',
+        switchBlockedByBusy: false
       };
     }
 
     const MIN_OPUS_HEADROOM = 8;
-    const effAgyRem = agyHasOpus ? (agy3pRem !== null ? agy3pRem : 50) : -1;
-    const effClRem = clHasOpus ? (claudeWkRem !== null ? claudeWkRem : 40) : -1;
+    const effAgyRem = bestAgy ? bestAgy.effRem - (bestAgy.isStandby && hostBusy.antigravitySwitchDeferred ? 8 : 0) : -1;
+    const effClRem = bestCl ? bestCl.effRem - (bestCl.isStandby && hostBusy.claudeSwitchBlocked ? 25 : 0) : -1;
 
     let provider = 'antigravity';
-    if (!agyHasOpus && clHasOpus) {
+    if (!bestAgy && bestCl) {
       provider = 'claude';
-    } else if (agyHasOpus && !clHasOpus) {
+    } else if (bestAgy && !bestCl) {
       provider = 'antigravity';
     } else if (effAgyRem <= 0 && effClRem > 0) {
       provider = 'claude';
@@ -1531,18 +2663,43 @@
       provider = effAgyRem >= 15 || effAgyRem >= effClRem - 15 ? 'antigravity' : 'claude';
     }
 
+    const winner = provider === 'claude' ? bestCl : bestAgy;
     const modelId =
       provider === 'claude'
         ? clOpusEntry?.id || 'claude-opus-5-5'
         : agyOpusEntry?.id || 'claude-opus-5-5';
     const effort = provider === 'claude' ? 'xhigh' : 'high';
-    const remainingPct = provider === 'claude' ? claudeWkRem : agy3pRem;
+    const remainingPct = winner ? winner.rem : null;
+    const isStandbyAccount = Boolean(winner?.isStandby);
+    const accountId = winner?.acct?.id || '';
+    const accountLabel = winner?.acct?.displayName || '';
+    const switchBlockedByBusy = Boolean(
+      isStandbyAccount &&
+        ((provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
+          (provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+    );
+    const switchMode = !isStandbyAccount
+      ? 'none'
+      : switchBlockedByBusy
+        ? 'stage_on_send'
+        : 'immediate';
+
     const poolShort = provider === 'claude' ? 'Wk' : '3P';
-    const poolBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : provider === 'claude' ? 'XHigh' : '3P';
-    const poolLabel =
+    const baseBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : provider === 'claude' ? 'XHigh' : '3P';
+    const maxAcctLen = Math.max(4, 18 - baseBadge.length - 3);
+    const acctShort = accountLabel.length > maxAcctLen ? accountLabel.slice(0, maxAcctLen) : accountLabel;
+    const poolBadge =
+      isStandbyAccount && acctShort
+        ? `${acctShort} · ${baseBadge}`
+        : baseBadge;
+    const basePoolLabel =
       provider === 'claude'
         ? `Claude Weekly (${remainingPct !== null ? `${remainingPct}% free` : 'XHigh'})`
         : `Antigravity 3P (${remainingPct !== null ? `${remainingPct}% free` : 'Opus 5.5 High'})`;
+    const poolLabel =
+      isStandbyAccount && accountLabel
+        ? `${accountLabel} · ${basePoolLabel}`
+        : basePoolLabel;
 
     return {
       workloadId: spec.id,
@@ -1557,7 +2714,13 @@
       poolLabel,
       remainingPct,
       agy3pRem,
-      claudeWkRem
+      claudeWkRem,
+      accountId,
+      accountLabel,
+      isStandbyAccount,
+      switchMode,
+      switchBlockedByBusy,
+      targetDeviceId: hostBusy.deviceId
     };
   }
 
@@ -1576,11 +2739,15 @@
       S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
       S.updateComposerModePills?.();
     }
+    if (route.isStandbyAccount && route.accountId && route.switchMode === 'immediate') {
+      applyAccountSwitchOptimistically(route.provider, route.accountId, route.targetDeviceId || '');
+    }
     const cfg = setSessionModelConfig({
       provider: route.provider,
       modelId: route.modelId,
       effort: route.effort,
-      persistProviderDefault: false
+      persistProviderDefault: false,
+      accountId: route.isStandbyAccount ? route.accountId : ''
     });
     const inp = S.$?.('composer-input');
     if (inp) {
@@ -1597,17 +2764,24 @@
     CHEVRON_DOWN_SVG,
     CHEVRON_RIGHT_SVG,
     OPUS_WORKLOAD_ROUTES,
+    applyModelRecommendation,
     applyOpusWorkloadRoute,
+    classifyPromptIntent,
+    extractAccountPoolSnapshot,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
+    getSignedInProviderAccounts,
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
+    inspectHostBusySessions,
     normalizeDisplayModel,
     positionModelPickerPopover,
+    recommendAccountAndModel,
     renderModelPickerPopover,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
+    scoreRegisteredAccountPools,
     setSessionModelConfig
   });
   Object.defineProperties(S, {

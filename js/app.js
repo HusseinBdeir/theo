@@ -479,7 +479,8 @@
     for (const [tid, cfg] of validEntries) {
       const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
       const customModel = typeof cfg.customModel === 'string' ? cfg.customModel.trim().slice(0, 80) : '';
-      cleanThreadModelCfg[tid] = { modelId: customModel ? '' : String(cfg.modelId), ...(customModel ? { customModel } : {}), effort: String(cfg.effort).toLowerCase(), provider: prov, updatedAt: Number(cfg.updatedAt || Date.now()) };
+      const stagedAccountId = typeof cfg.accountId === 'string' ? cfg.accountId.trim().slice(0, 120) : '';
+      cleanThreadModelCfg[tid] = { modelId: customModel ? '' : String(cfg.modelId), ...(customModel ? { customModel } : {}), effort: String(cfg.effort).toLowerCase(), provider: prov, ...(stagedAccountId ? { accountId: stagedAccountId } : {}), updatedAt: Number(cfg.updatedAt || Date.now()) };
     }
     prefs.threadModelConfig = cleanThreadModelCfg;
   }
@@ -8542,7 +8543,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=138', { updateViaCache: 'none' })
+        .register('sw.js?v=139', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8921,6 +8922,20 @@
       ? {
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
+          getModelRecommenderApi: () => ({
+            getSignedInProviderAccounts: S.getSignedInProviderAccounts,
+            inspectHostBusySessions: S.inspectHostBusySessions,
+            extractAccountPoolSnapshot: S.extractAccountPoolSnapshot,
+            classifyPromptIntent: S.classifyPromptIntent,
+            scoreRegisteredAccountPools: S.scoreRegisteredAccountPools,
+            recommendAccountAndModel: S.recommendAccountAndModel,
+            resolveBestOpusPoolRoute: S.resolveBestOpusPoolRoute,
+            applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
+            applyModelRecommendation: S.applyModelRecommendation,
+            setSessionModelConfig: S.setSessionModelConfig,
+            getNewDraftModelOverride: () => S.newDraftModelOverride || null,
+            getPrefs: () => S.prefs
+          }),
           setRenderFault: (surface, msg) => {
             if (msg) testRenderFaults.set(String(surface), String(msg));
             else testRenderFaults.delete(String(surface));

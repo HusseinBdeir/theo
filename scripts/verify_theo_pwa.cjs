@@ -343,7 +343,7 @@ function startStaticServer(rootDir) {
   });
 }
 
-async function waitForJson(url, timeoutMs = 10000) {
+async function waitForJson(url, timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -385,11 +385,12 @@ class CdpSession {
 
   send(method, params = {}, sessionId = undefined) {
     const id = ++this.seq;
+    const timeoutMs = Number(process.env.THEO_CDP_TIMEOUT_MS) || 30000;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP timeout on ${method}`));
-      }, 12000);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
@@ -1021,6 +1022,10 @@ async function main() {
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-gpu',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-ipc-flooding-protection',
       '--mute-audio',
       'about:blank'
     ],
@@ -17547,6 +17552,480 @@ async function main() {
       } finally {
         srv.mockStatePayload = null;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_notif_log_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #49: v139 Phase 1 Deterministic Cross-Account & Prompt
+    // Scoring Engine (Standby Failover, Per-Model Throttling, Reset Urgency,
+    // Effort Calibration, Host Busy Guard, >512k Context Floor, Decision #1/#2)
+    // -------------------------------------------------------------------------
+    {
+      const now49 = Date.now();
+      const wait49 = (ms) => new Promise((r) => setTimeout(r, ms));
+      const p49Snap = {
+        ok: true,
+        serverTime: now49,
+        device: { id: 'host-49', name: 'Theo' },
+        devices: [{ id: 'host-49', name: 'Theo', online: true }],
+        antigravityModelCatalog: {
+          updatedAt: now49,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M667',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, isFirstPartyGemini: true, supportsThinking: false, quotaRemainingFraction: 0.44, inClientPicker: true, sortOrder: 0 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.44, inClientPicker: true, sortOrder: 1 },
+            { modelId: 'MODEL_PLACEHOLDER_M437', label: 'Gemini 4 Carbon (Medium)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'medium', quotaRemainingFraction: 0.44, inClientPicker: true, sortOrder: 2 },
+            { modelId: 'MODEL_PLACEHOLDER_M438', label: 'Gemini 4 Carbon (Low)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', quotaRemainingFraction: 0.44, inClientPicker: true, sortOrder: 3 },
+            { modelId: 'MODEL_PLACEHOLDER_M417', label: 'Gemini 4 Argon (High)', baseLabel: 'Gemini 4 Argon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.06, inClientPicker: true, sortOrder: 4 },
+            { modelId: 'MODEL_PLACEHOLDER_M318', label: 'Gemini 3.8 Flash (High)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.06, inClientPicker: true, sortOrder: 5 },
+            { modelId: 'MODEL_PLACEHOLDER_M320', label: 'Gemini 3.8 Flash (Low)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', quotaRemainingFraction: 0.06, inClientPicker: true, sortOrder: 6 },
+            { modelId: 'MODEL_PLACEHOLDER_M532', label: 'Gemini 4 Neon (High)', baseLabel: 'Gemini 4 Neon', isNeon: true, isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.99, inClientPicker: true, sortOrder: 7 },
+            { modelId: 'MODEL_PLACEHOLDER_M402', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 840000, quotaRemainingFraction: 0.04, inClientPicker: true, sortOrder: 8 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now49,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-fable-5-2', label: 'Fable 5.2', family: 'fable', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            accounts: [
+              {
+                id: 'antigravity:agy-primary@example.com',
+                active: true,
+                available: true,
+                account: { email: 'agy-primary@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 95, reset: now49 + 3 * 3600000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 95, reset: now49 + 5 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 96, reset: now49 + 5 * 86400000 }
+                  ]
+                }
+              },
+              {
+                id: 'antigravity:hbdeir16@gmail.com',
+                active: false,
+                available: true,
+                nickname: 'hbdeir16',
+                account: { email: 'hbdeir16@gmail.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 8, reset: now49 + 4 * 3600000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 8, reset: now49 + 5 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 0, reset: now49 + 5 * 86400000 }
+                  ]
+                }
+              }
+            ]
+          },
+          claude: {
+            accounts: [
+              {
+                id: 'claude:claude-primary@example.com',
+                active: true,
+                available: true,
+                account: { email: 'claude-primary@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 94, reset: now49 + 4 * 86400000 },
+                    { key: 'claude-fable', label: 'Fable limit', pct: 1, reset: now49 + 4 * 86400000 },
+                    { key: 'claude-extra-usage', label: 'Extra usage ($0 / $50)', pct: 0 }
+                  ]
+                }
+              },
+              {
+                id: 'claude:hbdeir22@gmail.com',
+                active: false,
+                available: true,
+                nickname: 'hbdeir22',
+                account: { email: 'hbdeir22@gmail.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 12, reset: now49 + 4 * 86400000 },
+                    { key: 'claude-fable', label: 'Fable limit', pct: 99, reset: now49 + 4 * 86400000 }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        workspaces: [{ id: 'isabi-app', name: 'isabi-app', dirtyCount: 0 }, { id: 'isabi', name: 'isabi', dirtyCount: 0 }],
+        rows: [
+          {
+            id: 'p49-large-ctx',
+            provider: 'claude',
+            title: 'Large Context Claude Thread',
+            model: 'Claude Opus 5.5 (High)',
+            usedTokens: 620000,
+            limitTokens: 1000000,
+            status: 'completed',
+            deviceId: 'host-49',
+            open: true,
+            at: now49 - 4000
+          }
+        ]
+      };
+
+      try {
+        srv.mockStatePayload = p49Snap;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          p.composerMode = 'new-antigravity';
+          p.selectedThreadId = '__new__';
+          p.selectedModelByProvider = { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' };
+          p.selectedThinkingEffort = { antigravity: 'high', claude: 'xhigh' };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+        })(${JSON.stringify(JSON.stringify(p49Snap))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await wait49(450);
+
+        const res49 = await evalJs(`((p49SnapJson) => {
+          const p49Snap = JSON.parse(p49SnapJson);
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const st = window.__theoTestWs.getState();
+          const now = Date.now();
+
+          // 1. Cross-account standby failover (ignoring Fable 99% free & Extra usage)
+          const opusRoute = api.resolveBestOpusPoolRoute('cross-check');
+          // Keep standby AGY 3P at 20% free so standby Claude Ultra (88% free) wins /plan deep reasoning
+          st.providers.antigravity.accounts[1].usage.allLimits[2].pct = 80;
+          const recDeep = api.recommendAccountAndModel({ promptText: '/plan VAT FIFO migration ledger architecture', isNewDraft: true });
+          const recOrch = api.recommendAccountAndModel({ promptText: 'Build, verify, and deploy Phase 1 across isabi-app and isabi', isNewDraft: true });
+          const recDeliverable = api.recommendAccountAndModel({ promptText: 'Draft EN | عربي | FR executive summary .pptx deck', isNewDraft: true });
+          // (e) Prompt classifier regex boundary & stem coverage
+          const intentPptx = api.classifyPromptIntent('Draft a .pptx summary of Q3 revenue', { isNewDraft: true });
+          const intentNamedPptx = api.classifyPromptIntent('Update BoardDeck.pptx', { isNewDraft: true });
+          const intentReconcile = api.classifyPromptIntent('reconcile supplier balances', { isNewDraft: true });
+          const intentArch = api.classifyPromptIntent('architecture review of sync', { isNewDraft: true });
+          const intentCtx600 = api.classifyPromptIntent('audit >600k tokens', { isNewDraft: true });
+
+          // 2. Per-model sub-bucket throttling on active account (Argon/Flash 6% vs Carbon 42%/44%)
+          const agyAccts = api.getSignedInProviderAccounts('antigravity');
+          const origAgy0 = agyAccts[0].raw;
+          origAgy0.usage.allLimits = [
+            { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 58, reset: now + 3600000 },
+            { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 56, reset: now + 5 * 86400000 },
+            { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 96, reset: now + 5 * 86400000 }
+          ];
+          const snap0 = api.extractAccountPoolSnapshot({ ...agyAccts[0], limits: origAgy0.usage.allLimits }, now);
+
+          // 3. Reset-window expiry urgency ("Use It Before It Resets"), expired auto-idle & >12h suppression boundary
+          const expSnap = api.extractAccountPoolSnapshot({
+            provider: 'claude',
+            active: false,
+            limits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 85, reset: now - 1000 }]
+          }, now);
+          const suppressed5hSnap = api.extractAccountPoolSnapshot({
+            provider: 'antigravity',
+            active: true,
+            limits: [
+              { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 68, reset: now + 2 * 3600000 },
+              { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 50, reset: now + 5 * 86400000 }
+            ]
+          }, now);
+
+          // Test two healthy Claude accounts: 32% free resetting in 2h vs 68% free resetting in 6d
+          const savedClaudeAccts = st.providers.claude.accounts;
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:fresh6d@example.com',
+              active: true,
+              available: true,
+              nickname: 'Fresh6d',
+              account: { email: 'fresh6d@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 32, reset: now + 6 * 86400000 }] }
+            },
+            {
+              id: 'claude:burn2h@example.com',
+              active: false,
+              available: true,
+              nickname: 'Burn2h',
+              account: { email: 'burn2h@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now + 2 * 3600000 }] }
+            }
+          ];
+          st.providers.antigravity.accounts = [];
+          const recExpiry = api.recommendAccountAndModel({ promptText: '/plan deep schema audit for accounting ledgers', isNewDraft: true });
+
+          // 4. Effort step-down (<25% free and reset >24h -> xhigh steps down to high)
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:tight@example.com',
+              active: true,
+              available: true,
+              nickname: 'Tight18',
+              account: { email: 'tight@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 82, reset: now + 4 * 86400000 }] }
+            }
+          ];
+          const recStepDown = api.recommendAccountAndModel({ promptText: '/plan deep schema audit for accounting ledgers', isNewDraft: true });
+
+          // 5. Decision #1 (a) Exception-only composer hint: quick_lookup quiet on healthy model, active on Neon
+          st.providers.antigravity.accounts = [
+            {
+              id: 'antigravity:healthy@example.com',
+              active: true,
+              available: true,
+              nickname: 'HealthyAgy',
+              account: { email: 'healthy@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: { allLimits: [{ key: 'gemini-weekly', label: 'Weekly (7 day)', pct: 20, reset: now + 5 * 86400000 }] }
+            }
+          ];
+          st.providers.claude.accounts = savedClaudeAccts;
+          const recQuickQuiet = api.recommendAccountAndModel({
+            promptText: 'what port is the loopback bridge?',
+            isNewDraft: true,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          const recQuickNeon = api.recommendAccountAndModel({
+            promptText: 'what port is the loopback bridge?',
+            isNewDraft: true,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-neon', effort: 'high' }
+          });
+
+          // 6. Mid-session >512k context floor check
+          const largeRow = st.rows.find((r) => r.id === 'p49-large-ctx');
+          const recLarge = api.recommendAccountAndModel({
+            promptText: 'review this ledger logic',
+            activeRow: largeRow,
+            isNewDraft: false,
+            currentProvider: 'claude'
+          });
+
+          // 6b. Mid-session (!isNewDraft) suggestNewSession cross-provider failover hint
+          const savedAgyMid = st.providers.antigravity.accounts;
+          const savedClMid = st.providers.claude.accounts;
+          st.providers.antigravity.accounts = [
+            {
+              id: 'antigravity:exhausted-mid@example.com',
+              active: true,
+              available: true,
+              account: { email: 'exhausted-mid@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: { allLimits: [{ key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 96, reset: now + 4 * 86400000 }] }
+            }
+          ];
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:healthy-mid@example.com',
+              active: true,
+              available: true,
+              account: { email: 'healthy-mid@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 10, reset: now + 4 * 86400000 }] }
+            }
+          ];
+          const midAgyRow = { id: 'p49-mid-agy', provider: 'antigravity', model: 'Gemini 4 Carbon (High)', usedTokens: 40000, limitTokens: 512000, status: 'completed', open: true };
+          const recMidFailover = api.recommendAccountAndModel({
+            promptText: 'audit ledger reconciliation logic',
+            activeRow: midAgyRow,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          // Also verify 15%-free 1x active Antigravity beats unprobed 20x Claude standby on deep_reasoning
+          st.providers.antigravity.accounts[0].account.plan = 'Google AI Pro';
+          st.providers.antigravity.accounts[0].usage.allLimits[0].pct = 85;
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:unprobed-20x@example.com',
+              active: false,
+              available: true,
+              account: { email: 'unprobed-20x@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: { allLimits: [] }
+            }
+          ];
+          const recActive15VsUnprobed20x = api.recommendAccountAndModel({ promptText: '/plan deep schema audit', isNewDraft: true });
+          st.providers.antigravity.accounts = savedAgyMid;
+          st.providers.claude.accounts = savedClMid;
+          // 7. Host busy guard for Claude standby switching + (a) busy Claude Opus route + (b) staged switch no-op + (c) device scope + (d) unprobed standby
+          st.providers.antigravity.accounts = JSON.parse(p49SnapJson).providers.antigravity.accounts;
+          const savedCompDev = api.getPrefs().composerTargetDevice;
+          api.getPrefs().composerTargetDevice = 'other';
+          st.rows.push({
+            id: 'p49-busy-cl',
+            provider: 'claude',
+            title: 'Busy Claude Session',
+            status: 'working',
+            deviceId: 'host-49',
+            open: true,
+            at: now - 1000
+          });
+          const busyCheckWithOtherCompDev = api.inspectHostBusySessions();
+          const scoredBusy = api.scoreRegisteredAccountPools('/plan VAT FIFO migration ledger architecture', { isNewDraft: true });
+          const standbyBusyCand = scoredBusy.candidates.find((c) => c.accountId === 'claude:hbdeir22@gmail.com');
+          // (a) Exhausted active Claude (6%) + busy Claude row + healthy Claude standby (88%) vs healthy AGY 3P (20%) -> routes to antigravity
+          st.providers.antigravity.accounts[1].usage.allLimits[2].pct = 80;
+          const busyOpusRoute = api.resolveBestOpusPoolRoute('cross-check');
+          // (b) Applying a stage_on_send target while busy must NOT dispatch accountSwitch
+          window.__theoLastQuarantinedCmd = null;
+          const stagedApplyRes = standbyBusyCand ? api.applyModelRecommendation(standbyBusyCand) : null;
+          const cmdOnStaged = window.__theoLastQuarantinedCmd;
+          st.rows = st.rows.filter((r) => r.id !== 'p49-busy-cl');
+          api.getPrefs().composerTargetDevice = savedCompDev;
+
+          // (d) Unprobed standby must NOT beat known 35%-free active account
+          const savedAgyForUnprobed = st.providers.antigravity.accounts;
+          const savedClForUnprobed = st.providers.claude.accounts;
+          st.providers.antigravity.accounts = [];
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:known35@example.com',
+              active: true,
+              available: true,
+              nickname: 'Known35',
+              account: { email: 'known35@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 65, reset: now + 3 * 86400000 }] }
+            },
+            {
+              id: 'claude:unprobed@example.com',
+              active: false,
+              available: true,
+              nickname: 'Unprobed',
+              account: { email: 'unprobed@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [] }
+            }
+          ];
+          const unprobedOpusRoute = api.resolveBestOpusPoolRoute('cross-check');
+          const unprobedRec = api.recommendAccountAndModel({ promptText: '/plan deep schema audit', isNewDraft: true });
+          st.providers.antigravity.accounts = savedAgyForUnprobed;
+          st.providers.claude.accounts = savedClForUnprobed;
+
+          // 8. Decision #2 immediate standby switch + PIN lock block
+          window.__theoLastQuarantinedCmd = null;
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          const pinBlockedRes = api.applyModelRecommendation(recOrch);
+          const cmdDuringPin = window.__theoLastQuarantinedCmd;
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          // Restore standby healthy Antigravity account for immediate switch test
+          st.providers.antigravity.accounts = p49Snap.providers.antigravity.accounts.map((a) => ({ ...a }));
+          const recStandbyOrch = api.recommendAccountAndModel({
+            promptText: 'Build, verify, and deploy Phase 1 across isabi-app and isabi',
+            isNewDraft: true
+          });
+          const appliedIdleRes = api.applyModelRecommendation(recStandbyOrch);
+          const cmdAfterIdle = window.__theoLastQuarantinedCmd;
+          const draftOv = api.getNewDraftModelOverride();
+
+          // Also test long standby nickname preserves full '%' suffix in poolBadge
+        st.providers.antigravity.accounts = p49Snap.providers.antigravity.accounts.map((a) => ({ ...a }));
+        const origNick = st.providers.antigravity.accounts[1].nickname;
+        st.providers.antigravity.accounts[1].nickname = 'OperationsStandby';
+        const opusRouteLongNick = api.resolveBestOpusPoolRoute('cross-check');
+        st.providers.antigravity.accounts[1].nickname = origNick;
+
+        return {
+            opusRoute,
+            opusRouteLongNick,
+            recDeepRec: recDeep.recommended,
+            recOrchRec: recOrch.recommended,
+            recDeliverableRec: recDeliverable.recommended,
+            intentPptx,
+            intentNamedPptx,
+            intentReconcile,
+            intentArch,
+            intentCtx600,
+            snap0,
+            expSnap,
+            suppressed5hSnap,
+            recExpiryRec: recExpiry.recommended,
+            recStepDownRec: recStepDown.recommended,
+            recQuickQuiet: { shouldHint: recQuickQuiet.shouldHintInComposer, kind: recQuickQuiet.intent.kind, elapsedMs: recQuickQuiet.elapsedMs },
+            recQuickNeon: { shouldHint: recQuickNeon.shouldHintInComposer, reason: recQuickNeon.hintReason },
+            recLargeInPlace: recLarge.inPlaceRecommendation,
+            recMidFailover: { suggestNewSession: recMidFailover.suggestNewSession, shouldHint: recMidFailover.shouldHintInComposer, hintReason: recMidFailover.hintReason },
+            recActive15VsUnprobed20xAcct: recActive15VsUnprobed20x.recommended?.accountId,
+            busyCheckWithOtherCompDev,
+            standbyBusyCand: standbyBusyCand ? { switchBlockedByBusy: standbyBusyCand.switchBlockedByBusy, switchMode: standbyBusyCand.switchMode } : null,
+            busyOpusRoute,
+            stagedApplyRes,
+            cmdOnStaged,
+            unprobedOpusRoute,
+            unprobedRecAccountId: unprobedRec.recommended?.accountId,
+            pinBlockedRes,
+            cmdDuringPin,
+            recStandbyOrchSwitchMode: recStandbyOrch.switchMode,
+            appliedIdleRes,
+            cmdAfterIdle,
+            draftOv
+          };
+        })(${JSON.stringify(JSON.stringify(p49Snap))})`);
+
+        assert.strictEqual(res49.opusRoute.isStandbyAccount, true, '#49: resolveBestOpusPoolRoute must pick healthy standby account');
+        assert.strictEqual(res49.opusRoute.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.opusRoute.remainingPct, 100);
+        assert.strictEqual(res49.opusRouteLongNick.poolBadge.endsWith('%'), true, `#49: poolBadge must never clip trailing % (got "${res49.opusRouteLongNick.poolBadge}")`);
+        assert.strictEqual(res49.recDeepRec.accountId, 'claude:hbdeir22@gmail.com', '#49: /plan deep reasoning must fail over to healthy standby Claude Ultra account (ignoring Fable)');
+        assert.strictEqual(res49.recDeepRec.modelId, 'claude-opus-5-5');
+        assert.strictEqual(res49.recDeepRec.effort, 'xhigh');
+        assert.strictEqual(res49.recOrchRec.modelId, 'orchestrator-carbon', '#49: multi-repo build+deploy must pick Orchestrator (Carbon)');
+        assert.strictEqual(res49.recOrchRec.effort, '', '#49: Orchestrator must have empty effort');
+        assert.strictEqual(res49.recOrchRec.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.recDeliverableRec.modelId, 'claude-opus-5-5', '#49: trilingual .pptx deliverable must prefer Opus 5.5');
+
+        assert.strictEqual(res49.intentPptx.kind, 'deliverable_trilingual', '#49(e): standalone .pptx must match deliverable_trilingual');
+        assert.strictEqual(res49.intentNamedPptx.kind, 'deliverable_trilingual', '#49(e): BoardDeck.pptx must match deliverable_trilingual');
+        assert.strictEqual(res49.intentReconcile.kind, 'deep_reasoning', '#49(e): reconcile must match deep_reasoning');
+        assert.strictEqual(res49.intentArch.kind, 'deep_reasoning', '#49(e): architecture must match deep_reasoning');
+        assert.strictEqual(res49.intentCtx600.kind, 'large_context', '#49(e): >600k tokens must match large_context');
+
+        assert.strictEqual(res49.snap0.argon.remainingPct, 6, '#49: active Argon live fraction 0.06 must throttle argon sub-pool to 6%');
+        assert.strictEqual(res49.snap0.flash.remainingPct, 6, '#49: active Flash live fraction 0.06 must throttle flash sub-pool to 6%');
+        assert.strictEqual(res49.snap0.carbonHydrogen.remainingPct, 42, '#49: active Carbon/Hydrogen sub-pool must read min(42% session, 44% live) = 42%');
+        assert.strictEqual(res49.expSnap.claudeOpus.remainingPct, 100, '#49: expired reset window must evaluate to 100% free');
+        assert.strictEqual(res49.suppressed5hSnap.carbonHydrogen.expiringSoonHours, null, '#49: 5h window resetting in 2h must NOT trigger urgency while 7d weekly has >12h left');
+        assert.strictEqual(res49.recExpiryRec.accountId, 'claude:burn2h@example.com', '#49: 32% free resetting in 2h must beat 68% free resetting in 6d');
+        assert.strictEqual(res49.recStepDownRec.effortSteppedDown, true, '#49: xhigh under <25% quota with >24h reset must step down');
+        assert.strictEqual(res49.recStepDownRec.effort, 'high');
+
+        assert.strictEqual(res49.recQuickQuiet.kind, 'quick_lookup');
+        assert.strictEqual(res49.recQuickQuiet.shouldHint, false, '#49: Decision #1(a) quick_lookup must stay quiet on healthy Carbon');
+        assert.strictEqual(res49.recQuickQuiet.elapsedMs < 50, true, `#49: scoring must run fast (<50ms, got ${res49.recQuickQuiet.elapsedMs}ms)`);
+        assert.strictEqual(res49.recQuickNeon.shouldHint, true, '#49: Decision #1(a) Neon active must trigger composer hint');
+        assert.strictEqual(res49.recQuickNeon.reason, 'avoid_neon');
+
+        assert.strictEqual(res49.recLargeInPlace.contextLimit > 620000, true, '#49: >512k session must never recommend <=620k model');
+        assert.strictEqual(res49.recMidFailover.suggestNewSession, true, '#49: exhausted active mid-session must set suggestNewSession');
+        assert.strictEqual(res49.recMidFailover.shouldHint, true, '#49: mid-session suggestNewSession must trigger composer hint');
+        assert.strictEqual(res49.recMidFailover.hintReason, 'low_quota_failover');
+        assert.strictEqual(res49.recActive15VsUnprobed20xAcct, 'antigravity:exhausted-mid@example.com', '#49: 15% 1x active account must beat unprobed 20x standby');
+        assert.strictEqual(res49.busyCheckWithOtherCompDev.claudeSwitchBlocked, true, '#49(c): composerTargetDevice=other must still detect busy host-49');
+        assert.strictEqual(res49.standbyBusyCand?.switchBlockedByBusy, true, '#49: busy Claude session must flag standby Claude switch as blocked');
+        assert.strictEqual(res49.standbyBusyCand?.switchMode, 'stage_on_send');
+        assert.strictEqual(res49.busyOpusRoute.provider, 'antigravity', '#49(a): busy Claude with exhausted active must route Opus to Antigravity instead of unswitchable standby');
+        assert.strictEqual(res49.stagedApplyRes?.switchedAccountImmediately, false, '#49(b): stage_on_send must not switch account immediately');
+        assert.strictEqual(res49.cmdOnStaged, null, '#49(b): stage_on_send must not dispatch accountSwitch');
+        assert.strictEqual(res49.unprobedOpusRoute.isStandbyAccount, false, '#49(d): unprobed standby must not beat known 35% active');
+        assert.strictEqual(res49.unprobedRecAccountId, 'claude:known35@example.com', '#49(d): scorer must prefer known 35% active over unprobed standby');
+        assert.strictEqual(res49.pinBlockedRes, null, '#49: PIN lock must block applyModelRecommendation');
+        assert.strictEqual(res49.cmdDuringPin, null, '#49: PIN lock must not dispatch accountSwitch');
+        assert.strictEqual(res49.recStandbyOrchSwitchMode, 'immediate');
+        assert.strictEqual(res49.appliedIdleRes?.switchedAccountImmediately, true);
+        assert.strictEqual(res49.cmdAfterIdle?.action, 'accountSwitch');
+        assert.strictEqual(res49.cmdAfterIdle?.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.cmdAfterIdle?.targetDeviceId, 'host-49', '#49: accountSwitch must carry resolved host targetDeviceId');
+        assert.strictEqual(res49.draftOv?.accountId, 'antigravity:hbdeir16@gmail.com');
+
+        console.log('[PASS] Adversarial #49: v139 Phase 1 Deterministic Cross-Account & Prompt Scoring Engine verified');
+      } finally {
+        srv.mockStatePayload = null;
         await evalJs(`(() => {
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
           localStorage.removeItem('theo_remote_prefs_v1');
