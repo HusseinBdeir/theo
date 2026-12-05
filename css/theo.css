@@ -5596,6 +5596,70 @@ html[data-theme="light"] .mobile-bottom-dock {
   white-space: nowrap;
 }
 
+.fleet-host-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.fleet-power-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  background: var(--chip-bg);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.fleet-power-badge.is-battery {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 36%, transparent);
+  color: var(--amber);
+}
+
+.fleet-quiet-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--chip-bg);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.fleet-quiet-pill:hover {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+  color: var(--text-primary);
+}
+
+.fleet-quiet-pill.active {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+  color: var(--text-primary);
+}
+
+.acct-host-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .fleet-latency-badge {
   margin-left: auto;
   display: inline-flex;

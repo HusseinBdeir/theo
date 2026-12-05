@@ -543,6 +543,24 @@ async function runParity() {
   const { srv, port, fixture } = await startParityServer();
   const baseUrl = `http://127.0.0.1:${port}`;
   const os = require('os');
+  const lightSeat = await (async () => {
+    try {
+      const { pathToFileURL } = require('node:url');
+      const candidates = [
+        process.env.ISABI_APP_SRC ? path.join(process.env.ISABI_APP_SRC, 'build', '_browser_slot.mjs') : '',
+        path.join(__dirname, '..', '..', 'isabi-app', 'build', '_browser_slot.mjs'),
+        path.join(os.homedir(), 'bhfirms', 'isabi-app', 'build', '_browser_slot.mjs')
+      ].filter(Boolean);
+      const slotPath = candidates.find((p) => fs.existsSync(p));
+      if (!slotPath) return { entered: false, leaveSync() {} };
+      const mod = await import(pathToFileURL(slotPath).href);
+      return typeof mod.enterLightSuiteSync === 'function'
+        ? mod.enterLightSuiteSync({ label: 'theo-vscode-parity', priority: false })
+        : { entered: false, leaveSync() {} };
+    } catch {
+      return { entered: false, leaveSync() {} };
+    }
+  })();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-parity-edge-'));
 
   const { srv: cdpProbeSrv, port: reservedPort } = await new Promise((resolve, reject) => {
@@ -1416,6 +1434,7 @@ async function runParity() {
       edgeProc.kill();
     } catch {}
     await new Promise((r) => srv.close(r));
+    try { lightSeat.leaveSync(); } catch {}
     setTimeout(() => {
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true });

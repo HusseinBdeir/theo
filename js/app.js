@@ -6707,6 +6707,9 @@
         return;
       }
 
+      const quietToggleBtn = e.target.closest('[data-quiet-toggle]');
+      if (quietToggleBtn) { e.preventDefault(); e.stopPropagation(); await S.toggleQuietHostButton(quietToggleBtn); return; }
+
       const fleetFilterBtn = e.target.closest('[data-fleet-filter]');
       if (fleetFilterBtn) {
         const devId = fleetFilterBtn.dataset.fleetFilter || 'all';
@@ -7232,6 +7235,7 @@
           await setHideThirdPartyQuota(!isThirdPartyQuotaHidden());
         } else if (act === 'toggle-smart-fold') {
           await S.setSmartFoldRemote(!S.isSmartFoldEnabled());
+        } else if (act === 'toggle-quiet-host') { await S.toggleQuietHostFromPalette();
         } else if (act === 'palette') {
           const pPop = $('theme-palette-popover');
           if (pPop) {
@@ -8546,7 +8550,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=141', { updateViaCache: 'none' })
+        .register('sw.js?v=142', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

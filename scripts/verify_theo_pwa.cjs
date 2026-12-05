@@ -3807,7 +3807,9 @@ async function main() {
 
     // Adversarial #16b: Phone-only readiness card on Pulse, Apply PC setup from the phone, honest account sign-in
     const setFleetDevices = async (devices) => {
+      const expectCard = Array.isArray(devices) && devices.some((d) => d && d.pwaReady);
       await evalJs(`(() => {
+        window.__theoPreReload = 1;
         const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
         const snap = rawCache.snapshot || rawCache.state || {};
         snap.devices = ${JSON.stringify(devices)};
@@ -3820,7 +3822,17 @@ async function main() {
         location.reload();
         return true;
       })()`);
-      await new Promise((r) => setTimeout(r, 650));
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const ready = await evalJs(
+          expectCard
+            ? `Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs && document.getElementById('pulse-pwa-ready-card'))`
+            : `Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`
+        ).catch(() => false);
+        if (ready) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 120));
     };
     const readyChecks = (over = {}) =>
       [
@@ -9879,7 +9891,7 @@ async function main() {
         new Promise((resolve) => {
           execFile(
             process.execPath,
-            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', ...args],
+            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-vscode-parity', ...args],
             { cwd: REPO_ROOT, timeout: 45000, windowsHide: true },
             (err, stdout, stderr) => {
               resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
@@ -18905,6 +18917,336 @@ async function main() {
           delete window.__theoLastQuarantinedCmd;
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+// -------------------------------------------------------------------------
+    // Adversarial #52: v142 Fleet Host Power Badges & 1-Tap Quiet Host Mode
+    // -------------------------------------------------------------------------
+    {
+      const nodeCrypto49 = require('crypto');
+      const wsSockets49 = new Set();
+      const recvCmds49 = [];
+      let hostQuiet49 = false;
+      let peerQuiet49 = false;
+      const sendWsJson49 = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) {
+          header = Buffer.from([0x81, len]);
+        } else if (len < 65536) {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        } else {
+          header = Buffer.allocUnsafe(10);
+          header[0] = 0x81;
+          header[1] = 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+        }
+        sock.write(Buffer.concat([header, payload]));
+        return true;
+      };
+      let peerSkewAt49 = Date.now() + 60000;
+      const buildDevices49 = () => [
+        {
+          id: 'dev49-desk',
+          name: 'Office Desktop',
+          online: true,
+          local: true,
+          hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: Date.now() }
+        },
+        {
+          id: 'dev49-lap',
+          name: 'Mobile Laptop',
+          online: true,
+          local: false,
+          hostPower: { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietHost: peerQuiet49, quietUpdatedAt: peerSkewAt49 }
+        }
+      ];
+      const buildSnap49 = () => {
+        const now49 = Date.now();
+        return {
+          generatedAt: now49,
+          device: {
+            id: 'dev49-desk',
+            name: 'Office Desktop',
+            hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: now49 }
+          },
+          devices: buildDevices49(),
+          groups: [],
+          rows: [
+            { id: 'r49-1', title: 'Fleet Power Thread', provider: 'antigravity', folder: 'theo', deviceId: 'dev49-desk', status: 'working', open: true, at: now49 - 2000 },
+            { id: 'r49-2', title: 'Peer Laptop Thread', provider: 'claude', folder: 'isabi', deviceId: 'dev49-lap', status: 'completed', open: false, at: now49 - 9000 }
+          ]
+        };
+      };
+      const wsSrv49 = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+      wsSrv49.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) { socket.destroy(); return; }
+        const accept = nodeCrypto49.createHash('sha1').update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+        wsSockets49.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); offset = 4; }
+            else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); offset = 10; }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWsJson49(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'dev49-desk', name: 'Office Desktop', role: 'host' },
+                devices: buildDevices49(),
+                state: buildSnap49()
+              });
+            } else if (m && m.type === 'rpc') {
+              recvCmds49.push(m.cmd);
+              const act = m.cmd?.action || m.cmd?.type || '';
+              if (act === 'setQuietHost') {
+                const targetId = String(m.cmd?.targetDeviceId || 'dev49-desk');
+                const nextEn = Boolean(m.cmd?.enabled);
+                if (targetId === 'dev49-lap') peerQuiet49 = nextEn;
+                else hostQuiet49 = nextEn;
+                const hp = targetId === 'dev49-lap'
+                  ? { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietHost: peerQuiet49, quietUpdatedAt: Date.now() }
+                  : { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: Date.now() };
+                sendWsJson49(socket, { type: 'rpc_res', reqId: m.reqId, ok: true, result: { ok: true, enabled: nextEn, hostPower: hp } });
+                for (const s of wsSockets49) {
+                  sendWsJson49(s, {
+                    type: 'state',
+                    device: { id: 'dev49-desk', name: 'Office Desktop', role: 'host' },
+                    devices: buildDevices49(),
+                    state: buildSnap49()
+                  });
+                }
+              } else {
+                sendWsJson49(socket, { type: 'rpc_res', reqId: m.reqId, ok: true, result: { ok: true } });
+              }
+            }
+          }
+        });
+        socket.on('close', () => wsSockets49.delete(socket));
+        socket.on('error', () => wsSockets49.delete(socket));
+      });
+      await new Promise((r) => wsSrv49.listen(0, '127.0.0.1', r));
+      const wsPort49 = wsSrv49.address().port;
+      const waitCond49 = async (fn, label, timeoutMs = 4500) => {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+          if (await fn()) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Adversarial #52 timeout: ${label}`);
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => {
+          window.__theoPreReload = 1;
+          window.__theoTestWs?.disconnectAll?.();
+          localStorage.setItem('theo_remote_cache_v3', '{}');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            theme: 'dark',
+            themeUserSet: true,
+            activeTab: 'pulse',
+            sidebarFilter: 'all',
+            sessStatus: 'all',
+            selectedDeviceFilter: 'all',
+            cloudUrl: ${JSON.stringify(baseUrl)} + '/mock-store-49',
+            cloudKey: 'mock-cloud-key-49'
+          }));
+          location.reload();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && window.__theoTestWs)`), 'clean boot #49');
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoMockStorePatches49 = [];
+          window.__origFetch49 = window.fetch;
+          window.fetch = async (url, init) => {
+            const u = String(url || '');
+            if (u.includes('/mock-store-49')) {
+              let bodyObj = {};
+              try { bodyObj = JSON.parse(String(init?.body || '{}')); } catch {}
+              if (bodyObj.op === 'patch') {
+                window.__theoMockStorePatches49.push(bodyObj);
+                const hostsPatch = bodyObj.patch?.quiet_hosts?.hosts || {};
+                return new Response(JSON.stringify({ ok: true, quiet_hosts: { hosts: hostsPatch } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+              }
+              return new Response(JSON.stringify({ ok: true, docs: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return window.__origFetch49(url, init);
+          };
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${wsPort49}', { wsPath: '/ws' });
+          document.querySelector('[data-tab="pulse"]')?.click();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`Boolean(document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]'))`), 'fleet quiet pills rendered');
+
+        const initial49 = await evalJs(`(() => {
+          const strip = document.getElementById('pulse-fleet-strip');
+          const deskGroup = strip?.querySelector('[data-quiet-toggle="dev49-desk"]')?.closest('.fleet-host-group');
+          const lapGroup = strip?.querySelector('[data-quiet-toggle="dev49-lap"]')?.closest('.fleet-host-group');
+          const deskQuietBtn = strip?.querySelector('[data-quiet-toggle="dev49-desk"]');
+          const lapQuietBtn = strip?.querySelector('[data-quiet-toggle="dev49-lap"]');
+          return {
+            hasSiblingDeskGroup: Boolean(deskGroup && deskGroup.querySelector('[data-fleet-filter="dev49-desk"]') && !deskQuietBtn?.closest('[data-fleet-filter]')),
+            hasSiblingLapGroup: Boolean(lapGroup && lapGroup.querySelector('[data-fleet-filter="dev49-lap"]') && !lapQuietBtn?.closest('[data-fleet-filter]')),
+            deskBadgeText: deskGroup?.querySelector('.fleet-power-badge')?.textContent?.trim() || '',
+            deskBadgeIsAc: Boolean(deskGroup?.querySelector('.fleet-power-badge.is-ac')),
+            lapBadgeText: lapGroup?.querySelector('.fleet-power-badge')?.textContent?.trim() || '',
+            lapBadgeIsBatt: Boolean(lapGroup?.querySelector('.fleet-power-badge.is-battery')),
+            deskPressed: deskQuietBtn?.getAttribute('aria-pressed'),
+            lapPressed: lapQuietBtn?.getAttribute('aria-pressed'),
+            overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(initial49.hasSiblingDeskGroup, true, 'Desk quiet pill must be a non-nested sibling in .fleet-host-group');
+        assert.strictEqual(initial49.hasSiblingLapGroup, true, 'Laptop quiet pill must be a non-nested sibling in .fleet-host-group');
+        assert.strictEqual(initial49.deskBadgeText, 'AC 78%', `Desk power badge mismatch: "${initial49.deskBadgeText}"`);
+        assert.strictEqual(initial49.deskBadgeIsAc, true, 'Desk badge must carry .is-ac');
+        assert.strictEqual(initial49.lapBadgeText, 'Batt 64%', `Laptop power badge mismatch: "${initial49.lapBadgeText}"`);
+        assert.strictEqual(initial49.lapBadgeIsBatt, true, 'Laptop badge must carry .is-battery');
+        assert.strictEqual(initial49.deskPressed, 'false', 'Desk quiet pill starts aria-pressed=false');
+        assert.strictEqual(initial49.lapPressed, 'false', 'Laptop quiet pill starts aria-pressed=false');
+        assert.strictEqual(initial49.overflow, 0, 'Desktop Pulse fleet strip must have 0px overflow');
+
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.click();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'true' && Array.isArray(window.__theoMockStorePatches49) && window.__theoMockStorePatches49.some((p) => p?.patch?.quiet_hosts?.hosts?.['dev49-desk']?.enabled === true)`), 'optimistic toggle + Store quiet_hosts patch');
+        await waitCond49(() => evalJs(`window.__theoLastQuarantinedCmd?.type === 'setQuietHost' && window.__theoLastQuarantinedCmd?.targetDeviceId === 'dev49-desk' && window.__theoLastQuarantinedCmd?.enabled === true`), 'setQuietHost RPC dispatched');
+
+        const peerTs49 = peerSkewAt49 + 500;
+        for (const s of wsSockets49) {
+          sendWsJson49(s, { type: 'quiet_host_updated', deviceId: 'dev49-lap', enabled: true, updatedAt: peerTs49, updatedBy: 'Peer Test', reason: 'desk' });
+        }
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'true'`), 'WS quiet_host_updated flips peer pill');
+
+        await evalJs(`(() => { document.getElementById('ide-acct-details-btn')?.click(); return true; })()`);
+        await waitCond49(() => evalJs(`Boolean(!document.getElementById('acct-details-modal')?.hidden && document.querySelector('#acct-details-body [data-quiet-toggle="dev49-desk"]'))`), 'acct-details-modal shows Quiet Host rows');
+        const modalInfo49 = await evalJs(`(() => {
+          const txt = document.getElementById('acct-details-body')?.textContent || '';
+          const deskBtn = document.querySelector('#acct-details-body [data-quiet-toggle="dev49-desk"]');
+          return { hasAc78: txt.includes('AC 78%'), hasBatt64: txt.includes('Batt 64%'), deskText: deskBtn?.textContent?.trim(), deskPressed: deskBtn?.getAttribute('aria-pressed') };
+        })()`);
+        assert.strictEqual(modalInfo49.hasAc78, true, 'acct-details-modal must surface AC 78%');
+        assert.strictEqual(modalInfo49.hasBatt64, true, 'acct-details-modal must surface Batt 64%');
+        assert.strictEqual(modalInfo49.deskText, 'Quiet ON', 'acct-details-modal active quiet button must read Quiet ON');
+        assert.strictEqual(modalInfo49.deskPressed, 'true', 'acct-details-modal active quiet button must be aria-pressed=true');
+
+        await evalJs(`(() => {
+          document.getElementById('acct-details-close')?.click();
+          document.getElementById('wco-titlebar-search')?.click();
+          const inp = document.getElementById('cmd-input');
+          if (inp) {
+            inp.value = 'Quiet Host';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`Boolean(!document.getElementById('cmd-modal')?.hidden && document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]'))`), 'cmd-modal exposes toggle-quiet-host');
+        const cmdText49 = await evalJs(`document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || ''`);
+        assert.ok(cmdText49.includes('Disable Quiet Host (1-Lane Desk Mode)'), `Cmd+K title mismatch: "${cmdText49}"`);
+
+        await evalJs(`(() => { document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.click(); return true; })()`);
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'false'`), 'Cmd+K toggle disables Quiet Host');
+
+        // Clock-skewed peer (dev49-lap started 60s ahead in the future): toggling peer flips updatedAt > peerSkewAt49 and updates Cmd+K
+        await evalJs(`(() => {
+          document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.click();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'false'`), 'Peer toggle disables future-skewed dev49-lap');
+        await evalJs(`(() => {
+          document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.click();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'true' && window.__theoMockStorePatches49.some((p) => Number(p?.patch?.quiet_hosts?.hosts?.['dev49-lap']?.updatedAt || 0) > ${peerSkewAt49})`), 'Skewed peer toggle strictly advances updatedAt past host clock');
+
+        // Verify peer cache persists across offline reload + single deduplicated outbox item when offline
+        await evalJs(`(() => {
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.cloudUrl = '';
+          prefs.cloudKey = '';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__theoPreReload = 1;
+          window.__theoTestWs?.disconnectAll?.();
+          location.reload();
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`Boolean(!window.__theoPreReload && document.readyState === 'complete' && document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]'))`), 'offline reload preserves cached peer Quiet pill');
+        const offlinePeerState = await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.click();
+          document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.click();
+          return {
+            lapPressedAfterOfflineReload: document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed'),
+            cachedQuietHosts: JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').quietHosts || {}
+          };
+        })()`);
+        assert.strictEqual(offlinePeerState.lapPressedAfterOfflineReload, 'true', 'Offline reload must preserve peer Quiet ON from cachedStore.quietHosts');
+        assert.strictEqual(offlinePeerState.cachedQuietHosts?.['dev49-lap']?.enabled, true, 'cachedStore.quietHosts must persist peer entry');
+        await waitCond49(() => evalJs(`JSON.parse(localStorage.getItem('theo_remote_outbox_v1') || '[]').filter((c) => c && c.type === 'setQuietHost' && c.targetDeviceId === 'dev49-desk').length === 1`), 'Offline double toggle writes exactly 1 deduplicated setQuietHost outbox entry');
+
+        for (const theme49 of ['dark', 'light']) {
+          await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme49)}); return true; })()`);
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+          const mob49 = await evalJs(`(() => ({
+            width: window.innerWidth,
+            scrollW: document.documentElement.scrollWidth,
+            pillCount: document.querySelectorAll('#pulse-fleet-strip [data-quiet-toggle]').length
+          }))()`);
+          assert.strictEqual(mob49.pillCount, 2, `Mobile ${theme49} must show both host quiet pills`);
+          assert.ok(mob49.scrollW <= mob49.width, `Mobile ${theme49} horizontal overflow (${mob49.scrollW} > ${mob49.width})`);
+        }
+        console.log('[PASS] Adversarial #52: v142 Fleet Host Power Badges, 1-Tap Quiet Host Pill, Store/RPC/WS Sync, Details Modal & Cmd+K verified (0px mobile overflow dark/light)');
+      } finally {
+        try { for (const s of wsSockets49) s.destroy(); } catch {}
+        try { wsSrv49.close(); } catch {}
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          if (window.__origFetch49) { window.fetch = window.__origFetch49; delete window.__origFetch49; }
+          delete window.__theoMockStorePatches49;
+          window.__THEO_ALLOW_MOCK_WS = false;
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          window.__theoTestWs?.disconnectAll?.();
+          document.documentElement.setAttribute('data-theme', 'dark');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_outbox_v1');
         })()`).catch(() => {});
       }
     }

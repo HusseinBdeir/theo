@@ -45,6 +45,8 @@
     edgeReconnectAttempts = 0;
     localWsReconnectAttempts = 0;
     showQuickPairLinkFallback = false;
+    quietHostsState = {};
+    pendingQuietHostOverrides.clear();
     if (edgeWs) {
       try {
         edgeWs.close();
@@ -624,6 +626,292 @@
     return ` <span class="fleet-stalled-pill tabular" aria-label="${S.esc(hostLbl)}: ${cnt} stalled wt/* branch(es)">⎇ ${cnt} wt/*</span>`;
   }
 
+  let quietHostsState = {};
+  const pendingQuietHostOverrides = new Map();
+
+  function cleanQuietHostEntry(raw, fallbackAt = 0) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.enabled !== 'boolean') {
+      return null;
+    }
+    const rawTs = Number(raw.updatedAt || fallbackAt || 0);
+    return {
+      enabled: Boolean(raw.enabled),
+      updatedAt: Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0,
+      updatedBy: String(raw.updatedBy || '').trim().slice(0, 80),
+      reason: String(raw.reason || '').trim().slice(0, 80)
+    };
+  }
+
+  function getEffectiveQuietHostInfo(device) {
+    const devId = String(device?.id || '').trim();
+    if (!devId) return { quietHost: false, quietUpdatedAt: 0 };
+    const hp = device?.hostPower && typeof device.hostPower === 'object' ? device.hostPower : null;
+    const srvEnabled = Boolean(hp?.quietHost);
+    const srvTs = Math.max(0, Math.floor(Number(hp?.quietUpdatedAt || 0) || 0));
+    const docEntry = quietHostsState[devId] || null;
+    const docTs = docEntry ? Math.max(0, Math.floor(Number(docEntry.updatedAt || 0) || 0)) : 0;
+    let bestEnabled = docEntry && docTs >= srvTs ? Boolean(docEntry.enabled) : srvEnabled;
+    let bestTs = Math.max(srvTs, docTs);
+    const pend = pendingQuietHostOverrides.get(devId);
+    if (pend) {
+      const expired = Date.now() - Number(pend.setAt || 0) >= 15000;
+      const superseded = bestTs >= Number(pend.updatedAt || 0) && bestEnabled === Boolean(pend.enabled);
+      if (expired || superseded) {
+        pendingQuietHostOverrides.delete(devId);
+      } else {
+        bestEnabled = Boolean(pend.enabled);
+        bestTs = Math.max(bestTs, Number(pend.updatedAt || 0));
+      }
+    }
+    return { quietHost: Boolean(bestEnabled), quietUpdatedAt: bestTs };
+  }
+
+  function formatHostPowerBadge(device) {
+    const hp = device?.hostPower && typeof device.hostPower === 'object' ? device.hostPower : null;
+    if (!hp) return '';
+    const hasPct = hp.batteryPct !== undefined && hp.batteryPct !== null && Number.isFinite(Number(hp.batteryPct));
+    const pctStr = hasPct ? ` ${Math.max(0, Math.min(100, Math.round(Number(hp.batteryPct))))}%` : '';
+    return hp.onBattery ? `Batt${pctStr}` : `AC${pctStr}`;
+  }
+
+  function ingestQuietHostsDoc(rawDoc, _opts = {}) {
+    if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) return false;
+    let changed = false;
+    const applyOne = (devId, rawEntry, hpObj) => {
+      const id = String(devId || '').trim();
+      const entry = cleanQuietHostEntry(rawEntry);
+      if (!id || !entry) return;
+      const prev = quietHostsState[id];
+      if (!prev || entry.updatedAt >= Number(prev.updatedAt || 0)) {
+        if (!prev || prev.enabled !== entry.enabled || prev.updatedAt !== entry.updatedAt) {
+          quietHostsState = { ...quietHostsState, [id]: entry };
+          changed = true;
+        }
+      }
+      const pend = pendingQuietHostOverrides.get(id);
+      if (pend && entry.updatedAt >= Number(pend.updatedAt || 0) && entry.enabled === Boolean(pend.enabled)) {
+        pendingQuietHostOverrides.delete(id);
+      }
+      if (hpObj && typeof hpObj === 'object') {
+        if (S.appState?.device?.id === id) {
+          S.appState.device = { ...S.appState.device, hostPower: { ...(S.appState.device.hostPower || {}), ...hpObj } };
+          changed = true;
+        }
+        const curFleet = fleetDevicesMap.get(id);
+        if (curFleet) {
+          fleetDevicesMap.set(id, { ...curFleet, hostPower: { ...(curFleet.hostPower || {}), ...hpObj } });
+          changed = true;
+        }
+      }
+    };
+    if (rawDoc.type === 'quiet_host_updated' || (rawDoc.deviceId && typeof rawDoc.enabled === 'boolean')) {
+      applyOne(rawDoc.deviceId, rawDoc, rawDoc.hostPower || null);
+      return changed;
+    }
+    const hostsMap = rawDoc.hosts && typeof rawDoc.hosts === 'object' && !Array.isArray(rawDoc.hosts) ? rawDoc.hosts : null;
+    if (hostsMap) {
+      for (const [id, entry] of Object.entries(hostsMap)) {
+        applyOne(id, entry, null);
+      }
+    }
+    return changed;
+  }
+
+  try {
+    const bootCache = S.loadJson?.(S.STORAGE_KEYS?.CACHE, null);
+    if (bootCache?.quietHosts && typeof bootCache.quietHosts === 'object') {
+      ingestQuietHostsDoc({ hosts: bootCache.quietHosts }, { fromCache: true });
+    }
+  } catch {}
+
+  async function setQuietHostRemote(deviceId, rawEnabled, opts = {}) {
+    refreshCloudConfig();
+    const fleetDevs = getUnifiedFleetDevices();
+    const preferred =
+      String(deviceId || '').trim() ||
+      (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all' ? S.prefs.selectedDeviceFilter : '') ||
+      String(fleetDevs.find((d) => d && d.online)?.id || fleetDevs[0]?.id || S.appState?.device?.id || '').trim();
+    if (!preferred) {
+      S.showToast('No paired desktop host available yet');
+      return { ok: false, error: 'no_device' };
+    }
+    const targetDev = fleetDevs.find((d) => d && d.id === preferred) || { id: preferred, name: preferred };
+    const nextEnabled = Boolean(rawEnabled);
+    const curTs = Math.max(
+      0,
+      Number(getEffectiveQuietHostInfo(targetDev).quietUpdatedAt || 0),
+      Number(quietHostsState[preferred]?.updatedAt || 0)
+    );
+    const now =
+      opts.fromOutbox && Number(opts.createdAt || 0) > 0
+        ? Math.floor(Number(opts.createdAt))
+        : Math.max(Date.now(), curTs + 1);
+
+    if (!opts.fromOutbox) {
+      S.outbox = (Array.isArray(S.outbox) ? S.outbox : []).filter(
+        (c) => !(c && c.type === 'setQuietHost' && c.targetDeviceId === preferred)
+      );
+      S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
+      renderOutboxBadge();
+      pendingQuietHostOverrides.set(preferred, { enabled: nextEnabled, updatedAt: now, setAt: Date.now() });
+      quietHostsState = {
+        ...quietHostsState,
+        [preferred]: { enabled: nextEnabled, updatedAt: now, updatedBy: 'THEO Remote', reason: 'desk' }
+      };
+      if (S.appState?.device?.id === preferred) {
+        S.appState.device = {
+          ...S.appState.device,
+          hostPower: {
+            ...(S.appState.device.hostPower || { onBattery: false, acOnline: true, batteryPct: null, charging: false }),
+            quietHost: nextEnabled,
+            quietUpdatedAt: now
+          }
+        };
+      }
+      const curFleet = fleetDevicesMap.get(preferred);
+      if (curFleet) {
+        fleetDevicesMap.set(preferred, {
+          ...curFleet,
+          hostPower: {
+            ...(curFleet.hostPower || { onBattery: false, acOnline: true, batteryPct: null, charging: false }),
+            quietHost: nextEnabled,
+            quietUpdatedAt: now
+          }
+        });
+      }
+      persistCache();
+      S.renderAll();
+      S.haptic(18);
+      if (!opts.silent) {
+        const hostName = String(targetDev.name || preferred);
+        S.showToast(`${hostName}: Quiet Host ${nextEnabled ? 'ON (1 browser lane)' : 'OFF (AC normal)'}`);
+      }
+    }
+
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH) {
+      return { ok: true, mode: 'headless', deviceId: preferred, enabled: nextEnabled, updatedAt: now };
+    }
+
+    let storePatched = false;
+    let hostReached = false;
+    if (cloudCfg.url && cloudCfg.key) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        const res = await fetch(cloudCfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({
+            key: cloudCfg.key,
+            op: 'patch',
+            ackOnly: true,
+            patch: {
+              quiet_hosts: {
+                hosts: {
+                  [preferred]: {
+                    enabled: nextEnabled,
+                    updatedAt: now,
+                    updatedBy: 'THEO Remote',
+                    reason: 'desk'
+                  }
+                }
+              }
+            }
+          }),
+          signal: ctrl.signal
+        });
+        if (res.ok) {
+          const ack = await res.json().catch(() => ({}));
+          if (ack && ack.ok !== false) {
+            storePatched = true;
+            if (ack.quiet_hosts || ack.docs?.quiet_hosts) {
+              ingestQuietHostsDoc(ack.quiet_hosts || ack.docs.quiet_hosts, { fromStoreAck: true });
+            }
+          }
+        }
+      } catch {} finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const wsFrame = {
+      type: 'quiet_host_updated',
+      deviceId: preferred,
+      enabled: nextEnabled,
+      alreadyStored: storePatched,
+      updatedAt: now,
+      updatedBy: 'THEO Remote',
+      reason: 'desk'
+    };
+    if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
+      try {
+        edgeWs.send(JSON.stringify(wsFrame));
+        hostReached = true;
+      } catch {}
+    }
+
+    const rpcRes = await dispatchRemoteCommand({
+      type: 'setQuietHost',
+      targetDeviceId: preferred,
+      enabled: nextEnabled,
+      updatedAt: now,
+      alreadyStored: storePatched,
+      updatedBy: 'THEO Remote',
+      reason: 'desk',
+      liveOnly: true
+    }).catch(() => null);
+    if (rpcRes && rpcRes.ok && rpcRes.mode !== 'queued' && rpcRes.mode !== 'no_live_link' && rpcRes.mode !== 'quarantined') {
+      hostReached = true;
+      if (rpcRes.hostPower && S.appState?.device?.id === preferred) {
+        S.appState.device = { ...S.appState.device, hostPower: rpcRes.hostPower };
+      }
+    }
+
+    if (!storePatched && !hostReached) {
+      S.outbox = [
+        ...(Array.isArray(S.outbox) ? S.outbox : []).filter(
+          (c) => !(c && c.type === 'setQuietHost' && c.targetDeviceId === preferred)
+        ),
+        {
+          id: `cmd-quiet-${preferred}`,
+          type: 'setQuietHost',
+          targetDeviceId: preferred,
+          enabled: nextEnabled,
+          createdAt: now,
+          updatedAt: now,
+          status: 'pending'
+        }
+      ];
+      S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
+      renderOutboxBadge();
+      persistCache();
+      return { ok: true, mode: 'queued', deviceId: preferred, enabled: nextEnabled };
+    }
+    persistCache();
+    S.renderAll();
+    return { ok: true, mode: storePatched ? 'store' : 'ws', deviceId: preferred, enabled: nextEnabled, updatedAt: now };
+  }
+
+  async function toggleQuietHostButton(btn) {
+    const qDevId = btn?.dataset?.quietToggle || '';
+    const fleetDev = getUnifiedFleetDevices().find((d) => d && d.id === qDevId) || { id: qDevId };
+    const curOn = Boolean(getEffectiveQuietHostInfo(fleetDev).quietHost);
+    return setQuietHostRemote(qDevId, !curOn);
+  }
+
+  async function toggleQuietHostFromPalette() {
+    const fleet = getUnifiedFleetDevices();
+    const picked =
+      (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+        ? fleet.find((d) => d && d.id === S.prefs.selectedDeviceFilter)
+        : null) ||
+      fleet.find((d) => d && d.online) ||
+      fleet[0] ||
+      null;
+    const curOn = Boolean(picked && getEffectiveQuietHostInfo(picked).quietHost);
+    return setQuietHostRemote(picked?.id || '', !curOn);
+  }
+
   // opts.authoritative: the list holds each PC's own entry (store device_states, or a host's own device), so a
   // null unsaved-work list there means "no report" rather than "not mentioned".
   function updateFleetDevices(list, opts = {}) {
@@ -649,6 +937,10 @@
         d.hostHealth !== undefined
           ? sanitizeFleetHostHealth(d.hostHealth)
           : prev.hostHealth || null;
+      const nextHostPower =
+        d.hostPower && typeof d.hostPower === 'object'
+          ? { ...(prev.hostPower || {}), ...d.hostPower }
+          : prev.hostPower || null;
       fleetDevicesMap.set(d.id, {
         ...prev,
         ...d,
@@ -662,7 +954,8 @@
         pcSetup: nextPcSetup,
         pwaReady: nextPwaReady,
         unsavedWork: nextUnsavedWork,
-        hostHealth: nextHostHealth
+        hostHealth: nextHostHealth,
+        ...(nextHostPower ? { hostPower: nextHostPower } : {})
       });
     }
   }
@@ -690,7 +983,22 @@
         }
       ]);
     }
-    const all = Array.from(fleetDevicesMap.values());
+    const all = Array.from(fleetDevicesMap.values()).map((d) => {
+      if (!d || !d.id) return d;
+      const qInfo = S.getEffectiveQuietHostInfo ? S.getEffectiveQuietHostInfo(d) : null;
+      if (!d.hostPower && !qInfo?.quietUpdatedAt && !qInfo?.quietHost) return d;
+      return {
+        ...d,
+        hostPower: {
+          onBattery: false,
+          acOnline: true,
+          batteryPct: null,
+          charging: false,
+          ...(d.hostPower || {}),
+          ...(qInfo ? { quietHost: qInfo.quietHost, quietUpdatedAt: qInfo.quietUpdatedAt } : {})
+        }
+      };
+    });
     return S.rankByFreq(
       all,
       'devices',
@@ -2125,6 +2433,11 @@
               persistCache();
               S.renderAll();
             }
+          } else if (msg.type === 'quiet_host_updated') {
+            if (S.ingestQuietHostsDoc?.(msg, { fromWsFrame: true })) {
+              persistCache();
+              S.renderAll();
+            }
           } else if (msg.type === 'rpc_res' && msg.reqId && wsPendingRpcs.has(msg.reqId)) {
             const p = wsPendingRpcs.get(msg.reqId);
             clearTimeout(p.timer);
@@ -2336,6 +2649,11 @@
               persistCache();
               S.renderAll();
             }
+          } else if (msg.type === 'quiet_host_updated') {
+            if (S.ingestQuietHostsDoc?.(msg, { fromWsFrame: true })) {
+              persistCache();
+              S.renderAll();
+            }
           } else if (msg.type === 'rpc_res' && msg.reqId && wsPendingRpcs.has(msg.reqId)) {
             const p = wsPendingRpcs.get(msg.reqId);
             clearTimeout(p.timer);
@@ -2461,6 +2779,7 @@
       state: S.appState,
       threads: S.threadsCache,
       workspacesDetail: S.workspacesDetailCache,
+      quietHosts: quietHostsState,
       updatedAt: Date.now()
     });
   }
@@ -2589,8 +2908,9 @@
       .then((raw) => {
         const store = raw?.docs && typeof raw.docs === 'object' ? raw.docs : raw || {};
         if (
-          store?.claude_permission_mode &&
-          S.ingestClaudePermissionModeDoc(store.claude_permission_mode, { fromStore: true })
+          (store?.claude_permission_mode &&
+            S.ingestClaudePermissionModeDoc(store.claude_permission_mode, { fromStore: true })) ||
+          (store?.quiet_hosts && S.ingestQuietHostsDoc?.(store.quiet_hosts, { fromStore: true }))
         ) {
           persistCache();
           S.renderAll();
@@ -2881,6 +3201,9 @@
             }
             if (store?.claude_permission_mode) {
               S.ingestClaudePermissionModeDoc(store.claude_permission_mode, { fromStore: true });
+            }
+            if (store?.quiet_hosts) {
+              S.ingestQuietHostsDoc?.(store.quiet_hosts, { fromStore: true });
             }
             const unified = rebuildUnifiedAppState();
             if (unified) {
@@ -4047,6 +4370,21 @@
           continue;
         }
         await S.setFleetClaudeModeRemote(item.defaultMode, {
+          fromOutbox: true,
+          silent: true,
+          createdAt: itemTs
+        });
+        continue;
+      }
+      if (item && item.type === 'setQuietHost' && item.targetDeviceId) {
+        const itemTs = Number(item.createdAt || 0);
+        const curQTs = Number(
+          getEffectiveQuietHostInfo(fleetDevicesMap.get(item.targetDeviceId) || { id: item.targetDeviceId }).quietUpdatedAt || 0
+        );
+        if (itemTs > 0 && itemTs < curQTs) {
+          continue;
+        }
+        await S.setQuietHostRemote?.(item.targetDeviceId, item.enabled, {
           fromOutbox: true,
           silent: true,
           createdAt: itemTs
@@ -5910,9 +6248,11 @@
     fetchWorkspaceDetail,
     finalizeInteractivePairSuccess,
     fleetDevicesMap,
+    formatHostPowerBadge,
     generateSixDigitPairCode,
     getCachedInlineImageUrl,
     getEdgeStoreKeyHex,
+    getEffectiveQuietHostInfo,
     getFleetStalledWtCount,
     getUnifiedFleetDevices,
     handleAccountSignInAct,
@@ -5920,6 +6260,7 @@
     hasLiveAttachmentTransport,
     historicalThreadWindowById,
     hostSnapshotsByDevice,
+    ingestQuietHostsDoc,
     initialNoSse,
     lastPrewarmHintById,
     lastThreadDetailFetchAtById,
@@ -5947,10 +6288,13 @@
     saveEdgeRelayConfig,
     scheduleTranscriptSearch,
     sendWsRpc,
+    setQuietHostRemote,
     sha256HexSync,
     startAccountSignIn,
     storeHostSnapshotEntry,
     syncData,
+    toggleQuietHostButton,
+    toggleQuietHostFromPalette,
     updateConnectionBanner,
     updateFleetDevices,
     wsBaselineBySocket

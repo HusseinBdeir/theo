@@ -170,6 +170,24 @@ async function main() {
   console.log('[PASS] THEO static & Cloudflare worker quarantine');
 
   // 3. CDP migration scenarios
+  const lightSeat = await (async () => {
+    try {
+      const { pathToFileURL } = require('node:url');
+      const candidates = [
+        process.env.ISABI_APP_SRC ? path.join(process.env.ISABI_APP_SRC, 'build', '_browser_slot.mjs') : '',
+        path.join(__dirname, '..', '..', 'isabi-app', 'build', '_browser_slot.mjs'),
+        path.join(os.homedir(), 'bhfirms', 'isabi-app', 'build', '_browser_slot.mjs')
+      ].filter(Boolean);
+      const slotPath = candidates.find((p) => fs.existsSync(p));
+      if (!slotPath) return { entered: false, leaveSync() {} };
+      const mod = await import(pathToFileURL(slotPath).href);
+      return typeof mod.enterLightSuiteSync === 'function'
+        ? mod.enterLightSuiteSync({ label: 'theo-migration', priority: false })
+        : { entered: false, leaveSync() {} };
+    } catch {
+      return { entered: false, leaveSync() {} };
+    }
+  })();
   const browserExe = findBrowser();
   const cdpPort = await freePort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-mig-verify-'));
@@ -408,6 +426,7 @@ async function main() {
     srv.close();
     await sleep(400);
     fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try { lightSeat.leaveSync(); } catch {}
   }
 }
 

@@ -1297,14 +1297,21 @@
               const cnt = allRows.filter((r) => !r.archived && r.deviceId === d.id).length || Number(d.sessionCount || 0);
               const isAct = S.prefs.selectedDeviceFilter === d.id;
               const stWtCnt = S.getFleetStalledWtCount(d);
+              const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
+              const isOnBatt = Boolean(d.hostPower?.onBattery);
+              const isQuiet = Boolean(d.hostPower?.quietHost);
               return `
-                <button type="button" class="fleet-chip ${isAct ? 'active' : ''}" data-fleet-filter="${S.esc(d.id)}" aria-label="${S.esc(d.hostname || d.name || d.id)} · ${d.online ? 'Live WebSocket / Bridge' : 'Synced via Cloud Relay'}">
-                  <span class="fleet-chip-dot ${d.online ? 'online' : 'synced'}"></span>
-                  <span>${S.esc(d.name || d.id)}</span>
-                  ${d.pcSetup && d.pcSetup.pendingCount > 0 ? `<span class="fleet-chip-setup tabular">! ${d.pcSetup.okCount}/${d.pcSetup.totalCount}</span>` : ''}
-                  ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
-                  <span class="fleet-chip-meta tabular">${cnt}</span>
-                </button>
+                <span class="fleet-host-group">
+                  <button type="button" class="fleet-chip ${isAct ? 'active' : ''}" data-fleet-filter="${S.esc(d.id)}" aria-label="${S.esc(d.hostname || d.name || d.id)} · ${d.online ? 'Live WebSocket / Bridge' : 'Synced via Cloud Relay'}">
+                    <span class="fleet-chip-dot ${d.online ? 'online' : 'synced'}"></span>
+                    <span>${S.esc(d.name || d.id)}</span>
+                    ${pwrTxt ? `<span class="fleet-power-badge tabular ${isOnBatt ? 'is-battery' : 'is-ac'}">${S.esc(pwrTxt)}</span>` : ''}
+                    ${d.pcSetup && d.pcSetup.pendingCount > 0 ? `<span class="fleet-chip-setup tabular">! ${d.pcSetup.okCount}/${d.pcSetup.totalCount}</span>` : ''}
+                    ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
+                    <span class="fleet-chip-meta tabular">${cnt}</span>
+                  </button>
+                  <button type="button" class="fleet-quiet-pill ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}" aria-label="${isQuiet ? 'Disable' : 'Enable'} Quiet Host for ${S.esc(d.name || d.id)}">Quiet</button>
+                </span>
               `;
             })
             .join('')}
@@ -3103,6 +3110,30 @@
       { title: 'Sync with the PC & Cloud Relay Now', sub: 'Connectivity', act: 'sync' },
       { title: 'Open THEO Memory Vault (Reports, Notes & Docs)', sub: 'Cloudflare Vault · memory.husseinbdeir.workers.dev', act: 'open-memory-vault' },
       { title: `${S.isSmartFoldEnabled?.() ? 'Disable' : 'Enable'} Smart Fold Sidebar Mode (Open Tab Chats Only)`, sub: 'Sessions · Hide Chats Not Currently Opened as a Tab', act: 'toggle-smart-fold' },
+      ...(() => {
+        const pf = S.getUnifiedFleetDevices?.() || [];
+        const target =
+          (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+            ? pf.find((d) => d && d.id === S.prefs.selectedDeviceFilter)
+            : null) ||
+          pf.find((d) => d && d.online) ||
+          pf[0] ||
+          null;
+        const qOn = Boolean(
+          target &&
+            (S.getEffectiveQuietHostInfo
+              ? S.getEffectiveQuietHostInfo(target).quietHost
+              : target.hostPower?.quietHost)
+        );
+        const pwr = target && S.formatHostPowerBadge ? S.formatHostPowerBadge(target) : '';
+        return [
+          {
+            title: `${qOn ? 'Disable' : 'Enable'} Quiet Host (1-Lane Desk Mode)`,
+            sub: `Host Power${target ? ` · ${target.name || target.id}` : ''}${pwr ? ` · ${pwr}` : ''}`,
+            act: 'toggle-quiet-host'
+          }
+        ];
+      })(),
       { title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT Quota Pool`, sub: 'Quota Display', act: 'toggle-3p-quota' },
       { title: 'Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', sub: `Workbench · ${S.MOD_KEY}I`, act: 'inspector' },
       { title: 'Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', sub: 'Appearance', act: 'palette' },

@@ -1210,7 +1210,9 @@
                 ? `PC Setup ready (${ps.okCount}/${ps.totalCount})`
                 : `${ps.pendingCount} setup update(s) pending`
               : 'Setup state pending';
-            return `<div class="acct-details-meta">${d.online ? '●' : '○'} <strong>${S.esc(d.name || d.id)}</strong> · ${S.esc(setupTxt)}</div>`;
+            const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
+            const isQuiet = Boolean(d.hostPower?.quietHost);
+            return `<div class="acct-details-meta acct-host-row"><span>${d.online ? '●' : '○'} <strong>${S.esc(d.name || d.id)}</strong>${pwrTxt ? ` · ${S.esc(pwrTxt)}` : ''} · ${S.esc(setupTxt)}</span><button type="button" class="fleet-quiet-pill ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}">${isQuiet ? 'Quiet ON' : 'Quiet'}</button></div>`;
           })
           .join('')
       : '<div class="acct-details-meta">No paired host connected yet.</div>';
