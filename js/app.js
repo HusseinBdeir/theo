@@ -204,6 +204,7 @@
     sessProvider: 'all',
     sessStatus: 'all',
     sessActiveOnly: false,
+    sessDraftsOnly: false,
     selectedDeviceFilter: 'all',
     composerTargetDevice: 'auto',
     composerDirectStream: true,
@@ -366,7 +367,7 @@
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
     typeof prefs.pinnedBgSessionId === 'string' ? prefs.pinnedBgSessionId.trim() : '';
-  if (!['all', 'working', 'needs_input', 'unread', 'open', 'archived'].includes(prefs.sidebarFilter)) {
+  if (!['all', 'working', 'needs_input', 'unread', 'open', 'archived', 'drafts'].includes(prefs.sidebarFilter)) {
     prefs.sidebarFilter = 'all';
   }
   if (!['all', 'antigravity', 'claude'].includes(prefs.sidebarProvider)) {
@@ -497,6 +498,7 @@
   if (!prefs.sessProvider) prefs.sessProvider = 'all';
   if (!prefs.sessStatus) prefs.sessStatus = 'all';
   prefs.sessActiveOnly = prefs.sessActiveOnly === true;
+  prefs.sessDraftsOnly = prefs.sessDraftsOnly === true && !prefs.sessActiveOnly;
   if (!prefs.telemetryProv) prefs.telemetryProv = 'all';
   if (!prefs.selectedDeviceFilter) prefs.selectedDeviceFilter = 'all';
   if (!prefs.composerTargetDevice) prefs.composerTargetDevice = 'auto';
@@ -6154,6 +6156,13 @@
         return;
       }
 
+      if (e.target.closest('[data-toggle-drafts-filter]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.toggleSidebarDraftsFilter();
+        return;
+      }
+
       const grpCtxBtn = e.target.closest('[data-group-ctx-menu]');
       if (grpCtxBtn) {
         e.preventDefault();
@@ -6428,6 +6437,11 @@
         }
         if (act === 'archive-closed') {
           const groupIds = new Set((appState?.groups || []).map((g) => g.id));
+          // Only the chats the button counted (v149): a list narrowed by Smart Fold, a filter or a held row can show
+          // a different set from every closed chat in the app. A button without the list (older markup) keeps the
+          // old reach. A chat holding an unsent draft is never swept up: archiving it would hide the draft everywhere.
+          const shownRaw = groupAct.dataset.archiveIds;
+          const shownIds = typeof shownRaw === 'string' ? new Set(shownRaw.split(',').filter(Boolean)) : null;
           const closedIds = (appState?.rows || [])
             .filter(
               (r) =>
@@ -6438,7 +6452,9 @@
                 !S.isSessionOpenTab(r) &&
                 r.status !== 'working' &&
                 r.status !== 'waiting' &&
-                !r.unread
+                !r.unread &&
+                !S.sessionHasComposerDraft?.(r.id) &&
+                (!shownIds || shownIds.has(r.id))
             )
             .map((r) => r.id);
           if (!closedIds.length) return;
@@ -8394,7 +8410,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=148', { updateViaCache: 'none' })
+        .register('sw.js?v=149', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

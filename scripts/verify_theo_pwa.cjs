@@ -7509,7 +7509,8 @@ async function main() {
 
         const archivePinCheck = await evalJs(`(() => {
           window.__theoLastQuarantinedCmd = null;
-          document.querySelector('[data-group-act="archive-closed"]')?.click();
+          // The phone Sessions button: since v149 each button archives only the chats it counted.
+          document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-group-act="archive-closed"]')?.click();
           const bulkCmd = window.__theoLastQuarantinedCmd;
           const rowsAfterBulk = window.__theoTestWs.getState()?.rows || [];
           const ugUnpArch = Boolean(rowsAfterBulk.find((r) => r.id === 'pin-ug-new-unpinned')?.archived);
@@ -20952,6 +20953,612 @@ async function main() {
           localStorage.removeItem('theo_prompt_suggestions_v1');
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #57: v149 Drafts out of sight. A collapsed group header counts the unsent drafts it hides (the open
+    // chat's own draft does not count, so typing a prompt never flashes it), Smart Fold keeps a drafted chat in view
+    // after its tab is closed, and the SESSIONS header Drafts pill (phone: Drafts · N) lists just the drafted chats,
+    // whatever the fold, and turns itself off with the last draft.
+    {
+      const now57 = Date.now();
+      const thr57 = (id, title, provider = 'antigravity') => ({
+        id,
+        title,
+        provider,
+        status: 'completed',
+        messages: [
+          { id: `${id}-u1`, role: 'user', at: now57 - 60000, text: `Opening prompt for ${title}` },
+          { id: `${id}-a1`, role: 'assistant', at: now57 - 50000, text: `Reply in ${title}` }
+        ]
+      });
+      const threads57 = {
+        'p57-a': thr57('p57-a', 'Drafts Alpha'),
+        'p57-b': thr57('p57-b', 'Drafts Beta'),
+        'p57-c': thr57('p57-c', 'Drafts Gamma'),
+        'p57-d': thr57('p57-d', 'Drafts Delta')
+      };
+      const row57 = (id, title, extra) => ({ id, title, provider: 'antigravity', folder: 'theo', status: 'completed', ...extra });
+      srv.mockStatePayload = {
+        generatedAt: new Date(now57).toISOString(),
+        device: { id: 'host-57', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [{ id: 'g57', name: 'Folded Group', collapsed: true }],
+        rows: [
+          row57('p57-a', 'Drafts Alpha', { group: 'g57', open: true, at: now57 - 20000 }),
+          row57('p57-b', 'Drafts Beta', { group: 'g57', open: false, at: now57 - 30000 }),
+          row57('p57-c', 'Drafts Gamma', { open: true, at: now57 - 40000 }),
+          row57('p57-d', 'Drafts Delta', { open: false, at: now57 - 50000 }),
+          // A Claude Desktop chat brings up the Hide Desktop chip: the tightest SESSIONS header the pill must fit in.
+          { id: 'claude-desktop:p57-e', title: 'Desktop Chat', provider: 'claude', claudeDesktop: true, folder: 'theo', status: 'completed', open: false, at: now57 - 60000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => threads57[sp.get('id')] || null;
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        // Seeded from a non-app page, as in #55 (a live app page can re-save its prefs before unloading).
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        await evalJs(`((bridgeOrigin, snap, threads) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p57-a',
+            openEditorTabs: ['p57-a', 'p57-c'],
+            collapsedSessionGroups: { g57: true },
+            smartFoldGroups: false,
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(threads57)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const flow57 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const waitFor = async (fn, ms = 2500) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          const comp = () => document.getElementById('composer-input');
+          const typeIn = (v) => { const c = comp(); c.focus(); c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); };
+          const submit = () => document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          const tab = (id) => document.querySelector('#ide-editor-tabs [data-editor-tab-id="' + id + '"]');
+          const row = (id) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + id + '"]');
+          const grp = () => document.querySelector('#ide-sidebar-tree .ide-tree-group[data-ide-group="g57"]');
+          const grpBadge = () => grp()?.querySelector('.ide-group-draft-badge') || null;
+          const grpCount = () => (grpBadge() ? Number(grpBadge().querySelector('.group-draft-cnt')?.textContent || 0) : 0);
+          const pill = () => document.getElementById('ide-drafts-chip');
+          const pillShown = () => Boolean(pill() && !pill().hidden && pill().getBoundingClientRect().width > 0);
+          const pillCount = () => Number(pill()?.querySelector('.ide-drafts-chip-cnt')?.textContent || 0);
+          const rowIds = () => Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')).map((n) => n.dataset.ideOpenSession).sort();
+          const bound = () => window.__theoComposerDrafts?.boundKey?.() ?? null;
+          const storeRaw = () => localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const otherWindowWrite = (edit) => {
+            const oldRaw = storeRaw();
+            const next = JSON.parse(oldRaw);
+            next.items = next.items || {};
+            edit(next.items);
+            const newRaw = JSON.stringify(next);
+            localStorage.setItem('theo_composer_drafts_v1', newRaw);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: oldRaw, newValue: newRaw }));
+          };
+          await waitFor(() => tab('p57-a') && tab('p57-c') && grp() && row('p57-d'), 3000);
+          const out = { ready: Boolean(tab('p57-a') && tab('p57-c') && grp() && row('p57-d') && !row('p57-a')), bootBound: bound() };
+          out.boot = { grp: grpCount(), pill: pillShown(), collapsed: grp()?.classList.contains('collapsed') || false };
+
+          // 1. Typing in the open chat (inside the folded group) brings up neither the group count nor the pill
+          typeIn('Prompt being written in Alpha');
+          await waitFor(() => tab('p57-a')?.querySelector('.ide-draft-mark'));
+          await sleep(80);
+          out.typingOpen = { tabMark: Boolean(tab('p57-a')?.querySelector('.ide-draft-mark')), grp: grpCount(), pill: pillShown() };
+
+          // 2. Leaving Alpha for Gamma: Alpha's draft is now out of sight in the folded group
+          tab('p57-c').click();
+          await waitFor(() => bound() === 'p57-c');
+          await waitFor(() => grpCount() === 1 && pillShown());
+          const b = grpBadge();
+          out.leftAlpha = {
+            grp: grpCount(),
+            pill: pillShown(),
+            pillCount: pillCount(),
+            tip: b?.dataset.microTip || '',
+            aria: b?.getAttribute('aria-label') || '',
+            role: b?.getAttribute('role') || '',
+            svgW: Math.round(b?.querySelector('svg')?.getBoundingClientRect().width || 0),
+            inHeaderBtn: Boolean(b?.closest('.ide-tree-group-btn')),
+            pillTip: pill()?.dataset.microTip || '',
+            pillPressed: pill()?.getAttribute('aria-pressed') || ''
+          };
+
+          // 3. Another window drafts for Beta (also folded): the header counts both; the open chat still is not counted
+          otherWindowWrite((items) => { items['p57-b'] = { text: 'Left in Beta', refs: [], at: Date.now() }; });
+          await waitFor(() => grpCount() === 2 && pillCount() === 2);
+          typeIn('Typed in Gamma too');
+          await waitFor(() => tab('p57-c')?.querySelector('.ide-draft-mark'));
+          await sleep(80);
+          out.twoFolded = { grp: grpCount(), pillCount: pillCount() };
+
+          // 4. Expanding the group hides its count (the rows carry the pencil); folding it again brings the count back
+          const hdrBtn = () => grp()?.querySelector('.ide-tree-group-btn');
+          hdrBtn()?.click();
+          await waitFor(() => row('p57-a') && row('p57-b'));
+          out.expanded = { grp: grpCount(), aMark: Boolean(row('p57-a')?.querySelector('.ide-draft-mark')), bMark: Boolean(row('p57-b')?.querySelector('.ide-draft-mark')) };
+          hdrBtn()?.click();
+          await waitFor(() => !row('p57-a') && grpCount() === 2);
+          out.refolded = grpCount();
+
+          // 5. The SESSIONS header holds the pill beside Hide Desktop, Smart Fold and New Group with nothing spilling over
+          const hdr = document.querySelector('.ide-side-sessions > .ide-side-summary');
+          const hdrRect = hdr?.getBoundingClientRect();
+          const pillRect = pill()?.getBoundingClientRect();
+          const hideDesk = document.getElementById('ide-hide-desktop-chip');
+          const right = hdr?.querySelector('.ide-side-summary-right');
+          const kids = right ? Array.from(right.children).filter((n) => !n.hidden && n.getBoundingClientRect().width > 0) : [];
+          const tops = kids.map((n) => Math.round(n.getBoundingClientRect().top));
+          // Beside Hide Desktop the word goes (pencil and number stay), or "SESSIONS" itself would be cut short.
+          const titleSpans = Array.from(hdr?.querySelectorAll('.ide-side-summary-left > span') || []);
+          const lbl = pill()?.querySelector('.ide-drafts-chip-lbl');
+          out.header = {
+            hideDeskShown: Boolean(hideDesk && !hideDesk.hidden),
+            pillInside: Boolean(hdrRect && pillRect && pillRect.left >= hdrRect.left && pillRect.right <= hdrRect.right + 0.5),
+            oneLine: tops.length >= 4 && Math.max(...tops) - Math.min(...tops) <= 2,
+            noSpill: Boolean(hdr && hdr.scrollWidth <= hdr.clientWidth + 1),
+            titleWhole: titleSpans.length > 0 && titleSpans.every((s) => s.scrollWidth <= s.clientWidth + 1),
+            lblHidden: lbl ? getComputedStyle(lbl).display === 'none' : false,
+            cnt: (pill()?.querySelector('.ide-drafts-chip-cnt')?.textContent || '').trim(),
+            titles: document.querySelectorAll('#ide-drafts-chip[title], .ide-group-draft-badge[title]').length
+          };
+
+          // 6. Smart Fold: Beta (no tab) stays in view for its draft, Delta (no tab, no draft) is folded away, and
+          //    closing Alpha's tab keeps Alpha in view while it holds a draft
+          document.getElementById('ide-smart-fold-btn')?.click();
+          await waitFor(() => !row('p57-d') && row('p57-b'));
+          out.smartFold = { ids: rowIds(), b: Boolean(row('p57-b')), d: Boolean(row('p57-d')) };
+          tab('p57-a')?.querySelector('[data-close-editor-tab]')?.click();
+          await waitFor(() => !tab('p57-a'));
+          await sleep(80);
+          out.closedAlpha = { tab: Boolean(tab('p57-a')), row: Boolean(row('p57-a')), mark: Boolean(row('p57-a')?.querySelector('.ide-draft-mark')) };
+
+          // 7. The pill lists only the drafted chats (Alpha, Beta, and Gamma open with its own draft)
+          typeIn('');
+          await waitFor(() => !tab('p57-c')?.querySelector('.ide-draft-mark'));
+          document.getElementById('ide-smart-fold-btn')?.click();
+          await waitFor(() => row('p57-d'));
+          pill()?.click();
+          await waitFor(() => !row('p57-d') && !row('p57-c'));
+          out.filtered = {
+            ids: rowIds(),
+            pressed: pill()?.getAttribute('aria-pressed') || '',
+            active: pill()?.classList.contains('active') || false,
+            tip: pill()?.dataset.microTip || '',
+            groupOpen: Boolean(grp() && !grp().classList.contains('collapsed')),
+            pref: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).sidebarFilter || ''
+          };
+
+          // 8. Sending Beta's draft, then emptying Alpha's box: with no draft left the filter turns itself off
+          row('p57-b')?.click();
+          await waitFor(() => bound() === 'p57-b' && comp().value === 'Left in Beta');
+          window.__theoLastQuarantinedCmd = null;
+          submit();
+          await waitFor(() => window.__theoLastQuarantinedCmd && !row('p57-b'));
+          out.sentBeta = { sent: (window.__theoLastQuarantinedCmd || {}).prompt || '', ids: rowIds(), pill: pillShown(), pillCount: pillCount() };
+          row('p57-a')?.click();
+          await waitFor(() => bound() === 'p57-a' && comp().value === 'Prompt being written in Alpha');
+          // Only the open chat holds a draft now: the pill must stay up (pressed) while its filter is on
+          await sleep(80);
+          out.onlyOpenDrafted = { pill: pillShown(), pressed: pill()?.getAttribute('aria-pressed') || '', ids: rowIds() };
+          typeIn('');
+          await waitFor(() => !pillShown() && row('p57-d'));
+          out.allSent = {
+            pill: pillShown(),
+            d: Boolean(row('p57-d')),
+            pref: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).sidebarFilter || '',
+            allActive: document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.classList.contains('active') || false
+          };
+          return out;
+        })()`);
+
+        assert.strictEqual(flow57.ready, true, '#57 setup: tabs Alpha and Gamma, folded group, Delta row; Alpha folded away');
+        assert.strictEqual(flow57.bootBound, 'p57-a', `#57 setup: the box belongs to Alpha at boot, got ${flow57.bootBound}`);
+        assert.deepStrictEqual(flow57.boot, { grp: 0, pill: false, collapsed: true }, `#57 no drafts at boot: ${JSON.stringify(flow57.boot)}`);
+        assert.deepStrictEqual(flow57.typingOpen, { tabMark: true, grp: 0, pill: false }, `#57 typing in the open chat must not count it in its folded group nor raise the pill: ${JSON.stringify(flow57.typingOpen)}`);
+        assert.deepStrictEqual(
+          flow57.leftAlpha,
+          { grp: 1, pill: true, pillCount: 1, tip: '1 unsent draft', aria: '1 unsent draft', role: 'img', svgW: 10, inHeaderBtn: true, pillTip: 'Show the chat with an unsent draft', pillPressed: 'false' },
+          `#57 a draft left in a folded group: ${JSON.stringify(flow57.leftAlpha)}`
+        );
+        assert.deepStrictEqual(flow57.twoFolded, { grp: 2, pillCount: 3 }, `#57 two drafts folded, the open chat counted by the pill only: ${JSON.stringify(flow57.twoFolded)}`);
+        assert.deepStrictEqual(flow57.expanded, { grp: 0, aMark: true, bMark: true }, `#57 an expanded group shows pencils on its rows, no count: ${JSON.stringify(flow57.expanded)}`);
+        assert.strictEqual(flow57.refolded, 2, '#57 folding the group again brings its count back');
+        assert.deepStrictEqual(
+          flow57.header,
+          { hideDeskShown: true, pillInside: true, oneLine: true, noSpill: true, titleWhole: true, lblHidden: true, cnt: '3', titles: 0 },
+          `#57 SESSIONS header layout: ${JSON.stringify(flow57.header)}`
+        );
+        assert.deepStrictEqual(flow57.smartFold, { ids: ['p57-a', 'p57-b', 'p57-c'], b: true, d: false }, `#57 Smart Fold keeps drafted chats in view: ${JSON.stringify(flow57.smartFold)}`);
+        assert.deepStrictEqual(flow57.closedAlpha, { tab: false, row: true, mark: true }, `#57 closing a drafted chat's tab under Smart Fold keeps its row: ${JSON.stringify(flow57.closedAlpha)}`);
+        assert.deepStrictEqual(
+          flow57.filtered,
+          { ids: ['p57-a', 'p57-b'], pressed: 'true', active: true, tip: 'Show all chats', groupOpen: true, pref: 'drafts' },
+          `#57 the Drafts filter lists only drafted chats, its group open: ${JSON.stringify(flow57.filtered)}`
+        );
+        assert.deepStrictEqual(flow57.sentBeta, { sent: 'Left in Beta', ids: ['p57-a'], pill: true, pillCount: 1 }, `#57 a sent draft leaves the filtered list: ${JSON.stringify(flow57.sentBeta)}`);
+        assert.deepStrictEqual(flow57.onlyOpenDrafted, { pill: true, pressed: 'true', ids: ['p57-a'] }, `#57 with the filter on, the pill stays up while only the open chat holds a draft: ${JSON.stringify(flow57.onlyOpenDrafted)}`);
+        assert.deepStrictEqual(flow57.allSent, { pill: false, d: true, pref: 'all', allActive: true }, `#57 the filter turns itself off with the last draft: ${JSON.stringify(flow57.allSent)}`);
+
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          // Opt-in visual check: Beta and Delta drafted by another window, the group folded, Gamma open.
+          await evalJs(`(async () => {
+            const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+            const next = JSON.parse(raw); next.items = next.items || {};
+            next.items['p57-b'] = { text: 'Beta draft', refs: [], at: Date.now() };
+            next.items['p57-d'] = { text: 'Delta draft', refs: [], at: Date.now() };
+            const nr = JSON.stringify(next);
+            localStorage.setItem('theo_composer_drafts_v1', nr);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+            document.querySelector('#ide-editor-tabs [data-editor-tab-id="p57-c"]')?.click();
+            await new Promise((r) => setTimeout(r, 200));
+          })()`);
+          const shot57 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1100, height: 420, scale: 1 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'drafts-desktop.png'), Buffer.from(shot57.data, 'base64'));
+        }
+
+        // 9. Phone: Drafts · N in the Sessions toolbar (pencil and number below 420 px), a folded group counts its
+        //    drafts, the toggle lists only drafted chats and gives way to Active
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const mob57 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const waitFor = async (fn, ms = 2500) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const next = JSON.parse(raw); next.items = next.items || {};
+          next.items['p57-b'] = { text: 'Beta draft', refs: [], at: Date.now() };
+          next.items['p57-d'] = { text: 'Delta draft', refs: [], at: Date.now() };
+          const nr = JSON.stringify(next);
+          localStorage.setItem('theo_composer_drafts_v1', nr);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+          document.querySelector('[data-tab="sessions"]')?.click();
+          const btn = () => document.getElementById('btn-sess-drafts-toggle');
+          const card = (id) => document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
+          const blk = () => document.querySelector('#view-sessions .session-group-block[data-session-group="g57"]');
+          await waitFor(() => btn() && !btn().hidden && blk());
+          // Fold the group on the phone (the desktop folding above is the same preference)
+          if (!blk()?.classList.contains('collapsed')) {
+            blk()?.querySelector('.session-group-toggle')?.click();
+            await waitFor(() => blk()?.classList.contains('collapsed'));
+          }
+          const badge = blk()?.querySelector('.group-draft-badge');
+          const search = document.querySelector('#view-sessions .sess-search-wrap');
+          const lbl = btn()?.querySelector('.sess-drafts-toggle-label');
+          const out = {
+            shown: Boolean(btn() && !btn().hidden && btn().getBoundingClientRect().width > 0),
+            count: (document.getElementById('sess-drafts-count')?.textContent || '').trim(),
+            labelHidden: lbl ? getComputedStyle(lbl).display === 'none' : false,
+            grpBadge: (badge?.textContent || '').trim(),
+            grpTip: badge?.dataset.microTip || '',
+            searchW: Math.round(search?.getBoundingClientRect().width || 0),
+            overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+            titles: document.querySelectorAll('#btn-sess-drafts-toggle[title], .group-draft-badge[title]').length
+          };
+          btn()?.click();
+          await waitFor(() => btn()?.getAttribute('aria-pressed') === 'true' && card('p57-b') && !card('p57-c'));
+          out.filtered = Array.from(document.querySelectorAll('#view-sessions .session-card[data-session-id]')).map((n) => n.dataset.sessionId).sort();
+          out.pressed = btn()?.getAttribute('aria-pressed') || '';
+          // Every chat listed holds a draft, so Ungrouped offers no "Archive closed"
+          out.archiveBtn = Boolean(document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-group-act="archive-closed"]'));
+          document.getElementById('btn-sess-active-toggle')?.click();
+          await sleep(80);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {};
+          out.afterActive = { drafts: prefs.sessDraftsOnly === true, active: prefs.sessActiveOnly === true, pressed: btn()?.getAttribute('aria-pressed') || '' };
+          document.getElementById('btn-sess-active-toggle')?.click();
+          await sleep(80);
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          { ...mob57, searchW: mob57.searchW >= 110 },
+          {
+            shown: true,
+            count: '2',
+            labelHidden: true,
+            grpBadge: '1',
+            grpTip: '1 unsent draft',
+            searchW: true,
+            overflowX: 0,
+            titles: 0,
+            filtered: ['p57-b', 'p57-d'],
+            pressed: 'true',
+            archiveBtn: false,
+            afterActive: { drafts: false, active: true, pressed: 'false' }
+          },
+          `#57 phone Sessions toolbar and folded group: ${JSON.stringify(mob57)}`
+        );
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          await evalJs(`(async () => { document.getElementById('btn-sess-drafts-toggle')?.click(); await new Promise((r) => setTimeout(r, 120)); document.getElementById('btn-sess-drafts-toggle')?.click(); await new Promise((r) => setTimeout(r, 120)); })()`);
+          const shotM57 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 390, height: 520, scale: 1 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'drafts-phone.png'), Buffer.from(shotM57.data, 'base64'));
+        }
+
+        // 9b. Wider phones: below 480 px the pencil carries the button alone; from 480 px the word is back. The search
+        //     field keeps its room and nothing spills over either way.
+        const widths57 = {};
+        for (const w of [420, 480]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+          widths57[w] = await evalJs(`(async () => {
+            await new Promise((r) => setTimeout(r, 150));
+            const btn = document.getElementById('btn-sess-drafts-toggle');
+            const lbl = btn?.querySelector('.sess-drafts-toggle-label');
+            const search = document.querySelector('#view-sessions .sess-search-wrap');
+            return {
+              shown: Boolean(btn && !btn.hidden && btn.getBoundingClientRect().width > 0),
+              word: lbl ? getComputedStyle(lbl).display !== 'none' : false,
+              searchOk: Math.round(search?.getBoundingClientRect().width || 0) >= 110,
+              overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+            };
+          })()`);
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        assert.deepStrictEqual(
+          widths57,
+          { 420: { shown: true, word: false, searchOk: true, overflowX: 0 }, 480: { shown: true, word: true, searchOk: true, overflowX: 0 } },
+          `#57 phone toolbar at 420 and 480 px: ${JSON.stringify(widths57)}`
+        );
+
+        // 10. Phone: with Drafts · N on, the last drafts sent from another window turn the filter off by itself
+        const mobOff57 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const waitFor = async (fn, ms = 2500) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          const btn = () => document.getElementById('btn-sess-drafts-toggle');
+          const card = (id) => document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
+          if (btn()?.getAttribute('aria-pressed') !== 'true') btn()?.click();
+          await waitFor(() => btn()?.getAttribute('aria-pressed') === 'true' && !card('p57-c'));
+          const onBefore = btn()?.getAttribute('aria-pressed') === 'true' && !card('p57-c');
+          const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const next = JSON.parse(raw); next.items = next.items || {};
+          delete next.items['p57-b'];
+          delete next.items['p57-d'];
+          const nr = JSON.stringify(next);
+          localStorage.setItem('theo_composer_drafts_v1', nr);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+          await waitFor(() => btn()?.hidden && card('p57-c'));
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {};
+          return { onBefore, drafts: prefs.sessDraftsOnly === true, hidden: Boolean(btn()?.hidden), c: Boolean(card('p57-c')), d: Boolean(card('p57-d')) };
+        })()`);
+        assert.deepStrictEqual(mobOff57, { onBefore: true, drafts: false, hidden: true, c: true, d: true }, `#57 phone filter turns itself off with the last draft: ${JSON.stringify(mobOff57)}`);
+
+        // 11. Desktop, fresh page with the Drafts filter saved and no cached rows (they arrive from the bridge): the
+        //     filter must survive the empty first render. Then, with the pointer in the tree, a cleared draft keeps
+        //     its row (and the filter) until the pointer leaves. Finally Smart Fold folds a group and the Drafts
+        //     filter must open it. 74 chats and no Hide Desktop chip: the header's tightest case with both on.
+        const fillers57 = Array.from({ length: 70 }, (_, i) => row57(`p57-f${i}`, `Filler ${i}`, { open: false, at: now57 - 900000 - i * 1000 }));
+        srv.mockStatePayload = {
+          ...srv.mockStatePayload,
+          rows: srv.mockStatePayload.rows.filter((r) => !r.claudeDesktop).concat(fillers57)
+        };
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 820 }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        // The cached snapshot has no rows (the suite's new-document hook seeds its own sample when the cache is
+        // missing, so an empty one stands in for "rows not here yet"); the rows arrive from the mock bridge.
+        const emptySnap57 = { ...srv.mockStatePayload, rows: [] };
+        await evalJs(`((bridgeOrigin, emptySnap) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          sessionStorage.setItem('__theo_test_keep_drafts', '1');
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: emptySnap, snapshot: emptySnap, threads: {}, updatedAt: Date.now() }));
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify({ v: 1, items: {
+            'p57-b': { text: 'Beta, saved earlier', refs: [], at: Date.now() },
+            'p57-d': { text: 'Delta, saved earlier', refs: [], at: Date.now() }
+          } }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p57-c',
+            openEditorTabs: ['p57-c'],
+            collapsedSessionGroups: { g57: true },
+            smartFoldGroups: false,
+            sidebarFilter: 'drafts',
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(emptySnap57)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const boot57 = await evalJs(`(async (liveRows, liveGroups) => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const waitFor = async (fn, ms = 4000) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          sessionStorage.removeItem('__theo_test_keep_drafts');
+          const row = (id) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + id + '"]');
+          const rowIds = () => Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')).map((n) => n.dataset.ideOpenSession).sort();
+          const pill = document.getElementById('ide-drafts-chip');
+          const prefNow = () => (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).sidebarFilter || '';
+          // The first renders run on the empty snapshot: the saved filter must still be there afterwards
+          await sleep(500);
+          const early = { rows: (window.__theoTestWs.getState()?.rows || []).length, pref: prefNow() };
+          // The rows arrive (as a sync would deliver them) and the filter lists exactly the drafted chats
+          const st = window.__theoTestWs.getState();
+          st.rows = liveRows;
+          st.groups = liveGroups;
+          window.__theoTestWs.renderAll();
+          await waitFor(() => row('p57-b') && row('p57-d'));
+          await sleep(120);
+          const rb = row('p57-b')?.getBoundingClientRect();
+          return {
+            early,
+            ids: rowIds(),
+            pref: prefNow(),
+            pressed: pill?.getAttribute('aria-pressed') || '',
+            bAt: rb ? { x: Math.round(rb.left + rb.width / 3), y: Math.round(rb.top + rb.height / 2) } : null
+          };
+        })(${JSON.stringify(srv.mockStatePayload.rows)}, ${JSON.stringify(srv.mockStatePayload.groups)})`);
+        assert.deepStrictEqual(
+          { early: boot57.early, ids: boot57.ids, pref: boot57.pref, pressed: boot57.pressed },
+          { early: { rows: 0, pref: 'drafts' }, ids: ['p57-b', 'p57-d'], pref: 'drafts', pressed: 'true' },
+          `#57 a saved Drafts filter survives a boot with no rows yet: ${JSON.stringify(boot57)}`
+        );
+        const otherWindow57 = (dropIds) => evalJs(`((dropIds) => {
+          const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const next = JSON.parse(raw); next.items = next.items || {};
+          for (const id of dropIds) delete next.items[id];
+          const nr = JSON.stringify(next);
+          localStorage.setItem('theo_composer_drafts_v1', nr);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+        })(${JSON.stringify(dropIds)})`);
+        const treeState57 = () => evalJs(`(() => ({
+          ids: Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')).map((n) => n.dataset.ideOpenSession).filter((id) => !id.startsWith('p57-f')).sort(),
+          fillers: document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="p57-f"]').length,
+          pref: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).sidebarFilter || '',
+          pill: Boolean(document.getElementById('ide-drafts-chip') && !document.getElementById('ide-drafts-chip').hidden)
+        }))()`);
+        // Pointer in the tree over Beta; another window sends Delta's draft: Delta's row holds still
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: boot57.bAt.x, y: boot57.bAt.y }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await otherWindow57(['p57-d']);
+        await new Promise((r) => setTimeout(r, 400));
+        const frozen57 = await treeState57();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 820 }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        const left57 = await treeState57();
+        // Pointer back in; the last draft goes: the filter waits for the pointer to leave, then ends
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: boot57.bAt.x, y: boot57.bAt.y }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await otherWindow57(['p57-b']);
+        await new Promise((r) => setTimeout(r, 400));
+        const frozenLast57 = await treeState57();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 820 }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        const ended57 = await treeState57();
+        assert.deepStrictEqual(frozen57, { ids: ['p57-b', 'p57-d'], fillers: 0, pref: 'drafts', pill: true }, `#57 a cleared draft keeps its row while the pointer is in the tree: ${JSON.stringify(frozen57)}`);
+        assert.deepStrictEqual(left57, { ids: ['p57-b'], fillers: 0, pref: 'drafts', pill: true }, `#57 the row goes once the pointer leaves: ${JSON.stringify(left57)}`);
+        assert.deepStrictEqual(frozenLast57, { ids: ['p57-b'], fillers: 0, pref: 'drafts', pill: true }, `#57 the filter waits while the pointer is in the tree: ${JSON.stringify(frozenLast57)}`);
+        assert.strictEqual(ended57.pref, 'all', `#57 the filter ends once the pointer leaves: ${JSON.stringify(ended57)}`);
+        assert.strictEqual(ended57.pill, false, `#57 the pill goes with the filter: ${JSON.stringify(ended57)}`);
+        assert.ok(ended57.fillers > 0 && ended57.ids.includes('p57-c'), `#57 every chat is back: ${JSON.stringify(ended57)}`);
+
+        // Smart Fold folds the group holding a draft; pressing Drafts must open it
+        const fold57 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const waitFor = async (fn, ms = 2500) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          const grp = () => document.querySelector('#ide-sidebar-tree .ide-tree-group[data-ide-group="g57"]');
+          const row = (id) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + id + '"]');
+          const pill = () => document.getElementById('ide-drafts-chip');
+          const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const next = JSON.parse(raw); next.items = next.items || {};
+          next.items['p57-b'] = { text: 'Beta again', refs: [], at: Date.now() };
+          const nr = JSON.stringify(next);
+          localStorage.setItem('theo_composer_drafts_v1', nr);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+          await waitFor(() => pill() && !pill().hidden);
+          document.getElementById('ide-smart-fold-btn')?.click();
+          await waitFor(() => row('p57-b') && !row('p57-d'));
+          grp()?.querySelector('.ide-tree-group-btn')?.click();
+          await waitFor(() => grp()?.classList.contains('collapsed'));
+          const foldedBySmartFold = Boolean(grp()?.classList.contains('collapsed'));
+          pill()?.click();
+          await waitFor(() => grp() && !grp().classList.contains('collapsed') && row('p57-b'));
+          const hdr = document.querySelector('.ide-side-sessions > .ide-side-summary');
+          const right = hdr?.querySelector('.ide-side-summary-right');
+          const kids = right ? Array.from(right.children).filter((n) => !n.hidden && n.getBoundingClientRect().width > 0) : [];
+          const tops = kids.map((n) => Math.round(n.getBoundingClientRect().top));
+          const titleSpans = Array.from(hdr?.querySelectorAll('.ide-side-summary-left > span') || []);
+          const sfLbl = document.querySelector('#ide-smart-fold-btn .ide-smart-fold-label');
+          const out = {
+            foldedBySmartFold,
+            openedByDrafts: Boolean(grp() && !grp().classList.contains('collapsed')),
+            b: Boolean(row('p57-b')),
+            header: {
+              pillOn: pill()?.getAttribute('aria-pressed') === 'true',
+              smartFoldOn: document.getElementById('ide-smart-fold-btn')?.getAttribute('aria-pressed') === 'true',
+              smartFoldWordHidden: sfLbl ? getComputedStyle(sfLbl).display === 'none' : false,
+              count: (document.getElementById('ide-sidebar-count')?.textContent || '').trim(),
+              titleWhole: titleSpans.length > 0 && titleSpans.every((s) => s.scrollWidth <= s.clientWidth + 1),
+              oneLine: tops.length >= 3 && Math.max(...tops) - Math.min(...tops) <= 3,
+              noSpill: Boolean(hdr && hdr.scrollWidth <= hdr.clientWidth + 1)
+            }
+          };
+          pill()?.click();
+          await sleep(60);
+          document.getElementById('ide-smart-fold-btn')?.click();
+          await sleep(60);
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          fold57,
+          {
+            foldedBySmartFold: true,
+            openedByDrafts: true,
+            b: true,
+            header: { pillOn: true, smartFoldOn: true, smartFoldWordHidden: true, count: '74', titleWhole: true, oneLine: true, noSpill: true }
+          },
+          `#57 the Drafts filter opens a group Smart Fold folded; header with both on: ${JSON.stringify(fold57)}`
+        );
+
+        // 12. "Archive closed" never sweeps up a drafted chat, and archives exactly the chats its button counted
+        const arch57 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const raw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const next = JSON.parse(raw); next.items = next.items || {};
+          next.items['p57-f0'] = { text: 'Draft in a closed, idle chat', refs: [], at: Date.now() };
+          const nr = JSON.stringify(next);
+          localStorage.setItem('theo_composer_drafts_v1', nr);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: raw, newValue: nr }));
+          await sleep(200);
+          const btn = document.querySelector('#ide-sidebar-tree .ide-tree-group[data-ide-group="ungrouped"] [data-group-act="archive-closed"]');
+          const shown = String(btn?.dataset.archiveIds || '').split(',').filter(Boolean);
+          const tipCount = Number((String(btn?.dataset.microTip || '').match(/Archive (\\d+)/) || [])[1] || 0);
+          window.__theoLastQuarantinedCmd = null;
+          btn?.click();
+          const cmd = window.__theoLastQuarantinedCmd || {};
+          const ids = Array.isArray(cmd.ids) ? cmd.ids : [];
+          return {
+            button: Boolean(btn),
+            draftedSkipped: !ids.includes('p57-f0') && !shown.includes('p57-f0'),
+            fillerTaken: ids.includes('p57-f1'),
+            openSkipped: !ids.includes('p57-c'),
+            sameAsCounted: ids.length === tipCount && ids.length === shown.length && ids.every((id) => shown.includes(id)),
+            draftKept: Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p57-f0"]'))
+          };
+        })()`);
+        assert.deepStrictEqual(
+          arch57,
+          { button: true, draftedSkipped: true, fillerTaken: true, openSkipped: true, sameAsCounted: true, draftKept: true },
+          `#57 Archive closed skips drafted chats and archives what it counted: ${JSON.stringify(arch57)}`
+        );
+        console.log('[PASS] Adversarial #57: v149 Drafts out of sight (folded group count without the open chat, Smart Fold keeps drafted chats, SESSIONS Drafts pill and filter that ends with the last draft, phone Drafts · N, Active gives way)');
+      } finally {
+        srv.mockStatePayload = null;
+        srv.mockThreadHandler = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          sessionStorage.removeItem('__theo_test_keep_drafts');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_outbox_v1');
         })()`).catch(() => {});
       }
     }

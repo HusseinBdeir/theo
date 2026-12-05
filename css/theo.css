@@ -2026,6 +2026,30 @@ html[data-theme="light"] .group-pin-badge {
   border-color: var(--brass-line);
 }
 
+/* Unsent drafts in a collapsed group (v149): muted like the row pencil, so it reads as a note beside the
+   running, unread and pinned badges. */
+.group-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6.5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1;
+  background: var(--tint-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.group-draft-badge svg {
+  width: 10.5px;
+  height: 10.5px;
+  flex-shrink: 0;
+}
+
 .group-count-pill {
   font-size: var(--fs-xs);
   font-weight: 700;
@@ -8606,6 +8630,28 @@ html[data-theme="light"] .ide-group-pin-badge {
   border-color: var(--brass-line);
 }
 
+.ide-group-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 1;
+  background: var(--tint-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ide-group-draft-badge svg {
+  width: 9.5px;
+  height: 9.5px;
+  flex-shrink: 0;
+}
+
 .ide-tree-group-items {
   display: flex;
   flex-direction: column;
@@ -13260,7 +13306,14 @@ html[data-theme="light"] .sb-q-btn.primary {
   flex-shrink: 0;
 }
 
+.ide-group-draft-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .ide-group-unread-slot:empty,
+.ide-group-draft-slot:empty,
 .ide-group-pin-slot:empty {
   display: none;
 }
@@ -13286,10 +13339,24 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 .ide-hide-desktop-chip.active,
-.ide-smart-fold-chip.active {
+.ide-smart-fold-chip.active,
+.ide-drafts-chip.active {
   background: var(--tint-2);
   border-color: var(--border-strong);
   color: var(--text-heading);
+}
+
+/* SESSIONS header Drafts pill (v149): pencil, word and count; shown only while drafts exist or its filter is on. */
+.ide-drafts-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ide-drafts-chip .ui-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
 }
 
 .md-h2 {
@@ -14208,7 +14275,8 @@ html[data-theme="dark"] .btn-approve {
   }
 
   .ide-side-summary .ide-link-pill.ide-hide-desktop-chip.active,
-  .ide-side-summary .ide-link-pill.ide-smart-fold-chip.active {
+  .ide-side-summary .ide-link-pill.ide-smart-fold-chip.active,
+  .ide-side-summary .ide-link-pill.ide-drafts-chip.active {
     padding: 1px 6px;
     background: var(--tint-2);
     border: 1px solid var(--border-strong);
@@ -14216,11 +14284,16 @@ html[data-theme="dark"] .btn-approve {
     text-decoration: none;
   }
 
-  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip .ide-smart-fold-label {
+  /* The Drafts pill (v149) takes Smart Fold's word, as Hide Desktop does, and gives up its own beside Hide Desktop,
+     so "SESSIONS" and its count stay whole in the 300 px sidebar. */
+  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip .ide-smart-fold-label,
+  .ide-side-summary-right:has(#ide-drafts-chip:not([hidden])) .ide-smart-fold-chip .ide-smart-fold-label,
+  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-drafts-chip .ide-drafts-chip-lbl {
     display: none;
   }
 
-  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip {
+  .ide-side-summary-right:has(#ide-hide-desktop-chip:not([hidden])) .ide-smart-fold-chip,
+  .ide-side-summary-right:has(#ide-drafts-chip:not([hidden])) .ide-smart-fold-chip {
     width: 20px;
     height: 20px;
     padding: 0;
@@ -15802,6 +15875,14 @@ html[data-theme="dark"] #view-chat .turn-bubble.assistant {
   background: color-mix(in srgb, var(--brass) 14%, transparent);
   border-color: var(--brass);
   color: var(--text-heading);
+}
+
+/* Drafts · N (v149) on the phone Sessions toolbar; below 480 px the word goes and the pencil carries it, so the
+   search field keeps its width beside Active · N. */
+@media (max-width: 479px) {
+  .sess-drafts-toggle-label {
+    display: none;
+  }
 }
 
 .sess-action-icon-only {

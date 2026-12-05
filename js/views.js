@@ -1970,7 +1970,7 @@
         <button type="button" class="group-act-btn" data-group-act="delete" data-group-id="${S.esc(id)}" data-group-name="${S.esc(name)}" data-micro-tip="Delete group" aria-label="Delete group">✕</button>
       `
       : archivableIds.length > 0
-        ? `<button type="button" class="group-act-btn" data-group-act="archive-closed" data-micro-tip="Archive ${archivableIds.length} closed idle sessions" aria-label="Archive ${archivableIds.length} closed idle sessions">Archive closed (${archivableIds.length})</button>`
+        ? `<button type="button" class="group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Archive ${archivableIds.length} closed idle sessions" aria-label="Archive ${archivableIds.length} closed idle sessions">Archive closed (${archivableIds.length})</button>`
         : '';
 
     const workBadgeHtml = S.renderCollapsedGroupWorkingBadgeHtml(
@@ -1987,6 +1987,9 @@
       'group-unread-dot',
       id
     );
+    const draftBadgeHtml = S.renderCollapsedGroupDraftBadgeHtml
+      ? S.renderCollapsedGroupDraftBadgeHtml(items, isCollapsed, 'group-draft-badge', id)
+      : '';
     const pinBadgeHtml = S.renderCollapsedGroupPinBadgeHtml(items, isCollapsed, 'group-pin-badge');
 
     return `
@@ -1996,7 +1999,7 @@
             <svg class="group-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
             <span class="group-color-dot ${S.esc(color)}"></span>
             <span class="group-title">${S.esc(name)}</span>
-            ${workBadgeHtml}${unreadBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
+            ${workBadgeHtml}${unreadBadgeHtml}${draftBadgeHtml}${pinBadgeHtml}<span class="group-count-pill tabular">${items.length}</span>
           </button>
           <div class="session-group-actions">
             ${actionsHtml}
@@ -2142,6 +2145,33 @@
       activeToggleBtn.classList.toggle('active', activeOn);
       activeToggleBtn.setAttribute('aria-pressed', activeOn ? 'true' : 'false');
     }
+    // Drafts · N (v149): shown while a chat other than the open one holds an unsent draft, or while the filter is
+    // on; N counts every chat the filter lists. The filter ends by itself with the last draft in the whole list,
+    // counted across providers, hosts and hidden Desktop chats so a narrower view never switches it off for good
+    // (kept while rows have not arrived yet).
+    const isDraftSessRow = (r) => Boolean(r && r.id && !r.archived && S.sessionHasComposerDraft?.(r.id));
+    const draftChipCount = provRows.filter(isDraftSessRow).length;
+    const leftBehindDraftCount = provRows.filter((r) => isDraftSessRow(r) && S.isLeftBehindDraft?.(r.id)).length;
+    const everyLiveSessRow = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived);
+    const sessDraftsAnywhere = everyLiveSessRow.some(isDraftSessRow);
+    if (S.prefs.sessDraftsOnly && everyLiveSessRow.length > 0 && !sessDraftsAnywhere) {
+      S.prefs.sessDraftsOnly = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    const draftsToggleBtn = S.$('btn-sess-drafts-toggle');
+    if (draftsToggleBtn) {
+      const draftsOn = Boolean(S.prefs.sessDraftsOnly);
+      draftsToggleBtn.hidden = !(leftBehindDraftCount > 0 || draftsOn);
+      draftsToggleBtn.classList.toggle('active', draftsOn);
+      draftsToggleBtn.setAttribute('aria-pressed', draftsOn ? 'true' : 'false');
+      draftsToggleBtn.dataset.microTip = draftsOn
+        ? 'Show all chats'
+        : draftChipCount === 1
+          ? 'Show the chat with an unsent draft'
+          : `Show the ${draftChipCount} chats with unsent drafts`;
+      const draftsCntEl = S.$('sess-drafts-count');
+      if (draftsCntEl) draftsCntEl.textContent = String(draftChipCount);
+    }
     const filterBtnEl = S.$('btn-sess-filter');
     if (filterBtnEl) {
       const hasStatusOrHost =
@@ -2184,6 +2214,7 @@
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
+        if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
         if (smartFoldActive && !S.isRowOpenInSmartFold(r)) return false;
       }
       if (q) {
@@ -2246,6 +2277,7 @@
       q ||
         S.prefs.sessStatus !== 'all' ||
         Boolean(S.prefs.sessActiveOnly) ||
+        Boolean(S.prefs.sessDraftsOnly) ||
         hasDeviceFilter
     );
     const hasVisibleSmartFoldEmptyGroup = Boolean(
@@ -2269,11 +2301,15 @@
             ? tsState.includeOutput
               ? 'No matches in session titles or conversations.'
               : 'No matches in session titles or messages.'
-            : smartFoldActive && S.prefs.sessStatus === 'all' && !S.prefs.sessActiveOnly && !q
+            : smartFoldActive && S.prefs.sessStatus === 'all' && !S.prefs.sessActiveOnly && !S.prefs.sessDraftsOnly && !q
               ? 'No open session tabs.'
               : S.prefs.sessActiveOnly && S.prefs.sessStatus === 'all' && !q
                 ? 'No active sessions right now.'
-                : 'No sessions match the current filter.';
+                : S.prefs.sessDraftsOnly && S.prefs.sessStatus === 'all' && !q
+                  ? sessDraftsAnywhere
+                    ? 'No unsent drafts here · Other providers, hosts or hidden Desktop chats hold some.'
+                    : 'No unsent drafts.'
+                  : 'No sessions match the current filter.';
       const footerOnlyHtml = showContentSearch
         ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
         : '';
@@ -2342,6 +2378,7 @@
 
       const ungroupedItems = filtered.filter((r) => !r.group || !groupIds.has(r.group));
       if (ungroupedItems.length > 0) {
+        // Matches the archive-closed handler in js/app.js, drafted chats left out (v149).
         const archivableIds = ungroupedItems
           .filter(
             (r) =>
@@ -2350,7 +2387,8 @@
               !S.isSessionOpenTab(r) &&
               r.status !== 'working' &&
               r.status !== 'waiting' &&
-              !r.unread
+              !r.unread &&
+              !isDraftSessRow(r)
           )
           .map((r) => r.id);
         const manualUgCollapsed = sessFilterActive ? false : isSessionGroupCollapsed('ungrouped', false);
@@ -3299,6 +3337,16 @@
     if (e.target.closest('#btn-sess-active-toggle')) {
       e.preventDefault();
       S.prefs.sessActiveOnly = !Boolean(S.prefs.sessActiveOnly);
+      // Active and Drafts are one-or-the-other, so turning one on never leaves the other quietly narrowing the list.
+      if (S.prefs.sessActiveOnly) S.prefs.sessDraftsOnly = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderSessionsView();
+      return true;
+    }
+    if (e.target.closest('#btn-sess-drafts-toggle')) {
+      e.preventDefault();
+      S.prefs.sessDraftsOnly = !Boolean(S.prefs.sessDraftsOnly);
+      if (S.prefs.sessDraftsOnly) S.prefs.sessActiveOnly = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       renderSessionsView();
       return true;
@@ -3318,6 +3366,7 @@
       S.prefs.sessProvider = 'all';
       S.prefs.sessStatus = 'all';
       S.prefs.sessActiveOnly = false;
+      S.prefs.sessDraftsOnly = false;
       S.prefs.selectedDeviceFilter = 'all';
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       const sInput = S.$('sess-search-input');

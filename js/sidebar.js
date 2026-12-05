@@ -823,6 +823,8 @@
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
   const lastRenderedSmartFoldOpenIds = new Set();
+  // Rows the Drafts filter drew last time (v149), kept while the pointer is in the tree (see renderIdeSidebar).
+  const lastRenderedDraftsFilterIds = new Set();
   const sessionCreatedGroupIds = new Set();
 
   function isSmartFoldEnabled() {
@@ -929,7 +931,9 @@
     const isRenamingThisSession = Boolean(
       activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id
     );
-    if (isSessionOpenTab(r) || isRowSelectedInSmartFold(r) || isRenamingThisSession) {
+    // A chat holding an unsent draft stays in view (v149): Smart Fold would otherwise hide it once its tab is
+    // closed, and the draft's pencil with it.
+    if (isSessionOpenTab(r) || isRowSelectedInSmartFold(r) || isRenamingThisSession || hasSessionDraft(r.id)) {
       return true;
     }
     if (
@@ -1856,6 +1860,30 @@
     return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}"><span class="${dotClsName}" aria-hidden="true"></span><span class="group-unread-cnt">${cnt}</span></span>`;
   }
 
+  // Unsent drafts inside a collapsed group (v149): the rows that carry the v147 pencil are out of sight, so the
+  // header says how many there are. Muted like the row mark; archived chats do not count, and neither does the
+  // open chat: its draft is in the composer in front of you, and counting it would flash the badge with every
+  // prompt typed.
+  function countCollapsedGroupDrafts(items, isCollapsed, secKey = '') {
+    if (!isCollapsed || secKey === 'archived' || !Array.isArray(items) || items.length === 0) return 0;
+    let cnt = 0;
+    for (const r of items) {
+      if (r && r.id && !r.archived && isLeftBehindDraft(r.id)) cnt += 1;
+    }
+    return cnt;
+  }
+
+  function collapsedGroupDraftTip(cnt) {
+    return cnt === 1 ? '1 unsent draft' : `${cnt} unsent drafts`;
+  }
+
+  function renderCollapsedGroupDraftBadgeHtml(items, isCollapsed, clsName, secKey = '') {
+    const cnt = countCollapsedGroupDrafts(items, isCollapsed, secKey);
+    if (cnt <= 0) return '';
+    const tip = collapsedGroupDraftTip(cnt);
+    return `<span class="${clsName} tabular" role="img" aria-label="${tip}" data-micro-tip="${tip}">${S.UI_ICONS.pencil}<span class="group-draft-cnt">${cnt}</span></span>`;
+  }
+
   function renderCollapsedGroupPinBadgeHtml(items, isCollapsed, clsName) {
     if (!isCollapsed || !Array.isArray(items) || items.length === 0) return '';
     const cnt = items.filter((r) => r && r.id && S.isRowPinned(r)).length;
@@ -2009,8 +2037,46 @@
     }
   }
 
+  // A draft left in a chat other than the one open in the composer (v149).
+  function isLeftBehindDraft(id) {
+    const clean = String(id || '').trim();
+    if (!clean || !hasSessionDraft(clean)) return false;
+    return isNewSessionMode() || clean !== String(S.prefs.selectedThreadId || '').trim();
+  }
+
   function renderDraftMarkHtml() {
     return `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>`;
+  }
+
+  // SESSIONS header Drafts pill (v149): shown while a chat other than the open one holds an unsent draft, or while
+  // its filter is on (typing in the open chat alone never brings it up). Its number is every chat the filter lists,
+  // the open one included. Pressing it lists just those chats, whatever the groups' fold or Smart Fold; pressing
+  // again shows all.
+  function syncIdeDraftsChip(count, leftBehindCount) {
+    const chip = S.$('ide-drafts-chip');
+    if (!chip) return;
+    const on = S.prefs.sidebarFilter === 'drafts';
+    const show = leftBehindCount > 0 || on;
+    if (chip.hidden === show) chip.hidden = !show;
+    chip.classList.toggle('active', on);
+    const pressed = on ? 'true' : 'false';
+    if (chip.getAttribute('aria-pressed') !== pressed) chip.setAttribute('aria-pressed', pressed);
+    const cntTxt = count > 99 ? '99' : String(count);
+    const cntEl = chip.querySelector('.ide-drafts-chip-cnt');
+    if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt;
+    const tip = on
+      ? 'Show all chats'
+      : count === 1
+        ? 'Show the chat with an unsent draft'
+        : `Show the ${count} chats with unsent drafts`;
+    if (chip.dataset.microTip !== tip) chip.dataset.microTip = tip;
+    if (chip.getAttribute('aria-label') !== tip) chip.setAttribute('aria-label', tip);
+  }
+
+  function toggleSidebarDraftsFilter() {
+    S.prefs.sidebarFilter = S.prefs.sidebarFilter === 'drafts' ? 'all' : 'drafts';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    renderIdeSidebar();
   }
 
   // Adds or removes the mark right before the row's title without touching anything else in the row.
@@ -2256,6 +2322,7 @@
               <span class="ide-tree-group-name"></span>
               <span class="ide-group-work-slot"></span>
               <span class="ide-group-unread-slot"></span>
+              <span class="ide-group-draft-slot"></span>
               <span class="ide-group-pin-slot"></span>
             </button>
             <div class="ide-tree-group-acts"></div>
@@ -2340,6 +2407,33 @@
             if (cntEl) cntEl.textContent = String(unreadCnt);
           }
           unreadSlot.dataset.unreadSig = wantUnreadSig;
+        }
+        // Patched in place like the unread slot: the header button is never rebuilt, so a press on it is not lost.
+        let draftSlot = hdrBtn.querySelector('.ide-group-draft-slot');
+        if (!draftSlot) {
+          draftSlot = document.createElement('span');
+          draftSlot.className = 'ide-group-draft-slot';
+          hdrBtn.insertBefore(draftSlot, pinSlot || null);
+        }
+        const draftCnt = countCollapsedGroupDrafts(spec.items, spec.collapsed, spec.key);
+        const wantDraftSig = draftCnt > 0 ? String(draftCnt) : '';
+        if (!wantDraftSig) {
+          if (draftSlot.dataset.draftSig) {
+            draftSlot.dataset.draftSig = '';
+            draftSlot.innerHTML = '';
+          }
+        } else if (draftSlot.dataset.draftSig !== wantDraftSig) {
+          const draftTip = collapsedGroupDraftTip(draftCnt);
+          const badgeEl = draftSlot.querySelector('.ide-group-draft-badge');
+          if (!badgeEl) {
+            draftSlot.innerHTML = renderCollapsedGroupDraftBadgeHtml(spec.items, spec.collapsed, 'ide-group-draft-badge', spec.key);
+          } else {
+            badgeEl.setAttribute('aria-label', draftTip);
+            badgeEl.dataset.microTip = draftTip;
+            const cntEl = badgeEl.querySelector('.group-draft-cnt');
+            if (cntEl) cntEl.textContent = String(draftCnt);
+          }
+          draftSlot.dataset.draftSig = wantDraftSig;
         }
         const wantPinHtml = renderCollapsedGroupPinBadgeHtml(
           spec.items,
@@ -3069,6 +3163,24 @@
     const isRowWorking = (r) =>
       !S.isRowHostOffline?.(r) && (r.status === 'working' || S.isSessionActivelyRunning(r.id));
     const isRowNeedsInput = (r) => r.status === 'waiting' || getSessionPendingQuestionCount(r) > 0;
+    // Drafts filter (v149): the filter ends by itself once no chat in the whole list holds a draft (the last one was
+    // sent), counted across providers, hosts and hidden Desktop chats so a narrower view never switches it off for
+    // good. An empty list means rows have not arrived yet, and a pointer in the tree means a press may be under way
+    // (its blur can save the draft that empties the list), so the filter is kept until both have passed.
+    const draftsFreeze = Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename);
+    const draftRowCount = provActiveRows.filter((r) => hasSessionDraft(r.id)).length;
+    const everyLiveRow = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived);
+    const draftsAnywhere = everyLiveRow.some((r) => hasSessionDraft(r.id));
+    if (S.prefs.sidebarFilter === 'drafts' && everyLiveRow.length > 0 && !draftsAnywhere) {
+      if (draftsFreeze) {
+        ideDeferredTreeOrderChanged = true;
+      } else {
+        S.prefs.sidebarFilter = 'all';
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+    }
+    const draftsFilterOn = S.prefs.sidebarFilter === 'drafts';
+    syncIdeDraftsChip(draftRowCount, provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length);
     const filterChipCounts = {
       working: provActiveRows.filter(isRowWorking).length,
       needs_input: provActiveRows.filter(isRowNeedsInput).length,
@@ -3112,6 +3224,7 @@
     const freezeSmartFold = Boolean(smartFoldActive && (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename));
     if (!smartFoldActive) lastRenderedSmartFoldOpenIds.clear();
     const nextSmartFoldOpenIds = new Set();
+    const nextDraftsFilterIds = new Set();
 
     const rawFiltered = filterSourceRows.filter((r) => {
       const rowProv = r.provider === 'claude' ? 'claude' : 'antigravity';
@@ -3120,6 +3233,18 @@
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
       if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r)) return false;
+      if (draftsFilterOn) {
+        // Like Smart Fold's hover freeze: a row drawn last time stays while the pointer is in the tree, so a
+        // draft cleared by a press's blur never pulls a row out from under that press.
+        if (hasSessionDraft(r.id)) {
+          nextDraftsFilterIds.add(r.id);
+        } else if (draftsFreeze && !q && lastRenderedDraftsFilterIds.has(r.id)) {
+          ideDeferredTreeOrderChanged = true;
+          nextDraftsFilterIds.add(r.id);
+        } else {
+          return false;
+        }
+      }
       if (smartFoldActive) {
         if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
@@ -3134,6 +3259,12 @@
     if (smartFoldActive && !freezeSmartFold) {
       lastRenderedSmartFoldOpenIds.clear();
       for (const id of nextSmartFoldOpenIds) lastRenderedSmartFoldOpenIds.add(id);
+    }
+    if (!draftsFilterOn) {
+      lastRenderedDraftsFilterIds.clear();
+    } else if (!draftsFreeze || q) {
+      lastRenderedDraftsFilterIds.clear();
+      for (const id of nextDraftsFilterIds) lastRenderedDraftsFilterIds.add(id);
     }
 
     // When searching (q !== ''), rank by exact match + operational frequency descending (Hard Rule #11).
@@ -3198,7 +3329,11 @@
                 : 'No matches in titles or messages.'
               : smartFoldActive && S.prefs.sidebarFilter === 'all'
                 ? 'No open session tabs · Turn off Smart Fold to view all chats.'
-                : 'No matching sessions.';
+                : S.prefs.sidebarFilter === 'drafts'
+                  ? draftsAnywhere
+                    ? 'No unsent drafts here · Other providers, hosts or hidden Desktop chats hold some.'
+                    : 'No unsent drafts.'
+                  : 'No matching sessions.';
       const footerOnlyHtml = showContentSearch
         ? `<div class="ide-search-band" data-ide-search-band="1">${buildSearchBandHtml({
             query: q,
@@ -3241,9 +3376,11 @@
           S.prefs.sidebarFilter !== 'all'
             ? false
             : S.isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+        // The Drafts filter opens every group it lists, a group folded under Smart Fold included (v149).
         const collapsed = resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
           groupId: g.id,
           smartFoldScope,
+          excluded: draftsFilterOn,
           allowHoverFreeze: true,
           qActive: false
         });
@@ -3278,19 +3415,26 @@
           S.prefs.sidebarFilter !== 'all' ? false : S.isSessionGroupCollapsed('ungrouped', false);
         const ugCollapsed = resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungrouped, {
           smartFoldScope,
+          excluded: draftsFilterOn,
           allowHoverFreeze: true,
           qActive: false
         });
-        const archivableCount = ungrouped.filter(
-          (r) =>
-            r.id &&
-            !r.archived &&
-            !S.isRowPinned(r) &&
-            !isSessionOpenTab(r) &&
-            r.status !== 'working' &&
-            r.status !== 'waiting' &&
-            !r.unread
-        ).length;
+        // Matches the archive-closed handler in js/app.js, drafted chats left out (v149). The button carries the ids
+        // it counted, and the handler archives only those.
+        const archivableIds = ungrouped
+          .filter(
+            (r) =>
+              r.id &&
+              !r.archived &&
+              !S.isRowPinned(r) &&
+              !isSessionOpenTab(r) &&
+              r.status !== 'working' &&
+              r.status !== 'waiting' &&
+              !r.unread &&
+              !hasSessionDraft(r.id)
+          )
+          .map((r) => r.id);
+        const archivableCount = archivableIds.length;
         groupSpecs.push({
           key: 'ungrouped',
           name: 'Ungrouped',
@@ -3299,7 +3443,7 @@
           alwaysShowActions: false,
           actionsHtml:
             archivableCount > 0
-              ? `<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-micro-tip="Archive ${archivableCount} closed idle sessions" aria-label="Archive closed sessions">${S.UI_ICONS.archive}</button>`
+              ? `<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Archive ${archivableCount} closed idle sessions" aria-label="Archive closed sessions">${S.UI_ICONS.archive}</button>`
               : ''
         });
       }
@@ -4340,6 +4484,8 @@
     getSessionReleaseMark,
     isRowOpenInSmartFold,
     isSessionCreatedGroup,
+    isLeftBehindDraft,
+    toggleSidebarDraftsFilter,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
     countCollapsedGroupUnread,
@@ -4365,6 +4511,7 @@
     reconcilePendingNewSessionBind,
     removeEditorTabIds,
     renderAddAccountTrayHtml,
+    renderCollapsedGroupDraftBadgeHtml,
     renderCollapsedGroupPinBadgeHtml,
     renderCollapsedGroupUnreadBadgeHtml,
     renderCollapsedGroupWorkingBadgeHtml,
