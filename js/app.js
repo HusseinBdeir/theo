@@ -8533,7 +8533,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=144', { updateViaCache: 'none' })
+        .register('sw.js?v=145', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8903,6 +8903,10 @@
           }
         }, 1100);
       }
+      // Quiet Host pills count down their 2 h and turn off at the end even when no host frame arrives.
+      setInterval(() => {
+        if (!document.hidden) S.refreshQuietHostPills?.();
+      }, 20000);
       registerServiceWorker();
     }
   }
@@ -8928,6 +8932,8 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
+          getEffectiveQuietHostInfo: (dev) => S.getEffectiveQuietHostInfo?.(dev),
           syncData: (opts) => S.syncData?.(opts),
           clearPairingForTest: () => {
             prefs.edgeAccessKey = ''; prefs.cloudKey = ''; prefs.cloudUrl = '';

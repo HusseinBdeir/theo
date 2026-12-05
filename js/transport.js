@@ -628,42 +628,151 @@
 
   let quietHostsState = {};
   const pendingQuietHostOverrides = new Map();
+  // Quiet Host ends by itself 2 h after it is turned on (theo-hub unsaved-work.js QUIET_HOST_DURATION_MS). The Store
+  // entry carries no end of its own: it ends 2 h after its `updatedAt`; a host also reports its exact end
+  // (`hostPower.quietExpiresAt`). A passed end reads as off here even while the PC is asleep and has not said so.
+  const QUIET_HOST_DURATION_MS = 2 * 60 * 60 * 1000;
 
   function cleanQuietHostEntry(raw, fallbackAt = 0) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.enabled !== 'boolean') {
       return null;
     }
     const rawTs = Number(raw.updatedAt || fallbackAt || 0);
+    const rawEnd = Number(raw.expiresAt || 0);
     return {
       enabled: Boolean(raw.enabled),
       updatedAt: Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0,
+      expiresAt: raw.enabled && Number.isFinite(rawEnd) && rawEnd > 0 ? Math.floor(rawEnd) : 0,
       updatedBy: String(raw.updatedBy || '').trim().slice(0, 80),
       reason: String(raw.reason || '').trim().slice(0, 80)
     };
   }
 
+  function quietEndFor(stampMs, sentEndMs) {
+    const at = Math.max(0, Math.floor(Number(stampMs || 0) || 0));
+    const sent = Math.max(0, Math.floor(Number(sentEndMs || 0) || 0));
+    const fromStamp = at > 0 ? at + QUIET_HOST_DURATION_MS : 0;
+    if (sent > 0 && fromStamp > 0) return Math.min(sent, fromStamp);
+    return sent || fromStamp;
+  }
+
   function getEffectiveQuietHostInfo(device) {
     const devId = String(device?.id || '').trim();
-    if (!devId) return { quietHost: false, quietUpdatedAt: 0 };
+    if (!devId) return { quietHost: false, quietUpdatedAt: 0, quietExpiresAt: 0 };
+    const now = Date.now();
     const hp = device?.hostPower && typeof device.hostPower === 'object' ? device.hostPower : null;
     const srvEnabled = Boolean(hp?.quietHost);
     const srvTs = Math.max(0, Math.floor(Number(hp?.quietUpdatedAt || 0) || 0));
+    const srvEnd = srvEnabled ? quietEndFor(srvTs, hp?.quietExpiresAt) : 0;
+    // A host that reports Quiet ON itself but not `quietExpirySupported` runs a build that never ends it: show it on,
+    // with no countdown, so a tap sends the off it needs instead of a second on.
+    const legacyHost = Boolean(hp && srvEnabled && srvTs > 0 && hp.quietExpirySupported !== true);
     const docEntry = quietHostsState[devId] || null;
     const docTs = docEntry ? Math.max(0, Math.floor(Number(docEntry.updatedAt || 0) || 0)) : 0;
-    let bestEnabled = docEntry && docTs >= srvTs ? Boolean(docEntry.enabled) : srvEnabled;
+    const useDoc = Boolean(docEntry && docTs >= srvTs);
+    let bestEnabled = useDoc ? Boolean(docEntry.enabled) : srvEnabled;
     let bestTs = Math.max(srvTs, docTs);
+    let bestEnd = 0;
+    if (bestEnabled) {
+      // Same stamp on both: the host's own end wins over the one worked out from the stamp.
+      bestEnd = useDoc
+        ? docTs === srvTs && srvEnabled && Number(hp?.quietExpiresAt || 0) > 0
+          ? srvEnd
+          : quietEndFor(docTs, docEntry.expiresAt)
+        : srvEnd;
+    }
     const pend = pendingQuietHostOverrides.get(devId);
+    let pendApplied = false;
     if (pend) {
-      const expired = Date.now() - Number(pend.setAt || 0) >= 15000;
+      const expired = now - Number(pend.setAt || 0) >= 15000;
       const superseded = bestTs >= Number(pend.updatedAt || 0) && bestEnabled === Boolean(pend.enabled);
       if (expired || superseded) {
         pendingQuietHostOverrides.delete(devId);
       } else {
+        pendApplied = true;
         bestEnabled = Boolean(pend.enabled);
         bestTs = Math.max(bestTs, Number(pend.updatedAt || 0));
+        bestEnd = bestEnabled ? Number(pend.expiresAt || 0) || now + QUIET_HOST_DURATION_MS : 0;
       }
     }
-    return { quietHost: Boolean(bestEnabled), quietUpdatedAt: bestTs };
+    if (legacyHost && bestEnabled && !pendApplied) bestEnd = 0;
+    // A stamp from a clock that runs ahead never shows more than the full 2 h left.
+    if (bestEnabled && bestEnd > 0) bestEnd = Math.min(bestEnd, now + QUIET_HOST_DURATION_MS);
+    if (bestEnabled && bestEnd > 0 && now >= bestEnd) {
+      bestEnabled = false;
+      bestEnd = 0;
+    }
+    return { quietHost: Boolean(bestEnabled), quietUpdatedAt: bestTs, quietExpiresAt: bestEnabled ? bestEnd : 0 };
+  }
+
+  // hostPower arrives in parts (snapshots, frames, this phone's own taps): an end is kept only with the stamp it came
+  // with, so a newer stamp from a host build that sends no end never inherits an older end.
+  function mergeHostPowerParts(prev, next) {
+    const base = prev && typeof prev === 'object' ? prev : {};
+    if (!next || typeof next !== 'object') return { ...base };
+    const merged = { ...base, ...next };
+    if (
+      next.quietExpiresAt === undefined &&
+      next.quietUpdatedAt !== undefined &&
+      Number(next.quietUpdatedAt || 0) !== Number(base.quietUpdatedAt || 0)
+    ) {
+      merged.quietExpiresAt = 0;
+    }
+    return merged;
+  }
+
+  function formatQuietHostLeft(ms) {
+    const mins = Math.max(0, Math.ceil(Number(ms || 0) / 60000));
+    if (mins < 1) return '<1m';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+  }
+
+  // Time left on a device's Quiet Host ('' when off), from the merged `hostPower` getUnifiedFleetDevices builds.
+  function quietHostLeftText(device) {
+    const hp = device?.hostPower || null;
+    if (!hp?.quietHost) return '';
+    const end = Number(hp.quietExpiresAt || 0);
+    return end > 0 ? formatQuietHostLeft(end - Date.now()) : '';
+  }
+
+  function quietPillLabel(device, variant = 'strip') {
+    const on = Boolean(device?.hostPower?.quietHost);
+    const left = quietHostLeftText(device);
+    if (variant === 'modal') return on ? `Quiet ON${left ? ` · ${left}` : ''}` : 'Quiet';
+    return on && left ? `Quiet ${left}` : 'Quiet';
+  }
+
+  function quietPillAria(device) {
+    const name = String(device?.name || device?.id || 'host');
+    if (!device?.hostPower?.quietHost) return `Enable Quiet Host for ${name} for 2 hours`;
+    const left = quietHostLeftText(device);
+    return `Disable Quiet Host for ${name}${left ? ` (ends by itself in ${left})` : ''}`;
+  }
+
+  // Counts every Quiet pill down in place (hidden ones too: the account modal keeps its pills while closed) and turns
+  // a pill whose 2 h ran out off where it stands; never a full redraw. True when a pill changed on or off.
+  function refreshQuietHostPills() {
+    if (typeof document === 'undefined') return false;
+    const pills = document.querySelectorAll('[data-quiet-toggle]');
+    if (!pills.length) return false;
+    const byId = new Map(getUnifiedFleetDevices().filter((d) => d && d.id).map((d) => [d.id, d]));
+    let moved = false;
+    pills.forEach((btn) => {
+      const dev = byId.get(btn.dataset.quietToggle || '');
+      if (!dev) return;
+      const on = Boolean(dev.hostPower?.quietHost);
+      if ((btn.getAttribute('aria-pressed') === 'true') !== on) {
+        moved = true;
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.classList.toggle('active', on);
+      }
+      const label = quietPillLabel(dev, btn.dataset.quietVariant || 'strip');
+      if (btn.textContent !== label) btn.textContent = label;
+      btn.setAttribute('aria-label', quietPillAria(dev));
+    });
+    return moved;
   }
 
   function formatHostPowerBadge(device) {
@@ -683,7 +792,16 @@
       if (!id || !entry) return;
       const prev = quietHostsState[id];
       if (!prev || entry.updatedAt >= Number(prev.updatedAt || 0)) {
-        if (!prev || prev.enabled !== entry.enabled || prev.updatedAt !== entry.updatedAt) {
+        // The Store copy of the same stamp carries no end: keep the one a host or this phone already gave.
+        if (entry.enabled && !entry.expiresAt && prev && prev.enabled && prev.updatedAt === entry.updatedAt) {
+          entry.expiresAt = Number(prev.expiresAt || 0);
+        }
+        if (
+          !prev ||
+          prev.enabled !== entry.enabled ||
+          prev.updatedAt !== entry.updatedAt ||
+          Number(prev.expiresAt || 0) !== entry.expiresAt
+        ) {
           quietHostsState = { ...quietHostsState, [id]: entry };
           changed = true;
         }
@@ -694,12 +812,12 @@
       }
       if (hpObj && typeof hpObj === 'object') {
         if (S.appState?.device?.id === id) {
-          S.appState.device = { ...S.appState.device, hostPower: { ...(S.appState.device.hostPower || {}), ...hpObj } };
+          S.appState.device = { ...S.appState.device, hostPower: mergeHostPowerParts(S.appState.device.hostPower, hpObj) };
           changed = true;
         }
         const curFleet = fleetDevicesMap.get(id);
         if (curFleet) {
-          fleetDevicesMap.set(id, { ...curFleet, hostPower: { ...(curFleet.hostPower || {}), ...hpObj } });
+          fleetDevicesMap.set(id, { ...curFleet, hostPower: mergeHostPowerParts(curFleet.hostPower, hpObj) });
           changed = true;
         }
       }
@@ -746,6 +864,14 @@
       opts.fromOutbox && Number(opts.createdAt || 0) > 0
         ? Math.floor(Number(opts.createdAt))
         : Math.max(Date.now(), curTs + 1);
+    // The 2 h run from the tap on this phone's clock (`now` may sit ahead of it to beat a skewed peer stamp).
+    const expiresAt = nextEnabled
+      ? opts.fromOutbox && Number(opts.expiresAt || 0) > 0
+        ? Math.floor(Number(opts.expiresAt))
+        : opts.fromOutbox && Number(opts.createdAt || 0) > 0
+          ? Math.floor(Number(opts.createdAt)) + QUIET_HOST_DURATION_MS
+          : Date.now() + QUIET_HOST_DURATION_MS
+      : 0;
 
     if (!opts.fromOutbox) {
       S.outbox = (Array.isArray(S.outbox) ? S.outbox : []).filter(
@@ -753,10 +879,10 @@
       );
       S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
       renderOutboxBadge();
-      pendingQuietHostOverrides.set(preferred, { enabled: nextEnabled, updatedAt: now, setAt: Date.now() });
+      pendingQuietHostOverrides.set(preferred, { enabled: nextEnabled, updatedAt: now, expiresAt, setAt: Date.now() });
       quietHostsState = {
         ...quietHostsState,
-        [preferred]: { enabled: nextEnabled, updatedAt: now, updatedBy: 'THEO Remote', reason: 'desk' }
+        [preferred]: { enabled: nextEnabled, updatedAt: now, expiresAt, updatedBy: 'THEO Remote', reason: 'desk' }
       };
       if (S.appState?.device?.id === preferred) {
         S.appState.device = {
@@ -764,7 +890,8 @@
           hostPower: {
             ...(S.appState.device.hostPower || { onBattery: false, acOnline: true, batteryPct: null, charging: false }),
             quietHost: nextEnabled,
-            quietUpdatedAt: now
+            quietUpdatedAt: now,
+            quietExpiresAt: expiresAt
           }
         };
       }
@@ -775,16 +902,19 @@
           hostPower: {
             ...(curFleet.hostPower || { onBattery: false, acOnline: true, batteryPct: null, charging: false }),
             quietHost: nextEnabled,
-            quietUpdatedAt: now
+            quietUpdatedAt: now,
+            quietExpiresAt: expiresAt
           }
         });
       }
       persistCache();
       S.renderAll();
+      // renderAll does not redraw the account modal: bring its pills (and any other) up to date at once.
+      refreshQuietHostPills();
       S.haptic(18);
       if (!opts.silent) {
         const hostName = String(targetDev.name || preferred);
-        S.showToast(`${hostName}: Quiet Host ${nextEnabled ? 'ON (1 browser lane)' : 'OFF (AC normal)'}`);
+        S.showToast(`${hostName}: Quiet Host ${nextEnabled ? 'ON for 2h (1 browser lane, ends by itself)' : 'OFF (AC normal)'}`);
       }
     }
 
@@ -840,6 +970,7 @@
       enabled: nextEnabled,
       alreadyStored: storePatched,
       updatedAt: now,
+      expiresAt,
       updatedBy: 'THEO Remote',
       reason: 'desk'
     };
@@ -855,6 +986,7 @@
       targetDeviceId: preferred,
       enabled: nextEnabled,
       updatedAt: now,
+      expiresAt,
       alreadyStored: storePatched,
       updatedBy: 'THEO Remote',
       reason: 'desk',
@@ -879,6 +1011,7 @@
           enabled: nextEnabled,
           createdAt: now,
           updatedAt: now,
+          expiresAt,
           status: 'pending'
         }
       ];
@@ -896,6 +1029,12 @@
     const qDevId = btn?.dataset?.quietToggle || '';
     const fleetDev = getUnifiedFleetDevices().find((d) => d && d.id === qDevId) || { id: qDevId };
     const curOn = Boolean(getEffectiveQuietHostInfo(fleetDev).quietHost);
+    // A pill still drawn ON after its 2 h ran out (it counts down every 20 s): the tap meant off, and off it already
+    // is. Redraw the pills; never send an on.
+    if (!curOn && btn?.getAttribute?.('aria-pressed') === 'true') {
+      refreshQuietHostPills();
+      return { ok: true, mode: 'already_off', deviceId: qDevId, enabled: false };
+    }
     return setQuietHostRemote(qDevId, !curOn);
   }
 
@@ -939,7 +1078,7 @@
           : prev.hostHealth || null;
       const nextHostPower =
         d.hostPower && typeof d.hostPower === 'object'
-          ? { ...(prev.hostPower || {}), ...d.hostPower }
+          ? mergeHostPowerParts(prev.hostPower, d.hostPower)
           : prev.hostPower || null;
       fleetDevicesMap.set(d.id, {
         ...prev,
@@ -995,7 +1134,9 @@
           batteryPct: null,
           charging: false,
           ...(d.hostPower || {}),
-          ...(qInfo ? { quietHost: qInfo.quietHost, quietUpdatedAt: qInfo.quietUpdatedAt } : {})
+          ...(qInfo
+            ? { quietHost: qInfo.quietHost, quietUpdatedAt: qInfo.quietUpdatedAt, quietExpiresAt: qInfo.quietExpiresAt }
+            : {})
         }
       };
     });
@@ -4389,10 +4530,16 @@
         if (itemTs > 0 && itemTs < curQTs) {
           continue;
         }
+        // An on whose 2 h ran out while it sat in the outbox is dropped: storing it would show an old host Quiet ON.
+        const itemEnd = Number(item.expiresAt || 0) || (itemTs > 0 ? itemTs + QUIET_HOST_DURATION_MS : 0);
+        if (item.enabled && itemEnd > 0 && itemEnd <= Date.now()) {
+          continue;
+        }
         await S.setQuietHostRemote?.(item.targetDeviceId, item.enabled, {
           fromOutbox: true,
           silent: true,
-          createdAt: itemTs
+          createdAt: itemTs,
+          expiresAt: Number(item.expiresAt || 0)
         });
         continue;
       }
@@ -6339,6 +6486,10 @@
     getCachedInlineImageUrl,
     getEdgeStoreKeyHex,
     getEffectiveQuietHostInfo,
+    quietPillLabel,
+    quietPillAria,
+    quietHostLeftText,
+    refreshQuietHostPills,
     getFleetStalledWtCount,
     getUnifiedFleetDevices,
     handleAccountSignInAct,

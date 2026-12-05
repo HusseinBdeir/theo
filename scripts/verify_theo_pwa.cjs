@@ -18978,14 +18978,14 @@ async function main() {
           name: 'Office Desktop',
           online: true,
           local: true,
-          hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: Date.now() }
+          hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietExpirySupported: true, quietHost: hostQuiet49, quietUpdatedAt: Date.now() }
         },
         {
           id: 'dev49-lap',
           name: 'Mobile Laptop',
           online: true,
           local: false,
-          hostPower: { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietHost: peerQuiet49, quietUpdatedAt: peerSkewAt49 }
+          hostPower: { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietExpirySupported: true, quietHost: peerQuiet49, quietUpdatedAt: peerSkewAt49 }
         }
       ];
       const buildSnap49 = () => {
@@ -18995,7 +18995,7 @@ async function main() {
           device: {
             id: 'dev49-desk',
             name: 'Office Desktop',
-            hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: now49 }
+            hostPower: { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietExpirySupported: true, quietHost: hostQuiet49, quietUpdatedAt: now49 }
           },
           devices: buildDevices49(),
           groups: [],
@@ -19057,8 +19057,8 @@ async function main() {
                 if (targetId === 'dev49-lap') peerQuiet49 = nextEn;
                 else hostQuiet49 = nextEn;
                 const hp = targetId === 'dev49-lap'
-                  ? { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietHost: peerQuiet49, quietUpdatedAt: Date.now() }
-                  : { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietHost: hostQuiet49, quietUpdatedAt: Date.now() };
+                  ? { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietExpirySupported: true, quietHost: peerQuiet49, quietUpdatedAt: Date.now() }
+                  : { acOnline: true, onBattery: false, charging: true, batteryPct: 78, quietExpirySupported: true, quietHost: hostQuiet49, quietUpdatedAt: Date.now() };
                 sendWsJson49(socket, { type: 'rpc_res', reqId: m.reqId, ok: true, result: { ok: true, enabled: nextEn, hostPower: hp } });
                 for (const s of wsSockets49) {
                   sendWsJson49(s, {
@@ -19168,6 +19168,29 @@ async function main() {
         })()`);
         await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'true' && Array.isArray(window.__theoMockStorePatches49) && window.__theoMockStorePatches49.some((p) => p?.patch?.quiet_hosts?.hosts?.['dev49-desk']?.enabled === true)`), 'optimistic toggle + Store quiet_hosts patch');
         await waitCond49(() => evalJs(`window.__theoLastQuarantinedCmd?.type === 'setQuietHost' && window.__theoLastQuarantinedCmd?.targetDeviceId === 'dev49-desk' && window.__theoLastQuarantinedCmd?.enabled === true`), 'setQuietHost RPC dispatched');
+        // Quiet Host 2 h auto-expiry: the tap sends its end and the pill shows the time left.
+        const onInfo49 = await evalJs(`(() => {
+          const btn = document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]');
+          return {
+            text: btn?.textContent?.trim() || '',
+            aria: btn?.getAttribute('aria-label') || '',
+            leftMs: Number(window.__theoLastQuarantinedCmd?.expiresAt || 0) - Date.now()
+          };
+        })()`);
+        assert.ok(/^Quiet (2h|1h 59m)$/.test(onInfo49.text), `Quiet ON pill must show the 2 h left: "${onInfo49.text}"`);
+        assert.ok(onInfo49.aria.includes('ends by itself in'), `Quiet ON aria-label must say it ends by itself: "${onInfo49.aria}"`);
+        assert.ok(onInfo49.leftMs > 2 * 3600000 - 15000 && onInfo49.leftMs <= 2 * 3600000, `setQuietHost RPC must carry an end 2 h out (${onInfo49.leftMs} ms)`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          // Opt-in visual check: the desktop Pulse fleet strip with Quiet ON counting down.
+          const clip49 = await evalJs(`(() => {
+            const strip = document.getElementById('pulse-fleet-strip');
+            strip?.scrollIntoView({ block: 'center' });
+            const b = (strip?.closest('.card, section, .pulse-card') || strip)?.getBoundingClientRect();
+            return b ? { x: Math.max(0, b.left - 12), y: Math.max(0, b.top - 12), width: Math.min(window.innerWidth, b.width + 24), height: Math.min(420, b.height + 24) } : null;
+          })()`);
+          const shot49 = await cdp.send('Page.captureScreenshot', clip49 ? { format: 'png', clip: { ...clip49, scale: 2 } } : { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'quiet-2h-desktop-pulse.png'), Buffer.from(shot49.data, 'base64'));
+        }
 
         const peerTs49 = peerSkewAt49 + 500;
         for (const s of wsSockets49) {
@@ -19184,7 +19207,7 @@ async function main() {
         })()`);
         assert.strictEqual(modalInfo49.hasAc78, true, 'acct-details-modal must surface AC 78%');
         assert.strictEqual(modalInfo49.hasBatt64, true, 'acct-details-modal must surface Batt 64%');
-        assert.strictEqual(modalInfo49.deskText, 'Quiet ON', 'acct-details-modal active quiet button must read Quiet ON');
+        assert.ok(/^Quiet ON · (2h|1h 59m)$/.test(modalInfo49.deskText || ''), `acct-details-modal active quiet button must read Quiet ON with the time left: "${modalInfo49.deskText}"`);
         assert.strictEqual(modalInfo49.deskPressed, 'true', 'acct-details-modal active quiet button must be aria-pressed=true');
 
         await evalJs(`(() => {
@@ -19199,7 +19222,7 @@ async function main() {
         })()`);
         await waitCond49(() => evalJs(`Boolean(!document.getElementById('cmd-modal')?.hidden && document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]'))`), 'cmd-modal exposes toggle-quiet-host');
         const cmdText49 = await evalJs(`document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || ''`);
-        assert.ok(cmdText49.includes('Disable Quiet Host (1-Lane Desk Mode)'), `Cmd+K title mismatch: "${cmdText49}"`);
+        assert.ok(/Disable Quiet Host \(1-Lane Desk Mode · ends in (2h|1h 59m)\)/.test(cmdText49), `Cmd+K title mismatch: "${cmdText49}"`);
 
         await evalJs(`(() => { document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.click(); return true; })()`);
         await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'false'`), 'Cmd+K toggle disables Quiet Host');
@@ -19215,6 +19238,75 @@ async function main() {
           return true;
         })()`);
         await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'true' && window.__theoMockStorePatches49.some((p) => Number(p?.patch?.quiet_hosts?.hosts?.['dev49-lap']?.updatedAt || 0) > ${peerSkewAt49})`), 'Skewed peer toggle strictly advances updatedAt past host clock');
+
+        // Quiet Host 2 h auto-expiry: the laptop reports an end 4 s away; once it passes, its pill reads off with no
+        // further frame from it (a PC asleep at the end never says so itself). Then it is turned on again for the
+        // offline-reload checks below.
+        const endAt49 = Date.now() + 4000;
+        const endStamp49 = Math.max(Date.now(), peerSkewAt49) + 5000;
+        for (const s of wsSockets49) {
+          sendWsJson49(s, {
+            type: 'quiet_host_updated',
+            deviceId: 'dev49-lap',
+            enabled: true,
+            updatedAt: endStamp49,
+            expiresAt: endAt49,
+            updatedBy: 'Mobile Laptop',
+            hostPower: { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietExpirySupported: true, quietHost: true, quietUpdatedAt: endStamp49, quietExpiresAt: endAt49 }
+          });
+        }
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.textContent?.trim() === 'Quiet 1m'`), 'host end 4 s away shows Quiet 1m');
+        // Bring every pill up to date first (the closed account modal keeps stale pills), so the next refresh can only
+        // flip on the laptop's end.
+        await evalJs(`window.__theoTestWs.refreshQuietHostPills()`);
+        const staleModal49 = await evalJs(`(() => {
+          const b = document.querySelector('#acct-details-body [data-quiet-toggle="dev49-desk"]');
+          return b ? { pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() } : null;
+        })()`);
+        if (staleModal49) {
+          assert.deepStrictEqual(staleModal49, { pressed: 'false', text: 'Quiet' }, 'a closed modal pill is brought up to date in place');
+        }
+        assert.strictEqual(await evalJs(`window.__theoTestWs.refreshQuietHostPills()`), false, 'nothing left to flip before the end');
+        await new Promise((r) => setTimeout(r, Math.max(0, endAt49 - Date.now()) + 150));
+        const flipped49 = await evalJs(`window.__theoTestWs.refreshQuietHostPills()`);
+        assert.strictEqual(flipped49, true, 'refreshQuietHostPills must report the pill that ran out');
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'false' && document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.textContent?.trim() === 'Quiet'`), 'Quiet pill turns off by itself at its end');
+        const reOnStamp49 = endStamp49 + 1000;
+        for (const s of wsSockets49) {
+          sendWsJson49(s, {
+            type: 'quiet_host_updated',
+            deviceId: 'dev49-lap',
+            enabled: true,
+            updatedAt: reOnStamp49,
+            updatedBy: 'Mobile Laptop',
+            hostPower: { acOnline: false, onBattery: true, charging: false, batteryPct: 64, quietExpirySupported: true, quietHost: true, quietUpdatedAt: reOnStamp49 }
+          });
+        }
+        await waitCond49(() => evalJs(`/^Quiet (2h|1h 59m)$/.test(document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.textContent?.trim() || '') && document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-lap"]')?.getAttribute('aria-pressed') === 'true'`), 'a newer on with no end of its own runs 2 h and drops the old end');
+        // A host on a build that never ends Quiet (no quietExpirySupported) stays shown ON past 2 h with no countdown,
+        // so a tap sends the off it needs; the same report from a current host reads off.
+        const legacy49 = await evalJs(`(() => {
+          const old = Date.now() - 3 * 3600000;
+          const hp = { acOnline: true, onBattery: false, quietHost: true, quietUpdatedAt: old };
+          return {
+            legacy: window.__theoTestWs.getEffectiveQuietHostInfo({ id: 'legacy49-host', hostPower: hp }),
+            current: window.__theoTestWs.getEffectiveQuietHostInfo({ id: 'current49-host', hostPower: { ...hp, quietExpirySupported: true } })
+          };
+        })()`);
+        assert.strictEqual(legacy49.legacy.quietHost, true, 'an older host build that still throttles must read ON');
+        assert.strictEqual(legacy49.legacy.quietExpiresAt, 0, 'no countdown for an older host build');
+        assert.strictEqual(legacy49.current.quietHost, false, 'a current host past its 2 h reads OFF');
+        await evalJs(`(() => {
+          document.getElementById('wco-titlebar-search')?.click();
+          const inp = document.getElementById('cmd-input');
+          if (inp) {
+            inp.value = 'Quiet Host';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          return true;
+        })()`);
+        await waitCond49(() => evalJs(`(document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || '').includes('Enable Quiet Host for 2h (1-Lane Desk Mode)')`), 'Cmd+K offers Enable for 2h after the end');
+        await evalJs(`(() => { document.getElementById('cmd-modal-close')?.click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
 
         // Verify peer cache persists across offline reload + single deduplicated outbox item when offline
         await evalJs(`(() => {
@@ -19251,6 +19343,17 @@ async function main() {
           }))()`);
           assert.strictEqual(mob49.pillCount, 2, `Mobile ${theme49} must show both host quiet pills`);
           assert.ok(mob49.scrollW <= mob49.width, `Mobile ${theme49} horizontal overflow (${mob49.scrollW} > ${mob49.width})`);
+          if (process.env.THEO_PWA_SHOT_DIR && theme49 === 'dark') {
+            // Opt-in visual check: the phone Pulse fleet strip with the laptop's Quiet ON counting down.
+            const clipM49 = await evalJs(`(() => {
+              const strip = document.getElementById('pulse-fleet-strip');
+              strip?.scrollIntoView({ block: 'center' });
+              const b = strip?.getBoundingClientRect();
+              return b ? { x: 0, y: Math.max(0, b.top - 120), width: window.innerWidth, height: Math.min(window.innerHeight, b.height + 240) } : null;
+            })()`);
+            const shotM49 = await cdp.send('Page.captureScreenshot', clipM49 ? { format: 'png', clip: { ...clipM49, scale: 2 } } : { format: 'png' }, sessionId);
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'quiet-2h-mobile-pulse.png'), Buffer.from(shotM49.data, 'base64'));
+          }
         }
         console.log('[PASS] Adversarial #52: v142 Fleet Host Power Badges, 1-Tap Quiet Host Pill, Store/RPC/WS Sync, Details Modal & Cmd+K verified (0px mobile overflow dark/light)');
       } finally {

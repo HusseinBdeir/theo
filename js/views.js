@@ -1309,7 +1309,7 @@
                     ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
                     <span class="fleet-chip-meta tabular">${cnt}</span>
                   </button>
-                  <button type="button" class="fleet-quiet-pill ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}" aria-label="${isQuiet ? 'Disable' : 'Enable'} Quiet Host for ${S.esc(d.name || d.id)}">Quiet</button>
+                  <button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}" aria-label="${S.esc(S.quietPillAria ? S.quietPillAria(d) : `${isQuiet ? 'Disable' : 'Enable'} Quiet Host for ${d.name || d.id}`)}">${S.esc(S.quietPillLabel ? S.quietPillLabel(d, 'strip') : 'Quiet')}</button>
                 </span>
               `;
             })
@@ -3125,9 +3125,19 @@
               : target.hostPower?.quietHost)
         );
         const pwr = target && S.formatHostPowerBadge ? S.formatHostPowerBadge(target) : '';
+        const qLeft = qOn && target && S.getEffectiveQuietHostInfo
+          ? (() => {
+              const end = Number(S.getEffectiveQuietHostInfo(target).quietExpiresAt || 0);
+              return end > 0 && S.quietHostLeftText
+                ? S.quietHostLeftText({ hostPower: { quietHost: true, quietExpiresAt: end } })
+                : '';
+            })()
+          : '';
         return [
           {
-            title: `${qOn ? 'Disable' : 'Enable'} Quiet Host (1-Lane Desk Mode)`,
+            title: qOn
+              ? `Disable Quiet Host (1-Lane Desk Mode${qLeft ? ` · ends in ${qLeft}` : ''})`
+              : 'Enable Quiet Host for 2h (1-Lane Desk Mode)',
             sub: `Host Power${target ? ` · ${target.name || target.id}` : ''}${pwr ? ` · ${pwr}` : ''}`,
             act: 'toggle-quiet-host'
           }

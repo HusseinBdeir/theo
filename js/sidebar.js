@@ -1212,7 +1212,7 @@
               : 'Setup state pending';
             const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
             const isQuiet = Boolean(d.hostPower?.quietHost);
-            return `<div class="acct-details-meta acct-host-row"><span>${d.online ? '●' : '○'} <strong>${S.esc(d.name || d.id)}</strong>${pwrTxt ? ` · ${S.esc(pwrTxt)}` : ''} · ${S.esc(setupTxt)}</span><button type="button" class="fleet-quiet-pill ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}">${isQuiet ? 'Quiet ON' : 'Quiet'}</button></div>`;
+            return `<div class="acct-details-meta acct-host-row"><span>${d.online ? '●' : '○'} <strong>${S.esc(d.name || d.id)}</strong>${pwrTxt ? ` · ${S.esc(pwrTxt)}` : ''} · ${S.esc(setupTxt)}</span><button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" data-quiet-variant="modal" aria-pressed="${isQuiet ? 'true' : 'false'}"${S.quietPillAria ? ` aria-label="${S.esc(S.quietPillAria(d))}"` : ''}>${S.esc(S.quietPillLabel ? S.quietPillLabel(d, 'modal') : isQuiet ? 'Quiet ON' : 'Quiet')}</button></div>`;
           })
           .join('')
       : '<div class="acct-details-meta">No paired host connected yet.</div>';
