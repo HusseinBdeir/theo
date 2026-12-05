@@ -2473,6 +2473,43 @@
       if (!remoteThread || typeof remoteThread !== 'object') continue;
       const existing = S.threadsCache[tid];
       const remoteMsgs = Array.isArray(remoteThread.messages) ? [...remoteThread.messages] : [];
+      const optEditMsg =
+        existing && Array.isArray(existing.messages)
+          ? existing.messages.find(
+              (m) => m && m.optimisticEdit && now - Number(m.optimisticAt || 0) < 45000
+            ) || null
+          : null;
+      const cleanOptEditText = optEditMsg
+        ? String(optEditMsg.text || '')
+            .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+            .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
+            .trim()
+        : '';
+      const optEditCutIdx = optEditMsg ? Math.max(0, Number(optEditMsg.editCutIdx || 0) || 0) : 0;
+      const remoteHasEditedTurn = optEditMsg
+        ? remoteMsgs.some((rm, rIdx) => {
+            if (!rm || rm.role !== 'user' || rIdx < optEditCutIdx) return false;
+            const rClean = String(rm.text || '')
+              .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+              .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
+              .trim();
+            return Boolean(cleanOptEditText) && rClean === cleanOptEditText;
+          })
+        : false;
+      const keepOptimisticEditedView = Boolean(
+        optEditMsg && !remoteHasEditedTurn && now - Number(optEditMsg.optimisticAt || 0) < 25000
+      );
+      if (keepOptimisticEditedView) {
+        const fetchedAt = markFresh
+          ? now
+          : Number(remoteThread._fetchedAt || existing?._fetchedAt || 0);
+        S.threadsCache[tid] = {
+          ...remoteThread,
+          ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
+          messages: [...existing.messages]
+        };
+        continue;
+      }
       if (existing && Array.isArray(existing.messages)) {
         const optimisticMsgs = existing.messages.filter((m) => {
           if (!m) return false;
@@ -2489,13 +2526,18 @@
           const optAt = Number(m.optimisticAt || 0);
           if (now - optAt >= 45000) return false;
           const cleanOptText = String(m.text || '')
+            .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
             .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
             .trim();
           const matchedRemoteUser = remoteMsgs.some((rm) => {
             if (!rm || rm.role !== 'user') return false;
-            const rTxt = String(rm.text || '').trim();
+            const rTxt = String(rm.text || '')
+              .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+              .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
+              .trim();
             if (!cleanOptText) return false;
-            return rTxt === cleanOptText || (cleanOptText.length >= 4 && rTxt.includes(cleanOptText));
+            if (rTxt === cleanOptText) return true;
+            return !m.optimisticEdit && cleanOptText.length >= 4 && rTxt.includes(cleanOptText);
           });
           if (matchedRemoteUser) return false;
           if (m.optimisticQuestionAnswer) {
@@ -3793,6 +3835,10 @@
         resolvedTargetDevice !== localWsDevice.id
     );
 
+    const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
+    const wsTimeoutMs = subActionName === 'editUserMessage' ? 30000 : 10000;
+    let wsTimedOut = false;
+
     // 1. Direct Local WebSocket RPC (<5ms local + automatic peer forwarding)
     if (localWsAuthed && localWs && localWs.readyState === 1 && !targetsAnotherHost) {
       try {
@@ -3819,13 +3865,15 @@
               threadId: cmd.newSession ? '' : targetThreadId
             }
           },
-          10000
+          wsTimeoutMs
         );
         const innerOk = wsRes && wsRes.ok !== false && wsRes?.result?.ok !== false;
         if (innerOk) {
           return { ok: true, mode: 'local_ws', id: cmd.id, out: wsRes.result || wsRes };
         }
-      } catch {}
+      } catch (wsErr) {
+        if (/timeout/i.test(String(wsErr?.message || wsErr))) wsTimedOut = true;
+      }
     }
 
     // 2. Cloudflare Edge WebSocket RPC (<25ms worldwide to ANY online PC)
@@ -3854,13 +3902,15 @@
               threadId: cmd.newSession ? '' : targetThreadId
             }
           },
-          10000
+          wsTimeoutMs
         );
         const innerOk = edgeRes && edgeRes.ok !== false && edgeRes?.result?.ok !== false;
         if (innerOk) {
           return { ok: true, mode: 'edge_ws', id: cmd.id, out: edgeRes.result || edgeRes };
         }
-      } catch {}
+      } catch (edgeErr) {
+        if (/timeout/i.test(String(edgeErr?.message || edgeErr))) wsTimedOut = true;
+      }
     }
 
     // 3. Direct Local HTTP Bridge (not for a live-only command meant for another PC: the bridge PC would have
@@ -3896,6 +3946,15 @@
     // A command marked `liveOnly` (an account sign-in step, which may carry a one-time code) reaches a PC over
     // a live link or not at all: it is never written to the cloud queue or kept in this device's outbox.
     if (cmdObj?.liveOnly) {
+      if (wsTimedOut) {
+        return {
+          ok: false,
+          mode: 'ws_timeout',
+          timedOut: true,
+          id: cmd.id,
+          error: 'Live edit timed out waiting for confirmation from the PC; syncing latest state.'
+        };
+      }
       return { ok: false, mode: 'no_live_link', id: cmd.id };
     }
 

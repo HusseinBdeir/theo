@@ -18628,6 +18628,287 @@ async function main() {
       }
     }
 
+    // Adversarial #51: v141 Inline Edit & Resend on Sent User Messages + Substring Stale Sync Guard + Partial Recovery + iOS 16px
+    {
+      const now51 = Date.now();
+      let currentMsgs51 = [
+        {
+          id: 'agy-u-1',
+          role: 'user',
+          turnOrdinal: 0,
+          stepIndex: 0,
+          editable: true,
+          at: now51 - 60000,
+          text: 'First prompt\n\n[Attached Files saved on workstation]:\n- C:/tmp/spec.pdf'
+        },
+        { id: 'agy-a-1', role: 'assistant', at: now51 - 55000, text: 'First reply' },
+        { id: 'agy-q-2', role: 'user', editable: false, at: now51 - 45000, text: 'Approved option A' },
+        { id: 'agy-u-3', role: 'user', turnOrdinal: 1, stepIndex: 3, editable: true, at: now51 - 35000, text: '/compact' },
+        { id: 'agy-u-4', role: 'user', turnOrdinal: 2, stepIndex: 4, editable: true, at: now51 - 20000, text: 'Second prompt with typo' },
+        { id: 'agy-a-5', role: 'assistant', at: now51 - 10000, text: 'Reply to typo' }
+      ];
+      srv.mockStatePayload = {
+        generatedAt: new Date(now51).toISOString(),
+        device: { id: 'host-51', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p51-edit-1', title: 'Edit Sent Prompt Flow', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now51 - 10000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => {
+        if (sp.get('id') !== 'p51-edit-1') return null;
+        return {
+          id: 'p51-edit-1',
+          title: 'Edit Sent Prompt Flow',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: currentMsgs51
+        };
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((bridgeOrigin, snap, thr) => {
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p51-edit-1',
+            openEditorTabs: ['p51-edit-1'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: { 'p51-edit-1': thr },
+            updatedAt: Date.now()
+          }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify({ id: 'p51-edit-1', title: 'Edit Sent Prompt Flow', provider: 'antigravity', status: 'completed', messages: currentMsgs51 })})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 350));
+        const editFlow51 = await evalJs(`(async () => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.getElementById('mobile-sync-btn')?.click();
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            if (document.querySelectorAll('#chat-stream [data-edit-user-turn]').length === 2) break;
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          const copyBtns = document.querySelectorAll('#chat-stream [data-copy-user-turn]').length;
+          const editBtns = Array.from(document.querySelectorAll('#chat-stream [data-edit-user-turn]')).map((b) => b.getAttribute('data-edit-user-turn'));
+          const titleAttrs = document.querySelectorAll('#chat-stream .user-turn-row [title]').length;
+
+          // ArrowUp in empty #composer-input opens latest editable user bubble (u2: "Second prompt with typo")
+          const comp = document.getElementById('composer-input');
+          comp.value = '';
+          comp.focus();
+          comp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          const arrowUpVal = document.querySelector('#chat-stream .user-edit-textarea')?.value || '';
+
+          // Escape cancels
+          document.querySelector('#chat-stream .user-edit-textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const afterEscEditing = Boolean(document.querySelector('#chat-stream .user-edit-textarea'));
+
+          // Open first turn (u1 with attachment block), type new draft, survive background sync & ArrowUp composer guard
+          document.querySelector('#chat-stream [data-edit-user-turn]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const ta1 = document.querySelector('#chat-stream .user-edit-textarea');
+          const prefillVal = ta1?.value || '';
+          const attachChipShown = Boolean(document.querySelector('#chat-stream .turn-bubble.user.is-editing .user-attach-chip'));
+          ta1.focus();
+          ta1.value = 'Updated first prompt';
+          ta1.setSelectionRange(7, 12);
+          ta1.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('mobile-sync-btn')?.click();
+          await new Promise((r) => setTimeout(r, 220));
+          const taAfterRender = document.querySelector('#chat-stream .user-edit-textarea');
+          const preservedFocus = document.activeElement === taAfterRender;
+          const preservedVal = taAfterRender?.value || '';
+          // Pressing ArrowUp in empty #composer-input while editing turn 0 must preserve/refocus turn 0 draft
+          comp.value = '';
+          comp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const preservedAfterArrowUp = document.querySelector('#chat-stream .user-edit-textarea')?.value || '';
+
+          // Trigger Send in refuse mode -> must dispatch liveOnly editUserMessage & roll back on refusal while keeping draft open
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, out: { ok: true, started: false, edited: false, error: 'Simulated stale turn refusal' } };
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#chat-stream [data-user-edit-submit]')?.click();
+          const refuseDeadline = Date.now() + 2000;
+          while (Date.now() < refuseDeadline) {
+            const curMsgCount = document.querySelectorAll('#chat-stream .turn-bubble').length;
+            const curEdit = document.querySelector('#chat-stream .user-edit-textarea');
+            if (window.__theoLastQuarantinedCmd && curMsgCount === 6 && curEdit && curEdit.value === 'Updated first prompt') break;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          const cmd1 = window.__theoLastQuarantinedCmd;
+          const rollbackMsgs = document.querySelectorAll('#chat-stream .turn-bubble').length;
+          const rollbackDraft = document.querySelector('#chat-stream .user-edit-textarea')?.value || '';
+          return {
+            copyBtns,
+            editBtnCount: editBtns.length,
+            titleAttrs,
+            arrowUpVal,
+            afterEscEditing,
+            prefillVal,
+            attachChipShown,
+            preservedFocus,
+            preservedVal,
+            preservedAfterArrowUp,
+            rollbackMsgs,
+            rollbackDraft,
+            cmd1
+          };
+        })()`);
+        assert.strictEqual(editFlow51.copyBtns, 3, `Expected 3 user Copy buttons (excluding /compact), got ${editFlow51.copyBtns}`);
+        assert.strictEqual(editFlow51.editBtnCount, 2, 'Only genuine editable non-/compact user bubbles should expose Edit');
+        assert.strictEqual(editFlow51.titleAttrs, 0, 'User turn rows/buttons must use data-micro-tip, never native [title]');
+        assert.strictEqual(editFlow51.arrowUpVal, 'Second prompt with typo', 'ArrowUp in empty composer must open latest sent user bubble');
+        assert.strictEqual(editFlow51.afterEscEditing, false, 'Escape must cancel inline edit');
+        assert.strictEqual(editFlow51.prefillVal, 'First prompt', 'Edit textarea must strip workstation attachment footer into suffix');
+        assert.strictEqual(editFlow51.attachChipShown, true, 'Attachment chip must remain visible during inline edit');
+        assert.strictEqual(editFlow51.preservedFocus, true, 'Background sync/renderChatView(false) must preserve edit textarea focus');
+        assert.strictEqual(editFlow51.preservedVal, 'Updated first prompt', 'Background sync/renderChatView(false) must preserve unsent edit draft');
+        assert.strictEqual(editFlow51.preservedAfterArrowUp, 'Updated first prompt', 'ArrowUp while editing an earlier turn must keep its unsaved draft');
+        assert.strictEqual(editFlow51.rollbackMsgs, 6, 'Refusal must roll back optimistic truncation');
+        assert.strictEqual(editFlow51.rollbackDraft, 'Updated first prompt', 'Refusal must keep edited draft open for retry');
+        assert.strictEqual(editFlow51.cmd1?.subAction, 'editUserMessage', 'Dispatch must send editUserMessage subAction');
+        assert.strictEqual(editFlow51.cmd1?.liveOnly, true, 'editUserMessage dispatch must enforce liveOnly: true');
+        assert.ok(String(editFlow51.cmd1?.preservedAttachmentBlock || '').includes('spec.pdf'), 'Must preserve attachment block across resend');
+
+        // Substring stale sync guard while optimisticEdit active
+        const staleSyncGuard51 = await evalJs(`(async () => {
+          const taSub = document.querySelector('#chat-stream .user-edit-textarea');
+          taSub.value = 'First';
+          taSub.dispatchEvent(new Event('input', { bubbles: true }));
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, out: { ok: true, edited: true, started: true, id: 'p51-edit-1' } };
+          document.querySelector('#chat-stream [data-user-edit-submit]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          document.getElementById('mobile-sync-btn')?.click();
+          await new Promise((r) => setTimeout(r, 150));
+          return { bubblesAfterStaleSync: document.querySelectorAll('#chat-stream .turn-bubble').length };
+        })()`);
+        assert.strictEqual(staleSyncGuard51.bubblesAfterStaleSync, 1, 'Stale pre-edit sync snapshot must NOT revive truncated turns even on >=4-char substring');
+
+        // Success path with revertCode checked + user Copy button verification
+        currentMsgs51 = [
+          {
+            id: 'agy-u-1',
+            role: 'user',
+            turnOrdinal: 0,
+            stepIndex: 0,
+            editable: true,
+            at: now51,
+            text: 'Updated first prompt\n\n[Attached Files saved on workstation]:\n- C:/tmp/spec.pdf'
+          }
+        ];
+        const accept51 = await evalJs(`(async () => {
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, out: { ok: true, edited: true, started: true, id: 'p51-edit-1' } };
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#chat-stream [data-edit-user-turn]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const taAcc = document.querySelector('#chat-stream .user-edit-textarea');
+          taAcc.value = 'Updated first prompt';
+          taAcc.dispatchEvent(new Event('input', { bubbles: true }));
+          const chk = document.querySelector('#chat-stream [data-user-edit-revert]');
+          if (chk && !chk.checked) chk.click();
+          document.querySelector('#chat-stream [data-user-edit-submit]')?.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          const copiedUser = [];
+          try {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText = async (t) => { copiedUser.push(String(t)); };
+            }
+            document.querySelector('#chat-stream [data-copy-user-turn]')?.click();
+            await new Promise((r) => setTimeout(r, 30));
+          } finally {
+            if (origWrite && navigator.clipboard) navigator.clipboard.writeText = origWrite;
+          }
+          return {
+            cmd2: window.__theoLastQuarantinedCmd,
+            stillEditing: Boolean(document.querySelector('#chat-stream .user-edit-textarea')),
+            bubbleCount: document.querySelectorAll('#chat-stream .turn-bubble').length,
+            firstUserTxt: document.querySelector('#chat-stream .turn-bubble.user .turn-text')?.textContent || '',
+            copiedUser
+          };
+        })()`);
+        assert.strictEqual(accept51.stillEditing, false, 'Successful send must close inline editor');
+        assert.strictEqual(accept51.bubbleCount, 1, 'Successful edit from turn 0 must truncate downstream messages');
+        assert.ok(accept51.firstUserTxt.includes('Updated first prompt'), 'Optimistic user turn must display updated prompt');
+        assert.strictEqual(accept51.cmd2?.revertCode, true, 'Checked revert toggle must set revertCode: true');
+        assert.strictEqual(accept51.copiedUser[0], 'Updated first prompt', 'User Copy button must copy clean prompt text');
+
+        // Partial recovery (edited: true, started: false) must keep truncated state and stage prompt in #composer-input
+        currentMsgs51 = [];
+        const partial51 = await evalJs(`(async () => {
+          document.querySelector('#chat-stream [data-edit-user-turn]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const taP = document.querySelector('#chat-stream .user-edit-textarea');
+          taP.value = 'Stage me into composer';
+          taP.dispatchEvent(new Event('input', { bubbles: true }));
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, out: { ok: true, edited: true, started: false, error: 'Send failed after revert' } };
+          document.querySelector('#chat-stream [data-user-edit-submit]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            stillEditing: Boolean(document.querySelector('#chat-stream .user-edit-textarea')),
+            turnBubbleCount: document.querySelectorAll('#chat-stream .turn-bubble.user, #chat-stream .turn-bubble.assistant').length,
+            composerVal: document.getElementById('composer-input')?.value || ''
+          };
+        })()`);
+        assert.strictEqual(partial51.stillEditing, false, 'Partial failure (edited: true, started: false) must close inline editor');
+        assert.strictEqual(partial51.turnBubbleCount, 0, 'Partial failure after turn 0 revert must NOT resurrect old turns');
+        assert.strictEqual(partial51.composerVal, 'Stage me into composer', 'Partial failure must stage edited prompt into #composer-input');
+
+        // Mobile 390x844 overflow & iOS 16px no-zoom check
+        currentMsgs51 = [
+          { id: 'agy-u-1', role: 'user', turnOrdinal: 0, stepIndex: 0, editable: true, at: now51 - 20000, text: 'Mobile edit test prompt' },
+          { id: 'agy-a-1', role: 'assistant', at: now51 - 10000, text: 'Mobile assistant answer' }
+        ];
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 350));
+        const mob51 = await evalJs(`(async () => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.getElementById('mobile-sync-btn')?.click();
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            if (document.querySelector('#chat-stream [data-edit-user-turn]')) break;
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          document.querySelector('#chat-stream [data-edit-user-turn]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const ta = document.querySelector('#chat-stream .user-edit-textarea');
+          return {
+            hasTextarea: Boolean(ta),
+            fontSize: ta ? getComputedStyle(ta).fontSize : '',
+            overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(mob51.hasTextarea, true, 'Mobile 390x844 must open .user-edit-textarea');
+        assert.strictEqual(mob51.fontSize, '16px', 'Mobile .user-edit-textarea font-size must be 16px to prevent iOS Safari auto-zoom');
+        assert.strictEqual(mob51.overflow, 0, 'Mobile inline edit card must keep horizontal overflow at 0px');
+
+        console.log('[PASS] Adversarial #51: v141 Inline Edit & Resend on Sent User Messages, Substring Stale Sync Guard, Partial Recovery & iOS 16px verified');
+      } finally {
+        srv.mockStatePayload = null;
+        srv.mockThreadHandler = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          delete window.__theoLastQuarantinedCmd;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

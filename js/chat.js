@@ -7,6 +7,9 @@
   const stepKindFilterByTurnKey = new Map();
   const copyableTurnTextByKey = new Map();
   const copyableUserPromptByKey = new Map();
+  const editableUserTurnByKey = new Map();
+  const inFlightEditThreadIds = new Set();
+  let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
   const copyButtonResetTimers = new WeakMap();
   const CHAT_JUMP_BOTTOM_THRESHOLD_PX = 120;
@@ -15,6 +18,7 @@
   const COPY_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4"/><path d="M3.5 10.5H3A1.2 1.2 0 0 1 1.8 9.3V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6"/></svg>';
   const CHECK_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
   const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
+  const EDIT_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2.5 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7.5"/></svg>';
   const WRAP_CODE_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h8.5a2.2 2.2 0 1 1 0 4.4H8.2"/><path d="M9.8 10.8L8 12.4l1.8 1.6"/><path d="M2.5 12.4h3.2"/></svg>';
 
   function parseTurnTimestampMs(rawTs) {
@@ -1152,6 +1156,10 @@
       return {
         isCompactCmd: true,
         cleanPromptText: '',
+        rawAttachBlock: '',
+        attachedFiles: [],
+        attachHtml: '',
+        ctxHtml: '',
         tsMs,
         relTime,
         innerHtml: '<div class="user-compact-cmd-wrap"><span class="user-compact-cmd-pill mono">/compact</span></div>'
@@ -1168,8 +1176,10 @@
     }
 
     const attachedFiles = [];
+    let rawAttachBlock = '';
     const attachMatch = text.match(/\r?\n*\[Attached Files saved on workstation\]:\s*((?:\r?\n\s*-\s*[^\r\n]+)+)\s*$/i);
     if (attachMatch) {
+      rawAttachBlock = attachMatch[0].trim();
       const rawList = String(attachMatch[1] || '').split(/\r?\n/);
       for (const line of rawList) {
         const mFile = line.match(/^\s*-\s*([^:]+):\s*['"]?([^'"]+)['"]?\s*$/);
@@ -1212,6 +1222,10 @@
     return {
       isCompactCmd: false,
       cleanPromptText: text,
+      rawAttachBlock,
+      attachedFiles,
+      attachHtml,
+      ctxHtml,
       tsMs,
       relTime,
       innerHtml
@@ -2474,9 +2488,24 @@
     }
     const streamEl = S.$('chat-stream');
     if (!streamEl) return;
+    if (activeUserTurnEdit && activeUserTurnEdit.threadId !== S.prefs.selectedThreadId) {
+      const boundFromDraft = Boolean(
+        String(activeUserTurnEdit.threadId || '').startsWith('draft-new-') &&
+          !isNewDraft &&
+          S.prefs.selectedThreadId &&
+          !String(S.prefs.selectedThreadId).startsWith('draft-new-') &&
+          (S.threadsCache[S.prefs.selectedThreadId] || lastRenderedThreadId === activeUserTurnEdit.threadId)
+      );
+      if (boundFromDraft) {
+        activeUserTurnEdit.threadId = S.prefs.selectedThreadId;
+      } else {
+        activeUserTurnEdit = null;
+      }
+    }
     if (isNewDraft) {
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
+      editableUserTurnByKey.clear();
       hasUnseenOffscreenStream = false;
       const grpObj = S.prefs.newSessionGroupId
         ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
@@ -2485,6 +2514,16 @@
       lastRenderedThreadId = '__new__';
       lastRenderedMsgCount = 0;
       syncChatJumpToBottomUi();
+      updateComposerActionButton();
+      return;
+    }
+    if (
+      !forceScroll &&
+      activeUserTurnEdit &&
+      activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
+      !activeUserTurnEdit.submitting &&
+      streamEl.querySelector('.user-edit-textarea')
+    ) {
       updateComposerActionButton();
       return;
     }
@@ -2561,6 +2600,7 @@
     if (messages.length === 0) {
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
+      editableUserTurnByKey.clear();
       hasUnseenOffscreenStream = false;
       streamEl.innerHTML = `
         <div class="turn-bubble">
@@ -2587,6 +2627,35 @@
       const isThreadActivelyWorking = isSessionActivelyRunning(S.prefs.selectedThreadId);
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
+      editableUserTurnByKey.clear();
+      const userTurnMetaByIdx = new Map();
+      let runningUserOrd = 0;
+      for (let i = 0; i < messages.length; i += 1) {
+        const um = messages[i];
+        if (!um || um.role !== 'user' || um.kind === 'task-notification') continue;
+        const { humanText: uHuman } = extractTaskNotificationsFromText(
+          um.text || '',
+          um.taskNotifications
+        );
+        const uParts = buildUserTurnParts(uHuman, String(um.id || `turn-${i}`), um.createdAt || '', savedOpenMap);
+        const uIsPrompt = Boolean(
+          uParts.cleanPromptText &&
+            !uParts.isCompactCmd &&
+            !um.optimisticQuestionAnswer &&
+            !String(um.id || '').startsWith('agy-q-')
+        );
+        if (!uIsPrompt) {
+          userTurnMetaByIdx.set(i, { parts: uParts, editable: false, turnOrdinal: -1 });
+          continue;
+        }
+        const ord =
+          typeof um.turnOrdinal === 'number' && Number.isInteger(um.turnOrdinal) && um.turnOrdinal >= 0
+            ? um.turnOrdinal
+            : runningUserOrd;
+        runningUserOrd = Math.max(runningUserOrd + 1, ord + 1);
+        const canEdit = Boolean(um.editable !== false && !threadDetail?.isHistoricalWindow);
+        userTurnMetaByIdx.set(i, { parts: uParts, editable: canEdit, turnOrdinal: ord });
+      }
       let lastSubstantiveIdx = -1;
       for (let i = messages.length - 1; i >= 0; i--) {
         if (!isNonSubstantiveUserTurn(messages[i])) {
@@ -2642,13 +2711,66 @@
               return tnHtml;
             }
             const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap);
+            const uMeta = userTurnMetaByIdx.get(msgIdx) || {
+              parts: uParts,
+              editable: false,
+              turnOrdinal: -1
+            };
             if (!uParts.isCompactCmd && uParts.cleanPromptText) {
               copyableUserPromptByKey.set(turnIdKey, uParts.cleanPromptText);
             }
+            const hasLaterActivity = msgIdx < messages.length - 1 || isThreadActivelyWorking;
+            if (uMeta.editable) {
+              editableUserTurnByKey.set(turnIdKey, {
+                threadId: S.prefs.selectedThreadId,
+                turnKey: turnIdKey,
+                messageId: String(m.id || ''),
+                turnOrdinal: uMeta.turnOrdinal,
+                cleanText: uParts.cleanPromptText,
+                rawAttachBlock: uParts.rawAttachBlock,
+                attachedFiles: uParts.attachedFiles,
+                hasLaterActivity
+              });
+            }
+            const isEditingThisTurn = Boolean(
+              uMeta.editable &&
+                activeUserTurnEdit &&
+                activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
+                activeUserTurnEdit.turnKey === turnIdKey
+            );
+            if (isEditingThisTurn) {
+              const editVal = String(
+                activeUserTurnEdit.draftText !== undefined ? activeUserTurnEdit.draftText : uParts.cleanPromptText
+              );
+              return `
+                <div class="user-turn-row is-editing" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
+                  <div class="turn-bubble user is-editing">
+                    <textarea class="user-edit-textarea" rows="2" aria-label="Edit sent message">${S.esc(editVal)}</textarea>
+                    ${uParts.attachHtml}
+                    ${uParts.ctxHtml}
+                    <div class="user-edit-foot">
+                      ${
+                        hasLaterActivity
+                          ? `<label class="user-edit-revert-opt"><input type="checkbox" class="user-edit-revert-cb" data-user-edit-revert="1"${activeUserTurnEdit.revertCode ? ' checked' : ''}><span>Revert file edits</span></label>`
+                          : '<span class="user-edit-hint">Edit &amp; resend</span>'
+                      }
+                      <div class="user-edit-actions">
+                        <button type="button" class="user-edit-btn is-cancel" data-user-edit-cancel="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>Cancel</button>
+                        <button type="button" class="user-edit-btn is-send" data-user-edit-submit="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>${activeUserTurnEdit.submitting ? 'Sending…' : 'Send'}</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                ${tnHtml}
+              `;
+            }
             const tsAttr = uParts.tsMs > 0 ? ` data-turn-ts="${uParts.tsMs}"` : '';
             const uTimeHtml = uParts.relTime ? `<span class="turn-foot-time"${tsAttr}>${S.esc(uParts.relTime)}</span>` : '';
+            const uEditBtnHtml = uMeta.editable
+              ? `<button type="button" class="turn-copy-btn user-prompt-edit-btn" data-edit-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Edit &amp; resend" aria-label="Edit message and resend">${EDIT_TURN_SVG}</button>`
+              : '';
             const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
-              ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>`
+              ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>${uEditBtnHtml}`
               : '';
             const uFootHtml = uTimeHtml || uActsHtml
               ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
@@ -2924,6 +3046,24 @@
 
       streamEl.innerHTML = turnsHtml + buildSessionApprovalHtml(questionRenderedInTurn);
       hydrateChatInlineImages(streamEl);
+      if (activeUserTurnEdit && activeUserTurnEdit.threadId === S.prefs.selectedThreadId) {
+        const editTa = streamEl.querySelector('.user-edit-textarea');
+        if (editTa) {
+          editTa.style.height = 'auto';
+          editTa.style.height = `${Math.min(240, Math.max(64, editTa.scrollHeight + 2))}px`;
+          if (activeUserTurnEdit.shouldFocus) {
+            activeUserTurnEdit.shouldFocus = false;
+            try {
+              editTa.focus({ preventScroll: true });
+              const endPos = editTa.value.length;
+              if (typeof editTa.setSelectionRange === 'function') {
+                editTa.setSelectionRange(endPos, endPos);
+              }
+            } catch {}
+            editTa.closest('.turn-bubble.user')?.scrollIntoView?.({ block: 'nearest' });
+          }
+        }
+      }
 
       const isActiveSearchJumpHere = Boolean(
         activeChatSearchJump && activeChatSearchJump.sessionId === S.prefs.selectedThreadId
@@ -5496,12 +5636,413 @@
     tabsEl.addEventListener('scroll', cancelTabHold, { passive: true });
   }
 
+  function openUserTurnEdit(explicitTurnKey = '') {
+    if (S.isPinLocked?.()) return false;
+    if (
+      activeUserTurnEdit &&
+      (activeUserTurnEdit.submitting || inFlightEditThreadIds.has(activeUserTurnEdit.threadId))
+    ) {
+      return false;
+    }
+    if (S.prefs.selectedThreadId && inFlightEditThreadIds.has(S.prefs.selectedThreadId)) {
+      return false;
+    }
+    if (
+      !explicitTurnKey &&
+      activeUserTurnEdit &&
+      activeUserTurnEdit.threadId === (S.prefs.selectedThreadId || '')
+    ) {
+      activeUserTurnEdit.shouldFocus = true;
+      renderChatView(false);
+      return true;
+    }
+    let meta = null;
+    if (explicitTurnKey) {
+      meta = editableUserTurnByKey.get(explicitTurnKey) || null;
+    } else {
+      for (const entry of editableUserTurnByKey.values()) {
+        if (entry) meta = entry;
+      }
+    }
+    if (!meta) return false;
+    const targetTid = meta.threadId || S.prefs.selectedThreadId;
+    if (targetTid && inFlightEditThreadIds.has(targetTid)) return false;
+    if (
+      activeUserTurnEdit &&
+      activeUserTurnEdit.threadId === targetTid &&
+      activeUserTurnEdit.turnKey === meta.turnKey
+    ) {
+      activeUserTurnEdit.shouldFocus = true;
+      renderChatView(false);
+      return true;
+    }
+    activeUserTurnEdit = {
+      threadId: targetTid,
+      turnKey: meta.turnKey,
+      messageId: meta.messageId || '',
+      turnOrdinal: meta.turnOrdinal,
+      originalCleanText: meta.cleanText,
+      draftText: meta.cleanText,
+      rawAttachBlock: meta.rawAttachBlock || '',
+      attachedFiles: Array.isArray(meta.attachedFiles) ? [...meta.attachedFiles] : [],
+      hasLaterActivity: Boolean(meta.hasLaterActivity),
+      revertCode: false,
+      submitting: false,
+      shouldFocus: true
+    };
+    renderChatView(true);
+    return true;
+  }
+
+  function cancelUserTurnEdit() {
+    if (
+      !activeUserTurnEdit ||
+      activeUserTurnEdit.submitting ||
+      inFlightEditThreadIds.has(activeUserTurnEdit.threadId)
+    ) {
+      return false;
+    }
+    activeUserTurnEdit = null;
+    renderChatView(true);
+    return true;
+  }
+
+  async function submitEditedUserTurn() {
+    if (!activeUserTurnEdit || activeUserTurnEdit.submitting) return false;
+    const streamEl = S.$('chat-stream');
+    const ta = streamEl?.querySelector('.user-edit-textarea') || null;
+    const nextText = String(ta ? ta.value : activeUserTurnEdit.draftText || '').trim();
+    if (!nextText) {
+      S.showToast?.('Message cannot be empty');
+      try {
+        ta?.focus({ preventScroll: true });
+      } catch {}
+      return false;
+    }
+
+    activeUserTurnEdit.draftText = nextText;
+    let tid = String(activeUserTurnEdit.threadId || S.prefs.selectedThreadId || '').trim();
+    if (tid && inFlightEditThreadIds.has(tid)) {
+      S.showToast?.('Edit already in progress for this session');
+      return false;
+    }
+    if (tid.startsWith('draft-new-') && S.pendingNewSessionBind) {
+      inFlightEditThreadIds.add(tid);
+      activeUserTurnEdit.submitting = true;
+      const oldTid = tid;
+      try {
+        const waitDeadline = Date.now() + 2000;
+        while (Date.now() < waitDeadline) {
+          const curSel = String(S.prefs.selectedThreadId || '').trim();
+          if (curSel && !curSel.startsWith('draft-new-') && curSel !== '__new__') {
+            tid = curSel;
+            activeUserTurnEdit.threadId = tid;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      } finally {
+        inFlightEditThreadIds.delete(oldTid);
+        if (activeUserTurnEdit) activeUserTurnEdit.submitting = false;
+      }
+    }
+    if (!tid || tid === '__new__' || tid.startsWith('draft-new-')) {
+      S.showToast?.('Session is still starting on the PC; try again in a second');
+      return false;
+    }
+    if (inFlightEditThreadIds.has(tid)) {
+      S.showToast?.('Edit already in progress for this session');
+      return false;
+    }
+    inFlightEditThreadIds.add(tid);
+
+    try {
+      const activeRow = (S.appState?.rows || []).find((r) => r && r.id === tid) || null;
+      const threadObj = S.threadsCache[tid] || null;
+      const provKey = (threadObj?.provider || activeRow?.provider) === 'claude' ? 'claude' : 'antigravity';
+      const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provKey, false);
+
+      let resolvedMsgId = String(activeUserTurnEdit.messageId || '').trim();
+      if (!resolvedMsgId || resolvedMsgId.startsWith('local-')) {
+        const cachedMsgs = Array.isArray(threadObj?.messages) ? threadObj.messages : [];
+        const nonOptUsers = cachedMsgs.filter((m) => m && m.role === 'user' && !m.optimistic && m.kind !== 'task-notification');
+        const byOrd =
+          activeUserTurnEdit.turnOrdinal >= 0 ? nonOptUsers[activeUserTurnEdit.turnOrdinal] : null;
+        const byText =
+          nonOptUsers.find(
+            (m) => buildUserTurnParts(m.text || '', String(m.id || ''), '').cleanPromptText === activeUserTurnEdit.originalCleanText
+          ) || null;
+        const upgraded =
+          (byOrd && buildUserTurnParts(byOrd.text || '', String(byOrd.id || ''), '').cleanPromptText === activeUserTurnEdit.originalCleanText
+            ? byOrd
+            : byText) || null;
+        if (upgraded?.id) {
+          resolvedMsgId = String(upgraded.id);
+        }
+      }
+
+      const prevMessages = Array.isArray(threadObj?.messages) ? [...threadObj.messages] : [];
+      const prevRowSnapshot = activeRow
+        ? {
+            pendingQuestion: activeRow.pendingQuestion,
+            status: activeRow.status,
+            statusLabel: activeRow.statusLabel,
+            dot: activeRow.dot,
+            at: activeRow.at,
+            lastWorkedAt: activeRow.lastWorkedAt
+          }
+        : null;
+      const hadPrevOverride = S.pendingRowOverrides.has(tid);
+      const prevOverrideVal = hadPrevOverride ? { ...S.pendingRowOverrides.get(tid) } : null;
+
+      const savedEditState = {
+        ...activeUserTurnEdit,
+        threadId: tid,
+        messageId: resolvedMsgId || activeUserTurnEdit.messageId,
+        draftText: nextText,
+        submitting: false,
+        shouldFocus: true
+      };
+
+      // Optimistically truncate messages from the edited turn onward and append the edited prompt
+      let cutIdx = -1;
+      if (threadObj && Array.isArray(threadObj.messages)) {
+        for (let i = 0; i < threadObj.messages.length; i += 1) {
+          const cm = threadObj.messages[i];
+          if (!cm || cm.role !== 'user') continue;
+          if (
+            (resolvedMsgId && cm.id === resolvedMsgId) ||
+            (activeUserTurnEdit.messageId && cm.id === activeUserTurnEdit.messageId) ||
+            (activeUserTurnEdit.turnKey && cm.id === activeUserTurnEdit.turnKey)
+          ) {
+            cutIdx = i;
+            break;
+          }
+        }
+        if (cutIdx < 0) {
+          let ordSeen = 0;
+          for (let i = 0; i < threadObj.messages.length; i += 1) {
+            const cm = threadObj.messages[i];
+            if (!cm || cm.role !== 'user' || cm.kind === 'task-notification') continue;
+            const cp = buildUserTurnParts(cm.text || '', String(cm.id || ''), '');
+            if (!cp.cleanPromptText || cp.isCompactCmd || cm.optimisticQuestionAnswer || String(cm.id || '').startsWith('agy-q-')) {
+              continue;
+            }
+            if (ordSeen === activeUserTurnEdit.turnOrdinal || cp.cleanPromptText === activeUserTurnEdit.originalCleanText) {
+              cutIdx = i;
+              break;
+            }
+            ordSeen += 1;
+          }
+        }
+        const kept = cutIdx >= 0 ? threadObj.messages.slice(0, cutIdx) : [];
+        const hasWorkstationAttach = /\[Attached Files saved on workstation\]:/i.test(
+          savedEditState.rawAttachBlock || ''
+        );
+        const optSuffix = hasWorkstationAttach ? `\n\n${savedEditState.rawAttachBlock}` : '';
+        kept.push({
+          id: `local-edit-${Date.now()}`,
+          role: 'user',
+          createdAt: new Date().toISOString(),
+          text: `${nextText}${optSuffix}`,
+          toolCalls: [],
+          optimistic: true,
+          optimisticEdit: true,
+          editCutIdx: cutIdx >= 0 ? cutIdx : 0,
+          optimisticAt: Date.now(),
+          editable: true,
+          turnOrdinal: savedEditState.turnOrdinal
+        });
+        threadObj.messages = kept;
+      }
+
+      S.stoppedSessionsById?.delete?.(tid);
+      S.liveStreamsByThreadId?.delete?.(tid);
+      const workedNowMs = Date.now();
+      S.noteRowOverride?.(tid, { lastWorkedAt: workedNowMs });
+      if (activeRow) {
+        activeRow.pendingQuestion = null;
+        activeRow.status = 'working';
+        activeRow.statusLabel = 'Running';
+        activeRow.dot = 'running';
+        activeRow.at = workedNowMs;
+        activeRow.lastWorkedAt = workedNowMs;
+      }
+
+      activeUserTurnEdit = null;
+      S.haptic?.(15);
+      S.playChime?.('send');
+      renderChatView(true);
+
+      let res = null;
+      try {
+        res = await S.dispatchRemoteCommand({
+          type: 'sessionAction',
+          action: 'editUserMessage',
+          subAction: 'editUserMessage',
+          liveOnly: true,
+          id: tid,
+          threadId: tid,
+          provider: provKey,
+          messageId: resolvedMsgId,
+          turnOrdinal: savedEditState.turnOrdinal,
+          expectedText: savedEditState.originalCleanText,
+          prompt: nextText,
+          preservedAttachmentBlock: savedEditState.rawAttachBlock || '',
+          revertCode: Boolean(savedEditState.revertCode),
+          model: modelCfg.cliModel,
+          displayModel: modelCfg.displayLabel,
+          effort: modelCfg.effort,
+          cwd: activeRow?.cwd || ''
+        });
+      } catch (err) {
+        res = { ok: false, error: String(err?.message || err) };
+      }
+
+      // 1) Engine reverted the conversation, but the follow-up Send failed: keep truncated state & stage prompt in composer.
+      if (res?.out?.edited === true && res?.out?.started === false) {
+        const latestThreadObj = S.threadsCache[tid];
+        if (latestThreadObj && Array.isArray(latestThreadObj.messages)) {
+          latestThreadObj.messages = latestThreadObj.messages.filter((m) => !m?.optimisticEdit);
+        }
+        const comp = S.$('composer-input');
+        if (comp && !String(comp.value || '').trim()) {
+          comp.value = nextText;
+          comp.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (activeRow && prevRowSnapshot) {
+          Object.assign(activeRow, prevRowSnapshot);
+        }
+        S.pendingRowOverrides.delete(tid);
+        renderChatView(true);
+        S.showToast?.(res?.out?.error || 'Reverted to this point; tap Send to resend');
+        setTimeout(() => S.syncData?.(), 400);
+        return false;
+      }
+
+      // 2) Transport timed out after WS RPC was already transmitted: let live sync settle PC truth instead of stale rollback.
+      if (res?.mode === 'ws_timeout' || res?.timedOut) {
+        S.showToast?.(res?.error || 'Edit timed out; syncing state from PC');
+        S.syncData?.();
+        setTimeout(() => S.syncData?.(), 1500);
+        return false;
+      }
+
+      const failed =
+        !res ||
+        res.ok === false ||
+        res.out?.ok === false ||
+        res.out?.edited === false ||
+        res.out?.started === false;
+
+      if (failed) {
+        const latestThreadObj = S.threadsCache[tid];
+        if (latestThreadObj) {
+          latestThreadObj.messages = prevMessages;
+        }
+        if (activeRow && prevRowSnapshot) {
+          Object.assign(activeRow, prevRowSnapshot);
+        }
+        if (hadPrevOverride && prevOverrideVal) {
+          S.pendingRowOverrides.set(tid, prevOverrideVal);
+        } else {
+          S.pendingRowOverrides.delete(tid);
+        }
+        activeUserTurnEdit = savedEditState;
+        renderChatView(true);
+        S.showToast?.(res?.out?.error || res?.error || 'Connect live to the PC to edit a sent message');
+        return false;
+      }
+
+      S.persistCache?.();
+      setTimeout(() => S.syncData?.(), 500);
+      setTimeout(() => S.syncData?.(), 2000);
+      return true;
+    } finally {
+      inFlightEditThreadIds.delete(tid);
+    }
+  }
+
+  if (typeof document !== 'undefined' && !window.__theoUserEditListenersInstalled) {
+    window.__theoUserEditListenersInstalled = true;
+    document.addEventListener('click', (ev) => {
+      if (S.isPinLocked?.()) return;
+      const editBtn = ev.target?.closest?.('[data-edit-user-turn]');
+      if (editBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openUserTurnEdit(editBtn.getAttribute('data-edit-user-turn') || '');
+        return;
+      }
+      if (ev.target?.closest?.('[data-user-edit-cancel]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelUserTurnEdit();
+        return;
+      }
+      if (ev.target?.closest?.('[data-user-edit-submit]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        submitEditedUserTurn();
+      }
+    });
+    document.addEventListener('input', (ev) => {
+      const ta = ev.target?.closest?.('.user-edit-textarea');
+      if (!ta || !activeUserTurnEdit) return;
+      activeUserTurnEdit.draftText = ta.value;
+      ta.style.height = 'auto';
+      ta.style.height = `${Math.min(240, Math.max(64, ta.scrollHeight + 2))}px`;
+    });
+    document.addEventListener('change', (ev) => {
+      const cb = ev.target?.closest?.('[data-user-edit-revert]');
+      if (!cb || !activeUserTurnEdit) return;
+      activeUserTurnEdit.revertCode = Boolean(cb.checked);
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (
+        ev.target?.id === 'composer-input' &&
+        ev.key === 'ArrowUp' &&
+        !ev.shiftKey &&
+        !ev.ctrlKey &&
+        !ev.metaKey &&
+        !ev.altKey &&
+        !String(ev.target.value || '') &&
+        !S.isPinLocked?.()
+      ) {
+        const slashPop = S.$('composer-slash-popover');
+        if (!slashPop || slashPop.hidden !== false) {
+          const opened = openUserTurnEdit('');
+          if (opened) {
+            ev.preventDefault();
+            ev.stopPropagation();
+          }
+        }
+        return;
+      }
+      const ta = ev.target?.closest?.('.user-edit-textarea');
+      if (!ta || !activeUserTurnEdit) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelUserTurnEdit();
+        return;
+      }
+      const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+      if (((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') || (!isCoarse && ev.key === 'Enter' && !ev.shiftKey)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        submitEditedUserTurn();
+      }
+    });
+  }
+
   Object.assign(S, {
     applyAnsweredQuestionOverrides,
     applySlashPopoverSelection,
     attachMentionItemToComposer,
     bgTaskLogsCache,
     bindEditorTabTouchRename,
+    cancelUserTurnEdit,
     cleanCheckpointPreview,
     cleanUserPromptPreview,
     clearChatSearchHighlight,
@@ -5529,6 +6070,7 @@
     openBgTaskDetails,
     openRepoFilePicker,
     openSessionAtSearchHit,
+    openUserTurnEdit,
     refreshVisibleTurnTimestamps,
     renderChatView,
     renderComposerAttachments,
@@ -5539,6 +6081,7 @@
     stepKindFilterByTurnKey,
     stopActiveSession,
     submitComposerPrompt,
+    submitEditedUserTurn,
     submitInteractiveQuestionCard,
     syncChatJumpToBottomUi,
     syncComposerRoutingSelectors,

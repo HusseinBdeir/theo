@@ -16058,6 +16058,119 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
 }
 
+/* Inline Editing Card for Sent User Messages */
+#view-chat .user-turn-row.is-editing {
+  width: 100%;
+}
+
+#view-chat .turn-bubble.user.is-editing {
+  width: min(100%, 680px);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+#view-chat .user-edit-textarea {
+  width: 100%;
+  min-height: 64px;
+  max-height: 240px;
+  resize: none;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  outline: none;
+}
+
+#view-chat .user-edit-textarea:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+#view-chat .user-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+#view-chat .user-edit-revert-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+#view-chat .user-edit-revert-cb {
+  accent-color: var(--accent);
+}
+
+#view-chat .user-edit-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+#view-chat .user-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+#view-chat .user-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#view-chat .user-edit-btn.is-cancel:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+#view-chat .user-edit-btn.is-send {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+#view-chat .user-edit-btn.is-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 78%, var(--text-primary));
+}
+
+#view-chat .user-edit-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 768px) {
+  #view-chat .user-edit-textarea {
+    font-size: var(--fs-xl) !important;
+  }
+}
+
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own
    title bar (drag region, app icon, search) beside the minimise / maximise / close buttons. */
 .wco-titlebar {
