@@ -439,7 +439,7 @@ function buildSeedCachePayload() {
         { id: 'main-workstation', name: 'Main Workstation', online: true, sessionCount: 2, lastSeen: now },
         { id: 'theo-laptop', name: 'THEO Laptop', online: true, local: true, sessionCount: 2, lastSeen: now }
       ],
-      accountOrder: ['antigravity:owner-agy@example.com', 'claude:hussein@bhfirms.com'],
+      accountOrder: ['antigravity:owner-agy@example.com', 'claude:owner-claude@example.com'],
       providers: {
         antigravity: {
           signedIn: true,
@@ -465,8 +465,8 @@ function buildSeedCachePayload() {
           signedIn: true,
           accounts: [
             {
-              id: 'claude:hussein@bhfirms.com',
-              email: 'hussein@bhfirms.com',
+              id: 'claude:owner-claude@example.com',
+              email: 'owner-claude@example.com',
               label: 'Work',
               plan: 'Max 20x',
               active: true,
@@ -1085,6 +1085,11 @@ async function main() {
           window.__THEO_HEADLESS_TEST = true;
           try { window.__THEO_TEST_ENFORCE_AUTH_GATE = sessionStorage.getItem('__theo_test_enforce_auth_gate') === '1'; } catch {}
           if (window === window.top) {
+            // Unsent drafts (v144) outlive a reload by design. Each check starts from an empty composer unless it
+            // opts in: check #53 sets __theo_test_keep_drafts for its reload step.
+            try {
+              if (sessionStorage.getItem('__theo_test_keep_drafts') !== '1') localStorage.removeItem('theo_composer_drafts_v1');
+            } catch {}
             try {
               if (!localStorage.getItem('theo_remote_cache_v3')) {
                 localStorage.setItem('theo_remote_cache_v3', ${JSON.stringify(seedCacheJson)});
@@ -17657,11 +17662,11 @@ async function main() {
                 }
               },
               {
-                id: 'antigravity:hbdeir16@gmail.com',
+                id: 'antigravity:standby-agy@example.com',
                 active: false,
                 available: true,
-                nickname: 'hbdeir16',
-                account: { email: 'hbdeir16@gmail.com', available: true, plan: 'Google AI Ultra (20x)' },
+                nickname: 'standby-agy',
+                account: { email: 'standby-agy@example.com', available: true, plan: 'Google AI Ultra (20x)' },
                 usage: {
                   allLimits: [
                     { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 8, reset: now49 + 4 * 3600000 },
@@ -17688,11 +17693,11 @@ async function main() {
                 }
               },
               {
-                id: 'claude:hbdeir22@gmail.com',
+                id: 'claude:standby-claude@example.com',
                 active: false,
                 available: true,
-                nickname: 'hbdeir22',
-                account: { email: 'hbdeir22@gmail.com', available: true, plan: 'Claude Ultra (10x)' },
+                nickname: 'standby-claude',
+                account: { email: 'standby-claude@example.com', available: true, plan: 'Claude Ultra (10x)' },
                 usage: {
                   allLimits: [
                     { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 12, reset: now49 + 4 * 86400000 },
@@ -17910,7 +17915,7 @@ async function main() {
           });
           const busyCheckWithOtherCompDev = api.inspectHostBusySessions();
           const scoredBusy = api.scoreRegisteredAccountPools('/plan VAT FIFO migration ledger architecture', { isNewDraft: true });
-          const standbyBusyCand = scoredBusy.candidates.find((c) => c.accountId === 'claude:hbdeir22@gmail.com');
+          const standbyBusyCand = scoredBusy.candidates.find((c) => c.accountId === 'claude:standby-claude@example.com');
           // (a) Exhausted active Claude (6%) + busy Claude row + healthy Claude standby (88%) vs healthy AGY 3P (20%) -> routes to antigravity
           st.providers.antigravity.accounts[1].usage.allLimits[2].pct = 80;
           const busyOpusRoute = api.resolveBestOpusPoolRoute('cross-check');
@@ -18011,15 +18016,15 @@ async function main() {
         })(${JSON.stringify(JSON.stringify(p49Snap))})`);
 
         assert.strictEqual(res49.opusRoute.isStandbyAccount, true, '#49: resolveBestOpusPoolRoute must pick healthy standby account');
-        assert.strictEqual(res49.opusRoute.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.opusRoute.accountId, 'antigravity:standby-agy@example.com');
         assert.strictEqual(res49.opusRoute.remainingPct, 100);
         assert.strictEqual(res49.opusRouteLongNick.poolBadge.endsWith('%'), true, `#49: poolBadge must never clip trailing % (got "${res49.opusRouteLongNick.poolBadge}")`);
-        assert.strictEqual(res49.recDeepRec.accountId, 'claude:hbdeir22@gmail.com', '#49: /plan deep reasoning must fail over to healthy standby Claude Ultra account (ignoring Fable)');
+        assert.strictEqual(res49.recDeepRec.accountId, 'claude:standby-claude@example.com', '#49: /plan deep reasoning must fail over to healthy standby Claude Ultra account (ignoring Fable)');
         assert.strictEqual(res49.recDeepRec.modelId, 'claude-opus-5-5');
         assert.strictEqual(res49.recDeepRec.effort, 'xhigh');
         assert.strictEqual(res49.recOrchRec.modelId, 'orchestrator-carbon', '#49: multi-repo build+deploy must pick Orchestrator (Carbon)');
         assert.strictEqual(res49.recOrchRec.effort, '', '#49: Orchestrator must have empty effort');
-        assert.strictEqual(res49.recOrchRec.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.recOrchRec.accountId, 'antigravity:standby-agy@example.com');
         assert.strictEqual(res49.recDeliverableRec.modelId, 'claude-opus-5-5', '#49: trilingual .pptx deliverable must prefer Opus 5.5');
 
         assert.strictEqual(res49.intentPptx.kind, 'deliverable_trilingual', '#49(e): standalone .pptx must match deliverable_trilingual');
@@ -18061,9 +18066,9 @@ async function main() {
         assert.strictEqual(res49.recStandbyOrchSwitchMode, 'immediate');
         assert.strictEqual(res49.appliedIdleRes?.switchedAccountImmediately, true);
         assert.strictEqual(res49.cmdAfterIdle?.action, 'accountSwitch');
-        assert.strictEqual(res49.cmdAfterIdle?.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.cmdAfterIdle?.accountId, 'antigravity:standby-agy@example.com');
         assert.strictEqual(res49.cmdAfterIdle?.targetDeviceId, 'host-49', '#49: accountSwitch must carry resolved host targetDeviceId');
-        assert.strictEqual(res49.draftOv?.accountId, 'antigravity:hbdeir16@gmail.com');
+        assert.strictEqual(res49.draftOv?.accountId, 'antigravity:standby-agy@example.com');
 
         console.log('[PASS] Adversarial #49: v139 Phase 1 Deterministic Cross-Account & Prompt Scoring Engine verified');
       } finally {
@@ -18185,7 +18190,7 @@ async function main() {
       const longCodeLine180 = 'Write-Output "' + 'A'.repeat(180) + '"';
       const userRichPromptClean = [
         'Run `--until 2026-12-05` on @theo/js/chat.js and file:///C:/Users/hbdei/bhfirms/theo/css/theo.css with **bold** https://example.com/p50.',
-        'Keep hbdeir16@gmail.com plain. <img src=x onerror="window.__p50Xss=1"> [bad](javascript:alert(1))'
+        'Keep standby-agy@example.com plain. <img src=x onerror="window.__p50Xss=1"> [bad](javascript:alert(1))'
       ].join('\n');
       const userRichRaw = [
         '[LIVE WORKSTATION CONTEXT - Build]',
@@ -18559,7 +18564,7 @@ async function main() {
 
         assert.strictEqual(p50Deep.userInline.includes('--until 2026-12-05'), true, `User bubble must parse inline code (got ${JSON.stringify(p50Deep.userInline)})`);
         assert.strictEqual(p50Deep.userChips.length >= 2, true, `User bubble must render @file and file:/// chips (got ${JSON.stringify(p50Deep.userChips)})`);
-        assert.strictEqual(p50Deep.emailBecameChip, false, 'Email address hbdeir16@gmail.com must not become a file chip');
+        assert.strictEqual(p50Deep.emailBecameChip, false, 'Email address standby-agy@example.com must not become a file chip');
         assert.strictEqual(p50Deep.hasStrong, true, 'User bubble must render **bold** markdown');
         assert.strictEqual(p50Deep.hasExtLink, true, 'User bubble must linkify safe https:// URLs');
         assert.strictEqual(p50Deep.copiedUserPrompt, userRichPromptClean, 'User copy must strip [LIVE WORKSTATION CONTEXT] and [Attached Files]');
@@ -19259,6 +19264,271 @@ async function main() {
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
           window.__theoTestWs?.disconnectAll?.();
           document.documentElement.setAttribute('data-theme', 'dark');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_outbox_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #53: v144 Unsent drafts, one per session. The composer is one textarea shared by every
+    // session: text and attachments typed for one session must never follow the user into another session
+    // and be sent there, must come back on return and after a reload, and a send clears only its own draft.
+    {
+      const now53 = Date.now();
+      const thr53 = (id, title) => ({
+        id,
+        title,
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: `${id}-u1`, role: 'user', at: now53 - 60000, text: `Opening prompt for ${title}` },
+          { id: `${id}-a1`, role: 'assistant', at: now53 - 50000, text: `Reply in ${title}` }
+        ]
+      });
+      srv.mockStatePayload = {
+        generatedAt: new Date(now53).toISOString(),
+        device: { id: 'host-53', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p53-a', title: 'Draft Session Alpha', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 20000 },
+          { id: 'p53-b', title: 'Draft Session Beta', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 30000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => {
+        const id = sp.get('id');
+        if (id === 'p53-a') return thr53('p53-a', 'Draft Session Alpha');
+        if (id === 'p53-b') return thr53('p53-b', 'Draft Session Beta');
+        return null;
+      };
+      const seed53 = (selectedId) =>
+        evalJs(`((bridgeOrigin, snap, threads, sel) => {
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: sel,
+            openEditorTabs: ['p53-a', 'p53-b'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify({ 'p53-a': thr53('p53-a', 'Draft Session Alpha'), 'p53-b': thr53('p53-b', 'Draft Session Beta') })}, ${JSON.stringify(selectedId)})`);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`localStorage.removeItem('theo_composer_drafts_v1')`);
+        await seed53('p53-a');
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const flow53 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const hook = window.__theoComposerDrafts;
+          const comp = () => document.getElementById('composer-input');
+          const pills = () => Array.from(document.querySelectorAll('#composer-attachments .composer-attach-pill .composer-attach-name')).map((n) => n.textContent.trim());
+          const store = () => (JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {});
+          const tab = (id) => document.querySelector('#ide-editor-tabs [data-editor-tab-id="' + id + '"]');
+          const typeIn = (v) => { const c = comp(); c.focus(); c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); };
+          const submit = () => document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          const toastText = () => document.getElementById('toast-stack')?.textContent || '';
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !(tab('p53-a') && tab('p53-b'))) await sleep(50);
+          const out = { hookPresent: Boolean(hook), bootBound: hook?.boundKey?.() ?? null };
+
+          // 1. Session A: text plus a small file attachment, saved on its own after a pause in typing
+          typeIn('Draft for A');
+          const fileInp = document.getElementById('composer-file-input');
+          const dt = new DataTransfer();
+          dt.items.add(new File(['alpha notes'], 'a-notes.txt', { type: 'text/plain' }));
+          Object.defineProperty(fileInp, 'files', { value: dt.files, configurable: true });
+          fileInp.dispatchEvent(new Event('change', { bubbles: true }));
+          await sleep(520);
+          out.storedAAfterTyping = store()['p53-a']?.text || '';
+          out.pillsOnA = pills();
+
+          // 2. Opening B shows B's own (empty) box: A's text and file stay behind
+          tab('p53-b').click();
+          await sleep(60);
+          out.onB = { val: comp().value, pills: pills(), bound: hook.boundKey(), sendReady: document.getElementById('composer-send-btn')?.classList.contains('is-ready') };
+
+          // 3. Type in B, go back to A: A's text and file come back, B's text is kept for B
+          typeIn('Draft for B');
+          tab('p53-a').click();
+          await sleep(60);
+          out.backOnA = { val: comp().value, pills: pills(), bound: hook.boundKey() };
+          out.storedB = store()['p53-b']?.text || '';
+
+          // 4. Race: the selection moves to B with no render, then Enter. Nothing is sent, A keeps its text.
+          window.__theoLastQuarantinedCmd = null;
+          hook.selectWithoutRender('p53-b');
+          comp().focus();
+          comp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          await sleep(80);
+          out.race = {
+            sent: window.__theoLastQuarantinedCmd ? window.__theoLastQuarantinedCmd.prompt || '(cmd)' : null,
+            val: comp().value,
+            bound: hook.boundKey(),
+            storedA: store()['p53-a']?.text || '',
+            toast: toastText().includes('Unsent text kept with the session it was typed in')
+          };
+
+          // 5. Sending from B delivers B's text to B and clears B's draft only
+          window.__theoLastQuarantinedCmd = null;
+          submit();
+          await sleep(100);
+          const cmd5 = window.__theoLastQuarantinedCmd || {};
+          out.sendB = {
+            prompt: cmd5.prompt || '',
+            threadId: cmd5.threadId || cmd5.id || '',
+            val: comp().value,
+            storedB: store()['p53-b'] || null,
+            storedA: store()['p53-a']?.text || ''
+          };
+
+          // 6. A send from A fails after the user has moved to B: the text and file go back to A, not into B
+          tab('p53-a').click();
+          await sleep(60);
+          window.__THEO_TEST_QUARANTINE_RES = async () => { await sleep(180); return { ok: false, error: 'Relay unreachable (check 53)' }; };
+          submit();
+          await sleep(30);
+          out.inFlight = { val: comp().value, storedA: store()['p53-a'] || null };
+          tab('p53-b').click();
+          await sleep(320);
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          out.afterFail = { valOnB: comp().value, pillsOnB: pills(), storedA: store()['p53-a']?.text || '' };
+          tab('p53-a').click();
+          await sleep(60);
+          out.restoredA = { val: comp().value, pills: pills() };
+
+          // 7. A draft session getting its real id keeps the box and the saved draft
+          const st = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}');
+          st.items['draft-new-53'] = { text: 'Waiting for its real id', refs: [], at: Date.now() };
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify(st));
+          hook.migrate('draft-new-53', 'p53-real');
+          out.migrated = { real: store()['p53-real']?.text || '', draft: store()['draft-new-53'] || null, bound: hook.boundKey() };
+
+          // 8. New-session box: its own draft, separate from sessions; sending it clears it
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(60);
+          out.newBoxEmpty = comp().value === '' && hook.boundKey() === '__new__';
+          typeIn('Brand new idea');
+          tab('p53-b').click();
+          await sleep(60);
+          out.bAfterNew = comp().value;
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(60);
+          out.newRestored = comp().value;
+          window.__theoLastQuarantinedCmd = null;
+          submit();
+          await sleep(120);
+          const cmd8 = window.__theoLastQuarantinedCmd || {};
+          out.newSend = {
+            prompt: cmd8.prompt || '',
+            newSession: Boolean(cmd8.newSession),
+            storedNew: store()['__new__'] || null,
+            val: comp().value,
+            bound: String(hook.boundKey() || '')
+          };
+          // Typing in the draft session while it waits for its real id, then the id arrives
+          const draftKey = hook.boundKey();
+          typeIn('Follow-up typed before the id arrived');
+          hook.migrate(draftKey, 'p53-new-real');
+          await sleep(20);
+          out.liveMigrate = {
+            bound: hook.boundKey(),
+            val: comp().value,
+            stored: store()['p53-new-real']?.text || '',
+            oldGone: !store()[draftKey]
+          };
+          return out;
+        })()`);
+
+        assert.strictEqual(flow53.hookPresent, true, '#53 headless draft hook must be present');
+        assert.strictEqual(flow53.bootBound, 'p53-a', '#53 the box must be bound to the selected session at boot');
+        assert.strictEqual(flow53.storedAAfterTyping, 'Draft for A', '#53 typing must be saved for session A after the pause');
+        assert.deepStrictEqual(flow53.pillsOnA, ['a-notes.txt'], '#53 attachment must show on A');
+        assert.deepStrictEqual(flow53.onB, { val: '', pills: [], bound: 'p53-b', sendReady: false }, `#53 opening B must show an empty box: ${JSON.stringify(flow53.onB)}`);
+        assert.deepStrictEqual(flow53.backOnA, { val: 'Draft for A', pills: ['a-notes.txt'], bound: 'p53-a' }, `#53 A's draft must come back: ${JSON.stringify(flow53.backOnA)}`);
+        assert.strictEqual(flow53.storedB, 'Draft for B', '#53 B draft must be saved when leaving B');
+        assert.strictEqual(flow53.race.sent, null, `#53 a send racing a session change must not send: ${JSON.stringify(flow53.race)}`);
+        assert.strictEqual(flow53.race.val, 'Draft for B', '#53 after the race the box must show the selected session (B)');
+        assert.strictEqual(flow53.race.bound, 'p53-b', '#53 after the race the box must be bound to B');
+        assert.strictEqual(flow53.race.storedA, 'Draft for A', '#53 after the race A must keep its text');
+        assert.strictEqual(flow53.race.toast, true, '#53 the race must explain itself in a toast');
+        assert.strictEqual(flow53.sendB.prompt, 'Draft for B', `#53 B's send must carry B's text: ${JSON.stringify(flow53.sendB)}`);
+        assert.strictEqual(flow53.sendB.threadId, 'p53-b', '#53 B text must go to B');
+        assert.strictEqual(flow53.sendB.val, '', '#53 the box must be empty after a send');
+        assert.strictEqual(flow53.sendB.storedB, null, '#53 a send must clear its own draft');
+        assert.strictEqual(flow53.sendB.storedA, 'Draft for A', '#53 a send must not touch other drafts');
+        assert.deepStrictEqual(flow53.inFlight, { val: '', storedA: null }, `#53 box and draft clear while the send is in flight: ${JSON.stringify(flow53.inFlight)}`);
+        assert.deepStrictEqual(flow53.afterFail, { valOnB: '', pillsOnB: [], storedA: 'Draft for A' }, `#53 a failed send must go back to A, never into B: ${JSON.stringify(flow53.afterFail)}`);
+        assert.deepStrictEqual(flow53.restoredA, { val: 'Draft for A', pills: ['a-notes.txt'] }, `#53 A must get its text and file back: ${JSON.stringify(flow53.restoredA)}`);
+        assert.deepStrictEqual(flow53.migrated, { real: 'Waiting for its real id', draft: null, bound: 'p53-a' }, `#53 a saved draft must follow the real id: ${JSON.stringify(flow53.migrated)}`);
+        assert.strictEqual(flow53.newBoxEmpty, true, '#53 the new-session box must start empty and bound to __new__');
+        assert.strictEqual(flow53.bAfterNew, '', '#53 new-session text must not follow into B');
+        assert.strictEqual(flow53.newRestored, 'Brand new idea', '#53 new-session text must come back in new-session mode');
+        assert.strictEqual(flow53.newSend.prompt, 'Brand new idea', `#53 new-session send: ${JSON.stringify(flow53.newSend)}`);
+        assert.strictEqual(flow53.newSend.newSession, true, '#53 new-session send must start a session');
+        assert.strictEqual(flow53.newSend.storedNew, null, '#53 new-session send must clear the new-session draft');
+        assert.strictEqual(flow53.newSend.val, '', '#53 box empty after the new-session send');
+        assert.ok(flow53.newSend.bound.startsWith('draft-new-'), `#53 box must follow the draft session, got ${flow53.newSend.bound}`);
+        assert.deepStrictEqual(
+          flow53.liveMigrate,
+          { bound: 'p53-new-real', val: 'Follow-up typed before the id arrived', stored: 'Follow-up typed before the id arrived', oldGone: true },
+          `#53 text typed while the id was pending must stay in the box under the real id: ${JSON.stringify(flow53.liveMigrate)}`
+        );
+
+        // 9. A reload brings the selected session's text back (file data is memory-only; text and the box binding persist)
+        await evalJs(`sessionStorage.setItem('__theo_test_keep_drafts', '1')`);
+        await seed53('p53-a');
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const reload53 = await evalJs(`(async () => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-a"]')) await new Promise((r) => setTimeout(r, 50));
+          return {
+            val: document.getElementById('composer-input')?.value || '',
+            bound: window.__theoComposerDrafts?.boundKey?.() ?? null,
+            pills: document.querySelectorAll('#composer-attachments .composer-attach-pill').length,
+            sendReady: document.getElementById('composer-send-btn')?.classList.contains('is-ready') || false,
+            heightPx: parseFloat(getComputedStyle(document.getElementById('composer-input')).height) || 0
+          };
+        })()`);
+        assert.strictEqual(reload53.val, 'Draft for A', `#53 reload must bring A's text back: ${JSON.stringify(reload53)}`);
+        assert.strictEqual(reload53.bound, 'p53-a', '#53 reload must bind the box to A');
+        assert.strictEqual(reload53.pills, 0, '#53 file attachments are memory-only and must not come back after a reload');
+        assert.strictEqual(reload53.sendReady, true, '#53 restored text must light the send button');
+        assert.ok(reload53.heightPx > 0, '#53 restored box must keep a visible height');
+
+        // 10. Storage stays bounded: an expired draft is pruned and an oversized one is cut to the cap
+        const prune53 = await evalJs(`(async () => {
+          const old = Date.now() - 15 * 24 * 60 * 60 * 1000;
+          const st = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}');
+          st.items['p53-stale'] = { text: 'Two weeks old', refs: [], at: old };
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify(st));
+          const c = document.getElementById('composer-input');
+          c.focus();
+          c.value = 'x'.repeat(40000);
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 480));
+          const items = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {};
+          c.value = '';
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 480));
+          const after = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {};
+          return { staleKept: Boolean(items['p53-stale']), aLen: (items['p53-a']?.text || '').length, clearedOnEmpty: !after['p53-a'] };
+        })()`);
+        assert.deepStrictEqual(prune53, { staleKept: false, aLen: 32000, clearedOnEmpty: true }, `#53 draft storage must stay bounded: ${JSON.stringify(prune53)}`);
+        console.log('[PASS] Adversarial #53: v144 Unsent drafts per session (switch, return, race guard, own-send clear, failed send back to its session, draft-id migration, new-session box, reload, bounded storage)');
+      } finally {
+        srv.mockStatePayload = null;
+        srv.mockThreadHandler = null;
+        await evalJs(`(() => {
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          sessionStorage.removeItem('__theo_test_keep_drafts');
+          localStorage.removeItem('theo_composer_drafts_v1');
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_remote_outbox_v1');

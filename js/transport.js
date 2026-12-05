@@ -4149,6 +4149,11 @@
       if (window.__THEO_TEST_QUARANTINE_RES && typeof window.__THEO_TEST_QUARANTINE_RES === 'object') {
         return { ...window.__THEO_TEST_QUARANTINE_RES, id: cmd.id };
       }
+      // A function stands for a reply that takes time, so a check can act while the command is in flight.
+      if (typeof window.__THEO_TEST_QUARANTINE_RES === 'function') {
+        const slowRes = await window.__THEO_TEST_QUARANTINE_RES(cmd);
+        return { ...(slowRes && typeof slowRes === 'object' ? slowRes : { ok: true, mode: 'quarantined' }), id: cmd.id };
+      }
       return { ok: true, mode: 'quarantined', id: cmd.id };
     }
 

@@ -7929,9 +7929,16 @@
       S.slashPopoverActiveIdx = 0;
       S.updateComposerActionButton();
       S.updateComposerSlashPopover();
+      S.scheduleComposerDraftSave();
     });
     $('composer-input')?.addEventListener('click', () => {
       S.updateComposerSlashPopover();
+    });
+    // Unsent drafts are written to storage before the page can be frozen, closed or reloaded.
+    $('composer-input')?.addEventListener('blur', () => S.flushComposerDraftSave());
+    window.addEventListener('pagehide', () => S.flushComposerDraftSave());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') S.flushComposerDraftSave();
     });
 
     // Composer Form Submit
@@ -8528,7 +8535,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=143', { updateViaCache: 'none' })
+        .register('sw.js?v=144', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

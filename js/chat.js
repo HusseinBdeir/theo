@@ -2203,6 +2203,7 @@
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
+    syncComposerDraftBinding();
     S.syncAndRenderEditorTabs();
     updateComposerModePills();
     if (activeChatSearchJump && activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
@@ -3917,6 +3918,230 @@
   let slashPopoverActiveIdx = 0;
   let slashPopoverTrigger = null;
 
+  // Unsent drafts, one per session (v144). The composer is one textarea shared by every session, so text or
+  // attachments typed for one session used to stay in the box when another session was opened, and Send then
+  // delivered them there. The box now belongs to one session at a time (composerDraftBoundKey): when the
+  // selected session changes, the box is put away under the session it was typed for and the newly selected
+  // session's own draft is brought back; a send clears only its own session's draft. Text and @workspace
+  // mentions survive a reload (localStorage, capped and pruned after 14 days); file and image attachments stay
+  // in memory only, because their data can reach 8 MB and localStorage also holds the session cache.
+  const COMPOSER_DRAFTS_KEY = 'theo_composer_drafts_v1';
+  const COMPOSER_DRAFT_NEW_KEY = '__new__';
+  const COMPOSER_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+  const COMPOSER_DRAFT_MAX_ENTRIES = 40;
+  const COMPOSER_DRAFT_MAX_TEXT = 32000;
+  const COMPOSER_DRAFT_MAX_TOTAL = 240000;
+  const COMPOSER_DRAFT_MEM_MAX = 12;
+  let composerDraftBoundKey = null;
+  let composerDraftSaveTimer = 0;
+  const composerAttachmentsByDraftKey = new Map();
+
+  function composerDraftKeyFor(threadId) {
+    const id = String(threadId || '').trim();
+    return !id || id === COMPOSER_DRAFT_NEW_KEY ? COMPOSER_DRAFT_NEW_KEY : id;
+  }
+
+  function currentComposerDraftKey() {
+    return S.isNewSessionMode?.() ? COMPOSER_DRAFT_NEW_KEY : composerDraftKeyFor(S.prefs?.selectedThreadId);
+  }
+
+  function pruneComposerDraftItems(items, now = Date.now()) {
+    const live = Object.entries(items && typeof items === 'object' ? items : {}).filter(
+      ([k, d]) =>
+        k &&
+        d &&
+        typeof d === 'object' &&
+        typeof d.text === 'string' &&
+        (d.text.trim() || (Array.isArray(d.refs) && d.refs.length > 0)) &&
+        now - Number(d.at || 0) < COMPOSER_DRAFT_TTL_MS
+    );
+    live.sort((a, b) => Number(b[1].at || 0) - Number(a[1].at || 0));
+    const out = {};
+    let kept = 0;
+    let total = 0;
+    for (const [k, d] of live) {
+      if (kept >= COMPOSER_DRAFT_MAX_ENTRIES) break;
+      const size = d.text.length + JSON.stringify(d.refs || []).length;
+      if (total + size > COMPOSER_DRAFT_MAX_TOTAL) continue;
+      total += size;
+      kept += 1;
+      out[k] = d;
+    }
+    return out;
+  }
+
+  function readComposerDraftStore() {
+    const raw = S.loadJson(COMPOSER_DRAFTS_KEY, null);
+    return { v: 1, items: pruneComposerDraftItems(raw && typeof raw === 'object' ? raw.items : null) };
+  }
+
+  // Only @workspace mentions (no file data) are written to localStorage.
+  function lightComposerAttachmentRefs(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter((a) => a && a.kind === 'repo' && !a.dataUrl && !a.textContent)
+      .slice(0, 8)
+      .map((a) => ({
+        id: String(a.id || ''),
+        kind: 'repo',
+        name: String(a.name || '').slice(0, 240),
+        repoPath: String(a.repoPath || a.name || '').slice(0, 600),
+        sizeLabel: String(a.sizeLabel || '').slice(0, 40)
+      }))
+      .filter((a) => a.name);
+  }
+
+  function writeComposerDraftEntry(key, text, attachments) {
+    if (!key) return;
+    const fullAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
+    composerAttachmentsByDraftKey.delete(key);
+    if (fullAtts.length) {
+      composerAttachmentsByDraftKey.set(key, fullAtts.slice());
+      while (composerAttachmentsByDraftKey.size > COMPOSER_DRAFT_MEM_MAX) {
+        composerAttachmentsByDraftKey.delete(composerAttachmentsByDraftKey.keys().next().value);
+      }
+    }
+    const store = readComposerDraftStore();
+    const cleanText = String(text || '').slice(0, COMPOSER_DRAFT_MAX_TEXT);
+    const refs = lightComposerAttachmentRefs(fullAtts);
+    const prev = store.items[key] || null;
+    if (cleanText.trim() || refs.length) {
+      if (prev && prev.text === cleanText && JSON.stringify(prev.refs || []) === JSON.stringify(refs)) return;
+      store.items[key] = { text: cleanText, refs, at: Date.now() };
+    } else {
+      if (!prev) return;
+      delete store.items[key];
+    }
+    store.items = pruneComposerDraftItems(store.items);
+    S.saveJson(COMPOSER_DRAFTS_KEY, store);
+  }
+
+  function resizeComposerInput(inp) {
+    if (!inp) return;
+    inp.style.height = 'auto';
+    if (inp.value) inp.style.height = `${Math.min(140, inp.scrollHeight)}px`;
+  }
+
+  function stashComposerDraft(key) {
+    const inp = S.$('composer-input');
+    if (!inp || !key) return;
+    writeComposerDraftEntry(key, inp.value, composerAttachments);
+  }
+
+  function loadComposerDraftInto(key) {
+    const inp = S.$('composer-input');
+    if (!inp) return;
+    const saved = readComposerDraftStore().items[key] || null;
+    const memAtts = composerAttachmentsByDraftKey.get(key);
+    inp.value = saved ? String(saved.text || '') : '';
+    composerAttachments = memAtts
+      ? memAtts.slice()
+      : Array.isArray(saved?.refs)
+        ? saved.refs.map((r) => ({ ...r }))
+        : [];
+    resizeComposerInput(inp);
+    closeSlashPopover();
+    renderComposerAttachments();
+  }
+
+  // Binds the box to the selected session. Returns true when this call swapped visible content in or out of
+  // the box, so a send that raced a session change can stop instead of delivering text to the wrong session.
+  function syncComposerDraftBinding() {
+    const inp = S.$('composer-input');
+    if (!inp) return false;
+    const key = currentComposerDraftKey();
+    if (composerDraftBoundKey === key) return false;
+    const hadContent = Boolean(String(inp.value || '').trim() || composerAttachments.length);
+    if (composerDraftBoundKey === null) {
+      composerDraftBoundKey = key;
+      if (hadContent) {
+        stashComposerDraft(key);
+      } else {
+        loadComposerDraftInto(key);
+      }
+      return false;
+    }
+    clearTimeout(composerDraftSaveTimer);
+    composerDraftSaveTimer = 0;
+    stashComposerDraft(composerDraftBoundKey);
+    composerDraftBoundKey = key;
+    loadComposerDraftInto(key);
+    return Boolean(hadContent || String(inp.value || '').trim() || composerAttachments.length);
+  }
+
+  function flushComposerDraftSave() {
+    clearTimeout(composerDraftSaveTimer);
+    composerDraftSaveTimer = 0;
+    if (composerDraftBoundKey === null) return;
+    stashComposerDraft(composerDraftBoundKey);
+  }
+
+  function scheduleComposerDraftSave() {
+    if (composerDraftBoundKey === null) return;
+    clearTimeout(composerDraftSaveTimer);
+    composerDraftSaveTimer = setTimeout(flushComposerDraftSave, 400);
+  }
+
+  function clearComposerDraft(key) {
+    if (!key) return;
+    clearTimeout(composerDraftSaveTimer);
+    composerDraftSaveTimer = 0;
+    writeComposerDraftEntry(key, '', []);
+  }
+
+  // Puts text (and attachments) back into one session's draft: into the box when the box belongs to that
+  // session, otherwise into its saved draft. Restored text goes first and anything typed since is kept below it.
+  function mergeIntoComposerDraft(key, text, attachments = [], { onlyIfEmpty = false } = {}) {
+    const addText = String(text || '');
+    const addAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
+    if (!key || (!addText.trim() && !addAtts.length)) return;
+    const inp = S.$('composer-input');
+    const isLive = Boolean(inp && composerDraftBoundKey === key);
+    const saved = isLive ? null : readComposerDraftStore().items[key] || null;
+    const curText = isLive ? String(inp.value || '') : String(saved?.text || '');
+    if (onlyIfEmpty && curText.trim()) return;
+    const curAtts = isLive
+      ? composerAttachments
+      : composerAttachmentsByDraftKey.get(key) || (Array.isArray(saved?.refs) ? saved.refs : []);
+    const nextText = !curText.trim() ? addText : addText.trim() ? `${addText}\n\n${curText}` : curText;
+    const seenIds = new Set();
+    const nextAtts = [];
+    for (const a of [...addAtts, ...curAtts]) {
+      const id = String(a?.id || '');
+      if (!a || (id && seenIds.has(id))) continue;
+      if (id) seenIds.add(id);
+      nextAtts.push(a);
+    }
+    if (isLive) {
+      inp.value = nextText;
+      composerAttachments = nextAtts;
+      resizeComposerInput(inp);
+      renderComposerAttachments();
+    }
+    writeComposerDraftEntry(key, nextText, nextAtts);
+  }
+
+  // A draft session (draft-new-*) received its real id: its draft, and the box if it holds that draft, move along.
+  function migrateComposerDraftKey(fromId, toId) {
+    const from = composerDraftKeyFor(fromId);
+    const to = composerDraftKeyFor(toId);
+    if (!String(fromId || '').trim() || !String(toId || '').trim() || from === to) return;
+    const store = readComposerDraftStore();
+    if (composerDraftBoundKey === from) {
+      const other = store.items[to] || null;
+      const otherAtts = composerAttachmentsByDraftKey.get(to) || (Array.isArray(other?.refs) ? other.refs : []);
+      composerDraftBoundKey = to;
+      writeComposerDraftEntry(from, '', []);
+      mergeIntoComposerDraft(to, other?.text || '', otherAtts);
+      stashComposerDraft(to);
+      return;
+    }
+    const moved = store.items[from] || null;
+    const movedAtts = composerAttachmentsByDraftKey.get(from) || null;
+    if (!moved && !movedAtts) return;
+    writeComposerDraftEntry(from, '', []);
+    mergeIntoComposerDraft(to, moved?.text || '', movedAtts || moved?.refs || []);
+  }
+
   const SLASH_COMMAND_CATALOG = [
     { id: '/compact', label: '/compact', desc: 'Summarize context window & free tokens', kind: 'action', act: 'compact', baseWeight: 95 },
     { id: '/plan', label: '/plan', desc: 'Draft a step-by-step architecture & implementation plan', kind: 'prompt', insert: '/plan ', baseWeight: 88 },
@@ -4236,6 +4461,7 @@
   function renderComposerAttachments() {
     const tray = S.$('composer-attachments');
     if (!tray) return;
+    scheduleComposerDraftSave();
     if (!composerAttachments.length) {
       tray.hidden = true;
       tray.innerHTML = '';
@@ -4806,6 +5032,14 @@
     closeSlashPopover();
     const inp = S.$('composer-input');
     if (!inp) return;
+    // The selected session changed since the box was last bound (no render in between): the box holds text
+    // typed for another session. Put it back with that session and show this one instead of sending.
+    if (syncComposerDraftBinding()) {
+      renderChatView();
+      S.showToast('Unsent text kept with the session it was typed in');
+      return;
+    }
+    const draftOwnerKey = composerDraftBoundKey !== null ? composerDraftBoundKey : currentComposerDraftKey();
     const sendBtn = S.$('composer-send-btn');
     const rawText = inp.value.trim();
     if (!rawText && composerAttachments.length === 0) {
@@ -4871,6 +5105,7 @@
 
     inp.value = '';
     inp.style.height = 'auto';
+    clearComposerDraft(draftOwnerKey);
     S.haptic(15);
     S.playChime('send');
 
@@ -5092,8 +5327,9 @@
     });
 
     if (res && res.ok === false) {
-      composerAttachments = sentAttachments;
-      inp.value = rawText;
+      // Give the text back to the session it was written for, even if another session is open by now.
+      if (isNew && draftId) migrateComposerDraftKey(draftId, draftOwnerKey);
+      mergeIntoComposerDraft(draftOwnerKey, rawText, sentAttachments);
       updateComposerActionButton();
       if (isNew && draftId) {
         S.pendingNewSessionBind = null;
@@ -5905,11 +6141,8 @@
         if (latestThreadObj && Array.isArray(latestThreadObj.messages)) {
           latestThreadObj.messages = latestThreadObj.messages.filter((m) => !m?.optimisticEdit);
         }
-        const comp = S.$('composer-input');
-        if (comp && !String(comp.value || '').trim()) {
-          comp.value = nextText;
-          comp.dispatchEvent(new Event('input', { bubbles: true }));
-        }
+        mergeIntoComposerDraft(composerDraftKeyFor(tid), nextText, [], { onlyIfEmpty: true });
+        updateComposerActionButton();
         if (activeRow && prevRowSnapshot) {
           Object.assign(activeRow, prevRowSnapshot);
         }
@@ -6050,6 +6283,7 @@
     coalesceThreadMessages,
     countDraftSelections,
     extractQuestionsStepIndex,
+    flushComposerDraftSave,
     formatTurnMarkdown,
     formatUserTurnMarkdown,
     getActiveChatSearchJump: () => activeChatSearchJump,
@@ -6065,6 +6299,7 @@
     locallyCancelledBgTasks,
     lookupAnsweredQuestionState,
     markOffscreenStreamActivity,
+    migrateComposerDraftKey,
     normalizeFrontendQuestions,
     onChatStreamScroll,
     openBgTaskDetails,
@@ -6078,12 +6313,14 @@
     renderedQuestionsByCardKey,
     resolveQuestionsForApproval,
     resolveQuestionsForTurn,
+    scheduleComposerDraftSave,
     stepKindFilterByTurnKey,
     stopActiveSession,
     submitComposerPrompt,
     submitEditedUserTurn,
     submitInteractiveQuestionCard,
     syncChatJumpToBottomUi,
+    syncComposerDraftBinding,
     syncComposerRoutingSelectors,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
@@ -6097,6 +6334,19 @@
     slashPopoverActiveIdx: { get: () => slashPopoverActiveIdx, set: (v) => { slashPopoverActiveIdx = v; }, enumerable: true, configurable: true },
     slashPopoverItems: { get: () => slashPopoverItems, set: (v) => { slashPopoverItems = v; }, enumerable: true, configurable: true }
   });
+  // The automated browser check reads which session the box belongs to and changes the selection without a render.
+  if (S.isHeadlessBrowser) {
+    try {
+      window.__theoComposerDrafts = {
+        boundKey: () => composerDraftBoundKey,
+        selectWithoutRender: (id) => {
+          S.prefs.selectedThreadId = String(id || '');
+          S.prefs.composerMode = 'reply';
+        },
+        migrate: migrateComposerDraftKey
+      };
+    } catch {}
+  }
 
   if (!answeredQuestionsLedger || typeof answeredQuestionsLedger !== 'object') {
     answeredQuestionsLedger = {};

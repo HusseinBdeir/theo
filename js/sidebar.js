@@ -3478,6 +3478,7 @@
       S.threadsCache[cleanReal].messages = existingMsgs;
     }
     if (draftId && draftId !== cleanReal) {
+      S.migrateComposerDraftKey?.(draftId, cleanReal);
       const draftLive = S.liveStreamsByThreadId.get(draftId);
       if (draftLive && !S.liveStreamsByThreadId.has(cleanReal)) {
         S.liveStreamsByThreadId.set(cleanReal, draftLive);
