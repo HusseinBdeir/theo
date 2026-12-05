@@ -20278,7 +20278,7 @@ async function main() {
       }
     }
 
-    // Adversarial #54: v145 Unsent-draft mark. Since v144 a draft is out of sight until its session is opened, so a
+    // Adversarial #55: v147 Unsent-draft mark. Since v144 a draft is out of sight until its session is opened, so a
     // passive pencil sits left of the name on the sidebar row, the editor tab and the Sessions card of every session
     // holding unsent text or files. It follows typing, switching, sending, a failed send, another window's drafts,
     // ignores blank text, carries a hover tip without a native title, and is not rebuilt while the user keeps typing.
@@ -20315,8 +20315,16 @@ async function main() {
       srv.mockThreadHandler = (sp) => threads54[sp.get('id')] || null;
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        // Seed from a same-origin page with no app running: a live app page can save its own prefs (the previous
+        // check's selected session) over the seed before it unloads. The tab-scoped navigation pin the previous
+        // check's last tab click left in sessionStorage would otherwise reopen that check's session at boot.
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
         await evalJs(`((bridgeOrigin, snap, threads) => {
-          localStorage.removeItem('theo_composer_drafts_v1');
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          // A draft for C saved before this page loaded (an earlier visit or version) must be marked at boot.
+          sessionStorage.setItem('__theo_test_keep_drafts', '1');
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify({ v: 1, items: { 'p54-c': { text: 'Saved on an earlier visit', refs: [], at: Date.now() } } }));
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
             activeTab: 'chat',
             composerMode: 'reply',
@@ -20346,14 +20354,55 @@ async function main() {
             while (Date.now() < end && !fn()) await sleep(40);
             return Boolean(fn());
           };
+          sessionStorage.removeItem('__theo_test_keep_drafts');
+          const storeRaw = () => localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          // Another window writes the draft store: the change lands here as a storage event.
+          const otherWindowWrite = (edit) => {
+            const oldRaw = storeRaw();
+            const next = JSON.parse(oldRaw);
+            next.items = next.items || {};
+            edit(next.items);
+            const newRaw = JSON.stringify(next);
+            localStorage.setItem('theo_composer_drafts_v1', newRaw);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: oldRaw, newValue: newRaw }));
+          };
           await waitFor(() => tab('p54-a') && tab('p54-b') && row('p54-c'), 3000);
-          const out = { ready: Boolean(tab('p54-a') && tab('p54-b') && row('p54-a') && row('p54-c')) };
+          await waitFor(() => rowMark('p54-c'), 1500);
+          const out = {
+            ready: Boolean(tab('p54-a') && tab('p54-b') && row('p54-a') && row('p54-c')),
+            bootBound: window.__theoComposerDrafts?.boundKey?.() ?? null
+          };
           out.boot = { a: mark('p54-a'), b: mark('p54-b'), c: Boolean(rowMark('p54-c')) };
+
+          // 0. Another window drafting for the session open here does not mark it: this window's box is empty
+          otherWindowWrite((items) => { items['p54-a'] = { text: 'Typed in another window', refs: [], at: Date.now() }; });
+          await sleep(150);
+          out.otherWindowOpenA = { a: mark('p54-a'), val: comp().value };
+          // Once A is no longer open here, that draft is what opening A would show, so A is marked
+          tab('p54-b').click();
+          await waitFor(() => window.__theoComposerDrafts?.boundKey?.() === 'p54-b');
+          await waitFor(() => rowMark('p54-a') && tabMark('p54-a'));
+          out.otherWindowLeftA = mark('p54-a');
+          tab('p54-a').click();
+          await waitFor(() => window.__theoComposerDrafts?.boundKey?.() === 'p54-a');
+          out.otherWindowBackA = { a: mark('p54-a'), val: comp().value };
 
           // 1. Typing in A marks A's row and tab once the pause-save runs; B stays unmarked
           typeIn('Half-written for A');
           await waitFor(() => rowMark('p54-a') && tabMark('p54-a'));
           out.typedA = { a: mark('p54-a'), b: mark('p54-b') };
+          if (!out.typedA.a.row || !out.typedA.a.tab) {
+            out.diagTyped = {
+              marks: window.__theoComposerDrafts?.draftMarks?.() || null,
+              bound: window.__theoComposerDrafts?.boundKey?.() ?? null,
+              selected: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).selectedThreadId || '',
+              stored: Object.keys((JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}') || {}).items || {}),
+              val: comp().value,
+              rowSig: row('p54-a')?.dataset.rowRenderSig || '',
+              rowCount: document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length,
+              tabIds: Array.from(document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')).map((t) => t.dataset.editorTabId)
+            };
+          }
 
           // 2. More typing keeps the same mark nodes (no redraw per keystroke)
           if (rowMark('p54-a')) rowMark('p54-a').__keep54 = 1;
@@ -20374,16 +20423,13 @@ async function main() {
           await sleep(600);
           out.blankB = mark('p54-b');
 
-          // 5. A draft another window saved for C marks C's row
-          const oldRaw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
-          const nextObj = JSON.parse(oldRaw);
-          nextObj.items = nextObj.items || {};
-          nextObj.items['p54-c'] = { text: 'Saved by another window', refs: [], at: Date.now() };
-          const newRaw = JSON.stringify(nextObj);
-          localStorage.setItem('theo_composer_drafts_v1', newRaw);
-          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: oldRaw, newValue: newRaw }));
+          // 5. Another window sends C's draft (C's mark goes), then drafts for C again (it comes back)
+          otherWindowWrite((items) => { delete items['p54-c']; });
+          await waitFor(() => !rowMark('p54-c'));
+          const cCleared = !rowMark('p54-c');
+          otherWindowWrite((items) => { items['p54-c'] = { text: 'Saved by another window', refs: [], at: Date.now() }; });
           await waitFor(() => rowMark('p54-c'));
-          out.otherWindowC = Boolean(rowMark('p54-c'));
+          out.otherWindowC = { cleared: cCleared, back: Boolean(rowMark('p54-c')) };
 
           // 6. Placement, hover tip and accessibility
           const rm = rowMark('p54-a');
@@ -20417,24 +20463,78 @@ async function main() {
           await waitFor(() => rowMark('p54-a') && tabMark('p54-a') && comp().value === 'This send will fail');
           delete window.__THEO_TEST_QUARANTINE_RES;
           out.afterFail = { a: mark('p54-a'), val: comp().value };
+
+          // 8. A draft session's draft follows it to its real id, so the mark does too
+          const st = JSON.parse(storeRaw());
+          st.items['draft-new-54'] = { text: 'Waiting for the real id', refs: [], at: Date.now() };
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify(st));
+          const hook = window.__theoComposerDrafts;
+          hook.migrate('draft-new-54', 'p54-real');
+          out.alias = { real: Boolean(hook.hasDraft('p54-real')), oldStored: Boolean((JSON.parse(storeRaw()).items || {})['draft-new-54']) };
           return out;
         })()`);
 
-        assert.strictEqual(flow54.ready, true, '#54 setup: tabs A, B and rows A, C must render');
-        assert.deepStrictEqual(flow54.boot, { a: { row: false, tab: false }, b: { row: false, tab: false }, c: false }, `#54 no draft, no mark: ${JSON.stringify(flow54.boot)}`);
-        assert.deepStrictEqual(flow54.typedA, { a: { row: true, tab: true }, b: { row: false, tab: false } }, `#54 typing in A must mark A only: ${JSON.stringify(flow54.typedA)}`);
-        assert.strictEqual(flow54.stableNodes, true, '#54 further typing must not rebuild the mark');
-        assert.deepStrictEqual(flow54.onB, { a: { row: true, tab: true }, b: { row: false, tab: false }, val: '' }, `#54 A keeps its mark after opening B: ${JSON.stringify(flow54.onB)}`);
-        assert.deepStrictEqual(flow54.blankB, { row: false, tab: false }, `#54 blank text must not mark B: ${JSON.stringify(flow54.blankB)}`);
-        assert.strictEqual(flow54.otherWindowC, true, "#54 another window's draft for C must mark C's row");
+        assert.strictEqual(flow54.ready, true, '#55 setup: tabs A, B and rows A, C must render');
+        assert.strictEqual(flow54.bootBound, 'p54-a', `#55 setup: the box must belong to A at boot, got ${flow54.bootBound}`);
+        assert.deepStrictEqual(flow54.boot, { a: { row: false, tab: false }, b: { row: false, tab: false }, c: true }, `#55 at boot only C (draft saved before the page loaded) is marked: ${JSON.stringify(flow54.boot)}`);
+        assert.deepStrictEqual(flow54.otherWindowOpenA, { a: { row: false, tab: false }, val: '' }, `#55 another window's draft must not mark the session open here over an empty box: ${JSON.stringify(flow54.otherWindowOpenA)}`);
+        assert.deepStrictEqual(flow54.otherWindowLeftA, { row: true, tab: true }, `#55 after leaving A, the draft another window saved for A must mark it: ${JSON.stringify(flow54.otherWindowLeftA)}`);
+        assert.deepStrictEqual(flow54.otherWindowBackA, { a: { row: true, tab: true }, val: 'Typed in another window' }, `#55 reopening A shows that draft and keeps the mark: ${JSON.stringify(flow54.otherWindowBackA)}`);
+        assert.deepStrictEqual(flow54.typedA, { a: { row: true, tab: true }, b: { row: false, tab: false } }, `#55 typing in A must mark A only: ${JSON.stringify(flow54.typedA)} ${JSON.stringify(flow54.diagTyped || {})}`);
+        assert.strictEqual(flow54.stableNodes, true, '#55 further typing must not rebuild the mark');
+        assert.deepStrictEqual(flow54.onB, { a: { row: true, tab: true }, b: { row: false, tab: false }, val: '' }, `#55 A keeps its mark after opening B: ${JSON.stringify(flow54.onB)}`);
+        assert.deepStrictEqual(flow54.blankB, { row: false, tab: false }, `#55 blank text must not mark B: ${JSON.stringify(flow54.blankB)}`);
+        assert.deepStrictEqual(flow54.otherWindowC, { cleared: true, back: true }, `#55 another window's changes to C's draft must move C's mark: ${JSON.stringify(flow54.otherWindowC)}`);
         assert.deepStrictEqual(
           flow54.shape,
           { rowTip: 'Unsent draft', rowAria: 'Unsent draft', rowRole: 'img', rowTag: 'SPAN', rowBeforeTitle: true, tabBeforeTitle: true, tabTip: 'Unsent draft', titles: 0, svgW: 11, visible: true },
-          `#54 mark shape: ${JSON.stringify(flow54.shape)}`
+          `#55 mark shape: ${JSON.stringify(flow54.shape)}`
         );
-        assert.deepStrictEqual(flow54.afterSendA, { a: { row: false, tab: false }, sent: 'Half-written for A, and more' }, `#54 a send must clear the mark: ${JSON.stringify(flow54.afterSendA)}`);
-        assert.deepStrictEqual(flow54.inFlight, { row: false, tab: false }, `#54 no mark while the send is in flight: ${JSON.stringify(flow54.inFlight)}`);
-        assert.deepStrictEqual(flow54.afterFail, { a: { row: true, tab: true }, val: 'This send will fail' }, `#54 a failed send must bring the mark back: ${JSON.stringify(flow54.afterFail)}`);
+        assert.deepStrictEqual(flow54.afterSendA, { a: { row: false, tab: false }, sent: 'Half-written for A, and more' }, `#55 a send must clear the mark: ${JSON.stringify(flow54.afterSendA)}`);
+        assert.deepStrictEqual(flow54.inFlight, { row: false, tab: false }, `#55 no mark while the send is in flight: ${JSON.stringify(flow54.inFlight)}`);
+        assert.deepStrictEqual(flow54.afterFail, { a: { row: true, tab: true }, val: 'This send will fail' }, `#55 a failed send must bring the mark back: ${JSON.stringify(flow54.afterFail)}`);
+        assert.deepStrictEqual(flow54.alias, { real: true, oldStored: false }, `#55 a draft session's mark must follow its real id: ${JSON.stringify(flow54.alias)}`);
+
+        // 9. A real press on the open session's own row button while its unsent text is not yet saved: the press
+        // blurs the box, which saves the draft and adds the mark. The press must still land (the row is not rebuilt
+        // under it, and the mark waits for the release).
+        const clear54 = await evalJs(`(async () => {
+          const c = document.getElementById('composer-input');
+          c.focus();
+          c.value = '';
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+          const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p54-a"]');
+          const end = Date.now() + 2500;
+          while (Date.now() < end && row?.querySelector('.ide-draft-mark')) await new Promise((r) => setTimeout(r, 40));
+          const b = row?.getBoundingClientRect();
+          return { cleared: !row?.querySelector('.ide-draft-mark'), pinned: Boolean(row?.classList.contains('is-pinned')), x: b ? b.left + b.width / 2 : 0, y: b ? b.top + b.height / 2 : 0 };
+        })()`);
+        assert.strictEqual(clear54.cleared, true, '#55 emptying the box must clear A\'s mark');
+        assert.strictEqual(clear54.pinned, false, '#55 setup: A starts unpinned');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: clear54.x, y: clear54.y }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        const pin54 = await evalJs(`(() => {
+          const btn = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p54-a"] [data-sess-act="pin"]');
+          const b = btn?.getBoundingClientRect();
+          const c = document.getElementById('composer-input');
+          c.focus();
+          c.value = 'Typed just before pinning';
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+          return b && b.width > 0 ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+        })()`);
+        assert.ok(pin54, '#55 setup: A\'s pin button must be visible on hover');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pin54.x, y: pin54.y, button: 'left', clickCount: 1 }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pin54.x, y: pin54.y, button: 'left', clickCount: 1 }, sessionId);
+        const press54 = await evalJs(`(async () => {
+          const row = () => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p54-a"]');
+          const end = Date.now() + 2500;
+          while (Date.now() < end && !(row()?.classList.contains('is-pinned') && row()?.querySelector('.ide-draft-mark'))) await new Promise((r) => setTimeout(r, 40));
+          return { pinned: Boolean(row()?.classList.contains('is-pinned')), marked: Boolean(row()?.querySelector('.ide-draft-mark')) };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 820 }, sessionId);
+        assert.deepStrictEqual(press54, { pinned: true, marked: true }, `#55 a press racing the draft save must land and the mark must follow: ${JSON.stringify(press54)}`);
+
         if (process.env.THEO_PWA_SHOT_DIR) {
           // Opt-in visual check: B open (no draft), A and C carrying the mark in the sidebar, A's tab marked.
           await evalJs(`(async () => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-b"]')?.click(); await new Promise((r) => setTimeout(r, 120)); })()`);
@@ -20457,18 +20557,19 @@ async function main() {
             overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
           };
         })()`);
-        assert.deepStrictEqual(mob54, { a: true, b: false, c: true, cBeforeTitle: true, overflowX: 0 }, `#54 phone Sessions cards: ${JSON.stringify(mob54)}`);
+        assert.deepStrictEqual(mob54, { a: true, b: false, c: true, cBeforeTitle: true, overflowX: 0 }, `#55 phone Sessions cards: ${JSON.stringify(mob54)}`);
         if (process.env.THEO_PWA_SHOT_DIR) {
           const shotM54 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 390, height: 520, scale: 1 } }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'draft-mark-phone.png'), Buffer.from(shotM54.data, 'base64'));
         }
-        console.log('[PASS] Adversarial #54: v145 Unsent-draft mark on sidebar rows, editor tabs and Sessions cards (typing, switch, blank text, other window, send, failed send, tip, phone)');
+        console.log('[PASS] Adversarial #55: v147 Unsent-draft mark on sidebar rows, editor tabs and Sessions cards (boot, typing, switch, blank text, other window, send, failed send, draft-id move, press racing the save, tip, phone)');
       } finally {
         srv.mockStatePayload = null;
         srv.mockThreadHandler = null;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
           delete window.__THEO_TEST_QUARANTINE_RES;
+          sessionStorage.removeItem('__theo_test_keep_drafts');
           localStorage.removeItem('theo_composer_drafts_v1');
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');

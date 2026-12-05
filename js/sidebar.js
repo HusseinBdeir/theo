@@ -1999,7 +1999,7 @@
     return `${headerHtml}${rowsHtml}${footerHtml}`;
   }
 
-  // Unsent-draft mark (v145): a passive pencil left of the name, like the pin, on sidebar rows, editor tabs and
+  // Unsent-draft mark (v147): a passive pencil left of the name, like the pin, on sidebar rows, editor tabs and
   // Sessions cards whose session holds unsent text or files (the drafts live in js/chat.js).
   function hasSessionDraft(id) {
     try {
@@ -2011,6 +2011,19 @@
 
   function renderDraftMarkHtml() {
     return `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>`;
+  }
+
+  // Adds or removes the mark right before the row's title without touching anything else in the row.
+  function syncRowDraftMark(rowEl, hasDraft) {
+    const titleEl = rowEl.querySelector(':scope > .ide-tree-title');
+    if (!titleEl) return;
+    const markEl = rowEl.querySelector(':scope > .ide-draft-mark');
+    if (hasDraft) {
+      if (!markEl) titleEl.insertAdjacentHTML('beforebegin', renderDraftMarkHtml());
+      else if (markEl.nextElementSibling !== titleEl) rowEl.insertBefore(markEl, titleEl);
+    } else if (markEl) {
+      markEl.remove();
+    }
   }
 
   // A hovered row shows Stop, Pin and the menu only (user 2026-12-01: six buttons squeezed the session name to
@@ -2118,7 +2131,9 @@
     if (rowEl.dataset.ideOpenSession !== r.id) rowEl.dataset.ideOpenSession = r.id;
     if (rowEl.dataset.sessionProv !== provKey) rowEl.dataset.sessionProv = provKey;
 
+    const hasDraft = hasSessionDraft(r.id);
     if (activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id) {
+      syncRowDraftMark(rowEl, hasDraft);
       return;
     }
 
@@ -2135,8 +2150,10 @@
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
         : null;
     const inChatCount = Number(hitGroup?.matchCount || 0);
-    const hasDraft = hasSessionDraft(r.id);
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}|${hasDraft ? 1 : 0}`;
+    // The draft mark is not part of the signature: it is added or removed in place below, so a mark that appears
+    // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
+    // under that press.
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -2153,6 +2170,7 @@
         hasDraft
       );
     }
+    syncRowDraftMark(rowEl, hasDraft);
   }
 
   function reconcileIdeRowsContainer(itemsEl, rows, curSelected) {

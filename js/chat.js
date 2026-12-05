@@ -4021,10 +4021,13 @@
   let composerDraftSaveTimer = 0;
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
-  // Unsent-draft mark (v145): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
+  // Unsent-draft mark (v147): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
   let composerDraftMarkKeys = null;
   let composerDraftMarkShownSig = '';
   let composerDraftMarkTimer = 0; // 1 while a redraw check is queued
+  let composerDraftMarkPressAt = 0; // when the pointer went down, 0 when it is up
+  let composerDraftMarkDeferred = false; // a redraw check waits for the pointer to come up
+  let composerDraftMarkPressFallback = 0; // ends a press whose release never arrived
 
   function composerDraftKeyFor(threadId) {
     const id = String(threadId || '').trim();
@@ -4221,6 +4224,8 @@
     const hadContent = Boolean(String(inp.value || '').trim() || composerAttachments.length);
     if (composerDraftBoundKey === null) {
       composerDraftBoundKey = key;
+      // The draft marks read the open session from its box, so a change of open session is a change for them.
+      noteComposerDraftMarksChanged();
       if (hadContent) {
         stashComposerDraft(key);
       } else {
@@ -4232,6 +4237,7 @@
     composerDraftSaveTimer = 0;
     stashComposerDraft(composerDraftBoundKey);
     composerDraftBoundKey = key;
+    noteComposerDraftMarksChanged();
     loadComposerDraftInto(key);
     if (hadContent) return 'moved';
     return String(inp.value || '').trim() || composerAttachments.length ? 'shown' : false;
@@ -4362,7 +4368,7 @@
     noteComposerDraftMarksChanged();
   });
 
-  // Unsent-draft mark (v145). Since v144 a draft is out of sight until its session is opened, so session rows,
+  // Unsent-draft mark (v147). Since v144 a draft is out of sight until its session is opened, so session rows,
   // editor tabs and Sessions cards show a small pencil while their session holds unsent text or files. The open
   // session gets it too, as an editor shows a changed file on its own tab. The keys holding a draft are worked
   // out from the same memory and storage copies a session switch reads (memory wins where it has an entry); a
@@ -4374,6 +4380,9 @@
       stored = readComposerDraftStore().items;
     } catch {}
     for (const k of Object.keys(stored)) {
+      // The open session follows its own box: a copy another window saved for it is not in the box (the box is
+      // only reloaded on a session change), so it does not mark this window's open session.
+      if (k === composerDraftBoundKey) continue;
       if (!composerDraftMemByKey.has(k)) keys.add(k);
     }
     for (const [k, entry] of composerDraftMemByKey) {
@@ -4396,6 +4405,18 @@
 
   function refreshComposerDraftMarks() {
     composerDraftMarkTimer = 0;
+    // A press is in progress (its mousedown may be what blurred the box and saved the draft): wait for the release,
+    // so a mark appearing does not move a tab or row under that press and lose its click.
+    const heldMs = composerDraftMarkPressAt ? Date.now() - composerDraftMarkPressAt : -1;
+    if (heldMs >= 0 && heldMs < 5000) {
+      if (!composerDraftMarkDeferred) {
+        composerDraftMarkDeferred = true;
+        // A release the page never hears of (pointer let go outside the window) still lets the mark through.
+        clearTimeout(composerDraftMarkPressFallback);
+        composerDraftMarkPressFallback = setTimeout(endComposerDraftMarkPress, 5000 - heldMs + 20);
+      }
+      return;
+    }
     composerDraftMarkKeys = collectComposerDraftMarkKeys();
     const sig = composerDraftMarkSigOf(composerDraftMarkKeys);
     if (sig === composerDraftMarkShownSig) return;
@@ -4418,6 +4439,20 @@
     composerDraftMarkTimer = 1;
     queueMicrotask(refreshComposerDraftMarks);
   }
+
+  // After the release the redraw waits one more task, so the click that belongs to the press is dispatched first.
+  function endComposerDraftMarkPress() {
+    composerDraftMarkPressAt = 0;
+    clearTimeout(composerDraftMarkPressFallback);
+    composerDraftMarkPressFallback = 0;
+    if (!composerDraftMarkDeferred) return;
+    composerDraftMarkDeferred = false;
+    setTimeout(noteComposerDraftMarksChanged, 0);
+  }
+  window.addEventListener('pointerdown', () => { composerDraftMarkPressAt = Date.now(); }, true);
+  window.addEventListener('pointerup', endComposerDraftMarkPress, true);
+  window.addEventListener('pointercancel', endComposerDraftMarkPress, true);
+  window.addEventListener('blur', endComposerDraftMarkPress);
 
   try {
     composerDraftMarkShownSig = composerDraftMarkSigOf(collectComposerDraftMarkKeys());
@@ -4658,6 +4693,7 @@
       inp.focus();
       inp.setSelectionRange(item.insert.length, item.insert.length);
       updateComposerActionButton();
+      scheduleComposerDraftSave();
       return;
     }
 
@@ -4666,6 +4702,8 @@
       inp.value = after.trim();
       inp.style.height = 'auto';
       updateComposerActionButton();
+      // The command left the box: save what is left so the session's draft (and its mark) match the box.
+      scheduleComposerDraftSave();
       if (item.act === 'compact') {
         await triggerActiveSessionCompact();
       } else if (item.act === 'new-agy' || item.act === 'new-claude') {
@@ -7188,6 +7226,7 @@
           S.prefs.composerMode = 'reply';
         },
         migrate: migrateComposerDraftKey,
+        hasDraft: (id) => sessionHasComposerDraft(id),
         draftMarks: () => ({
           keys: Array.from(collectComposerDraftMarkKeys()),
           cached: composerDraftMarkKeys ? Array.from(composerDraftMarkKeys) : null,
