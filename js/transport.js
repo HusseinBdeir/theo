@@ -4416,6 +4416,149 @@
     }
   }
 
+  async function transcribeComposerVoiceAudio(params = {}) {
+    refreshCloudConfig();
+    const rawB64 = String(params.audioB64 || '')
+      .trim()
+      .replace(/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[^,]+)*;base64,/i, '')
+      .replace(/\s+/g, '');
+    if (!rawB64) return { ok: false, error: 'No audio captured' };
+    if (rawB64.length > 2600000) {
+      return { ok: false, error: 'Audio clip exceeds maximum size (1.8 MB)' };
+    }
+    const baseMime = String(params.mime || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+    const langRaw = String(params.language || '').trim().toLowerCase();
+    const langHint = langRaw === 'en' || langRaw === 'ar' || langRaw === 'fr' ? langRaw : '';
+    const targetDeviceId = String(params.targetDeviceId || '').trim();
+    const effectiveLocalBase =
+      localBridgeBase ||
+      (S.prefs.customBridgeUrl ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '') : '') ||
+      (location.protocol === 'http:' &&
+      (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+        ? location.origin.replace(/\/+$/, '')
+        : '');
+    let lastErr = '';
+
+    // Tier A: Direct Cloudflare THEO Store Whisper endpoint
+    if (cloudCfg.url && cloudCfg.key && (!S.isHeadlessBrowser || window.__THEO_ALLOW_PROBE_MOCK_FETCH)) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 18000) : null;
+      try {
+        const res = await fetch(cloudCfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({
+            key: cloudCfg.key,
+            op: 'transcribe_voice',
+            mime: baseMime,
+            audioB64: rawB64,
+            ...(langHint ? { language: langHint } : {})
+          }),
+          ...(ctrl ? { signal: ctrl.signal } : {})
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.ok && data.transcript) {
+          return {
+            ok: true,
+            transcript: String(data.transcript || ''),
+            wordCount: Number(data.wordCount || 0)
+          };
+        }
+        if (data?.emptySpeech) {
+          return { ok: false, emptySpeech: true, error: data.error || 'No speech detected' };
+        }
+        if (data?.error) lastErr = String(data.error);
+      } catch (err) {
+        lastErr = String(err?.message || err || 'Voice transcription error');
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    // Tier B: Local :4318 bridge proxy
+    const allowLocal = Boolean(
+      effectiveLocalBase && (!S.isHeadlessBrowser || window.__THEO_ALLOW_PROBE_MOCK_FETCH)
+    );
+    if (allowLocal) {
+      try {
+        const res = await authFetchLocal(`${effectiveLocalBase}/api/transcribe-voice`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mime: baseMime,
+            audioB64: rawB64,
+            ...(langHint ? { language: langHint } : {})
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.ok && data.transcript) {
+          return {
+            ok: true,
+            transcript: String(data.transcript || ''),
+            wordCount: Number(data.wordCount || 0)
+          };
+        }
+        if (data?.emptySpeech) {
+          return { ok: false, emptySpeech: true, error: data.error || 'No speech detected' };
+        }
+        if (data?.error) lastErr = String(data.error);
+      } catch {}
+    }
+
+    // Tier C: Edge WS RPC fallback
+    if (
+      (!S.isHeadlessBrowser || window.__THEO_ALLOW_MOCK_WS) &&
+      edgeWsAuthed &&
+      edgeWs &&
+      edgeWs.readyState === 1
+    ) {
+      try {
+        const rpcOut = await sendWsRpc(
+          edgeWs,
+          {
+            type: 'rpc_cmd',
+            targetDeviceId: targetDeviceId || undefined,
+            cmd: {
+              type: 'transcribeVoice',
+              mime: baseMime,
+              audioB64: rawB64,
+              ...(langHint ? { language: langHint } : {})
+            }
+          },
+          18000
+        );
+        const data = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
+        if (data && data.ok && data.transcript) {
+          return {
+            ok: true,
+            transcript: String(data.transcript || ''),
+            wordCount: Number(data.wordCount || 0)
+          };
+        }
+        if (data?.emptySpeech) {
+          return { ok: false, emptySpeech: true, error: data.error || 'No speech detected' };
+        }
+        if (data?.error) lastErr = String(data.error);
+      } catch {}
+    }
+
+    return { ok: false, error: lastErr || 'Voice transcription unavailable' };
+  }
+
+  async function queueFollowUpPrompt(payload = {}) {
+    return dispatchRemoteCommand({
+      ...payload,
+      type: 'queueFollowUp'
+    });
+  }
+
+  async function cancelQueuedFollowUpPrompt(payload = {}) {
+    return dispatchRemoteCommand({
+      ...payload,
+      type: 'cancelQueuedFollowUp'
+    });
+  }
+
   async function fetchWorkspaceDetail(repoId, fileRel = '') {
     if (S.isHeadlessBrowser || !repoId) {
       return { workspace: S.workspacesDetailCache[repoId] || null, file: null };
@@ -4723,7 +4866,11 @@
             ? '/api/send'
             : cmd.type === 'approve' || cmd.type === 'answerQuestion'
               ? '/api/approve'
-              : '/api/session-action';
+              : cmd.type === 'queueFollowUp'
+                ? '/api/queue-followup'
+                : cmd.type === 'cancelQueuedFollowUp'
+                  ? '/api/cancel-queued-followup'
+                  : '/api/session-action';
         const res = await authFetchLocal(`${localBridgeBase}${endpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -6775,7 +6922,10 @@
     applyPcSetupOnDevice,
     authFetchLocal,
     buildTheoMigrationUrl,
+    cancelQueuedFollowUpPrompt,
     calcAttachmentsPayloadChars,
+    queueFollowUpPrompt,
+    transcribeComposerVoiceAudio,
     canonicalizeInlinePreviewPathClient,
     claimSixDigitPairCode,
     startPushPairChallenge,

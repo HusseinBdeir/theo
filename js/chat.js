@@ -27,6 +27,14 @@
   let voiceBaseSuffix = '';
   let voiceLastWritten = '';
   let voiceProgrammaticInput = false;
+  const localQueuedFollowUpsBySession = new Map();
+  let voiceMediaRecorder = null;
+  let voiceMediaStream = null;
+  let voiceMediaChunks = [];
+  let voiceMediaMime = 'audio/webm';
+  let voiceMediaTimerId = 0;
+  let voiceMediaSeq = 0;
+  let voiceTranscribing = false;
   const COPY_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4"/><path d="M3.5 10.5H3A1.2 1.2 0 0 1 1.8 9.3V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6"/></svg>';
   const CHECK_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
   const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
@@ -5974,45 +5982,336 @@
     syncComposerPromptSuggestions();
   }
 
-  function syncVoiceButtonUi(recording) {
+  function syncVoiceButtonUi(recording, transcribing = voiceTranscribing) {
     const btn = S.$('btn-composer-voice');
     if (!btn) return;
     const on = Boolean(recording);
+    const tx = Boolean(!on && transcribing);
     btn.classList.toggle('is-recording', on);
+    btn.classList.toggle('is-transcribing', tx);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.setAttribute('aria-label', on ? 'Stop voice dictation' : 'Voice dictation');
-    btn.setAttribute('data-micro-tip', on ? 'Stop voice dictation' : 'Voice dictation');
+    const lbl = tx ? 'Transcribing voice audio' : on ? 'Stop voice dictation' : 'Voice dictation';
+    btn.setAttribute('aria-label', lbl);
+    btn.setAttribute('data-micro-tip', lbl);
     syncComposerPromptSuggestions();
   }
 
   function isVoiceDictationActive() {
-    return Boolean(voiceRecInstance);
+    return Boolean(voiceRecInstance || voiceMediaRecorder);
+  }
+
+  function cleanupVoiceMediaTracks() {
+    if (voiceMediaTimerId) {
+      clearTimeout(voiceMediaTimerId);
+      voiceMediaTimerId = 0;
+    }
+    const stream = voiceMediaStream;
+    voiceMediaStream = null;
+    if (stream && typeof stream.getTracks === 'function') {
+      try {
+        for (const tr of stream.getTracks()) {
+          if (tr && typeof tr.stop === 'function') tr.stop();
+        }
+      } catch {}
+    }
+    voiceMediaRecorder = null;
+    voiceMediaChunks = [];
+  }
+
+  function blobToBase64Payload(blob) {
+    return new Promise((resolve, reject) => {
+      if (!blob || typeof FileReader !== 'function') {
+        reject(new Error('FileReader unavailable'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const comma = res.indexOf(',');
+        resolve(comma >= 0 ? res.slice(comma + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Failed to read recorded audio'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function applyVoiceTranscriptToTarget(transcript, targetCtx) {
+    const cleanTx = String(transcript || '').trim();
+    if (!cleanTx) return;
+    const targetKey = resolveComposerDraftKey(targetCtx?.draftKey || currentComposerDraftKey());
+    const activeKey = currentComposerDraftKey();
+    const targetInp = S.$('composer-input');
+    if (
+      targetKey === activeKey &&
+      !S.isPinLocked?.() &&
+      targetInp &&
+      String(targetInp.value || '') === String(targetCtx?.expectedRawVal || '')
+    ) {
+      const nextVal = `${targetCtx.basePrefix || ''}${cleanTx}${targetCtx.baseSuffix || ''}`;
+      voiceProgrammaticInput = true;
+      try {
+        targetInp.value = nextVal;
+        const caretPos = (String(targetCtx.basePrefix || '') + cleanTx).length;
+        if (typeof targetInp.setSelectionRange === 'function') {
+          try {
+            targetInp.setSelectionRange(caretPos, caretPos);
+          } catch {}
+        }
+        targetInp.style.height = 'auto';
+        targetInp.style.height = `${Math.min(132, targetInp.scrollHeight)}px`;
+      } finally {
+        voiceProgrammaticInput = false;
+      }
+      updateComposerActionButton();
+      updateComposerSlashPopover();
+      scheduleComposerDraftSave();
+      return;
+    }
+    mergeIntoComposerDraft(targetKey, cleanTx, []);
+    updateComposerActionButton();
+    S.showToast?.('Voice transcript added to session draft');
+  }
+
+  function captureVoiceTargetContext() {
+    const inp = S.$('composer-input');
+    if (!inp) return null;
+    const draftKey = composerDraftBoundKey !== null ? composerDraftBoundKey : currentComposerDraftKey();
+    const val = String(inp.value || '');
+    const start = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
+    const end = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : start;
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    return {
+      draftKey,
+      expectedRawVal: val,
+      before,
+      after,
+      basePrefix: before && !/\s$/.test(before) ? `${before} ` : before,
+      baseSuffix: after && !/^\s/.test(after) ? ` ${after}` : after
+    };
+  }
+
+  function pickPreferredMediaRecorderMime(Ctor) {
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    if (typeof Ctor?.isTypeSupported !== 'function') return '';
+    for (const c of candidates) {
+      try {
+        if (Ctor.isTypeSupported(c)) return c;
+      } catch {}
+    }
+    return '';
+  }
+
+  async function startMediaRecorderVoiceFallback(captureCtx) {
+    if (S.isPinLocked?.()) return false;
+    const MR =
+      (typeof window !== 'undefined' && (window.__THEO_MOCK_MEDIA_RECORDER || window.MediaRecorder)) ||
+      null;
+    const getUserMedia =
+      typeof window !== 'undefined' && typeof window.__THEO_MOCK_GET_USER_MEDIA === 'function'
+        ? (constraints) => window.__THEO_MOCK_GET_USER_MEDIA(constraints)
+        : typeof navigator !== 'undefined' && navigator?.mediaDevices?.getUserMedia
+          ? (constraints) => navigator.mediaDevices.getUserMedia(constraints)
+          : null;
+    if (!MR || !getUserMedia) {
+      S.showToast?.('Voice dictation is not supported in this browser');
+      return false;
+    }
+    const ctx = captureCtx || captureVoiceTargetContext();
+    if (!ctx) return false;
+    const mySeq = ++voiceMediaSeq;
+    let stream = null;
+    try {
+      stream = await getUserMedia({ audio: true });
+    } catch (err) {
+      if (mySeq !== voiceMediaSeq) return false;
+      const errName = String(err?.name || '').toLowerCase();
+      if (errName.includes('notallowed') || errName.includes('permission')) {
+        S.showToast?.('Microphone permission denied for voice dictation');
+      } else if (errName.includes('notfound') || errName.includes('devicesnotfound')) {
+        S.showToast?.('No microphone input detected');
+      } else {
+        S.showToast?.('Unable to access microphone');
+      }
+      syncVoiceButtonUi(false, false);
+      return false;
+    }
+
+    if (mySeq !== voiceMediaSeq || S.isPinLocked?.()) {
+      if (stream && typeof stream.getTracks === 'function') {
+        try {
+          for (const tr of stream.getTracks()) tr?.stop?.();
+        } catch {}
+      }
+      return false;
+    }
+
+    const chosenMime = pickPreferredMediaRecorderMime(MR);
+    let rec = null;
+    try {
+      rec = chosenMime ? new MR(stream, { mimeType: chosenMime }) : new MR(stream);
+    } catch {
+      try {
+        rec = new MR(stream);
+      } catch {
+        rec = null;
+      }
+    }
+    if (!rec) {
+      try {
+        for (const tr of stream.getTracks?.() || []) tr?.stop?.();
+      } catch {}
+      syncVoiceButtonUi(false, false);
+      S.showToast?.('Unable to start audio recording');
+      return false;
+    }
+
+    voiceMediaStream = stream;
+    voiceMediaRecorder = rec;
+    voiceMediaChunks = [];
+    voiceMediaMime = String(rec.mimeType || chosenMime || 'audio/webm');
+
+    rec.ondataavailable = (ev) => {
+      if (mySeq !== voiceMediaSeq) return;
+      if (ev?.data && ev.data.size > 0) {
+        voiceMediaChunks.push(ev.data);
+      }
+    };
+
+    rec.onerror = () => {
+      if (mySeq !== voiceMediaSeq) return;
+      voiceMediaSeq += 1;
+      voiceTranscribing = false;
+      cleanupVoiceMediaTracks();
+      syncVoiceButtonUi(false, false);
+      S.showToast?.('Voice recording failed');
+    };
+
+    rec.onstop = async () => {
+      const cancelled = mySeq !== voiceMediaSeq;
+      const chunks = [...voiceMediaChunks];
+      const mime = voiceMediaMime || String(rec.mimeType || 'audio/webm');
+      cleanupVoiceMediaTracks();
+      if (cancelled || S.isPinLocked?.()) {
+        voiceTranscribing = false;
+        syncVoiceButtonUi(false, false);
+        return;
+      }
+      if (chunks.length === 0) {
+        voiceTranscribing = false;
+        syncVoiceButtonUi(false, false);
+        S.showToast?.('No audio recorded');
+        return;
+      }
+      voiceTranscribing = true;
+      syncVoiceButtonUi(false, true);
+      try {
+        const blob = new Blob(chunks, { type: mime.split(';')[0] || 'audio/webm' });
+        const audioB64 = await blobToBase64Payload(blob);
+        const navLang = String((typeof navigator !== 'undefined' && navigator.language) || 'en')
+          .slice(0, 2)
+          .toLowerCase();
+        const activeRow = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId);
+        const out = await S.transcribeComposerVoiceAudio({
+          mime,
+          audioB64,
+          language: navLang === 'ar' || navLang === 'fr' ? navLang : 'en',
+          targetDeviceId: activeRow?.deviceId || ''
+        });
+        if (mySeq !== voiceMediaSeq) return;
+        if (out?.ok && out?.transcript) {
+          applyVoiceTranscriptToTarget(out.transcript, ctx);
+        } else if (out?.emptySpeech) {
+          S.showToast?.('No speech detected');
+        } else {
+          S.showToast?.(out?.error || 'Voice transcription failed');
+        }
+      } catch {
+        if (mySeq === voiceMediaSeq) {
+          S.showToast?.('Voice transcription failed');
+        }
+      } finally {
+        if (mySeq === voiceMediaSeq) {
+          voiceTranscribing = false;
+          syncVoiceButtonUi(false, false);
+        }
+      }
+    };
+
+    voiceTranscribing = false;
+    syncVoiceButtonUi(true, false);
+    voiceMediaTimerId = setTimeout(() => {
+      if (mySeq === voiceMediaSeq && voiceMediaRecorder) {
+        stopVoiceDictation({ abortImmediately: false });
+      }
+    }, 55000);
+    try {
+      rec.start(250);
+      return true;
+    } catch {
+      voiceMediaSeq += 1;
+      cleanupVoiceMediaTracks();
+      syncVoiceButtonUi(false, false);
+      S.showToast?.('Unable to start audio recording');
+      return false;
+    }
   }
 
   function stopVoiceDictation(opts = {}) {
     const abortImmediately = Boolean(opts?.abortImmediately);
     if (abortImmediately) {
       voiceRecSeq += 1;
+      voiceMediaSeq += 1;
+      voiceTranscribing = false;
       const rec = voiceRecInstance || voiceDrainingRec;
+      const mr = voiceMediaRecorder;
       voiceRecInstance = null;
       voiceDrainingRec = null;
       voiceBoundThreadId = '';
       voiceBasePrefix = '';
       voiceBaseSuffix = '';
       voiceLastWritten = '';
-      syncVoiceButtonUi(false);
+      cleanupVoiceMediaTracks();
+      syncVoiceButtonUi(false, false);
       if (rec) {
         try {
           if (typeof rec.abort === 'function') rec.abort();
           else if (typeof rec.stop === 'function') rec.stop();
         } catch {}
       }
+      if (mr) {
+        try {
+          if (typeof mr.stop === 'function' && mr.state !== 'inactive') mr.stop();
+        } catch {}
+      }
+      return;
+    }
+    if (voiceMediaRecorder) {
+      const mr = voiceMediaRecorder;
+      if (voiceMediaTimerId) {
+        clearTimeout(voiceMediaTimerId);
+        voiceMediaTimerId = 0;
+      }
+      voiceTranscribing = true;
+      syncVoiceButtonUi(false, true);
+      try {
+        if (typeof mr.stop === 'function' && mr.state !== 'inactive') {
+          mr.stop();
+        } else {
+          voiceMediaSeq += 1;
+          voiceTranscribing = false;
+          cleanupVoiceMediaTracks();
+          syncVoiceButtonUi(false, false);
+        }
+      } catch {
+        stopVoiceDictation({ abortImmediately: true });
+      }
       return;
     }
     const rec = voiceRecInstance;
     voiceRecInstance = null;
     if (rec) voiceDrainingRec = rec;
-    syncVoiceButtonUi(false);
+    syncVoiceButtonUi(false, false);
     if (rec) {
       try {
         if (typeof rec.stop === 'function') rec.stop();
@@ -6023,30 +6322,28 @@
   }
 
   function startVoiceDictation() {
-    if (S.isPinLocked?.()) return false;
+    if (S.isPinLocked?.() || voiceTranscribing) return false;
+    const inp = S.$('composer-input');
+    if (!inp) return false;
+    if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) {
+      stopVoiceDictation({ abortImmediately: true });
+    }
+    const captureCtx = captureVoiceTargetContext();
     const Ctor =
       (typeof window !== 'undefined' &&
         (window.__THEO_MOCK_SPEECH_REC || window.SpeechRecognition || window.webkitSpeechRecognition)) ||
       null;
     if (!Ctor) {
-      S.showToast?.('Voice dictation is not supported in this browser');
-      return false;
-    }
-    const inp = S.$('composer-input');
-    if (!inp) return false;
-    if (voiceRecInstance || voiceDrainingRec) {
-      stopVoiceDictation({ abortImmediately: true });
+      return startMediaRecorderVoiceFallback(captureCtx);
     }
     const mySeq = ++voiceRecSeq;
     voiceBoundThreadId = String(S.prefs.selectedThreadId || '');
-    const val = String(inp.value || '');
+    const val = captureCtx.expectedRawVal;
     voiceLastWritten = val;
-    const start = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
-    const end = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : start;
-    const before = val.slice(0, start);
-    const after = val.slice(end);
-    voiceBasePrefix = before && !/\s$/.test(before) ? `${before} ` : before;
-    voiceBaseSuffix = after && !/^\s/.test(after) ? ` ${after}` : after;
+    const before = captureCtx.before;
+    const after = captureCtx.after;
+    voiceBasePrefix = captureCtx.basePrefix;
+    voiceBaseSuffix = captureCtx.baseSuffix;
 
     const rec = new Ctor();
     rec.continuous = true;
@@ -6103,7 +6400,23 @@
     rec.onerror = (ev) => {
       if (mySeq !== voiceRecSeq) return;
       const errCode = String(ev?.error || '').toLowerCase();
-      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+      if (
+        errCode === 'service-not-allowed' ||
+        errCode === 'network' ||
+        errCode === 'language-not-supported'
+      ) {
+        voiceRecSeq += 1;
+        voiceRecInstance = null;
+        voiceDrainingRec = null;
+        voiceBoundThreadId = '';
+        voiceBasePrefix = '';
+        voiceBaseSuffix = '';
+        voiceLastWritten = '';
+        syncVoiceButtonUi(false, false);
+        startMediaRecorderVoiceFallback(captureCtx);
+        return;
+      }
+      if (errCode === 'not-allowed') {
         S.showToast?.('Microphone permission denied for voice dictation');
       } else if (errCode === 'audio-capture') {
         S.showToast?.('No microphone input detected');
@@ -6118,7 +6431,7 @@
         voiceBasePrefix = '';
         voiceBaseSuffix = '';
         voiceLastWritten = '';
-        syncVoiceButtonUi(false);
+        syncVoiceButtonUi(false, false);
       }
     };
 
@@ -6131,11 +6444,11 @@
       voiceBasePrefix = '';
       voiceBaseSuffix = '';
       voiceLastWritten = '';
-      syncVoiceButtonUi(false);
+      syncVoiceButtonUi(false, false);
     };
 
     voiceRecInstance = rec;
-    syncVoiceButtonUi(true);
+    syncVoiceButtonUi(true, false);
     try {
       rec.start();
       return true;
@@ -6147,15 +6460,18 @@
       voiceBasePrefix = '';
       voiceBaseSuffix = '';
       voiceLastWritten = '';
-      syncVoiceButtonUi(false);
-      S.showToast?.('Unable to start voice dictation');
-      return false;
+      syncVoiceButtonUi(false, false);
+      return startMediaRecorderVoiceFallback(captureCtx);
     }
   }
 
   function toggleVoiceDictation() {
     if (S.isPinLocked?.()) return false;
-    if (voiceRecInstance) {
+    if (voiceTranscribing) {
+      S.showToast?.('Transcribing voice audio');
+      return false;
+    }
+    if (isVoiceDictationActive()) {
       stopVoiceDictation({ abortImmediately: false });
       return false;
     }
@@ -7119,12 +7435,80 @@
     return false;
   }
 
+  function getQueuedFollowUpForSession(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid === '__new__' || sid.startsWith('draft-')) return null;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const detail = S.threadsCache[sid] || null;
+    const srv = row?.queuedFollowUp || detail?.queuedFollowUp || null;
+    const loc = localQueuedFollowUpsBySession.get(sid) || null;
+    if (loc?.cancelledUntil) {
+      if (srv && Number(srv.updatedAt || 0) > Number(loc.cancelledAt || 0)) {
+        localQueuedFollowUpsBySession.delete(sid);
+      } else if (!srv && Date.now() > loc.cancelledUntil) {
+        localQueuedFollowUpsBySession.delete(sid);
+      } else if (Date.now() < loc.cancelledUntil) {
+        return null;
+      }
+    }
+    if (srv && srv.prompt) {
+      if (loc && !loc.cancelledUntil && Number(loc.updatedAt || 0) <= Number(srv.updatedAt || 0)) {
+        localQueuedFollowUpsBySession.delete(sid);
+      }
+      return loc && !loc.cancelledUntil && Number(loc.updatedAt || 0) > Number(srv.updatedAt || 0) ? loc : srv;
+    }
+    if (loc && !loc.cancelledUntil && loc.prompt && Date.now() - Number(loc.optimisticAt || 0) < 8000) {
+      return loc;
+    }
+    return null;
+  }
+
+  function syncComposerQueuedStrip() {
+    const strip = S.$('composer-queued-strip');
+    if (!strip) return;
+    const sid = String(S.prefs.selectedThreadId || '').trim();
+    const isNew = Boolean(S.isNewSessionMode?.() || !sid || sid === '__new__' || sid.startsWith('draft-'));
+    const q = !isNew ? getQueuedFollowUpForSession(sid) : null;
+    if (!q || !q.prompt) {
+      strip.hidden = true;
+      strip.classList.remove('is-paused');
+      if (strip.innerHTML) strip.innerHTML = '';
+      return;
+    }
+    const paused = Boolean(q.paused);
+    const reason = String(q.pauseReason || '');
+    const badgeLabel = paused
+      ? reason === 'needs_input'
+        ? 'Paused · Needs Input'
+        : reason === 'plan_feedback'
+          ? 'Paused · Plan Ready'
+          : 'Paused'
+      : 'Queued Next';
+    const preview = String(q.prompt || '').replace(/\s+/g, ' ').trim();
+    strip.hidden = false;
+    strip.classList.toggle('is-paused', paused);
+    strip.innerHTML = `
+      <div class="composer-queued-copy">
+        <span class="composer-queued-badge">${S.esc(badgeLabel)}</span>
+        <span class="composer-queued-text">${S.esc(preview)}</span>
+      </div>
+      <div class="composer-queued-acts">
+        ${paused ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="send-now">Send Now</button>' : ''}
+        <button type="button" class="composer-queued-btn" data-queued-act="edit">Edit</button>
+        <button type="button" class="composer-queued-btn" data-queued-act="cancel">Cancel</button>
+      </div>
+    `;
+  }
+
   function updateComposerActionButton() {
     const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
     const shouldShowStop = isReplyMode && !hasDraft && running;
+    const curSelId = String(S.prefs.selectedThreadId || '').trim();
+    const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && !curSelId.startsWith('draft-'));
+    const shouldShowQueue = isReplyMode && canQueueSession && hasDraft && running;
     const routeExpanded = Boolean(S.prefs.composerRouteExpanded);
 
     const compBox = S.$('composer-box');
@@ -7152,12 +7536,18 @@
       stopHdrBtn.hidden = !(running && !shouldShowStop);
     }
     const btn = S.$('composer-send-btn');
-    if (!btn) return;
-    const shouldBrighten = !shouldShowStop && hasDraft;
-    btn.classList.toggle('is-stop', shouldShowStop);
-    btn.classList.toggle('is-ready', shouldBrighten);
-    btn.removeAttribute('title');
-    btn.setAttribute('aria-label', shouldShowStop ? 'Stop running session' : 'Dispatch Prompt');
+    if (btn) {
+      const shouldBrighten = !shouldShowStop && !shouldShowQueue && hasDraft;
+      btn.classList.toggle('is-stop', shouldShowStop);
+      btn.classList.toggle('is-queue', shouldShowQueue);
+      btn.classList.toggle('is-ready', shouldBrighten);
+      btn.removeAttribute('title');
+      btn.setAttribute(
+        'aria-label',
+        shouldShowStop ? 'Stop running session' : shouldShowQueue ? 'Queue Next follow-up prompt' : 'Dispatch Prompt'
+      );
+    }
+    syncComposerQueuedStrip();
     syncComposerPromptSuggestions();
   }
 
@@ -7229,7 +7619,66 @@
     updateComposerActionButton();
   }
 
-  async function submitComposerPrompt() {
+  async function clearQueuedFollowUpSlot(sessionId) {
+    const sid = String(sessionId || S.prefs.selectedThreadId || '').trim();
+    if (!sid) return { ok: false };
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    if (row) delete row.queuedFollowUp;
+    if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
+    localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
+    S.persistCache?.();
+    updateComposerActionButton();
+    const res = await S.cancelQueuedFollowUpPrompt({ id: sid, threadId: sid });
+    if (res && res.ok === false) {
+      S.showToast?.(res.error || 'Failed to clear queued follow-up');
+      return res;
+    }
+    S.showToast?.('Queued follow-up cleared');
+    return res;
+  }
+
+  async function sendQueuedFollowUpNow(sessionId) {
+    const sid = String(sessionId || S.prefs.selectedThreadId || '').trim();
+    const q = getQueuedFollowUpForSession(sid);
+    if (!sid || !q || !q.prompt) return;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const provider = q.provider || row?.provider || S.threadsCache[sid]?.provider || 'antigravity';
+    const modelCfg = S.getEffectiveSessionModelConfig(row, provider, false);
+    const promptText = String(q.prompt || '');
+    const promptAttachments = Array.isArray(q.attachments) ? q.attachments : [];
+    const agyMode = q.mode || (provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
+
+    if (row) delete row.queuedFollowUp;
+    if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
+    localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
+    await S.cancelQueuedFollowUpPrompt({ id: sid, threadId: sid });
+
+    const res = await S.dispatchRemoteCommand({
+      type: 'send',
+      id: sid,
+      threadId: sid,
+      provider,
+      forceInterrupt: true,
+      ...(agyMode ? { mode: agyMode } : {}),
+      model: q.model || modelCfg.cliModel,
+      effort: q.effort || modelCfg.effort,
+      displayModel: q.displayModel || modelCfg.displayLabel,
+      prompt: promptText,
+      attachments: promptAttachments,
+      newSession: false
+    });
+    if (res && res.ok === false) {
+      localQueuedFollowUpsBySession.set(sid, { ...q, updatedAt: Date.now(), optimisticAt: Date.now() });
+      updateComposerActionButton();
+      S.showToast?.(res.error || 'Failed to send queued follow-up');
+      return;
+    }
+    updateComposerActionButton();
+    S.showToast?.('Queued follow-up sent');
+    if (res?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
+  }
+
+  async function submitComposerPrompt(submitOpts = {}) {
     closeSlashPopover();
     closeComposerPlusMenu();
     stopVoiceDictation({ abortImmediately: true });
@@ -7340,6 +7789,83 @@
         ? 'antigravity'
         : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
+    const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
+    const isRunningReply = Boolean(
+      !submitOpts?.forceSend &&
+        !isNew &&
+        targetId &&
+        !targetId.startsWith('draft-') &&
+        isSessionActivelyRunning(targetId)
+    );
+    if (isRunningReply) {
+      const queuedNowMs = Date.now();
+      const targetRow = activeRow;
+      const targetDetail = S.threadsCache[targetId] || null;
+      const prevRowQueue = targetRow ? targetRow.queuedFollowUp : undefined;
+      const prevDetailQueue = targetDetail ? targetDetail.queuedFollowUp : undefined;
+      const qEntry = {
+        prompt: text,
+        attachments: preparedFileAttachments,
+        provider,
+        ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        model: modelCfg.cliModel,
+        effort: modelCfg.effort,
+        displayModel: modelCfg.displayLabel,
+        paused: false,
+        pauseReason: '',
+        updatedAt: queuedNowMs,
+        optimisticAt: queuedNowMs
+      };
+      localQueuedFollowUpsBySession.set(targetId, qEntry);
+      if (targetRow) targetRow.queuedFollowUp = { ...qEntry };
+      if (targetDetail) targetDetail.queuedFollowUp = { ...qEntry };
+      S.persistCache();
+      updateComposerActionButton();
+      S.renderIdeSidebar();
+
+      const qRes = await S.queueFollowUpPrompt({
+        id: targetId,
+        threadId: targetId,
+        provider,
+        ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        model: modelCfg.cliModel,
+        effort: modelCfg.effort,
+        displayModel: modelCfg.displayLabel,
+        prompt: text,
+        attachments: preparedFileAttachments
+      });
+      if (qRes && qRes.ok === false) {
+        localQueuedFollowUpsBySession.delete(targetId);
+        if (targetRow) {
+          if (prevRowQueue !== undefined) targetRow.queuedFollowUp = prevRowQueue;
+          else delete targetRow.queuedFollowUp;
+        }
+        if (targetDetail) {
+          if (prevDetailQueue !== undefined) targetDetail.queuedFollowUp = prevDetailQueue;
+          else delete targetDetail.queuedFollowUp;
+        }
+        const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
+        mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
+        S.persistCache();
+        renderComposerAttachments();
+        updateComposerModePills();
+        renderChatView(true);
+        S.renderIdeSidebar();
+        S.showToast(qRes.error || 'Failed to queue follow-up');
+        return;
+      }
+      const savedQ = qRes?.out?.queuedFollowUp || qRes?.queuedFollowUp || qEntry;
+      localQueuedFollowUpsBySession.set(targetId, { ...savedQ, optimisticAt: Date.now() });
+      if (targetRow) targetRow.queuedFollowUp = { ...savedQ };
+      if (targetDetail) targetDetail.queuedFollowUp = { ...savedQ };
+      S.persistCache();
+      updateComposerActionButton();
+      S.showToast('Queued follow-up for next turn');
+      if (qRes?.mode === 'cloud') {
+        setTimeout(() => S.syncData(), 1800);
+      }
+      return;
+    }
     const targetGroupObj =
       isNew && S.prefs.newSessionGroupId
         ? Array.isArray(S.appState?.groups)
@@ -7348,7 +7874,6 @@
         : null;
     const targetGroupId = targetGroupObj ? targetGroupObj.id : '';
     const targetGroupName = targetGroupObj?.name || '';
-    const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
 
     const prevRowSnapshot = activeRow
       ? {
@@ -7516,12 +8041,19 @@
       S.renderAll();
     }
 
+    if (targetId && !isNew) {
+      localQueuedFollowUpsBySession.set(targetId, { cancelledUntil: Date.now() + 6000 });
+      if (activeRow) delete activeRow.queuedFollowUp;
+      if (S.threadsCache[targetId]) delete S.threadsCache[targetId].queuedFollowUp;
+    }
+
     const res = await S.dispatchRemoteCommand({
       type: 'send',
       id: targetId,
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
+      ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
       ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
@@ -7699,6 +8231,8 @@
     if (!activeChatSearchJump || activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
       navBar.hidden = true;
       navBar.innerHTML = '';
+      delete navBar.dataset.findMode;
+      delete navBar.dataset.histWin;
       return;
     }
     const sid = activeChatSearchJump.sessionId;
@@ -7715,7 +8249,11 @@
       : 'Find';
     navBar.hidden = false;
     const existingInput = navBar.querySelector('#chat-find-input');
-    if (existingInput && navBar.dataset.findMode === '1') {
+    if (
+      existingInput &&
+      navBar.dataset.findMode === '1' &&
+      (navBar.dataset.histWin === '1') === isHistWin
+    ) {
       if (document.activeElement !== existingInput && existingInput.value !== qStr) {
         existingInput.value = qStr;
       }
@@ -7729,6 +8267,7 @@
       return;
     }
     navBar.dataset.findMode = '1';
+    navBar.dataset.histWin = isHistWin ? '1' : '0';
     navBar.innerHTML =
       `<div class="chat-find-input-wrap">` +
         `<input type="search" id="chat-find-input" class="chat-find-input" placeholder="Find in thread" autocomplete="off" value="${S.esc(qStr)}" aria-label="Find in thread">` +
@@ -8525,6 +9064,27 @@
       }
     });
     document.addEventListener('click', (ev) => {
+      const queuedBtn = ev.target?.closest?.('[data-queued-act]');
+      if (queuedBtn && !S.isPinLocked?.()) {
+        const act = queuedBtn.getAttribute('data-queued-act') || '';
+        const sid = String(S.prefs.selectedThreadId || '').trim();
+        ev.preventDefault();
+        if (act === 'cancel') {
+          clearQueuedFollowUpSlot(sid);
+        } else if (act === 'send-now') {
+          sendQueuedFollowUpNow(sid);
+        } else if (act === 'edit') {
+          const q = getQueuedFollowUpForSession(sid);
+          if (q && q.prompt) {
+            const draftKey = resolveComposerDraftKey(currentComposerDraftKey());
+            mergeIntoComposerDraft(draftKey, q.prompt, Array.isArray(q.attachments) ? q.attachments : []);
+          }
+          clearQueuedFollowUpSlot(sid);
+          const inp = S.$('composer-input');
+          if (inp) inp.focus();
+        }
+        return;
+      }
       const strip = ev.target?.closest?.('#composer-suggest-strip');
       if (!strip || S.isPinLocked?.()) return;
       const dismissBtn = ev.target?.closest?.('[data-suggest-dismiss]');
@@ -8596,7 +9156,7 @@
     const insertComposerTriggerChar = (ch) => {
       if (S.isPinLocked?.()) return;
       closeComposerPlusMenu();
-      if (voiceRecInstance || voiceDrainingRec) {
+      if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) {
         stopVoiceDictation({ abortImmediately: true });
       }
       const inp = S.$('composer-input');
@@ -8782,7 +9342,7 @@
     });
 
     S.$('composer-input')?.addEventListener('input', (e) => {
-      if (!voiceProgrammaticInput && (voiceRecInstance || voiceDrainingRec)) {
+      if (!voiceProgrammaticInput && (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder)) {
         stopVoiceDictation({ abortImmediately: true });
       }
       const el = e.target;
@@ -8836,7 +9396,7 @@
           return;
         }
       }
-      if (e.key === 'Escape' && (voiceRecInstance || voiceDrainingRec)) {
+      if (e.key === 'Escape' && (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder)) {
         e.preventDefault();
         e.stopPropagation();
         stopVoiceDictation({ abortImmediately: true });
@@ -8850,13 +9410,13 @@
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && (voiceRecInstance || voiceDrainingRec)) {
+      if (document.hidden && (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder)) {
         stopVoiceDictation({ abortImmediately: true });
       }
       if (document.visibilityState === 'hidden') flushComposerDraftSave();
     });
     window.addEventListener('pagehide', () => {
-      if (voiceRecInstance || voiceDrainingRec) stopVoiceDictation({ abortImmediately: true });
+      if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) stopVoiceDictation({ abortImmediately: true });
       flushComposerDraftSave();
     });
     window.addEventListener(
@@ -8932,6 +9492,7 @@
     syncChatJumpToBottomUi,
     syncComposerDraftBinding,
     syncComposerPlaceholder,
+    syncComposerQueuedStrip,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,
     syncComposerPromptSuggestions,

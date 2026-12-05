@@ -16683,6 +16683,115 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   box-shadow: none;
 }
 
+.composer-send-btn .icon-queue {
+  display: none;
+}
+
+.composer-send-btn.is-queue .icon-send,
+.composer-send-btn.is-queue .icon-stop {
+  display: none;
+}
+
+.composer-send-btn.is-queue .icon-queue {
+  display: block;
+}
+
+#view-chat .composer-send-btn.is-queue {
+  opacity: 1;
+  background: var(--steel-soft);
+  border: 1px solid var(--steel-line);
+  color: var(--steel);
+  box-shadow: none;
+}
+
+.composer-queued-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 9px;
+  border-radius: var(--r-md);
+  background: var(--steel-soft);
+  border: 1px solid var(--steel-line);
+  min-width: 0;
+}
+
+.composer-queued-strip[hidden] {
+  display: none !important;
+}
+
+.composer-queued-strip.is-paused {
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.composer-queued-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.composer-queued-badge {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  color: var(--steel);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.composer-queued-strip.is-paused .composer-queued-badge {
+  color: var(--amber);
+}
+
+.composer-queued-text {
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.composer-queued-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.composer-queued-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.composer-queued-btn:hover {
+  color: var(--text-heading);
+  background: var(--tint-2);
+}
+
+.composer-queued-btn.is-primary {
+  background: var(--steel);
+  border-color: var(--steel);
+  color: var(--bg-obsidian);
+}
+
+#view-chat .composer-voice-btn.is-transcribing {
+  border-radius: var(--r-pill);
+  color: var(--steel);
+  background: var(--steel-soft);
+  border-color: var(--steel-line);
+}
+
 .composer-voice-btn {
   position: relative;
 }

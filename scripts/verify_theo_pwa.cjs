@@ -331,6 +331,18 @@ function startStaticServer(rootDir) {
           });
           return;
         }
+        if (u.pathname === '/api/transcribe-voice' && req.method === 'POST' && typeof srv.mockTranscribeHandler === 'function') {
+          let rawTx = '';
+          req.on('data', (c) => { rawTx += c; });
+          req.on('end', async () => {
+            let parsedTx = {};
+            try { parsedTx = JSON.parse(rawTx || '{}'); } catch {}
+            const outTx = await srv.mockTranscribeHandler(parsedTx);
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(outTx || { ok: false, error: 'Mock transcribe error' }));
+          });
+          return;
+        }
         let rel = decodeURIComponent(u.pathname);
         if (rel === '/' || rel === '') rel = '/index.html';
         const filePath = path.resolve(rootDir, '.' + rel);
@@ -13587,7 +13599,7 @@ async function main() {
           if (jumpBarDiag.visible && jumpBarDiag.marksCount >= 2 && jumpBarDiag.hasJumpLatest) break;
         }
         assert.strictEqual(jumpBarDiag.visible, true);
-        assert.strictEqual(jumpBarDiag.label, 'Match 1 of 2');
+        assert.strictEqual(jumpBarDiag.label, '1 / 2');
         assert.strictEqual(jumpBarDiag.hasJumpLatest, true);
         assert.ok(threadReq37.some((r) => r.tid === 's37-hist' && r.off === 4200 && r.mid === 'm37-h1'), 'Must pass aroundByteOffset & aroundMessageId');
 
@@ -13595,7 +13607,7 @@ async function main() {
         await evalJs(`(() => { document.querySelector('[data-chat-search-nav="next"]')?.click(); })()`);
         await new Promise((r) => setTimeout(r, 100));
         const nextLbl = await evalJs(`document.querySelector('#chat-search-nav-bar .chat-search-nav-label')?.textContent || ''`);
-        assert.strictEqual(nextLbl, 'Match 2 of 2');
+        assert.strictEqual(nextLbl, '2 / 2');
         await evalJs(`(() => { document.querySelector('[data-chat-search-nav="latest"]')?.click(); })()`);
         await new Promise((r) => setTimeout(r, 200));
         const afterLatest = await evalJs(`({
@@ -21806,6 +21818,546 @@ async function main() {
           document.documentElement.setAttribute('data-theme', 'dark');
           localStorage.removeItem('theo_prompt_suggestions_v1');
           localStorage.removeItem('theo_frequent_prompts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // ---- Adversarial #59: Phase 4 UI parity (Steps Checklist & Focus, AGY Mode pill, Plan Artifact Proceed/Changes, Local Mermaid & LaTeX Math, Find Bar, Active Toggle, Collapsed Needs Input, Editor Tab Context Menu) ----
+    {
+      const now57 = Date.now();
+      const thrAgyPlan = {
+        id: 'p57-agy-plan',
+        provider: 'antigravity',
+        title: 'Phase 4 AGY Plan',
+        model: 'Orchestrator (Carbon)',
+        status: 'completed',
+        updatedAt: Math.floor(now57 / 1000),
+        messages: [
+          { id: 'u57-1', role: 'user', text: 'Plan Phase 4 architecture and verify math $E = mc^2$', createdAt: new Date(now57 - 4000).toISOString() },
+          {
+            id: 'a57-1',
+            role: 'assistant',
+            createdAt: new Date(now57 - 2000).toISOString(),
+            focusText: 'Auditing Phase 4 deliverables',
+            stepsChecklist: [
+              { title: 'Render Checklist', status: 'done' },
+              { title: 'Wire Mode Pill', status: 'in_progress' },
+              { title: 'Verify Mermaid', status: 'pending' }
+            ],
+            artifacts: [
+              {
+                path: 'brain/plan.md',
+                title: 'Implementation Plan',
+                summary: 'Ready for review',
+                content: '### Plan Steps\n- Ship UI',
+                userFacing: true,
+                requestFeedback: true,
+                feedbackResolved: false
+              }
+            ],
+            text:
+              'Here is the flowchart and formula:\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Verify]\n```\n\n```mermaid\nxychart-beta\n  title "Net Delta"\n  x-axis [Q1, Q2, Q3]\n  bar [10, -6, 15]\n  line [8, -4, 12]\n```\n\nInline math $a^2 + b^2 = c^2$ and display:\n\n$$\\frac{x + 1}{2}$$'
+          }
+        ]
+      };
+      const thrClaude57 = {
+        id: 'p57-claude-work',
+        provider: 'claude',
+        title: 'Phase 4 Claude Running',
+        model: 'Sonnet 4.6',
+        status: 'working',
+        updatedAt: Math.floor(now57 / 1000),
+        messages: [
+          { id: 'u57-2', role: 'user', text: 'Check active filter and find needle_57_match inside turn', createdAt: new Date(now57 - 3000).toISOString() },
+          { id: 'a57-2', role: 'assistant', text: 'Found needle_57_match in response body.', createdAt: new Date(now57 - 1000).toISOString() }
+        ]
+      };
+      const thrWait57 = {
+        id: 'p57-wait-grp',
+        provider: 'claude',
+        title: 'Collapsed Group Waiting',
+        model: 'Sonnet 4.6',
+        status: 'waiting',
+        category: 'needs_input',
+        updatedAt: Math.floor(now57 / 1000),
+        messages: [{ id: 'u57-3', role: 'user', text: 'Approve deploy?', createdAt: new Date(now57 - 5000).toISOString() }]
+      };
+      const thrMap57 = { 'p57-agy-plan': thrAgyPlan, 'p57-claude-work': thrClaude57, 'p57-wait-grp': thrWait57 };
+      const prevState57 = srv.mockStatePayload;
+      const prevThreadHandler57 = srv.mockThreadHandler;
+      srv.mockStatePayload = {
+        generatedAt: new Date(now57).toISOString(),
+        device: { id: 'host-57', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+          claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+        },
+        groups: [{ id: 'g-57', name: 'Collapsed Group', collapsed: true }],
+        rows: [
+          { id: 'p57-agy-plan', title: thrAgyPlan.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now57 - 1000 },
+          { id: 'p57-claude-work', title: thrClaude57.title, provider: 'claude', folder: 'theo', status: 'working', category: 'working', open: true, at: now57 - 2000 },
+          { id: 'p57-wait-grp', title: thrWait57.title, provider: 'claude', folder: 'theo', group: 'g-57', status: 'waiting', category: 'needs_input', open: false, at: now57 - 3000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => thrMap57[sp.get('id')] || null;
+      const waitCond57 = async (expr, label, timeoutMs = 4000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #59 timeout: ${label}`);
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p57-agy-plan',
+            openEditorTabs: ['p57-agy-plan', 'p57-claude-work'],
+            collapsedSessionGroups: { 'g-57': true },
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: thrs,
+            updatedAt: Date.now()
+          }));
+          return true;
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond57(`Boolean(document.querySelector('.vs-steps-card'))`, 'Phase 4 steps checklist rendered');
+
+        // 1. Steps checklist toggle, Mermaid SVG/source toggle, LaTeX math, Plan Proceed / Request Changes, AGY mode pill
+        const p4Dom = await evalJs(`(() => {
+          const stepsCard = document.querySelector('.vs-steps-card');
+          const mmdSvg = document.querySelector('.md-mermaid-stage svg[role="img"]');
+          const mathDisp = document.querySelector('.md-math-display');
+          const mathInl = document.querySelector('.md-math-inline');
+          const agyPill = document.getElementById('composer-agy-mode-btn');
+          const proceedBtn = document.querySelector('[data-artifact-proceed]');
+          const changesBtn = document.querySelector('[data-artifact-changes]');
+          const grpInputBadge = document.querySelector('.ide-group-input-badge');
+          return {
+            hasSteps: Boolean(stepsCard),
+            stepsOpen: stepsCard?.classList.contains('is-open'),
+            hasMmdSvg: Boolean(mmdSvg && mmdSvg.querySelectorAll('rect,path,line,text').length > 2),
+            hasMathDisp: Boolean(mathDisp),
+            hasMathInl: Boolean(mathInl),
+            agyPillVisible: Boolean(agyPill && !agyPill.hidden),
+            hasProceed: Boolean(proceedBtn),
+            hasChanges: Boolean(changesBtn),
+            hasCollapsedInputBadge: Boolean(grpInputBadge)
+          };
+        })()`);
+        assert.strictEqual(p4Dom.hasSteps, true);
+        assert.strictEqual(p4Dom.stepsOpen, true);
+        assert.strictEqual(p4Dom.hasMmdSvg, true, 'Deterministic Mermaid flowchart SVG must render locally');
+        assert.strictEqual(p4Dom.hasMathDisp && p4Dom.hasMathInl, true, 'LaTeX display & inline math must render');
+        assert.strictEqual(p4Dom.agyPillVisible, true, 'Antigravity mode pill must be visible on AGY thread');
+        assert.strictEqual(p4Dom.hasProceed && p4Dom.hasChanges, true, 'Plan Artifact Proceed & Request Changes must render');
+        assert.strictEqual(p4Dom.hasCollapsedInputBadge, true, 'Collapsed group must show Needs Input badge');
+
+        // 2b. Negative xychart-beta bars & lines stay inside plot SVG bounds and orient relative to zero baseline
+        const xyCheck57 = await evalJs(`(() => {
+          const svgs = Array.from(document.querySelectorAll('.md-mermaid-stage svg[aria-label="XY Chart"]'));
+          const svg = svgs[0];
+          if (!svg) return null;
+          const rects = Array.from(svg.querySelectorAll('rect')).map((r) => ({
+            y: Number(r.getAttribute('y')),
+            h: Number(r.getAttribute('height'))
+          }));
+          const circles = Array.from(svg.querySelectorAll('circle')).map((c) => Number(c.getAttribute('cy')));
+          return { rects, circles };
+        })()`);
+        assert.ok(xyCheck57 && xyCheck57.rects.length === 3 && xyCheck57.circles.length === 3, 'xychart-beta with negatives must render all 3 bars & 3 line points');
+        assert.ok(xyCheck57.rects[1].y >= xyCheck57.rects[0].y + xyCheck57.rects[0].h - 1, 'Negative bar must sit below zero baseline');
+        assert.ok(xyCheck57.rects.every((r) => r.y >= 10 && r.y + r.h <= 185), 'All xychart-beta bars must fit within SVG plot bounds');
+        assert.ok(xyCheck57.circles.every((cy) => cy >= 10 && cy <= 185), 'All xychart-beta line points including negatives must fit inside plot bounds');
+
+        // Toggle steps card closed, switch Mermaid to Source, cycle AGY mode pill to Plan
+        await evalJs(`(() => {
+          document.querySelector('[data-toggle-steps-card]')?.click();
+          document.querySelector('[data-mermaid-view="source"]')?.click();
+          document.getElementById('composer-agy-mode-btn')?.click();
+          return true;
+        })()`);
+
+        // 2c. Plan Artifact Proceed failure rolls back optimistic state cleanly even while pill is 'plan'
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: false, error: 'Simulated proceed failure' };
+          document.querySelector('[data-artifact-proceed]')?.click();
+          return true;
+        })()`);
+        await waitCond57(`window.__theoLastQuarantinedCmd?.prompt === 'Proceed with the plan.' && Boolean(document.querySelector('[data-artifact-proceed]'))`, 'Proceed failure rollback');
+        const proceedFailCheck = await evalJs(`(() => {
+          const btn = document.querySelector('[data-artifact-proceed]');
+          const status = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p57-agy-plan"]')?.dataset.status || '';
+          const msgTexts = Array.from(document.querySelectorAll('#chat-stream .msg-user')).map((el) => el.textContent || '');
+          return {
+            cmdMode: window.__theoLastQuarantinedCmd?.mode,
+            hasProceedAgain: Boolean(btn),
+            rolledBackStatus: status,
+            phantomLeft: msgTexts.some((t) => t.includes('Proceed with the plan.'))
+          };
+        })()`);
+        assert.strictEqual(proceedFailCheck.cmdMode, 'orchestrator', 'Plan Proceed must always send mode: orchestrator even when pill is Plan');
+        assert.strictEqual(proceedFailCheck.hasProceedAgain, true, 'Failed Proceed must restore [data-artifact-proceed]');
+        assert.strictEqual(proceedFailCheck.phantomLeft, false, 'Failed Proceed must remove optimistic user message');
+        assert.notStrictEqual(proceedFailCheck.rolledBackStatus, 'working', 'Failed Proceed must restore row status');
+
+        // 2d. Successful Proceed hides action buttons and sends mode: 'orchestrator'
+        await evalJs(`(() => {
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('[data-artifact-proceed]')?.click();
+          return true;
+        })()`);
+        await waitCond57(`!document.querySelector('[data-artifact-proceed]') && window.__theoLastQuarantinedCmd?.prompt === 'Proceed with the plan.'`, 'Proceed success hides card action');
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.mode`), 'orchestrator');
+
+        // Restore completed status for normal AGY Plan mode dispatch check via composer send
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.getElementById('mobile-sync-btn')?.click();
+          return true;
+        })()`);
+        await waitCond57(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p57-agy-plan"]')?.dataset.status !== 'working'`, 'Sync restores completed status');
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          const inp = document.getElementById('composer-input');
+          inp.value = 'Check plan mode dispatch';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        await waitCond57(`window.__theoLastQuarantinedCmd?.prompt === 'Check plan mode dispatch'`, 'AGY Plan mode dispatch');
+        const p4CheckAfter = await evalJs(`(() => ({
+          mode: window.__theoLastQuarantinedCmd?.mode,
+          stepsStillOpen: document.querySelector('.vs-steps-card')?.classList.contains('is-open'),
+          mermaidIsSource: document.querySelector('.md-mermaid-block')?.classList.contains('is-source')
+        }))()`);
+        assert.strictEqual(p4CheckAfter.mode, 'plan', 'AGY mode pill click must send mode: plan');
+        assert.strictEqual(p4CheckAfter.stepsStillOpen, false, 'Clicking steps card header must collapse checklist');
+        assert.strictEqual(p4CheckAfter.mermaidIsSource, true, 'Mermaid Source toggle must switch view');
+
+        // Switch to Claude thread: AGY pill hides, Find Bar matches, Active filter & Editor tab context menu work
+        await evalJs(`(() => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p57-claude-work"]')?.click();
+          return true;
+        })()`);
+        await waitCond57(`document.getElementById('composer-agy-mode-btn')?.hidden === true`, 'AGY pill hides on Claude thread');
+        await evalJs(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+          const fInp = document.getElementById('chat-find-input');
+          if (fInp) {
+            fInp.value = 'needle_57_match';
+            fInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.getElementById('ide-active-toggle-btn')?.click();
+          document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="p57-claude-work"]')?.dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 80 })
+          );
+          return true;
+        })()`);
+        await waitCond57(`Boolean(document.getElementById('ide-context-menu') && !document.getElementById('ide-context-menu').hidden)`, 'Editor tab context menu open');
+        const p4TabAndFind = await evalJs(`(() => ({
+          findOpen: Boolean(document.getElementById('chat-find-input')),
+          findMarks: document.querySelectorAll('mark.chat-search-mark').length,
+          activeToggleOn: document.getElementById('ide-active-toggle-btn')?.classList.contains('is-on'),
+          tabMenuItems: document.querySelectorAll('#ide-context-menu [data-ctx-menu-act]').length
+        }))()`);
+        assert.strictEqual(p4TabAndFind.findOpen, true);
+        assert.ok(p4TabAndFind.findMarks >= 1, 'In-thread find bar must highlight matching text');
+        assert.strictEqual(p4TabAndFind.activeToggleOn, true);
+        assert.ok(p4TabAndFind.tabMenuItems >= 2, 'Editor tab context menu must show tab actions');
+        console.log('[PASS] Adversarial #59: Phase 4 UI parity (Steps/Focus, AGY mode pill, Plan actions, Mermaid/Math, Find Bar, Active filter, Collapsed Needs Input, Tab menu) verified');
+      } finally {
+        srv.mockStatePayload = prevState57;
+        srv.mockThreadHandler = prevThreadHandler57;
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // ---- Adversarial #60: Stage 2 Queue Next composer staging & MediaRecorder Whisper voice fallback ----
+    {
+      const now58 = Date.now();
+      const thrRun58 = {
+        id: 'p58-running',
+        provider: 'claude',
+        title: 'Running Queue Target',
+        model: 'Sonnet 4.6',
+        status: 'working',
+        updatedAt: Math.floor(now58 / 1000),
+        messages: [{ id: 'u58-1', role: 'user', text: 'Long running task', createdAt: new Date(now58 - 3000).toISOString() }]
+      };
+      const thrIdle58 = {
+        id: 'p58-other',
+        provider: 'antigravity',
+        title: 'Other Thread',
+        model: 'Orchestrator (Carbon)',
+        status: 'completed',
+        updatedAt: Math.floor(now58 / 1000),
+        messages: [{ id: 'u58-2', role: 'user', text: 'Secondary thread', createdAt: new Date(now58 - 4000).toISOString() }]
+      };
+      const thrMap58 = { 'p58-running': thrRun58, 'p58-other': thrIdle58 };
+      const prevState58 = srv.mockStatePayload;
+      const prevThreadHandler58 = srv.mockThreadHandler;
+      const prevTranscribeHandler58 = srv.mockTranscribeHandler;
+      const transcribeCalls58 = [];
+      let resolveDelayedTx58 = null;
+
+      srv.mockStatePayload = {
+        generatedAt: new Date(now58).toISOString(),
+        device: { id: 'host-58', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+          claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p58-running', title: thrRun58.title, provider: 'claude', folder: 'theo', status: 'working', dot: 'running', category: 'working', open: true, at: now58 - 1000 },
+          { id: 'p58-other', title: thrIdle58.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now58 - 2000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => thrMap58[sp.get('id')] || null;
+      srv.mockTranscribeHandler = async (body) => {
+        transcribeCalls58.push(body);
+        if (resolveDelayedTx58) {
+          return await new Promise((resolve) => {
+            resolveDelayedTx58 = () => resolve({ ok: true, transcript: 'Delayed originating draft text', wordCount: 4 });
+          });
+        }
+        return { ok: true, transcript: 'Transcribed via Whisper fallback', wordCount: 4 };
+      };
+      const waitCond58 = async (expr, label, timeoutMs = 4000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #60 timeout: ${label}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p58-running',
+            openEditorTabs: ['p58-running', 'p58-other'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: thrs,
+            updatedAt: Date.now()
+          }));
+          return true;
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap58)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond58(`document.getElementById('composer-send-btn')?.classList.contains('is-stop')`, 'running thread starts in Stop mode');
+
+        // 1. Typing + attachment in running session flips send button to .is-queue; submit stages Queue Next & shows strip; Edit retains attachment
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          const dt = new DataTransfer();
+          dt.items.add(new File(['queue attachment body'], 'queued-note.txt', { type: 'text/plain' }));
+          const inpFile = document.getElementById('composer-file-input');
+          inpFile.files = dt.files;
+          inpFile.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`);
+        await waitCond58(`document.querySelectorAll('#composer-attachments .composer-attach-pill').length === 1`, 'attachment pill attached');
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = 'Run follow-up verification next';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        const queueBtnState = await evalJs(`(() => {
+          const btn = document.getElementById('composer-send-btn');
+          return { isQueue: btn?.classList.contains('is-queue'), aria: btn?.getAttribute('aria-label') || '' };
+        })()`);
+        assert.strictEqual(queueBtnState.isQueue, true, 'Typing on working session must show Queue Next action button');
+        assert.strictEqual(queueBtnState.aria, 'Queue Next follow-up prompt');
+
+        await evalJs(`(() => { document.getElementById('composer-send-btn')?.click(); return true; })()`);
+        await waitCond58(`!document.getElementById('composer-queued-strip')?.hidden`, 'queued strip visible after Queue Next submit');
+        const qStrip1 = await evalJs(`(() => {
+          const strip = document.getElementById('composer-queued-strip');
+          return {
+            cmdType: window.__theoLastQuarantinedCmd?.type,
+            cmdPrompt: window.__theoLastQuarantinedCmd?.prompt,
+            attCount: Array.isArray(window.__theoLastQuarantinedCmd?.attachments) ? window.__theoLastQuarantinedCmd.attachments.length : 0,
+            inputVal: document.getElementById('composer-input')?.value || '',
+            badge: strip?.querySelector('.composer-queued-badge')?.textContent || '',
+            text: strip?.querySelector('.composer-queued-text')?.textContent || '',
+            titles: strip ? strip.querySelectorAll('[title]').length : -1
+          };
+        })()`);
+        assert.strictEqual(qStrip1.cmdType, 'queueFollowUp');
+        assert.strictEqual(qStrip1.cmdPrompt, 'Run follow-up verification next');
+        assert.strictEqual(qStrip1.attCount, 1);
+        assert.strictEqual(qStrip1.inputVal, '');
+        assert.strictEqual(qStrip1.badge, 'Queued Next');
+        assert.strictEqual(qStrip1.titles, 0);
+
+        // 2. Edit puts prompt & attachment back in composer and cancels queued slot
+        await evalJs(`(() => { document.querySelector('[data-queued-act="edit"]')?.click(); return true; })()`);
+        await waitCond58(`document.getElementById('composer-queued-strip')?.hidden === true`, 'queued strip hides on Edit');
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Run follow-up verification next');
+        assert.strictEqual(await evalJs(`document.querySelectorAll('#composer-attachments .composer-attach-pill').length`), 1, 'Edit must retain queued attachment pill');
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.type`), 'cancelQueuedFollowUp');
+
+        // 3. Server-projected paused queue retains slot if Send Now fails, then clears on success while preserving typed draft
+        srv.mockStatePayload.rows[0].status = 'waiting';
+        srv.mockStatePayload.rows[0].category = 'needs_input';
+        srv.mockStatePayload.rows[0].queuedFollowUp = { prompt: 'Paused follow-up', provider: 'claude', cliModel: 'claude-sonnet-4-6', displayModel: 'Sonnet 4.6', paused: true, pauseReason: 'needs_input', updatedAt: Date.now() + 50, attachments: [{ name: 'queued-note.txt', mime: 'text/plain', size: 21, stagedFile: '1-0-abcdef-queued-note.txt' }] };
+        await evalJs(`(() => {
+          document.querySelector('.composer-attach-remove')?.click();
+          const inp = document.getElementById('composer-input');
+          inp.value = 'Separate typed draft';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('mobile-sync-btn')?.click();
+          return true;
+        })()`);
+        await waitCond58(`Boolean(document.querySelector('#composer-queued-strip.is-paused [data-queued-act="send-now"]'))`, 'Paused queue strip with Send Now');
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: false, error: 'Simulated send-now failure' };
+          document.querySelector('[data-queued-act="send-now"]')?.click();
+          return true;
+        })()`);
+        await waitCond58(`window.__theoLastQuarantinedCmd?.type === 'send'`, 'Failed Send Now attempted send');
+        const failedSendNow = await evalJs(`(() => ({
+          cmdType: window.__theoLastQuarantinedCmd?.type,
+          stripVisible: Boolean(document.querySelector('#composer-queued-strip.is-paused [data-queued-act="send-now"]'))
+        }))()`);
+        assert.strictEqual(failedSendNow.cmdType, 'send', 'Failed Send Now must not fire cancelQueuedFollowUp');
+        assert.strictEqual(failedSendNow.stripVisible, true, 'Failed Send Now must preserve paused strip');
+
+        await evalJs(`(() => {
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('[data-queued-act="send-now"]')?.click();
+          return true;
+        })()`);
+        await waitCond58(`document.getElementById('composer-queued-strip')?.hidden === true`, 'Successful Send Now clears strip');
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Separate typed draft', 'Send Now must preserve separate typed composer draft');
+
+        // 4. MediaRecorder + Edge Whisper fallback & track cleanup when SpeechRecognition is absent
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          window.__theoMockPrevSR = { sr: window.SpeechRecognition, wsr: window.webkitSpeechRecognition, msr: window.__THEO_MOCK_SPEECH_REC };
+          try { window.SpeechRecognition = undefined; } catch {}
+          try { window.webkitSpeechRecognition = undefined; } catch {}
+          window.__THEO_MOCK_SPEECH_REC = undefined;
+          window.__theoTrackStopped58 = 0;
+          window.__THEO_MOCK_GET_USER_MEDIA = async () => ({
+            getTracks: () => [{ stop: () => { window.__theoTrackStopped58 += 1; } }]
+          });
+          window.__THEO_MOCK_MEDIA_RECORDER = class MockMediaRecorder {
+            constructor(stream, opts) {
+              this.stream = stream;
+              this.mimeType = opts?.mimeType || 'audio/webm';
+              this.state = 'inactive';
+            }
+            static isTypeSupported(t) { return String(t).startsWith('audio/webm'); }
+            start() { this.state = 'recording'; }
+            stop() {
+              this.state = 'inactive';
+              if (typeof this.ondataavailable === 'function') {
+                this.ondataavailable({ data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' }) });
+              }
+              if (typeof this.onstop === 'function') this.onstop();
+            }
+          };
+          document.getElementById('btn-composer-voice')?.click();
+          return true;
+        })()`);
+        await waitCond58(`document.getElementById('btn-composer-voice')?.classList.contains('is-recording')`, 'MediaRecorder enters is-recording');
+        await evalJs(`(() => { document.getElementById('btn-composer-voice')?.click(); return true; })()`);
+        await waitCond58(`document.getElementById('composer-input')?.value === 'Transcribed via Whisper fallback'`, 'Whisper transcript inserted into composer');
+        const mrCheck = await evalJs(`(() => ({
+          tracksStopped: window.__theoTrackStopped58,
+          isRec: document.getElementById('btn-composer-voice')?.classList.contains('is-recording'),
+          isTx: document.getElementById('btn-composer-voice')?.classList.contains('is-transcribing')
+        }))()`);
+        assert.ok(mrCheck.tracksStopped >= 1, 'MediaStream tracks must be stopped after recording');
+        assert.strictEqual(mrCheck.isRec, false);
+        assert.strictEqual(mrCheck.isTx, false);
+        assert.strictEqual(transcribeCalls58.length, 1);
+        assert.strictEqual(transcribeCalls58[0].audioB64, 'AQIDBA==');
+
+        // 5. Cross-session async transcript safety: switching threads mid-transcription saves into originating thread draft, never new thread
+        resolveDelayedTx58 = true;
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = 'Seeded';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('btn-composer-voice')?.click();
+          return true;
+        })()`);
+        await waitCond58(`document.getElementById('btn-composer-voice')?.classList.contains('is-recording')`, 'second recording starts');
+        await evalJs(`(() => {
+          document.getElementById('btn-composer-voice')?.click();
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p58-other"]')?.click();
+          return true;
+        })()`);
+        await waitCond58(`() => true`, 'tab switched while transcribing');
+        const dl58 = Date.now() + 4000;
+        while (typeof resolveDelayedTx58 !== 'function' && Date.now() < dl58) {
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        assert.strictEqual(typeof resolveDelayedTx58, 'function', 'Delayed transcription promise must be awaiting resolution');
+        resolveDelayedTx58();
+        await waitCond58(`!document.getElementById('btn-composer-voice')?.classList.contains('is-transcribing')`, 'delayed transcription finishes');
+        const crossCheck = await evalJs(`(() => ({
+          activeVal: document.getElementById('composer-input')?.value || '',
+          originHasDraft: Boolean(window.__theoComposerDrafts?.hasDraft?.('p58-running'))
+        }))()`);
+        assert.strictEqual(crossCheck.activeVal, '', 'Switched thread composer must NOT receive originating thread transcript');
+        assert.strictEqual(crossCheck.originHasDraft, true, 'Originating thread draft must receive delayed transcript');
+
+        console.log('[PASS] Adversarial #60: Stage 2 Queue Next (is-queue/strip/Edit/Paused Send Now) & MediaRecorder Whisper fallback (track cleanup + cross-session draft isolation) verified');
+      } finally {
+        srv.mockStatePayload = prevState58;
+        srv.mockThreadHandler = prevThreadHandler58;
+        srv.mockTranscribeHandler = prevTranscribeHandler58;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          delete window.__THEO_MOCK_GET_USER_MEDIA;
+          delete window.__THEO_MOCK_MEDIA_RECORDER;
+          if (window.__theoMockPrevSR) {
+            try { window.SpeechRecognition = window.__theoMockPrevSR.sr; } catch {}
+            try { window.webkitSpeechRecognition = window.__theoMockPrevSR.wsr; } catch {}
+            window.__THEO_MOCK_SPEECH_REC = window.__theoMockPrevSR.msr;
+            delete window.__theoMockPrevSR;
+          }
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
         })()`).catch(() => {});
