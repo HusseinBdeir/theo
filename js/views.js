@@ -421,8 +421,7 @@
       const applyDiagPrompt = () => {
         const inp = S.$('composer-input');
         if (!inp) return;
-        inp.value = diagPrompt;
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        S.insertComposerPrefill(diagPrompt);
         inp.focus();
       };
       applyDiagPrompt();

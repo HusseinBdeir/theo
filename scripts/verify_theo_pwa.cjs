@@ -19480,6 +19480,191 @@ async function main() {
           `#53 text typed while the id was pending must stay in the box under the real id: ${JSON.stringify(flow53.liveMigrate)}`
         );
 
+        // Red-team round 1 cases: full-size text across switches, storage refusing writes, an idle second window,
+        // Reuse onto a draft, a race that only shows the other draft, a late file, /new-agy carry, and a failed
+        // follow-up from a draft session whose real id arrived while it was in flight.
+        const flow53b = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const hook = window.__theoComposerDrafts;
+          const comp = () => document.getElementById('composer-input');
+          const pills = () => Array.from(document.querySelectorAll('#composer-attachments .composer-attach-pill .composer-attach-name')).map((n) => n.textContent.trim());
+          const store = () => (JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {});
+          const tab = (id) => document.querySelector('#ide-editor-tabs [data-editor-tab-id="' + id + '"]');
+          const typeIn = (v) => { const c = comp(); c.focus(); c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); };
+          const submit = () => document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          const keptToasts = () => (document.getElementById('toast-stack')?.textContent || '').split('Unsent text kept with the session it was typed in').length - 1;
+          const fileInp = document.getElementById('composer-file-input');
+          const out = {};
+
+          // (a) a 40,000-character draft comes back whole after a switch (storage keeps 32,000 for reloads)
+          tab('p53-a').click();
+          await sleep(60);
+          typeIn('L'.repeat(40000));
+          tab('p53-b').click();
+          await sleep(60);
+          tab('p53-a').click();
+          await sleep(60);
+          out.longLen = comp().value.length;
+          out.longStoredLen = (store()['p53-a']?.text || '').length;
+
+          // (b) storage refusing every draft write loses nothing within the page
+          const origSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) {
+            if (k === 'theo_composer_drafts_v1') throw new Error('QuotaExceededError (check 53)');
+            return origSet.call(this, k, v);
+          };
+          try {
+            typeIn('Kept despite full storage');
+            tab('p53-b').click();
+            await sleep(60);
+            tab('p53-a').click();
+            await sleep(60);
+            out.quotaVal = comp().value;
+          } finally {
+            Storage.prototype.setItem = origSet;
+          }
+
+          // (c) an idle window (box untouched since it was shown) leaves another window's saved draft alone
+          const raw = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}');
+          raw.items['p53-a'] = { text: 'Saved by another window', refs: [], at: Date.now() };
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify(raw));
+          Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+          delete document.visibilityState;
+          comp().blur();
+          window.dispatchEvent(new Event('pagehide'));
+          await sleep(30);
+          out.otherWindowKept = store()['p53-a']?.text || '';
+
+          // (g) Reuse adds the earlier prompt below a draft instead of replacing it
+          typeIn('A again');
+          document.querySelector('#chat-stream [data-reuse-user-turn]')?.click();
+          await sleep(40);
+          out.reuseVal = comp().value;
+
+          // (h) a race where the box was empty only shows the other session's draft: nothing sent, no "kept" toast
+          tab('p53-b').click();
+          await sleep(60);
+          typeIn('B waiting');
+          tab('p53-a').click();
+          await sleep(60);
+          typeIn('');
+          for (let i = 0; i < 10 && document.querySelector('#composer-attachments [data-remove-attach]'); i += 1) {
+            document.querySelector('#composer-attachments [data-remove-attach]').click();
+          }
+          await sleep(20);
+          const toastsBefore = keptToasts();
+          window.__theoLastQuarantinedCmd = null;
+          hook.selectWithoutRender('p53-b');
+          comp().focus();
+          comp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          await sleep(80);
+          out.shownRace = {
+            sent: window.__theoLastQuarantinedCmd ? 'sent' : null,
+            val: comp().value,
+            bound: hook.boundKey(),
+            newKeptToast: keptToasts() > toastsBefore
+          };
+
+          // (e) a file picked in A that is ready only after B was opened stays with A
+          tab('p53-a').click();
+          await sleep(60);
+          typeIn('A with a late file');
+          const dtLate = new DataTransfer();
+          dtLate.items.add(new File(['late file body'], 'late-a.txt', { type: 'text/plain' }));
+          Object.defineProperty(fileInp, 'files', { value: dtLate.files, configurable: true });
+          fileInp.dispatchEvent(new Event('change', { bubbles: true }));
+          tab('p53-b').click();
+          await sleep(150);
+          out.lateOnB = pills();
+          tab('p53-a').click();
+          await sleep(60);
+          out.lateOnA = pills();
+
+          // (f) "/new-agy <text>" takes the text (and files) to the new-session box and out of A's draft
+          const c = comp();
+          c.focus();
+          c.value = '/new-agy carry me over';
+          c.setSelectionRange(8, 8);
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+          await sleep(40);
+          c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          await sleep(80);
+          out.carry = { bound: hook.boundKey(), val: comp().value, pills: pills() };
+          tab('p53-a').click();
+          await sleep(60);
+          out.carry.aAfter = comp().value;
+          out.carry.aPills = pills();
+
+          // (d) a follow-up from a draft session fails after the session's real id arrived: it returns under the real id
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(60);
+          typeIn('');
+          typeIn('Start of a fresh session');
+          submit();
+          await sleep(120);
+          const draftKeyD = String(hook.boundKey() || '');
+          typeIn('Follow-up that will fail');
+          window.__THEO_TEST_QUARANTINE_RES = async () => {
+            await sleep(160);
+            return { ok: false, error: 'Relay unreachable (check 53d)' };
+          };
+          submit();
+          await sleep(30);
+          hook.bindDraftToReal(draftKeyD, 'p53-d-real');
+          await sleep(280);
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          out.failedFollowUp = {
+            draftKeyD,
+            bound: hook.boundKey(),
+            val: comp().value,
+            stored: store()['p53-d-real']?.text || '',
+            orphan: store()[draftKeyD] ? store()[draftKeyD].text : null
+          };
+
+          // (i) another window sends B's draft: opening B here must not show the already-sent text
+          tab('p53-a').click();
+          await sleep(60);
+          const oldRaw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const nextObj = JSON.parse(oldRaw);
+          out.otherWindowHadB = (nextObj.items && nextObj.items['p53-b'] && nextObj.items['p53-b'].text) || '';
+          if (nextObj.items) delete nextObj.items['p53-b'];
+          const newRaw = JSON.stringify(nextObj);
+          localStorage.setItem('theo_composer_drafts_v1', newRaw);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: oldRaw, newValue: newRaw }));
+          tab('p53-b').click();
+          await sleep(60);
+          out.otherWindowSent = comp().value;
+
+          // Leave A with a known draft for the reload step
+          tab('p53-a').click();
+          await sleep(60);
+          typeIn('Draft for A');
+          await sleep(480);
+          return out;
+        })()`);
+        assert.strictEqual(flow53b.longLen, 40000, `#53(a) a long draft must come back whole after a switch, got ${flow53b.longLen}`);
+        assert.strictEqual(flow53b.longStoredLen, 32000, '#53(a) storage keeps the capped copy for reloads');
+        assert.strictEqual(flow53b.quotaVal, 'Kept despite full storage', `#53(b) a storage failure must not lose text in the page: ${flow53b.quotaVal}`);
+        assert.strictEqual(flow53b.otherWindowKept, 'Saved by another window', `#53(c) an idle window must not overwrite another window's draft: ${flow53b.otherWindowKept}`);
+        assert.strictEqual(flow53b.reuseVal, 'A again\n\nOpening prompt for Draft Session Alpha', `#53(g) Reuse must add below the draft: ${JSON.stringify(flow53b.reuseVal)}`);
+        assert.deepStrictEqual(flow53b.shownRace, { sent: null, val: 'B waiting', bound: 'p53-b', newKeptToast: false }, `#53(h) ${JSON.stringify(flow53b.shownRace)}`);
+        assert.deepStrictEqual(flow53b.lateOnB, [], `#53(e) a late file must not land in B: ${JSON.stringify(flow53b.lateOnB)}`);
+        assert.ok(flow53b.lateOnA.includes('late-a.txt'), `#53(e) a late file must land in A: ${JSON.stringify(flow53b.lateOnA)}`);
+        assert.strictEqual(flow53b.carry.bound, '__new__', '#53(f) /new-agy must open the new-session box');
+        assert.strictEqual(flow53b.carry.val, 'carry me over', `#53(f) /new-agy must carry its text: ${JSON.stringify(flow53b.carry)}`);
+        assert.ok(flow53b.carry.pills.includes('late-a.txt'), '#53(f) /new-agy must carry the files with the text');
+        assert.strictEqual(flow53b.carry.aAfter, '', '#53(f) the carried text must leave A');
+        assert.deepStrictEqual(flow53b.carry.aPills, [], '#53(f) the carried files must leave A');
+        assert.ok(flow53b.failedFollowUp.draftKeyD.startsWith('draft-new-'), `#53(d) setup: ${JSON.stringify(flow53b.failedFollowUp)}`);
+        assert.deepStrictEqual(
+          { bound: flow53b.failedFollowUp.bound, val: flow53b.failedFollowUp.val, stored: flow53b.failedFollowUp.stored, orphan: flow53b.failedFollowUp.orphan },
+          { bound: 'p53-d-real', val: 'Follow-up that will fail', stored: 'Follow-up that will fail', orphan: null },
+          `#53(d) a failed follow-up must come back under the real id: ${JSON.stringify(flow53b.failedFollowUp)}`
+        );
+        assert.strictEqual(flow53b.otherWindowHadB, 'B waiting', '#53(i) setup: B must have a saved draft');
+        assert.strictEqual(flow53b.otherWindowSent, '', `#53(i) a draft another window sent must not reappear here: ${JSON.stringify(flow53b.otherWindowSent)}`);
+
         // 9. A reload brings the selected session's text back (file data is memory-only; text and the box binding persist)
         await evalJs(`sessionStorage.setItem('__theo_test_keep_drafts', '1')`);
         await seed53('p53-a');

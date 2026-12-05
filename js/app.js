@@ -4663,9 +4663,8 @@
         const fp = String(askReviewBtn.dataset.inspAskReview || '').trim();
         const inp = $('composer-input');
         if (fp && inp) {
-          inp.value = `Review changes in @${fp} for edge cases, regressions, and security invariants.`;
+          S.insertComposerPrefill(`Review changes in @${fp} for edge cases, regressions, and security invariants.`);
           inp.focus();
-          S.updateComposerActionButton();
         }
         return;
       }
@@ -4674,12 +4673,12 @@
         const act = gitPromptBtn.dataset.gitPromptAction;
         const inp = $('composer-input');
         if (inp) {
-          inp.value =
+          S.insertComposerPrefill(
             act === 'commit'
               ? 'Summarize all uncommitted working tree changes and stage a clean, verified commit.'
-              : 'Review all modified files in the current git working tree and flag any potential issues.';
+              : 'Review all modified files in the current git working tree and flag any potential issues.'
+          );
           inp.focus();
-          S.updateComposerActionButton();
         }
         return;
       }
@@ -6173,8 +6172,7 @@
         S.enterNewSessionMode('antigravity', { repoPrefix: repoName });
         const inp = $('composer-input');
         if (inp) {
-          inp.value = `[${repoName}] `;
-          S.updateComposerActionButton();
+          S.insertComposerPrefill(`[${repoName}] `, { position: 'prefix' });
           inp.focus();
         }
         return;
@@ -6773,8 +6771,8 @@
       if (slashChip) {
         const inp = $('composer-input');
         if (inp) {
-          inp.value = slashChip.dataset.insertPrompt;
-          S.updateComposerActionButton();
+          const chipText = String(slashChip.dataset.insertPrompt || '');
+          S.insertComposerPrefill(chipText, { position: chipText.trim().startsWith('/') ? 'prefix' : 'append' });
           inp.focus();
         }
         return;
