@@ -18206,8 +18206,8 @@ async function main() {
         generatedAt: new Date(now50).toISOString(),
         device: { id: 'host-49', name: 'Build PC', online: true },
         providers: {
-          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
-          claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+          antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+          claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
         },
         groups: [],
         rows: [
@@ -19816,10 +19816,464 @@ async function main() {
         await evalJs(`(() => {
           delete window.__THEO_TEST_QUARANTINE_RES;
           sessionStorage.removeItem('__theo_test_keep_drafts');
+          sessionStorage.removeItem('theo_pinned_nav_v1');
           localStorage.removeItem('theo_composer_drafts_v1');
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_remote_outbox_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #54: v146 Phase 3 Single-Row VS Code Composer, + Menu,
+    // Voice Dictation, Smart Clipboard Paste & Compact Bottom Launchpad
+    // -------------------------------------------------------------------------
+    {
+      const now53 = Date.now();
+      const prevMock53 = srv.mockStatePayload;
+      const snap53 = {
+        ok: true,
+        generatedAt: new Date(now53).toISOString(),
+        device: { id: 'host-53', name: 'Theo', online: true },
+        devices: [{ id: 'host-53', name: 'Theo', online: true }],
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+          claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+        },
+        workspaces: [
+          { id: 'theo', name: 'theo', branch: 'main', dirtyCount: 3 },
+          { id: 'isabi-app', name: 'isabi-app', branch: 'main', dirtyCount: 1 },
+          { id: 'memory', name: 'memory', branch: 'main', dirtyCount: 0 }
+        ],
+        groups: [],
+        rows: [
+          { id: 'p53-cl', title: 'Claude Bypass Thread', provider: 'claude', folder: 'theo', status: 'working', open: true, at: now53 - 5000, contextUsed: 42000, contextLimit: 1000000 },
+          { id: 'p53-ag', title: 'Antigravity Thread', provider: 'antigravity', folder: 'isabi-app', status: 'completed', open: true, unread: true, at: now53 - 25000, contextUsed: 311000, contextLimit: 512000 },
+          { id: 'p53-r3', title: 'Memory Vault Audit', provider: 'antigravity', folder: 'memory', status: 'completed', open: false, at: now53 - 90000 },
+          { id: 'p53-r4', title: 'Fourth Old Session', provider: 'claude', folder: 'pos', status: 'completed', open: false, at: now53 - 180000 }
+        ]
+      };
+      srv.mockStatePayload = snap53;
+      const wait53 = (ms) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const vps53 = [
+          { name: '390x844-dark', width: 390, height: 844, mobile: true, theme: 'dark' },
+          { name: '390x844-light', width: 390, height: 844, mobile: true, theme: 'light' },
+          { name: '320x568', width: 320, height: 568, mobile: true, theme: 'dark' },
+          { name: '768x1024', width: 768, height: 1024, mobile: true, theme: 'dark' },
+          { name: '844x390-land', width: 844, height: 390, mobile: true, theme: 'dark' },
+          { name: '1440x900', width: 1440, height: 900, mobile: false, theme: 'dark' }
+        ];
+        for (const vp of vps53) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
+          for (const scenario of ['reply-claude', 'new-session']) {
+            await evalJs(`((snapJson, scen, theme) => {
+              const snap = JSON.parse(snapJson);
+              const seededThreads53 = {
+                'p53-ag': {
+                  id: 'p53-ag',
+                  provider: 'antigravity',
+                  messages: [{ id: 'u53-1', role: 'user', createdAt: new Date(Date.now() - 60000).toISOString(), text: 'Reused target prompt' }]
+                }
+              };
+              sessionStorage.removeItem('theo_pinned_nav_v1');
+              localStorage.removeItem('theo_composer_drafts_v1');
+              localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: seededThreads53, updatedAt: Date.now() }));
+              localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+                theme,
+                themeUserSet: true,
+                activeTab: 'chat',
+                composerMode: scen === 'new-session' ? 'new-antigravity' : 'reply',
+                selectedThreadId: scen === 'new-session' ? '__new__' : 'p53-cl',
+                openEditorTabs: ['p53-cl', 'p53-ag'],
+                composerRouteExpanded: false
+              }));
+              window.__p53OldPage = true;
+              location.reload();
+              return true;
+            })(${JSON.stringify(JSON.stringify(snap53))}, ${JSON.stringify(scenario)}, ${JSON.stringify(vp.theme)})`);
+            let ready53 = false;
+            for (let i = 0; i < 100 && !ready53; i++) {
+              await wait53(60);
+              ready53 = await evalJs(`!window.__p53OldPage && document.readyState === 'complete' && window.__theoComposerControlsBound === true && (${JSON.stringify(scenario)} === 'new-session' ? Boolean(document.querySelector('#chat-stream .new-session-launchpad')) : Boolean(document.querySelector('#ide-editor-tabs .ide-editor-tab')))`).catch(() => false);
+            }
+            assert.strictEqual(ready53, true, `${vp.name} (${scenario}): clean boot ready`);
+            const m53 = await evalJs(`(() => {
+              const box = document.getElementById('composer-box');
+              const bar = document.querySelector('.composer-footer-bar');
+              const inp = document.getElementById('composer-input');
+              const routing = document.getElementById('composer-routing-row');
+              const stream = document.getElementById('chat-stream');
+              const lp = document.querySelector('#chat-stream .new-session-launchpad');
+              const btns = Array.from(bar?.querySelectorAll('button') || []).filter((b) => {
+                const cs = getComputedStyle(b);
+                return !b.hidden && cs.display !== 'none' && b.getBoundingClientRect().width > 0;
+              });
+              const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
+              const streamR = stream?.getBoundingClientRect();
+              const lpR = lp?.getBoundingClientRect();
+              const recentChips = Array.from(document.querySelectorAll('#chat-stream .lp-recent-chip'));
+              return {
+                boxH: box ? Math.round(box.getBoundingClientRect().height) : 999,
+                flexWrap: bar ? getComputedStyle(bar).flexWrap : '',
+                btnCount: btns.length,
+                topDelta: tops.length ? Math.max(...tops) - Math.min(...tops) : 99,
+                routingHidden: Boolean(routing && (routing.hidden || getComputedStyle(routing).display === 'none')),
+                inpFontSize: inp ? getComputedStyle(inp).fontSize : '',
+                placeholder: inp ? inp.placeholder : '',
+                overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+                lpPresent: Boolean(lp),
+                lpH: lpR ? Math.round(lpR.height) : 0,
+                lpBottomAnchored: Boolean(lpR && streamR && lpR.bottom >= streamR.bottom - 28),
+                recentCount: recentChips.length,
+                dirtyBadges: document.querySelectorAll('#chat-stream .lp-scope-dirty').length,
+                titleCount: document.querySelectorAll('[title]').length
+              };
+            })()`);
+            assert.strictEqual(m53.flexWrap, 'nowrap', `${vp.name} (${scenario}): .composer-footer-bar must be nowrap`);
+            assert.ok(m53.btnCount >= 5 && m53.topDelta <= 2, `${vp.name} (${scenario}): composer footer must stay on 1 row (topDelta=${m53.topDelta}, btns=${m53.btnCount})`);
+            assert.ok(m53.boxH > 0 && m53.boxH <= 78, `${vp.name} (${scenario}): idle #composer-box height must be <=78px (got ${m53.boxH})`);
+            assert.strictEqual(m53.routingHidden, true, `${vp.name} (${scenario}): #composer-routing-row must stay collapsed by default`);
+            assert.strictEqual(m53.overflowX, 0, `${vp.name} (${scenario}): 0px horizontal overflow required (got ${m53.overflowX})`);
+            assert.strictEqual(m53.titleCount, 0, `${vp.name} (${scenario}): 0 native [title] attributes allowed`);
+            if (vp.width <= 768) {
+              assert.strictEqual(m53.inpFontSize, '16px', `${vp.name}: mobile #composer-input font-size must be 16px to prevent iOS auto-zoom`);
+            }
+            const expPlaceholder = vp.width <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions';
+            assert.strictEqual(m53.placeholder, expPlaceholder, `${vp.name}: responsive placeholder mismatch ("${m53.placeholder}")`);
+            if (scenario === 'new-session') {
+              assert.strictEqual(m53.lpPresent, true, `${vp.name}: launchpad must render`);
+              assert.strictEqual(m53.lpBottomAnchored, true, `${vp.name}: launchpad must anchor cleanly near bottom above composer`);
+              assert.ok(m53.dirtyBadges >= 2, `${vp.name}: dirty workspace badges must render on Launchpad`);
+              if (vp.height >= 600) {
+                assert.ok(m53.recentCount >= 1 && m53.recentCount <= 3, `${vp.name}: expected 1..3 .lp-recent-chip pills (got ${m53.recentCount})`);
+              }
+              if (vp.width === 390 && vp.height === 844) {
+                assert.ok(m53.lpH <= 190, `390x844 Launchpad height must be <=190px (got ${m53.lpH})`);
+              }
+            }
+          }
+        }
+
+        // Functional checks at 390x844: + menu, Route toggle, Voice Dictation + late result + switch stop, Clipboard Paste, PIN guards & Recent chip click
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const fn53 = await evalJs(`(async () => {
+          // 1) + Menu opens, closes competing popovers, triggers / slash popover, toggles Route, and closes on outside click / Escape
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const modelWasOpen = document.getElementById('model-picker-popover')?.hidden === false;
+          document.getElementById('btn-composer-attach')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const plusOpen = document.getElementById('composer-plus-menu')?.hidden === false;
+          const plusClosedModel = modelWasOpen && document.getElementById('model-picker-popover')?.hidden === true;
+
+          document.getElementById('btn-composer-plus-route')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const routeOpened = document.getElementById('composer-routing-row')?.hidden === false;
+          const plusClosedAfterAction = document.getElementById('composer-plus-menu')?.hidden === true;
+          document.getElementById('btn-toggle-composer-route')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const routeClosedAgain = document.getElementById('composer-routing-row')?.hidden === true;
+
+          document.getElementById('btn-composer-attach')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          document.getElementById('btn-composer-slash')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const slashPopOpened = document.getElementById('composer-slash-popover')?.hidden === false;
+          const inp = document.getElementById('composer-input');
+          inp?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 20));
+          if (inp) inp.value = '';
+
+          // 2) Voice Dictation mock: append to draft, submit auto-stops + blocks late onresult, session switch stops,
+          //    mic-button stop preserves trailing final transcript, manual/button/reuse edits abort, tab/hide/Escape abort, PIN blocks
+          window.__mockRecInstances = [];
+          window.__THEO_MOCK_SPEECH_REC = class MockSpeechRec {
+            constructor() {
+              this.aborted = false;
+              this.stopped = false;
+              window.__mockRecInstances.push(this);
+            }
+            start() {}
+            stop() { this.stopped = true; }
+            abort() { this.aborted = true; }
+          };
+          if (inp) {
+            inp.value = 'Check status';
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          }
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const rec1 = window.__mockRecInstances[0];
+          const recordingOn = document.getElementById('btn-composer-voice')?.classList.contains('is-recording') === true &&
+            document.getElementById('btn-composer-voice')?.getAttribute('aria-pressed') === 'true';
+          rec1?.onresult?.({ results: [[{ transcript: 'please' }]] });
+          const afterVoiceText = inp?.value || '';
+
+          window.__theoLastQuarantinedCmd = null;
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const stoppedOnSubmit = Boolean(rec1?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
+          // Fire stale late onresult after submit -> MUST NOT leak back into cleared composer
+          rec1?.onresult?.({ results: [[{ transcript: 'late stale speech' }]] });
+          const valAfterLateVoice = inp?.value || '';
+
+          // Mic-button stop keeps final trailing transcript arriving before onend
+          if (inp) inp.value = '';
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const recMic = window.__mockRecInstances[1];
+          recMic?.onresult?.({ results: [[{ transcript: 'hello wor' }]] });
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const micUiOffWhileDraining = !document.getElementById('btn-composer-voice')?.classList.contains('is-recording') && recMic?.stopped === true;
+          recMic?.onresult?.({ results: [[{ transcript: 'hello world' }]] });
+          recMic?.onend?.();
+          const valAfterMicStopFinal = inp?.value || '';
+          if (inp) inp.value = '';
+
+          // Manual input edit aborts dictation
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recManual = window.__mockRecInstances[2];
+          recManual?.onresult?.({ results: [[{ transcript: 'abc' }]] });
+          if (inp) {
+            inp.value += 'x';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          const manualEditAborted = Boolean(recManual?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
+          if (inp) inp.value = '';
+
+          // + menu Mention edit aborts and is never clobbered by late speech result
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recPlusMention = window.__mockRecInstances[3];
+          recPlusMention?.onresult?.({ results: [[{ transcript: 'hello' }]] });
+          document.getElementById('btn-composer-attach')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          document.getElementById('btn-composer-mention')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          recPlusMention?.onresult?.({ results: [[{ transcript: 'hello world' }]] });
+          const plusMentionKept = Boolean(recPlusMention?.aborted && (inp?.value || '').includes('@'));
+          inp?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          if (inp) inp.value = '';
+
+          // Return to New Session Launchpad, start recording, then click a .lp-recent-chip -> must stop recording, preserve draft in __new__, & open p53-ag
+          document.getElementById('ide-editor-tabs-add')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const recSwitch = window.__mockRecInstances[4];
+          recSwitch?.onresult?.({ results: [[{ transcript: 'draft before switch' }]] });
+          document.querySelector('#chat-stream .lp-recent-chip[data-ide-open-session="p53-ag"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const switchedThreadId = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const stoppedOnSwitch = Boolean(recSwitch?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
+
+          // Return to __new__ must restore the dictated draft per v144 per-session drafts; then clear before reusing in p53-ag
+          document.getElementById('ide-editor-tabs-add')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const restoredNewDraft = inp?.value === 'draft before switch';
+          if (inp) {
+            inp.value = '';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.querySelector('#chat-stream .lp-recent-chip[data-ide-open-session="p53-ag"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recReuse = window.__mockRecInstances[5];
+          recReuse?.onresult?.({ results: [[{ transcript: 'dictated words' }]] });
+          document.querySelector('[data-reuse-user-turn]')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          recReuse?.onresult?.({ results: [[{ transcript: 'overwrite attempt' }]] });
+          const reuseProtected = Boolean(recReuse?.aborted && inp?.value === 'dictated words\\n\\nReused target prompt');
+          if (inp) {
+            inp.value = '';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+
+          // Escape inside composer & global Escape outside composer both abort dictation without clearing text
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recEsc1 = window.__mockRecInstances[6];
+          recEsc1?.onresult?.({ results: [[{ transcript: 'keep escape 1' }]] });
+          inp?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          const escInComposerAborted = Boolean(recEsc1?.aborted && inp?.value === 'keep escape 1');
+          if (inp) inp.value = '';
+
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recEsc2 = window.__mockRecInstances[7];
+          recEsc2?.onresult?.({ results: [[{ transcript: 'keep escape 2' }]] });
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          const escOutsideAborted = Boolean(recEsc2?.aborted && inp?.value === 'keep escape 2');
+          if (inp) inp.value = '';
+
+          // Document visibility hidden aborts dictation
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recHide = window.__mockRecInstances[8];
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          document.dispatchEvent(new Event('visibilitychange'));
+          delete document.hidden;
+          const hideAborted = Boolean(recHide?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
+
+          // Tab switch away from chat aborts dictation
+          document.getElementById('btn-composer-voice')?.click();
+          await new Promise((r) => setTimeout(r, 15));
+          const recTab = window.__mockRecInstances[9];
+          document.querySelector('#mobile-bottom-dock [data-tab="pulse"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const tabSwitchAborted = Boolean(recTab?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
+          document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+
+          // popstate closes #composer-plus-menu
+          document.getElementById('btn-composer-attach')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const plusBeforePop = document.getElementById('composer-plus-menu')?.hidden === false;
+          window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+          await new Promise((r) => setTimeout(r, 20));
+          const plusClosedByPopstate = plusBeforePop && document.getElementById('composer-plus-menu')?.hidden === true;
+
+          // 3) Clipboard image paste: screenshot attaches pasted-image-*, named image file IMG_0412.jpg with text/plain === filename attaches, spreadsheet text+image skips image attach
+          const mkPngFile = (name, type = 'image/png') => new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], name, { type });
+          const pasteEv1 = new Event('paste', { bubbles: true, cancelable: true });
+          Object.defineProperty(pasteEv1, 'clipboardData', {
+            value: {
+              items: [{ kind: 'file', getAsFile: () => mkPngFile('image.png') }],
+              files: [],
+              getData: () => ''
+            }
+          });
+          inp?.dispatchEvent(pasteEv1);
+          await new Promise((r) => setTimeout(r, 80));
+          const pastedName1 = document.querySelector('#composer-attachments .composer-attach-name')?.textContent?.trim() || '';
+          const pastePrevented1 = pasteEv1.defaultPrevented === true;
+          document.querySelector('#composer-attachments [data-remove-attach]')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
+          const pasteEvNamed = new Event('paste', { bubbles: true, cancelable: true });
+          Object.defineProperty(pasteEvNamed, 'clipboardData', {
+            value: {
+              items: [{ kind: 'file', getAsFile: () => mkPngFile('IMG_0412.jpg', 'image/jpeg') }],
+              files: [],
+              getData: (t) => (t === 'text/plain' ? 'IMG_0412.jpg' : '')
+            }
+          });
+          inp?.dispatchEvent(pasteEvNamed);
+          await new Promise((r) => setTimeout(r, 80));
+          const pastedNamedFile = document.querySelector('#composer-attachments .composer-attach-name')?.textContent?.trim() || '';
+          const pasteNamedPrevented = pasteEvNamed.defaultPrevented === true;
+          document.querySelector('#composer-attachments [data-remove-attach]')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
+          const pasteEvSpreadsheet = new Event('paste', { bubbles: true, cancelable: true });
+          Object.defineProperty(pasteEvSpreadsheet, 'clipboardData', {
+            value: {
+              items: [{ kind: 'file', getAsFile: () => mkPngFile('image.png') }],
+              files: [],
+              getData: (t) => (t === 'text/plain' ? 'ColA\\tColB\\n100\\t200' : '')
+            }
+          });
+          inp?.dispatchEvent(pasteEvSpreadsheet);
+          await new Promise((r) => setTimeout(r, 40));
+          const spreadsheetAttachCount = document.querySelectorAll('#composer-attachments .composer-attach-pill').length;
+
+          // 4) PIN lock blocks voice dictation, + menu, and clipboard paste
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          const recCountBeforePin = window.__mockRecInstances.length;
+          document.getElementById('btn-composer-voice')?.click();
+          document.getElementById('btn-composer-attach')?.click();
+          inp?.dispatchEvent(pasteEv1);
+          await new Promise((r) => setTimeout(r, 40));
+          const pinBlockedVoice = window.__mockRecInstances.length === recCountBeforePin;
+          const pinBlockedPlus = document.getElementById('composer-plus-menu')?.hidden === true;
+          const pinBlockedPaste = document.querySelectorAll('#composer-attachments .composer-attach-pill').length === 0;
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          delete window.__THEO_MOCK_SPEECH_REC;
+          delete window.__mockRecInstances;
+          return {
+            plusOpen,
+            plusClosedModel,
+            routeOpened,
+            plusClosedAfterAction,
+            routeClosedAgain,
+            slashPopOpened,
+            recordingOn,
+            afterVoiceText,
+            stoppedOnSubmit,
+            valAfterLateVoice,
+            micUiOffWhileDraining,
+            valAfterMicStopFinal,
+            manualEditAborted,
+            plusMentionKept,
+            switchedThreadId,
+            stoppedOnSwitch,
+            restoredNewDraft,
+            reuseProtected,
+            escInComposerAborted,
+            escOutsideAborted,
+            hideAborted,
+            tabSwitchAborted,
+            plusClosedByPopstate,
+            pastedName1,
+            pastePrevented1,
+            pastedNamedFile,
+            pasteNamedPrevented,
+            spreadsheetAttachCount,
+            pinBlockedVoice,
+            pinBlockedPlus,
+            pinBlockedPaste
+          };
+        })()`);
+        assert.strictEqual(fn53.plusOpen, true, '+ button must open #composer-plus-menu');
+        assert.strictEqual(fn53.plusClosedModel, true, 'Opening + menu must close competing popovers');
+        assert.strictEqual(fn53.routeOpened, true, 'Target host & workspace in + menu must expand #composer-routing-row');
+        assert.strictEqual(fn53.plusClosedAfterAction, true, 'Clicking + menu item must close menu');
+        assert.strictEqual(fn53.routeClosedAgain, true, 'Toggling #btn-toggle-composer-route must collapse #composer-routing-row');
+        assert.strictEqual(fn53.slashPopOpened, true, 'Run slash action in + menu must open #composer-slash-popover');
+        assert.strictEqual(fn53.recordingOn, true, 'Mic click must activate .is-recording and aria-pressed=true');
+        assert.strictEqual(fn53.afterVoiceText, 'Check status please', 'Voice dictation must append cleanly to existing draft');
+        assert.strictEqual(fn53.stoppedOnSubmit, true, 'Submitting prompt must abort active voice dictation');
+        assert.strictEqual(fn53.valAfterLateVoice, '', 'Late async speech onresult after submit must NOT re-populate #composer-input');
+        assert.strictEqual(fn53.micUiOffWhileDraining, true, 'Stopping via mic button must clear recording UI immediately');
+        assert.strictEqual(fn53.valAfterMicStopFinal, 'hello world', 'Stopping via mic button must preserve final transcript arriving before onend');
+        assert.strictEqual(fn53.manualEditAborted, true, 'Manual composer edit must abort active voice dictation');
+        assert.strictEqual(fn53.plusMentionKept, true, '+ menu @ mention must stop dictation and keep @ intact');
+        assert.strictEqual(fn53.switchedThreadId, 'p53-ag', 'Clicking .lp-recent-chip must open that session in Reply mode');
+        assert.strictEqual(fn53.stoppedOnSwitch, true, 'Switching session must stop active voice dictation');
+        assert.strictEqual(fn53.restoredNewDraft, true, 'Dictated text before session switch must be preserved per-session when returning to New Session');
+        assert.strictEqual(fn53.reuseProtected, true, 'Reusing a sent prompt must not be overwritten by late speech results');
+        assert.strictEqual(fn53.escInComposerAborted, true, 'Escape inside composer must abort dictation without clearing draft');
+        assert.strictEqual(fn53.escOutsideAborted, true, 'Global Escape outside composer must abort dictation');
+        assert.strictEqual(fn53.hideAborted, true, 'Document visibility hidden must abort dictation');
+        assert.strictEqual(fn53.tabSwitchAborted, true, 'Switching away from Workbench tab must abort dictation');
+        assert.strictEqual(fn53.plusClosedByPopstate, true, 'Back/popstate must close #composer-plus-menu');
+        assert.ok(fn53.pastedName1.startsWith('pasted-image-'), `Clipboard image paste must generate timestamped pasted-image-* name (got "${fn53.pastedName1}")`);
+        assert.strictEqual(fn53.pastePrevented1, true, 'Pure image paste must call preventDefault()');
+        assert.strictEqual(fn53.pastedNamedFile, 'IMG_0412.jpg', 'Copied image file with text/plain matching filename must attach image');
+        assert.strictEqual(fn53.pasteNamedPrevented, true, 'Copied image file paste must call preventDefault()');
+        assert.strictEqual(fn53.spreadsheetAttachCount, 0, 'Spreadsheet text/plain + companion image paste must preserve text paste without attaching image');
+        assert.strictEqual(fn53.pinBlockedVoice, true, 'PIN lock must block voice dictation');
+        assert.strictEqual(fn53.pinBlockedPlus, true, 'PIN lock must block + menu');
+        assert.strictEqual(fn53.pinBlockedPaste, true, 'PIN lock must block clipboard paste');
+
+        console.log('[PASS] Adversarial #54: v146 Phase 3 Single-Row VS Code Composer, + Menu, Voice Dictation, Smart Paste & Compact Bottom Launchpad verified');
+      } finally {
+        srv.mockStatePayload = prevMock53 || null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          delete window.__THEO_MOCK_SPEECH_REC;
+          delete window.__mockRecInstances;
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
         })()`).catch(() => {});
       }
     }

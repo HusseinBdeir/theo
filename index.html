@@ -9,11 +9,11 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=145">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=145">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=145">
-  <link rel="apple-touch-icon" href="icon-180.png?v=145">
-  <link rel="stylesheet" href="css/theo.css?v=145">
+  <link rel="manifest" href="manifest.json?v=146">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=146">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=146">
+  <link rel="apple-touch-icon" href="icon-180.png?v=146">
+  <link rel="stylesheet" href="css/theo.css?v=146">
   <script id="pre">
     (() => {
       try {
@@ -68,7 +68,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=145" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=146" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -97,7 +97,7 @@
   <div id="auth-first-gate" class="pin-overlay auth-first-gate" role="dialog" aria-modal="true" aria-labelledby="auth-first-gate-title" hidden>
     <div class="pin-card auth-first-gate-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=145" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=146" alt="THEO" class="pin-logo">
         <div class="pin-title" id="auth-first-gate-title">PAIR THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -129,7 +129,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=145" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=146" alt="" class="wco-titlebar-icon">
       <button type="button" class="wco-titlebar-search" id="wco-titlebar-search" data-open-cmd-palette="1" aria-label="Search sessions and commands (⌘K)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Search sessions and commands</span>
@@ -142,7 +142,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=145" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=146" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -325,7 +325,7 @@
       <!-- Mobile & Compact Top Header -->
       <header class="mobile-topbar">
         <div class="mobile-brand">
-          <img src="icon.svg?v=145" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=146" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -697,20 +697,53 @@
                   <!-- Interactive / & @ Autocomplete Popover -->
                   <div class="composer-slash-popover" id="composer-slash-popover" role="listbox" aria-label="Autocomplete suggestions" hidden></div>
 
+                  <!-- Compact + Action Menu (Attach, @ Mention, / Action, Host/Repo Routing) -->
+                  <div class="composer-plus-menu" id="composer-plus-menu" role="menu" aria-label="Composer actions" hidden>
+                    <button type="button" class="composer-plus-item" id="btn-composer-plus-file" role="menuitem">
+                      <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 5.5l-4.9 4.9a2 2 0 0 1-2.8-2.8l5.3-5.3a3.2 3.2 0 1 1 4.5 4.5l-5.3 5.3a4.4 4.4 0 0 1-6.2-6.2l4.8-4.8"/></svg>
+                      <span>Attach photo or file</span>
+                    </button>
+                    <button type="button" class="composer-plus-item" id="btn-composer-mention" role="menuitem" aria-label="Mention workspace or file">
+                      <span class="composer-plus-kbd" aria-hidden="true">@</span>
+                      <span>Mention workspace or file</span>
+                    </button>
+                    <button type="button" class="composer-plus-item" id="btn-composer-slash" role="menuitem" aria-label="Run slash action">
+                      <span class="composer-plus-kbd" aria-hidden="true">/</span>
+                      <span>Run slash action</span>
+                    </button>
+                    <button type="button" class="composer-plus-item" id="btn-composer-plus-route" role="menuitem">
+                      <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="4.5" r="1.5"/><circle cx="12" cy="11.5" r="1.5"/><path d="M5.5 4.5h3a2 2 0 0 1 2 2v3.5"/></svg>
+                      <span>Target host &amp; workspace</span>
+                    </button>
+                  </div>
+
                   <div class="composer-attachments" id="composer-attachments" hidden></div>
 
                   <div class="composer-input-row">
-                    <textarea id="composer-input" rows="1" placeholder="Ask anything, @ to mention workspace, / for actions…"></textarea>
+                    <textarea id="composer-input" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+                  </div>
+
+                  <div class="composer-routing-row" id="composer-routing-row" hidden>
+                    <label class="composer-route-pill" aria-label="Select target machine">
+                      <span class="route-pill-lbl">Host</span>
+                      <select id="composer-device-select" class="composer-route-select" aria-label="Target device">
+                        <option value="auto">Auto (Active Host)</option>
+                      </select>
+                    </label>
+                    <label class="composer-route-pill" aria-label="Select working directory or BHFIRMS repo">
+                      <span class="route-pill-lbl">Repo</span>
+                      <select id="composer-repo-select" class="composer-route-select" aria-label="Target workspace">
+                        <option value="">Default Workspace</option>
+                      </select>
+                    </label>
                   </div>
 
                   <div class="composer-footer-bar">
                     <div class="composer-footer-left">
                       <input type="file" id="composer-file-input" multiple accept="image/*,.pdf,.txt,.md,.json,.csv,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.xml,.yaml,.yml,.ps1,.sh,.log" hidden>
-                      <button type="button" class="composer-icon-pill composer-attach-btn" id="btn-composer-attach" aria-label="Attach file, screenshot, or photo">
-                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4.5v11M4.5 10h11"/></svg>
+                      <button type="button" class="composer-icon-pill composer-attach-btn" id="btn-composer-attach" aria-haspopup="menu" aria-expanded="false" aria-label="Add attachment, mention, or action" data-micro-tip="Attach file, @ mention, or / action">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4.5v11M4.5 10h11"/></svg>
                       </button>
-                      <button type="button" class="composer-icon-pill" id="btn-composer-mention" aria-label="Mention workspace or file">@</button>
-                      <button type="button" class="composer-icon-pill" id="btn-composer-slash" aria-label="Run slash action">/</button>
                       <button type="button" class="composer-route-toggle-pill" id="btn-toggle-composer-route" data-micro-tip="Target PC and workspace folder" aria-label="Toggle target host and workspace routing" aria-expanded="false">
                         <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="4.5" r="1.5"/><circle cx="12" cy="11.5" r="1.5"/><path d="M5.5 4.5h3a2 2 0 0 1 2 2v3.5"/></svg><span id="composer-route-pill-label">Route</span>
                       </button>
@@ -728,28 +761,17 @@
                             <circle cx="12" cy="12" r="9" class="ctx-ring-overrun" id="ctx-ring-overrun-circle" stroke-dasharray="56.5" stroke-dashoffset="56.5" hidden/>
                           </svg>
                         </span>
-                        <span id="ctx-pill-label">0 / 512k · 0%</span>
+                        <span id="ctx-pill-label"><span class="ctx-pill-tokens">0 / 512k · </span><span class="ctx-pill-pct">0%</span></span>
                         <span class="ctx-overrun-pill" id="ctx-overrun-pill" hidden></span>
                       </button>
-
-                      <div class="composer-routing-row" id="composer-routing-row">
-                        <label class="composer-route-pill" aria-label="Select target machine">
-                          <span class="route-pill-lbl">Host</span>
-                          <select id="composer-device-select" class="composer-route-select" aria-label="Target device">
-                            <option value="auto">Auto (Active Host)</option>
-                          </select>
-                        </label>
-                        <label class="composer-route-pill" aria-label="Select working directory or BHFIRMS repo">
-                          <span class="route-pill-lbl">Repo</span>
-                          <select id="composer-repo-select" class="composer-route-select" aria-label="Target workspace">
-                            <option value="">Default Workspace</option>
-                          </select>
-                        </label>
-                      </div>
                     </div>
 
                     <div class="composer-footer-right">
                       <span class="outbox-indicator tabular" id="outbox-indicator" hidden>0 queued</span>
+                      <button type="button" class="composer-icon-pill composer-voice-btn" id="btn-composer-voice" aria-pressed="false" aria-label="Voice dictation" data-micro-tip="Voice dictation">
+                        <svg class="ui-icon icon-mic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M6 14.5h4"/></svg>
+                        <span class="voice-live-dot" aria-hidden="true"></span>
+                      </button>
                       <button type="submit" class="composer-send-btn" id="composer-send-btn" aria-label="Dispatch Prompt">
                         <svg class="icon-send" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.5V4.5M5.25 9.25L10 4.5l4.75 4.75"/></svg>
                         <svg class="icon-stop" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="2.2" fill="currentColor"/></svg>
@@ -1025,13 +1047,13 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=145"></script>
-  <script src="js/models.js?v=145"></script>
-  <script src="js/transport.js?v=145"></script>
-  <script src="js/sidebar.js?v=145"></script>
-  <script src="js/inspector.js?v=145"></script>
-  <script src="js/chat.js?v=145"></script>
-  <script src="js/views.js?v=145"></script>
-  <script src="js/app.js?v=145"></script>
+  <script src="js/endpoints.js?v=146"></script>
+  <script src="js/models.js?v=146"></script>
+  <script src="js/transport.js?v=146"></script>
+  <script src="js/sidebar.js?v=146"></script>
+  <script src="js/inspector.js?v=146"></script>
+  <script src="js/chat.js?v=146"></script>
+  <script src="js/views.js?v=146"></script>
+  <script src="js/app.js?v=146"></script>
 </body>
 </html>

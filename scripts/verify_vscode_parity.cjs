@@ -19,7 +19,12 @@ const http = require('http');
 const path = require('path');
 
 const THEO_ROOT = path.resolve(__dirname, '..');
-const HUB_RESOURCES = path.resolve(THEO_ROOT, '..', 'theo-hub', 'resources');
+const HUB_RESOURCES = process.env.THEO_HUB_ROOT
+  ? path.resolve(process.env.THEO_HUB_ROOT, 'resources')
+  : [
+      path.resolve(THEO_ROOT, '..', 'theo-hub', 'resources'),
+      path.join(require('os').homedir(), 'bhfirms', 'theo-hub', 'resources')
+    ].find((p) => fs.existsSync(p)) || path.resolve(THEO_ROOT, '..', 'theo-hub', 'resources');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -688,7 +693,7 @@ async function runParity() {
     })(${JSON.stringify(fixture.statePayload)})`);
 
     let hubHydrated = false;
-    for (let i = 0; i < 30 && !hubHydrated; i++) {
+    for (let i = 0; i < 60 && !hubHydrated; i++) {
       await new Promise((r) => setTimeout(r, 80));
       hubHydrated = await evalJs(`(() => {
         const hd = document.getElementById('frame-hub').contentDocument;
@@ -868,6 +873,21 @@ async function runParity() {
       const codeLangText = (codeBlockHead?.querySelector('.code-lang-lbl')?.textContent || '').trim();
       const hasCodeWrapBtn = Boolean(codeBlockHead?.querySelector('[data-wrap-code-block]'));
       const hasCodeCopyBtn = Boolean(codeBlockHead?.querySelector('[data-copy-code-block]'));
+      const compBox = pd.getElementById('composer-box');
+      const compFooterBar = pd.querySelector('.composer-footer-bar');
+      const compFooterBtns = compFooterBar
+        ? [...compFooterBar.querySelectorAll('button')].filter(isShown)
+        : [];
+      const compFooterTops = compFooterBtns.map((b) => Math.round(b.getBoundingClientRect().top));
+      const voiceBtn = pd.getElementById('btn-composer-voice');
+      const sendBtn = pd.getElementById('composer-send-btn');
+      const voiceRect = voiceBtn ? voiceBtn.getBoundingClientRect() : null;
+      const sendRect = sendBtn ? sendBtn.getBoundingClientRect() : null;
+      const plusMenu = pd.getElementById('composer-plus-menu');
+      const mentionInPlus = Boolean(plusMenu && plusMenu.querySelector('#btn-composer-mention'));
+      const slashInPlus = Boolean(plusMenu && plusMenu.querySelector('#btn-composer-slash'));
+      const mentionInFooterLeft = Boolean(pd.querySelector('.composer-footer-left #btn-composer-mention'));
+      const slashInFooterLeft = Boolean(pd.querySelector('.composer-footer-left #btn-composer-slash'));
       const userFootBelow = Boolean(
         userBubbleEl &&
           userFootEl &&
@@ -997,7 +1017,18 @@ async function runParity() {
         userInlineCodeCount,
         codeLangText,
         hasCodeWrapBtn,
-        hasCodeCopyBtn
+        hasCodeCopyBtn,
+        composerBoxH: compBox ? Math.round(compBox.getBoundingClientRect().height) : 999,
+        compFooterTops,
+        voiceShown: isShown(voiceBtn),
+        voiceLeftOfSend: Boolean(voiceRect && sendRect && voiceRect.right <= sendRect.left + 1),
+        sendBtnW: sendRect ? Math.round(sendRect.width) : 0,
+        sendBtnH: sendRect ? Math.round(sendRect.height) : 0,
+        sendBtnRadius: sendBtn ? pw.getComputedStyle(sendBtn).borderTopLeftRadius : '',
+        mentionInPlus,
+        slashInPlus,
+        mentionInFooterLeft,
+        slashInFooterLeft
       };
     })()`);
 
@@ -1096,6 +1127,20 @@ async function runParity() {
       assert.strictEqual(r.codeLangText, 'python', `Code block header must render fence language "python" (got "${r.codeLangText}")`);
       assert.strictEqual(r.hasCodeWrapBtn, true, 'Code block header must render [data-wrap-code-block] toggle');
       assert.strictEqual(r.hasCodeCopyBtn, true, 'Code block header must render [data-copy-code-block] button');
+      assert.ok(r.composerBoxH > 0 && r.composerBoxH <= 78, `Idle #composer-box height must be <=78px (got ${r.composerBoxH})`);
+      assert.ok(
+        r.compFooterTops.length >= 4 && Math.max(...r.compFooterTops) - Math.min(...r.compFooterTops) <= 2,
+        `Composer footer bar must stay on 1 single row (tops=${JSON.stringify(r.compFooterTops)})`
+      );
+      assert.strictEqual(r.voiceShown, true, '#btn-composer-voice must be visible in composer footer');
+      assert.strictEqual(r.voiceLeftOfSend, true, '#btn-composer-voice must sit immediately left of #composer-send-btn');
+      assert.strictEqual(r.sendBtnW, 26, `#composer-send-btn width must be 26px (got ${r.sendBtnW})`);
+      assert.strictEqual(r.sendBtnH, 26, `#composer-send-btn height must be 26px (got ${r.sendBtnH})`);
+      assert.strictEqual(r.sendBtnRadius, '999px', `#composer-send-btn must be circular 999px (got ${r.sendBtnRadius})`);
+      assert.strictEqual(r.mentionInPlus, true, '#btn-composer-mention must live inside #composer-plus-menu');
+      assert.strictEqual(r.slashInPlus, true, '#btn-composer-slash must live inside #composer-plus-menu');
+      assert.strictEqual(r.mentionInFooterLeft, false, '#btn-composer-mention must be folded out of .composer-footer-left');
+      assert.strictEqual(r.slashInFooterLeft, false, '#btn-composer-slash must be folded out of .composer-footer-left');
     }
 
     validateParity(report);
@@ -1411,7 +1456,9 @@ async function runParity() {
       ['grey background pill on inline code', { ...report, codeBg: 'rgb(35, 36, 37)' }],
       ['bright white inline code', { ...report, codeRgb: [237, 237, 237], codeSpread: 0 }],
       ['user timestamp inside bubble', { ...report, userTurnMetaCount: 1 }],
-      ['missing code block header', { ...report, codeLangText: '', hasCodeWrapBtn: false }]
+      ['missing code block header', { ...report, codeLangText: '', hasCodeWrapBtn: false }],
+      ['wrapped composer footer bar', { ...report, compFooterTops: [report.compFooterTops[0], report.compFooterTops[0] + 32] }],
+      ['missing voice dictation button', { ...report, voiceShown: false }]
     ];
     let caughtCount = 0;
     for (const [label, mutated] of plantedChecks) {

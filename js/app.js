@@ -3634,6 +3634,7 @@
     const chatMoreMenu = $('chat-more-menu');
     if (chatMoreMenu) chatMoreMenu.hidden = true;
     $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+    S.closeComposerPlusMenu?.();
     const sessFilterPop = $('sess-filter-popover');
     if (sessFilterPop) sessFilterPop.hidden = true;
     $('btn-sess-filter')?.setAttribute('aria-expanded', 'false');
@@ -3998,6 +3999,9 @@
     closeFloatingUiMenus();
     const valid = ['pulse', 'sessions', 'chat', 'workspaces', 'analytics'];
     const target = valid.includes(tabName) ? tabName : 'pulse';
+    if (target !== 'chat') {
+      S.stopVoiceDictation?.({ abortImmediately: true });
+    }
     const prevTab = prefs.activeTab;
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -4188,6 +4192,7 @@
       return;
     }
     overlay.hidden = false;
+    S.stopVoiceDictation?.({ abortImmediately: true });
     S.clearActiveFleetSetupQr?.(true);
     S.teardownDeliverableInspectorFrames();
     if (appShell) appShell.inert = true;
@@ -4377,6 +4382,7 @@
       if (cycleClaudeModeBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         const curMode = getEffectiveClaudePermissionMode();
         const cycleOrder = ['bypassPermissions', 'auto', 'plan'];
@@ -4389,6 +4395,7 @@
       if (openGitReviewBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         if (prefs.activeTab !== 'chat') switchTab('chat');
         S.setInspectorOpen(true, 'git');
@@ -4420,6 +4427,15 @@
         !e.target?.closest?.('#composer-input')
       ) {
         S.closeSlashPopover();
+      }
+      const plusMenu = $('composer-plus-menu');
+      if (
+        plusMenu &&
+        !plusMenu.hidden &&
+        !e.target?.closest?.('#composer-plus-menu') &&
+        !e.target?.closest?.('#btn-composer-attach')
+      ) {
+        S.closeComposerPlusMenu?.();
       }
       const palPop = $('theme-palette-popover');
       if (
@@ -4514,6 +4530,7 @@
       if (neonSwitchBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         const tid = String(neonSwitchBtn.dataset.switchNeonCarbon || prefs.selectedThreadId || '').trim();
         const cat = S.getEffectiveModelCatalog('antigravity');
@@ -4540,6 +4557,7 @@
       if (selComboBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         const rawCombo = String(selComboBtn.dataset.selectModelCombo || '');
         const [mId, effId = ''] = rawCombo.split(':');
@@ -4557,6 +4575,7 @@
       if (selModelBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         const mId = selModelBtn.dataset.selectAiModel || '';
         const prov = selModelBtn.dataset.modelProv || '';
@@ -4594,6 +4613,7 @@
       if (lpScopeBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         const scopeVal = String(lpScopeBtn.dataset.launchpadScope || '').trim();
         prefs.composerRepoPrefix = scopeVal;
@@ -4637,6 +4657,7 @@
       if (e.target.closest('#btn-toggle-composer-route')) {
         prefs.composerRouteExpanded = !prefs.composerRouteExpanded;
         saveJson(STORAGE_KEYS.PREFS, prefs);
+        S.closeComposerPlusMenu?.();
         S.updateComposerActionButton();
         return;
       }
@@ -4649,6 +4670,7 @@
         const ref = String(quoteLineBtn.dataset.quoteLine || '').trim();
         const inp = $('composer-input');
         if (ref && inp) {
+          S.stopVoiceDictation?.({ abortImmediately: true });
           const token = `@${ref} `;
           const cur = inp.value || '';
           inp.value = cur && !cur.endsWith(' ') ? `${cur} ${token}` : `${cur}${token}`;
@@ -5644,6 +5666,7 @@
       if (sidebarNavBtn) {
         e.preventDefault();
         e.stopPropagation();
+        S.closeComposerPlusMenu?.();
         haptic(8);
         clearPinnedNav();
         const targetTab = String(sidebarNavBtn.dataset.sidebarNav || '').trim() || 'chat';
@@ -7568,6 +7591,7 @@
       if (nextOpen) {
         if (ctxPop) ctxPop.hidden = true;
         if (modPop) modPop.hidden = true;
+        S.closeComposerPlusMenu?.();
         S.modelPickerAdjustEffortOpen = false;
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       }
@@ -7666,6 +7690,7 @@
         if (!pop.hidden) {
           if (bgPop) bgPop.hidden = true;
           if (modPop) modPop.hidden = true;
+          S.closeComposerPlusMenu?.();
           S.modelPickerAdjustEffortOpen = false;
           $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         }
@@ -7815,174 +7840,7 @@
       }
     });
 
-    // Composer @mention / /slash quick-trigger buttons & drag-and-drop
-    const insertComposerTriggerChar = (ch) => {
-      if (isPinLocked()) return;
-      const inp = $('composer-input');
-      if (!inp) return;
-      const val = String(inp.value || '');
-      if (ch === '/') {
-        if (!val.startsWith('/')) {
-          inp.value = val ? `/ ${val}` : '/';
-          inp.focus();
-          inp.setSelectionRange(1, 1);
-        } else {
-          inp.focus();
-          const slashEnd = inp.value.indexOf(' ') === -1 ? inp.value.length : inp.value.indexOf(' ');
-          inp.setSelectionRange(slashEnd, slashEnd);
-        }
-      } else {
-        const caret = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
-        const before = val.slice(0, caret);
-        const after = val.slice(caret);
-        const spacer = before && !/\s$/.test(before) ? ' ' : '';
-        const inserted = `${spacer}@`;
-        inp.value = `${before}${inserted}${after}`;
-        const nextPos = before.length + inserted.length;
-        inp.focus();
-        inp.setSelectionRange(nextPos, nextPos);
-      }
-      S.slashPopoverActiveIdx = 0;
-      S.updateComposerActionButton();
-      S.updateComposerSlashPopover();
-    };
-    $('btn-composer-slash')?.addEventListener('click', () => insertComposerTriggerChar('/'));
-    $('btn-composer-mention')?.addEventListener('click', () => insertComposerTriggerChar('@'));
-
-    const compBox = $('composer-box');
-    if (compBox) {
-      compBox.addEventListener('dragover', (e) => {
-        if (isPinLocked()) return;
-        e.preventDefault();
-        compBox.classList.add('is-dragover');
-      });
-      compBox.addEventListener('dragleave', (e) => {
-        if (!compBox.contains(e.relatedTarget)) {
-          compBox.classList.remove('is-dragover');
-        }
-      });
-      compBox.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        compBox.classList.remove('is-dragover');
-        if (isPinLocked()) return;
-        const files = e.dataTransfer?.files;
-        if (files && files.length) {
-          await S.handleComposerFiles(files);
-        }
-      });
-    }
-
-    // Composer Multi-Device Host & Repo Selectors (Frequency-First)
-    $('composer-device-select')?.addEventListener('change', (e) => {
-      const val = e.target.value || 'auto';
-      prefs.composerTargetDevice = val;
-      if (val !== 'auto') recordFreqUsage('devices', val);
-      saveJson(STORAGE_KEYS.PREFS, prefs);
-      const dev = S.fleetDevicesMap.get(val);
-      showToast(
-        val === 'auto'
-          ? 'Target host set to Auto (Active Host)'
-          : `Target host set to ${dev?.name || val}`
-      );
-    });
-    $('composer-repo-select')?.addEventListener('change', (e) => {
-      const val = e.target.value || '';
-      prefs.composerRepoPrefix = val;
-      if (val) recordFreqUsage('repos', val);
-      saveJson(STORAGE_KEYS.PREFS, prefs);
-      if (S.isNewSessionMode()) S.renderChatView();
-    });
-
-    // Composer File Attachments & @Repo Picker
-    $('btn-composer-attach')?.addEventListener('click', () => {
-      $('composer-file-input')?.click();
-    });
-    $('chip-attach-file')?.addEventListener('click', () => {
-      $('composer-file-input')?.click();
-    });
-    $('chip-pick-repo-file')?.addEventListener('click', () => {
-      S.openRepoFilePicker();
-    });
-    $('composer-file-input')?.addEventListener('change', async (e) => {
-      const files = e.target.files;
-      if (files && files.length) {
-        await S.handleComposerFiles(files);
-        e.target.value = '';
-      }
-    });
-    $('composer-input')?.addEventListener('paste', async (e) => {
-      const items = Array.from(e.clipboardData?.items || []);
-      const fileItems = items.filter((it) => it.kind === 'file');
-      if (fileItems.length > 0) {
-        const files = fileItems.map((it) => it.getAsFile()).filter(Boolean);
-        if (files.length > 0) {
-          await S.handleComposerFiles(files);
-        }
-      }
-    });
-    $('composer-input')?.addEventListener('input', (e) => {
-      const el = e.target;
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(140, el.scrollHeight)}px`;
-      S.slashPopoverActiveIdx = 0;
-      S.updateComposerActionButton();
-      S.updateComposerSlashPopover();
-      S.scheduleComposerDraftSave();
-    });
-    $('composer-input')?.addEventListener('click', () => {
-      S.updateComposerSlashPopover();
-    });
-    // Unsent drafts are written to storage before the page can be frozen, closed or reloaded.
-    $('composer-input')?.addEventListener('blur', () => S.flushComposerDraftSave());
-    window.addEventListener('pagehide', () => S.flushComposerDraftSave());
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') S.flushComposerDraftSave();
-    });
-
-    // Composer Form Submit
-    $('chat-composer-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (isPinLocked()) return;
-      await S.submitComposerPrompt();
-    });
-
-    $('composer-input')?.addEventListener('keydown', async (e) => {
-      if (isPinLocked()) return;
-      const pop = $('composer-slash-popover');
-      const popOpen = Boolean(pop && !pop.hidden && S.slashPopoverItems.length > 0);
-      if (popOpen) {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          const len = S.slashPopoverItems.length;
-          S.slashPopoverActiveIdx =
-            e.key === 'ArrowDown'
-              ? (S.slashPopoverActiveIdx + 1) % len
-              : (S.slashPopoverActiveIdx - 1 + len) % len;
-          pop.querySelectorAll('.slash-pop-item').forEach((btn, idx) => {
-            const isAct = idx === S.slashPopoverActiveIdx;
-            btn.classList.toggle('active', isAct);
-            btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
-            if (isAct) btn.scrollIntoView({ block: 'nearest' });
-          });
-          return;
-        }
-        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-          e.preventDefault();
-          await S.applySlashPopoverSelection(S.slashPopoverActiveIdx);
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          S.closeSlashPopover();
-          return;
-        }
-      }
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        await S.submitComposerPrompt();
-      }
-    });
+    S.bindComposerControls?.();
 
     // Command Palette & IDE Sidebar shortcuts
     $('open-cmd-palette')?.addEventListener('click', S.openCommandPalette);
@@ -8183,6 +8041,7 @@
         }
       } else if (e.key === 'Escape') {
         closeFloatingUiMenus();
+        S.stopVoiceDictation?.({ abortImmediately: true });
         S.closeSlashPopover();
         S.closeCommandPalette();
         S.closeConnModal();
@@ -8241,12 +8100,14 @@
       const chatMoreMenu = $('chat-more-menu');
       const modPop = $('model-picker-popover');
       const sessFilterPop = $('sess-filter-popover');
+      const plusMenu = $('composer-plus-menu');
       if (
         (palPop && !palPop.hidden) ||
         (ctxMenu && !ctxMenu.hidden) ||
         (chatMoreMenu && !chatMoreMenu.hidden) ||
         (modPop && !modPop.hidden) ||
-        (sessFilterPop && !sessFilterPop.hidden)
+        (sessFilterPop && !sessFilterPop.hidden) ||
+        (plusMenu && !plusMenu.hidden)
       ) {
         closeFloatingUiMenus();
         return;
@@ -8533,7 +8394,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=145', { updateViaCache: 'none' })
+        .register('sw.js?v=146', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

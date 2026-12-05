@@ -15,6 +15,14 @@
   const CHAT_JUMP_BOTTOM_THRESHOLD_PX = 120;
   let hasUnseenOffscreenStream = false;
   let chatScrollRafId = 0;
+  let voiceRecInstance = null;
+  let voiceDrainingRec = null;
+  let voiceRecSeq = 0;
+  let voiceBoundThreadId = '';
+  let voiceBasePrefix = '';
+  let voiceBaseSuffix = '';
+  let voiceLastWritten = '';
+  let voiceProgrammaticInput = false;
   const COPY_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4"/><path d="M3.5 10.5H3A1.2 1.2 0 0 1 1.8 9.3V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6"/></svg>';
   const CHECK_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
   const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
@@ -1795,6 +1803,7 @@
     }
 
     const routeLblEl = S.$('composer-route-pill-label');
+    const routeToggleBtn = S.$('btn-toggle-composer-route');
     if (routeLblEl) {
       const curRepo = String(S.prefs.composerRepoPrefix || '').trim();
       const targetDev = String(S.prefs.composerTargetDevice || 'auto').trim();
@@ -1814,6 +1823,9 @@
         }
       }
       if (routeLblEl.textContent !== nextRouteLbl) routeLblEl.textContent = nextRouteLbl;
+      if (routeToggleBtn) {
+        routeToggleBtn.dataset.routeGeneric = nextRouteLbl === 'Route' ? '1' : '0';
+      }
     }
   }
 
@@ -1931,7 +1943,10 @@
       ...rankedWorkspaces.map((w) => {
         const name = String(w.name || w.id || '').trim();
         const isSel = curScope.toLowerCase() === name.toLowerCase();
-        return `<button type="button" class="lp-scope-chip${isSel ? ' active' : ''}" data-launchpad-scope="${S.esc(name)}">${S.esc(name)}</button>`;
+        const dirtyCnt = Number(w.dirtyCount || 0);
+        const dirtyBadge =
+          dirtyCnt > 0 ? `<span class="lp-scope-dirty tabular">${dirtyCnt}M</span>` : '';
+        return `<button type="button" class="lp-scope-chip${isSel ? ' active' : ''}" data-launchpad-scope="${S.esc(name)}"><span>${S.esc(name)}</span>${dirtyBadge}</button>`;
       })
     ].join('');
 
@@ -1947,6 +1962,59 @@
             })
             .join('')
         : '';
+
+    const rawRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const usableRows = rawRows.filter(
+      (r) =>
+        r &&
+        r.id &&
+        !r.archived &&
+        !r.draft &&
+        !String(r.id).startsWith('draft-new-') &&
+        !(S.isClaudeDesktopHidden?.() && S.isClaudeDesktopRow?.(r))
+    );
+    const nowLpMs = Date.now();
+    const recentRows = S.rankByFreq(
+      usableRows,
+      'threads',
+      (r) => r.id,
+      (r) => {
+        const workedAt = typeof S.getRowLastWorkedMs === 'function'
+          ? S.getRowLastWorkedMs(r)
+          : Math.max(Number(r.at || 0), Number(r.lastWorkedAt || 0));
+        const ageHours = Math.max(0, Math.floor((nowLpMs - workedAt) / 3600000));
+        const recencyPts = Math.max(0, 400 - Math.min(400, ageHours * 4));
+        const statePts = S.isSessionActivelyRunning?.(r.id)
+          ? 2400
+          : r.status === 'waiting'
+            ? 1800
+            : r.unread
+              ? 900
+              : r.open
+                ? 250
+                : 0;
+        return statePts + recencyPts;
+      }
+    ).slice(0, 3);
+
+    const recentChipsHtml = recentRows
+      .map((r) => {
+        const rProv = r.provider === 'claude' ? 'claude' : 'antigravity';
+        const rTitle = String(r.title || '').trim() || 'Untitled session';
+        const isRun = Boolean(S.isSessionActivelyRunning?.(r.id));
+        const dotCls = isRun
+          ? 'working'
+          : r.status === 'waiting'
+            ? 'waiting'
+            : r.unread
+              ? 'unread'
+              : r.open
+                ? 'open'
+                : 'closed';
+        const glyph = S.PROVIDER_ICONS?.[rProv] || '';
+        return `<button type="button" class="lp-recent-chip" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${S.esc(rProv)}" data-micro-tip="Resume ${S.esc(rTitle)}"><span class="prov-glyph" aria-hidden="true">${glyph}</span><span class="ide-dot ${dotCls}" aria-hidden="true"></span><span class="lp-recent-title">${S.esc(rTitle)}</span></button>`;
+      })
+      .join('');
 
     return `
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
@@ -1980,6 +2048,11 @@
         ${
           opusChipsHtml
             ? `<div class="lp-opus-route-row" role="group" aria-label="Route workload to healthiest Opus 5.5 pool">${opusChipsHtml}</div>`
+            : ''
+        }
+        ${
+          recentChipsHtml
+            ? `<div class="lp-recent-row" role="group" aria-label="Recent sessions">${recentChipsHtml}</div>`
             : ''
         }
       </div>
@@ -2203,6 +2276,25 @@
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
+    if (voiceRecInstance || voiceDrainingRec) {
+      if (S.isPinLocked?.()) {
+        stopVoiceDictation({ abortImmediately: true });
+      } else if (String(S.prefs.selectedThreadId || '') !== voiceBoundThreadId) {
+        const isNewDraftVoice = S.isNewSessionMode();
+        const voiceBoundFromDraft = Boolean(
+          String(voiceBoundThreadId || '').startsWith('draft-new-') &&
+            !isNewDraftVoice &&
+            S.prefs.selectedThreadId &&
+            !String(S.prefs.selectedThreadId).startsWith('draft-new-') &&
+            (S.threadsCache[S.prefs.selectedThreadId] || lastRenderedThreadId === voiceBoundThreadId)
+        );
+        if (voiceBoundFromDraft) {
+          voiceBoundThreadId = String(S.prefs.selectedThreadId || '');
+        } else {
+          stopVoiceDictation({ abortImmediately: true });
+        }
+      }
+    }
     syncComposerDraftBinding();
     S.syncAndRenderEditorTabs();
     updateComposerModePills();
@@ -2413,7 +2505,7 @@
     }
     const pillLbl = S.$('ctx-pill-label');
     if (pillLbl) {
-      pillLbl.textContent = `${S.fmtCompact(ctx.usedTokens)} / ${S.fmtCompact(ctx.limitTokens)} · ${ctx.pct}%`;
+      pillLbl.innerHTML = `<span class="ctx-pill-tokens">${S.esc(S.fmtCompact(ctx.usedTokens))} / ${S.esc(S.fmtCompact(ctx.limitTokens))} · </span><span class="ctx-pill-pct">${S.esc(String(ctx.pct))}%</span>`;
     }
     const circle = S.$('ctx-ring-circle');
     if (circle) {
@@ -2478,15 +2570,7 @@
     S.renderSplitInspector(activeRow, threadDetail, messages, provKey, isNewDraft);
 
     // Conversation Stream
-    const compInpEl = S.$('composer-input');
-    if (compInpEl) {
-      const activeOpusSpec =
-        isNewDraft && S.activeOpusRouteWorkload
-          ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
-          : null;
-      compInpEl.placeholder =
-        activeOpusSpec?.hint || 'Ask anything, @ to mention workspace, / for actions…';
-    }
+    syncComposerPlaceholder(isNewDraft);
     const streamEl = S.$('chat-stream');
     if (!streamEl) return;
     if (activeUserTurnEdit && activeUserTurnEdit.threadId !== S.prefs.selectedThreadId) {
@@ -4204,6 +4288,9 @@
     const inp = S.$('composer-input');
     const add = String(text || '');
     if (!inp || !add.trim()) return inp;
+    if (voiceRecInstance || voiceDrainingRec) {
+      stopVoiceDictation({ abortImmediately: true });
+    }
     const cur = String(inp.value || '');
     if (!cur.trim()) {
       inp.value = add;
@@ -4465,6 +4552,7 @@
       slashPopoverActiveIdx = 0;
     }
 
+    closeComposerPlusMenu();
     pop.hidden = false;
     pop.innerHTML = items
       .map(
@@ -4484,6 +4572,9 @@
     const inp = S.$('composer-input');
     closeSlashPopover();
     if (!item || !inp) return;
+    if (voiceRecInstance || voiceDrainingRec) {
+      stopVoiceDictation({ abortImmediately: true });
+    }
 
     const val = String(inp.value || '');
     const before = trig ? val.slice(0, trig.startIdx) : '';
@@ -5071,23 +5162,270 @@
     return false;
   }
 
+  function syncComposerPlaceholder(isNewDraft = S.isNewSessionMode?.()) {
+    const compInpEl = S.$('composer-input');
+    if (!compInpEl) return;
+    const activeOpusSpec =
+      isNewDraft && S.activeOpusRouteWorkload
+        ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
+        : null;
+    if (activeOpusSpec?.hint) {
+      compInpEl.placeholder = activeOpusSpec.hint;
+      return;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth || 1024 : 1024;
+    compInpEl.placeholder =
+      vw <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions';
+  }
+
+  function closeComposerPlusMenu() {
+    const menu = S.$('composer-plus-menu');
+    if (menu) menu.hidden = true;
+    S.$('btn-composer-attach')?.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleComposerPlusMenu(forceOpen = null) {
+    if (S.isPinLocked?.()) return;
+    const menu = S.$('composer-plus-menu');
+    const btn = S.$('btn-composer-attach');
+    if (!menu) return;
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : menu.hidden;
+    if (nextOpen) {
+      closeSlashPopover();
+      const modPop = S.$('model-picker-popover');
+      if (modPop) modPop.hidden = true;
+      S.modelPickerAdjustEffortOpen = false;
+      S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      const ctxPop = S.$('ctx-popover');
+      if (ctxPop) ctxPop.hidden = true;
+      const bgPop = S.$('bg-tasks-popover');
+      if (bgPop) bgPop.hidden = true;
+      const moreMenu = S.$('chat-more-menu');
+      if (moreMenu) moreMenu.hidden = true;
+      S.$('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+      const palPop = S.$('theme-palette-popover');
+      if (palPop) palPop.hidden = true;
+      S.$('btn-palette-picker')?.setAttribute('aria-expanded', 'false');
+      S.closeIdeContextMenu?.();
+      S.hideIdeMicroTip?.();
+    }
+    menu.hidden = !nextOpen;
+    btn?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  }
+
+  function syncVoiceButtonUi(recording) {
+    const btn = S.$('btn-composer-voice');
+    if (!btn) return;
+    const on = Boolean(recording);
+    btn.classList.toggle('is-recording', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'Stop voice dictation' : 'Voice dictation');
+    btn.setAttribute('data-micro-tip', on ? 'Stop voice dictation' : 'Voice dictation');
+  }
+
+  function isVoiceDictationActive() {
+    return Boolean(voiceRecInstance);
+  }
+
+  function stopVoiceDictation(opts = {}) {
+    const abortImmediately = Boolean(opts?.abortImmediately);
+    if (abortImmediately) {
+      voiceRecSeq += 1;
+      const rec = voiceRecInstance || voiceDrainingRec;
+      voiceRecInstance = null;
+      voiceDrainingRec = null;
+      voiceBoundThreadId = '';
+      voiceBasePrefix = '';
+      voiceBaseSuffix = '';
+      voiceLastWritten = '';
+      syncVoiceButtonUi(false);
+      if (rec) {
+        try {
+          if (typeof rec.abort === 'function') rec.abort();
+          else if (typeof rec.stop === 'function') rec.stop();
+        } catch {}
+      }
+      return;
+    }
+    const rec = voiceRecInstance;
+    voiceRecInstance = null;
+    if (rec) voiceDrainingRec = rec;
+    syncVoiceButtonUi(false);
+    if (rec) {
+      try {
+        if (typeof rec.stop === 'function') rec.stop();
+      } catch {
+        stopVoiceDictation({ abortImmediately: true });
+      }
+    }
+  }
+
+  function startVoiceDictation() {
+    if (S.isPinLocked?.()) return false;
+    const Ctor =
+      (typeof window !== 'undefined' &&
+        (window.__THEO_MOCK_SPEECH_REC || window.SpeechRecognition || window.webkitSpeechRecognition)) ||
+      null;
+    if (!Ctor) {
+      S.showToast?.('Voice dictation is not supported in this browser');
+      return false;
+    }
+    const inp = S.$('composer-input');
+    if (!inp) return false;
+    if (voiceRecInstance || voiceDrainingRec) {
+      stopVoiceDictation({ abortImmediately: true });
+    }
+    const mySeq = ++voiceRecSeq;
+    voiceBoundThreadId = String(S.prefs.selectedThreadId || '');
+    const val = String(inp.value || '');
+    voiceLastWritten = val;
+    const start = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
+    const end = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : start;
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    voiceBasePrefix = before && !/\s$/.test(before) ? `${before} ` : before;
+    voiceBaseSuffix = after && !/^\s/.test(after) ? ` ${after}` : after;
+
+    const rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
+
+    rec.onresult = (ev) => {
+      if (mySeq !== voiceRecSeq) return;
+      if (S.isPinLocked?.() || String(S.prefs.selectedThreadId || '') !== voiceBoundThreadId) {
+        stopVoiceDictation({ abortImmediately: true });
+        return;
+      }
+      const targetInp = S.$('composer-input');
+      if (!targetInp) return;
+      if (String(targetInp.value || '') !== voiceLastWritten) {
+        stopVoiceDictation({ abortImmediately: true });
+        return;
+      }
+      const resList = ev?.results;
+      let transcript = '';
+      if (resList && typeof resList.length === 'number') {
+        const parts = [];
+        for (let i = 0; i < resList.length; i += 1) {
+          const item = resList[i];
+          const alt = item && (item[0] || item);
+          const chunk = String(alt?.transcript || '').trim();
+          if (chunk && parts[parts.length - 1] !== chunk) parts.push(chunk);
+        }
+        transcript = parts.join(' ').trim();
+      } else if (typeof ev?.transcript === 'string') {
+        transcript = ev.transcript.trim();
+      }
+      const nextVal = transcript ? `${voiceBasePrefix}${transcript}${voiceBaseSuffix}` : `${before}${after}`;
+      voiceProgrammaticInput = true;
+      try {
+        targetInp.value = nextVal;
+        voiceLastWritten = nextVal;
+        const caretPos = transcript ? (voiceBasePrefix + transcript).length : before.length;
+        if (typeof targetInp.setSelectionRange === 'function') {
+          try {
+            targetInp.setSelectionRange(caretPos, caretPos);
+          } catch {}
+        }
+        targetInp.style.height = 'auto';
+        targetInp.style.height = `${Math.min(132, targetInp.scrollHeight)}px`;
+      } finally {
+        voiceProgrammaticInput = false;
+      }
+      updateComposerActionButton();
+      updateComposerSlashPopover();
+      scheduleComposerDraftSave();
+    };
+
+    rec.onerror = (ev) => {
+      if (mySeq !== voiceRecSeq) return;
+      const errCode = String(ev?.error || '').toLowerCase();
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        S.showToast?.('Microphone permission denied for voice dictation');
+      } else if (errCode === 'audio-capture') {
+        S.showToast?.('No microphone input detected');
+      } else if (errCode && errCode !== 'aborted' && errCode !== 'no-speech') {
+        S.showToast?.(`Voice dictation stopped (${errCode})`);
+      }
+      if (errCode !== 'no-speech') {
+        voiceRecSeq += 1;
+        voiceRecInstance = null;
+        voiceDrainingRec = null;
+        voiceBoundThreadId = '';
+        voiceBasePrefix = '';
+        voiceBaseSuffix = '';
+        voiceLastWritten = '';
+        syncVoiceButtonUi(false);
+      }
+    };
+
+    rec.onend = () => {
+      if (mySeq !== voiceRecSeq) return;
+      voiceRecSeq += 1;
+      voiceRecInstance = null;
+      voiceDrainingRec = null;
+      voiceBoundThreadId = '';
+      voiceBasePrefix = '';
+      voiceBaseSuffix = '';
+      voiceLastWritten = '';
+      syncVoiceButtonUi(false);
+    };
+
+    voiceRecInstance = rec;
+    syncVoiceButtonUi(true);
+    try {
+      rec.start();
+      return true;
+    } catch {
+      voiceRecSeq += 1;
+      voiceRecInstance = null;
+      voiceDrainingRec = null;
+      voiceBoundThreadId = '';
+      voiceBasePrefix = '';
+      voiceBaseSuffix = '';
+      voiceLastWritten = '';
+      syncVoiceButtonUi(false);
+      S.showToast?.('Unable to start voice dictation');
+      return false;
+    }
+  }
+
+  function toggleVoiceDictation() {
+    if (S.isPinLocked?.()) return false;
+    if (voiceRecInstance) {
+      stopVoiceDictation({ abortImmediately: false });
+      return false;
+    }
+    return startVoiceDictation();
+  }
+
   function updateComposerActionButton() {
     const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
     const shouldShowStop = isReplyMode && !hasDraft && running;
+    const routeExpanded = Boolean(S.prefs.composerRouteExpanded);
 
     const compBox = S.$('composer-box');
     const routeToggleBtn = S.$('btn-toggle-composer-route');
+    const routingRow = S.$('composer-routing-row');
+    const plusRouteBtn = S.$('btn-composer-plus-route');
     if (compBox) {
       compBox.classList.toggle('is-reply-compact', isReplyMode && !S.isNewSessionMode());
-      compBox.classList.toggle('is-route-open', Boolean(S.prefs.composerRouteExpanded || S.isNewSessionMode()));
+      compBox.classList.toggle('is-route-open', routeExpanded);
+    }
+    if (routingRow) {
+      routingRow.hidden = !routeExpanded;
     }
     if (routeToggleBtn) {
-      routeToggleBtn.hidden = S.isNewSessionMode();
-      routeToggleBtn.classList.toggle('active', Boolean(S.prefs.composerRouteExpanded));
-      routeToggleBtn.setAttribute('aria-expanded', S.prefs.composerRouteExpanded ? 'true' : 'false');
+      routeToggleBtn.hidden = false;
+      routeToggleBtn.classList.toggle('active', routeExpanded);
+      routeToggleBtn.setAttribute('aria-expanded', routeExpanded ? 'true' : 'false');
+    }
+    if (plusRouteBtn) {
+      plusRouteBtn.classList.toggle('active', routeExpanded);
     }
 
     const stopHdrBtn = S.$('btn-chat-stop');
@@ -5173,6 +5511,8 @@
 
   async function submitComposerPrompt() {
     closeSlashPopover();
+    closeComposerPlusMenu();
+    stopVoiceDictation({ abortImmediately: true });
     const inp = S.$('composer-input');
     if (!inp) return;
     // The selected session changed since the box was last bound (no render in between): the box holds text
@@ -6415,16 +6755,297 @@
     });
   }
 
+  function bindComposerControls() {
+    if (typeof document === 'undefined' || window.__theoComposerControlsBound) return;
+    window.__theoComposerControlsBound = true;
+
+    const insertComposerTriggerChar = (ch) => {
+      if (S.isPinLocked?.()) return;
+      closeComposerPlusMenu();
+      if (voiceRecInstance || voiceDrainingRec) {
+        stopVoiceDictation({ abortImmediately: true });
+      }
+      const inp = S.$('composer-input');
+      if (!inp) return;
+      const val = String(inp.value || '');
+      if (ch === '/') {
+        if (!val.startsWith('/')) {
+          inp.value = val ? `/ ${val}` : '/';
+          inp.focus();
+          inp.setSelectionRange(1, 1);
+        } else {
+          inp.focus();
+          const slashEnd = inp.value.indexOf(' ') === -1 ? inp.value.length : inp.value.indexOf(' ');
+          inp.setSelectionRange(slashEnd, slashEnd);
+        }
+      } else {
+        const caret = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
+        const before = val.slice(0, caret);
+        const after = val.slice(caret);
+        const spacer = before && !/\s$/.test(before) ? ' ' : '';
+        const inserted = `${spacer}@`;
+        inp.value = `${before}${inserted}${after}`;
+        const nextPos = before.length + inserted.length;
+        inp.focus();
+        inp.setSelectionRange(nextPos, nextPos);
+      }
+      slashPopoverActiveIdx = 0;
+      updateComposerActionButton();
+      updateComposerSlashPopover();
+      scheduleComposerDraftSave();
+    };
+
+    S.$('btn-composer-attach')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleComposerPlusMenu();
+    });
+    S.$('btn-composer-plus-file')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (S.isPinLocked?.()) return;
+      closeComposerPlusMenu();
+      S.$('composer-file-input')?.click();
+    });
+    S.$('btn-composer-slash')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      insertComposerTriggerChar('/');
+    });
+    S.$('btn-composer-mention')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      insertComposerTriggerChar('@');
+    });
+    S.$('btn-composer-plus-route')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (S.isPinLocked?.()) return;
+      closeComposerPlusMenu();
+      S.prefs.composerRouteExpanded = !S.prefs.composerRouteExpanded;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      updateComposerActionButton();
+      if (S.prefs.composerRouteExpanded && !window.matchMedia?.('(pointer: coarse)')?.matches) {
+        S.$('composer-repo-select')?.focus?.({ preventScroll: true });
+      }
+    });
+    S.$('btn-composer-voice')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleVoiceDictation();
+    });
+
+    const compBox = S.$('composer-box');
+    if (compBox) {
+      compBox.addEventListener('dragover', (e) => {
+        if (S.isPinLocked?.()) return;
+        e.preventDefault();
+        compBox.classList.add('is-dragover');
+      });
+      compBox.addEventListener('dragleave', (e) => {
+        if (!compBox.contains(e.relatedTarget)) {
+          compBox.classList.remove('is-dragover');
+        }
+      });
+      compBox.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        compBox.classList.remove('is-dragover');
+        if (S.isPinLocked?.()) return;
+        const files = e.dataTransfer?.files;
+        if (files && files.length) {
+          await handleComposerFiles(files);
+        }
+      });
+    }
+
+    S.$('composer-device-select')?.addEventListener('change', (e) => {
+      if (S.isPinLocked?.()) return;
+      const val = e.target.value || 'auto';
+      S.prefs.composerTargetDevice = val;
+      if (val !== 'auto') S.recordFreqUsage('devices', val);
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      const dev = S.fleetDevicesMap.get(val);
+      S.showToast(
+        val === 'auto'
+          ? 'Target host set to Auto (Active Host)'
+          : `Target host set to ${dev?.name || val}`
+      );
+      syncComposerRoutingSelectors(
+        (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null,
+        S.isNewSessionMode?.()
+      );
+    });
+    S.$('composer-repo-select')?.addEventListener('change', (e) => {
+      if (S.isPinLocked?.()) return;
+      const val = e.target.value || '';
+      S.prefs.composerRepoPrefix = val;
+      if (val) S.recordFreqUsage('repos', val);
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      if (S.isNewSessionMode?.()) renderChatView();
+      else {
+        syncComposerRoutingSelectors(
+          (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null,
+          false
+        );
+      }
+    });
+
+    S.$('chip-attach-file')?.addEventListener('click', () => {
+      if (S.isPinLocked?.()) return;
+      S.$('composer-file-input')?.click();
+    });
+    S.$('chip-pick-repo-file')?.addEventListener('click', () => {
+      openRepoFilePicker();
+    });
+    S.$('composer-file-input')?.addEventListener('change', async (e) => {
+      if (S.isPinLocked?.()) return;
+      const files = e.target.files;
+      if (files && files.length) {
+        await handleComposerFiles(files);
+        e.target.value = '';
+      }
+    });
+
+    S.$('composer-input')?.addEventListener('paste', async (e) => {
+      if (S.isPinLocked?.()) return;
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const itemFiles = Array.from(cd.items || [])
+        .filter((it) => it && it.kind === 'file')
+        .map((it) => (typeof it.getAsFile === 'function' ? it.getAsFile() : null))
+        .filter(Boolean);
+      const files = itemFiles.length > 0 ? itemFiles : Array.from(cd.files || []).filter(Boolean);
+      if (!files.length) return;
+      const plain = String(typeof cd.getData === 'function' ? cd.getData('text/plain') || '' : '');
+      const plainTrim = plain.trim();
+      const hasNonImage = files.some((f) => !String(f.type || '').startsWith('image/'));
+      const matchesFileName = files.some((f) => f.name && plainTrim === String(f.name).trim());
+      const singleImageFilename =
+        !/[\t\r\n]/.test(plainTrim) && /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i.test(plainTrim);
+      const genericPlain =
+        !plainTrim ||
+        /^(image|screenshot|blob)(\.[a-z0-9]+)?$/i.test(plainTrim) ||
+        matchesFileName ||
+        singleImageFilename;
+      if (!genericPlain && !hasNonImage) return;
+      e.preventDefault();
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const normalized = files.map((f, idx) => {
+        const mime = String(f.type || '');
+        const rawName = String(f.name || '').trim();
+        if (!rawName || /^(image|blob)(\.[a-z0-9]+)?$/i.test(rawName)) {
+          const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : mime.includes('gif') ? 'gif' : 'png';
+          const nextName = `pasted-image-${stamp}${idx > 0 ? `-${idx + 1}` : ''}.${ext}`;
+          try {
+            return new File([f], nextName, { type: mime || 'image/png' });
+          } catch {
+            return f;
+          }
+        }
+        return f;
+      });
+      await handleComposerFiles(normalized);
+    });
+
+    S.$('composer-input')?.addEventListener('input', (e) => {
+      if (!voiceProgrammaticInput && (voiceRecInstance || voiceDrainingRec)) {
+        stopVoiceDictation({ abortImmediately: true });
+      }
+      const el = e.target;
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(132, el.scrollHeight)}px`;
+      slashPopoverActiveIdx = 0;
+      updateComposerActionButton();
+      updateComposerSlashPopover();
+      scheduleComposerDraftSave();
+    });
+    S.$('composer-input')?.addEventListener('click', () => {
+      updateComposerSlashPopover();
+    });
+    S.$('composer-input')?.addEventListener('blur', () => flushComposerDraftSave());
+
+    S.$('chat-composer-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (S.isPinLocked?.()) return;
+      await submitComposerPrompt();
+    });
+
+    S.$('composer-input')?.addEventListener('keydown', async (e) => {
+      if (S.isPinLocked?.()) return;
+      const pop = S.$('composer-slash-popover');
+      const popOpen = Boolean(pop && !pop.hidden && slashPopoverItems.length > 0);
+      if (popOpen) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const len = slashPopoverItems.length;
+          slashPopoverActiveIdx =
+            e.key === 'ArrowDown'
+              ? (slashPopoverActiveIdx + 1) % len
+              : (slashPopoverActiveIdx - 1 + len) % len;
+          pop.querySelectorAll('.slash-pop-item').forEach((btn, idx) => {
+            const isAct = idx === slashPopoverActiveIdx;
+            btn.classList.toggle('active', isAct);
+            btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+            if (isAct) btn.scrollIntoView({ block: 'nearest' });
+          });
+          return;
+        }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          await applySlashPopoverSelection(slashPopoverActiveIdx);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSlashPopover();
+          return;
+        }
+      }
+      if (e.key === 'Escape' && (voiceRecInstance || voiceDrainingRec)) {
+        e.preventDefault();
+        e.stopPropagation();
+        stopVoiceDictation({ abortImmediately: true });
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        await submitComposerPrompt();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && (voiceRecInstance || voiceDrainingRec)) {
+        stopVoiceDictation({ abortImmediately: true });
+      }
+      if (document.visibilityState === 'hidden') flushComposerDraftSave();
+    });
+    window.addEventListener('pagehide', () => {
+      if (voiceRecInstance || voiceDrainingRec) stopVoiceDictation({ abortImmediately: true });
+      flushComposerDraftSave();
+    });
+    window.addEventListener(
+      'resize',
+      () => {
+        syncComposerPlaceholder(S.isNewSessionMode?.());
+      },
+      { passive: true }
+    );
+    syncComposerPlaceholder(S.isNewSessionMode?.());
+  }
+
   Object.assign(S, {
     applyAnsweredQuestionOverrides,
     applySlashPopoverSelection,
     attachMentionItemToComposer,
     bgTaskLogsCache,
+    bindComposerControls,
     bindEditorTabTouchRename,
     cancelUserTurnEdit,
     cleanCheckpointPreview,
     cleanUserPromptPreview,
     clearChatSearchHighlight,
+    closeComposerPlusMenu,
     closeSlashPopover,
     coalesceThreadMessages,
     countDraftSelections,
@@ -6442,6 +7063,7 @@
     isHostVsCodeOpenForSession,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,
+    isVoiceDictationActive,
     jumpChatStreamToBottom,
     locallyCancelledBgTasks,
     lookupAnsweredQuestionState,
@@ -6463,12 +7085,15 @@
     scheduleComposerDraftSave,
     stepKindFilterByTurnKey,
     stopActiveSession,
+    stopVoiceDictation,
     submitComposerPrompt,
     submitEditedUserTurn,
     submitInteractiveQuestionCard,
     syncChatJumpToBottomUi,
     syncComposerDraftBinding,
+    syncComposerPlaceholder,
     syncComposerRoutingSelectors,
+    toggleVoiceDictation,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,
