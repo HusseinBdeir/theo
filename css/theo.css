@@ -3389,6 +3389,15 @@ html[data-theme="dark"] .tools-details {
   color: var(--brass);
 }
 
+/* v150: the owner's own frequent prompt reads quieter than a suggestion for this reply */
+.composer-suggest-pill.is-frequent {
+  border-style: dashed;
+}
+
+.suggest-pill-ico.is-frequent {
+  color: var(--text-muted);
+}
+
 .suggest-pill-text {
   overflow: hidden;
   text-overflow: ellipsis;

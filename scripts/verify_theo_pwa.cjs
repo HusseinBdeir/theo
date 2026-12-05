@@ -20744,6 +20744,7 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await evalJs(`((bridgeOrigin, snap, thrs) => {
           localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_frequent_prompts_v1');
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
             activeTab: 'chat',
             composerMode: 'reply',
@@ -20783,7 +20784,8 @@ async function main() {
           };
         })()`);
         assert.strictEqual(phaseCheck.pills[0], 'Commence Phase 3');
-        assert.ok(phaseCheck.pills.includes('Work on #1') && phaseCheck.pills.includes('Park #2'), `Expected #1/#2 chips, got ${JSON.stringify(phaseCheck.pills)}`);
+        // v150: a reply that picks neither suggestion gets two neutral chips (v148 always said "Park #2")
+        assert.ok(phaseCheck.pills.includes('Work on #1') && phaseCheck.pills.includes('Work on #2') && !phaseCheck.pills.includes('Park #2'), `Expected neutral #1/#2 chips, got ${JSON.stringify(phaseCheck.pills)}`);
         assert.strictEqual(phaseCheck.placeholder, 'Commence Phase 3');
         assert.strictEqual(phaseCheck.hasCls, true);
         assert.strictEqual(phaseCheck.titleCount, 0, 'Zero [title] attributes allowed in suggestion strip');
@@ -20851,9 +20853,9 @@ async function main() {
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           return true;
         })()`);
-        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill="Park #2"]'))`, 'secondary chip visible');
-        await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-fill="Park #2"]')?.click(); return true; })()`);
-        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Park #2', 'Pill click must fill secondary chip');
+        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #2"]'))`, 'secondary chip visible');
+        await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #2"]')?.click(); return true; })()`);
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Work on #2', 'Pill click must fill secondary chip');
 
         await evalJs(`(() => {
           const inp = document.getElementById('composer-input');
@@ -21559,6 +21561,237 @@ async function main() {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_remote_outbox_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #58 (v150): numbered choices follow the reply's own pick (Option 1..3 + "(Recommended)",
+    // neutral lists never become the Tab suggestion) and a one-tap chip for the owner's most-sent prompt,
+    // learned once per user turn across loaded sessions, shown only after a similar reply, fill-only.
+    {
+      const now57 = Date.now();
+      const choicesReply57 = '### Suggested Next Improvements\n\n1. **Hit-rate telemetry:** count accepts.\n2. **Quick memory:** chips for frequent prompts.';
+      const mkHabit57 = (id, ask, ageMs) => ({
+        id,
+        title: `Habit ${id}`,
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: `${id}-a0`, role: 'assistant', at: now57 - ageMs - 20000, text: choicesReply57 },
+          { id: `${id}-u1`, role: 'user', at: now57 - ageMs, text: ask },
+          { id: `${id}-a1`, role: 'assistant', at: now57 - ageMs + 20000, text: 'Answered the question about impact in full detail.' }
+        ]
+      });
+      const thrMap57 = {
+        'p57-opt': {
+          id: 'p57-opt',
+          title: 'Options With Pick',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'o-u1', role: 'user', at: now57 - 30000, text: 'How should we store this?' },
+            { id: 'o-a1', role: 'assistant', at: now57 - 15000, text: 'Option 1: keep the relay.\nOption 2 (Recommended): move the store to D1.\nOption 3: do nothing for now.' }
+          ]
+        },
+        'p57-notbest': {
+          id: 'p57-notbest',
+          title: 'Reply Rejects Option 1',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'nb-u1', role: 'user', at: now57 - 30000, text: 'Which store?' },
+            { id: 'nb-a1', role: 'assistant', at: now57 - 15000, text: 'Option 1: keep the relay.\nOption 2: move the store to D1.\n\nOption 1 is not the best fit here; Option 2 is fine too.' }
+          ]
+        },
+        'p57-neutral': {
+          id: 'p57-neutral',
+          title: 'Neutral Suggestions',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'n-u1', role: 'user', at: now57 - 30000, text: 'Ship the release' },
+            { id: 'n-a1', role: 'assistant', at: now57 - 15000, text: 'Released and verified.\n\n## Suggestions\n\n1. **Hit-rate telemetry:** count accepts.\n2. **Quick memory:** chips for frequent prompts.' }
+          ]
+        },
+        'p57-plain': {
+          id: 'p57-plain',
+          title: 'Plain Reply',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'pl-u1', role: 'user', at: now57 - 30000, text: 'Deploy it' },
+            { id: 'pl-a1', role: 'assistant', at: now57 - 15000, text: 'Deployed the Worker and checked the served service worker.' }
+          ]
+        },
+        'p57-h1': mkHabit57('p57-h1', 'would any of these have a strong impact? and should they be done before the next phase?', 3600000),
+        'p57-h2': mkHabit57('p57-h2', 'what do you think of these recommendations would any have a strong impact?', 2400000),
+        'p57-h3': mkHabit57('p57-h3', 'would any of these have a strong impact? and is a different session working on them?', 1200000)
+      };
+      const ids57 = Object.keys(thrMap57);
+      const prevState57 = srv.mockStatePayload;
+      const prevThreadHandler57 = srv.mockThreadHandler;
+      const prevSuggestHandler57 = srv.mockSuggestHandler;
+      const suggestCalls57 = [];
+      srv.mockStatePayload = {
+        generatedAt: new Date(now57).toISOString(),
+        device: { id: 'host-57', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: ids57.map((id, i) => ({ id, title: thrMap57[id].title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now57 - 1000 * (i + 1) }))
+      };
+      srv.mockThreadHandler = (sp) => thrMap57[sp.get('id')] || null;
+      srv.mockSuggestHandler = (body) => {
+        suggestCalls57.push(body);
+        return { ok: true, primary: '', chips: [], skipped: 'ai_error' };
+      };
+      const waitCond57 = async (expr, label, timeoutMs = 4000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`(() => {
+          const strip = document.getElementById('composer-suggest-strip');
+          return JSON.stringify({
+            sel: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).selectedThreadId || '',
+            ph: document.getElementById('composer-input')?.placeholder || '',
+            strip: strip ? (strip.hidden ? '(hidden) ' : '') + strip.innerText.replace(/\\s+/g, ' ').slice(0, 300) : 'none',
+            activeTab: document.querySelector('#ide-editor-tabs .is-active, #ide-editor-tabs [aria-selected="true"]')?.getAttribute('data-editor-tab-id') || ''
+          });
+        })()`).catch((e) => String(e));
+        throw new Error(`Adversarial #58 timeout: ${label} ${diag}`);
+      };
+      const stripState57 = `(() => {
+        const strip = document.getElementById('composer-suggest-strip');
+        const pills = Array.from(strip?.querySelectorAll('[data-suggest-fill]') || []);
+        return {
+          hidden: Boolean(strip?.hidden),
+          fills: pills.map((el) => el.getAttribute('data-suggest-fill')),
+          primary: strip?.querySelector('.composer-suggest-pill.is-primary')?.getAttribute('data-suggest-fill') || '',
+          frequent: strip?.querySelector('.composer-suggest-pill.is-frequent')?.getAttribute('data-suggest-fill') || '',
+          placeholder: document.getElementById('composer-input')?.placeholder || '',
+          titles: strip ? strip.querySelectorAll('[title]').length : -1
+        };
+      })()`;
+      const openTab57 = (id) => evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="${id}"]')?.click(); return true; })()`);
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        // Seed from a non-app page (v147 rule): the live app re-saves its prefs while unloading, and #56's last
+        // tab click pinned navigation for this browser tab, which would reopen that session at boot.
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_frequent_prompts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p57-opt',
+            openEditorTabs: Object.keys(thrs),
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond57(`Boolean(document.getElementById('mobile-sync-btn'))`, 'page ready');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. Option 1..3 with "(Recommended)" on Option 2: Option 2 is the Tab suggestion, no AI call
+        await waitCond57(`document.getElementById('composer-input')?.placeholder === 'Go with Option 2'`, 'recommended option is primary');
+        const opt57 = await evalJs(stripState57);
+        assert.strictEqual(opt57.primary, 'Go with Option 2', JSON.stringify(opt57));
+        assert.ok(opt57.fills.includes('Go with Option 1'), `next option chip expected: ${JSON.stringify(opt57)}`);
+        assert.ok(!opt57.fills.some((f) => /^Park /.test(f)), `no Park chip: ${JSON.stringify(opt57)}`);
+        assert.strictEqual(suggestCalls57.filter((c) => c.threadId === 'p57-opt').length, 0, 'A recommended choice needs no Workers AI call');
+        assert.strictEqual(opt57.titles, 0);
+
+        // 1b. "Option 1 is not the best fit": the reply's own rejection never becomes the Tab pick
+        await openTab57('p57-notbest');
+        await waitCond57(`(() => { const s = ${stripState57}; return s.fills.includes('Go with Option 2'); })()`, 'rejection thread chips');
+        await new Promise((r) => setTimeout(r, 250));
+        const nb57 = await evalJs(stripState57);
+        assert.notStrictEqual(nb57.primary, 'Go with Option 1', `rejected option must not take Tab: ${JSON.stringify(nb57)}`);
+        assert.ok(!nb57.fills.includes('Go with Option 1'), `rejected option must not be offered: ${JSON.stringify(nb57)}`);
+
+        // 2. Neutral numbered list: chips #1/#2, none promoted to Tab even after the AI settles empty;
+        //    the owner's habit (3 sends across 3 sessions after similar replies) shows as one frequent chip
+        await openTab57('p57-neutral');
+        await waitCond57(`(() => { const s = ${stripState57}; return s.fills.includes('Work on #1') && s.frequent !== ''; })()`, 'neutral chips + frequent chip');
+        await new Promise((r) => setTimeout(r, 250));
+        const neu57 = await evalJs(stripState57);
+        assert.ok(neu57.fills.includes('Work on #1') && neu57.fills.includes('Work on #2'), JSON.stringify(neu57));
+        assert.strictEqual(neu57.primary, '', `neutral choices must not take Tab: ${JSON.stringify(neu57)}`);
+        assert.strictEqual(neu57.frequent, 'Would any of these have a strong impact?', JSON.stringify(neu57));
+        assert.strictEqual(neu57.titles, 0);
+        const habitCount57 = `(() => {
+          try {
+            const d = JSON.parse(localStorage.getItem('theo_frequent_prompts_v1') || 'null');
+            const c = (d?.clusters || []).find((x) => x.v && x.v['would any of these have a strong impact']);
+            return c ? Math.round((c.ch + c.ot) * 1000) / 1000 : -1;
+          } catch { return -1; }
+        })()`;
+        await waitCond57(`${habitCount57} > 0`, 'frequent store saved (debounced)');
+        const countBefore57 = await evalJs(habitCount57);
+        assert.ok(countBefore57 >= 2.9 && countBefore57 <= 3.01, `3 sends learned once each, got ${countBefore57}`);
+
+        // 3. Click fills the box without sending; re-renders never count the same turn twice
+        await evalJs(`(() => { document.querySelector('#composer-suggest-strip .composer-suggest-pill.is-frequent')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 200));
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Would any of these have a strong impact?', 'Frequent chip fills the composer');
+        assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Strip hides once the box holds text');
+        await evalJs(`(() => { const inp = document.getElementById('composer-input'); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond57(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip back after clearing');
+        await new Promise((r) => setTimeout(r, 900));
+        assert.strictEqual(await evalJs(habitCount57), countBefore57, 'Re-renders and re-syncs never count a turn again');
+        // Two reloads: the per-session high-water mark survives, so nothing is counted twice
+        for (let boot57 = 0; boot57 < 2; boot57 += 1) {
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+          await waitCond57(`Boolean(document.getElementById('mobile-sync-btn'))`, `reload ${boot57 + 1} ready`);
+          await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+          await waitCond57(`(() => { const s = ${stripState57}; return s.frequent !== ''; })()`, `frequent chip after reload ${boot57 + 1}`);
+          await new Promise((r) => setTimeout(r, 1000));
+          assert.strictEqual(await evalJs(habitCount57), countBefore57, `Reload ${boot57 + 1} must not count a turn again`);
+        }
+
+        // 4. Plain reply: the habit was typed after lists of choices, so no frequent chip here
+        await openTab57('p57-plain');
+        await new Promise((r) => setTimeout(r, 400));
+        const pl57 = await evalJs(stripState57);
+        assert.strictEqual(pl57.frequent, '', `no frequent chip after a plain reply: ${JSON.stringify(pl57)}`);
+
+        // 5. Phone 390x844, dark & light: the longer strip scrolls inside itself, 0 px page overflow
+        await openTab57('p57-neutral');
+        await waitCond57(`(() => { const s = ${stripState57}; return s.frequent !== ''; })()`, 'frequent chip back for phone check');
+        for (const theme57 of ['dark', 'light']) {
+          await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme57)}); return true; })()`);
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+          const mob57 = await evalJs(`(() => {
+            const strip = document.getElementById('composer-suggest-strip');
+            const rect = strip?.getBoundingClientRect();
+            return { width: window.innerWidth, scrollW: document.documentElement.scrollWidth, stripRight: rect ? Math.round(rect.right) : 0 };
+          })()`);
+          assert.ok(mob57.scrollW <= mob57.width, `Phone ${theme57} overflow (${mob57.scrollW} > ${mob57.width})`);
+          assert.ok(mob57.stripRight <= mob57.width + 1, `Phone ${theme57} strip clipped (${mob57.stripRight} > ${mob57.width})`);
+        }
+        console.log('[PASS] Adversarial #58: Choice chips follow the reply (Option 1..3 + Recommended, neutral never on Tab, no Park) & frequent-prompt chip (learned once per turn across sessions, context-matched, fill-only, phone 0px overflow) verified');
+      } finally {
+        srv.mockStatePayload = prevState57;
+        srv.mockThreadHandler = prevThreadHandler57;
+        srv.mockSuggestHandler = prevSuggestHandler57;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          document.documentElement.setAttribute('data-theme', 'dark');
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_frequent_prompts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
         })()`).catch(() => {});
       }
     }
