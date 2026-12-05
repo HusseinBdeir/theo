@@ -3293,6 +3293,146 @@ html[data-theme="dark"] .tools-details {
   display: none;
 }
 
+.composer-suggest-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.composer-suggest-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.composer-suggest-strip[hidden] {
+  display: none !important;
+}
+
+.composer-suggest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(520px, calc(100vw - 64px));
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.composer-suggest-pill.is-primary {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.composer-suggest-pill:focus-visible {
+  background: var(--chip-hover-bg);
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .composer-suggest-pill:hover {
+    background: var(--chip-hover-bg);
+    border-color: var(--border-strong);
+    color: var(--text-heading);
+    outline: none;
+  }
+}
+
+.suggest-pill-ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--brass);
+}
+
+.suggest-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.suggest-pill-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: var(--bg-obsidian);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .suggest-pill-kbd {
+    display: none;
+  }
+}
+
+.composer-suggest-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin-left: auto;
+  border-radius: var(--r-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.composer-suggest-dismiss:focus-visible {
+  background: var(--chip-hover-bg);
+  color: var(--text-primary);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .composer-suggest-dismiss:hover {
+    background: var(--chip-hover-bg);
+    color: var(--text-primary);
+    outline: none;
+  }
+}
+
+.composer-suggest-dismiss svg {
+  width: 12px;
+  height: 12px;
+}
+
+#composer-input.has-prompt-suggestion::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.82;
+}
+
 .composer-send-btn {
   width: 36px;
   height: 36px;

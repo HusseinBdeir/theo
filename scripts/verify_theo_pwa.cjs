@@ -319,6 +319,18 @@ function startStaticServer(rootDir) {
           res.end(JSON.stringify(thr ? { ok: true, thread: thr } : { ok: false, error: 'Thread not found' }));
           return;
         }
+        if (u.pathname === '/api/suggest-prompt' && req.method === 'POST' && typeof srv.mockSuggestHandler === 'function') {
+          let rawSug = '';
+          req.on('data', (c) => { rawSug += c; });
+          req.on('end', () => {
+            let parsedSug = {};
+            try { parsedSug = JSON.parse(rawSug || '{}'); } catch {}
+            const outSug = srv.mockSuggestHandler(parsedSug);
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(outSug || { ok: true, primary: '', chips: [] }));
+          });
+          return;
+        }
         let rel = decodeURIComponent(u.pathname);
         if (rel === '/' || rel === '') rel = '/index.html';
         const filePath = path.resolve(rootDir, '.' + rel);
@@ -20574,6 +20586,372 @@ async function main() {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_remote_outbox_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #56: Prompt Suggestions (Claude Pass-Through, Deterministic Extractor, Workers AI Fallback, Tab/Space/LeftArrow Fill & Mobile Parity)
+    {
+      const now54 = Date.now();
+      const suggestCalls54 = [];
+      const thrPhase = {
+        id: 'p54-phase',
+        title: 'Gemini Phase Handoff',
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: 'u-p1', role: 'user', at: now54 - 40000, text: 'Evaluate these ideas' },
+          {
+            id: 'a-p1',
+            role: 'assistant',
+            at: now54 - 20000,
+            text:
+              'Here are two improvements:\n- Suggestion #1: Add scope filter\n- Suggestion #2: Printable CoA voucher\n\nReady whenever you want to kick off Phase 3.\n\nMemory (.md): idea-backlog.md'
+          }
+        ]
+      };
+      const thrAgree = {
+        id: 'p54-agree',
+        title: 'Gemini Agreement',
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: 'u-a1', role: 'user', at: now54 - 30000, text: 'Update backlog' },
+          {
+            id: 'a-a1',
+            role: 'assistant',
+            at: now54 - 15000,
+            text: 'If you agree, we can mark Suggestion #2 as PARKED and keep Phase 3 focused.'
+          }
+        ]
+      };
+      const thrClaude = {
+        id: 'p54-claude',
+        title: 'Claude Native Pass-Through',
+        provider: 'claude',
+        status: 'completed',
+        promptSuggestion: 'Run npm test across theo-hub',
+        messages: [
+          { id: 'u-c1', role: 'user', at: now54 - 30000, text: 'Refactor bridge' },
+          { id: 'a-c1', role: 'assistant', at: now54 - 15000, text: 'Updated the bridge handlers cleanly.' }
+        ]
+      };
+      const thrOpenAi = {
+        id: 'p54-open-ai',
+        title: 'Gemini Open Ended Workers AI',
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: 'u-o1', role: 'user', at: now54 - 30000, text: 'Check the logs' },
+          {
+            id: 'a-o1',
+            role: 'assistant',
+            at: now54 - 15000,
+            text: 'All 42 unit checks finished cleanly with zero warnings in the worker output.'
+          }
+        ]
+      };
+      const thrAiErr = {
+        id: 'p54-ai-err',
+        title: 'Gemini Workers AI Backoff',
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: 'u-e1', role: 'user', at: now54 - 30000, text: 'Inspect worker' },
+          {
+            id: 'a-e1',
+            role: 'assistant',
+            at: now54 - 15000,
+            text: 'Reviewed the worker route and confirmed headers are present on all responses.'
+          }
+        ]
+      };
+      const thrPrivate = {
+        id: 'p54-priv',
+        title: 'Private Path Skip',
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: 'u-pr1', role: 'user', at: now54 - 30000, text: 'Read memory/Private/bank-kyc-ali-bdeir.md' },
+          {
+            id: 'a-pr1',
+            role: 'assistant',
+            at: now54 - 15000,
+            text: 'Checked the encrypted private KYC document and verified all passport dates.'
+          }
+        ]
+      };
+      const thrMap54 = {
+        'p54-phase': thrPhase,
+        'p54-agree': thrAgree,
+        'p54-claude': thrClaude,
+        'p54-open-ai': thrOpenAi,
+        'p54-ai-err': thrAiErr,
+        'p54-priv': thrPrivate
+      };
+
+      const prevState54 = srv.mockStatePayload;
+      const prevThreadHandler54 = srv.mockThreadHandler;
+      const prevSuggestHandler54 = srv.mockSuggestHandler;
+      let busyOverride54 = false;
+
+      srv.mockStatePayload = {
+        generatedAt: new Date(now54).toISOString(),
+        device: { id: 'host-54', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+          claude: { signedIn: true, email: 'cl@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'cl@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p54-phase', title: thrPhase.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 1000 },
+          { id: 'p54-agree', title: thrAgree.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 2000 },
+          { id: 'p54-claude', title: thrClaude.title, provider: 'claude', folder: 'theo', status: 'completed', promptSuggestion: thrClaude.promptSuggestion, open: true, at: now54 - 3000 },
+          { id: 'p54-open-ai', title: thrOpenAi.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 4000 },
+          { id: 'p54-ai-err', title: thrAiErr.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 5000 },
+          { id: 'p54-priv', title: thrPrivate.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 6000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => {
+        const id = sp.get('id');
+        if (!id || !thrMap54[id]) return null;
+        return busyOverride54 && id === 'p54-phase' ? { ...thrMap54[id], status: 'working' } : thrMap54[id];
+      };
+      srv.mockSuggestHandler = (body) => {
+        suggestCalls54.push(body);
+        if (body.threadId === 'p54-ai-err') {
+          return { ok: true, primary: '', chips: [], skipped: 'ai_error' };
+        }
+        return {
+          ok: true,
+          primary: 'Deploy the worker and verify health',
+          chips: ['Check diff first'],
+          model: '@cf/meta/llama-3.1-8b-instruct-fast'
+        };
+      };
+
+      const waitCond54 = async (expr, label, timeoutMs = 4000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #56 timeout: ${label}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p54-phase',
+            openEditorTabs: Object.keys(thrs),
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: thrs,
+            updatedAt: Date.now()
+          }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap54)})`);
+
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond54(`Boolean(document.getElementById('mobile-sync-btn'))`, 'page ready for test sync');
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.getElementById('mobile-sync-btn')?.click();
+          return true;
+        })()`);
+        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill]'))`, 'phase suggestion strip visible');
+
+        // 1. Deterministic Phase 3 + #1/#2 chips & zero [title]
+        const phaseCheck = await evalJs(`(() => {
+          const strip = document.getElementById('composer-suggest-strip');
+          const pills = Array.from(strip?.querySelectorAll('[data-suggest-fill]') || []).map((el) => el.getAttribute('data-suggest-fill'));
+          const inp = document.getElementById('composer-input');
+          return {
+            pills,
+            placeholder: inp?.placeholder || '',
+            hasCls: inp?.classList.contains('has-prompt-suggestion'),
+            titleCount: strip ? strip.querySelectorAll('[title]').length : -1
+          };
+        })()`);
+        assert.strictEqual(phaseCheck.pills[0], 'Commence Phase 3');
+        assert.ok(phaseCheck.pills.includes('Work on #1') && phaseCheck.pills.includes('Park #2'), `Expected #1/#2 chips, got ${JSON.stringify(phaseCheck.pills)}`);
+        assert.strictEqual(phaseCheck.placeholder, 'Commence Phase 3');
+        assert.strictEqual(phaseCheck.hasCls, true);
+        assert.strictEqual(phaseCheck.titleCount, 0, 'Zero [title] attributes allowed in suggestion strip');
+
+        // 2. Tab fills empty #composer-input without sending, places caret at end, hides strip
+        await evalJs(`(() => { const inp = document.getElementById('composer-input'); inp.value = ''; inp.focus(); return true; })()`);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+        const afterTab = await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          return {
+            val: inp.value,
+            selStart: inp.selectionStart,
+            selEnd: inp.selectionEnd,
+            stripHidden: Boolean(document.getElementById('composer-suggest-strip')?.hidden),
+            sendReady: Boolean(document.getElementById('composer-send-btn')?.classList.contains('is-ready'))
+          };
+        })()`);
+        assert.strictEqual(afterTab.val, 'Commence Phase 3');
+        assert.strictEqual(afterTab.selStart, 'Commence Phase 3'.length);
+        assert.strictEqual(afterTab.stripHidden, true);
+        assert.strictEqual(afterTab.sendReady, true);
+
+        // 3. When non-empty, Space inserts normal space and ArrowLeft moves caret left by 1
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
+        const afterEditKeys = await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          return { val: inp.value, selStart: inp.selectionStart };
+        })()`);
+        assert.strictEqual(afterEditKeys.val, 'Commence Phase 3 ');
+        assert.strictEqual(afterEditKeys.selStart, 'Commence Phase 3 '.length - 1);
+
+        // 4. Empty input + Space fills; Empty input + ArrowLeft fills
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.focus();
+          return true;
+        })()`);
+        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip returns when cleared');
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Commence Phase 3', 'Empty Space must fill suggestion');
+
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.focus();
+          return true;
+        })()`);
+        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip returns again');
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Commence Phase 3', 'Empty ArrowLeft must fill suggestion');
+
+        // 5. Click secondary chip fills & Escape dismisses for that turn
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill="Park #2"]'))`, 'secondary chip visible');
+        await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-fill="Park #2"]')?.click(); return true; })()`);
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Park #2', 'Pill click must fill secondary chip');
+
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.focus();
+          return true;
+        })()`);
+        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip visible before Escape');
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
+        assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Escape must dismiss strip for that turn');
+
+        // 6. Switch to Agreement thread ("Yes, proceed") & Claude thread (live promptSuggestion), plus dismiss button
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-agree"]')?.click(); return true; })()`);
+        await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Yes, proceed'`, 'Agreement thread deterministic suggestion');
+        await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-dismiss]')?.click(); return true; })()`);
+        assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Dismiss button hides strip');
+
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-claude"]')?.click(); return true; })()`);
+        await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Run npm test across theo-hub'`, 'Claude live promptSuggestion pass-through');
+
+        // 7. Workers AI fallback on open-ended Gemini turn + cache dedup + ai_error backoff + Private/ skip
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-open-ai"]')?.click();
+          return true;
+        })()`);
+        await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Deploy the worker and verify health'`, 'Workers AI suggestion arrives & updates DOM surgically');
+        assert.strictEqual(suggestCalls54.length, 1, 'Open-ended turn should invoke /api/suggest-prompt once');
+        // Re-trigger input/focus cycle and ensure cached (no duplicate network call)
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = 'x';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 120));
+        assert.strictEqual(suggestCalls54.length, 1, 'Cached Workers AI suggestion must not re-fetch');
+
+        // ai_error backoff: calls once and stops (no loop)
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-ai-err"]')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        assert.strictEqual(suggestCalls54.filter((c) => c.threadId === 'p54-ai-err').length, 1, 'ai_error must back off after 1 attempt');
+
+        // Private/ path skip: 0 network calls
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-priv"]')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 200));
+        assert.strictEqual(suggestCalls54.filter((c) => c.threadId === 'p54-priv').length, 0, 'Private/ thread must never call Workers AI');
+
+        // Busy session suppression: when a thread transitions to working, strip hides
+        busyOverride54 = true;
+        srv.mockStatePayload.rows[0].status = 'working';
+        await evalJs(`(() => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-phase"]')?.click();
+          document.getElementById('mobile-sync-btn')?.click();
+          return true;
+        })()`);
+        await waitCond54(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`, 'Working session must suppress suggestion strip');
+        busyOverride54 = false;
+        srv.mockStatePayload.rows[0].status = 'completed';
+
+        // 8. Mobile 390x844 dark & light geometry check (0px overflow, 0 [title])
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-open-ai"]')?.click(); return true; })()`);
+        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 're-open AI suggestion for mobile geometry');
+        for (const theme54 of ['dark', 'light']) {
+          await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme54)}); return true; })()`);
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+          const mob54 = await evalJs(`(() => {
+            const strip = document.getElementById('composer-suggest-strip');
+            const rect = strip?.getBoundingClientRect();
+            const kbdHidden = Array.from(strip?.querySelectorAll('.suggest-pill-kbd') || []).every((k) => getComputedStyle(k).display === 'none');
+            return {
+              width: window.innerWidth,
+              scrollW: document.documentElement.scrollWidth,
+              stripRight: rect ? Math.round(rect.right) : 0,
+              kbdHidden,
+              titles: strip ? strip.querySelectorAll('[title]').length : -1
+            };
+          })()`);
+          assert.ok(mob54.scrollW <= mob54.width, `Mobile ${theme54} horizontal overflow (${mob54.scrollW} > ${mob54.width})`);
+          assert.ok(mob54.stripRight <= mob54.width + 1, `Mobile ${theme54} suggestion strip clipped (${mob54.stripRight} > ${mob54.width})`);
+          assert.strictEqual(mob54.titles, 0);
+        }
+
+        console.log('[PASS] Adversarial #56: Prompt Suggestions (Claude live pass-through, Deterministic Extractor, Workers AI fallback + backoff + Private/ skip, Tab/Space/ArrowLeft/Click/Escape, mobile 0px overflow) verified');
+      } finally {
+        srv.mockStatePayload = prevState54;
+        srv.mockThreadHandler = prevThreadHandler54;
+        srv.mockSuggestHandler = prevSuggestHandler54;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          document.documentElement.setAttribute('data-theme', 'dark');
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
         })()`).catch(() => {});
       }
     }

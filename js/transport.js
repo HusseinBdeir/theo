@@ -1460,8 +1460,9 @@
             winChatPinUpd = rChatUpd;
           }
           if (rWinsRow) {
+            const { promptSuggestion: _dropPrevSug, ...prevBase } = prev;
             rowMap.set(r.id, {
-              ...prev,
+              ...prevBase,
               ...r,
               _snapAt: snapAt,
               pinned: winChatPinned,
@@ -1925,6 +1926,7 @@
     }
     S.syncChatJumpToBottomUi?.();
     S.updateComposerActionButton();
+    S.syncComposerPromptSuggestions?.();
   }
 
   function handleStreamDelta(rawDelta) {
@@ -1958,6 +1960,7 @@
       provider: prov,
       receivedAt: Date.now()
     };
+    if (delta.status === 'working') delete mergedDelta.promptSuggestion;
     liveStreamsByThreadId.set(tid, mergedDelta);
 
     let streamStatusChanged = false;
@@ -1991,14 +1994,29 @@
           row.status = 'working';
           row.statusLabel = 'Streaming Live';
           row.dot = 'running';
+          delete row.promptSuggestion;
+          if (S.threadsCache[tid]) delete S.threadsCache[tid].promptSuggestion;
         } else if (delta.status === 'failed' || delta.status === 'error') {
           row.status = 'completed';
           row.statusLabel = 'Failed';
           row.dot = row.open ? 'idle' : null;
+          delete row.promptSuggestion;
+          if (S.threadsCache[tid]) delete S.threadsCache[tid].promptSuggestion;
         } else if (delta.status === 'done' || delta.status === 'completed') {
           row.status = 'completed';
           row.statusLabel = 'Completed';
           row.dot = row.open ? 'idle' : null;
+          const deltaSug =
+            prov === 'claude' && typeof delta.promptSuggestion === 'string'
+              ? delta.promptSuggestion.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
+              : '';
+          if (deltaSug) {
+            row.promptSuggestion = deltaSug;
+            if (S.threadsCache[tid]) S.threadsCache[tid].promptSuggestion = deltaSug;
+          } else {
+            delete row.promptSuggestion;
+            if (S.threadsCache[tid]) delete S.threadsCache[tid].promptSuggestion;
+          }
         }
         const nextWorking = row.status === 'working' || row.dot === 'running';
         if (prevWorking !== nextWorking) streamStatusChanged = true;
@@ -2013,6 +2031,16 @@
         title: String(delta.title || 'Live Session').slice(0, 64),
         messages: []
       };
+    }
+    if (delta.status === 'done' || delta.status === 'completed') {
+      const deltaSug =
+        prov === 'claude' && typeof delta.promptSuggestion === 'string'
+          ? delta.promptSuggestion.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
+          : '';
+      if (deltaSug) S.threadsCache[tid].promptSuggestion = deltaSug;
+      else delete S.threadsCache[tid].promptSuggestion;
+    } else if (delta.status === 'working' || delta.status === 'failed' || delta.status === 'error') {
+      delete S.threadsCache[tid].promptSuggestion;
     }
     const msgs = Array.isArray(S.threadsCache[tid].messages) ? S.threadsCache[tid].messages : [];
     const streamMsgId = `stream-${delta.runKey || delta.runId || tid}`;
@@ -4081,6 +4109,280 @@
       return await task;
     } finally {
       inlineImageInFlight.delete(thumbId);
+    }
+  }
+
+  const PROMPT_SUGGEST_STORAGE_KEY = 'theo_prompt_suggestions_v1';
+  const PROMPT_SUGGEST_CACHE_MAX = 120;
+  const PROMPT_SUGGEST_CACHE_TTL_MS = 7 * 86400 * 1000;
+  const promptSuggestMemCache = new Map();
+  const promptSuggestInFlight = new Map();
+  const promptSuggestRetryAfter = new Map();
+  const promptSuggestSettledKeys = new Set();
+  let promptSuggestStorageLoaded = false;
+
+  function markPromptSuggestSettled(cacheKey) {
+    const cleanKey = String(cacheKey || '').trim();
+    if (!cleanKey) return;
+    promptSuggestSettledKeys.delete(cleanKey);
+    promptSuggestSettledKeys.add(cleanKey);
+    while (promptSuggestSettledKeys.size > 200) {
+      const oldest = promptSuggestSettledKeys.values().next().value;
+      if (!oldest) break;
+      promptSuggestSettledKeys.delete(oldest);
+    }
+  }
+
+  function isPromptSuggestSettled(cacheKey) {
+    const cleanKey = String(cacheKey || '').trim();
+    if (!cleanKey) return false;
+    return promptSuggestSettledKeys.has(cleanKey) || (promptSuggestRetryAfter.get(cleanKey) || 0) > Date.now();
+  }
+
+  function loadPromptSuggestStorageOnce() {
+    if (promptSuggestStorageLoaded) return;
+    promptSuggestStorageLoaded = true;
+    try {
+      const raw = localStorage.getItem(PROMPT_SUGGEST_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const entries = parsed && typeof parsed === 'object' ? Object.entries(parsed) : [];
+      const now = Date.now();
+      for (const [k, v] of entries) {
+        if (!k || !v || typeof v !== 'object') continue;
+        if (now - Number(v.ts || 0) > PROMPT_SUGGEST_CACHE_TTL_MS) continue;
+        promptSuggestMemCache.set(k, {
+          primary: typeof v.primary === 'string' ? v.primary : '',
+          chips: Array.isArray(v.chips) ? v.chips.filter((c) => typeof c === 'string').slice(0, 2) : [],
+          skipped: typeof v.skipped === 'string' ? v.skipped : '',
+          ts: Number(v.ts || now)
+        });
+      }
+    } catch {}
+  }
+
+  function persistPromptSuggestStorage() {
+    try {
+      const out = {};
+      for (const [k, v] of promptSuggestMemCache.entries()) {
+        out[k] = v;
+      }
+      localStorage.setItem(PROMPT_SUGGEST_STORAGE_KEY, JSON.stringify(out));
+    } catch {}
+  }
+
+  function getCachedPromptSuggestion(cacheKey) {
+    const cleanKey = String(cacheKey || '').trim();
+    if (!cleanKey) return null;
+    loadPromptSuggestStorageOnce();
+    const entry = promptSuggestMemCache.get(cleanKey);
+    if (!entry) return null;
+    if (Date.now() - Number(entry.ts || 0) > PROMPT_SUGGEST_CACHE_TTL_MS) {
+      promptSuggestMemCache.delete(cleanKey);
+      persistPromptSuggestStorage();
+      return null;
+    }
+    return entry;
+  }
+
+  function setCachedPromptSuggestion(cacheKey, val) {
+    const cleanKey = String(cacheKey || '').trim();
+    if (!cleanKey || !val || typeof val !== 'object') return;
+    loadPromptSuggestStorageOnce();
+    promptSuggestMemCache.delete(cleanKey);
+    promptSuggestMemCache.set(cleanKey, {
+      primary: typeof val.primary === 'string' ? val.primary : '',
+      chips: Array.isArray(val.chips) ? val.chips.filter((c) => typeof c === 'string').slice(0, 2) : [],
+      skipped: typeof val.skipped === 'string' ? val.skipped : '',
+      ts: Date.now()
+    });
+    while (promptSuggestMemCache.size > PROMPT_SUGGEST_CACHE_MAX) {
+      const oldestKey = promptSuggestMemCache.keys().next().value;
+      if (!oldestKey) break;
+      promptSuggestMemCache.delete(oldestKey);
+    }
+    persistPromptSuggestStorage();
+  }
+
+  function isPrivatePromptTextClient(userText, assistantText) {
+    const combined = `${String(userText || '')}\n${String(assistantText || '')}`;
+    return /(?:^|[\\/\s'"`(])private[\\/]|bank-kyc-ali-bdeir|user-passports-antigua-lebanon|bhfpriv1:/i.test(
+      combined
+    );
+  }
+
+  function scrubPromptTextClient(text, maxChars) {
+    let s = String(text || '').replace(/\r\n?/g, '\n').trim();
+    if (maxChars > 0 && s.length > maxChars) {
+      s = s.slice(-maxChars);
+    }
+    return s
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, 'Bearer [REDACTED]')
+      .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
+      .replace(/\bgh[pousr]_[A-Za-z0-9_]{12,}/g, '[REDACTED_GH]')
+      .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API]')
+      .replace(/([?&]sig=)[^&\s'"]+/gi, '$1[REDACTED]')
+      .replace(/\b[0-9a-fA-F]{40,}\b/g, '[REDACTED_HEX]');
+  }
+
+  async function requestPromptSuggestion(params = {}) {
+    const threadId = String(params.threadId || '').trim();
+    const turnKey = String(params.turnKey || '').trim();
+    const provider = params.provider === 'claude' ? 'claude' : 'antigravity';
+    const cacheKey = `${threadId}::${turnKey}`;
+    if (!threadId || !turnKey) return null;
+
+    const cached = getCachedPromptSuggestion(cacheKey);
+    if (cached) return cached;
+
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH) {
+      return null;
+    }
+
+    if (isPrivatePromptTextClient(params.userText, params.assistantText)) {
+      const privRes = { primary: '', chips: [], skipped: 'private' };
+      setCachedPromptSuggestion(cacheKey, privRes);
+      return privRes;
+    }
+
+    const cleanUser = scrubPromptTextClient(params.userText, 500);
+    const cleanAssistant = scrubPromptTextClient(params.assistantText, 1200);
+    if (cleanAssistant.length < 20) {
+      return { primary: '', chips: [], skipped: 'short' };
+    }
+
+    if (promptSuggestInFlight.has(cacheKey)) {
+      return promptSuggestInFlight.get(cacheKey);
+    }
+
+    const retryAt = promptSuggestRetryAfter.get(cacheKey) || 0;
+    if (retryAt > Date.now()) {
+      return null;
+    }
+
+    const notePromptSuggestBackoff = () => {
+      promptSuggestRetryAfter.delete(cacheKey);
+      promptSuggestRetryAfter.set(cacheKey, Date.now() + 60000);
+      while (promptSuggestRetryAfter.size > 200) {
+        const oldest = promptSuggestRetryAfter.keys().next().value;
+        if (!oldest) break;
+        promptSuggestRetryAfter.delete(oldest);
+      }
+    };
+
+    const reqPromise = (async () => {
+      refreshCloudConfig();
+      const targetDeviceId = String(params.targetDeviceId || '').trim();
+      const payloadBody = {
+        threadId,
+        turnKey,
+        provider,
+        userText: cleanUser,
+        assistantText: cleanAssistant
+      };
+      const effectiveLocalBase =
+        localBridgeBase ||
+        (S.prefs.customBridgeUrl ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '') : '') ||
+        (location.protocol === 'http:' &&
+        (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+          ? location.origin.replace(/\/+$/, '')
+          : '');
+      let attemptedAny = false;
+
+      // Tier A: Direct Cloudflare THEO Store Workers AI endpoint
+      if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser) {
+        attemptedAny = true;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
+        try {
+          const res = await fetch(cloudCfg.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: JSON.stringify({ key: cloudCfg.key, op: 'suggest_prompt', ...payloadBody }),
+            ...(ctrl ? { signal: ctrl.signal } : {})
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data && data.ok) {
+            if (!data.skipped || data.skipped === 'private' || data.skipped === 'short') {
+              promptSuggestRetryAfter.delete(cacheKey);
+              setCachedPromptSuggestion(cacheKey, data);
+            } else {
+              notePromptSuggestBackoff();
+            }
+            return data;
+          }
+        } catch {} finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      // Tier B: Local :4318 bridge proxy
+      const allowLocal = Boolean(
+        effectiveLocalBase &&
+          (!S.isHeadlessBrowser || window.__THEO_ALLOW_PROBE_MOCK_FETCH)
+      );
+      if (allowLocal) {
+        attemptedAny = true;
+        try {
+          const res = await authFetchLocal(`${effectiveLocalBase}/api/suggest-prompt`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payloadBody)
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data && data.ok) {
+            if (!data.skipped || data.skipped === 'private' || data.skipped === 'short') {
+              promptSuggestRetryAfter.delete(cacheKey);
+              setCachedPromptSuggestion(cacheKey, data);
+            } else {
+              notePromptSuggestBackoff();
+            }
+            return data;
+          }
+        } catch {}
+      }
+
+      // Tier C: Edge WS RPC fallback
+      if (
+        (!S.isHeadlessBrowser || window.__THEO_ALLOW_MOCK_WS) &&
+        edgeWsAuthed &&
+        edgeWs &&
+        edgeWs.readyState === 1
+      ) {
+        attemptedAny = true;
+        try {
+          const rpcOut = await sendWsRpc(
+            edgeWs,
+            {
+              type: 'rpc_cmd',
+              targetDeviceId: targetDeviceId || undefined,
+              cmd: { type: 'suggestPrompt', ...payloadBody }
+            },
+            4500
+          );
+          const data = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
+          if (data && data.ok) {
+            if (!data.skipped || data.skipped === 'private' || data.skipped === 'short') {
+              promptSuggestRetryAfter.delete(cacheKey);
+              setCachedPromptSuggestion(cacheKey, data);
+            } else {
+              notePromptSuggestBackoff();
+            }
+            return data;
+          }
+        } catch {}
+      }
+
+      if (attemptedAny) notePromptSuggestBackoff();
+      markPromptSuggestSettled(cacheKey);
+      return null;
+    })();
+
+    promptSuggestInFlight.set(cacheKey, reqPromise);
+    try {
+      return await reqPromise;
+    } finally {
+      promptSuggestInFlight.delete(cacheKey);
     }
   }
 
@@ -6479,6 +6781,10 @@
     fetchPairingInfoFromBridge,
     fetchThreadDetail,
     fetchWorkspaceDetail,
+    getCachedPromptSuggestion,
+    setCachedPromptSuggestion,
+    requestPromptSuggestion,
+    isPromptSuggestSettled,
     finalizeInteractivePairSuccess,
     fleetDevicesMap,
     formatHostPowerBadge,

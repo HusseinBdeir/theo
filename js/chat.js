@@ -4488,6 +4488,7 @@
     slashPopoverItems = [];
     slashPopoverActiveIdx = 0;
     slashPopoverTrigger = null;
+    syncComposerPromptSuggestions();
   }
 
   function attachMentionItemToComposer({ name, repoPath = '', kind = 'repo', sizeLabel = 'workspace' }) {
@@ -4670,6 +4671,7 @@
         `
       )
       .join('');
+    syncComposerPromptSuggestions();
   }
 
   async function applySlashPopoverSelection(idx) {
@@ -5278,13 +5280,14 @@
       isNewDraft && S.activeOpusRouteWorkload
         ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
         : null;
-    if (activeOpusSpec?.hint) {
-      compInpEl.placeholder = activeOpusSpec.hint;
-      return;
-    }
     const vw = typeof window !== 'undefined' ? window.innerWidth || 1024 : 1024;
-    compInpEl.placeholder =
-      vw <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions';
+    const basePh =
+      activeOpusSpec?.hint ||
+      (vw <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions');
+    compInpEl.dataset.defaultPlaceholder = basePh;
+    if (isNewDraft || !hasVisibleComposerSuggestion()) {
+      compInpEl.placeholder = basePh;
+    }
   }
 
   function closeComposerPlusMenu() {
@@ -5320,6 +5323,7 @@
     }
     menu.hidden = !nextOpen;
     btn?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    syncComposerPromptSuggestions();
   }
 
   function syncVoiceButtonUi(recording) {
@@ -5330,6 +5334,7 @@
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     btn.setAttribute('aria-label', on ? 'Stop voice dictation' : 'Voice dictation');
     btn.setAttribute('data-micro-tip', on ? 'Stop voice dictation' : 'Voice dictation');
+    syncComposerPromptSuggestions();
   }
 
   function isVoiceDictationActive() {
@@ -5509,6 +5514,425 @@
     return startVoiceDictation();
   }
 
+  const SUGGEST_RETURN_SVG =
+    '<svg class="suggest-pill-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v4.2a2 2 0 0 1-2 2H4"/><path d="M6.8 7L4 9.7l2.8 2.8"/></svg>';
+  const SUGGEST_DISMISS_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+  let activeComposerSuggestionState = { threadId: '', turnKey: '', primary: '', chips: [] };
+  let lastRenderedSuggestSig = '';
+  const dismissedSuggestionTurnKeys = new Set();
+
+  function sanitizeClientSuggestedPrompt(raw) {
+    let s = String(raw || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    s = s.replace(/^(?:[-*•↳]+\s*)+/, '').trim();
+    if (
+      s.length >= 2 &&
+      ((s.startsWith('"') && s.endsWith('"')) ||
+        (s.startsWith("'") && s.endsWith("'")) ||
+        (s.startsWith('`') && s.endsWith('`')))
+    ) {
+      s = s.slice(1, -1).trim();
+    }
+    s = s.replace(/\s+/g, ' ').trim();
+    if (s.length < 2 || s.length > 110) return '';
+    if (s.endsWith(':')) return '';
+    if (/^[\s\u200E\u200F\u061C]*[/!]/.test(s) && /[^\S ]|[\u200E\u200F\u061C\p{Co}\p{Cn}]/u.test(s)) {
+      return '';
+    }
+    if (/[\p{Co}\p{Cn}]/u.test(s)) return '';
+    if (/^(?:ask anything|reply to|how can i help|none|n\/a|null)$/i.test(s)) return '';
+    return s;
+  }
+
+  function computeAssistantTurnSuggestionKey(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return '';
+    let lastMsg = null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+      lastMsg = m;
+      break;
+    }
+    if (!lastMsg || lastMsg.role !== 'assistant') return '';
+    if (lastMsg.isStreaming || lastMsg.isError || lastMsg.isApiErrorMessage) return '';
+    const raw = String(lastMsg.finalReplyText || lastMsg.text || '').trim();
+    if (!raw || raw.length < 18) return '';
+    let hash = 2166136261;
+    const tail = raw.slice(-240);
+    for (let i = 0; i < tail.length; i += 1) {
+      hash ^= tail.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    const idPart = String(lastMsg.id || lastMsg.stepIndex || lastMsg.createdAt || '').trim().slice(0, 40);
+    return `${messages.length}:${idPart}:${raw.length}:${hash.toString(36)}`;
+  }
+
+  function extractLastUserTurnTextForSuggestion(messages) {
+    if (!Array.isArray(messages)) return '';
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m && m.role === 'user' && !isNonSubstantiveUserTurn(m)) {
+        return String(m.text || '').trim().slice(-500);
+      }
+    }
+    return '';
+  }
+
+  function stripCodeAndFootersForSuggestion(rawText) {
+    let s = String(rawText || '').replace(/\r\n?/g, '\n');
+    s = s.replace(/```[\s\S]*?```/g, '\n');
+    const lines = s.split('\n');
+    while (lines.length > 0) {
+      const last = lines[lines.length - 1].trim();
+      if (
+        !last ||
+        /^(?:Memory\s*\(\.md\):|Cross-Industry Check:)/i.test(last)
+      ) {
+        lines.pop();
+        continue;
+      }
+      break;
+    }
+    return lines.join('\n').trim();
+  }
+
+  function extractDeterministicPromptSuggestions(messages, activeRow, threadDetail) {
+    const cleanMessages = Array.isArray(messages) ? messages : [];
+    const lastAssistant = [...cleanMessages].reverse().find((m) => m && m.role === 'assistant');
+    const rawAssistantText = String(lastAssistant?.finalReplyText || lastAssistant?.text || '').trim();
+    const cleanBody = stripCodeAndFootersForSuggestion(rawAssistantText);
+    const chips = [];
+    const pushChip = (cand) => {
+      const clean = sanitizeClientSuggestedPrompt(cand);
+      if (!clean) return;
+      if (chips.some((c) => c.toLowerCase() === clean.toLowerCase())) return;
+      if (chips.length < 2) chips.push(clean);
+    };
+
+    // Extract numbered Suggestion / Idea / Option quick chips if present
+    const suggNums = new Set();
+    for (const m of cleanBody.matchAll(/\b(?:Suggestion|Idea)\s*#?(\d+)\b/gi)) {
+      suggNums.add(m[1]);
+    }
+    if (suggNums.size >= 2) {
+      const sorted = Array.from(suggNums).slice(0, 2);
+      pushChip(`Work on #${sorted[0]}`);
+      pushChip(`Park #${sorted[1]}`);
+    } else if (/\bOption\s+A\b/i.test(cleanBody) && /\bOption\s+B\b/i.test(cleanBody)) {
+      pushChip('Go with Option A');
+      pushChip('Go with Option B');
+    }
+
+    // Tier 1: Live Claude prompt_suggestion pass-through (never while working)
+    const isWorkingRow = activeRow?.status === 'working' || threadDetail?.status === 'working';
+    const liveClaudeSug = !isWorkingRow
+      ? sanitizeClientSuggestedPrompt(threadDetail?.promptSuggestion || activeRow?.promptSuggestion || '')
+      : '';
+    if (liveClaudeSug) {
+      return {
+        primary: liveClaudeSug,
+        chips: chips.filter((c) => c.toLowerCase() !== liveClaudeSug.toLowerCase()).slice(0, 2),
+        source: 'claude_live',
+        cleanBody
+      };
+    }
+
+    // Tier 2: Deterministic tail cues on last 2 non-empty paragraphs
+    const paras = cleanBody
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const tailWindow = paras.slice(-2).join(' ');
+    let primary = '';
+
+    const phaseMatch = tailWindow.match(
+      /(?:ready\b[^.!?\n]{0,60}?\b(?:kick off|start|begin|commence)|next step is)\s+((?:Phase|Wave|Step|Stage)\s+[0-9A-Za-z.-]+)/i
+    );
+    if (phaseMatch && phaseMatch[1]) {
+      const cleanPhase = phaseMatch[1].replace(/[.,;:!?]+$/, '').trim();
+      primary = cleanPhase ? sanitizeClientSuggestedPrompt(`Commence ${cleanPhase}`) : '';
+    } else if (
+      /\b(?:confirm if you want me to|shall i|want me to|would you like me to|should i go ahead and)\b[^?\n]{0,90}?\b(build\s*(?:\+|and)\s*(?:release|ship|deploy))\b/i.test(
+        tailWindow
+      )
+    ) {
+      primary = 'Yes, build and release this';
+    } else if (
+      /\b(?:approve the plan|proceed with (?:the )?(?:plan|implementation)|ready to execute)\b/i.test(
+        tailWindow
+      )
+    ) {
+      primary = 'Proceed with the plan';
+    } else if (
+      /\b(?:if you agree|if that looks good|if you(?:'d| would) like,\s*(?:i|we) can|shall i proceed|want me to go ahead|would you like me to proceed)\b/i.test(
+        tailWindow
+      )
+    ) {
+      primary = 'Yes, proceed';
+    }
+
+    return {
+      primary,
+      chips: chips.filter((c) => !primary || c.toLowerCase() !== primary.toLowerCase()).slice(0, 2),
+      source: primary ? 'deterministic' : 'none',
+      cleanBody
+    };
+  }
+
+  function applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh) {
+    const stripEl = S.$('composer-suggest-strip');
+    const inp = S.$('composer-input');
+    const cleanPrimary = sanitizeClientSuggestedPrompt(primary);
+    const cleanChips = [];
+    const seen = new Set(cleanPrimary ? [cleanPrimary.toLowerCase()] : []);
+    for (const c of Array.isArray(chips) ? chips : []) {
+      const cc = sanitizeClientSuggestedPrompt(c);
+      if (!cc) continue;
+      const low = cc.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      cleanChips.push(cc);
+      if (cleanChips.length >= 2) break;
+    }
+
+    activeComposerSuggestionState = {
+      threadId: tid || '',
+      turnKey: turnKey || '',
+      primary: cleanPrimary,
+      chips: cleanChips
+    };
+
+    if (inp) {
+      inp.placeholder = cleanPrimary || defaultPh;
+      inp.classList.toggle('has-prompt-suggestion', Boolean(cleanPrimary));
+    }
+
+    if (!stripEl) return;
+    if (!cleanPrimary && cleanChips.length === 0) {
+      if (!stripEl.hidden) stripEl.hidden = true;
+      if (lastRenderedSuggestSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedSuggestSig = '';
+      }
+      return;
+    }
+
+    const sig = `${tid}|${turnKey}|${cleanPrimary}|${cleanChips.join('\u0001')}`;
+    if (sig !== lastRenderedSuggestSig) {
+      const parts = [];
+      if (cleanPrimary) {
+        parts.push(
+          `<button type="button" class="composer-suggest-pill is-primary" data-suggest-fill="${S.esc(cleanPrimary)}" aria-label="Fill prompt: ${S.esc(cleanPrimary)}">${SUGGEST_RETURN_SVG}<span class="suggest-pill-text">${S.esc(cleanPrimary)}</span><span class="suggest-pill-kbd" aria-hidden="true">Tab</span></button>`
+        );
+      }
+      for (const chip of cleanChips) {
+        parts.push(
+          `<button type="button" class="composer-suggest-pill" data-suggest-fill="${S.esc(chip)}" aria-label="Fill prompt: ${S.esc(chip)}"><span class="suggest-pill-text">${S.esc(chip)}</span></button>`
+        );
+      }
+      parts.push(
+        `<button type="button" class="composer-suggest-dismiss" data-suggest-dismiss="1" aria-label="Dismiss suggested prompt">${SUGGEST_DISMISS_SVG}</button>`
+      );
+      stripEl.innerHTML = parts.join('');
+      lastRenderedSuggestSig = sig;
+    }
+    stripEl.hidden = false;
+  }
+
+  function syncComposerPromptSuggestions() {
+    const inp = S.$('composer-input');
+    const stripEl = S.$('composer-suggest-strip');
+    const defaultPh =
+      inp?.dataset?.defaultPlaceholder || 'Ask anything, @ to mention workspace, / for actions…';
+
+    if (
+      !inp ||
+      S.isPinLocked?.() ||
+      S.isNewSessionMode?.() ||
+      Boolean(voiceRecInstance || voiceDrainingRec)
+    ) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+
+    const tid = String(S.prefs.selectedThreadId || '').trim();
+    const slashPop = S.$('composer-slash-popover');
+    const plusMenu = S.$('composer-plus-menu');
+    const qDock = S.$('chat-question-dock');
+    const hasOpenPop = Boolean((slashPop && !slashPop.hidden) || (plusMenu && !plusMenu.hidden));
+    const hasOpenQ = Boolean(qDock && !qDock.hidden);
+    const hasDraft = Boolean(String(inp.value || '') !== '' || composerAttachments.length > 0);
+    const isEditingSentTurn = Boolean(activeUserTurnEdit && activeUserTurnEdit.threadId === tid);
+
+    if (!tid || hasOpenPop || hasOpenQ || hasDraft || isEditingSentTurn || isSessionActivelyRunning(tid)) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+
+    const activeRow = (S.appState?.rows || []).find((r) => r && r.id === tid) || null;
+    if (!activeRow && !S.threadsCache[tid]) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+    if (activeRow && (activeRow.status === 'failed' || activeRow.status === 'waiting' || activeRow.pendingQuestion)) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+
+    const threadDetail = S.threadsCache[tid] || null;
+    const messages = coalesceThreadMessages(threadDetail?.messages || []);
+    const turnKey = computeAssistantTurnSuggestionKey(messages);
+    if (!turnKey) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+
+    const dismissKey = `${tid}::${turnKey}`;
+    if (dismissedSuggestionTurnKeys.has(dismissKey)) {
+      applyComposerSuggestionDom('', [], '', '', defaultPh);
+      return;
+    }
+
+    const det = extractDeterministicPromptSuggestions(messages, activeRow, threadDetail);
+    let primary = det.primary;
+    let chips = det.chips;
+
+    if (!primary && typeof S.getCachedPromptSuggestion === 'function') {
+      const cached = S.getCachedPromptSuggestion(dismissKey);
+      if (cached) {
+        const aiPrimary = sanitizeClientSuggestedPrompt(cached.primary || '');
+        const aiChips = Array.isArray(cached.chips) ? cached.chips : [];
+        if (aiPrimary) primary = aiPrimary;
+        if (!chips.length && aiChips.length) chips = aiChips;
+      } else if (typeof S.requestPromptSuggestion === 'function' && det.cleanBody.length >= 20) {
+        const provKey = (threadDetail?.provider || activeRow?.provider) === 'claude' ? 'claude' : 'antigravity';
+        const userText = extractLastUserTurnTextForSuggestion(messages);
+        const targetDeviceId = activeRow?.deviceId || '';
+        S.requestPromptSuggestion({
+          threadId: tid,
+          turnKey,
+          provider: provKey,
+          userText,
+          assistantText: det.cleanBody,
+          targetDeviceId
+        })
+          .then((res) => {
+            if (S.prefs.selectedThreadId !== tid) return;
+            if ((!res || res.skipped) && !(!det.primary && chips.length > 0)) return;
+            syncComposerPromptSuggestions();
+          })
+          .catch(() => {});
+      }
+      const settledOrOffline =
+        Boolean(cached) ||
+        det.cleanBody.length < 20 ||
+        Boolean(S.isPromptSuggestSettled?.(dismissKey)) ||
+        (S.isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH);
+      if (!primary && chips.length > 0 && settledOrOffline) {
+        primary = chips[0];
+        chips = chips.slice(1);
+      }
+    } else if (!primary && chips.length > 0) {
+      primary = chips[0];
+      chips = chips.slice(1);
+    }
+
+    applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh);
+  }
+
+  function getPrimaryComposerSuggestion() {
+    const inp = S.$('composer-input');
+    if (!inp || String(inp.value || '') !== '' || composerAttachments.length > 0) return '';
+    return activeComposerSuggestionState.primary || '';
+  }
+
+  function hasVisibleComposerSuggestion() {
+    const stripEl = S.$('composer-suggest-strip');
+    return Boolean(
+      (stripEl && !stripEl.hidden) || activeComposerSuggestionState.primary
+    );
+  }
+
+  function hasComposerAttachments() {
+    return composerAttachments.length > 0;
+  }
+
+  function acceptComposerSuggestion(rawText) {
+    const inp = S.$('composer-input');
+    const clean = sanitizeClientSuggestedPrompt(rawText);
+    if (!inp || !clean) return false;
+    inp.value = clean;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    try {
+      inp.focus({ preventScroll: true });
+    } catch {
+      try {
+        inp.focus();
+      } catch {}
+    }
+    try {
+      if (typeof inp.setSelectionRange === 'function') {
+        inp.setSelectionRange(clean.length, clean.length);
+      }
+    } catch {}
+    syncComposerPromptSuggestions();
+    return true;
+  }
+
+  function dismissComposerSuggestion() {
+    const tid = activeComposerSuggestionState.threadId || String(S.prefs.selectedThreadId || '').trim();
+    const tk = activeComposerSuggestionState.turnKey || '';
+    if (tid && tk) {
+      dismissedSuggestionTurnKeys.add(`${tid}::${tk}`);
+      while (dismissedSuggestionTurnKeys.size > 200) {
+        const first = dismissedSuggestionTurnKeys.values().next().value;
+        if (!first) break;
+        dismissedSuggestionTurnKeys.delete(first);
+      }
+    }
+    syncComposerPromptSuggestions();
+  }
+
+  function handleComposerSuggestKeydown(e) {
+    if (!e || S.isPinLocked?.() || Boolean(voiceRecInstance || voiceDrainingRec)) return false;
+    if (e.isComposing || e.keyCode === 229) return false;
+    const plusMenu = S.$('composer-plus-menu');
+    const plusOpen = Boolean(plusMenu && !plusMenu.hidden);
+    const slashPop = S.$('composer-slash-popover');
+    const slashOpen = Boolean(slashPop && !slashPop.hidden);
+    if (plusOpen || slashOpen) return false;
+    const inp = e.target;
+    if (
+      !inp ||
+      String(inp.value || '') !== '' ||
+      composerAttachments.length > 0 ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.shiftKey
+    ) {
+      return false;
+    }
+    if (e.key === 'Tab' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowLeft') {
+      const sug = getPrimaryComposerSuggestion();
+      if (sug) {
+        e.preventDefault();
+        acceptComposerSuggestion(sug);
+        return true;
+      }
+    }
+    if (e.key === 'Escape' && hasVisibleComposerSuggestion()) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissComposerSuggestion();
+      return true;
+    }
+    return false;
+  }
+
   function updateComposerActionButton() {
     const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
@@ -5548,6 +5972,7 @@
     btn.classList.toggle('is-ready', shouldBrighten);
     btn.removeAttribute('title');
     btn.setAttribute('aria-label', shouldShowStop ? 'Stop running session' : 'Dispatch Prompt');
+    syncComposerPromptSuggestions();
   }
 
   async function stopActiveSession(explicitId = '') {
@@ -5871,6 +6296,7 @@
       });
       if (activeRow) {
         activeRow.pendingQuestion = null;
+        delete activeRow.promptSuggestion;
         activeRow.status = 'working';
         activeRow.statusLabel = 'Running';
         activeRow.dot = 'running';
@@ -5886,6 +6312,7 @@
         S.threadsCache[targetId] = { id: targetId, provider, model: modelCfg.displayLabel, messages: [] };
       } else {
         S.threadsCache[targetId].model = modelCfg.displayLabel;
+        delete S.threadsCache[targetId].promptSuggestion;
       }
       const baseCountBeforePush = (S.threadsCache[targetId].messages || []).filter((m) => !m?.optimistic).length;
       S.threadsCache[targetId].messages.push({
@@ -6693,12 +7120,14 @@
       S.noteRowOverride?.(tid, { lastWorkedAt: workedNowMs });
       if (activeRow) {
         activeRow.pendingQuestion = null;
+        delete activeRow.promptSuggestion;
         activeRow.status = 'working';
         activeRow.statusLabel = 'Running';
         activeRow.dot = 'running';
         activeRow.at = workedNowMs;
         activeRow.lastWorkedAt = workedNowMs;
       }
+      if (threadObj) delete threadObj.promptSuggestion;
 
       activeUserTurnEdit = null;
       S.haptic?.(15);
@@ -6812,6 +7241,21 @@
         ev.preventDefault();
         ev.stopPropagation();
         submitEditedUserTurn();
+      }
+    });
+    document.addEventListener('click', (ev) => {
+      const strip = ev.target?.closest?.('#composer-suggest-strip');
+      if (!strip || S.isPinLocked?.()) return;
+      const dismissBtn = ev.target?.closest?.('[data-suggest-dismiss]');
+      if (dismissBtn) {
+        ev.preventDefault();
+        dismissComposerSuggestion();
+        return;
+      }
+      const fillBtn = ev.target?.closest?.('[data-suggest-fill]');
+      if (fillBtn) {
+        ev.preventDefault();
+        acceptComposerSuggestion(fillBtn.getAttribute('data-suggest-fill') || '');
       }
     });
     document.addEventListener('input', (ev) => {
@@ -7117,6 +7561,7 @@
         stopVoiceDictation({ abortImmediately: true });
         return;
       }
+      if (handleComposerSuggestKeydown(e)) return;
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         await submitComposerPrompt();
@@ -7204,6 +7649,13 @@
     syncComposerPlaceholder,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,
+    syncComposerPromptSuggestions,
+    acceptComposerSuggestion,
+    dismissComposerSuggestion,
+    getPrimaryComposerSuggestion,
+    handleComposerSuggestKeydown,
+    hasVisibleComposerSuggestion,
+    hasComposerAttachments,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,
