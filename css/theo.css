@@ -5853,9 +5853,43 @@ html[data-theme="light"] .mobile-bottom-dock {
 
 /* Synchronous boot guard before app.js finishes initPinLock() */
 html.pin-locked-boot .app-shell,
-html.pin-locked-boot .cmd-modal {
+html.pin-locked-boot .cmd-modal,
+html.auth-unpaired-boot .app-shell,
+html.auth-unpaired-boot .cmd-modal {
+  display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+html.auth-unpaired-boot #auth-first-gate {
+  display: grid !important;
+}
+
+.auth-first-gate-card {
+  width: min(100%, 420px);
+  max-width: 420px;
+}
+
+.auth-first-gate-pair {
+  text-align: left;
+  margin-bottom: 0;
+}
+
+.auth-first-gate .quick-pair-code-input {
+  font-size: var(--fs-xl);
+}
+
+.auth-first-gate-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  font-size: var(--fs-sm);
+}
+
+.auth-first-gate-error[hidden] {
+  display: none !important;
 }
 
 /* iOS Home-Screen PWA Standalone Viewport & Safe-Area Fixes */
@@ -16408,6 +16442,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
   html.ios-standalone .pin-overlay {
     padding-top: var(--ios-pwa-top-clear);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
   html.ios-standalone .md-img-lightbox {
     padding-top: var(--ios-pwa-top-clear);

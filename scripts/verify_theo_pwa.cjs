@@ -1083,6 +1083,7 @@ async function main() {
       {
         source: `
           window.__THEO_HEADLESS_TEST = true;
+          try { window.__THEO_TEST_ENFORCE_AUTH_GATE = sessionStorage.getItem('__theo_test_enforce_auth_gate') === '1'; } catch {}
           if (window === window.top) {
             try {
               if (!localStorage.getItem('theo_remote_cache_v3')) {
@@ -1387,8 +1388,9 @@ async function main() {
     }
     console.log('[PASS] Adversarial #3: Cold-boot ?tab=chat&new=claude|antigravity beats stale pinnedNav & unhydrated providers');
 
-    // Adversarial Check #5: Cold Unpaired iOS Standalone / Browser Onboarding, Focus Guard, Multi-line #pair= & 6-Digit /pair/claim Lock
+    // Adversarial Check #5: Cold Unpaired iOS Standalone / Browser First-Time Authenticator Gate, Focus Guard, #pair= Block & #auth_code= Launch
     await evalJs(`(() => {
+      sessionStorage.setItem('__theo_test_enforce_auth_gate', '1');
       localStorage.removeItem('theo_remote_cache_v3');
       localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
         theme: 'light',
@@ -1412,37 +1414,27 @@ async function main() {
         sessionId
       );
       const uLayout = await evalJs(`(async () => {
-        const res = {};
-        for (const t of ['pulse', 'sessions']) {
-          document.querySelector('[data-tab="' + t + '"]')?.click();
-          await new Promise((r) => setTimeout(r, 35));
-          res[t + 'ScrollW'] = document.documentElement.scrollWidth;
-          res[t + 'HasCard'] = Boolean(document.querySelector('#view-' + t + ' .quick-pair-card'));
-        }
-        document.getElementById('rail-conn-btn')?.click();
-        await new Promise((r) => setTimeout(r, 30));
-        res.connHasCard = Boolean(document.querySelector('#conn-modal .quick-pair-card'));
-        res.connScrollW = document.documentElement.scrollWidth;
-        document.getElementById('conn-modal-close')?.click();
-        res.sessText = document.getElementById('sessions-full-list')?.textContent || '';
-        res.mobConnTxt = document.getElementById('mobile-conn-text')?.textContent || '';
-        res.railConnTxt = document.getElementById('rail-conn-title')?.textContent || '';
-        res.vw = window.innerWidth;
-        return res;
+        await new Promise((r) => setTimeout(r, 35));
+        const gate = document.getElementById('auth-first-gate');
+        const shell = document.getElementById('app-shell');
+        return {
+          unpairedClass: document.documentElement.classList.contains('auth-unpaired-boot'),
+          gateVisible: Boolean(gate && !gate.hidden && getComputedStyle(gate).display !== 'none'),
+          shellHidden: Boolean(shell && getComputedStyle(shell).display === 'none'),
+          hasCodeInput: Boolean(gate?.querySelector('[data-pair-code-input]')),
+          hasPushBtn: Boolean(gate?.querySelector('[data-pair-push-start]')),
+          hasBypassManual: Boolean(gate?.querySelector('[data-pair-manual-wrap], [data-download-pc-setup], [data-pair-paste-clipboard]')),
+          scrollW: document.documentElement.scrollWidth,
+          vw: window.innerWidth
+        };
       })()`);
-      assert.strictEqual(uLayout.pulseHasCard, true, `Pulse must render .quick-pair-card on ${uVp.label}`);
-      assert.strictEqual(uLayout.sessionsHasCard, true, `Sessions must render .quick-pair-card on ${uVp.label}`);
-      assert.strictEqual(uLayout.connHasCard, true, `#conn-modal must render .quick-pair-card on ${uVp.label}`);
-      assert.ok(uLayout.pulseScrollW <= uLayout.vw + 1, `Unpaired Pulse overflow on ${uVp.label}`);
-      assert.ok(uLayout.sessionsScrollW <= uLayout.vw + 1, `Unpaired Sessions overflow on ${uVp.label}`);
-      assert.ok(uLayout.connScrollW <= uLayout.vw + 1, `Unpaired #conn-modal overflow on ${uVp.label}`);
-      assert.strictEqual(
-        uLayout.sessText.includes('Syncing live sessions from your PC'),
-        false,
-        'Unpaired Sessions view must NEVER show misleading "Syncing live sessions from your PC…" empty state'
-      );
-      assert.strictEqual(uLayout.mobConnTxt, 'Pair Device', 'Unpaired mobile pill must read "Pair Device"');
-      assert.strictEqual(uLayout.railConnTxt, 'Pair This Device', 'Unpaired rail card must read "Pair This Device"');
+      assert.strictEqual(uLayout.unpairedClass, true, `auth-unpaired-boot missing on ${uVp.label}`);
+      assert.strictEqual(uLayout.gateVisible, true, `#auth-first-gate must be visible on ${uVp.label}`);
+      assert.strictEqual(uLayout.shellHidden, true, `#app-shell must stay hidden while unpaired on ${uVp.label}`);
+      assert.strictEqual(uLayout.hasCodeInput, true, `#auth-first-gate must render 6-digit code input on ${uVp.label}`);
+      assert.strictEqual(uLayout.hasPushBtn, true, `#auth-first-gate must render Approve on Phone on ${uVp.label}`);
+      assert.strictEqual(uLayout.hasBypassManual, false, `#auth-first-gate must not render legacy #pair= or PC setup bypass on ${uVp.label}`);
+      assert.ok(uLayout.scrollW <= uLayout.vw + 1, `Unpaired #auth-first-gate overflow on ${uVp.label}: ${uLayout.scrollW} > ${uLayout.vw}`);
     }
 
     await cdp.send(
@@ -1451,20 +1443,19 @@ async function main() {
       sessionId
     );
     const pairFlowRes = await evalJs(`(async () => {
-      document.querySelector('[data-tab="sessions"]')?.click();
-      await new Promise((r) => setTimeout(r, 30));
-      const codeInput = document.querySelector('#view-sessions [data-pair-code-input]');
+      const gate = document.getElementById('auth-first-gate');
+      const codeInput = gate.querySelector('[data-pair-code-input]');
       codeInput.focus();
       codeInput.value = '482';
       codeInput.dispatchEvent(new Event('input', { bubbles: true }));
-      // Trigger re-renders while focused — input focus & partial digits must survive (PWA.md §3.9)
-      document.querySelector('[data-status-filter="all"]')?.click();
+      window.__theoTestWs?.renderAll?.();
       await new Promise((r) => setTimeout(r, 30));
       const focusSurvived = document.activeElement === codeInput && codeInput.value === '482';
 
-      // Mock fetch locally inside page (zero external network traffic) to test 6-digit claim negative & concurrency locks
+      // Mock fetch locally inside page (zero external network traffic) to test 6-digit strictTotp claim locks & #auth_code= launch
       const origFetch = window.fetch;
       let claimCalls = 0;
+      let sawStrictTotp = false;
       let releaseSlowClaim = null;
       const samplePayload = {
         v: 1,
@@ -1485,6 +1476,7 @@ async function main() {
           claimCalls += 1;
           const body = JSON.parse(init?.body || '{}');
           if (body.app !== 'theo') throw new Error('THEO claim must scope app=theo');
+          if (body.strictTotp === true) sawStrictTotp = true;
           if (body.code === '000000') {
             return new Response(JSON.stringify({ ok: false, error: 'Invalid or expired 6-digit code' }), {
               status: 401,
@@ -1492,7 +1484,9 @@ async function main() {
             });
           }
           if (body.code === '482917') {
-            await new Promise((resolve) => { releaseSlowClaim = resolve; });
+            if (releaseSlowClaim === 'pending') {
+              await new Promise((resolve) => { releaseSlowClaim = resolve; });
+            }
             return new Response(JSON.stringify({ ok: true, bundle: validBundle }), {
               status: 200,
               headers: { 'Content-Type': 'application/json' }
@@ -1504,32 +1498,35 @@ async function main() {
 
       let result;
       try {
-        const submitBtn = document.querySelector('#view-sessions [data-pair-code-submit]');
+        const submitBtn = gate.querySelector('[data-pair-code-submit]');
         // 1) Short 3-digit code ('482') must be rejected client-side with 0 network calls
         submitBtn.click();
         await new Promise((r) => setTimeout(r, 30));
         const callsAfterShort = claimCalls;
 
-        // 2) Wrong 6-digit code ('000000') must reject cleanly & leave credentials empty
+        // 2) Wrong 6-digit code ('000000') must reject cleanly & leave credentials empty & gate locked
         codeInput.value = '000-000';
         submitBtn.click();
         await new Promise((r) => setTimeout(r, 50));
         const callsAfterWrong = claimCalls;
         const prefsAfterWrong = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+        const gateStillOpenOnWrong = !gate.hidden;
 
-        // 3) Double-click valid code ('482-917') while in-flight -> pairClaimInFlight lock allows only 1 request
+        // 3) Double-click valid code ('482-917') while in-flight -> pairClaimInFlight lock allows only 1 request & unlocks shell
+        releaseSlowClaim = 'pending';
         codeInput.value = '482-917';
         submitBtn.click();
         submitBtn.click();
         await new Promise((r) => setTimeout(r, 30));
         const callsDuringDoubleClick = claimCalls;
-        if (releaseSlowClaim) releaseSlowClaim();
+        if (typeof releaseSlowClaim === 'function') releaseSlowClaim();
+        releaseSlowClaim = null;
         await new Promise((r) => setTimeout(r, 60));
         const prefsAfterValid = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-        const cardGoneAfterPair = !document.querySelector('#view-sessions .quick-pair-card');
+        const gateHiddenAfterValid = Boolean(gate.hidden && !document.documentElement.classList.contains('auth-unpaired-boot'));
 
-        // 4) Reset prefs & test live hashchange #pair= ingestion + URL hash scrubbing + multi-line paste
-        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ theme: 'light', themeUserSet: true, activeTab: 'sessions' }));
+        // 4) Reset prefs to unpaired & verify #pair= hash is SCRUBBED and REJECTED, while #auth_code=482917 auto-unlocks
+        window.__theoTestWs?.clearPairingForTest?.();
         const hashPayload = { ...samplePayload, e: 'c'.repeat(64) };
         const hashBundle = btoa(JSON.stringify(hashPayload))
           .replace(/\\+/g, '-')
@@ -1538,9 +1535,15 @@ async function main() {
         location.hash = '#pair=' + hashBundle;
         await new Promise((r) => setTimeout(r, 60));
         const hashScrubbed = location.hash === '';
-        const prefsAfterHash = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+        const prefsAfterUnpairedPairHash = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+        const blockedUnpairedPairHash = !prefsAfterUnpairedPairHash.edgeAccessKey && !gate.hidden;
 
-        // 5) Multi-line mobile-pair-url.txt paste via manual link box
+        location.hash = '#auth_code=482917';
+        await new Promise((r) => setTimeout(r, 90));
+        const authCodeHashScrubbed = location.hash === '';
+        const gateUnlockedViaAuthCode = Boolean(gate.hidden);
+
+        // 5) Once ALREADY paired, multi-line mobile-pair-url.txt paste via Settings (#view-analytics) updates credentials cleanly
         const multiPayload = { ...samplePayload, e: 'd'.repeat(64) };
         const multiBundle = btoa(JSON.stringify(multiPayload))
           .replace(/\\+/g, '-')
@@ -1549,21 +1552,25 @@ async function main() {
         document.querySelector('[data-tab="analytics"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
         const tokInp = document.getElementById('input-pair-token');
-        tokInp.value = '=== Header ===\\nhttps://husseinbdeir.github.io/theo/#pair=' + multiBundle + '\\n$env:FOO=1';
+        tokInp.value = '=== Header ===\\nhttps://theo.husseinbdeir.workers.dev/#pair=' + multiBundle + '\\n$env:FOO=1';
         document.getElementById('btn-apply-pair-token')?.click();
         await new Promise((r) => setTimeout(r, 50));
         const prefsAfterMulti = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
         result = {
           focusSurvived,
+          sawStrictTotp,
           callsAfterShort,
           callsAfterWrong,
           emptyKeyAfterWrong: !prefsAfterWrong.edgeAccessKey,
+          gateStillOpenOnWrong,
           callsDuringDoubleClick,
           keyAfterValid: prefsAfterValid.edgeAccessKey,
-          cardGoneAfterPair,
+          gateHiddenAfterValid,
           hashScrubbed,
-          keyAfterHash: prefsAfterHash.edgeAccessKey,
+          blockedUnpairedPairHash,
+          authCodeHashScrubbed,
+          gateUnlockedViaAuthCode,
           keyAfterMulti: prefsAfterMulti.edgeAccessKey
         };
       } finally {
@@ -1574,16 +1581,20 @@ async function main() {
     })()`);
 
     assert.strictEqual(pairFlowRes.focusSurvived, true, 'Typing 6-digit code must preserve input focus across re-renders');
-    assert.strictEqual(pairFlowRes.callsAfterShort, 0, 'Short <6-digit code must not fire /pair/claim');
-    assert.strictEqual(pairFlowRes.callsAfterWrong, 1, 'Wrong 6-digit code must hit /pair/claim once');
+    assert.strictEqual(pairFlowRes.sawStrictTotp, true, 'claimSixDigitPairCode must send strictTotp: true');
+    assert.strictEqual(pairFlowRes.callsAfterShort, 0, 'Short <6-digit code must not fire /pair/totp-claim');
+    assert.strictEqual(pairFlowRes.callsAfterWrong, 1, 'Wrong 6-digit code must hit /pair/totp-claim once');
     assert.strictEqual(pairFlowRes.emptyKeyAfterWrong, true, 'Rejected 6-digit code must not persist credentials');
-    assert.strictEqual(pairFlowRes.callsDuringDoubleClick, 2, 'Duplicate click while /pair/claim in-flight must be blocked by pairClaimInFlight');
+    assert.strictEqual(pairFlowRes.gateStillOpenOnWrong, true, 'Rejected 6-digit code must keep #auth-first-gate open');
+    assert.strictEqual(pairFlowRes.callsDuringDoubleClick, 2, 'Duplicate click while /pair/totp-claim in-flight must be blocked by pairClaimInFlight');
     assert.strictEqual(pairFlowRes.keyAfterValid, 'b'.repeat(64), 'Valid 6-digit code must persist decoded edgeAccessKey');
-    assert.strictEqual(pairFlowRes.cardGoneAfterPair, true, '.quick-pair-card must disappear immediately once paired');
+    assert.strictEqual(pairFlowRes.gateHiddenAfterValid, true, '#auth-first-gate must hide immediately once paired');
     assert.strictEqual(pairFlowRes.hashScrubbed, true, 'hashchange #pair= must scrub secret fragment via history.replaceState');
-    assert.strictEqual(pairFlowRes.keyAfterHash, 'c'.repeat(64), 'hashchange #pair= must apply credentials immediately without reload');
-    assert.strictEqual(pairFlowRes.keyAfterMulti, 'd'.repeat(64), 'Multi-line mobile-pair-url.txt paste must decode cleanly');
-    console.log('[PASS] Adversarial #5: Unpaired onboarding, focus guard, 6-digit single-flight/401, hashchange #pair=, & multi-line paste');
+    assert.strictEqual(pairFlowRes.blockedUnpairedPairHash, true, 'Unpaired #pair= must be rejected and keep #auth-first-gate open');
+    assert.strictEqual(pairFlowRes.authCodeHashScrubbed, true, 'hashchange #auth_code= must scrub launch fragment');
+    assert.strictEqual(pairFlowRes.gateUnlockedViaAuthCode, true, '#auth_code= from Authenticator must auto-claim & unlock gate');
+    assert.strictEqual(pairFlowRes.keyAfterMulti, 'd'.repeat(64), 'Multi-line mobile-pair-url.txt paste on paired device must decode cleanly');
+    console.log('[PASS] Adversarial #5: Authenticator-only #auth-first-gate, strictTotp, focus guard, unpaired #pair= block, & #auth_code= unlock');
 
     // Adversarial Check #6: Red-Team C-1 (partial #pair= exfil block), H-1 (unauthed /api/ping), & H-2 (PIN-locked #pair= deferral)
     await evalJs(`(() => {
@@ -1663,11 +1674,12 @@ async function main() {
       };
       try {
         document.querySelector('[data-tab="sessions"]')?.click();
-        document.getElementById('mobile-sync-btn')?.click();
+        await window.__theoTestWs?.syncData?.({ toast: true, force: true });
         await new Promise((r) => setTimeout(r, 90));
         return {
           pingHitCount,
           cardStillVisible: Boolean(document.querySelector('#view-sessions .quick-pair-card')),
+          gateStillOpen: !document.getElementById('auth-first-gate')?.hidden,
           mobPill: document.getElementById('mobile-conn-text')?.textContent || ''
         };
       } finally {
@@ -1677,9 +1689,10 @@ async function main() {
     })()`);
     assert.ok(h1Check.pingHitCount >= 1, 'probeLocalBridge must hit mocked /api/ping');
     assert.strictEqual(h1Check.cardStillVisible, true, 'Unauthenticated /api/ping must NOT hide .quick-pair-card (H-1)');
+    assert.strictEqual(h1Check.gateStillOpen, true, 'Unauthenticated /api/ping must keep #auth-first-gate open (H-1)');
     assert.strictEqual(h1Check.mobPill, 'Pair Device', 'Unauthenticated /api/ping must keep Pair Device pill (H-1)');
 
-    // H-2: Boot with PIN lock active AND #pair= fragment -> URL hash scrubbed immediately, credentials deferred until PIN unlock
+    // H-2: Boot with PIN lock active on already-paired device AND #pair= fragment -> URL hash scrubbed immediately, credentials deferred until PIN unlock
     const pinPairBundle = Buffer.from(
       JSON.stringify({
         v: 1,
@@ -1696,12 +1709,14 @@ async function main() {
       .replace(/\//g, '_')
       .replace(/=+$/g, '');
     await evalJs(`(() => {
+      sessionStorage.removeItem('__theo_test_enforce_auth_gate');
       localStorage.removeItem('theo_remote_pin_hash_v1');
       localStorage.setItem('theo_remote_pin_v1', '2468');
       localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
         theme: 'light',
         themeUserSet: true,
-        activeTab: 'sessions'
+        activeTab: 'sessions',
+        edgeAccessKey: '1'.repeat(64)
       }));
     })()`);
     await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&pinboot=1#pair=${pinPairBundle}` }, sessionId);
@@ -1718,7 +1733,7 @@ async function main() {
       return {
         hashWhileLocked,
         overlayLocked,
-        emptyWhileLocked: !prefsWhileLocked.edgeAccessKey && !prefsWhileLocked.cloudKey,
+        emptyWhileLocked: prefsWhileLocked.edgeAccessKey === '1'.repeat(64) && !prefsWhileLocked.cloudKey,
         keyAfterUnlock: prefsAfterUnlock.edgeAccessKey,
         cloudKeyAfterUnlock: prefsAfterUnlock.cloudKey
       };

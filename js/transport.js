@@ -4542,6 +4542,7 @@
     if (connModal && !connModal.hidden) {
       renderConnModal();
     }
+    S.syncAuthFirstGateUi?.();
     const notifModal = S.$('notif-modal');
     if (notifModal && !notifModal.hidden) {
       S.renderNotifModal();
@@ -4574,6 +4575,60 @@
       .replace(/\/+$/, '');
   }
 
+  function encodePairTokenString(payload) {
+    try {
+      return btoa(JSON.stringify({
+        v: 1, u: payload.cloudUrl || '', k: payload.cloudKey || '',
+        e: payload.edgeAccessKey || '', r: payload.edgeRelayUrl || '',
+        p: Number(payload.port || 4318) || 4318
+      })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    } catch { return ''; }
+  }
+
+  function isDevicePaired() {
+    const isLoopback = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    if (isLoopback && S.isHeadlessBrowser && !window.__THEO_TEST_ENFORCE_AUTH_GATE) return true;
+    return Boolean(hasAnyPairingCredentials());
+  }
+
+  function syncAuthFirstGateUi() {
+    const gate = S.$('auth-first-gate');
+    const pinOverlay = S.$('pin-overlay');
+    const pinLocked = Boolean(pinOverlay && !pinOverlay.hidden);
+    const paired = isDevicePaired();
+    document.documentElement.classList.toggle('auth-unpaired-boot', !paired);
+    if (gate) {
+      gate.hidden = paired || pinLocked;
+    }
+    const appShell = S.$('app-shell');
+    if (appShell && !pinLocked) {
+      appShell.inert = !paired;
+    }
+  }
+
+  function consumeHashAuthCodeIfPresent(triggerClaim = false) {
+    try {
+      const hash = String(location.hash || '');
+      const m = hash.match(/(?:^#|&)auth_code=(\d{6})(?:&|$)/i);
+      if (!m) return '';
+      const stripped = hash
+        .replace(/^#/, '')
+        .split('&')
+        .filter((part) => part && !/^auth_code=/i.test(part) && !/^auth_email=/i.test(part))
+        .join('&');
+      history.replaceState(history.state || null, '', location.pathname + (location.search || '') + (stripped ? '#' + stripped : ''));
+      const code = m[1];
+      if (triggerClaim && !isDevicePaired()) {
+        const inp = S.$('auth-first-gate')?.querySelector('[data-pair-code-input]');
+        if (inp) inp.value = code;
+        claimSixDigitPairCode(code).catch(() => {});
+      }
+      return code;
+    } catch {
+      return '';
+    }
+  }
+
   async function finalizeInteractivePairSuccess(parsed) {
     stopPushPairChallenge();
     if (!S.applyPairPayloadToPrefs(parsed)) return false;
@@ -4588,6 +4643,7 @@
     }
     closeConnModal();
     updateConnectionBanner();
+    S.syncAuthFirstGateUi?.();
     S.renderAll();
     S.showToast('✓ Device paired & connected to THEO Fleet');
     return true;
@@ -4595,9 +4651,22 @@
 
   async function claimSixDigitPairCode(rawCode) {
     if (pairClaimInFlight) return false;
+    const gateErr = S.$('auth-first-gate-error');
+    const setGateErr = (msg) => {
+      if (!gateErr) return;
+      if (msg) {
+        gateErr.textContent = msg;
+        gateErr.hidden = false;
+      } else {
+        gateErr.textContent = '';
+        gateErr.hidden = true;
+      }
+    };
     const digits = String(rawCode || '').replace(/\D+/g, '');
     if (digits.length !== 6) {
-      S.showToast('Enter the 6-digit Authenticator or PC pairing code');
+      const msg = 'Enter the 6-digit Authenticator code';
+      setGateErr(msg);
+      S.showToast(msg);
       return false;
     }
     if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) {
@@ -4610,6 +4679,7 @@
       return false;
     }
     pairClaimInFlight = true;
+    setGateErr('');
     let timer = null;
     try {
       const ctrl = new AbortController();
@@ -4617,22 +4687,29 @@
       const res = await fetch(`${httpBase}/pair/totp-claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ app: 'theo', code: digits }),
+        body: JSON.stringify({ app: 'theo', code: digits, strictTotp: true }),
         signal: ctrl.signal
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok || !data?.bundle) {
-        S.showToast(data?.error || 'Invalid or expired 6-digit code');
+        const msg = data?.error || 'Invalid or expired 6-digit code';
+        setGateErr(msg);
+        S.showToast(msg);
         return false;
       }
       const parsed = S.decodePairTokenString(data.bundle);
       if (!parsed) {
-        S.showToast('Invalid pairing bundle returned by relay');
+        const msg = 'Invalid pairing bundle returned by relay';
+        setGateErr(msg);
+        S.showToast(msg);
         return false;
       }
+      setGateErr('');
       return await finalizeInteractivePairSuccess(parsed);
     } catch {
-      S.showToast('Could not reach Edge Relay — check internet connection');
+      const msg = 'Could not reach Edge Relay — check internet connection';
+      setGateErr(msg);
+      S.showToast(msg);
       return false;
     } finally {
       if (timer) clearTimeout(timer);
@@ -6227,6 +6304,9 @@
     },
     cleanTargetThreadId,
     clearActiveFleetSetupQr,
+    consumeHashAuthCodeIfPresent,
+    isDevicePaired,
+    syncAuthFirstGateUi,
     closeAccountSignInModal,
     closeConnModal,
     cloudCfg,
@@ -6238,6 +6318,7 @@
     dispatchRemoteCommand,
     downloadPcSetupLauncher,
     emitPrewarmHint,
+    encodePairTokenString,
     encodeQrCodeSvg,
     encryptTheoFleetQrUri,
     enrollFleetAuthenticatorQr,

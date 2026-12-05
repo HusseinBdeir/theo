@@ -581,22 +581,6 @@
     }
   }
 
-  function encodePairTokenString(payload) {
-    try {
-      const json = JSON.stringify({
-        v: 1,
-        u: payload.cloudUrl || '',
-        k: payload.cloudKey || '',
-        e: payload.edgeAccessKey || '',
-        r: payload.edgeRelayUrl || '',
-        p: Number(payload.port || 4318) || 4318
-      });
-      return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    } catch {
-      return '';
-    }
-  }
-
   function applyPairPayloadToPrefs(parsed) {
     if (!parsed || (!parsed.cloudKey && !parsed.edgeAccessKey)) return false;
     if (parsed.cloudKey) {
@@ -641,32 +625,30 @@
     try {
       if (!location.hash || !/pair=/i.test(location.hash)) return false;
       const parsedBootPair = decodePairTokenString(location.hash);
-      const cleanHashUrl = location.pathname + (location.search || '');
-      history.replaceState(history.state || null, '', cleanHashUrl);
+      history.replaceState(history.state || null, '', location.pathname + (location.search || ''));
       if (!parsedBootPair) return false;
+      if (!S.isDevicePaired?.() && !isSessionCurrentlyPinLocked()) {
+        const err = $('auth-first-gate-error');
+        if (err) { err.textContent = 'First-time access requires your 6-digit Authenticator code.'; err.hidden = false; }
+        showToast('First-time access requires your 6-digit Authenticator code');
+        return false;
+      }
       if (isSessionCurrentlyPinLocked()) {
-        pendingPinPairPayload = parsedBootPair;
+        if (prefs && (prefs.edgeAccessKey || (prefs.cloudUrl && prefs.cloudKey))) pendingPinPairPayload = parsedBootPair;
         return false;
       }
       applyPairPayloadToPrefs(parsedBootPair);
+      S.syncAuthFirstGateUi?.();
       if (triggerLiveConnect) {
-        S.refreshCloudConfig();
-        S.resetTransportsForFreshPairing();
+        S.refreshCloudConfig(); S.resetTransportsForFreshPairing();
         const targetEdge = prefs.edgeRelayUrl || S.discoveredEdgeUrl || S.DEFAULT_EDGE_RELAY_URL;
-        if (!isHeadlessBrowser && targetEdge) {
-          S.connectEdgeWs(targetEdge).catch(() => {});
-        }
-        if (!isHeadlessBrowser) {
-          S.syncData({ force: true, toast: true }).catch(() => {});
-        }
-        S.updateConnectionBanner();
-        renderAll();
+        if (!isHeadlessBrowser && targetEdge) S.connectEdgeWs(targetEdge).catch(() => {});
+        if (!isHeadlessBrowser) S.syncData({ force: true, toast: true }).catch(() => {});
+        S.updateConnectionBanner(); renderAll();
         showToast('✓ Device paired & connected to THEO Fleet');
       }
       return true;
-    } catch {
-      return false;
-    }
+    } catch { return false; }
   }
 
   const THEO_CF_MIGRATE_URL = 'https://theo.husseinbdeir.workers.dev/';
@@ -878,6 +860,7 @@
     return { ok: true, oldPushDeviceId, importedKeys };
   }
 
+  const bootAuthLaunchCode = S.consumeHashAuthCodeIfPresent ? S.consumeHashAuthCodeIfPresent(false) : '';
   ingestLocationPairHash(false);
   const bootMigRes = parseTheoHashMigrationSync();
 
@@ -3939,7 +3922,6 @@
     decodePairTokenString,
     defaultAgyModelId,
     defaultClaudeModelId,
-    encodePairTokenString,
     extractClaudeModeFields,
     formatQuotaResetLine,
     getEffectiveClaudePermissionMode,
@@ -6974,6 +6956,10 @@
           }
           const parsedClip = decodePairTokenString(clipText);
           if (parsedClip) {
+            if (!S.isDevicePaired?.() && !isSessionCurrentlyPinLocked()) {
+              showToast('First-time access requires your 6-digit Authenticator code');
+              return;
+            }
             await S.finalizeInteractivePairSuccess(parsedClip);
             return;
           }
@@ -7010,6 +6996,10 @@
           showToast('Invalid #pair= URL or Access Key');
           return;
         }
+        if (!S.isDevicePaired?.() && !isSessionCurrentlyPinLocked()) {
+          showToast('First-time access requires your 6-digit Authenticator code');
+          return;
+        }
         await S.finalizeInteractivePairSuccess(parsed);
         return;
       }
@@ -7019,13 +7009,7 @@
         let pairUrl = info?.pairUrl || info?.mobilePairUrl || '';
         if (!pairUrl) {
           S.refreshCloudConfig();
-          const tok = encodePairTokenString({
-            cloudUrl: S.cloudCfg.url,
-            cloudKey: S.cloudCfg.key,
-            edgeAccessKey: S.cloudCfg.edgeAccessKey,
-            edgeRelayUrl: prefs.edgeRelayUrl || S.discoveredEdgeUrl,
-            port: S.cloudCfg.port
-          });
+          const tok = S.encodePairTokenString({ cloudUrl: S.cloudCfg.url, cloudKey: S.cloudCfg.key, edgeAccessKey: S.cloudCfg.edgeAccessKey, edgeRelayUrl: prefs.edgeRelayUrl || S.discoveredEdgeUrl, port: S.cloudCfg.port });
           if (tok) pairUrl = `https://theo.husseinbdeir.workers.dev/#pair=${tok}`;
         }
         if (!pairUrl) {
@@ -7046,16 +7030,8 @@
         let cmd = info?.workstationCmd || info?.workstationBootstrapPs1 || '';
         if (!cmd) {
           S.refreshCloudConfig();
-          const tok = encodePairTokenString({
-            cloudUrl: S.cloudCfg.url,
-            cloudKey: S.cloudCfg.key,
-            edgeAccessKey: S.cloudCfg.edgeAccessKey,
-            edgeRelayUrl: prefs.edgeRelayUrl || S.discoveredEdgeUrl,
-            port: S.cloudCfg.port
-          });
-          cmd = tok
-            ? `$env:THEO_PAIR_TOKEN='${tok}'; irm https://theo.husseinbdeir.workers.dev/install.ps1 | iex`
-            : `irm https://theo.husseinbdeir.workers.dev/install.ps1 | iex`;
+          const tok = S.encodePairTokenString({ cloudUrl: S.cloudCfg.url, cloudKey: S.cloudCfg.key, edgeAccessKey: S.cloudCfg.edgeAccessKey, edgeRelayUrl: prefs.edgeRelayUrl || S.discoveredEdgeUrl, port: S.cloudCfg.port });
+          cmd = tok ? `$env:THEO_PAIR_TOKEN='${tok}'; irm https://theo.husseinbdeir.workers.dev/install.ps1 | iex` : `irm https://theo.husseinbdeir.workers.dev/install.ps1 | iex`;
         }
         try {
           await navigator.clipboard.writeText(cmd);
@@ -7080,6 +7056,10 @@
           return;
         }
         if ($('input-pair-token')) $('input-pair-token').value = '';
+        if (!S.isDevicePaired?.() && !isSessionCurrentlyPinLocked()) {
+          showToast('First-time access requires your 6-digit Authenticator code');
+          return;
+        }
         await S.finalizeInteractivePairSuccess(parsed);
         return;
       }
@@ -8247,9 +8227,7 @@
       }
     });
 
-    window.addEventListener('hashchange', () => {
-      ingestLocationPairHash(true);
-    });
+    window.addEventListener('hashchange', () => { S.consumeHashAuthCodeIfPresent?.(true); ingestLocationPairHash(true); });
 
     window.addEventListener('popstate', (ev) => {
       if (isPinLocked()) return;
@@ -8550,7 +8528,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=142', { updateViaCache: 'none' })
+        .register('sw.js?v=143', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8709,6 +8687,12 @@
     applyPlatformShortcutLabels();
     restoreSidebarSections();
     initPinLock();
+    S.syncAuthFirstGateUi?.();
+    if (bootAuthLaunchCode && !S.isDevicePaired?.() && !isSessionCurrentlyPinLocked()) {
+      const gateInp = $('auth-first-gate')?.querySelector('[data-pair-code-input]');
+      if (gateInp) gateInp.value = bootAuthLaunchCode;
+      S.claimSixDigitPairCode(bootAuthLaunchCode).catch(() => {});
+    }
     loadPersonalLedgerFromLocal();
     bindEvents();
     if (bootTheoMigrateErrorReason) {
@@ -8918,13 +8902,7 @@
     }
   }
 
-  Object.assign(S, {
-    isThirdPartyQuotaBar,
-    renderAll,
-    switchTab
-  });
-
-
+  Object.assign(S, { isThirdPartyQuotaBar, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {
@@ -8944,6 +8922,12 @@
             getNewDraftModelOverride: () => S.newDraftModelOverride || null,
             getPrefs: () => S.prefs
           }),
+          renderAll: () => renderAll(),
+          syncData: (opts) => S.syncData?.(opts),
+          clearPairingForTest: () => {
+            prefs.edgeAccessKey = ''; prefs.cloudKey = ''; prefs.cloudUrl = '';
+            saveJson(STORAGE_KEYS.PREFS, prefs); S.refreshCloudConfig(); S.syncAuthFirstGateUi?.();
+          },
           setRenderFault: (surface, msg) => {
             if (msg) testRenderFaults.set(String(surface), String(msg));
             else testRenderFaults.delete(String(surface));
