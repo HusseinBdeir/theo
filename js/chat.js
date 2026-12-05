@@ -2043,13 +2043,25 @@
     S.showToast?.(`Antigravity mode: ${next === 'plan' ? 'Plan' : 'Orchestrator'}`);
   }
 
-  async function submitQuickPromptToSession(sessionId, provKey, promptText) {
+  async function submitQuickPromptToSession(sessionId, provKey, promptText, opts = {}) {
     const cleanTid = S.cleanTargetThreadId(sessionId);
     const text = String(promptText || '').trim();
     if (!cleanTid || !text) return false;
     const provider = provKey === 'claude' ? 'claude' : 'antigravity';
     const activeRow = (S.appState?.rows || []).find((r) => r && r.id === cleanTid) || null;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, false);
+    const prevRowSnap = activeRow
+      ? {
+          pendingQuestion: activeRow.pendingQuestion,
+          status: activeRow.status,
+          statusLabel: activeRow.statusLabel,
+          dot: activeRow.dot,
+          category: activeRow.category,
+          at: activeRow.at,
+          lastWorkedAt: activeRow.lastWorkedAt
+        }
+      : null;
+    const hadThreadBefore = Boolean(S.threadsCache[cleanTid]);
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const workedNowMs = Date.now();
     if (activeRow) {
@@ -2083,9 +2095,20 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       prompt: text,
-      ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {})
+      ...(provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
     });
     if (res && res.ok === false) {
+      if (activeRow && prevRowSnap) {
+        Object.assign(activeRow, prevRowSnap);
+      }
+      if (!hadThreadBefore) {
+        delete S.threadsCache[cleanTid];
+      } else if (S.threadsCache[cleanTid] && Array.isArray(S.threadsCache[cleanTid].messages)) {
+        S.threadsCache[cleanTid].messages = S.threadsCache[cleanTid].messages.filter((m) => m && m.id !== optMsgId);
+      }
+      opts.onRollback?.();
+      S.persistCache();
+      S.renderAll();
       S.showToast?.(res.error || 'Failed to send prompt');
       return false;
     }
@@ -2442,7 +2465,7 @@
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
-    if (voiceRecInstance || voiceDrainingRec) {
+    if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) {
       if (S.isPinLocked?.()) {
         stopVoiceDictation({ abortImmediately: true });
       } else if (String(S.prefs.selectedThreadId || '') !== voiceBoundThreadId) {
@@ -3741,7 +3764,9 @@
     const allNums = [...barVals, ...lineVals];
     if (!allNums.length) return null;
     const count = Math.max(xCats.length, barVals.length, lineVals.length, 1);
-    const maxVal = Math.max(1, ...allNums);
+    const maxVal = Math.max(0, ...allNums);
+    const minVal = Math.min(0, ...allNums);
+    const span = Math.max(1, maxVal - minVal);
     const w = 540;
     const h = 210;
     const padL = 44;
@@ -3750,19 +3775,23 @@
     const padB = 34;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
+    const zeroY = padT + (maxVal / span) * plotH;
+    const yForVal = (val) => padT + ((maxVal - val) / span) * plotH;
     const slotW = plotW / count;
     const barsHtml = barVals.map((val, i) => {
-      const bh = Math.max(2, (val / maxVal) * plotH);
+      const targetY = yForVal(val);
+      const bh = Math.max(2, Math.abs(targetY - zeroY));
       const bw = Math.min(34, slotW * 0.54);
       const bx = padL + i * slotW + (slotW - bw) / 2;
-      const by = padT + plotH - bh;
-      return `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="3" fill="var(--steel)" fill-opacity="0.78"/><text x="${bx + bw / 2}" y="${Math.max(12, by - 4)}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">${val}</text>`;
+      const by = val >= 0 ? Math.min(zeroY - bh, targetY) : zeroY;
+      const lblY = val >= 0 ? Math.max(12, by - 4) : Math.min(padT + plotH + 11, by + bh + 11);
+      return `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="3" fill="var(--steel)" fill-opacity="0.78"/><text x="${bx + bw / 2}" y="${lblY}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">${val}</text>`;
     }).join('');
     let lineHtml = '';
     if (lineVals.length) {
-      const pts = lineVals.map((val, i) => `${padL + i * slotW + slotW / 2},${padT + plotH - (val / maxVal) * plotH}`);
+      const pts = lineVals.map((val, i) => `${padL + i * slotW + slotW / 2},${yForVal(val)}`);
       lineHtml = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" points="${pts.join(' ')}"/>` +
-        lineVals.map((val, i) => `<circle cx="${padL + i * slotW + slotW / 2}" cy="${padT + plotH - (val / maxVal) * plotH}" r="3.5" fill="var(--amber)"/>`).join('');
+        lineVals.map((val, i) => `<circle cx="${padL + i * slotW + slotW / 2}" cy="${yForVal(val)}" r="3.5" fill="var(--amber)"/>`).join('');
     }
     const xLbls = Array.from({ length: count }, (_, i) => {
       const lx = padL + i * slotW + slotW / 2;
@@ -3770,7 +3799,7 @@
       return `<text x="${lx}" y="${h - 12}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">${S.esc(lbl.slice(0, 12))}</text>`;
     }).join('');
     const titleEl = title ? `<text x="${w / 2}" y="18" text-anchor="middle" fill="var(--text-heading)" font-size="12" font-weight="600">${S.esc(title)}</text>` : '';
-    const axes = `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1.2"/><line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1.2"/>`;
+    const axes = `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1.2"/><line x1="${padL}" y1="${zeroY}" x2="${w - padR}" y2="${zeroY}" stroke="var(--border-subtle)" stroke-width="1.2"/>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="XY Chart">${titleEl}${axes}${barsHtml}${lineHtml}${xLbls}</svg>`;
   }
 
@@ -4439,7 +4468,12 @@
         const sessId = proceedBtn.getAttribute('data-sess-id') || S.prefs.selectedThreadId || '';
         const prov = proceedBtn.getAttribute('data-prov') || 'antigravity';
         if (artKey) resolvedPlanArtifactKeys.add(artKey);
-        submitQuickPromptToSession(sessId, prov, 'Proceed with the plan.');
+        submitQuickPromptToSession(sessId, prov, 'Proceed with the plan.', {
+          forceMode: 'orchestrator',
+          onRollback: () => {
+            if (artKey) resolvedPlanArtifactKeys.delete(artKey);
+          }
+        });
         return;
       }
       const changesBtn = ev.target?.closest?.('[data-artifact-changes]');
@@ -4959,7 +4993,7 @@
     const inp = S.$('composer-input');
     const add = String(text || '');
     if (!inp || !add.trim()) return inp;
-    if (voiceRecInstance || voiceDrainingRec) {
+    if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) {
       stopVoiceDictation({ abortImmediately: true });
     }
     const cur = String(inp.value || '');
@@ -6169,6 +6203,7 @@
     voiceMediaStream = stream;
     voiceMediaRecorder = rec;
     voiceMediaChunks = [];
+    voiceBoundThreadId = String(S.prefs.selectedThreadId || '');
     voiceMediaMime = String(rec.mimeType || chosenMime || 'audio/webm');
 
     rec.ondataavailable = (ev) => {
@@ -7239,7 +7274,7 @@
       !inp ||
       S.isPinLocked?.() ||
       S.isNewSessionMode?.() ||
-      Boolean(voiceRecInstance || voiceDrainingRec)
+      Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing)
     ) {
       applyComposerSuggestionDom('', [], '', '', defaultPh);
       return;
@@ -7399,7 +7434,7 @@
   }
 
   function handleComposerSuggestKeydown(e) {
-    if (!e || S.isPinLocked?.() || Boolean(voiceRecInstance || voiceDrainingRec)) return false;
+    if (!e || S.isPinLocked?.() || Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing)) return false;
     if (e.isComposing || e.keyCode === 229) return false;
     const plusMenu = S.$('composer-plus-menu');
     const plusOpen = Boolean(plusMenu && !plusMenu.hidden);
@@ -7435,6 +7470,33 @@
     return false;
   }
 
+  function hydrateQueuedClientAttachments(srvQ, locQ) {
+    const srvAtts = Array.isArray(srvQ?.attachments) ? srvQ.attachments : [];
+    if (
+      locQ &&
+      !locQ.cancelledUntil &&
+      locQ.prompt === srvQ?.prompt &&
+      Array.isArray(locQ.clientAttachments) &&
+      locQ.clientAttachments.length
+    ) {
+      return locQ.clientAttachments.map((a, idx) => ({
+        ...a,
+        ...(srvAtts[idx]?.stagedFile && !a.stagedFile ? { stagedFile: srvAtts[idx].stagedFile } : {})
+      }));
+    }
+    return srvAtts.map((a, idx) => ({
+      id: a?.id || `qatt-${Date.now()}-${idx}`,
+      name: String(a?.name || 'attachment'),
+      mime: String(a?.mime || 'application/octet-stream'),
+      size: Number(a?.size || 0),
+      sizeLabel: a?.sizeLabel || fmtFileBytes(Number(a?.size || 0)),
+      kind: /^image\//i.test(String(a?.mime || '')) ? 'image' : 'file',
+      dataUrl: a?.dataUrl || '',
+      textContent: a?.textContent || '',
+      ...(a?.stagedFile ? { stagedFile: String(a.stagedFile) } : {})
+    }));
+  }
+
   function getQueuedFollowUpForSession(sessionId) {
     const sid = String(sessionId || '').trim();
     if (!sid || sid === '__new__' || sid.startsWith('draft-')) return null;
@@ -7452,10 +7514,15 @@
       }
     }
     if (srv && srv.prompt) {
-      if (loc && !loc.cancelledUntil && Number(loc.updatedAt || 0) <= Number(srv.updatedAt || 0)) {
+      const useLocal = Boolean(loc && !loc.cancelledUntil && Number(loc.updatedAt || 0) > Number(srv.updatedAt || 0));
+      if (loc && !useLocal && (!Array.isArray(loc.clientAttachments) || !loc.clientAttachments.length || loc.prompt !== srv.prompt)) {
         localQueuedFollowUpsBySession.delete(sid);
       }
-      return loc && !loc.cancelledUntil && Number(loc.updatedAt || 0) > Number(srv.updatedAt || 0) ? loc : srv;
+      const chosen = useLocal ? loc : srv;
+      return {
+        ...chosen,
+        clientAttachments: hydrateQueuedClientAttachments(chosen, loc)
+      };
     }
     if (loc && !loc.cancelledUntil && loc.prompt && Date.now() - Number(loc.optimisticAt || 0) < 8000) {
       return loc;
@@ -7645,13 +7712,17 @@
     const provider = q.provider || row?.provider || S.threadsCache[sid]?.provider || 'antigravity';
     const modelCfg = S.getEffectiveSessionModelConfig(row, provider, false);
     const promptText = String(q.prompt || '');
-    const promptAttachments = Array.isArray(q.attachments) ? q.attachments : [];
+    const promptAttachments = (Array.isArray(q.attachments) && q.attachments.length ? q.attachments : q.clientAttachments || [])
+      .filter((a) => a && a.kind !== 'repo')
+      .map((a) => ({
+        name: a.name,
+        mime: a.mime || '',
+        size: Number(a.size || 0),
+        dataUrl: a.dataUrl || '',
+        textContent: a.textContent || '',
+        ...(a.stagedFile ? { stagedFile: a.stagedFile } : {})
+      }));
     const agyMode = q.mode || (provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
-
-    if (row) delete row.queuedFollowUp;
-    if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
-    localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
-    await S.cancelQueuedFollowUpPrompt({ id: sid, threadId: sid });
 
     const res = await S.dispatchRemoteCommand({
       type: 'send',
@@ -7660,19 +7731,23 @@
       provider,
       forceInterrupt: true,
       ...(agyMode ? { mode: agyMode } : {}),
-      model: q.model || modelCfg.cliModel,
+      model: q.cliModel || q.model || modelCfg.cliModel,
       effort: q.effort || modelCfg.effort,
-      displayModel: q.displayModel || modelCfg.displayLabel,
+      displayModel: q.displayModel || q.model || modelCfg.displayLabel,
       prompt: promptText,
       attachments: promptAttachments,
       newSession: false
     });
     if (res && res.ok === false) {
-      localQueuedFollowUpsBySession.set(sid, { ...q, updatedAt: Date.now(), optimisticAt: Date.now() });
       updateComposerActionButton();
       S.showToast?.(res.error || 'Failed to send queued follow-up');
       return;
     }
+    if (row) delete row.queuedFollowUp;
+    if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
+    localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
+    S.persistCache?.();
+    S.cancelQueuedFollowUpPrompt({ id: sid, threadId: sid }).catch(() => {});
     updateComposerActionButton();
     S.showToast?.('Queued follow-up sent');
     if (res?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
@@ -7735,7 +7810,8 @@
       mime: f.mime,
       size: f.size,
       dataUrl: f.dataUrl || '',
-      textContent: f.textContent || ''
+      textContent: f.textContent || '',
+      ...(f.stagedFile ? { stagedFile: f.stagedFile } : {})
     }));
     if (fileRefs.length > 0 && (!liveWsPre && (!S.isHeadlessBrowser || window.__THEO_TEST_FORCE_TRANSPORT_MODE === 'cloud'))) {
       preparedFileAttachments = S.compactAttachmentsForCloudFallback(preparedFileAttachments);
@@ -7806,8 +7882,10 @@
       const qEntry = {
         prompt: text,
         attachments: preparedFileAttachments,
+        clientAttachments: sentAttachments,
         provider,
         ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        cliModel: modelCfg.cliModel,
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -7855,9 +7933,19 @@
         return;
       }
       const savedQ = qRes?.out?.queuedFollowUp || qRes?.queuedFollowUp || qEntry;
-      localQueuedFollowUpsBySession.set(targetId, { ...savedQ, optimisticAt: Date.now() });
-      if (targetRow) targetRow.queuedFollowUp = { ...savedQ };
-      if (targetDetail) targetDetail.queuedFollowUp = { ...savedQ };
+      const savedWithClientAtts = {
+        ...savedQ,
+        clientAttachments: sentAttachments.map((a, idx) => ({
+          ...a,
+          ...(savedQ?.attachments?.[idx]?.stagedFile && !a.stagedFile
+            ? { stagedFile: savedQ.attachments[idx].stagedFile }
+            : {})
+        })),
+        optimisticAt: Date.now()
+      };
+      localQueuedFollowUpsBySession.set(targetId, savedWithClientAtts);
+      if (targetRow) targetRow.queuedFollowUp = { ...savedWithClientAtts };
+      if (targetDetail) targetDetail.queuedFollowUp = { ...savedWithClientAtts };
       S.persistCache();
       updateComposerActionButton();
       S.showToast('Queued follow-up for next turn');
@@ -9077,7 +9165,12 @@
           const q = getQueuedFollowUpForSession(sid);
           if (q && q.prompt) {
             const draftKey = resolveComposerDraftKey(currentComposerDraftKey());
-            mergeIntoComposerDraft(draftKey, q.prompt, Array.isArray(q.attachments) ? q.attachments : []);
+            const editAtts = Array.isArray(q.clientAttachments) && q.clientAttachments.length
+              ? q.clientAttachments
+              : Array.isArray(q.attachments)
+                ? q.attachments
+                : [];
+            mergeIntoComposerDraft(draftKey, q.prompt, editAtts);
           }
           clearQueuedFollowUpSlot(sid);
           const inp = S.$('composer-input');
