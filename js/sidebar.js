@@ -4287,6 +4287,7 @@
     getFilteredTranscriptHits,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
+    getRawSessionReleaseMark,
     getSessionReleaseMark,
     isRowOpenInSmartFold,
     isSessionCreatedGroup,

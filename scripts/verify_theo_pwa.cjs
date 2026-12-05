@@ -9415,7 +9415,7 @@ async function main() {
       assert.strictEqual(shellAndRename.titleAttrCount, 0, 'Zero native [title] attributes allowed');
       assert.strictEqual(shellAndRename.overflowDesktop, 0, '0px horizontal overflow on desktop');
 
-      // 3. Mobile (390x844) cold boot lands on Pulse + 5th dock tab labeled Settings + 0px overflow + .chat-header-main visible on Chat
+      // 3. Mobile (390x844) cold boot lands on Pulse + 5th dock tab labeled Settings + 0px overflow + unified Phase 1 Workbench topbar on Chat
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
       await evalJs(`localStorage.removeItem('theo_remote_prefs_v1')`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
@@ -9423,25 +9423,39 @@ async function main() {
       const mobileColdBoot = await evalJs(`(async () => {
         const dockAnalyticsLbl = document.querySelector('#mobile-bottom-dock [data-tab="analytics"]')?.textContent?.trim() || '';
         const pulseActive = Boolean(document.getElementById('view-pulse')?.classList.contains('active'));
+        const mobBarPulse = document.querySelector('.mobile-topbar');
+        const mobBarPulseVisible = Boolean(mobBarPulse && getComputedStyle(mobBarPulse).display !== 'none' && mobBarPulse.getBoundingClientRect().height > 0);
         const overflowPulse = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
         document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 60));
         const hdrShown = (id) => {
           const el = document.getElementById(id);
           return Boolean(el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none');
         };
-        const mobileHeaderVisible = hdrShown('chat-session-title') && hdrShown('btn-chat-quick-switch');
+        const mobBarChatHidden = Boolean(mobBarPulse && (getComputedStyle(mobBarPulse).display === 'none' || mobBarPulse.getBoundingClientRect().height === 0));
+        const topbarRect = document.getElementById('ide-workbench-topbar')?.getBoundingClientRect();
+        const unifiedTopbarOk = Boolean(topbarRect && topbarRect.height > 0 && topbarRect.height <= 36);
+        const dupHeaderHidden = !hdrShown('chat-session-title') && !hdrShown('btn-chat-quick-switch');
+        const moreBtnVisible = hdrShown('btn-chat-more');
         const overflowMobile = Math.max(overflowPulse, Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
         return {
           pulseActive,
+          mobBarPulseVisible,
+          mobBarChatHidden,
+          unifiedTopbarOk,
           dockAnalyticsLbl,
-          mobileHeaderVisible,
+          dupHeaderHidden,
+          moreBtnVisible,
           overflowMobile
         };
       })()`);
       assert.strictEqual(mobileColdBoot.pulseActive, true, 'Mobile (390x844) cold boot must open #view-pulse.active');
+      assert.strictEqual(mobileColdBoot.mobBarPulseVisible, true, 'Mobile Pulse must display slim .mobile-topbar');
+      assert.strictEqual(mobileColdBoot.mobBarChatHidden, true, 'Mobile Workbench must collapse .mobile-topbar');
+      assert.strictEqual(mobileColdBoot.unifiedTopbarOk, true, 'Mobile Workbench must use single 34px #ide-workbench-topbar');
       assert.ok(mobileColdBoot.dockAnalyticsLbl.includes('Settings'), `5th mobile dock tab must read Settings, got "${mobileColdBoot.dockAnalyticsLbl}"`);
-      assert.strictEqual(mobileColdBoot.mobileHeaderVisible, true, 'Mobile Chat must keep #chat-session-title and #btn-chat-quick-switch visible');
+      assert.strictEqual(mobileColdBoot.dupHeaderHidden, true, 'Mobile Chat must hide duplicate #chat-session-title and #btn-chat-quick-switch');
+      assert.strictEqual(mobileColdBoot.moreBtnVisible, true, 'Mobile Chat must show unified #btn-chat-more trigger');
       assert.strictEqual(mobileColdBoot.overflowMobile, 0, '0px horizontal overflow on mobile cold boot');
       console.log('[PASS] Adversarial #28: Phase 3 (v92) Desktop Workbench Default, 1-Sidebar Shell, Single-Control Rule, Header Inline Rename & Copy Scrub verified');
     }
@@ -17157,6 +17171,389 @@ async function main() {
       assert.strictEqual(viewStateProbe.oldestEvicted, true, 'Oldest LRU entry must be evicted past 100');
       assert.strictEqual(viewStateProbe.newestPresent, true, 'Newest touched entry must be at tail of LRU');
       console.log('[PASS] Adversarial #47: v136 Per-file Deliverable View State persistence & 100-item LRU verified');
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial #48: v138 Phase 1 UI Redesign (Unified 34px Workbench Topbar,
+    // Slim 40px Mobile Topbar + Auto-Collapse, Exception-Only Conn Pills,
+    // Touch Long-Press Rename & More Menu, Open VS Code Canvas, Compact Sessions Toolbar)
+    // -------------------------------------------------------------------------
+    {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const now48 = Date.now();
+      try {
+        await evalJs(`(() => {
+          const prefs = {
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            composerMode: 'reply',
+            activeTab: 'chat',
+            selectedThreadId: 'p48-run-1',
+            openEditorTabs: ['p48-run-1', 'p48-idle-2'],
+            sessProvider: 'all',
+            sessStatus: 'all',
+            sessActiveOnly: false,
+            selectedDeviceFilter: 'all',
+            inspectorOpen: false,
+            splitWatchOpen: false
+          };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+
+          const cache = {
+            updatedAt: ${now48},
+            state: {
+              generatedAt: new Date(${now48}).toISOString(),
+              device: { id: 'host-48', name: 'Build PC', online: true },
+              providers: {
+                antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+                claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+              },
+              releaseQueue: {
+                lock: null,
+                releasing: [],
+                waiting: [],
+                shipped: [{ session: { provider: 'antigravity', idPrefix: 'a48b11ee' }, label: 'v138 Live Timing', version: 138, speed: 'waiting', shippedAt: ${now48} - 15000 }]
+              },
+              groups: [],
+              rows: [
+                { id: 'p48-run-1', title: 'Phase 1 Workbench Thread', provider: 'antigravity', folder: 'theo', status: 'working', open: true, at: ${now48} - 5000 },
+                { id: 'p48-wait-2', title: 'Needs Input Session', provider: 'claude', folder: 'theo-hub', status: 'waiting', pendingQuestion: { question: 'Approve deploy?' }, open: false, at: ${now48} - 12000 },
+                { id: 'a48b11ee-0000-0000-0000-000000000003', title: 'Live Stopwatch Shipped', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: ${now48} - 18000 },
+                { id: 'p48-idle-2', title: 'Idle Completed Unread', provider: 'claude', folder: 'theo', status: 'completed', unread: true, open: true, at: ${now48} - 60000 }
+              ]
+            },
+            threads: {
+              'p48-run-1': {
+                id: 'p48-run-1',
+                title: 'Phase 1 Workbench Thread',
+                provider: 'antigravity',
+                folder: 'theo',
+                status: 'completed',
+                messages: [
+                  { id: 'm48-1', role: 'user', text: 'Inspect mobile workbench spacing' },
+                  { id: 'm48-2', role: 'assistant', text: 'Here is ' + String.fromCharCode(96) + 'index.html' + String.fromCharCode(96) + ' and ' + String.fromCharCode(96) + 'css/theo.css' + String.fromCharCode(96) + ' with compact spacing.\\n\\n| View | Gain |\\n| --- | --- |\\n| Workbench | 160px |' }
+                ]
+              }
+            }
+          };
+          cache.snapshot = cache.state;
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify(cache));
+          localStorage.setItem('theo_remote_notif_log_v1', JSON.stringify([{ id: 'n48-1', tag: 'wait:p48-wait-2', title: 'Input Needed', body: 'Approve', ts: ${now48} - 3000, unread: true }]));
+        })()`);
+
+        const checkVps = [
+          { name: 'phone-390', width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
+          { name: 'se-320', width: 320, height: 568, deviceScaleFactor: 2, mobile: true },
+          { name: 'tablet-768', width: 768, height: 1024, deviceScaleFactor: 2, mobile: true },
+          { name: 'land-844', width: 844, height: 390, deviceScaleFactor: 2, mobile: true }
+        ];
+        for (const vp of checkVps) {
+          await evalJs(`(() => {
+            const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            p.activeTab = 'chat';
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          })()`);
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor, mobile: vp.mobile }, sessionId);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+          await wait(550);
+          const vpProbe = await evalJs(`(async () => {
+            const topbar = document.getElementById('ide-workbench-topbar');
+            const mobBar = document.querySelector('.mobile-topbar');
+            const chatTabBootOk = document.documentElement.classList.contains('chat-tab-active');
+            const mobBarCollapsedInChat = Boolean(mobBar && (getComputedStyle(mobBar).display === 'none' || mobBar.getBoundingClientRect().height === 0));
+            const topRect = topbar?.getBoundingClientRect();
+            const dupMain = document.querySelector('#view-chat .chat-header-main');
+            const chatOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+            const streamEl = document.getElementById('chat-stream');
+            const streamH = streamEl ? Math.round(streamEl.getBoundingClientRect().height) : 0;
+            const asstBubble = document.querySelector('#chat-stream .turn-bubble.assistant');
+            const asstCs = asstBubble ? getComputedStyle(asstBubble) : null;
+            const connPillShown = Boolean(document.getElementById('chat-conn-pill') && !document.getElementById('chat-conn-pill').hidden && getComputedStyle(document.getElementById('chat-conn-pill')).display !== 'none');
+
+            // Switch to Sessions
+            document.querySelector('#mobile-bottom-dock [data-tab="sessions"]')?.click();
+            await new Promise((r) => setTimeout(r, 60));
+            const mobBarSessRect = mobBar?.getBoundingClientRect();
+            const mobBarSessVis = Boolean(mobBar && getComputedStyle(mobBar).display !== 'none' && mobBarSessRect.height > 0 && mobBarSessRect.height <= 46);
+            const sessTbRect = document.querySelector('#view-sessions .sessions-toolbar')?.getBoundingClientRect();
+            const sessOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+            const activeCount = document.getElementById('sess-active-count')?.textContent?.trim();
+
+            return {
+              chatTabBootOk,
+              mobBarCollapsedInChat,
+              topbarH: topRect ? Math.round(topRect.height) : 0,
+              dupMainHidden: Boolean(dupMain && getComputedStyle(dupMain).display === 'none'),
+              connPillShown,
+              streamH,
+              asstBg: asstCs?.backgroundColor || '',
+              asstBorder: asstCs?.borderTopWidth || '',
+              asstShadow: asstCs?.boxShadow || '',
+              chatOverflow,
+              mobBarSessVis,
+              mobBarSessH: mobBarSessRect ? Math.round(mobBarSessRect.height) : 0,
+              sessTbH: sessTbRect ? Math.round(sessTbRect.height) : 0,
+              sessOverflow,
+              activeCount,
+              titleCount: document.querySelectorAll('[title]').length
+            };
+          })()`);
+          assert.strictEqual(vpProbe.chatTabBootOk, true, `${vp.name}: preboot must set chat-tab-active`);
+          assert.strictEqual(vpProbe.mobBarCollapsedInChat, true, `${vp.name}: .mobile-topbar must auto-collapse in Workbench`);
+          assert.ok(vpProbe.topbarH > 0 && vpProbe.topbarH <= 36, `${vp.name}: unified topbar height must be <=36px (got ${vpProbe.topbarH})`);
+          assert.strictEqual(vpProbe.dupMainHidden, true, `${vp.name}: duplicate .chat-header-main must stay hidden`);
+          assert.strictEqual(vpProbe.connPillShown, true, `${vp.name}: exception-only #chat-conn-pill must show when offline/unpaired`);
+          assert.strictEqual(vpProbe.asstBg, 'rgba(0, 0, 0, 0)', `${vp.name}: assistant turn canvas must be transparent`);
+          assert.strictEqual(vpProbe.asstBorder, '0px', `${vp.name}: assistant turn canvas must have 0px border`);
+          assert.strictEqual(vpProbe.asstShadow, 'none', `${vp.name}: assistant turn canvas must have no box-shadow`);
+          assert.strictEqual(vpProbe.chatOverflow, 0, `${vp.name}: Workbench overflow must be 0px`);
+          assert.strictEqual(vpProbe.mobBarSessVis, true, `${vp.name}: Sessions must show slim 40px .mobile-topbar (h=${vpProbe.mobBarSessH})`);
+          const maxSessTbH = vp.width < 360 ? 160 : 145;
+          assert.ok(vpProbe.sessTbH > 0 && vpProbe.sessTbH <= maxSessTbH, `${vp.name}: compact Sessions toolbar must be <=${maxSessTbH}px (got ${vpProbe.sessTbH})`);
+          assert.strictEqual(vpProbe.sessOverflow, 0, `${vp.name}: Sessions overflow must be 0px`);
+          assert.strictEqual(vpProbe.activeCount, '3', `${vp.name}: Active count must include working + waiting + pending Live stopwatch (got ${vpProbe.activeCount})`);
+          assert.strictEqual(vpProbe.titleCount, 0, `${vp.name}: Zero [title] attributes allowed`);
+        }
+
+        // Functional interactions at 390x844: Sessions filters, Active toggle, search clear, #chat-more-menu, touch long-press rename & PIN block
+        await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+        })()`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await wait(550);
+        const interProbe = await evalJs(`(async () => {
+          const dotShown = Boolean(document.getElementById('chat-more-alert-dot') && !document.getElementById('chat-more-alert-dot').hidden);
+          // Opening #btn-chat-more must close other open floating popovers
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const modelWasOpen = document.getElementById('model-picker-popover')?.hidden === false;
+          document.getElementById('btn-chat-more')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const menuOpen = document.getElementById('chat-more-menu')?.hidden === false;
+          const moreClosedPopovers = Boolean(modelWasOpen && menuOpen && document.getElementById('model-picker-popover')?.hidden === true);
+
+          // Theme popover dynamically positioned below topbar
+          document.getElementById('btn-chat-more-theme')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const palPop = document.getElementById('theme-palette-popover');
+          const palRect = palPop?.getBoundingClientRect();
+          const palOk = Boolean(palPop && !palPop.hidden && palRect.top >= 36 && palRect.bottom <= 844 && palRect.right <= 390);
+          document.getElementById('btn-close-palette')?.click();
+
+          // More -> Search opens #cmd-modal
+          document.getElementById('btn-chat-more')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          document.getElementById('btn-chat-more-search')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const cmdOpened = document.getElementById('cmd-modal')?.hidden === false;
+          document.getElementById('cmd-close')?.click();
+
+          // Touch long-press on active tab (>500ms) starts inline rename on .ide-tab-title; movement cancels
+          const actTab = document.querySelector('#ide-editor-tabs .ide-editor-tab.active');
+          actTab?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 60, clientY: 18 }));
+          actTab?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 78, clientY: 18 }));
+          await new Promise((r) => setTimeout(r, 540));
+          const movedDidNotEdit = actTab?.querySelector('.ide-tab-title')?.getAttribute('contenteditable') !== 'true';
+          actTab?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+
+          actTab?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 60, clientY: 18 }));
+          await new Promise((r) => setTimeout(r, 560));
+          actTab?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+          actTab?.focus();
+          actTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const tabTitle = actTab?.querySelector('.ide-tab-title');
+          const touchRenameStarted = tabTitle?.getAttribute('contenteditable') === 'true';
+          if (touchRenameStarted) {
+            tabTitle.textContent = 'Mobile Renamed Stream';
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          }
+          const touchRenamedTxt = document.querySelector('#ide-editor-tabs .ide-editor-tab.active .ide-tab-title')?.textContent?.trim();
+
+          // Switch to Sessions: test Active · N filter, Filter popover, and search clear
+          document.querySelector('#mobile-bottom-dock [data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          document.getElementById('btn-sess-active-toggle')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const activeFilteredIds = Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((n) => n.dataset.sessionId);
+          document.getElementById('btn-sess-active-toggle')?.click();
+
+          document.getElementById('btn-sess-filter')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const filterPop = document.getElementById('sess-filter-popover');
+          const fRect = filterPop?.getBoundingClientRect();
+          const filterPopOk = Boolean(filterPop && !filterPop.hidden && fRect.right <= 390 && fRect.left >= 0);
+          document.querySelector('#sess-status-chips [data-status-filter="unread"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const filterDotOn = document.getElementById('btn-sess-filter')?.classList.contains('is-active');
+          const unreadIds = Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((n) => n.dataset.sessionId);
+          document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
+
+          const sInp = document.getElementById('sess-search-input');
+          sInp.value = 'Stopwatch';
+          sInp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const clearVisible = document.getElementById('sess-search-clear')?.hidden === false;
+          document.getElementById('sess-search-clear')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const clearedVal = sInp.value;
+
+          // iOS standalone class + topbar clear test
+          document.documentElement.classList.add('ios-standalone');
+          document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const hasSurfaceNode = Boolean(document.querySelector('.pwa-status-bar-surface'));
+          document.documentElement.classList.remove('ios-standalone');
+
+          return {
+            dotShown,
+            menuOpen,
+            moreClosedPopovers,
+            palOk,
+            cmdOpened,
+            movedDidNotEdit,
+            touchRenameStarted,
+            touchRenamedTxt,
+            activeFilteredIds,
+            filterPopOk,
+            filterDotOn,
+            unreadIds,
+            clearVisible,
+            clearedVal,
+            hasSurfaceNode
+          };
+        })()`);
+        assert.strictEqual(interProbe.dotShown, true, 'Unread alerts must show #chat-more-alert-dot in unified bar');
+        assert.strictEqual(interProbe.menuOpen, true, '#btn-chat-more must open #chat-more-menu');
+        assert.strictEqual(interProbe.moreClosedPopovers, true, 'Opening #chat-more-menu must close other open floating popovers');
+        assert.strictEqual(interProbe.palOk, true, '#theme-palette-popover must stay inside 390x844 bounds below unified bar');
+        assert.strictEqual(interProbe.cmdOpened, true, '#btn-chat-more-search must open #cmd-modal');
+        assert.strictEqual(interProbe.movedDidNotEdit, true, 'Sliding finger >8px during touch hold must cancel long-press rename');
+        assert.strictEqual(interProbe.touchRenameStarted, true, 'Touch long-press >=500ms on active tab must start inline rename');
+        assert.strictEqual(interProbe.touchRenamedTxt, 'Mobile Renamed Stream', 'Touch inline rename Enter must update active tab title');
+        assert.deepStrictEqual(interProbe.activeFilteredIds.sort(), ['a48b11ee-0000-0000-0000-000000000003', 'p48-run-1', 'p48-wait-2'], `Active · N filter mismatch: ${JSON.stringify(interProbe.activeFilteredIds)}`);
+        assert.strictEqual(interProbe.filterPopOk, true, '#sess-filter-popover must open inside 390x844 bounds');
+        assert.strictEqual(interProbe.filterDotOn, true, 'Non-all status filter must activate #btn-sess-filter indicator dot');
+        assert.deepStrictEqual(interProbe.unreadIds, ['p48-idle-2'], `Unread filter mismatch: ${JSON.stringify(interProbe.unreadIds)}`);
+        assert.strictEqual(interProbe.clearVisible, true, 'Search input must reveal #sess-search-clear');
+        assert.strictEqual(interProbe.clearedVal, '', '#sess-search-clear must clear search query');
+        assert.strictEqual(interProbe.hasSurfaceNode, true, 'PWA.md §3.1 .pwa-status-bar-surface must remain in DOM');
+
+        // Verify grouped Sessions Active · N: collapsed active group expands, idle group hides
+        await evalJs(`(() => {
+          const rawC = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
+          if (rawC.state && Array.isArray(rawC.state.rows)) {
+            rawC.state.groups = [
+              { id: 'grp-col-act', name: 'Collapsed Active', collapsed: true },
+              { id: 'grp-idle-only', name: 'Idle Group', collapsed: false }
+            ];
+            rawC.state.rows.find((r) => r.id === 'p48-run-1').group = 'grp-col-act';
+            rawC.state.rows.find((r) => r.id === 'p48-idle-2').group = 'grp-idle-only';
+            rawC.snapshot = rawC.state;
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify(rawC));
+          }
+          const pPref = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          pPref.activeTab = 'sessions';
+          pPref.sessActiveOnly = false;
+          pPref.sessStatus = 'all';
+          pPref.sessProvider = 'all';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(pPref));
+        })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await wait(550);
+        const grpActiveProbe = await evalJs(`(async () => {
+          const preIdleShown = Boolean(document.querySelector('#sessions-full-list [data-session-group="grp-idle-only"]'));
+          const preActCollapsed = document.querySelector('#sessions-full-list [data-session-group="grp-col-act"]')?.classList.contains('collapsed');
+          document.getElementById('btn-sess-active-toggle')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const idleHiddenWhenActive = !document.querySelector('#sessions-full-list [data-session-group="grp-idle-only"]');
+          const actSec = document.querySelector('#sessions-full-list [data-session-group="grp-col-act"]');
+          const actExpanded = Boolean(actSec && !actSec.classList.contains('collapsed') && actSec.querySelector('[data-session-id="p48-run-1"]'));
+          document.getElementById('btn-sess-active-toggle')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const restoredIdle = Boolean(document.querySelector('#sessions-full-list [data-session-group="grp-idle-only"]'));
+          return { preIdleShown, preActCollapsed, idleHiddenWhenActive, actExpanded, restoredIdle };
+        })()`);
+        assert.strictEqual(grpActiveProbe.preIdleShown, true, 'Idle group visible before Active toggle');
+        assert.strictEqual(grpActiveProbe.preActCollapsed, true, 'Collapsed active group starts collapsed');
+        assert.strictEqual(grpActiveProbe.idleHiddenWhenActive, true, 'Active · N must hide idle-only groups');
+        assert.strictEqual(grpActiveProbe.actExpanded, true, 'Active · N must expand collapsed groups with active rows');
+        assert.strictEqual(grpActiveProbe.restoredIdle, true, 'Toggling Active · N off must restore idle groups');
+
+        // Verify live paired state hides both #chat-conn-pill and #mobile-conn-pill, hides #chat-more-alert-dot on desktop & desktop open canvas stays flat
+        const p48LiveSnap = {
+          generatedAt: new Date(now48).toISOString(),
+          device: { id: 'host-48', name: 'Build PC', online: true },
+          providers: {
+            antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+            claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+          },
+          groups: [],
+          rows: [
+            { id: 'p48-run-1', title: 'Phase 1 Workbench Thread', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now48 - 5000 }
+          ]
+        };
+        srv.mockStatePayload = p48LiveSnap;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((bridgeOrigin) => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          p.composerMode = 'reply';
+          p.selectedThreadId = 'p48-run-1';
+          p.sessActiveOnly = false;
+          p.sessStatus = 'all';
+          p.sessProvider = 'all';
+          p.openEditorTabs = ['p48-run-1'];
+          p.customBridgeUrl = bridgeOrigin;
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+        })(${JSON.stringify(baseUrl)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await wait(300);
+        const desk48 = await evalJs(`(async () => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          document.getElementById('mobile-sync-btn')?.click();
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            if (document.getElementById('chat-conn-pill')?.hidden && document.getElementById('mobile-conn-pill')?.hidden) break;
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          const b = document.querySelector('#chat-stream .turn-bubble.assistant');
+          const cs = b ? getComputedStyle(b) : null;
+          const chatConn = document.getElementById('chat-conn-pill');
+          const mobConn = document.getElementById('mobile-conn-pill');
+          return {
+            bg: cs?.backgroundColor || '',
+            border: cs?.borderTopWidth || '',
+            chatConnHidden: Boolean(chatConn && chatConn.hidden),
+            mobConnHidden: Boolean(mobConn && mobConn.hidden),
+            alertDotHiddenDesktop: getComputedStyle(document.getElementById('chat-more-alert-dot')).display === 'none',
+            mobileOnlyMenuCount: Array.from(document.querySelectorAll('#chat-more-menu .chat-more-mobile-only')).filter((el) => getComputedStyle(el).display !== 'none').length,
+            overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(desk48.bg, 'rgba(0, 0, 0, 0)', 'Desktop assistant turn canvas must be transparent');
+        assert.strictEqual(desk48.border, '0px', 'Desktop assistant turn canvas must have 0px border');
+        assert.strictEqual(desk48.chatConnHidden, true, 'Live paired mode must keep #chat-conn-pill hidden');
+        assert.strictEqual(desk48.mobConnHidden, true, 'Live paired mode must keep #mobile-conn-pill hidden');
+        assert.strictEqual(desk48.alertDotHiddenDesktop, true, 'Desktop >=1025px must hide mobile-only #chat-more-alert-dot');
+        assert.strictEqual(desk48.mobileOnlyMenuCount, 0, 'Desktop #chat-more-menu must hide mobile-only duplicate actions');
+        assert.strictEqual(desk48.overflow, 0, 'Desktop overflow must remain 0px');
+
+        console.log('[PASS] Adversarial #48: v138 Phase 1 Unified 34px Workbench Chrome, Auto-Collapse Topbar, Touch Long-Press Rename, Open Canvas & Compact Sessions Header verified');
+      } finally {
+        srv.mockStatePayload = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_notif_log_v1');
+        })()`).catch(() => {});
+      }
     }
 
     // Final error & network quarantine assertions (#21)

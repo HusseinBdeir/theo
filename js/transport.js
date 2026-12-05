@@ -4014,6 +4014,9 @@
     const pillMob = S.$('mobile-conn-pill');
     const dotMob = S.$('mobile-conn-dot');
     const textMob = S.$('mobile-conn-text');
+    const pillChat = S.$('chat-conn-pill');
+    const dotChat = S.$('chat-conn-dot');
+    const textChat = S.$('chat-conn-text');
 
     if (overrideState === 'syncing') {
       if (titleRail) titleRail.textContent = 'Syncing Bridge…';
@@ -4044,6 +4047,9 @@
       if (pillMob) pillMob.hidden = true;
       if (dotMob) dotMob.className = 'conn-dot live';
       if (textMob) textMob.textContent = localWsAuthed ? 'Direct WS' : 'Direct SSE';
+      if (pillChat) pillChat.hidden = true;
+      if (dotChat) dotChat.className = 'conn-dot live';
+      if (textChat) textChat.textContent = localWsAuthed ? 'Direct WS' : 'Direct SSE';
     } else if (connMode === 'edge' || edgeWsAuthed) {
       const rttTxt = edgeWsRttMs > 0 ? ` · ${edgeWsRttMs}ms` : '';
       if (railBtn) railBtn.hidden = true;
@@ -4053,6 +4059,9 @@
       if (pillMob) pillMob.hidden = true;
       if (dotMob) dotMob.className = 'conn-dot live';
       if (textMob) textMob.textContent = `Edge WS${rttTxt}`;
+      if (pillChat) pillChat.hidden = true;
+      if (dotChat) dotChat.className = 'conn-dot live';
+      if (textChat) textChat.textContent = `Edge WS${rttTxt}`;
     } else if (connMode === 'cloud') {
       if (railBtn) railBtn.hidden = true;
       if (dotRail) dotRail.className = 'conn-dot cloud';
@@ -4064,6 +4073,9 @@
       if (pillMob) pillMob.hidden = true;
       if (dotMob) dotMob.className = 'conn-dot cloud';
       if (textMob) textMob.textContent = snapAge ? `Live · ${snapAge.replace(' ago', '')}` : 'Cloud Live';
+      if (pillChat) pillChat.hidden = true;
+      if (dotChat) dotChat.className = 'conn-dot cloud';
+      if (textChat) textChat.textContent = snapAge ? `Live · ${snapAge.replace(' ago', '')}` : 'Cloud Live';
     } else {
       const paired = hasAnyPairingCredentials();
       const hideWhileProbing = Boolean(paired && connMode === 'probing' && navigator.onLine !== false);
@@ -4081,6 +4093,15 @@
       if (dotMob) dotMob.className = 'conn-dot';
       if (textMob) {
         textMob.textContent = !paired
+          ? 'Pair Device'
+          : S.outbox.length > 0
+            ? `Offline · ${S.outbox.length}`
+            : 'Offline';
+      }
+      if (pillChat) pillChat.hidden = hideWhileProbing;
+      if (dotChat) dotChat.className = 'conn-dot';
+      if (textChat) {
+        textChat.textContent = !paired
           ? 'Pair Device'
           : S.outbox.length > 0
             ? `Offline · ${S.outbox.length}`

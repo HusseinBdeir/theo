@@ -9,11 +9,11 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=137">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=137">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=137">
-  <link rel="apple-touch-icon" href="icon-180.png?v=137">
-  <link rel="stylesheet" href="css/theo.css?v=137">
+  <link rel="manifest" href="manifest.json?v=138">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=138">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=138">
+  <link rel="apple-touch-icon" href="icon-180.png?v=138">
+  <link rel="stylesheet" href="css/theo.css?v=138">
   <script id="pre">
     (() => {
       try {
@@ -43,6 +43,9 @@
         if ((window.navigator && window.navigator.standalone) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)) {
           d.classList.add('ios-standalone');
         }
+        if (p && p.activeTab === 'chat') {
+          d.classList.add('chat-tab-active');
+        }
       } catch (e) {}
     })();
   </script>
@@ -53,7 +56,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=137" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=138" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -81,7 +84,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=137" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=138" alt="" class="wco-titlebar-icon">
       <button type="button" class="wco-titlebar-search" id="wco-titlebar-search" data-open-cmd-palette="1" aria-label="Search sessions and commands (⌘K)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Search sessions and commands</span>
@@ -94,7 +97,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=137" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=138" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -277,7 +280,7 @@
       <!-- Mobile & Compact Top Header -->
       <header class="mobile-topbar">
         <div class="mobile-brand">
-          <img src="icon.svg?v=137" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=138" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -406,58 +409,71 @@
         <!-- VIEW 2: SESSIONS MANAGER -->
         <section class="view-pane" id="view-sessions" data-view="sessions">
           <div class="sessions-toolbar">
-            <div class="toolbar-top">
-              <div class="toolbar-title-block">
-                <div class="toolbar-title-row">
-                  <button type="button" class="ide-expand-sidebar-btn inline-view-expand" data-sidebar-collapse="1" aria-label="Expand Explorer Sidebar">
-                    <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg>
-                  </button>
-                  <h1 class="page-title">Sessions</h1>
-                  <span class="pill-count steel tabular" id="sess-header-summary-pill">0 Sessions</span>
-                  <div class="toolbar-title-right">
-                    <button type="button" class="sess-smart-fold-btn" id="btn-sess-smart-fold" data-toggle-smart-fold="1" aria-pressed="false" data-micro-tip="Smart Fold: hide chats not open in a tab" aria-label="Smart Fold Open Tab Chats Only"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M4.5 8h7M6 11.5h4"/></svg><span>Smart Fold</span></button>
-                  </div>
-                </div>
-                <div class="brass-rule-single"></div>
-              </div>
-              <div class="toolbar-new-btns" id="sess-new-btns">
+            <div class="sess-top-split">
+              <button type="button" class="ide-expand-sidebar-btn inline-view-expand" data-sidebar-collapse="1" aria-label="Expand Explorer Sidebar">
+                <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg>
+              </button>
+              <div class="toolbar-new-btns sess-new-split" id="sess-new-btns">
                 <button type="button" class="btn-primary agy" id="btn-sess-new-agy" data-quick-new="antigravity">
                   <span class="prov-glyph" data-prov-icon="antigravity"></span>
                   <span>+ Antigravity</span>
                 </button>
+                <div class="sess-new-divider" id="sess-new-divider" aria-hidden="true"></div>
                 <button type="button" class="btn-primary claude" id="btn-sess-new-claude" data-quick-new="claude">
                   <span class="prov-glyph" data-prov-icon="claude"></span>
                   <span>+ Claude Code</span>
                 </button>
-                <button type="button" class="btn-primary group-new" id="btn-sess-new-group" data-group-act="create" aria-label="Create a new conversation group">
-                  <svg class="icon-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7v3.5M6.25 8.75h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                  <span>+ Group</span>
+              </div>
+            </div>
+
+            <div class="seg-control sess-provider-bar" id="sess-provider-seg" role="group" aria-label="Filter by provider">
+              <button type="button" class="seg-btn active" data-prov="all">All</button>
+              <button type="button" class="seg-btn" data-prov="antigravity">Antigravity</button>
+              <button type="button" class="seg-btn" data-prov="claude">Claude Code</button>
+            </div>
+
+            <div class="sess-search-row">
+              <div class="search-input-wrap sess-search-wrap">
+                <svg class="search-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <input type="search" id="sess-search-input" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off">
+                <button type="button" class="sess-search-clear" id="sess-search-clear" aria-label="Clear search" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+              </div>
+              <div class="sess-search-actions">
+                <button type="button" class="sess-action-btn" id="btn-sess-filter" data-micro-tip="Filter sessions by status or host" aria-label="Filter sessions" aria-haspopup="menu" aria-expanded="false">
+                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>
+                  <svg class="sess-filter-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
                 </button>
+                <button type="button" class="sess-active-toggle-btn tabular" id="btn-sess-active-toggle" aria-pressed="false" data-micro-tip="Show active sessions (running, needs input, in release queue, or pending Live stopwatch)" aria-label="Filter active sessions">
+                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M9 2L4 9h3.5L7 14l5-7H8.5z"/></svg>
+                  <span class="sess-active-toggle-label">Active · </span><span id="sess-active-count">0</span>
+                </button>
+                <div class="sess-search-group-actions">
+                  <button type="button" class="sess-smart-fold-btn sess-action-icon-only" id="btn-sess-smart-fold" data-toggle-smart-fold="1" aria-pressed="false" data-micro-tip="Smart Fold: hide chats not open in a tab" aria-label="Smart Fold Open Tab Chats Only">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3L8 6.2 11.5 3M4.5 13L8 9.8 11.5 13M3 8h10"/></svg>
+                  </button>
+                  <button type="button" class="sess-action-btn sess-action-icon-only" id="btn-sess-new-group" data-group-act="create" data-micro-tip="Create a new conversation group" aria-label="Create a new conversation group">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z"/><path d="M8 7v3.5M6.25 8.75h3.5"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="filter-bar">
-              <div class="seg-control" id="sess-provider-seg">
-                <button type="button" class="seg-btn active" data-prov="all">All</button>
-                <button type="button" class="seg-btn" data-prov="antigravity">Antigravity</button>
-                <button type="button" class="seg-btn" data-prov="claude">Claude Code</button>
+            <div class="sess-filter-popover" id="sess-filter-popover" role="menu" aria-label="Filter sessions" hidden>
+              <div class="sess-filter-pop-head">
+                <span class="meta-timestamp tabular" id="sess-header-summary-pill">0 Sessions</span>
               </div>
-              <div class="search-input-wrap">
-                <svg class="search-svg" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                <input type="search" id="sess-search-input" placeholder="Search sessions" autocomplete="off">
+              <div class="sess-filter-sec-lbl">Status</div>
+              <div class="status-chips-row" id="sess-status-chips">
+                <button type="button" class="chip active" data-status-filter="all">All Sessions</button>
+                <button type="button" class="chip" data-status-filter="needs_input">Needs Input</button>
+                <button type="button" class="chip" data-status-filter="working">Running Now</button>
+                <button type="button" class="chip" data-status-filter="unread">Unread</button>
+                <button type="button" class="chip" data-status-filter="open">Open Tabs</button>
+                <button type="button" class="chip" data-status-filter="archived">Archived</button>
               </div>
+              <div class="sess-filter-sec-lbl" id="sess-device-sec-lbl" hidden>Host</div>
+              <div class="status-chips-row fleet-chips-row" id="sess-device-chips" hidden></div>
             </div>
-
-            <div class="status-chips-row" id="sess-status-chips">
-              <button type="button" class="chip active" data-status-filter="all">All Sessions</button>
-              <button type="button" class="chip" data-status-filter="needs_input">Needs Input</button>
-              <button type="button" class="chip" data-status-filter="working">Running Now</button>
-              <button type="button" class="chip" data-status-filter="unread">Unread</button>
-              <button type="button" class="chip" data-status-filter="open">Open Tabs</button>
-              <button type="button" class="chip" data-status-filter="archived">Archived</button>
-            </div>
-
-            <div class="status-chips-row fleet-chips-row" id="sess-device-chips" hidden></div>
           </div>
 
           <div id="sessions-full-list" class="sessions-grouped-container"></div>
@@ -495,6 +511,10 @@
               </div>
 
               <div class="chat-header-actions">
+                <button type="button" class="conn-pill chat-conn-pill" id="chat-conn-pill" hidden aria-label="Connection status — inspect and retry sync">
+                  <span class="conn-dot" id="chat-conn-dot"></span>
+                  <span id="chat-conn-text">Offline</span>
+                </button>
                 <button type="button" class="session-neon-pill" id="chat-neon-pill" hidden data-switch-neon-carbon="" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>
                 <button type="button" class="btn-chat-stop" id="btn-chat-stop" aria-label="Stop running session" hidden>
                   <svg class="icon-stop-sm" viewBox="0 0 20 20"><rect x="4.5" y="4.5" width="11" height="11" rx="2.4" fill="currentColor"/></svg>
@@ -518,8 +538,16 @@
                   <span class="insp-pill-badge" id="inspector-pill-count" hidden>0</span>
                 </button>
                 <div class="chat-more-wrap" id="chat-more-wrap">
-                  <button type="button" class="ide-mini-icon-btn chat-more-btn" id="btn-chat-more" data-micro-tip="More session actions" aria-label="More session actions" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button>
+                  <button type="button" class="ide-mini-icon-btn chat-more-btn" id="btn-chat-more" data-micro-tip="More session actions" aria-label="More session actions" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg><span class="chat-more-alert-dot chat-more-mobile-only" id="chat-more-alert-dot" hidden aria-hidden="true"></span></button>
                   <div class="chat-more-menu" id="chat-more-menu" role="menu" aria-label="Session actions" hidden>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-search" data-chat-more-act="search" data-open-cmd-palette="1" role="menuitem">
+                      <span>Search &amp; Switch</span>
+                      <kbd class="meta-timestamp">⌘K</kbd>
+                    </button>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
+                      <span>Rename Session</span>
+                      <span class="meta-timestamp">F2</span>
+                    </button>
                     <button type="button" class="ctx-menu-item split-watch-btn" id="btn-split-watch" role="menuitemcheckbox" aria-checked="false" aria-pressed="false">
                       <span>Parallel Split-Watch</span>
                       <span class="meta-timestamp" id="chat-more-split-state">Off</span>
@@ -532,6 +560,23 @@
                       <span>Open in IDE</span>
                       <span class="meta-timestamp">VS Code</span>
                     </button>
+                    <div class="ctx-menu-sep chat-more-mobile-only" role="separator"></div>
+                    <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-alerts" data-chat-more-act="alerts" role="menuitem">
+                      <span>Alerts &amp; Push</span>
+                      <span class="meta-timestamp tabular" id="chat-more-alerts-meta">Off</span>
+                    </button>
+                    <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-sync" data-chat-more-act="sync" role="menuitem">
+                      <span>Sync Now</span>
+                      <span class="meta-timestamp">Relay</span>
+                    </button>
+                    <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-theme" data-chat-more-act="theme" role="menuitem">
+                      <span>Theme &amp; Palette</span>
+                      <span class="meta-timestamp" id="chat-more-theme-meta">Dark</span>
+                    </button>
+                    <a class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-vault" href="https://memory.husseinbdeir.workers.dev/" target="_blank" rel="noopener external" role="menuitem">
+                      <span>Memory Vault</span>
+                      <span class="meta-timestamp">Vault</span>
+                    </a>
                   </div>
                 </div>
               </div>
@@ -929,13 +974,13 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=137"></script>
-  <script src="js/models.js?v=137"></script>
-  <script src="js/transport.js?v=137"></script>
-  <script src="js/sidebar.js?v=137"></script>
-  <script src="js/inspector.js?v=137"></script>
-  <script src="js/chat.js?v=137"></script>
-  <script src="js/views.js?v=137"></script>
-  <script src="js/app.js?v=137"></script>
+  <script src="js/endpoints.js?v=138"></script>
+  <script src="js/models.js?v=138"></script>
+  <script src="js/transport.js?v=138"></script>
+  <script src="js/sidebar.js?v=138"></script>
+  <script src="js/inspector.js?v=138"></script>
+  <script src="js/chat.js?v=138"></script>
+  <script src="js/views.js?v=138"></script>
+  <script src="js/app.js?v=138"></script>
 </body>
 </html>

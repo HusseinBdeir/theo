@@ -1519,6 +1519,8 @@
     const sessClaudeBtn = S.$('btn-sess-new-claude') || document.querySelector('#view-sessions [data-quick-new="claude"]');
     if (sessAgyBtn) sessAgyBtn.hidden = !hasAgy;
     if (sessClaudeBtn) sessClaudeBtn.hidden = !hasClaude;
+    const sessDiv = S.$('sess-new-divider');
+    if (sessDiv) sessDiv.hidden = !(hasAgy && hasClaude);
     if (sessRow) {
       sessRow.classList.toggle('single-prov', (hasAgy && !hasClaude) || (!hasAgy && hasClaude));
       sessRow.classList.toggle('no-prov', !hasAgy && !hasClaude);
@@ -2018,9 +2020,33 @@
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const groupIds = new Set(groups.map((g) => g.id));
     const q = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
+    const qClearBtn = S.$('sess-search-clear');
+    if (qClearBtn) qClearBtn.hidden = !q;
+    qClearBtn?.closest('.sess-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const activeTotalAll = rows.filter((r) => !r.archived).length;
     const isWorkingRow = (r) => !r.archived && !isRowHostOffline(r) && r.status === 'working';
+    const isLiveReleaseHold = (r) => {
+      const mark = S.getRawSessionReleaseMark?.(r);
+      if (!mark) return false;
+      if (mark.cls === 'is-live') {
+        return mark.speed === 'waiting' || mark.speed === 'running';
+      }
+      return mark.cls !== 'is-stale';
+    };
+    const isActiveSessRow = (r) =>
+      Boolean(
+        r &&
+        !r.archived &&
+        !r.draft &&
+        (isWorkingRow(r) ||
+          r.status === 'waiting' ||
+          Boolean(r.pendingQuestion) ||
+          Boolean(r.releaseHold) ||
+          Number(r.bgRunningCount || 0) > 0 ||
+          S.isSessionActivelyRunning?.(r.id) ||
+          isLiveReleaseHold(r))
+      );
     const runningNowCount = rows.filter(isWorkingRow).length;
     const sumPill = S.$('sess-header-summary-pill');
     if (sumPill) {
@@ -2076,6 +2102,8 @@
       (r) => S.prefs.sessProvider === 'all' || r.provider === S.prefs.sessProvider
     );
     const fleetDevices = S.getUnifiedFleetDevices();
+    const devSecLbl = S.$('sess-device-sec-lbl');
+    if (devSecLbl) devSecLbl.hidden = fleetDevices.length <= 1;
     const devChipsEl = S.$('sess-device-chips');
     if (devChipsEl) {
       if (fleetDevices.length <= 1) {
@@ -2098,6 +2126,22 @@
       S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
         ? provOnlyRows.filter((r) => !r.deviceId || r.deviceId === S.prefs.selectedDeviceFilter)
         : provOnlyRows;
+    const activeChipCount = provRows.filter(isActiveSessRow).length;
+    const activeCntEl = S.$('sess-active-count');
+    if (activeCntEl) activeCntEl.textContent = String(activeChipCount);
+    const activeToggleBtn = S.$('btn-sess-active-toggle');
+    if (activeToggleBtn) {
+      const activeOn = Boolean(S.prefs.sessActiveOnly);
+      activeToggleBtn.classList.toggle('active', activeOn);
+      activeToggleBtn.setAttribute('aria-pressed', activeOn ? 'true' : 'false');
+    }
+    const filterBtnEl = S.$('btn-sess-filter');
+    if (filterBtnEl) {
+      const hasStatusOrHost =
+        S.prefs.sessStatus !== 'all' ||
+        Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
+      filterBtnEl.classList.toggle('is-active', hasStatusOrHost);
+    }
     const chipCounts = {
       all: provRows.filter((r) => !r.archived).length,
       needs_input: provRows.filter((r) => !r.archived && r.status === 'waiting').length,
@@ -2132,6 +2176,7 @@
         if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
+        if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (smartFoldActive && !S.isRowOpenInSmartFold(r)) return false;
       }
       if (q) {
@@ -2189,6 +2234,13 @@
         String(tsState.query || '').trim().toLowerCase() === q
     );
 
+    const hasDeviceFilter = Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
+    const sessFilterActive = Boolean(
+      q ||
+        S.prefs.sessStatus !== 'all' ||
+        Boolean(S.prefs.sessActiveOnly) ||
+        hasDeviceFilter
+    );
     const hasVisibleSmartFoldEmptyGroup = Boolean(
       !q &&
         S.prefs.sessStatus !== 'archived' &&
@@ -2200,9 +2252,9 @@
       !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
       !searchIsLoading &&
-      (q || S.prefs.sessStatus !== 'all' || smartFoldActive || groups.length === 0)
+      (sessFilterActive || smartFoldActive || groups.length === 0)
     ) {
-      const hasActiveFilters = S.prefs.sessProvider !== 'all' || S.prefs.sessStatus !== 'all' || Boolean(q);
+      const hasActiveFilters = Boolean(S.prefs.sessProvider !== 'all' || sessFilterActive);
       const emptyLabel =
         rows.length === 0
           ? 'Syncing live sessions from your PC…'
@@ -2210,9 +2262,11 @@
             ? tsState.includeOutput
               ? 'No matches in session titles or conversations.'
               : 'No matches in session titles or messages.'
-            : smartFoldActive && S.prefs.sessStatus === 'all' && !q
+            : smartFoldActive && S.prefs.sessStatus === 'all' && !S.prefs.sessActiveOnly && !q
               ? 'No open session tabs.'
-              : 'No sessions match the current filter.';
+              : S.prefs.sessActiveOnly && S.prefs.sessStatus === 'all' && !q
+                ? 'No active sessions right now.'
+                : 'No sessions match the current filter.';
       const footerOnlyHtml = showContentSearch
         ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
         : '';
@@ -2247,7 +2301,7 @@
       const visibleCustomGroups = [];
       orderedGroups.forEach((g, idx) => {
         const gItems = filtered.filter((r) => r.group === g.id);
-        if ((q || S.prefs.sessStatus !== 'all' || smartFoldActive) && gItems.length === 0 && !S.isSessionCreatedGroup?.(g.id)) {
+        if ((sessFilterActive || smartFoldActive) && gItems.length === 0 && !S.isSessionCreatedGroup?.(g.id)) {
           return;
         }
         visibleCustomGroups.push({ g, gItems, origIdx: idx });
@@ -2255,17 +2309,17 @@
       const mobileSmartFoldScope = Boolean(!q && S.prefs.sessStatus !== 'archived');
       visibleCustomGroups.forEach(({ g, gItems, origIdx }, gi) => {
         const manualCollapsed =
-          q || S.prefs.sessStatus !== 'all'
+          sessFilterActive
             ? false
             : isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
-        const isCollapsed = S.resolveSmartFoldCollapsed
-          ? S.resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
-              groupId: g.id,
-              smartFoldScope: mobileSmartFoldScope,
-              allowHoverFreeze: false
-            })
-          : q || S.prefs.sessStatus !== 'all'
-            ? false
+        const isCollapsed = sessFilterActive
+          ? false
+          : S.resolveSmartFoldCollapsed
+            ? S.resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
+                groupId: g.id,
+                smartFoldScope: mobileSmartFoldScope,
+                allowHoverFreeze: false
+              })
             : manualCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: g.id,
@@ -2292,16 +2346,15 @@
               !r.unread
           )
           .map((r) => r.id);
-        const manualUgCollapsed =
-          q || S.prefs.sessStatus !== 'all' ? false : isSessionGroupCollapsed('ungrouped', false);
-        const isUngroupedCollapsed = S.resolveSmartFoldCollapsed
-          ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
-              groupId: '',
-              smartFoldScope: mobileSmartFoldScope,
-              allowHoverFreeze: false
-            })
-          : q || S.prefs.sessStatus !== 'all'
-            ? false
+        const manualUgCollapsed = sessFilterActive ? false : isSessionGroupCollapsed('ungrouped', false);
+        const isUngroupedCollapsed = sessFilterActive
+          ? false
+          : S.resolveSmartFoldCollapsed
+            ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
+                groupId: '',
+                smartFoldScope: mobileSmartFoldScope,
+                allowHoverFreeze: false
+              })
             : manualUgCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: 'ungrouped',
@@ -3172,6 +3225,89 @@
     resEl.innerHTML = primaryHtml + contentBandHtml;
   }
 
+  function positionSessFilterPopover() {
+    const pop = S.$('sess-filter-popover');
+    const btn = S.$('btn-sess-filter');
+    if (!pop || !btn) return;
+    const vw = Math.max(280, window.innerWidth || 1280);
+    const vh = Math.max(320, window.innerHeight || 800);
+    const rect = btn.getBoundingClientRect();
+    const popW = Math.min(296, vw - 16);
+    pop.style.width = `${popW}px`;
+    const leftPx = Math.max(8, Math.min(Math.round(rect.right - popW), vw - popW - 8));
+    pop.style.left = `${leftPx}px`;
+    pop.style.right = 'auto';
+    pop.style.top = `${Math.max(8, Math.min(Math.round(rect.bottom + 6), vh - 220))}px`;
+    pop.style.bottom = 'auto';
+  }
+
+  function handleSessionsToolbarClick(e) {
+    if (e.target.closest('#btn-sess-filter')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const pop = S.$('sess-filter-popover');
+      if (pop) {
+        const nextOpen = pop.hidden;
+        S.closeFloatingUiMenus?.();
+        pop.hidden = !nextOpen;
+        if (nextOpen) positionSessFilterPopover();
+        S.$('btn-sess-filter')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+      return true;
+    }
+    if (e.target.closest('#btn-sess-active-toggle')) {
+      e.preventDefault();
+      S.prefs.sessActiveOnly = !Boolean(S.prefs.sessActiveOnly);
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderSessionsView();
+      return true;
+    }
+    if (e.target.closest('#sess-search-clear')) {
+      e.preventDefault();
+      const sInput = S.$('sess-search-input');
+      if (sInput) {
+        sInput.value = '';
+        sInput.focus();
+      }
+      S.scheduleTranscriptSearch('', { immediate: true, provider: S.prefs.sessProvider || 'all' });
+      renderSessionsView();
+      return true;
+    }
+    if (e.target.closest('#btn-reset-sess-filters')) {
+      S.prefs.sessProvider = 'all';
+      S.prefs.sessStatus = 'all';
+      S.prefs.sessActiveOnly = false;
+      S.prefs.selectedDeviceFilter = 'all';
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      const sInput = S.$('sess-search-input');
+      if (sInput) sInput.value = '';
+      S.scheduleTranscriptSearch('', { immediate: true });
+      renderPulseView();
+      renderSessionsView();
+      S.renderIdeSidebar();
+      return true;
+    }
+    const provSeg = e.target.closest('#sess-provider-seg [data-prov]');
+    if (provSeg) {
+      S.prefs.sessProvider = provSeg.dataset.prov;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderSessionsView();
+      const sQ = S.$('sess-search-input')?.value || '';
+      if (sQ.trim().length >= 3) {
+        S.scheduleTranscriptSearch(sQ, { immediate: true, provider: S.prefs.sessProvider || 'all' });
+      }
+      return true;
+    }
+    const statusChip = e.target.closest('#sess-status-chips [data-status-filter]');
+    if (statusChip) {
+      S.prefs.sessStatus = statusChip.dataset.statusFilter;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderSessionsView();
+      return true;
+    }
+    return false;
+  }
+
   Object.assign(S, {
     cancelAllSessionBgTasks,
     cancelSingleBgTask,
@@ -3184,12 +3320,14 @@
     getOrderedPulseQuotaCards,
     getSessionBackgroundTasks,
     handleMfgTopupAction,
+    handleSessionsToolbarClick,
     hasSignedInProviderRemote,
     isRowHostOffline,
     isSessionGroupCollapsed,
     isSignedInQuotaCard,
     openCommandPalette,
     openNotifModal,
+    positionSessFilterPopover,
     renderAnalyticsView,
     renderChatBgTasks,
     renderCommandPaletteResults,

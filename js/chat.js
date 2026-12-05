@@ -2134,6 +2134,10 @@
     if (renameBtn) {
       renameBtn.hidden = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
     }
+    const moreRenameBtn = S.$('btn-chat-more-rename');
+    if (moreRenameBtn) {
+      moreRenameBtn.hidden = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
+    }
 
     const provKey = isNewDraft
       ? newProv
@@ -4931,11 +4935,180 @@
     }
   }
 
+  function handleChatMoreClick(e) {
+    if (e.target.closest('#btn-chat-more')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = S.$('chat-more-menu');
+      if (menu) {
+        const nextOpen = menu.hidden;
+        if (nextOpen) S.closeFloatingUiMenus?.();
+        S.syncPalettePickerUi?.();
+        menu.hidden = !nextOpen;
+        S.$('btn-chat-more')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-search')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      S.openCommandPalette?.();
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-rename')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      if (!S.isPinLocked?.() && !S.isNewSessionMode?.() && S.cleanTargetThreadId?.(S.prefs.selectedThreadId)) {
+        if (!S.beginIdeInlineRename?.('chat-session', S.prefs.selectedThreadId)) {
+          S.beginIdeInlineRename?.('session', S.prefs.selectedThreadId);
+        }
+      }
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-alerts')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      S.openNotifModal?.();
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-sync')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      S.syncData?.({ toast: true })?.catch?.(() => {});
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-theme')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      const palPop = S.$('theme-palette-popover');
+      if (palPop) {
+        S.syncPalettePickerUi?.();
+        palPop.hidden = false;
+        S.positionPalettePopover?.(S.$('btn-chat-more'));
+      }
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-vault')) {
+      if (S.isPinLocked?.()) e.preventDefault();
+      S.closeFloatingUiMenus?.();
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-compact')) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerActiveSessionCompact().catch(() => {});
+      return true;
+    }
+    if (e.target.closest('#btn-split-watch')) {
+      S.prefs.splitWatchOpen = !S.prefs.splitWatchOpen;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      const menu = S.$('chat-more-menu');
+      if (menu) menu.hidden = true;
+      S.$('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+      renderChatView(false);
+      return true;
+    }
+    if (e.target.closest('[data-split-watch-close]')) {
+      S.prefs.splitWatchOpen = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderChatView(false);
+      return true;
+    }
+    const splitSwapBtn = e.target.closest('[data-split-watch-swap]');
+    if (splitSwapBtn) {
+      const targetId = String(splitSwapBtn.dataset.splitWatchSwap || '').trim();
+      if (targetId && targetId !== S.prefs.selectedThreadId) {
+        const prevPrimary = S.prefs.selectedThreadId;
+        S.prefs.splitWatchThreadId = prevPrimary;
+        S.prefs.selectedThreadId = targetId;
+        S.prefs.lastReplyThreadId = targetId;
+        S.prefs.composerMode = 'reply';
+        S.ensureEditorTabOpen?.(targetId);
+        S.recordFreqUsage?.('threads', targetId);
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.emitPrewarmHint?.(targetId, { source: 'split-watch-swap' });
+        renderChatView(true);
+        S.renderIdeSidebar?.();
+        S.fetchThreadDetail?.(targetId).catch(() => {});
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function bindEditorTabTouchRename(tabsEl) {
+    if (!tabsEl || tabsEl.dataset.touchRenameBound) return;
+    tabsEl.dataset.touchRenameBound = '1';
+    let tabHoldTimer = null;
+    let tabHoldStartX = 0;
+    let tabHoldStartY = 0;
+    let touchRenameArmedAt = 0;
+    const cancelTabHold = () => {
+      if (tabHoldTimer) {
+        clearTimeout(tabHoldTimer);
+        tabHoldTimer = null;
+      }
+    };
+    tabsEl.addEventListener(
+      'click',
+      (e) => {
+        if (touchRenameArmedAt && Date.now() - touchRenameArmedAt < 1200) {
+          touchRenameArmedAt = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          if (S.activeIdeRename?.kind === 'chat-session' && S.activeIdeRename.el) {
+            requestAnimationFrame(() => S.activeIdeRename?.el?.focus?.());
+          }
+        }
+      },
+      true
+    );
+    tabsEl.addEventListener('contextmenu', (e) => {
+      if (tabHoldTimer || (touchRenameArmedAt && Date.now() - touchRenameArmedAt < 1200)) {
+        e.preventDefault();
+      }
+    });
+    tabsEl.addEventListener('pointerdown', (e) => {
+      cancelTabHold();
+      if (S.isPinLocked?.() || e.pointerType !== 'touch') return;
+      if (e.target.closest('[data-close-editor-tab]')) return;
+      const tab = e.target.closest('.ide-editor-tab.active:not(.is-draft)[data-editor-tab-id]');
+      const tid = tab?.dataset.editorTabId || '';
+      if (!tid || tid === '__new__') return;
+      tabHoldStartX = e.clientX;
+      tabHoldStartY = e.clientY;
+      tabHoldTimer = setTimeout(() => {
+        tabHoldTimer = null;
+        if (S.isPinLocked?.()) return;
+        touchRenameArmedAt = Date.now();
+        S.haptic?.(12);
+        if (!S.beginIdeInlineRename?.('chat-session', tid)) {
+          S.beginIdeInlineRename?.('session', tid);
+        }
+      }, 500);
+    });
+    tabsEl.addEventListener('pointermove', (e) => {
+      if (!tabHoldTimer) return;
+      if (Math.hypot(e.clientX - tabHoldStartX, e.clientY - tabHoldStartY) > 8) {
+        cancelTabHold();
+      }
+    });
+    tabsEl.addEventListener('pointerup', cancelTabHold);
+    tabsEl.addEventListener('pointercancel', cancelTabHold);
+    tabsEl.addEventListener('scroll', cancelTabHold, { passive: true });
+  }
+
   Object.assign(S, {
     applyAnsweredQuestionOverrides,
     applySlashPopoverSelection,
     attachMentionItemToComposer,
     bgTaskLogsCache,
+    bindEditorTabTouchRename,
     cleanCheckpointPreview,
     cleanUserPromptPreview,
     clearChatSearchHighlight,
@@ -4946,6 +5119,7 @@
     formatTurnMarkdown,
     getActiveChatSearchJump: () => activeChatSearchJump,
     getQuestionDraft,
+    handleChatMoreClick,
     handleChatSearchNavAction,
     handleComposerFiles,
     hydrateChatInlineImages,

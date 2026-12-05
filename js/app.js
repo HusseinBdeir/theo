@@ -203,6 +203,7 @@
     desktopWorkbenchBootV92: false,
     sessProvider: 'all',
     sessStatus: 'all',
+    sessActiveOnly: false,
     selectedDeviceFilter: 'all',
     composerTargetDevice: 'auto',
     composerDirectStream: true,
@@ -494,6 +495,7 @@
   prefs.groupOrderUpdatedAt = Number.isFinite(Number(prefs.groupOrderUpdatedAt)) ? Number(prefs.groupOrderUpdatedAt) : 0;
   if (!prefs.sessProvider) prefs.sessProvider = 'all';
   if (!prefs.sessStatus) prefs.sessStatus = 'all';
+  prefs.sessActiveOnly = prefs.sessActiveOnly === true;
   if (!prefs.telemetryProv) prefs.telemetryProv = 'all';
   if (!prefs.selectedDeviceFilter) prefs.selectedDeviceFilter = 'all';
   if (!prefs.composerTargetDevice) prefs.composerTargetDevice = 'auto';
@@ -2253,6 +2255,12 @@
     }
     const railDot = $('rail-push-dot');
     if (railDot) railDot.hidden = count > 0;
+    const moreAlertDot = $('chat-more-alert-dot');
+    if (moreAlertDot) moreAlertDot.hidden = count <= 0;
+    const moreAlertsMeta = $('chat-more-alerts-meta');
+    if (moreAlertsMeta) {
+      moreAlertsMeta.textContent = count > 0 ? (count > 99 ? '99+' : String(count)) : 'View';
+    }
 
     try {
       const curRow =
@@ -3642,6 +3650,9 @@
     const chatMoreMenu = $('chat-more-menu');
     if (chatMoreMenu) chatMoreMenu.hidden = true;
     $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+    const sessFilterPop = $('sess-filter-popover');
+    if (sessFilterPop) sessFilterPop.hidden = true;
+    $('btn-sess-filter')?.setAttribute('aria-expanded', 'false');
     if (typeof S.ideMenuPinFreeze !== 'undefined' && S.ideMenuPinFreeze) {
       S.ideMenuPinFreeze = false;
       if (typeof S.flushDeferredIdeTreeOrder === 'function') S.flushDeferredIdeTreeOrder();
@@ -3656,9 +3667,21 @@
     const popW = Math.min(264, vw - 16);
     palPop.style.width = `${popW}px`;
     if (vw <= 1024) {
+      const anchor =
+        anchorEl ||
+        (prefs.activeTab === 'chat'
+          ? $('btn-chat-more') || $('ide-workbench-topbar')
+          : $('mobile-theme-btn'));
+      const aRect = anchor && typeof anchor.getBoundingClientRect === 'function' ? anchor.getBoundingClientRect() : null;
+      const topBarRect =
+        (prefs.activeTab === 'chat' ? $('ide-workbench-topbar') : document.querySelector('.mobile-topbar'))?.getBoundingClientRect?.() ||
+        null;
+      const baseBottom =
+        aRect && aRect.height > 0 ? aRect.bottom : topBarRect && topBarRect.height > 0 ? topBarRect.bottom : 42;
+      const topPx = Math.max(36, Math.min(Math.round(baseBottom + 6), vh - 240));
       palPop.style.left = 'auto';
       palPop.style.right = '12px';
-      palPop.style.top = '52px';
+      palPop.style.top = `${topPx}px`;
       palPop.style.bottom = 'auto';
       return;
     }
@@ -3693,6 +3716,17 @@
     const themeBtn = $('btn-theme-toggle');
     if (themeBtn) {
       themeBtn.textContent = prefs.theme === 'light' ? 'Dark' : 'Light';
+    }
+    const moreThemeMeta = $('chat-more-theme-meta');
+    if (moreThemeMeta) {
+      moreThemeMeta.textContent =
+        prefs.theme === 'light'
+          ? 'Daylight'
+          : activePal === 'velvet'
+            ? 'Velvet'
+            : activePal === 'espresso'
+              ? 'Espresso'
+              : 'Graphite';
     }
     const soundBtn = $('btn-sound-toggle');
     if (soundBtn) {
@@ -3899,6 +3933,7 @@
     checkLiveStateNotifications,
     clearCachedSnapshotOnly,
     clearPinnedNav,
+    closeFloatingUiMenus,
     computeTheoUnreadBadgeCount,
     decodePairTokenString,
     defaultAgyModelId,
@@ -3988,6 +4023,8 @@
     }
 
     $('view-container')?.classList.toggle('chat-active', target === 'chat');
+    document.documentElement.classList.toggle('chat-tab-active', target === 'chat');
+    document.body?.classList.toggle('chat-tab-active', target === 'chat');
     document.querySelectorAll('.view-pane').forEach((pane) => {
       pane.classList.toggle('active', pane.dataset.view === target);
     });
@@ -4405,10 +4442,21 @@
         palPop &&
         !palPop.hidden &&
         !e.target?.closest?.('#theme-palette-popover') &&
-        !e.target?.closest?.('#btn-palette-picker')
+        !e.target?.closest?.('#btn-palette-picker') &&
+        !e.target?.closest?.('#btn-chat-more-theme')
       ) {
         palPop.hidden = true;
         $('btn-palette-picker')?.setAttribute('aria-expanded', 'false');
+      }
+      const sessFilterPop = $('sess-filter-popover');
+      if (
+        sessFilterPop &&
+        !sessFilterPop.hidden &&
+        !e.target?.closest?.('#sess-filter-popover') &&
+        !e.target?.closest?.('#btn-sess-filter')
+      ) {
+        sessFilterPop.hidden = true;
+        $('btn-sess-filter')?.setAttribute('aria-expanded', 'false');
       }
       const ctxMenuEl = $('ide-context-menu');
       if (
@@ -4608,57 +4656,8 @@
         S.updateComposerActionButton();
         return;
       }
-      if (e.target.closest('#btn-chat-more')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const menu = $('chat-more-menu');
-        if (menu) {
-          const nextOpen = menu.hidden;
-          menu.hidden = !nextOpen;
-          $('btn-chat-more')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-        }
-        return;
-      }
-      if (e.target.closest('#btn-chat-more-compact')) {
-        e.preventDefault();
-        e.stopPropagation();
-        await S.triggerActiveSessionCompact();
-        return;
-      }
-      if (e.target.closest('#btn-split-watch')) {
-        prefs.splitWatchOpen = !prefs.splitWatchOpen;
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        const menu = $('chat-more-menu');
-        if (menu) menu.hidden = true;
-        $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
-        S.renderChatView(false);
-        return;
-      }
-      if (e.target.closest('[data-split-watch-close]')) {
-        prefs.splitWatchOpen = false;
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        S.renderChatView(false);
-        return;
-      }
-      const splitSwapBtn = e.target.closest('[data-split-watch-swap]');
-      if (splitSwapBtn) {
-        const targetId = String(splitSwapBtn.dataset.splitWatchSwap || '').trim();
-        if (targetId && targetId !== prefs.selectedThreadId) {
-          const prevPrimary = prefs.selectedThreadId;
-          prefs.splitWatchThreadId = prevPrimary;
-          prefs.selectedThreadId = targetId;
-          prefs.lastReplyThreadId = targetId;
-          prefs.composerMode = 'reply';
-          S.ensureEditorTabOpen(targetId);
-          recordFreqUsage('threads', targetId);
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          S.emitPrewarmHint(targetId, { source: 'split-watch-swap' });
-          S.renderChatView(true);
-          S.renderIdeSidebar();
-          S.fetchThreadDetail(targetId).catch(() => {});
-        }
-        return;
-      }
+      if (S.handleSessionsToolbarClick?.(e)) return;
+      if (S.handleChatMoreClick?.(e)) return;
       const quoteLineBtn = e.target.closest('[data-quote-line]');
       if (quoteLineBtn) {
         e.preventDefault();
@@ -6744,26 +6743,12 @@
         return;
       }
 
-      if (e.target.closest('#btn-reset-sess-filters')) {
-        prefs.sessProvider = 'all';
-        prefs.sessStatus = 'all';
-        prefs.selectedDeviceFilter = 'all';
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        const sInput = $('sess-search-input');
-        if (sInput) sInput.value = '';
-        S.scheduleTranscriptSearch('', { immediate: true });
-        S.renderPulseView();
-        S.renderSessionsView();
-        S.renderIdeSidebar();
-        return;
-      }
-
       if (e.target.closest('#btn-empty-sync-now') || e.target.closest('#conn-modal-sync-btn')) {
         await S.syncData({ toast: true });
         return;
       }
 
-      if (e.target.closest('#mobile-conn-pill') || e.target.closest('#rail-conn-btn')) {
+      if (e.target.closest('#mobile-conn-pill') || e.target.closest('#chat-conn-pill') || e.target.closest('#rail-conn-btn')) {
         S.openConnModal();
         S.syncData().catch(() => {});
         return;
@@ -6781,26 +6766,6 @@
 
       if (e.target === $('cmd-modal')) {
         S.closeCommandPalette();
-        return;
-      }
-
-      const provSeg = e.target.closest('#sess-provider-seg [data-prov]');
-      if (provSeg) {
-        prefs.sessProvider = provSeg.dataset.prov;
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        S.renderSessionsView();
-        const sQ = $('sess-search-input')?.value || '';
-        if (sQ.trim().length >= 3) {
-          S.scheduleTranscriptSearch(sQ, { immediate: true, provider: prefs.sessProvider || 'all' });
-        }
-        return;
-      }
-
-      const statusChip = e.target.closest('#sess-status-chips [data-status-filter]');
-      if (statusChip) {
-        prefs.sessStatus = statusChip.dataset.statusFilter;
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        S.renderSessionsView();
         return;
       }
 
@@ -7852,8 +7817,14 @@
         S.beginIdeInlineRename('session', tid);
       }
     });
+    S.bindEditorTabTouchRename?.($('ide-editor-tabs'));
     $('ide-editor-tabs')?.addEventListener('focusout', (e) => {
       if (S.activeIdeRename && e.target === S.activeIdeRename.el) {
+        const ownTab = e.target.closest?.('[data-editor-tab-id]');
+        if (ownTab && e.relatedTarget === ownTab) {
+          requestAnimationFrame(() => S.activeIdeRename?.el?.focus?.());
+          return;
+        }
         S.finishIdeInlineRename(true);
       }
     });
@@ -8278,7 +8249,14 @@
       const ctxMenu = $('ide-context-menu');
       const chatMoreMenu = $('chat-more-menu');
       const modPop = $('model-picker-popover');
-      if ((palPop && !palPop.hidden) || (ctxMenu && !ctxMenu.hidden) || (chatMoreMenu && !chatMoreMenu.hidden) || (modPop && !modPop.hidden)) {
+      const sessFilterPop = $('sess-filter-popover');
+      if (
+        (palPop && !palPop.hidden) ||
+        (ctxMenu && !ctxMenu.hidden) ||
+        (chatMoreMenu && !chatMoreMenu.hidden) ||
+        (modPop && !modPop.hidden) ||
+        (sessFilterPop && !sessFilterPop.hidden)
+      ) {
         closeFloatingUiMenus();
         return;
       }
@@ -8564,7 +8542,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=137', { updateViaCache: 'none' })
+        .register('sw.js?v=138', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
