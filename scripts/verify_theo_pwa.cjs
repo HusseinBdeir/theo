@@ -21729,6 +21729,17 @@ async function main() {
         assert.strictEqual(neu57.primary, '', `neutral choices must not take Tab: ${JSON.stringify(neu57)}`);
         assert.strictEqual(neu57.frequent, 'Would any of these have a strong impact?', JSON.stringify(neu57));
         assert.strictEqual(neu57.titles, 0);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          // Opt-in visual check: the reply's numbered suggestions as chips + the dashed frequent-prompt chip.
+          const box58 = await evalJs(`(() => {
+            const r = document.getElementById('composer-suggest-strip')?.parentElement?.getBoundingClientRect();
+            return r ? { y: Math.max(0, Math.round(r.top) - 150), h: Math.round(r.height) + 170 } : null;
+          })()`);
+          if (box58) {
+            const shot58 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 300, y: box58.y, width: 1140, height: Math.min(420, box58.h), scale: 1 } }, sessionId);
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-and-frequent-chips-desktop.png'), Buffer.from(shot58.data, 'base64'));
+          }
+        }
         const habitCount57 = `(() => {
           try {
             const d = JSON.parse(localStorage.getItem('theo_frequent_prompts_v1') || 'null');
@@ -21778,6 +21789,11 @@ async function main() {
           })()`);
           assert.ok(mob57.scrollW <= mob57.width, `Phone ${theme57} overflow (${mob57.scrollW} > ${mob57.width})`);
           assert.ok(mob57.stripRight <= mob57.width + 1, `Phone ${theme57} strip clipped (${mob57.stripRight} > ${mob57.width})`);
+          if (process.env.THEO_PWA_SHOT_DIR && theme57 === 'dark') {
+            await new Promise((r) => setTimeout(r, 150));
+            const shotM58 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 844 - 330, width: 390, height: 330, scale: 1 } }, sessionId);
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-and-frequent-chips-phone.png'), Buffer.from(shotM58.data, 'base64'));
+          }
         }
         console.log('[PASS] Adversarial #58: Choice chips follow the reply (Option 1..3 + Recommended, neutral never on Tab, no Park) & frequent-prompt chip (learned once per turn across sessions, context-matched, fill-only, phone 0px overflow) verified');
       } finally {
