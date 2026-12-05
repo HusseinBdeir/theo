@@ -362,12 +362,18 @@ class CdpSession {
     this.pending = new Map();
     this.events = [];
     this.onEvent = null;
+    this.closed = false;
   }
 
   async connect() {
     await new Promise((resolve, reject) => {
       this.ws.addEventListener('open', resolve, { once: true });
       this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      for (const p of this.pending.values()) p.reject(new Error('CDP WebSocket closed'));
+      this.pending.clear();
     });
     this.ws.addEventListener('message', (ev) => {
       const msg = JSON.parse(String(ev.data));
@@ -384,6 +390,9 @@ class CdpSession {
   }
 
   send(method, params = {}, sessionId = undefined) {
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket closed before ${method}`));
+    }
     const id = ++this.seq;
     const timeoutMs = Number(process.env.THEO_CDP_TIMEOUT_MS) || 30000;
     return new Promise((resolve, reject) => {
@@ -16418,7 +16427,7 @@ async function main() {
             },
             { id: 'u-44c', role: 'user', text: 'show sql', createdAt: new Date(now44 - 4000).toISOString() },
             { id: 'a-44c', role: 'assistant', text: 'Run this:\n\n```sql\nSELECT 1;\n```', createdAt: new Date(now44 - 2000).toISOString() },
-            { id: 'u-44d', role: 'user', text: 'check `USER-NO-COPY` please', createdAt: new Date(now44 - 1500).toISOString() },
+            { id: 'u-44d', role: 'user', text: 'check `USER-INLINE-TOKEN` please', createdAt: new Date(now44 - 1500).toISOString() },
             {
               id: 'a-44d',
               role: 'assistant',
@@ -16525,10 +16534,13 @@ async function main() {
             await new Promise((r) => setTimeout(r, 30));
             const artBodyCopiedCls = Boolean(artBodyCode?.classList.contains('is-copied'));
 
+            userCode?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const userCopiedCls = Boolean(userCode?.classList.contains('is-copied') && userCode?.getAttribute('data-copied') === '1');
+
             const copiedCountBeforeIgnored = copied.length;
             linkCode?.click();
             artSummaryCode?.click();
-            userCode?.click();
             await new Promise((r) => setTimeout(r, 30));
             const ignoredCopiedDelta = copied.length - copiedCountBeforeIgnored;
 
@@ -16575,6 +16587,7 @@ async function main() {
               workerTextUnchanged,
               flagCopiedCls,
               artBodyCopiedCls,
+              userCopiedCls,
               ignoredCopiedDelta,
               selIgnoredDelta,
               markPreserved,
@@ -16593,6 +16606,7 @@ async function main() {
         assert.strictEqual(copyRes44.copied[2], '7107f808', 'Inline code pill click must copy exact token text');
         assert.strictEqual(copyRes44.copied[3], '--until 2026-12-02', 'Inline code pill with spaces/flags must copy exact text');
         assert.strictEqual(copyRes44.copied[4], 'ART-BODY-TOKEN', 'Inline code pill inside .vs-artifact-body.turn-text must copy exact text');
+        assert.strictEqual(copyRes44.copied[5], 'USER-INLINE-TOKEN', 'Inline code pill inside user turn must copy exact text');
         assert.strictEqual(copyRes44.turnBtnCopiedCls, true);
         assert.strictEqual(copyRes44.codeBtnCopiedCls, true);
         assert.strictEqual(copyRes44.workerCopiedCls, true);
@@ -16601,7 +16615,8 @@ async function main() {
         assert.strictEqual(copyRes44.workerHeightDelta, 0, 'Inline code copied flash must cause 0px height shift');
         assert.strictEqual(copyRes44.flagCopiedCls, true);
         assert.strictEqual(copyRes44.artBodyCopiedCls, true);
-        assert.strictEqual(copyRes44.ignoredCopiedDelta, 0, 'Inline code inside links, artifact summary, or user turns must not tap-copy');
+        assert.strictEqual(copyRes44.userCopiedCls, true, 'User turn inline code pill must flash .is-copied on tap-to-copy');
+        assert.strictEqual(copyRes44.ignoredCopiedDelta, 0, 'Inline code inside links or artifact summary must not tap-copy');
         assert.strictEqual(copyRes44.selIgnoredDelta, 0, 'Non-collapsed text selection across inline code must not hijack click to copy');
         assert.strictEqual(copyRes44.markPreserved, true, 'Tap-to-copy must preserve child <mark class="chat-search-hit"> nodes');
         assert.strictEqual(copyRes44.markCopiedVal, '7107f808', 'Tap-to-copy with <mark> highlight must still copy exact textContent');
@@ -18031,6 +18046,584 @@ async function main() {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_remote_notif_log_v1');
+        })()`).catch(() => {});
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #50: v140 Phase 2 Message Turn, Timestamp & Markdown Parity
+    // -------------------------------------------------------------------------
+    {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const now50 = Date.now();
+      const nodeCrypto50 = require('crypto');
+      const wsClients50 = new Set();
+      let wsSocket50 = null;
+      let wsAuthed50 = false;
+      const encodeWs50 = (obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let hdr;
+        if (len < 126) {
+          hdr = Buffer.from([0x81, len]);
+        } else if (len < 65536) {
+          hdr = Buffer.alloc(4);
+          hdr[0] = 0x81;
+          hdr[1] = 126;
+          hdr.writeUInt16BE(len, 2);
+        } else {
+          hdr = Buffer.alloc(10);
+          hdr[0] = 0x81;
+          hdr[1] = 127;
+          hdr.writeBigUInt64BE(BigInt(len), 2);
+        }
+        return Buffer.concat([hdr, payload]);
+      };
+      const sendWs50 = (sock, obj) => {
+        if (!sock || sock.destroyed || !sock.writable) return false;
+        sock.write(encodeWs50(obj));
+        return true;
+      };
+      const mockWsSrv50 = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      mockWsSrv50.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) {
+          socket.destroy();
+          return;
+        }
+        const accept = nodeCrypto50
+          .createHash('sha1')
+          .update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+          .digest('base64');
+        socket.write(
+          ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n')
+        );
+        wsClients50.add(socket);
+        wsSocket50 = socket;
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const totalNeeded = offset + (masked ? 4 : 0) + len;
+            if (buf.length < totalNeeded) return;
+            const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+            const rawPayload = Buffer.from(buf.subarray(offset + (masked ? 4 : 0), totalNeeded));
+            buf = buf.subarray(totalNeeded);
+            if (masked && maskKey) for (let i = 0; i < rawPayload.length; i += 1) rawPayload[i] ^= maskKey[i % 4];
+            if (opcode === 0x8) { try { socket.end(); } catch {} return; }
+            if (opcode === 0x9) {
+              if (!socket.destroyed && socket.writable) {
+                socket.write(Buffer.concat([Buffer.from([0x8a, Math.min(125, rawPayload.length)]), rawPayload.subarray(0, 125)]));
+              }
+              continue;
+            }
+            if (opcode !== 0x1) continue;
+            let msg;
+            try { msg = JSON.parse(rawPayload.toString('utf8')); } catch { continue; }
+            if (msg && (msg.type === 'auth' || msg.type === 'auth_client')) {
+              wsAuthed50 = true;
+              sendWs50(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                supportsRowPatch: true,
+                seq: 1,
+                device: { id: 'host-49', name: 'Build PC', role: 'host' },
+                devices: [{ id: 'host-49', name: 'Build PC', online: true, local: true }]
+              });
+            } else if (msg && msg.type === 'ping') {
+              sendWs50(socket, { type: 'pong', echoTs: msg.ts });
+            }
+          }
+        });
+        socket.on('close', () => wsClients50.delete(socket));
+        socket.on('error', () => wsClients50.delete(socket));
+      });
+
+      const longCodeLine180 = 'Write-Output "' + 'A'.repeat(180) + '"';
+      const userRichPromptClean = [
+        'Run `--until 2026-12-05` on @theo/js/chat.js and file:///C:/Users/hbdei/bhfirms/theo/css/theo.css with **bold** https://example.com/p50.',
+        'Keep hbdeir16@gmail.com plain. <img src=x onerror="window.__p50Xss=1"> [bad](javascript:alert(1))'
+      ].join('\n');
+      const userRichRaw = [
+        '[LIVE WORKSTATION CONTEXT - Build]',
+        'cwd: C:\\Users\\hbdei\\bhfirms\\theo',
+        '',
+        userRichPromptClean,
+        '',
+        '[Attached Files saved on workstation]:',
+        "- shot.png: 'C:/tmp/shot.png'"
+      ].join('\n');
+
+      const p50State = {
+        generatedAt: new Date(now50).toISOString(),
+        device: { id: 'host-49', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+          claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p50-turns', title: 'Phase 2 Turn Parity Thread', provider: 'antigravity', folder: 'theo', status: 'working', open: true, at: now50 - 2000 }
+        ]
+      };
+      const p50Thread = {
+        id: 'p50-turns',
+        title: 'Phase 2 Turn Parity Thread',
+        provider: 'antigravity',
+        folder: 'theo',
+        status: 'working',
+        messages: [
+          { id: 'u-49-1', role: 'user', text: 'Short ping', createdAt: new Date(now50 - 600000).toISOString() },
+          {
+            id: 'a-49-1',
+            role: 'assistant',
+            createdAt: now50 - 120000,
+            text: [
+              'Checked the `python` helper:',
+              '',
+              '```python',
+              'def check_python():',
+              '    return "python-ready"',
+              '```',
+              '',
+              '```sql',
+              'SELECT id, status FROM sessions;',
+              '```'
+            ].join('\n')
+          },
+          { id: 'u-49-2', role: 'user', text: userRichRaw, createdAt: new Date(now50 - 300000).toISOString() },
+          {
+            id: 'a-49-2',
+            role: 'assistant',
+            createdAt: new Date(now50 - 240000).toISOString(),
+            text: [
+              'Applied patch:',
+              '',
+              '```diff',
+              '-old_line()',
+              '+new_line()',
+              '```',
+              '',
+              '```',
+              'plain untagged block',
+              '```',
+              '',
+              ...Array.from({ length: 18 }, (_, i) => `- Verification line ${i + 1}: verifying scroll height beyond 1440x900 viewport.`)
+            ].join('\n')
+          },
+          { id: 'u-49-3', role: 'user', text: '/compact', createdAt: now50 - 180000 },
+          {
+            id: 'u-49-4',
+            role: 'user',
+            createdAt: new Date(now50 - 90000).toISOString(),
+            text: ['Check long PowerShell line:', '', '```powershell', longCodeLine180, '```'].join('\n')
+          },
+          {
+            id: 'a-49-4',
+            role: 'assistant',
+            createdAt: new Date(now50 - 30000).toISOString(),
+            text: [
+              'Summary complete.',
+              '',
+              ...Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} with steady VS Code turn cadence and spacing.`)
+            ].join('\n\n')
+          }
+        ]
+      };
+
+      try {
+        await new Promise((resolve, reject) => {
+          mockWsSrv50.listen(0, '127.0.0.1', resolve);
+          mockWsSrv50.on('error', reject);
+        });
+        const wsPort50 = mockWsSrv50.address().port;
+        const wsHttpBase50 = `http://127.0.0.1:${wsPort50}`;
+
+        srv.mockStatePayload = p50State;
+        srv.mockThreadHandler = (sp) => (sp.get('id') === 'p50-turns' ? p50Thread : null);
+        srv.mockSearchHandler = (sp) => {
+          const q = String(sp.get('q') || '').trim().toLowerCase();
+          if (q.includes('python')) {
+            return {
+              ok: true,
+              results: [
+                {
+                  sessionId: 'p50-turns',
+                  provider: 'antigravity',
+                  deviceId: 'host-49',
+                  deviceName: 'Build PC',
+                  title: 'Phase 2 Turn Parity Thread',
+                  folder: 'theo',
+                  matchCount: 2,
+                  hasUserHit: false,
+                  hasExactHit: true,
+                  bestScore: 200,
+                  lastActivityMs: now50 - 2000,
+                  bestHit: {
+                    messageId: 'a-49-1',
+                    role: 'assistant',
+                    turnOrd: 1,
+                    byteOffset: 0,
+                    snippet: { before: 'Checked the ', match: 'python', after: ' helper' },
+                    inOutput: false
+                  },
+                  hits: [{ messageId: 'a-49-1', role: 'assistant', turnOrd: 1, byteOffset: 0, inOutput: false }]
+                }
+              ],
+              offlineHosts: []
+            };
+          }
+          return { ok: true, results: [], offlineHosts: [] };
+        };
+
+        await evalJs(`((snapJson, threadJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const thr = JSON.parse(threadJson);
+          const prefs = {
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            composerMode: 'reply',
+            activeTab: 'chat',
+            selectedThreadId: 'p50-turns',
+            openEditorTabs: ['p50-turns'],
+            inspectorOpen: false,
+            splitWatchOpen: false,
+            desktopWorkbenchBootV92: true,
+            customBridgeUrl: originUrl
+          };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            updatedAt: Date.now(),
+            state: snap,
+            snapshot: snap,
+            threads: { 'p50-turns': thr }
+          }));
+        })(${JSON.stringify(JSON.stringify(p50State))}, ${JSON.stringify(JSON.stringify(p50Thread))}, ${JSON.stringify(baseUrl)})`);
+
+        const p50Vps = [
+          { name: 'phone-390-dark', width: 390, height: 844, deviceScaleFactor: 2, mobile: true, theme: 'dark' },
+          { name: 'phone-390-light', width: 390, height: 844, deviceScaleFactor: 2, mobile: true, theme: 'light' },
+          { name: 'se-320', width: 320, height: 568, deviceScaleFactor: 2, mobile: true, theme: 'dark' },
+          { name: 'tablet-768', width: 768, height: 1024, deviceScaleFactor: 2, mobile: true, theme: 'dark' },
+          { name: 'land-844', width: 844, height: 390, deviceScaleFactor: 2, mobile: true, theme: 'dark' },
+          { name: 'desk-1440', width: 1440, height: 900, deviceScaleFactor: 2, mobile: false, theme: 'dark' }
+        ];
+
+        for (const vp of p50Vps) {
+          await evalJs(`((theme) => {
+            const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            p.theme = theme;
+            p.themeUserSet = true;
+            p.palette = theme === 'light' ? 'daylight' : 'graphite';
+            p.activeTab = 'chat';
+            p.selectedThreadId = 'p50-turns';
+            p.openEditorTabs = ['p50-turns'];
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          })(${JSON.stringify(vp.theme)})`);
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor, mobile: vp.mobile }, sessionId);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+          await wait(550);
+
+          const vpCheck = await evalJs(`(() => {
+            const stream = document.getElementById('chat-stream');
+            const rows = Array.from(stream?.querySelectorAll('.user-turn-row') || []);
+            const shortRow = rows[0];
+            const shortBubble = shortRow?.querySelector('.turn-bubble.user');
+            const shortFoot = shortRow?.querySelector('.turn-foot-user');
+            const compactRow = rows.find((r) => r.classList.contains('is-compact-cmd'));
+            const compactPill = compactRow?.querySelector('.user-compact-cmd-pill');
+            const compactFoot = compactRow?.querySelector('.turn-foot-user');
+            const firstAsst = stream?.querySelector('.turn-bubble.assistant');
+            const firstAsstText = firstAsst?.querySelector('.turn-text');
+            const firstAsstFoot = firstAsst?.querySelector('.turn-foot-assistant');
+            const jumpBtn = document.getElementById('btn-chat-jump-bottom');
+
+            const shortRowRect = shortRow?.getBoundingClientRect();
+            const shortBubRect = shortBubble?.getBoundingClientRect();
+            const shortFootRect = shortFoot?.getBoundingClientRect();
+            const compactPillRect = compactPill?.getBoundingClientRect();
+            const compactFootRect = compactFoot?.getBoundingClientRect();
+            const asstTextRect = firstAsstText?.getBoundingClientRect();
+            const asstFootRect = firstAsstFoot?.getBoundingClientRect();
+
+            return {
+              xssTriggered: Boolean(window.__p50Xss),
+              jsAnchors: document.querySelectorAll('#chat-stream a[href^="javascript:"]').length,
+              topMetaCount: stream?.querySelectorAll('.user-turn-meta, .user-turn-time').length || 0,
+              overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+              shortBubbleFits: Boolean(shortRowRect && shortBubRect && shortBubRect.width < shortRowRect.width * 0.9),
+              shortBubbleRightAligned: Boolean(shortRowRect && shortBubRect && Math.abs(shortRowRect.right - shortBubRect.right) <= 2),
+              shortColumnAligned: Boolean(shortRowRect && asstTextRect && Math.abs(shortRowRect.right - asstTextRect.right) <= 4),
+              shortFootBelow: Boolean(shortBubRect && shortFootRect && shortFootRect.top >= shortBubRect.bottom - 1),
+              compactFootBelow: Boolean(compactPillRect && compactFootRect && compactFootRect.top >= compactPillRect.bottom - 1),
+              compactTimeText: (compactFoot?.querySelector('.turn-foot-time')?.textContent || '').trim(),
+              asstTimeText: (firstAsstFoot?.querySelector('.turn-foot-time')?.textContent || '').trim(),
+              asstFootBelow: Boolean(asstTextRect && asstFootRect && asstFootRect.top >= asstTextRect.bottom - 1),
+              jumpHiddenAtBottom: Boolean(jumpBtn && jumpBtn.hidden),
+              scrollMax: Math.max(0, (stream?.scrollHeight || 0) - (stream?.clientHeight || 0))
+            };
+          })()`);
+
+          assert.strictEqual(vpCheck.xssTriggered, false, `${vp.name}: injected XSS payload must never execute`);
+          assert.strictEqual(vpCheck.jsAnchors, 0, `${vp.name}: javascript: links must not render as anchors`);
+          assert.strictEqual(vpCheck.topMetaCount, 0, `${vp.name}: .user-turn-meta / .user-turn-time must not render inside user bubbles`);
+          assert.strictEqual(vpCheck.overflow, 0, `${vp.name}: horizontal overflow must be 0px even with 180-char code line (got ${vpCheck.overflow})`);
+          assert.strictEqual(vpCheck.shortBubbleFits, true, `${vp.name}: short user bubble must size fit-content`);
+          assert.strictEqual(vpCheck.shortBubbleRightAligned, true, `${vp.name}: short user bubble must align right`);
+          assert.strictEqual(vpCheck.shortColumnAligned, true, `${vp.name}: user turn row must align to 860px reading column right edge`);
+          assert.strictEqual(vpCheck.shortFootBelow, true, `${vp.name}: user footer must sit strictly below bubble`);
+          assert.strictEqual(vpCheck.compactFootBelow, true, `${vp.name}: /compact footer must sit strictly below pill`);
+          assert.ok(vpCheck.compactTimeText && vpCheck.compactTimeText !== '—', `${vp.name}: numeric epoch /compact timestamp must render relative time (got "${vpCheck.compactTimeText}")`);
+          assert.ok(vpCheck.asstTimeText && vpCheck.asstTimeText !== '—', `${vp.name}: numeric epoch assistant timestamp must render relative time (got "${vpCheck.asstTimeText}")`);
+          assert.strictEqual(vpCheck.asstFootBelow, true, `${vp.name}: assistant footer must sit strictly below reply text`);
+          assert.strictEqual(vpCheck.jumpHiddenAtBottom, true, `${vp.name}: #btn-chat-jump-bottom must start hidden at bottom`);
+          assert.ok(vpCheck.scrollMax > 200, `${vp.name}: stream must be scrollable (>200px, got ${vpCheck.scrollMax})`);
+        }
+
+        // Deep interactive assertions on desktop 1440x900
+        const p50Deep = await evalJs(`(async () => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          const copied = [];
+          try {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText = async (t) => { copied.push(String(t)); };
+            }
+            const stream = document.getElementById('chat-stream');
+            const rows = Array.from(stream.querySelectorAll('.user-turn-row'));
+            const richRow = rows[1];
+            const richTextEl = richRow.querySelector('.turn-bubble.user .turn-text');
+            const userInline = Array.from(richTextEl.querySelectorAll('.md-inline-code')).map((e) => e.textContent);
+            const userChips = Array.from(richTextEl.querySelectorAll('.md-file-chip[data-preview-file]')).map((e) => ({
+              text: e.textContent,
+              target: e.getAttribute('data-preview-file')
+            }));
+            const emailBecameChip = userChips.some((c) => c.text.includes('gmail.com') || c.target.includes('gmail.com'));
+            const hasStrong = Boolean(richTextEl.querySelector('strong')?.textContent === 'bold');
+            const linkEl = richTextEl.querySelector('a[href="https://example.com/p50"]');
+
+            // Copy & reuse user prompt
+            richRow.querySelector('[data-copy-user-turn]')?.click();
+            await new Promise((r) => setTimeout(r, 30));
+
+            const compInp = document.getElementById('composer-input');
+            const sendBtn = document.getElementById('composer-send-btn');
+            const scrollBeforeReuse = stream.scrollTop;
+            richRow.querySelector('[data-reuse-user-turn]')?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const reusedVal = compInp.value;
+            const reuseFocused = document.activeElement === compInp;
+            const scrollDeltaOnReuse = Math.abs(stream.scrollTop - scrollBeforeReuse);
+            const sendReadyAfterReuse = Boolean(sendBtn && !sendBtn.disabled);
+
+            // PIN lock must block reuse
+            compInp.value = '';
+            const pinOv = document.getElementById('pin-overlay');
+            if (pinOv) pinOv.hidden = false;
+            richRow.querySelector('[data-reuse-user-turn]')?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const blockedReuseWhileLocked = compInp.value === '';
+            if (pinOv) pinOv.hidden = true;
+
+            // Code block headers, copy, wrap & re-render persistence
+            const blocks = Array.from(stream.querySelectorAll('.md-code-block'));
+            const langs = blocks.map((b) => (b.querySelector('.md-code-head .code-lang-lbl')?.textContent || '').trim());
+            const firstHead = blocks[0]?.querySelector('.md-code-head');
+            const headUserSelect = firstHead ? getComputedStyle(firstHead).userSelect : '';
+            blocks[0]?.querySelector('[data-copy-code-block]')?.click();
+            await new Promise((r) => setTimeout(r, 30));
+
+            const wrapBtn = blocks[0]?.querySelector('[data-wrap-code-block]');
+            const pre0 = blocks[0]?.querySelector('pre');
+            const wsBeforeWrap = pre0 ? getComputedStyle(pre0).whiteSpace : '';
+            wrapBtn?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const wsAfterWrap = pre0 ? getComputedStyle(pre0).whiteSpace : '';
+            const wrapPressedAfter = wrapBtn?.getAttribute('aria-pressed') === 'true';
+
+            // Trigger live re-render via #mobile-sync-btn and confirm Wrap state survives
+            document.getElementById('mobile-sync-btn')?.click();
+            await new Promise((r) => setTimeout(r, 200));
+            const blocksAfterSync = Array.from(document.querySelectorAll('#chat-stream .md-code-block'));
+            const wrapSurvivedSync = Boolean(
+              blocksAfterSync[0]?.classList.contains('is-wrapped') &&
+                blocksAfterSync[0]?.querySelector('[data-wrap-code-block]')?.getAttribute('aria-pressed') === 'true'
+            );
+
+            // Search TreeWalker exclusion on .md-code-head
+            const sideSearch = document.getElementById('ide-sidebar-search');
+            sideSearch.value = 'python';
+            sideSearch.dispatchEvent(new Event('input', { bubbles: true }));
+            let hitEl49 = null;
+            for (let i = 0; i < 20 && !hitEl49; i++) {
+              await new Promise((r) => setTimeout(r, 60));
+              hitEl49 = document.querySelector('#ide-sidebar-tree [data-open-search-hit="p50-turns"]');
+            }
+            hitEl49?.click();
+            for (let i = 0; i < 20 && document.querySelectorAll('#chat-stream mark.chat-search-mark').length === 0; i++) {
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            const marksInCodeHead = document.querySelectorAll('#chat-stream .md-code-head mark.chat-search-mark').length;
+            const marksInCodeBody = document.querySelectorAll('#chat-stream .md-code-block pre > code mark.chat-search-mark').length;
+            document.querySelector('#chat-search-nav-bar [data-chat-search-nav="close"]')?.click();
+            sideSearch.value = '';
+            sideSearch.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 60));
+
+            // Scroll up > 120px -> floating Jump to Bottom button appears
+            const streamNow = document.getElementById('chat-stream');
+            streamNow.scrollTop = 0;
+            streamNow.dispatchEvent(new Event('scroll', { bubbles: false }));
+            await new Promise((r) => setTimeout(r, 60));
+            const jumpBtn = document.getElementById('btn-chat-jump-bottom');
+            const jumpRect = jumpBtn?.getBoundingClientRect();
+            const compRect = document.getElementById('chat-composer-form')?.getBoundingClientRect();
+            const jumpRadius = jumpBtn ? getComputedStyle(jumpBtn).borderRadius : '';
+
+            return {
+              userInline,
+              userChips,
+              emailBecameChip,
+              hasStrong,
+              hasExtLink: Boolean(linkEl && linkEl.getAttribute('target') === '_blank'),
+              copiedUserPrompt: copied[0] || '',
+              copiedCodePayload: copied[1] || '',
+              reusedVal,
+              reuseFocused,
+              scrollDeltaOnReuse,
+              sendReadyAfterReuse,
+              blockedReuseWhileLocked,
+              langs,
+              headUserSelect,
+              wsBeforeWrap,
+              wsAfterWrap,
+              wrapPressedAfter,
+              wrapSurvivedSync,
+              marksInCodeHead,
+              marksInCodeBody,
+              jumpVisible: Boolean(jumpBtn && !jumpBtn.hidden),
+              jumpSizeOk: Boolean(jumpRect && Math.round(jumpRect.width) === 28 && Math.round(jumpRect.height) === 28),
+              jumpAboveComposer: Boolean(jumpRect && compRect && jumpRect.bottom <= compRect.top + 1),
+              jumpRadius,
+              dotHiddenBeforeStream: Boolean(document.getElementById('chat-jump-live-dot')?.hidden),
+              scrollTopAfterScrollUp: streamNow.scrollTop
+            };
+          } finally {
+            if (origWrite && navigator.clipboard) navigator.clipboard.writeText = origWrite;
+          }
+        })()`);
+
+        assert.strictEqual(p50Deep.userInline.includes('--until 2026-12-05'), true, `User bubble must parse inline code (got ${JSON.stringify(p50Deep.userInline)})`);
+        assert.strictEqual(p50Deep.userChips.length >= 2, true, `User bubble must render @file and file:/// chips (got ${JSON.stringify(p50Deep.userChips)})`);
+        assert.strictEqual(p50Deep.emailBecameChip, false, 'Email address hbdeir16@gmail.com must not become a file chip');
+        assert.strictEqual(p50Deep.hasStrong, true, 'User bubble must render **bold** markdown');
+        assert.strictEqual(p50Deep.hasExtLink, true, 'User bubble must linkify safe https:// URLs');
+        assert.strictEqual(p50Deep.copiedUserPrompt, userRichPromptClean, 'User copy must strip [LIVE WORKSTATION CONTEXT] and [Attached Files]');
+        assert.strictEqual(p50Deep.reusedVal, userRichPromptClean, 'Reuse must populate clean prompt into #composer-input');
+        assert.strictEqual(p50Deep.reuseFocused, true, 'Reuse must focus #composer-input');
+        assert.strictEqual(p50Deep.scrollDeltaOnReuse, 0, 'Reuse must not jump stream scroll position');
+        assert.strictEqual(p50Deep.sendReadyAfterReuse, true);
+        assert.strictEqual(p50Deep.blockedReuseWhileLocked, true, 'Reuse must be blocked while PIN locked');
+        assert.deepStrictEqual(p50Deep.langs, ['python', 'sql', 'diff', '', 'powershell'], `Code block headers must capture normalized languages (got ${JSON.stringify(p50Deep.langs)})`);
+        assert.strictEqual(p50Deep.headUserSelect, 'none', '.md-code-head must keep user-select: none');
+        assert.strictEqual(p50Deep.copiedCodePayload, 'def check_python():\n    return "python-ready"', 'Code copy must exclude language header & Wrap label');
+        assert.strictEqual(p50Deep.wsBeforeWrap, 'pre');
+        assert.strictEqual(p50Deep.wsAfterWrap, 'pre-wrap');
+        assert.strictEqual(p50Deep.wrapPressedAfter, true);
+        assert.strictEqual(p50Deep.wrapSurvivedSync, true, 'Code block Wrap state must survive re-render');
+        assert.strictEqual(p50Deep.marksInCodeHead, 0, '.md-code-head must be excluded from TreeWalker search marks');
+        assert.ok(p50Deep.marksInCodeBody >= 1, 'Code body must still receive TreeWalker search marks');
+        assert.strictEqual(p50Deep.jumpVisible, true, 'Scrolled-up stream (>120px) must reveal #btn-chat-jump-bottom');
+        assert.strictEqual(p50Deep.jumpSizeOk, true, '#btn-chat-jump-bottom must be 28x28 circular button');
+        assert.strictEqual(p50Deep.jumpAboveComposer, true, '#btn-chat-jump-bottom must float above #chat-composer-form');
+        assert.strictEqual(p50Deep.jumpRadius, '50%');
+        assert.strictEqual(p50Deep.dotHiddenBeforeStream, true);
+        assert.strictEqual(p50Deep.scrollTopAfterScrollUp, 0);
+
+        // Connect mock local WS and stream off-screen delta while scrolled up
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs(${JSON.stringify(wsHttpBase50)}, { wsPath: '/api/ws' });
+          return true;
+        })()`);
+        for (let i = 0; i < 40 && !wsAuthed50; i++) await wait(40);
+        assert.strictEqual(wsAuthed50, true, 'Check #49 local mock WS must authenticate');
+        sendWs50(wsSocket50, {
+          type: 'stream_delta',
+          threadId: 'p50-turns',
+          provider: 'antigravity',
+          status: 'working',
+          fullText: 'Streaming off-screen token update while user reads earlier turns'
+        });
+        await wait(140);
+
+        const streamScrollCheck = await evalJs(`(() => {
+          const stream = document.getElementById('chat-stream');
+          const jumpBtn = document.getElementById('btn-chat-jump-bottom');
+          const dot = document.getElementById('chat-jump-live-dot');
+          const scrollBeforeJump = stream.scrollTop;
+          const hasUnseen = Boolean(jumpBtn?.classList.contains('has-unseen-stream'));
+          const dotVisible = Boolean(dot && !dot.hidden);
+          jumpBtn?.click();
+          const distAfterJump = Math.max(0, stream.scrollHeight - stream.scrollTop - stream.clientHeight);
+          const hiddenAfterJump = Boolean(jumpBtn?.hidden);
+          const unseenClearedAfterJump = !jumpBtn?.classList.contains('has-unseen-stream');
+
+          // Switch to New Session Launchpad -> jump button must hide
+          document.querySelector('[data-quick-new="antigravity"]')?.click();
+          const hiddenOnNewSession = Boolean(jumpBtn?.hidden);
+          return {
+            scrollBeforeJump,
+            hasUnseen,
+            dotVisible,
+            distAfterJump,
+            hiddenAfterJump,
+            unseenClearedAfterJump,
+            hiddenOnNewSession
+          };
+        })()`);
+
+        assert.strictEqual(streamScrollCheck.scrollBeforeJump, 0, 'Off-screen stream_delta must NOT yank scrollTop when user is scrolled up');
+        assert.strictEqual(streamScrollCheck.hasUnseen, true, 'Off-screen stream_delta must light .has-unseen-stream on #btn-chat-jump-bottom');
+        assert.strictEqual(streamScrollCheck.dotVisible, true, 'Off-screen stream_delta must show #chat-jump-live-dot');
+        assert.ok(streamScrollCheck.distAfterJump <= 2, `Clicking #btn-chat-jump-bottom must scroll to bottom (dist=${streamScrollCheck.distAfterJump})`);
+        assert.strictEqual(streamScrollCheck.hiddenAfterJump, true, '#btn-chat-jump-bottom must hide once at bottom');
+        assert.strictEqual(streamScrollCheck.unseenClearedAfterJump, true);
+        assert.strictEqual(streamScrollCheck.hiddenOnNewSession, true, '#btn-chat-jump-bottom must hide on New Session Launchpad');
+
+        console.log('[PASS] Adversarial #50: v140 Phase 2 Turn Footers, User Markdown/Copy/Reuse, Code Block Headers/Wrap & Floating Jump-to-Bottom Pulse verified');
+      } finally {
+        srv.mockStatePayload = null;
+        srv.mockThreadHandler = null;
+        srv.mockSearchHandler = null;
+        for (const s of wsClients50) {
+          try { s.destroy(); } catch {}
+        }
+        await new Promise((r) => mockWsSrv50.close(r)).catch(() => {});
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__theoTestWs?.disconnectAll?.();
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
         })()`).catch(() => {});
       }
     }

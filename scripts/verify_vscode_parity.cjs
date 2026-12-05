@@ -358,7 +358,7 @@ function buildParityFixture(now = Date.now()) {
       id: 'm1',
       role: 'user',
       ts: now - 60000,
-      text: 'Make sure THEO PWA matches the VS Code extension pixel for pixel.'
+      text: 'Make sure THEO PWA matches the VS Code extension pixel for pixel with `--until`.'
     },
     {
       id: 'm2',
@@ -372,6 +372,10 @@ function buildParityFixture(now = Date.now()) {
         '### Key Checks',
         '- Stacked vertical account reorder arrows (`up`/`down`) inside 15px column',
         '- Inline code pills and borderless tables (`#121314` reading area, `#191A1B` sidebar)',
+        '',
+        '```python',
+        'print("ok")',
+        '```',
         '',
         '#### Verification Matrix',
         '| Surface | Extension | PWA |',
@@ -837,7 +841,20 @@ async function runParity() {
       const h3 = pd.querySelector('#chat-stream .md-h3');
       const h4 = pd.querySelector('#chat-stream .md-h4');
       const tableWrap = pd.querySelector('#chat-stream .md-table-wrap');
-      const inlineCode = pd.querySelector('#chat-stream .turn-text code:not(pre code)');
+      const inlineCode = pd.querySelector('#chat-stream .turn-bubble.assistant .turn-text code:not(pre code)') || pd.querySelector('#chat-stream .turn-text code:not(pre code)');
+      const userTurnMetaCount = pd.querySelectorAll('#chat-stream .turn-bubble.user .user-turn-meta, #chat-stream .turn-bubble.user .user-turn-time').length;
+      const userBubbleEl = pd.querySelector('#chat-stream .turn-bubble.user');
+      const userFootEl = pd.querySelector('#chat-stream .turn-foot-user');
+      const userInlineCodeCount = pd.querySelectorAll('#chat-stream .turn-bubble.user .md-inline-code').length;
+      const codeBlockHead = pd.querySelector('#chat-stream .md-code-block .md-code-head');
+      const codeLangText = (codeBlockHead?.querySelector('.code-lang-lbl')?.textContent || '').trim();
+      const hasCodeWrapBtn = Boolean(codeBlockHead?.querySelector('[data-wrap-code-block]'));
+      const hasCodeCopyBtn = Boolean(codeBlockHead?.querySelector('[data-copy-code-block]'));
+      const userFootBelow = Boolean(
+        userBubbleEl &&
+          userFootEl &&
+          userFootEl.getBoundingClientRect().top >= userBubbleEl.getBoundingClientRect().bottom - 1
+      );
       const qSubmitBtn = pd.querySelector('#ide-sidebar-questions .sb-q-btn.primary');
       const activeTabCs = activeTab ? pw.getComputedStyle(activeTab) : null;
       const codeCs = inlineCode ? pw.getComputedStyle(inlineCode) : null;
@@ -956,7 +973,13 @@ async function runParity() {
         pwaStandbyStyles,
         acctPillHeights,
         hubMoveDisplayRest,
-        hubMoveHdrShift: hubMoveHdrHRest >= 0 && hubMoveHdrHHover >= 0 ? Math.abs(hubMoveHdrHHover - hubMoveHdrHRest) : 99
+        hubMoveHdrShift: hubMoveHdrHRest >= 0 && hubMoveHdrHHover >= 0 ? Math.abs(hubMoveHdrHHover - hubMoveHdrHRest) : 99,
+        userTurnMetaCount,
+        userFootBelow,
+        userInlineCodeCount,
+        codeLangText,
+        hasCodeWrapBtn,
+        hasCodeCopyBtn
       };
     })()`);
 
@@ -1049,6 +1072,12 @@ async function runParity() {
       }
       assert.strictEqual(r.hubMoveDisplayRest, 'none', `Hub account reorder arrows must stay hidden at rest under (hover: hover) (got ${r.hubMoveDisplayRest})`);
       assert.strictEqual(r.hubMoveHdrShift, 0, `Revealing Hub reorder arrows on hover must cause 0px header height shift (got ${r.hubMoveHdrShift}px)`);
+      assert.strictEqual(r.userTurnMetaCount, 0, 'User bubble must not render top timestamp inside bubble');
+      assert.strictEqual(r.userFootBelow, true, 'User footer timestamp/actions must sit strictly below .turn-bubble.user');
+      assert.ok(r.userInlineCodeCount >= 1, 'User turn must render formatted .md-inline-code pills');
+      assert.strictEqual(r.codeLangText, 'python', `Code block header must render fence language "python" (got "${r.codeLangText}")`);
+      assert.strictEqual(r.hasCodeWrapBtn, true, 'Code block header must render [data-wrap-code-block] toggle');
+      assert.strictEqual(r.hasCodeCopyBtn, true, 'Code block header must render [data-copy-code-block] button');
     }
 
     validateParity(report);
@@ -1362,7 +1391,9 @@ async function runParity() {
       ['idle cards all open by default', { ...report, pwaIdleCollapsedCount: 0 }],
       ['non-stacked reorder arrows', { ...report, moveBtnRects: [{ top: 10, bottom: 20, height: 10 }, { top: 10, bottom: 20, height: 10 }] }],
       ['grey background pill on inline code', { ...report, codeBg: 'rgb(35, 36, 37)' }],
-      ['bright white inline code', { ...report, codeRgb: [237, 237, 237], codeSpread: 0 }]
+      ['bright white inline code', { ...report, codeRgb: [237, 237, 237], codeSpread: 0 }],
+      ['user timestamp inside bubble', { ...report, userTurnMetaCount: 1 }],
+      ['missing code block header', { ...report, codeLangText: '', hasCodeWrapBtn: false }]
     ];
     let caughtCount = 0;
     for (const [label, mutated] of plantedChecks) {

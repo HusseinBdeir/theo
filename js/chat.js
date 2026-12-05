@@ -6,9 +6,112 @@
   let lastRenderedMsgCount = 0;
   const stepKindFilterByTurnKey = new Map();
   const copyableTurnTextByKey = new Map();
+  const copyableUserPromptByKey = new Map();
+  const wrappedCodeBlockKeys = new Set();
   const copyButtonResetTimers = new WeakMap();
+  const CHAT_JUMP_BOTTOM_THRESHOLD_PX = 120;
+  let hasUnseenOffscreenStream = false;
+  let chatScrollRafId = 0;
   const COPY_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4"/><path d="M3.5 10.5H3A1.2 1.2 0 0 1 1.8 9.3V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6"/></svg>';
   const CHECK_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
+  const WRAP_CODE_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h8.5a2.2 2.2 0 1 1 0 4.4H8.2"/><path d="M9.8 10.8L8 12.4l1.8 1.6"/><path d="M2.5 12.4h3.2"/></svg>';
+
+  function parseTurnTimestampMs(rawTs) {
+    if (rawTs == null || rawTs === '') return 0;
+    let ms = NaN;
+    if (typeof rawTs === 'number') {
+      ms = rawTs > 1e11 ? rawTs : rawTs * 1000;
+    } else {
+      const trimmed = String(rawTs).trim();
+      if (!trimmed) return 0;
+      if (/^\d{10,15}$/.test(trimmed)) {
+        const n = Number(trimmed);
+        ms = n > 1e11 ? n : n * 1000;
+      } else {
+        ms = Date.parse(trimmed);
+      }
+    }
+    return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
+  }
+
+  function formatTurnTimestamp(rawTs) {
+    const ms = parseTurnTimestampMs(rawTs);
+    return ms > 0 ? S.timeAgo(ms) : '';
+  }
+
+  function refreshVisibleTurnTimestamps() {
+    const streamEl = S.$('chat-stream');
+    if (!streamEl || S.prefs.activeTab !== 'chat') return;
+    streamEl.querySelectorAll('.turn-foot-time[data-turn-ts]').forEach((el) => {
+      const ms = Number(el.getAttribute('data-turn-ts') || 0);
+      if (ms > 0) {
+        const nextLbl = S.timeAgo(ms);
+        if (el.textContent !== nextLbl) el.textContent = nextLbl;
+      }
+    });
+  }
+
+  function getChatStreamDistFromBottom(streamEl) {
+    if (!streamEl) return 0;
+    return Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
+  }
+
+  function syncChatJumpToBottomUi() {
+    const btn = S.$('btn-chat-jump-bottom');
+    const dot = S.$('chat-jump-live-dot');
+    const streamEl = S.$('chat-stream');
+    if (!btn || !streamEl) return;
+    if (S.isNewSessionMode() || S.prefs.activeTab !== 'chat') {
+      hasUnseenOffscreenStream = false;
+      btn.hidden = true;
+      btn.classList.remove('has-unseen-stream');
+      if (dot) dot.hidden = true;
+      S.reconcileIdeMicroTip?.();
+      return;
+    }
+    const dist = getChatStreamDistFromBottom(streamEl);
+    if (dist <= CHAT_JUMP_BOTTOM_THRESHOLD_PX) {
+      hasUnseenOffscreenStream = false;
+      btn.hidden = true;
+      btn.classList.remove('has-unseen-stream');
+      if (dot) dot.hidden = true;
+      S.reconcileIdeMicroTip?.();
+      return;
+    }
+    btn.hidden = false;
+    btn.classList.toggle('has-unseen-stream', hasUnseenOffscreenStream);
+    if (dot) dot.hidden = !hasUnseenOffscreenStream;
+    btn.setAttribute(
+      'data-micro-tip',
+      hasUnseenOffscreenStream ? 'New streaming output below' : 'Jump to bottom'
+    );
+    btn.setAttribute(
+      'aria-label',
+      hasUnseenOffscreenStream ? 'Jump to bottom (new streaming output)' : 'Jump to bottom'
+    );
+  }
+
+  function markOffscreenStreamActivity(activeBool) {
+    hasUnseenOffscreenStream = Boolean(activeBool);
+    syncChatJumpToBottomUi();
+  }
+
+  function onChatStreamScroll() {
+    if (chatScrollRafId) return;
+    chatScrollRafId = requestAnimationFrame(() => {
+      chatScrollRafId = 0;
+      syncChatJumpToBottomUi();
+    });
+  }
+
+  function jumpChatStreamToBottom() {
+    const streamEl = S.$('chat-stream');
+    if (!streamEl) return;
+    hasUnseenOffscreenStream = false;
+    streamEl.scrollTop = streamEl.scrollHeight;
+    syncChatJumpToBottomUi();
+  }
 
   function unwrapSingleCodeCopyText(raw) {
     if (typeof raw !== 'string' || !raw) return '';
@@ -977,7 +1080,7 @@
 
   function renderTaskNotificationsHtml(notifications, turnIdKey, createdAt = '', savedOpenMap = null) {
     if (!Array.isArray(notifications) || notifications.length === 0) return '';
-    const relTime = createdAt ? S.timeAgo(Date.parse(createdAt)) : '';
+    const relTime = formatTurnTimestamp(createdAt);
     return notifications
       .map((tn, idx) => {
         const statusKey = tn.status === 'completed' || tn.status === 'done'
@@ -1041,16 +1144,18 @@
     return text.replace(/\s+/g, ' ').trim() || 'Workstation context prompt';
   }
 
-  function renderUserTurnContentHtml(rawText, turnIdKey, createdAt = '', savedOpenMap = null) {
+  function buildUserTurnParts(rawText, turnIdKey, createdAt = '', savedOpenMap = null) {
     let text = String(rawText || '').trim();
-    const relTime = createdAt ? S.timeAgo(Date.parse(createdAt)) : '';
+    const tsMs = parseTurnTimestampMs(createdAt);
+    const relTime = tsMs > 0 ? S.timeAgo(tsMs) : '';
     if (/^\/compact\b/i.test(text) && text.length <= 24) {
-      return `
-        <div class="user-compact-cmd-wrap">
-          ${relTime ? `<span class="user-turn-time tabular">${S.esc(relTime)}</span>` : ''}
-          <span class="user-compact-cmd-pill mono">/compact</span>
-        </div>
-      `;
+      return {
+        isCompactCmd: true,
+        cleanPromptText: '',
+        tsMs,
+        relTime,
+        innerHtml: '<div class="user-compact-cmd-wrap"><span class="user-compact-cmd-pill mono">/compact</span></div>'
+      };
     }
 
     let ctxHeader = '';
@@ -1099,12 +1204,22 @@
           .join('')}</div>`
       : '';
 
-    return `
-      ${relTime ? `<div class="user-turn-meta tabular">${S.esc(relTime)}</div>` : ''}
-      ${text ? `<div class="turn-text">${S.esc(text)}</div>` : ''}
+    const innerHtml = `
+      ${text ? `<div class="turn-text md-rich">${formatUserTurnMarkdown(text)}</div>` : ''}
       ${attachHtml}
       ${ctxHtml}
     `;
+    return {
+      isCompactCmd: false,
+      cleanPromptText: text,
+      tsMs,
+      relTime,
+      innerHtml
+    };
+  }
+
+  function renderUserTurnContentHtml(rawText, turnIdKey, createdAt = '', savedOpenMap = null) {
+    return buildUserTurnParts(rawText, turnIdKey, createdAt, savedOpenMap).innerHtml;
   }
 
   function deriveClientLiveActivity(m, stepToolCalls, threadDetail, isThreadActivelyWorking) {
@@ -2361,12 +2476,15 @@
     if (!streamEl) return;
     if (isNewDraft) {
       copyableTurnTextByKey.clear();
+      copyableUserPromptByKey.clear();
+      hasUnseenOffscreenStream = false;
       const grpObj = S.prefs.newSessionGroupId
         ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
         : null;
       streamEl.innerHTML = renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj);
       lastRenderedThreadId = '__new__';
       lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi();
       updateComposerActionButton();
       return;
     }
@@ -2378,8 +2496,11 @@
       updateComposerActionButton();
       return;
     }
-    const wasNearBottom =
-      streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 100;
+    if (S.prefs.selectedThreadId !== lastRenderedThreadId) {
+      hasUnseenOffscreenStream = false;
+    }
+    const prevScrollTop = streamEl.scrollTop;
+    const wasNearBottom = getChatStreamDistFromBottom(streamEl) <= CHAT_JUMP_BOTTOM_THRESHOLD_PX;
     const isSyncingThread =
       S.connMode === 'cloud' &&
       S.prefs.selectedThreadId &&
@@ -2439,6 +2560,8 @@
 
     if (messages.length === 0) {
       copyableTurnTextByKey.clear();
+      copyableUserPromptByKey.clear();
+      hasUnseenOffscreenStream = false;
       streamEl.innerHTML = `
         <div class="turn-bubble">
           <div class="turn-head">
@@ -2457,11 +2580,13 @@
       `;
       lastRenderedThreadId = S.prefs.selectedThreadId;
       lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi();
     } else {
       const savedOpenMap = S.getThreadOpenDetailsMap(S.prefs.selectedThreadId, false);
       const sessionBgTasks = S.getSessionBackgroundTasks(activeRow, threadDetail);
       const isThreadActivelyWorking = isSessionActivelyRunning(S.prefs.selectedThreadId);
       copyableTurnTextByKey.clear();
+      copyableUserPromptByKey.clear();
       let lastSubstantiveIdx = -1;
       for (let i = messages.length - 1; i >= 0; i--) {
         if (!isNonSubstantiveUserTurn(messages[i])) {
@@ -2516,9 +2641,24 @@
             if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup)) {
               return tnHtml;
             }
+            const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap);
+            if (!uParts.isCompactCmd && uParts.cleanPromptText) {
+              copyableUserPromptByKey.set(turnIdKey, uParts.cleanPromptText);
+            }
+            const tsAttr = uParts.tsMs > 0 ? ` data-turn-ts="${uParts.tsMs}"` : '';
+            const uTimeHtml = uParts.relTime ? `<span class="turn-foot-time"${tsAttr}>${S.esc(uParts.relTime)}</span>` : '';
+            const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
+              ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>`
+              : '';
+            const uFootHtml = uTimeHtml || uActsHtml
+              ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
+              : '';
             return `
-              <div class="turn-bubble user" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
-                ${renderUserTurnContentHtml(humanText, turnIdKey, m.createdAt || '', savedOpenMap)}
+              <div class="user-turn-row${uParts.isCompactCmd ? ' is-compact-cmd' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
+                <div class="turn-bubble user${uParts.isCompactCmd ? ' is-compact-cmd' : ''}">
+                  ${uParts.innerHtml}
+                </div>
+                ${uFootHtml}
               </div>
               ${tnHtml}
             `;
@@ -2623,7 +2763,9 @@
             })
             .join('');
 
-          const timeLabel = m.createdAt ? S.timeAgo(Date.parse(m.createdAt)) : '';
+          const assistantTsMs = parseTurnTimestampMs(m.createdAt);
+          const timeLabel = assistantTsMs > 0 ? S.timeAgo(assistantTsMs) : '';
+          const assistantTsAttr = assistantTsMs > 0 ? ` data-turn-ts="${assistantTsMs}"` : '';
 
           const turnQuestionsAlreadyServerAnswered =
             Array.isArray(m.questions) && m.questions.length > 0 && m.questions.some((q) => Boolean(q?.answered));
@@ -2761,7 +2903,7 @@
           const copyBtnHtml = turnCopyPayload
             ? `<button type="button" class="turn-copy-btn" data-copy-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy response" aria-label="Copy response">${COPY_TURN_SVG}</button>`
             : '';
-          const showTurnFoot = Boolean((timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
+          const showTurnFoot = Boolean(!isLiveStreamingTurn && (timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
 
           return `
             <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
@@ -2774,7 +2916,7 @@
               ${streamTextHtml}
               ${artifactsHtml}
               ${questionCardHtml}
-              ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time">${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
+              ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
             </div>
           `;
         })
@@ -2791,17 +2933,21 @@
       } else {
         const navBar = S.$('chat-search-nav-bar');
         if (navBar) navBar.hidden = true;
-        if (
-          forceScroll ||
-          S.prefs.selectedThreadId !== lastRenderedThreadId ||
-          messages.length > lastRenderedMsgCount ||
-          wasNearBottom
-        ) {
+        const threadSwitched = S.prefs.selectedThreadId !== lastRenderedThreadId;
+        const initialHydration = lastRenderedMsgCount === 0 && messages.length > 0;
+        if (forceScroll || threadSwitched || initialHydration || wasNearBottom) {
+          hasUnseenOffscreenStream = false;
           streamEl.scrollTop = streamEl.scrollHeight;
+        } else {
+          streamEl.scrollTop = prevScrollTop;
+          if (messages.length > lastRenderedMsgCount || isThreadActivelyWorking) {
+            hasUnseenOffscreenStream = true;
+          }
         }
       }
       lastRenderedThreadId = S.prefs.selectedThreadId;
       lastRenderedMsgCount = messages.length;
+      syncChatJumpToBottomUi();
     }
     updateComposerActionButton();
     });
@@ -2928,6 +3074,40 @@
     return `<${tag} class="${cls}" data-inline-img-src="${S.esc(targetUrl)}" data-inline-img-cap="${S.esc(cleanAlt)}"${hydratedAttr}${resolvedAttr}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(ariaLabel)}">${imgHtml}${skelHtml}</button>${capHtml}<span class="md-inline-img-fallback" hidden>${fallbackChip}</span></${tag}>`;
   }
 
+  const CODE_LANG_ALIASES = {
+    py: 'python',
+    ps1: 'powershell',
+    pwsh: 'powershell',
+    yml: 'yaml',
+    js: 'javascript',
+    mjs: 'javascript',
+    cjs: 'javascript',
+    ts: 'typescript',
+    sh: 'bash',
+    shell: 'bash',
+    zsh: 'bash',
+    md: 'markdown'
+  };
+
+  function normalizeCodeFenceLang(rawInfo) {
+    const tok = String(rawInfo || '')
+      .trim()
+      .split(/\s+/)[0]
+      .replace(/[^a-zA-Z0-9+#._-]/g, '')
+      .toLowerCase()
+      .slice(0, 24);
+    if (!tok) return '';
+    return CODE_LANG_ALIASES[tok] || tok;
+  }
+
+  function renderCodeBlockHtml(rawInfo, rawCode) {
+    const cleanLang = normalizeCodeFenceLang(rawInfo);
+    const trimmedCode = String(rawCode || '').replace(/\n$/, '');
+    const codeKey = `${S.prefs.selectedThreadId || 'doc'}:${cleanLang}:${trimmedCode.slice(0, 48)}`;
+    const isWrapped = wrappedCodeBlockKeys.has(codeKey);
+    return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
+  }
+
   function formatTurnMarkdown(rawText) {
     if (!rawText) return '';
     let src = String(rawText)
@@ -2935,12 +3115,15 @@
       .replace(/<truncated\s+\d+\s+bytes>/gi, '…');
 
     const codeBlocks = [];
-    src = src.replace(/```(\w*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+    src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code) => {
       const idx = codeBlocks.length;
-      codeBlocks.push(
-        `<div class="md-code-block"><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button><pre><code>${S.esc(code.replace(/\n$/, ''))}</code></pre></div>`
-      );
+      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
       return `\n\x00CODEBLOCK_${idx}\x00\n`;
+    });
+    src = src.replace(/(^|\n)```([^\n`]*)\n([\s\S]+)$/, (_, lead, langInfo, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
+      return `${lead}\n\x00CODEBLOCK_${idx}\x00\n`;
     });
 
     const inlineImages = [];
@@ -3139,6 +3322,146 @@
     return out.join('');
   }
 
+  function formatUserTurnMarkdown(rawText) {
+    if (!rawText) return '';
+    let src = String(rawText).replace(/\r\n/g, '\n');
+
+    const codeBlocks = [];
+    src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
+      return `\n\x00CODEBLOCK_${idx}\x00\n`;
+    });
+    src = src.replace(/(^|\n)```([^\n`]*)\n([\s\S]+)$/, (_, lead, langInfo, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
+      return `${lead}\n\x00CODEBLOCK_${idx}\x00\n`;
+    });
+
+    const chips = [];
+    const pushChip = (label, targetHref = '') => {
+      const idx = chips.length;
+      chips.push(renderFileChipHtml(label, targetHref));
+      return `\x00CHIP_${idx}\x00`;
+    };
+
+    src = src.replace(
+      /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
+      (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
+    );
+    src = src.replace(
+      /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+      (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
+    );
+    src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
+      if (backtickSpan) return backtickSpan;
+      let base = rawPath;
+      try {
+        base = decodeURIComponent(rawPath).split(/[\\/]/).pop() || rawPath;
+      } catch {
+        base = rawPath.split(/[\\/]/).pop() || rawPath;
+      }
+      return `${prefix}${pushChip(base, `file:///${rawPath}`)}`;
+    });
+    src = src.replace(
+      /(`[^`\n]+`)|(^|[\s(])@((?:[A-Za-z]:[\\/]|[A-Za-z0-9_.-]+[\\/])?[A-Za-z0-9_./\\-]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)(?=$|[\s.,;:!?)\n])/gi,
+      (full, backtickSpan, prefix, rawTarget) => {
+        if (backtickSpan) return backtickSpan;
+        const normTarget = rawTarget.replace(/\\/g, '/');
+        const displayLabel =
+          /^[A-Za-z]:\//.test(normTarget) || normTarget.length > 42
+            ? '@' + (normTarget.split('/').pop() || normTarget)
+            : '@' + normTarget;
+        return `${prefix}${pushChip(displayLabel, rawTarget)}`;
+      }
+    );
+
+    const inlineCodes = [];
+    src = src.replace(/`([^`\n]+)`/g, (_, code) => {
+      const trimmedCode = String(code || '').trim();
+      if (
+        !/[\s"'`<>|;&$]/.test(trimmedCode) &&
+        /\.(html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?$/i.test(
+          trimmedCode
+        )
+      ) {
+        return pushChip(trimmedCode, trimmedCode);
+      }
+      const idx = inlineCodes.length;
+      inlineCodes.push(`<code class="md-inline-code">${S.esc(code)}</code>`);
+      return `\x00INLINECODE_${idx}\x00`;
+    });
+
+    const formatUserInline = (lineStr) => {
+      let s = S.esc(lineStr);
+      const links = [];
+      const pushLink = (html) => {
+        const idx = links.length;
+        links.push(html);
+        return `\x00LINK_${idx}\x00`;
+      };
+      s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, labelHtml, rawHref) => {
+        const cleanHref = String(rawHref || '')
+          .replace(/\x00(?:INLINECODE|CHIP|LINK)_\d+\x00/g, '')
+          .replace(/&amp;/g, '&')
+          .trim();
+        if (!/^(https?:|mailto:)/i.test(cleanHref)) {
+          return labelHtml;
+        }
+        return pushLink(
+          `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`
+        );
+      });
+      s = s.replace(
+        /(^|[\s(])(https?:\/\/(?:(?!&(?:quot|lt|gt);)[^\s<)])+)/gi,
+        (full, prefix, rawUrl) => {
+          const mTrail = rawUrl.match(/[.,;:!?]+$/);
+          const trail = mTrail ? mTrail[0] : '';
+          const core = trail ? rawUrl.slice(0, -trail.length) : rawUrl;
+          if (!core) return full;
+          const decoded = core.replace(/&amp;/g, '&');
+          const safeUrl = S.esc(decoded);
+          return `${prefix}${pushLink(
+            `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`
+          )}${trail}`;
+        }
+      );
+      s = s.replace(/\x00LINK_(\d+)\x00/g, (_, i) => links[Number(i)] || '');
+      s = s.replace(/\x00INLINECODE_(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || '');
+      s = s.replace(/\x00CHIP_(\d+)\x00/g, (_, i) => chips[Number(i)] || '');
+      return s;
+    };
+
+    const lines = src.split('\n');
+    const out = [];
+    let paraBuf = [];
+    const flushPara = () => {
+      if (!paraBuf.length) return;
+      out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
+      paraBuf = [];
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) {
+        flushPara();
+        continue;
+      }
+      const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
+      if (cbMatch) {
+        flushPara();
+        out.push(codeBlocks[Number(cbMatch[1])] || '');
+        continue;
+      }
+      paraBuf.push(formatUserInline(trimmed));
+    }
+    flushPara();
+
+    return out.join('');
+  }
+
   function closeInlineImageLightbox() {
     const el = document.getElementById('md-img-lightbox');
     if (el && el.parentNode) {
@@ -3207,6 +3530,7 @@
           if (out && out.ok && out.url && img) {
             img.src = out.url;
             img.hidden = false;
+            img.addEventListener('load', () => syncChatJumpToBottomUi(), { once: true });
             if (skel) skel.hidden = true;
             if (fb) fb.hidden = true;
             if (btn) btn.hidden = false;
@@ -3251,11 +3575,76 @@
     window.__theoChatCopyListenersInstalled = true;
     document.addEventListener('click', (ev) => {
       if (S.isPinLocked?.()) return;
+      const wrapCodeBtn = ev.target?.closest?.('[data-wrap-code-block]');
+      if (wrapCodeBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const blockEl = wrapCodeBtn.closest('.md-code-block');
+        if (!blockEl) return;
+        const isNowWrapped = blockEl.classList.toggle('is-wrapped');
+        wrapCodeBtn.classList.toggle('active', isNowWrapped);
+        wrapCodeBtn.setAttribute('aria-pressed', isNowWrapped ? 'true' : 'false');
+        const codeKey = blockEl.getAttribute('data-code-key') || '';
+        if (codeKey) {
+          if (isNowWrapped) {
+            if (wrappedCodeBlockKeys.size >= 200) {
+              const oldest = wrappedCodeBlockKeys.values().next().value;
+              if (oldest !== undefined) wrappedCodeBlockKeys.delete(oldest);
+            }
+            wrappedCodeBlockKeys.add(codeKey);
+          } else {
+            wrappedCodeBlockKeys.delete(codeKey);
+          }
+        }
+        return;
+      }
+      const reuseUserBtn = ev.target?.closest?.('[data-reuse-user-turn]');
+      if (reuseUserBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const key = reuseUserBtn.getAttribute('data-reuse-user-turn') || '';
+        const promptVal = copyableUserPromptByKey.get(key) || '';
+        const inp = S.$('composer-input');
+        if (!promptVal || !inp) return;
+        inp.value = promptVal;
+        inp.style.height = 'auto';
+        inp.style.height = `${Math.min(140, inp.scrollHeight)}px`;
+        slashPopoverActiveIdx = 0;
+        closeSlashPopover();
+        updateComposerActionButton();
+        try {
+          inp.focus({ preventScroll: true });
+        } catch {
+          inp.focus();
+        }
+        try {
+          inp.setSelectionRange(promptVal.length, promptVal.length);
+        } catch {}
+        const prevTimer = copyButtonResetTimers.get(reuseUserBtn);
+        if (prevTimer) clearTimeout(prevTimer);
+        reuseUserBtn.classList.add('is-copied');
+        reuseUserBtn.innerHTML = CHECK_TURN_SVG;
+        reuseUserBtn.setAttribute('data-micro-tip', 'Loaded');
+        reuseUserBtn.setAttribute('aria-label', 'Loaded in composer');
+        S.reconcileIdeMicroTip?.();
+        S.showToast?.('Loaded prompt into composer');
+        const t = setTimeout(() => {
+          copyButtonResetTimers.delete(reuseUserBtn);
+          if (!reuseUserBtn.isConnected) return;
+          reuseUserBtn.classList.remove('is-copied');
+          reuseUserBtn.innerHTML = REUSE_TURN_SVG;
+          reuseUserBtn.setAttribute('data-micro-tip', 'Reuse in composer');
+          reuseUserBtn.setAttribute('aria-label', 'Reuse prompt in composer');
+        }, 1400);
+        copyButtonResetTimers.set(reuseUserBtn, t);
+        return;
+      }
       const copyTurnBtn = ev.target?.closest?.('[data-copy-turn]');
-      const copyCodeBtn = !copyTurnBtn ? ev.target?.closest?.('[data-copy-code-block]') : null;
-      const btn = copyTurnBtn || copyCodeBtn;
+      const copyUserBtn = !copyTurnBtn ? ev.target?.closest?.('[data-copy-user-turn]') : null;
+      const copyCodeBtn = !copyTurnBtn && !copyUserBtn ? ev.target?.closest?.('[data-copy-code-block]') : null;
+      const btn = copyTurnBtn || copyUserBtn || copyCodeBtn;
       if (!btn) {
-        const inlineCodeEl = ev.target?.closest?.('#chat-stream .turn-bubble.assistant .turn-text .md-inline-code');
+        const inlineCodeEl = ev.target?.closest?.('#chat-stream .turn-bubble .turn-text .md-inline-code');
         if (!inlineCodeEl) return;
         if (inlineCodeEl.closest('a, button, summary, [role="button"]')) return;
         const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
@@ -3291,6 +3680,10 @@
       if (copyTurnBtn) {
         const key = copyTurnBtn.getAttribute('data-copy-turn') || '';
         payload = copyableTurnTextByKey.get(key) || '';
+      } else if (copyUserBtn) {
+        resetLabel = 'Copy prompt';
+        const key = copyUserBtn.getAttribute('data-copy-user-turn') || '';
+        payload = copyableUserPromptByKey.get(key) || '';
       } else if (copyCodeBtn) {
         resetLabel = 'Copy code';
         const codeEl = copyCodeBtn.closest('.md-code-block')?.querySelector('pre > code');
@@ -4735,7 +5128,7 @@
           if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
           const p = node.parentElement;
           if (!p) return NodeFilter.FILTER_REJECT;
-          if (p.closest('script, style, textarea, button, .code-copy-btn, .turn-foot, .vs-thought-chev')) {
+          if (p.closest('script, style, textarea, button, .md-code-head, .code-copy-btn, .turn-foot, .vs-thought-chev')) {
             return NodeFilter.FILTER_REJECT;
           }
           rx.lastIndex = 0;
@@ -5117,6 +5510,7 @@
     countDraftSelections,
     extractQuestionsStepIndex,
     formatTurnMarkdown,
+    formatUserTurnMarkdown,
     getActiveChatSearchJump: () => activeChatSearchJump,
     getQuestionDraft,
     handleChatMoreClick,
@@ -5126,12 +5520,16 @@
     isHostVsCodeOpenForSession,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,
+    jumpChatStreamToBottom,
     locallyCancelledBgTasks,
     lookupAnsweredQuestionState,
+    markOffscreenStreamActivity,
     normalizeFrontendQuestions,
+    onChatStreamScroll,
     openBgTaskDetails,
     openRepoFilePicker,
     openSessionAtSearchHit,
+    refreshVisibleTurnTimestamps,
     renderChatView,
     renderComposerAttachments,
     renderInteractiveQuestionCardHtml,
@@ -5142,6 +5540,7 @@
     stopActiveSession,
     submitComposerPrompt,
     submitInteractiveQuestionCard,
+    syncChatJumpToBottomUi,
     syncComposerRoutingSelectors,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,

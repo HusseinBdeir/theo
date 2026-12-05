@@ -4055,6 +4055,7 @@
     } else if (target === 'chat') {
       S.ensureSelectedThread();
       S.renderChatView(true);
+      requestAnimationFrame(() => S.syncChatJumpToBottomUi?.());
       const jumpSid = S.getActiveChatSearchJump?.()?.sessionId || '';
       if (
         prefs.selectedThreadId &&
@@ -7617,6 +7618,8 @@
       const activeRow = (appState?.rows || []).find((r) => r.id === prefs.selectedThreadId);
       await S.cancelAllSessionBgTasks(prefs.selectedThreadId, activeRow?.provider || 'antigravity');
     });
+    $('chat-stream')?.addEventListener('scroll', () => S.onChatStreamScroll?.(), { passive: true });
+    $('btn-chat-jump-bottom')?.addEventListener('click', () => { if (!isPinLocked()) S.jumpChatStreamToBottom?.(); });
     $('chat-stream')?.addEventListener(
       'toggle',
       (ev) => {
@@ -8543,7 +8546,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=139', { updateViaCache: 'none' })
+        .register('sw.js?v=140', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8893,6 +8896,7 @@
                   : `${sec}s`;
             }
           });
+          S.refreshVisibleTurnTimestamps?.();
           const tid = prefs.selectedThreadId;
           if (
             tid &&

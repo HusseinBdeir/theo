@@ -1415,7 +1415,7 @@
       S.renderChatView(false);
       return;
     }
-    const wasNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 120;
+    const wasNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight <= 120;
     const thinkWrap = turnEl.querySelector('[data-stream-think-wrap]');
     const thinkBody = turnEl.querySelector('[data-stream-think-body]');
     const textWrap = turnEl.querySelector('[data-stream-text-body]');
@@ -1470,7 +1470,11 @@
     }
     if (wasNearBottom) {
       streamEl.scrollTop = streamEl.scrollHeight;
+      S.markOffscreenStreamActivity?.(false);
+    } else if (live.status === 'working') {
+      S.markOffscreenStreamActivity?.(true);
     }
+    S.syncChatJumpToBottomUi?.();
     S.updateComposerActionButton();
   }
 

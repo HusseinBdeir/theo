@@ -15169,25 +15169,25 @@ mark.chat-search-mark.is-current {
   height: 13px;
 }
 
-/* v133: Tap-to-copy inline code pills in assistant replies (subtle in-place flash, 0px shift) */
-#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code) {
+/* v133 + v139 Phase 2: Tap-to-copy inline code pills in assistant and user turns (subtle in-place flash, 0px shift) */
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code) {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: color 0.14s ease, background-color 0.14s ease;
 }
 
 @media (hover: hover) {
-  #view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover {
+  #view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover {
     background: var(--tint-1);
   }
 }
 
-#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active {
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active {
   background: var(--tint-2);
 }
 
-#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code.is-copied,
-#view-chat #chat-stream .turn-bubble.assistant .turn-text .md-inline-code.is-copied:hover {
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code.is-copied,
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code.is-copied:hover {
   color: var(--emerald);
   background: var(--emerald-soft);
 }
@@ -15767,6 +15767,294 @@ html[data-theme="dark"] #view-chat .turn-bubble.assistant {
   }
   .ide-tab-add-btn {
     width: 24px;
+  }
+}
+
+/* v140 Phase 2: Message Turn, Timestamp & Markdown Parity */
+#btn-chat-jump-bottom[hidden],
+#chat-jump-live-dot[hidden] {
+  display: none !important;
+}
+
+.chat-stream-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+#view-chat .user-turn-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  min-width: 0;
+}
+
+#view-chat .turn-bubble.user,
+html[data-theme="dark"] #view-chat .turn-bubble.user {
+  width: fit-content;
+  max-width: min(88%, 680px);
+  min-width: 0;
+  margin-left: auto;
+  margin-right: 0;
+  padding: 7px 12px;
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso"]) #view-chat .turn-bubble.user {
+  background: var(--bg-ink);
+}
+
+#view-chat .turn-bubble.user.is-compact-cmd,
+html[data-theme="dark"] #view-chat .turn-bubble.user.is-compact-cmd,
+html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso"]) #view-chat .turn-bubble.user.is-compact-cmd {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+#view-chat .turn-bubble.user .turn-text {
+  font-size: var(--fs-md);
+  line-height: 1.48;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#view-chat .turn-bubble.user .turn-text.md-rich {
+  gap: 6px;
+}
+
+#view-chat .turn-bubble.user .md-p + .md-p {
+  margin-top: 0;
+}
+
+#view-chat .turn-bubble.user a {
+  color: var(--steel);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+#view-chat .turn-foot-assistant {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  min-height: 22px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#view-chat .turn-foot-user {
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 0;
+  min-height: 20px;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  opacity: 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#view-chat .turn-foot .turn-copy-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+}
+
+.md-code-block {
+  position: relative;
+  margin: 6px 0;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-plate);
+  overflow: hidden;
+}
+
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-plate));
+  border-bottom: 1px solid var(--border-hairline);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.code-lang-lbl {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  text-transform: lowercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.md-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.code-wrap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.13s ease, background-color 0.13s ease, border-color 0.13s ease;
+}
+
+.code-wrap-btn:hover {
+  color: var(--text-primary);
+  background: var(--tint-1);
+}
+
+.code-wrap-btn.active {
+  color: var(--text-heading);
+  background: var(--tint-2);
+  border-color: var(--border-subtle);
+}
+
+.md-code-head .code-copy-btn {
+  position: static;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.md-code-head .code-copy-btn:hover {
+  color: var(--text-primary);
+  background: var(--tint-1);
+  border-color: transparent;
+}
+
+.md-code-head .code-copy-btn.is-copied {
+  color: var(--emerald);
+  border-color: transparent;
+}
+
+.turn-text .md-code-block > pre,
+.md-code-block > pre {
+  margin: 0;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.turn-text .md-code-block.is-wrapped > pre,
+.md-code-block.is-wrapped > pre,
+.md-code-block.is-wrapped > pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+}
+
+.chat-jump-bottom-btn {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.chat-jump-bottom-btn .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.chat-jump-bottom-btn:hover {
+  color: var(--text-heading);
+  background: var(--bg-card-hover);
+  border-color: var(--steel-line);
+}
+
+.chat-jump-bottom-btn.has-unseen-stream {
+  color: var(--emerald);
+  border-color: var(--emerald-line);
+  background: color-mix(in srgb, var(--emerald) 14%, var(--bg-elevated));
+}
+
+.chat-jump-live-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+  border: 1.5px solid var(--bg-obsidian);
+  animation: chatJumpEmeraldPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes chatJumpEmeraldPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-jump-live-dot {
+    animation: none;
   }
 }
 
