@@ -8560,6 +8560,24 @@ html[data-theme="light"] .ide-group-pin-badge {
   height: 12px;
 }
 
+/* Unsent-draft mark (v145): passive pencil left of the session name on sidebar rows, editor tabs and Sessions
+   cards. Muted so it reads as a note, not a button; the hover tip says "Unsent draft". */
+.ide-draft-mark {
+  width: 13px;
+  height: 13px;
+  margin-right: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.ide-draft-mark svg {
+  width: 11px;
+  height: 11px;
+}
+
 .ide-row-act.pin-act.active {
   color: var(--brass);
   background: var(--brass-glow);

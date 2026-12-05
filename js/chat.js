@@ -4021,6 +4021,10 @@
   let composerDraftSaveTimer = 0;
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
+  // Unsent-draft mark (v145): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
+  let composerDraftMarkKeys = null;
+  let composerDraftMarkShownSig = '';
+  let composerDraftMarkTimer = 0; // 1 while a redraw check is queued
 
   function composerDraftKeyFor(threadId) {
     const id = String(threadId || '').trim();
@@ -4129,6 +4133,7 @@
     };
     composerDraftMemByKey.set(key, entry);
     trimComposerDraftMemory();
+    noteComposerDraftMarksChanged();
     return entry;
   }
 
@@ -4155,7 +4160,11 @@
       }
       store.items = pruneComposerDraftItems(store.items);
       S.saveJson(COMPOSER_DRAFTS_KEY, store);
-    } catch {}
+    } catch {
+      // Storage refused the copy; the memory copy above still holds the draft.
+    } finally {
+      noteComposerDraftMarksChanged();
+    }
   }
 
   function resizeComposerInput(inp) {
@@ -4350,7 +4359,69 @@
       const mem = composerDraftMemByKey.get(k);
       if (mem && !mem.atts.some((a) => a && (a.dataUrl || a.textContent))) composerDraftMemByKey.delete(k);
     }
+    noteComposerDraftMarksChanged();
   });
+
+  // Unsent-draft mark (v145). Since v144 a draft is out of sight until its session is opened, so session rows,
+  // editor tabs and Sessions cards show a small pencil while their session holds unsent text or files. The open
+  // session gets it too, as an editor shows a changed file on its own tab. The keys holding a draft are worked
+  // out from the same memory and storage copies a session switch reads (memory wins where it has an entry); a
+  // change to them redraws those surfaces once, and only when the set of sessions with a draft actually changed.
+  function collectComposerDraftMarkKeys() {
+    const keys = new Set();
+    let stored = {};
+    try {
+      stored = readComposerDraftStore().items;
+    } catch {}
+    for (const k of Object.keys(stored)) {
+      if (!composerDraftMemByKey.has(k)) keys.add(k);
+    }
+    for (const [k, entry] of composerDraftMemByKey) {
+      if (entry && (String(entry.text || '').trim() || (Array.isArray(entry.atts) && entry.atts.length > 0))) keys.add(k);
+    }
+    return keys;
+  }
+
+  function composerDraftMarkSigOf(keys) {
+    return Array.from(keys).sort().join('\u0000');
+  }
+
+  function sessionHasComposerDraft(threadId) {
+    const id = String(threadId || '').trim();
+    if (!id) return false;
+    if (!composerDraftMarkKeys) composerDraftMarkKeys = collectComposerDraftMarkKeys();
+    const key = composerDraftKeyFor(id);
+    return composerDraftMarkKeys.has(key) || composerDraftMarkKeys.has(resolveComposerDraftKey(key));
+  }
+
+  function refreshComposerDraftMarks() {
+    composerDraftMarkTimer = 0;
+    composerDraftMarkKeys = collectComposerDraftMarkKeys();
+    const sig = composerDraftMarkSigOf(composerDraftMarkKeys);
+    if (sig === composerDraftMarkShownSig) return;
+    composerDraftMarkShownSig = sig;
+    for (const redraw of [S.renderIdeSidebar, S.syncAndRenderEditorTabs, S.renderSessionsView]) {
+      try {
+        if (typeof redraw === 'function') redraw();
+      } catch (err) {
+        console.warn('[THEO] Draft mark redraw failed:', err?.message || err);
+      }
+    }
+  }
+
+  // A microtask runs once the current task (a save, a send, a render) has finished and before any timer, so the
+  // mark appears with the save that caused it, several writes in one task cost one check, and the redraw never runs
+  // inside a render that is still building the sidebar.
+  function noteComposerDraftMarksChanged() {
+    composerDraftMarkKeys = null;
+    if (composerDraftMarkTimer) return;
+    composerDraftMarkTimer = 1;
+    queueMicrotask(refreshComposerDraftMarks);
+  }
+
+  try {
+    composerDraftMarkShownSig = composerDraftMarkSigOf(collectComposerDraftMarkKeys());
+  } catch {}
 
   const SLASH_COMMAND_CATALOG = [
     { id: '/compact', label: '/compact', desc: 'Summarize context window & free tokens', kind: 'action', act: 'compact', baseWeight: 95 },
@@ -7083,6 +7154,7 @@
     resolveQuestionsForApproval,
     resolveQuestionsForTurn,
     scheduleComposerDraftSave,
+    sessionHasComposerDraft,
     stepKindFilterByTurnKey,
     stopActiveSession,
     stopVoiceDictation,
@@ -7116,6 +7188,12 @@
           S.prefs.composerMode = 'reply';
         },
         migrate: migrateComposerDraftKey,
+        draftMarks: () => ({
+          keys: Array.from(collectComposerDraftMarkKeys()),
+          cached: composerDraftMarkKeys ? Array.from(composerDraftMarkKeys) : null,
+          shownSig: composerDraftMarkShownSig,
+          timerPending: Boolean(composerDraftMarkTimer)
+        }),
         bindDraftToReal: (draftId, realId) => S.bindDraftThreadToRealSession?.(draftId, realId, 'antigravity')
       };
     } catch {}

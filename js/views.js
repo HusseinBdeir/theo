@@ -1855,6 +1855,7 @@
           <div class="sess-body">
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
+              ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
               <span class="sess-title">${S.esc(r.title || 'Untitled Session')}</span>
               ${
                 (() => {

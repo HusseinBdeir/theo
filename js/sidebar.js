@@ -383,6 +383,16 @@
       }
 
       const titleEl = tabEl.querySelector(':scope > .ide-tab-title');
+      let draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
+      if (hasSessionDraft(spec.id)) {
+        if (!draftMarkEl) {
+          tabEl.insertAdjacentHTML('afterbegin', renderDraftMarkHtml());
+          draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
+        }
+        if (titleEl && draftMarkEl.nextElementSibling !== titleEl) tabEl.insertBefore(draftMarkEl, titleEl);
+      } else if (draftMarkEl) {
+        draftMarkEl.remove();
+      }
       const editingTabTitle = Boolean(
         activeIdeRename && activeIdeRename.el === titleEl && activeIdeRename.id === spec.id
       );
@@ -1989,6 +1999,20 @@
     return `${headerHtml}${rowsHtml}${footerHtml}`;
   }
 
+  // Unsent-draft mark (v145): a passive pencil left of the name, like the pin, on sidebar rows, editor tabs and
+  // Sessions cards whose session holds unsent text or files (the drafts live in js/chat.js).
+  function hasSessionDraft(id) {
+    try {
+      return typeof S.sessionHasComposerDraft === 'function' && Boolean(S.sessionHasComposerDraft(id));
+    } catch {
+      return false;
+    }
+  }
+
+  function renderDraftMarkHtml() {
+    return `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>`;
+  }
+
   // A hovered row shows Stop, Pin and the menu only (user 2026-12-01: six buttons squeezed the session name to
   // nothing). The is-extra buttons (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key
   // and the close-tab handlers press them; every one of them is also in the session menu.
@@ -2002,7 +2026,8 @@
     age,
     isOpenTab,
     relMark = null,
-    inChatCount = 0
+    inChatCount = 0,
+    hasDraft = false
   ) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
@@ -2014,6 +2039,7 @@
           ? `<span class="ide-pin-ind" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>`
           : ''
       }
+      ${hasDraft ? renderDraftMarkHtml() : ''}
       <span class="ide-tree-title">${S.esc(r.title || 'Untitled Session')}</span>
       ${
         inChatCount > 0
@@ -2109,7 +2135,8 @@
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
         : null;
     const inChatCount = Number(hitGroup?.matchCount || 0);
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}`;
+    const hasDraft = hasSessionDraft(r.id);
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}|${hasDraft ? 1 : 0}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -2122,7 +2149,8 @@
         age,
         isOpenTab,
         relMark,
-        inChatCount
+        inChatCount,
+        hasDraft
       );
     }
   }

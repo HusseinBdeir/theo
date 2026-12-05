@@ -20278,6 +20278,205 @@ async function main() {
       }
     }
 
+    // Adversarial #54: v145 Unsent-draft mark. Since v144 a draft is out of sight until its session is opened, so a
+    // passive pencil sits left of the name on the sidebar row, the editor tab and the Sessions card of every session
+    // holding unsent text or files. It follows typing, switching, sending, a failed send, another window's drafts,
+    // ignores blank text, carries a hover tip without a native title, and is not rebuilt while the user keeps typing.
+    {
+      const now54 = Date.now();
+      const thr54 = (id, title) => ({
+        id,
+        title,
+        provider: 'antigravity',
+        status: 'completed',
+        messages: [
+          { id: `${id}-u1`, role: 'user', at: now54 - 60000, text: `Opening prompt for ${title}` },
+          { id: `${id}-a1`, role: 'assistant', at: now54 - 50000, text: `Reply in ${title}` }
+        ]
+      });
+      const threads54 = {
+        'p54-a': thr54('p54-a', 'Mark Session Alpha'),
+        'p54-b': thr54('p54-b', 'Mark Session Beta'),
+        'p54-c': thr54('p54-c', 'Mark Session Gamma')
+      };
+      srv.mockStatePayload = {
+        generatedAt: new Date(now54).toISOString(),
+        device: { id: 'host-54', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: [
+          { id: 'p54-a', title: 'Mark Session Alpha', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 20000 },
+          { id: 'p54-b', title: 'Mark Session Beta', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 30000 },
+          { id: 'p54-c', title: 'Mark Session Gamma', provider: 'antigravity', folder: 'theo', status: 'completed', open: false, at: now54 - 40000 }
+        ]
+      };
+      srv.mockThreadHandler = (sp) => threads54[sp.get('id')] || null;
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`((bridgeOrigin, snap, threads) => {
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p54-a',
+            openEditorTabs: ['p54-a', 'p54-b'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(threads54)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const flow54 = await evalJs(`(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const comp = () => document.getElementById('composer-input');
+          const tab = (id) => document.querySelector('#ide-editor-tabs [data-editor-tab-id="' + id + '"]');
+          const row = (id) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + id + '"]');
+          const rowMark = (id) => row(id)?.querySelector('.ide-draft-mark') || null;
+          const tabMark = (id) => tab(id)?.querySelector('.ide-draft-mark') || null;
+          const mark = (id) => ({ row: Boolean(rowMark(id)), tab: Boolean(tabMark(id)) });
+          const typeIn = (v) => { const c = comp(); c.focus(); c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); };
+          const submit = () => document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          // Waits for a condition rather than a fixed time: a loaded PC (peer suites) can slow timers down.
+          const waitFor = async (fn, ms = 2500) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end && !fn()) await sleep(40);
+            return Boolean(fn());
+          };
+          await waitFor(() => tab('p54-a') && tab('p54-b') && row('p54-c'), 3000);
+          const out = { ready: Boolean(tab('p54-a') && tab('p54-b') && row('p54-a') && row('p54-c')) };
+          out.boot = { a: mark('p54-a'), b: mark('p54-b'), c: Boolean(rowMark('p54-c')) };
+
+          // 1. Typing in A marks A's row and tab once the pause-save runs; B stays unmarked
+          typeIn('Half-written for A');
+          await waitFor(() => rowMark('p54-a') && tabMark('p54-a'));
+          out.typedA = { a: mark('p54-a'), b: mark('p54-b') };
+
+          // 2. More typing keeps the same mark nodes (no redraw per keystroke)
+          if (rowMark('p54-a')) rowMark('p54-a').__keep54 = 1;
+          if (tabMark('p54-a')) tabMark('p54-a').__keep54 = 1;
+          typeIn('Half-written for A, and more');
+          await waitFor(() => (JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {})['p54-a']?.text === 'Half-written for A, and more');
+          await sleep(60);
+          out.stableNodes = rowMark('p54-a')?.__keep54 === 1 && tabMark('p54-a')?.__keep54 === 1;
+
+          // 3. Opening B: A keeps its mark (its draft is now out of sight), B has none
+          tab('p54-b').click();
+          await waitFor(() => window.__theoComposerDrafts?.boundKey?.() === 'p54-b');
+          await sleep(40);
+          out.onB = { a: mark('p54-a'), b: mark('p54-b'), val: comp().value };
+
+          // 4. Blank text is not a draft
+          typeIn('   \\n  ');
+          await sleep(600);
+          out.blankB = mark('p54-b');
+
+          // 5. A draft another window saved for C marks C's row
+          const oldRaw = localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}';
+          const nextObj = JSON.parse(oldRaw);
+          nextObj.items = nextObj.items || {};
+          nextObj.items['p54-c'] = { text: 'Saved by another window', refs: [], at: Date.now() };
+          const newRaw = JSON.stringify(nextObj);
+          localStorage.setItem('theo_composer_drafts_v1', newRaw);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theo_composer_drafts_v1', oldValue: oldRaw, newValue: newRaw }));
+          await waitFor(() => rowMark('p54-c'));
+          out.otherWindowC = Boolean(rowMark('p54-c'));
+
+          // 6. Placement, hover tip and accessibility
+          const rm = rowMark('p54-a');
+          const tm = tabMark('p54-a');
+          out.shape = {
+            rowTip: rm?.dataset.microTip || '',
+            rowAria: rm?.getAttribute('aria-label') || '',
+            rowRole: rm?.getAttribute('role') || '',
+            rowTag: rm?.tagName || '',
+            rowBeforeTitle: Boolean(rm?.nextElementSibling?.classList.contains('ide-tree-title')),
+            tabBeforeTitle: Boolean(tm?.nextElementSibling?.classList.contains('ide-tab-title')),
+            tabTip: tm?.dataset.microTip || '',
+            titles: document.querySelectorAll('.ide-draft-mark[title]').length,
+            svgW: Math.round(rm?.querySelector('svg')?.getBoundingClientRect().width || 0),
+            visible: rm ? getComputedStyle(rm).display !== 'none' && rm.getBoundingClientRect().width > 0 : false
+          };
+
+          // 7. Sending from A clears A's mark; a failed send puts it back with the text
+          tab('p54-a').click();
+          await waitFor(() => window.__theoComposerDrafts?.boundKey?.() === 'p54-a');
+          window.__theoLastQuarantinedCmd = null;
+          submit();
+          await waitFor(() => window.__theoLastQuarantinedCmd && !rowMark('p54-a') && !tabMark('p54-a'));
+          out.afterSendA = { a: mark('p54-a'), sent: (window.__theoLastQuarantinedCmd || {}).prompt || '' };
+          typeIn('This send will fail');
+          await sleep(20);
+          window.__THEO_TEST_QUARANTINE_RES = async () => { await sleep(200); return { ok: false, error: 'Relay unreachable (check 54)' }; };
+          submit();
+          await sleep(60);
+          out.inFlight = mark('p54-a');
+          await waitFor(() => rowMark('p54-a') && tabMark('p54-a') && comp().value === 'This send will fail');
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          out.afterFail = { a: mark('p54-a'), val: comp().value };
+          return out;
+        })()`);
+
+        assert.strictEqual(flow54.ready, true, '#54 setup: tabs A, B and rows A, C must render');
+        assert.deepStrictEqual(flow54.boot, { a: { row: false, tab: false }, b: { row: false, tab: false }, c: false }, `#54 no draft, no mark: ${JSON.stringify(flow54.boot)}`);
+        assert.deepStrictEqual(flow54.typedA, { a: { row: true, tab: true }, b: { row: false, tab: false } }, `#54 typing in A must mark A only: ${JSON.stringify(flow54.typedA)}`);
+        assert.strictEqual(flow54.stableNodes, true, '#54 further typing must not rebuild the mark');
+        assert.deepStrictEqual(flow54.onB, { a: { row: true, tab: true }, b: { row: false, tab: false }, val: '' }, `#54 A keeps its mark after opening B: ${JSON.stringify(flow54.onB)}`);
+        assert.deepStrictEqual(flow54.blankB, { row: false, tab: false }, `#54 blank text must not mark B: ${JSON.stringify(flow54.blankB)}`);
+        assert.strictEqual(flow54.otherWindowC, true, "#54 another window's draft for C must mark C's row");
+        assert.deepStrictEqual(
+          flow54.shape,
+          { rowTip: 'Unsent draft', rowAria: 'Unsent draft', rowRole: 'img', rowTag: 'SPAN', rowBeforeTitle: true, tabBeforeTitle: true, tabTip: 'Unsent draft', titles: 0, svgW: 11, visible: true },
+          `#54 mark shape: ${JSON.stringify(flow54.shape)}`
+        );
+        assert.deepStrictEqual(flow54.afterSendA, { a: { row: false, tab: false }, sent: 'Half-written for A, and more' }, `#54 a send must clear the mark: ${JSON.stringify(flow54.afterSendA)}`);
+        assert.deepStrictEqual(flow54.inFlight, { row: false, tab: false }, `#54 no mark while the send is in flight: ${JSON.stringify(flow54.inFlight)}`);
+        assert.deepStrictEqual(flow54.afterFail, { a: { row: true, tab: true }, val: 'This send will fail' }, `#54 a failed send must bring the mark back: ${JSON.stringify(flow54.afterFail)}`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          // Opt-in visual check: B open (no draft), A and C carrying the mark in the sidebar, A's tab marked.
+          await evalJs(`(async () => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-b"]')?.click(); await new Promise((r) => setTimeout(r, 120)); })()`);
+          const shot54 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1100, height: 380, scale: 1 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'draft-mark-desktop.png'), Buffer.from(shot54.data, 'base64'));
+        }
+
+        // 8. Phone: the Sessions card of a session with a draft carries the mark left of its title, no overflow
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const mob54 = await evalJs(`(async () => {
+          document.querySelector('[data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const card = (id) => document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
+          const cm = card('p54-c')?.querySelector('.sess-title-row .ide-draft-mark');
+          return {
+            a: Boolean(card('p54-a')?.querySelector('.ide-draft-mark')),
+            b: Boolean(card('p54-b')?.querySelector('.ide-draft-mark')),
+            c: Boolean(cm),
+            cBeforeTitle: Boolean(cm?.nextElementSibling?.classList.contains('sess-title')),
+            overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.deepStrictEqual(mob54, { a: true, b: false, c: true, cBeforeTitle: true, overflowX: 0 }, `#54 phone Sessions cards: ${JSON.stringify(mob54)}`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shotM54 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 390, height: 520, scale: 1 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'draft-mark-phone.png'), Buffer.from(shotM54.data, 'base64'));
+        }
+        console.log('[PASS] Adversarial #54: v145 Unsent-draft mark on sidebar rows, editor tabs and Sessions cards (typing, switch, blank text, other window, send, failed send, tip, phone)');
+      } finally {
+        srv.mockStatePayload = null;
+        srv.mockThreadHandler = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          delete window.__THEO_TEST_QUARANTINE_RES;
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_outbox_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
