@@ -5551,11 +5551,21 @@
         return;
       }
 
+      // v152: the cross on a Pulse "Upcoming Phases" row hides that reminder; it never opens the session.
+      const planDismissRow = e.target.closest('[data-plan-dismiss-row]');
+      if (planDismissRow) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.dismissPhasePlanForSession?.(planDismissRow.getAttribute('data-plan-dismiss-row') || '');
+        S.renderPulseView?.();
+        return;
+      }
+
       const ideOpenRow = e.target.closest('[data-ide-open-session]');
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [contenteditable="true"]')
+        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
@@ -6908,6 +6918,14 @@
       if (pulseRelToggle) {
         e.preventDefault();
         S.pulseReleaseCardOpen = pulseRelToggle.getAttribute('aria-expanded') !== 'true';
+        S.renderPulseView();
+        return;
+      }
+
+      const pulsePlansToggle = e.target.closest('[data-pulse-plans-toggle]');
+      if (pulsePlansToggle) {
+        e.preventDefault();
+        S.pulsePlansCardOpen = pulsePlansToggle.getAttribute('aria-expanded') !== 'true';
         S.renderPulseView();
         return;
       }
@@ -8444,7 +8462,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=151', { updateViaCache: 'none' })
+        .register('sw.js?v=152', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

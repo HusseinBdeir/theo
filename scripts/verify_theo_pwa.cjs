@@ -22364,6 +22364,336 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #61 (v152): phase plan reminder. The host puts row.phasePlan on a session whose transcript
+    // holds a phased plan; the strip above the composer shows the phase under way and the next one, Start fills
+    // the box (never sends), dismiss lasts until the plan moves, the Tab suggestion names the next phase between
+    // phases, a reply's own recommended option keeps Tab, and Pulse lists sessions with a phase coming up.
+    {
+      const now61 = Date.now();
+      const items61 = (st) => [
+        { id: '1', title: 'Live model truth', st: st[0] },
+        { id: '2', title: 'Sidebar parity', st: st[1] },
+        { id: '3', title: 'Structural de-clutter', st: st[2] },
+        { id: '4', title: 'Inspector <img src=x onerror="window.__XSS61=1">', st: st[3] }
+      ];
+      const plan61 = (cur, next, finished, st) => ({
+        v: 1,
+        label: 'Phase',
+        total: 4,
+        finished,
+        current: cur,
+        next,
+        at: now61 - 60000,
+        items: items61(st),
+        sig: `s${finished}${cur ? cur.id : ''}${next ? next.id : ''}`
+      });
+      const boundary61 = () => plan61(null, { id: '3', title: 'Structural de-clutter' }, 2, ['done', 'done', 'open', 'open']);
+      const thrMap61 = {
+        'p61-plan': {
+          id: 'p61-plan',
+          title: 'Redesign Plan',
+          provider: 'claude',
+          status: 'completed',
+          messages: [
+            { id: 'pp-u1', role: 'user', at: now61 - 40000, text: 'commence phase 2' },
+            { id: 'pp-a1', role: 'assistant', at: now61 - 30000, text: 'Phase 2 is live as v91. All checks passed and the release is verified.' }
+          ]
+        },
+        'p61-run': {
+          id: 'p61-run',
+          title: 'Plan Running',
+          provider: 'antigravity',
+          status: 'working',
+          messages: [{ id: 'pr-u1', role: 'user', at: now61 - 20000, text: 'proceed with phase 2' }]
+        },
+        'p61-opt': {
+          id: 'p61-opt',
+          title: 'Plan With Options',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'po-u1', role: 'user', at: now61 - 30000, text: 'How should we store this?' },
+            { id: 'po-a1', role: 'assistant', at: now61 - 15000, text: 'Option 1: keep the relay.\nOption 2 (Recommended): move the store to D1.' }
+          ]
+        },
+        'p61-none': {
+          id: 'p61-none',
+          title: 'No Plan',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'pn-u1', role: 'user', at: now61 - 30000, text: 'Deploy it' },
+            { id: 'pn-a1', role: 'assistant', at: now61 - 15000, text: 'Deployed the Worker and checked the served service worker.' }
+          ]
+        },
+        'p61-plain': {
+          id: 'p61-plain',
+          title: 'Plan Side Question',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'pq-u1', role: 'user', at: now61 - 30000, text: 'why is the build slow' },
+            { id: 'pq-a1', role: 'assistant', at: now61 - 15000, text: 'The build waits on the font subset step; caching it saves about forty seconds.' }
+          ]
+        }
+      };
+      const ids61 = Object.keys(thrMap61);
+      const rowPlans61 = {
+        'p61-plan': boundary61(),
+        'p61-run': plan61({ id: '2', title: 'Sidebar parity' }, { id: '3', title: 'Structural de-clutter' }, 1, ['done', 'started', 'open', 'open']),
+        'p61-opt': boundary61(),
+        'p61-none': null,
+        'p61-plain': boundary61()
+      };
+      const mkState61 = () => ({
+        generatedAt: new Date().toISOString(),
+        device: { id: 'host-61', name: 'Build PC', online: true },
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+          claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+        },
+        groups: [],
+        rows: ids61.map((id, i) => ({
+          id,
+          title: thrMap61[id].title,
+          provider: thrMap61[id].provider,
+          folder: 'theo',
+          status: thrMap61[id].status,
+          open: true,
+          at: now61 - 1000 * (i + 1),
+          ...(rowPlans61[id] ? { phasePlan: rowPlans61[id] } : {})
+        }))
+      });
+      const prevState61 = srv.mockStatePayload;
+      const prevThreadHandler61 = srv.mockThreadHandler;
+      const prevSuggestHandler61 = srv.mockSuggestHandler;
+      srv.mockStatePayload = mkState61();
+      srv.mockThreadHandler = (sp) => thrMap61[sp.get('id')] || null;
+      srv.mockSuggestHandler = () => ({ ok: true, primary: '', chips: [], skipped: 'ai_error' });
+      const waitCond61 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`(() => {
+          const strip = document.getElementById('composer-plan-strip');
+          return JSON.stringify({
+            sel: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}') || {}).selectedThreadId || '',
+            ph: document.getElementById('composer-input')?.placeholder || '',
+            plan: strip ? (strip.hidden ? '(hidden) ' : '') + strip.innerText.replace(/\\s+/g, ' ').slice(0, 300) : 'none',
+            rowPlans: (window.__theoTestWs?.getState?.()?.rows || []).filter((r) => r.phasePlan).map((r) => r.id)
+          });
+        })()`).catch((e) => String(e));
+        throw new Error(`Adversarial #61 timeout: ${label} ${diag}`);
+      };
+      const planState61 = `(() => {
+        const strip = document.getElementById('composer-plan-strip');
+        const sug = document.getElementById('composer-suggest-strip');
+        const vis = (el) => Boolean(el && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+        return {
+          hidden: Boolean(strip?.hidden),
+          text: (strip?.innerText || '').replace(/\\s+/g, ' ').trim(),
+          count: strip?.querySelector('.plan-strip-count')?.textContent || '',
+          now: vis(strip?.querySelector('.plan-strip-now')) ? strip.querySelector('.plan-strip-now').textContent.replace(/\\s+/g, ' ').trim() : '',
+          next: vis(strip?.querySelector('.plan-strip-next')) ? strip.querySelector('.plan-strip-next').textContent.replace(/\\s+/g, ' ').trim() : '',
+          start: strip?.querySelector('[data-plan-start]')?.getAttribute('data-plan-start') || '',
+          items: Array.from(strip?.querySelectorAll('.plan-strip-list li') || []).map((li) => li.className),
+          itemText: Array.from(strip?.querySelectorAll('.plan-strip-list li') || []).map((li) => li.textContent.replace(/\\s+/g, ' ').trim()),
+          rawEls: strip ? strip.querySelectorAll('img, script').length : -1,
+          titles: strip ? strip.querySelectorAll('[title]').length : -1,
+          placeholder: document.getElementById('composer-input')?.placeholder || '',
+          fills: Array.from(sug?.querySelectorAll('[data-suggest-fill]') || []).map((el) => el.getAttribute('data-suggest-fill')),
+          primary: sug?.querySelector('.composer-suggest-pill.is-primary')?.getAttribute('data-suggest-fill') || '',
+          xss: window.__XSS61 || 0
+        };
+      })()`;
+      const openTab61 = (id) => evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="${id}"]')?.click(); return true; })()`);
+      const bootSync61 = async (label) => {
+        await waitCond61(`Boolean(document.getElementById('mobile-sync-btn'))`, `${label} ready`);
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+      };
+      const NEXT61 = 'Commence Phase 3: Structural de-clutter';
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 300));
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_frequent_prompts_v1');
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p61-plan',
+            openEditorTabs: Object.keys(thrs),
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap61)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await bootSync61('page');
+
+        // 1. Between phases: strip names the next phase with the count, Start, and Tab offers the same prompt
+        await waitCond61(`(() => { const s = ${planState61}; return !s.hidden && s.placeholder === ${JSON.stringify(NEXT61)}; })()`, 'boundary strip + Tab');
+        const b61 = await evalJs(planState61);
+        assert.strictEqual(b61.count, '2/4', JSON.stringify(b61));
+        assert.ok(/Up next Phase 3 Structural de-clutter/.test(b61.next), `next phase shown: ${JSON.stringify(b61)}`);
+        assert.strictEqual(b61.now, '', 'no phase under way between phases');
+        assert.strictEqual(b61.start, NEXT61);
+        assert.strictEqual(b61.primary, NEXT61, 'the next phase is the Tab suggestion when the reply offered none');
+        assert.strictEqual(b61.titles, 0);
+
+        // 2. The plan list: four phases, done ones marked, the next one marked, titles escaped as text
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click(); return true; })()`);
+        await waitCond61(`(${planState61}).items.length === 4`, 'plan list open');
+        const l61 = await evalJs(planState61);
+        assert.ok(/is-done/.test(l61.items[0]) && /is-done/.test(l61.items[1]), JSON.stringify(l61.items));
+        assert.ok(/is-next/.test(l61.items[2]), JSON.stringify(l61.items));
+        assert.ok(l61.itemText[3].includes('<img src=x'), `phase title stays text: ${JSON.stringify(l61.itemText)}`);
+        assert.strictEqual(l61.rawEls, 0, 'no markup from a phase title reaches the strip');
+        await new Promise((r) => setTimeout(r, 150));
+        assert.strictEqual(await evalJs('window.__XSS61 || 0'), 0, 'nothing in a phase title executes');
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click(); return true; })()`);
+        await waitCond61(`(${planState61}).items.length === 0`, 'plan list closed');
+
+        // 3. Start fills the box and sends nothing; the strip stays as the reminder
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-start]')?.click(); return true; })()`);
+        await waitCond61(`document.getElementById('composer-input').value === ${JSON.stringify(NEXT61)}`, 'Start fills the box');
+        const st61 = await evalJs(planState61);
+        assert.strictEqual(st61.hidden, false, 'strip stays while the box holds the prompt');
+        await new Promise((r) => setTimeout(r, 300));
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), NEXT61, 'Start never sends: the prompt is still in the box');
+        await evalJs(`(() => { const inp = document.getElementById('composer-input'); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+
+        // 4. A phase under way: Now + Up next, Start still offered (a running session queues it)
+        await openTab61('p61-run');
+        await waitCond61(`(() => { const s = ${planState61}; return !s.hidden && s.count === '1/4'; })()`, 'running plan strip');
+        const r61 = await evalJs(planState61);
+        assert.ok(/Now Phase 2 Sidebar parity/.test(r61.now), JSON.stringify(r61));
+        assert.ok(/Up next Phase 3/.test(r61.next), JSON.stringify(r61));
+        assert.strictEqual(r61.start, NEXT61);
+
+        // 5. No plan: no strip
+        await openTab61('p61-none');
+        await waitCond61(`(${planState61}).hidden === true`, 'no-plan session hides the strip');
+
+        // 6. A reply that recommends its own option keeps Tab; the next phase is a chip beside it
+        await openTab61('p61-opt');
+        await waitCond61(`(() => { const s = ${planState61}; return s.primary === 'Go with Option 2' && s.fills.includes(${JSON.stringify(NEXT61)}); })()`, 'option keeps Tab, phase is a chip');
+        assert.strictEqual((await evalJs(planState61)).hidden, false);
+
+        // 6b. A reply about something else (no unit named) never hands Tab to the plan: the phase stays a chip
+        await openTab61('p61-plain');
+        await waitCond61(`(() => { const s = ${planState61}; return s.fills.includes(${JSON.stringify(NEXT61)}); })()`, 'side reply keeps the phase as a chip');
+        await new Promise((r) => setTimeout(r, 300));
+        const sq61 = await evalJs(planState61);
+        assert.notStrictEqual(sq61.primary, NEXT61, `an unrelated reply must not put the plan on Tab: ${JSON.stringify(sq61)}`);
+        assert.notStrictEqual(sq61.placeholder, NEXT61, JSON.stringify(sq61));
+
+        // 7. Dismiss lasts across a reload for this plan position, and the strip returns when the plan moves on
+        await openTab61('p61-plan');
+        await waitCond61(`(${planState61}).hidden === false`, 'strip back on the plan session');
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-dismiss]')?.click(); return true; })()`);
+        await waitCond61(`(${planState61}).hidden === true`, 'dismissed');
+        assert.ok(
+          await evalJs(`(JSON.parse(localStorage.getItem('theo_phase_plan_dismissed_v1') || '[]')).includes('p61-plan|Phase||3')`),
+          'dismissal saved for this plan position'
+        );
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await bootSync61('reload');
+        await waitCond61(`Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="p61-plan"]'))`, 'tabs after reload');
+        await openTab61('p61-plan');
+        await new Promise((r) => setTimeout(r, 600));
+        assert.strictEqual((await evalJs(planState61)).hidden, true, 'still dismissed after a reload');
+        rowPlans61['p61-plan'] = plan61({ id: '3', title: 'Structural de-clutter' }, { id: '4', title: 'Inspector' }, 2, ['done', 'done', 'started', 'open']);
+        srv.mockStatePayload = mkState61();
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond61(`(() => { const s = ${planState61}; return !s.hidden && /Now Phase 3/.test(s.now); })()`, 'strip returns when the plan moves on');
+
+        // 8. Phone Pulse: the card lists sessions with a phase coming up, waiting ones first; a tap opens the session
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond61(`Boolean(document.querySelector('#pulse-plans-card .ide-rl-row'))`, 'Pulse plans card');
+        const pulse61 = await evalJs(`(() => {
+          const card = document.getElementById('pulse-plans-card');
+          const rows = Array.from(card.querySelectorAll('.ide-rl-row'));
+          return {
+            sub: (card.querySelector('.meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            ids: rows.map((r) => r.getAttribute('data-ide-open-session')),
+            subs: rows.map((r) => (r.querySelector('.ide-bg-sub')?.textContent || '').trim()),
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            rawEls: card.querySelectorAll('img, script').length,
+            titles: card.querySelectorAll('[title]').length
+          };
+        })()`);
+        assert.strictEqual(pulse61.sub, '4 sessions · 2 waiting to start', JSON.stringify(pulse61));
+        assert.strictEqual(pulse61.ids[0], 'p61-opt', `the session waiting between phases comes first: ${JSON.stringify(pulse61)}`);
+        assert.ok(pulse61.ids.includes('p61-run') && pulse61.ids.includes('p61-plan') && !pulse61.ids.includes('p61-none'), JSON.stringify(pulse61));
+        // The cross on a row hides that reminder (saved like the strip's), stays on Pulse, and opens nothing
+        await evalJs(`(() => { document.querySelector('#pulse-plans-card [data-plan-dismiss-row="p61-plain"]')?.click(); return true; })()`);
+        await waitCond61(`!document.querySelector('#pulse-plans-card [data-ide-open-session="p61-plain"]')`, 'Pulse row dismissed');
+        assert.strictEqual(await evalJs(`document.getElementById('view-pulse')?.classList.contains('active')`), true, 'dismiss stays on Pulse');
+        assert.ok(
+          await evalJs(`(JSON.parse(localStorage.getItem('theo_phase_plan_dismissed_v1') || '[]')).includes('p61-plain|Phase||3')`),
+          'the Pulse dismissal is the same saved key the strip uses'
+        );
+        assert.strictEqual(
+          await evalJs(`(document.querySelector('#pulse-plans-card .meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim()`),
+          '3 sessions · 1 waiting to start'
+        );
+        assert.ok(pulse61.subs.some((s) => /^Now Phase 2 · Up next: Phase 3 · Structural de-clutter$/.test(s)), JSON.stringify(pulse61.subs));
+        assert.strictEqual(pulse61.overflow, false, 'Pulse card: 0px horizontal overflow on a phone');
+        assert.strictEqual(pulse61.rawEls, 0);
+        assert.strictEqual(pulse61.titles, 0);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shotP61 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'phase-plan-pulse-phone.png'), Buffer.from(shotP61.data, 'base64'));
+        }
+        await evalJs(`(() => { document.querySelector('#pulse-plans-card .ide-rl-row[data-ide-open-session="p61-opt"]')?.click(); return true; })()`);
+        await waitCond61(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'p61-opt') && document.getElementById('view-chat')?.classList.contains('active')`, 'Pulse row opens the session');
+
+        // 9. Phone chat: one line, the next phase first, nothing overflows (dark and light)
+        await waitCond61(`(${planState61}).hidden === false`, 'phone strip');
+        for (const theme61 of ['dark', 'light']) {
+          await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme61)}); return true; })()`);
+          await new Promise((r) => setTimeout(r, 120));
+          const m61 = await evalJs(`(() => {
+            const strip = document.getElementById('composer-plan-strip');
+            const rect = strip.getBoundingClientRect();
+            const main = strip.querySelector('.plan-strip-main').getBoundingClientRect();
+            return { width: window.innerWidth, scrollW: document.documentElement.scrollWidth, right: Math.round(rect.right), mainH: Math.round(main.height) };
+          })()`);
+          assert.ok(m61.scrollW <= m61.width, `phone ${theme61} overflow (${m61.scrollW} > ${m61.width})`);
+          assert.ok(m61.right <= m61.width + 1, `phone ${theme61} strip clipped (${m61.right})`);
+          assert.ok(m61.mainH <= 34, `phone ${theme61} strip stays one line (${m61.mainH}px)`);
+          if (process.env.THEO_PWA_SHOT_DIR && theme61 === 'dark') {
+            const shotM61 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 844 - 300, width: 390, height: 300, scale: 1 } }, sessionId);
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'phase-plan-strip-phone.png'), Buffer.from(shotM61.data, 'base64'));
+          }
+        }
+        console.log('[PASS] Adversarial #61: Phase plan reminder (strip Now/Up next + count, list escaped, Start fills only, dismiss per plan position across reload, Tab between phases, option keeps Tab, Pulse Upcoming Phases with tap-to-open, phone 0px overflow) verified');
+      } finally {
+        srv.mockStatePayload = prevState61;
+        srv.mockThreadHandler = prevThreadHandler61;
+        srv.mockSuggestHandler = prevSuggestHandler61;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          document.documentElement.setAttribute('data-theme', 'dark');
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.removeItem('theo_prompt_suggestions_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

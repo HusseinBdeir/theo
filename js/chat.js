@@ -7137,15 +7137,41 @@
     const choice = buildNumberedChoiceChips(cleanBody);
     for (const c of choice.chips) pushChip(c);
 
+    // Phase plans (v152): between two phases (none under way) the session's plan names the next one.
+    const rowPlan =
+      activeRow && !activeRow.archived && !isPhasePlanDismissed(activeRow.id, activeRow.phasePlan) ? activeRow.phasePlan : null;
+    const planPrompt =
+      rowPlan && typeof rowPlan === 'object' && !rowPlan.current && rowPlan.next ? phasePlanStartPrompt(rowPlan) : '';
+    const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const planUnitRe = planPrompt
+      ? new RegExp(`^Commence ${escRe(rowPlan.label || 'Phase')} ${escRe(rowPlan.next.id)}(?!\\w|\\.\\w)`, 'i')
+      : null;
+    // The plan takes Tab only when this reply is about it: it names the next unit, the one just before it, or
+    // "the next phase". Any other reply keeps its own suggestion path and the plan is one chip.
+    let replyNamesPlan = false;
+    if (planPrompt) {
+      const lbl = escRe(rowPlan.label || 'Phase');
+      const items = Array.isArray(rowPlan.items) ? rowPlan.items : [];
+      const nIdx = items.findIndex((x) => x && x.id === rowPlan.next.id);
+      const ids = [rowPlan.next.id, nIdx > 0 ? items[nIdx - 1]?.id : ''].filter(Boolean).map(escRe);
+      replyNamesPlan =
+        new RegExp(`\\b${lbl}s?\\s+(?:${ids.join('|')})(?!\\w|\\.\\w)`, 'i').test(cleanBody) ||
+        new RegExp(`\\bnext\\s+${lbl}\\b`, 'i').test(cleanBody);
+    }
+
     // Tier 1: Live Claude prompt_suggestion pass-through (never while working)
     const isWorkingRow = activeRow?.status === 'working' || threadDetail?.status === 'working';
     const liveClaudeSug = !isWorkingRow
       ? sanitizeClientSuggestedPrompt(threadDetail?.promptSuggestion || activeRow?.promptSuggestion || '')
       : '';
     if (liveClaudeSug) {
+      const liveChips = chips.filter((c) => c.toLowerCase() !== liveClaudeSug.toLowerCase());
+      if (planPrompt && liveChips.length < 3 && liveClaudeSug.toLowerCase() !== planPrompt.toLowerCase()) {
+        liveChips.push(planPrompt);
+      }
       return {
         primary: liveClaudeSug,
-        chips: chips.filter((c) => c.toLowerCase() !== liveClaudeSug.toLowerCase()).slice(0, 3),
+        chips: liveChips.slice(0, 3),
         source: 'claude_live',
         cleanBody
       };
@@ -7187,6 +7213,15 @@
     // A reply that clearly recommends one of its numbered choices makes that choice the Tab suggestion
     // when no handoff cue above matched. Neutral choices stay chips (the reply did not pick one).
     if (!primary && choice.recommended) primary = sanitizeClientSuggestedPrompt(choice.recommended);
+    // The plan's next phase: the Tab suggestion when the reply offered nothing, the titled form of a bare
+    // "Commence Phase 3" cue, otherwise one chip.
+    if (planPrompt) {
+      if ((!primary && replyNamesPlan) || (planUnitRe && planUnitRe.test(primary))) primary = planPrompt;
+      else if (!chips.some((c) => c.toLowerCase() === planPrompt.toLowerCase())) {
+        if (chips.length >= 3) chips.pop();
+        chips.push(planPrompt);
+      }
+    }
 
     return {
       primary,
@@ -7567,6 +7602,188 @@
     `;
   }
 
+  // Phase plans (v152). The host reads each session's whole transcript for a phased plan ("Phase 1..5",
+  // "Wave 2", "Stage B") and puts a small summary on the session row (row.phasePlan: label, total, finished,
+  // current, next, items). The strip above the composer reminds the owner which phase is under way and which
+  // comes next. Start fills the box and never sends (a running session queues it through Queue Next).
+  // Dismissing hides it for this plan position only: it returns when the phase under way or the next changes.
+  const PHASE_PLAN_DISMISS_KEY = 'theo_phase_plan_dismissed_v1';
+  const PHASE_PLAN_DISMISS_MAX = 200;
+  const PHASE_PLAN_ST_LABEL = { done: 'Done', passed: 'Moved on', skipped: 'Skipped', started: 'Under way', open: '' };
+  const PLAN_STRIP_SVG =
+    '<svg class="plan-strip-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="4" r="1.4"/><circle cx="3.5" cy="12" r="1.4"/><path d="M3.5 5.4v5.2"/><path d="M7 4h6.5M7 12h6.5M7 8h4.5"/></svg>';
+  let phasePlanDismissed = null;
+  let lastPlanStripSig = null;
+  let planStripOpen = false;
+  let planStripPointerDown = false;
+  let planStripPendingSync = false;
+
+  function loadPhasePlanDismissed() {
+    if (phasePlanDismissed) return phasePlanDismissed;
+    let arr = [];
+    try {
+      arr = JSON.parse(localStorage.getItem(PHASE_PLAN_DISMISS_KEY) || '[]');
+    } catch {}
+    phasePlanDismissed = new Set(
+      Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.length < 240).slice(-PHASE_PLAN_DISMISS_MAX) : []
+    );
+    return phasePlanDismissed;
+  }
+
+  function savePhasePlanDismissed() {
+    try {
+      localStorage.setItem(
+        PHASE_PLAN_DISMISS_KEY,
+        JSON.stringify(Array.from(loadPhasePlanDismissed()).slice(-PHASE_PLAN_DISMISS_MAX))
+      );
+    } catch {}
+  }
+
+  function getSessionPhasePlan(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid === '__new__' || /^(?:draft-|cmd-)/.test(sid)) return null;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const plan = row && !row.archived ? row.phasePlan : null;
+    if (!plan || typeof plan !== 'object' || (!plan.next && !plan.current)) return null;
+    return plan;
+  }
+
+  function phasePlanUnitName(plan, unit) {
+    return unit && unit.id ? `${plan?.label || 'Phase'} ${unit.id}` : '';
+  }
+
+  function phasePlanStartPrompt(plan) {
+    const n = plan?.next;
+    if (!n || !n.id) return '';
+    const name = phasePlanUnitName(plan, n);
+    return sanitizeClientSuggestedPrompt(n.title ? `Commence ${name}: ${n.title}` : `Commence ${name}`);
+  }
+
+  function phasePlanDismissKey(sid, plan) {
+    return `${sid}|${plan?.label || ''}|${plan?.current?.id || ''}|${plan?.next?.id || ''}`;
+  }
+
+  function renderPlanStripHtml(plan) {
+    const total = Math.max(0, Number(plan.total) || 0);
+    const finished = Math.min(total, Math.max(0, Number(plan.finished) || 0));
+    const label = String(plan.label || 'Phase');
+    const cur = plan.current && plan.current.id ? plan.current : null;
+    const nxt = plan.next && plan.next.id ? plan.next : null;
+    // Spaces between the parts are real text so the line reads "Up next Phase 3 Title" to a screen reader;
+    // a flex container ignores them for layout.
+    const unitHtml = (u) =>
+      ` <b class="plan-strip-unit">${S.esc(phasePlanUnitName(plan, u))}</b>${u.title ? ` <span class="plan-strip-title">${S.esc(u.title)}</span>` : ''}`;
+    const startPrompt = phasePlanStartPrompt(plan);
+    const items = Array.isArray(plan.items) ? plan.items : [];
+    const listHtml =
+      planStripOpen && items.length
+        ? `<ol class="plan-strip-list" aria-label="${S.esc(`${label}s in this plan`)}">${items
+            .map((it) => {
+              const st = Object.prototype.hasOwnProperty.call(PHASE_PLAN_ST_LABEL, it?.st) ? it.st : 'open';
+              const isNext = Boolean(nxt && it.id === nxt.id);
+              const stText = isNext ? 'Up next' : PHASE_PLAN_ST_LABEL[st];
+              return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}</li>`;
+            })
+            .join('')}</ol>`
+        : '';
+    return `
+      <div class="plan-strip-main${nxt ? ' has-next' : ''}${cur ? ' has-current' : ''}">
+        <button type="button" class="plan-strip-toggle" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="${S.esc(`${finished} of ${total} ${label.toLowerCase()}s done. ${planStripOpen ? 'Hide' : 'Show'} the plan`)}">
+          ${PLAN_STRIP_SVG}<span class="plan-strip-count tabular">${finished}/${total}</span>
+        </button>
+        <span class="plan-strip-copy">
+          ${cur ? `<span class="plan-strip-now"><span class="plan-strip-lbl">Now</span>${unitHtml(cur)}</span>` : ''}
+          ${nxt ? `<span class="plan-strip-next"><span class="plan-strip-lbl">Up next</span>${unitHtml(nxt)}</span>` : ''}
+        </span>
+        ${nxt && startPrompt ? `<button type="button" class="plan-strip-start" data-plan-start="${S.esc(startPrompt)}" aria-label="${S.esc(`Fill the box with: ${startPrompt}`)}">Start<span class="plan-strip-start-unit"> ${S.esc(phasePlanUnitName(plan, nxt))}</span></button>` : ''}
+        <button type="button" class="plan-strip-dismiss" data-plan-dismiss="1" aria-label="Hide until the plan moves on">${SUGGEST_DISMISS_SVG}</button>
+      </div>
+      ${listHtml}
+    `;
+  }
+
+  function syncComposerPlanStrip() {
+    const strip = S.$('composer-plan-strip');
+    if (!strip) return;
+    if (!strip.dataset.planPointerBound) {
+      strip.dataset.planPointerBound = '1';
+      // A rebuild under a held pointer loses the click (v147): wait for the release.
+      strip.addEventListener('pointerdown', () => {
+        planStripPointerDown = true;
+      });
+      const release = () => {
+        if (!planStripPointerDown) return;
+        planStripPointerDown = false;
+        if (planStripPendingSync) {
+          planStripPendingSync = false;
+          setTimeout(syncComposerPlanStrip, 0);
+        }
+      };
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+    }
+    const sid = String(S.prefs.selectedThreadId || '').trim();
+    const plan = !S.isNewSessionMode?.() && !S.isPinLocked?.() ? getSessionPhasePlan(sid) : null;
+    const dismissed = plan ? isPhasePlanDismissed(sid, plan) : false;
+    const sig = plan && !dismissed
+      ? `${sid}|${plan.sig || ''}|${plan.current?.id || ''}|${plan.next?.id || ''}|${plan.finished}|${plan.total}|${planStripOpen ? 1 : 0}`
+      : '';
+    if (sig === lastPlanStripSig) return;
+    // Pointer state only: Safari never focuses a tapped button, so focus cannot tell a press is under way.
+    if (planStripPointerDown) {
+      planStripPendingSync = true;
+      return;
+    }
+    lastPlanStripSig = sig;
+    if (!sig) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
+    }
+    strip.innerHTML = renderPlanStripHtml(plan);
+    strip.classList.toggle('is-open', planStripOpen);
+    strip.hidden = false;
+  }
+
+  function startPhaseFromPlanStrip(prompt) {
+    const clean = sanitizeClientSuggestedPrompt(prompt);
+    if (!clean) return;
+    const inp = insertComposerPrefill(clean);
+    if (!inp) return;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    try {
+      inp.focus({ preventScroll: true });
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    } catch {}
+  }
+
+  // One dismissal covers the strip and the Pulse row of that session, for this plan position only.
+  function isPhasePlanDismissed(sessionId, plan) {
+    const sid = String(sessionId || '').trim();
+    return Boolean(sid && plan && loadPhasePlanDismissed().has(phasePlanDismissKey(sid, plan)));
+  }
+
+  function dismissPhasePlanForSession(sessionId) {
+    const sid = String(sessionId || '').trim();
+    const plan = getSessionPhasePlan(sid);
+    if (!plan) return false;
+    const set = loadPhasePlanDismissed();
+    const key = phasePlanDismissKey(sid, plan);
+    set.delete(key);
+    set.add(key);
+    while (set.size > PHASE_PLAN_DISMISS_MAX) set.delete(set.values().next().value);
+    savePhasePlanDismissed();
+    if (sid === String(S.prefs.selectedThreadId || '').trim()) {
+      planStripOpen = false;
+      syncComposerPlanStrip();
+    }
+    return true;
+  }
+
+  function dismissPlanStrip() {
+    dismissPhasePlanForSession(S.prefs.selectedThreadId);
+  }
+
   function updateComposerActionButton() {
     const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
@@ -7615,6 +7832,7 @@
       );
     }
     syncComposerQueuedStrip();
+    syncComposerPlanStrip();
     syncComposerPromptSuggestions();
   }
 
@@ -9178,6 +9396,27 @@
         }
         return;
       }
+      const planStrip = ev.target?.closest?.('#composer-plan-strip');
+      if (planStrip) {
+        if (S.isPinLocked?.()) return;
+        if (ev.target.closest('[data-plan-toggle]')) {
+          ev.preventDefault();
+          planStripOpen = !planStripOpen;
+          syncComposerPlanStrip();
+          return;
+        }
+        const startBtn = ev.target.closest('[data-plan-start]');
+        if (startBtn) {
+          ev.preventDefault();
+          startPhaseFromPlanStrip(startBtn.getAttribute('data-plan-start') || '');
+          return;
+        }
+        if (ev.target.closest('[data-plan-dismiss]')) {
+          ev.preventDefault();
+          dismissPlanStrip();
+        }
+        return;
+      }
       const strip = ev.target?.closest?.('#composer-suggest-strip');
       if (!strip || S.isPinLocked?.()) return;
       const dismissBtn = ev.target?.closest?.('[data-suggest-dismiss]');
@@ -9549,6 +9788,8 @@
     handleComposerFiles,
     hydrateChatInlineImages,
     insertComposerPrefill,
+    isPhasePlanDismissed,
+    dismissPhasePlanForSession,
     isHostVsCodeOpenForSession,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,

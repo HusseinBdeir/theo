@@ -299,6 +299,70 @@
     `;
   }
 
+  // Phase plans (v152): sessions whose plan has a phase coming up, so the owner is reminded while working
+  // elsewhere. Sessions waiting between phases (none under way, not running) come first. Tap opens the session;
+  // the cross hides that reminder (and the session's strip) until the plan moves on.
+  const PLAN_ROW_DISMISS_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+  function renderPulsePlansCardHtml() {
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const list = rows.filter(
+      (r) =>
+        r &&
+        r.id &&
+        !r.archived &&
+        !r.claudeDesktopScratch &&
+        r.phasePlan &&
+        typeof r.phasePlan === 'object' &&
+        r.phasePlan.next &&
+        r.phasePlan.next.id &&
+        !S.isPhasePlanDismissed?.(r.id, r.phasePlan)
+    );
+    if (!list.length) return '';
+    const isWaiting = (r) => !r.phasePlan.current && r.status !== 'working';
+    list.sort((a, b) => Number(isWaiting(b)) - Number(isWaiting(a)) || Number(b.at || 0) - Number(a.at || 0));
+    const waitingCount = list.filter(isWaiting).length;
+    const open = S.pulsePlansCardOpen === null || S.pulsePlansCardOpen === undefined ? true : Boolean(S.pulsePlansCardOpen);
+    const unitName = (p, u) => `${p.label || 'Phase'} ${u.id}`;
+    const rowsHtml = list
+      .slice(0, 8)
+      .map((r) => {
+        const p = r.phasePlan;
+        const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+        const total = Math.max(0, Number(p.total) || 0);
+        const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
+        const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
+        const sub = p.current ? `Now ${unitName(p, p.current)} · ${nextTxt}` : nextTxt;
+        const right = r.status === 'working' ? 'Running' : r.at ? S.timeAgo(r.at) : '';
+        return `
+          <div class="ide-bg-row ide-rl-row" role="button" tabindex="0" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${prov}" aria-label="${S.esc(`${r.title || 'Session'}: ${sub}`)}">
+            <span class="plan-pill tabular" aria-hidden="true">${finished}/${total}</span>
+            <span class="prov-glyph">${S.PROVIDER_ICONS[prov] || ''}</span>
+            <span class="ide-bg-copy">
+              <span class="ide-bg-title">${S.esc(r.title || 'Session')}</span>
+              <span class="ide-bg-sub">${S.esc(sub)}</span>
+            </span>
+            <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(right)}</span><button type="button" class="plan-row-dismiss" data-plan-dismiss-row="${S.esc(r.id)}" aria-label="${S.esc(`Hide the ${unitName(p, p.next)} reminder for ${r.title || 'this session'} until the plan moves on`)}">${PLAN_ROW_DISMISS_SVG}</button></span>
+          </div>
+        `;
+      })
+      .join('');
+    const subParts = [`${list.length} session${list.length === 1 ? '' : 's'}`];
+    if (waitingCount) subParts.push(`${waitingCount} waiting to start`);
+    return `
+      <div class="pwa-ready-card pulse-release-card pulse-plans-card ${open ? 'is-open' : ''}" id="pulse-plans-card">
+        <button type="button" class="pwa-ready-head" data-pulse-plans-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-plans-body">
+          <span class="pwa-ready-head-main">
+            <span class="pwa-ready-title">Upcoming Phases</span>
+            <span class="meta-timestamp">${S.esc(subParts.join(' · '))}</span>
+          </span>
+          <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
+        </button>
+        <div class="pwa-ready-body" id="pulse-plans-body" ${open ? '' : 'hidden'}>${rowsHtml}</div>
+      </div>
+    `;
+  }
+
   function formatUsdMetric(val) {
     const num = Number(val || 0) || 0;
     return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -495,7 +559,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');

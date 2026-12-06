@@ -17607,6 +17607,319 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   display: none;
 }
 
+/* v152: phase plan reminder above the composer (row.phasePlan from the host) */
+.composer-plan-strip {
+  margin-bottom: 6px;
+  border-radius: var(--r-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-plan-strip[hidden] {
+  display: none !important;
+}
+
+.plan-strip-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 4px 2px 2px;
+}
+
+.plan-strip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.plan-strip-toggle:focus-visible,
+.plan-strip-start:focus-visible,
+.plan-strip-dismiss:focus-visible {
+  outline: 1px solid var(--steel);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .plan-strip-toggle:hover {
+    background: var(--tint-2);
+    color: var(--text-heading);
+  }
+}
+
+.plan-strip-ico {
+  width: 13px;
+  height: 13px;
+  color: var(--brass);
+  flex-shrink: 0;
+}
+
+.plan-strip-copy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.plan-strip-now,
+.plan-strip-next {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.plan-strip-now {
+  flex: 0 1 auto;
+  max-width: 48%;
+}
+
+.plan-strip-next {
+  flex: 1 1 auto;
+}
+
+.plan-strip-lbl {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.plan-strip-now .plan-strip-lbl {
+  color: var(--steel);
+}
+
+.plan-strip-unit {
+  font-weight: 600;
+  color: var(--text-heading);
+  flex-shrink: 0;
+}
+
+.plan-strip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.plan-strip-start {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-ink);
+  color: var(--text-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .plan-strip-start:hover {
+    background: var(--chip-hover-bg);
+  }
+
+  .plan-strip-dismiss:hover {
+    color: var(--text-heading);
+    background: var(--tint-2);
+  }
+}
+
+.plan-strip-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.plan-strip-dismiss svg {
+  width: 12px;
+  height: 12px;
+}
+
+.plan-strip-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 8px 6px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--border-subtle);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.plan-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.plan-item-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--text-muted);
+  flex-shrink: 0;
+}
+
+.plan-item.is-done .plan-item-mark {
+  background: var(--emerald);
+  border-color: var(--emerald);
+}
+
+.plan-item.is-passed .plan-item-mark {
+  background: color-mix(in srgb, var(--emerald) 36%, transparent);
+  border-color: color-mix(in srgb, var(--emerald) 55%, transparent);
+}
+
+.plan-item.is-started .plan-item-mark {
+  background: var(--steel);
+  border-color: var(--steel);
+}
+
+.plan-item.is-next .plan-item-mark {
+  border-color: var(--brass);
+}
+
+.plan-item.is-skipped .plan-item-title {
+  text-decoration: line-through;
+}
+
+.plan-item-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.plan-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.plan-item-st {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.plan-item.is-started .plan-item-st {
+  color: var(--steel);
+}
+
+.plan-item.is-next .plan-item-st {
+  color: var(--brass);
+}
+
+/* Phone: one line, the next phase first; "Now" waits until nothing comes next */
+@media (max-width: 640px) {
+  .plan-strip-main.has-next .plan-strip-now {
+    display: none;
+  }
+
+  .plan-strip-now {
+    max-width: none;
+  }
+
+  .plan-strip-start-unit {
+    display: none;
+  }
+
+  .plan-strip-list {
+    padding-left: 12px;
+  }
+}
+
+/* v152: Pulse card of sessions with a phase coming up */
+.pulse-plans-card .ide-rl-row .ide-bg-sub {
+  color: var(--text-secondary);
+}
+
+.plan-row-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.plan-row-dismiss svg {
+  width: 11px;
+  height: 11px;
+}
+
+.plan-row-dismiss:focus-visible {
+  outline: 1px solid var(--steel);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .plan-row-dismiss:hover {
+    color: var(--text-heading);
+    background: var(--tint-2);
+  }
+}
+
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--tint-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 .wco-titlebar {
   display: none;
 }
