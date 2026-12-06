@@ -128,9 +128,18 @@ async function main() {
   assert.ok(!allJsSrc.includes('https://husseinbdeir.github.io/'), 'no github.io URLs left in js/*.js (hostname check only)');
   assert.ok(!allJsSrc.includes('https://raw.githubusercontent.com/HusseinBdeir/theo/main/install.ps1'), 'js/*.js install.ps1 URLs must use Cloudflare');
   assert.ok(installPs1.includes('https://theo.husseinbdeir.workers.dev/theo-hub-bundle.zip'), 'install.ps1 must fetch bundle from Cloudflare first');
+  assert.ok(!installPs1.includes('raw.githubusercontent.com'), 'install.ps1 must not fall back to raw.githubusercontent.com');
   assert.ok(cmdHtml.includes('https://planner.husseinbdeir.workers.dev/') && plnHtml.includes('https://planner.husseinbdeir.workers.dev/'));
-  const scBuf = fs.readFileSync(path.join(ROOT, 'assets', 'Sync-Apple-Health.shortcut'));
-  assert.equal(scBuf.subarray(0, 4).toString('ascii'), 'AEA1', 'shortcut asset must be signed AEA1');
+  const shortcutNames = [
+    'Sync-Apple-Health.shortcut',
+    'Voice-to-Plan.shortcut',
+    'Text-to-Plan.shortcut',
+    'Screenshot-to-Plan.shortcut',
+  ];
+  for (const scName of shortcutNames) {
+    const scBuf = fs.readFileSync(path.join(ROOT, 'assets', scName));
+    assert.equal(scBuf.subarray(0, 4).toString('ascii'), 'AEA1', `shortcut asset ${scName} must be signed AEA1`);
+  }
 
   // 2. Worker asset + quarantine tests
   const workerMod = await import(pathToFileURL(path.join(ROOT, 'cloudflare', 'worker.js')).href);
@@ -154,10 +163,13 @@ async function main() {
     assert.equal(await r.text(), `asset:${expectedAsset}`);
     assert.equal(r.headers.get('cache-control'), 'no-cache');
   }
-  const rSc = await workerMod.default.fetch(new Request('https://theo.husseinbdeir.workers.dev/assets/Sync-Apple-Health.shortcut'), env);
-  assert.equal(rSc.status, 200);
-  assert.equal(rSc.headers.get('content-disposition'), 'attachment; filename="Sync-Apple-Health.shortcut"');
-  assert.equal(rSc.headers.get('content-type'), 'application/octet-stream');
+  for (const scName of shortcutNames) {
+    const rSc = await workerMod.default.fetch(new Request(`https://theo.husseinbdeir.workers.dev/assets/${scName}`), env);
+    assert.equal(rSc.status, 200, `expected 200 for ${scName}`);
+    assert.equal(rSc.headers.get('cache-control'), 'no-cache');
+    assert.equal(rSc.headers.get('content-disposition'), `attachment; filename="${scName}"`);
+    assert.equal(rSc.headers.get('content-type'), 'application/octet-stream');
+  }
 
   for (const blocked of ['/README.md', '/scripts/verify_theo_pwa.cjs', '/cloudflare/worker.js', '/wrangler.toml', '/.git/HEAD', '/css/%2e%2e/wrangler.toml']) {
     const rb = await workerMod.default.fetch(new Request(`https://theo.husseinbdeir.workers.dev${blocked}`), env);

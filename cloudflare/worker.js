@@ -12,6 +12,9 @@ const PUBLIC_EXACT = new Set([
   '/theo-hub-bundle.zip',
   '/install.ps1',
   '/assets/Sync-Apple-Health.shortcut',
+  '/assets/Voice-to-Plan.shortcut',
+  '/assets/Text-to-Plan.shortcut',
+  '/assets/Screenshot-to-Plan.shortcut',
   '/command/index.html',
   '/planner/index.html',
 ]);
@@ -41,9 +44,10 @@ function applySecurityHeaders(headers, pathname) {
   ) {
     headers.set('Cache-Control', 'no-cache');
   }
-  if (pathname === '/assets/Sync-Apple-Health.shortcut') {
+  if (pathname.startsWith('/assets/') && pathname.endsWith('.shortcut')) {
+    const fname = pathname.slice('/assets/'.length);
     headers.set('Content-Type', 'application/octet-stream');
-    headers.set('Content-Disposition', 'attachment; filename="Sync-Apple-Health.shortcut"');
+    headers.set('Content-Disposition', `attachment; filename="${fname}"`);
   }
   if (pathname === '/install.ps1') {
     headers.set('Content-Type', 'text/plain; charset=utf-8');

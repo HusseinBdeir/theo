@@ -408,10 +408,23 @@ if ($PSScriptRoot) {
 if (-not $localZip) {
     $tmpZip = Join-Path $env:TEMP "theo-hub-bundle.zip"
     Write-Host "Downloading THEO bundle ..." -ForegroundColor Yellow
-    try {
-        Invoke-WebRequest -Uri "https://theo.husseinbdeir.workers.dev/theo-hub-bundle.zip" -OutFile $tmpZip -UseBasicParsing
-    } catch {
-        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/HusseinBdeir/theo/main/theo-hub-bundle.zip" -OutFile $tmpZip -UseBasicParsing
+    $bundleUrl = "https://theo.husseinbdeir.workers.dev/theo-hub-bundle.zip"
+    $retryDelays = @(0, 2, 5)
+    $downloaded = $false
+    $lastErr = $null
+    foreach ($delaySec in $retryDelays) {
+        if ($delaySec -gt 0) { Start-Sleep -Seconds $delaySec }
+        try {
+            Invoke-WebRequest -Uri $bundleUrl -OutFile $tmpZip -UseBasicParsing -TimeoutSec 180
+            $downloaded = $true
+            break
+        } catch {
+            $lastErr = $_
+            Remove-Item -Force -ErrorAction SilentlyContinue $tmpZip
+        }
+    }
+    if (-not $downloaded) {
+        throw "Failed to download THEO bundle from ${bundleUrl}: $($lastErr.Exception.Message)"
     }
     $localZip = $tmpZip
 }

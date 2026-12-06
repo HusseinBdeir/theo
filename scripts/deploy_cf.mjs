@@ -46,6 +46,9 @@ const EXACT_FILES = [
   'theo-hub-bundle.zip',
   'install.ps1',
   'assets/Sync-Apple-Health.shortcut',
+  'assets/Voice-to-Plan.shortcut',
+  'assets/Text-to-Plan.shortcut',
+  'assets/Screenshot-to-Plan.shortcut',
   'command/index.html',
   'planner/index.html',
 ];
