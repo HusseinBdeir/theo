@@ -3992,6 +3992,9 @@
     workspacesDetailCache: { get: () => workspacesDetailCache, set: (v) => { workspacesDetailCache = v; }, enumerable: true, configurable: true }
   });
   factories.transport(S);
+  if (appState?.pcSetup && typeof S.sanitizeFleetPcSetup === 'function') {
+    appState.pcSetup = S.sanitizeFleetPcSetup(appState.pcSetup);
+  }
   factories.sidebar(S);
   factories.inspector(S);
   factories.chat(S);
@@ -8521,7 +8524,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.6.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.6.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

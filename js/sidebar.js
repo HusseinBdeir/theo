@@ -1409,17 +1409,21 @@
     const setupHosts = targetHosts.filter(
       (d) => d.pcSetup && !d.pcSetup.ok && Number(d.pcSetup.pendingCount || 0) > 0
     );
+    const fallbackPcSetup =
+      S.appState?.pcSetup && typeof S.sanitizeFleetPcSetup === 'function'
+        ? S.sanitizeFleetPcSetup(S.appState.pcSetup)
+        : S.appState?.pcSetup || null;
     if (
       setupHosts.length === 0 &&
       !devFilter &&
-      S.appState?.pcSetup &&
-      !S.appState.pcSetup.ok &&
-      Number(S.appState.pcSetup.pendingCount || 0) > 0
+      fallbackPcSetup &&
+      !fallbackPcSetup.ok &&
+      Number(fallbackPcSetup.pendingCount || 0) > 0
     ) {
       setupHosts.push({
         id: primaryId,
         name: primaryHost?.name || 'This PC',
-        pcSetup: S.appState.pcSetup,
+        pcSetup: fallbackPcSetup,
         online: true,
         pwaReady: primaryHost?.pwaReady
       });

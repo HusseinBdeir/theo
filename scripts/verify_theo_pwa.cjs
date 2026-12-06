@@ -3715,6 +3715,15 @@ async function main() {
     await evalJs(`(() => {
       const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
       const snap = rawCache.snapshot || rawCache.state || {};
+      const autoOnlyPcSetup = {
+        ready: false,
+        checkedAt: Date.now(),
+        totalCount: 20,
+        okCount: 19,
+        pendingCount: 1,
+        pending: [{ id: 'kiosk-fleet', name: 'ISABI Android Kiosk', auto: true }]
+      };
+      snap.pcSetup = autoOnlyPcSetup;
       snap.devices = [
         {
           id: 'host-alpha',
@@ -3722,6 +3731,13 @@ async function main() {
           online: true,
           sessionCount: 2,
           pcSetup: { ok: true, checkedAt: Date.now(), totalCount: 11, okCount: 11, pendingCount: 0, pendingIds: [], pendingTitles: [] }
+        },
+        {
+          id: 'host-auto',
+          name: 'GammaAuto',
+          online: true,
+          sessionCount: 1,
+          pcSetup: autoOnlyPcSetup
         }
       ];
       if (rawCache.snapshot) rawCache.snapshot = snap;
@@ -3741,15 +3757,122 @@ async function main() {
       const pulseCardWhenReady = Boolean(document.getElementById('pulse-pc-setup-card'));
       document.querySelector('[data-tab="analytics"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
-      const readyPillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-ready')?.textContent?.trim() || '';
-      return { pulseCardWhenReady, readyPillText };
+      const readyPills = Array.from(document.querySelectorAll('#pairing-grid .fleet-setup-pill.is-ready'));
+      const readyPillText = readyPills[0]?.textContent?.trim() || '';
+      const autoReadyPillText = readyPills[1]?.textContent?.trim() || '';
+      document.querySelector('[data-tab="chat"]')?.click();
+      await new Promise((r) => setTimeout(r, 35));
+      const sidebarCardWhenAuto = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]');
+      return { pulseCardWhenReady, readyPillText, autoReadyPillText, hasSidebarCardWhenAuto: Boolean(sidebarCardWhenAuto) };
     })()`);
-    assert.strictEqual(pcSetupReadyCheck.pulseCardWhenReady, false, 'Pulse #pulse-pc-setup-card must stay hidden when all fleet PCs are 11/11 ready');
+    assert.strictEqual(pcSetupReadyCheck.pulseCardWhenReady, false, 'Pulse #pulse-pc-setup-card must stay hidden when all fleet PCs are 11/11 ready (or auto-fixing)');
     assert.strictEqual(pcSetupReadyCheck.readyPillText, '✓ 11/11', 'Settings #pairing-grid must show ✓ 11/11 pill for ready PC');
+    assert.strictEqual(pcSetupReadyCheck.autoReadyPillText, '✓ 20/20', 'Settings #pairing-grid must treat auto-only pending steps as ✓ 20/20 ready');
+    assert.strictEqual(pcSetupReadyCheck.hasSidebarCardWhenAuto, false, 'Desktop IDE sidebar #ide-host-health-stack must hide pc-setup card when only auto:true steps are pending');
+
+    // Mixed auto + owner pending, plus failure reversal when auto is dropped
+    await evalJs(`(() => {
+      const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
+      const snap = rawCache.snapshot || rawCache.state || {};
+      const mixedPcSetup = {
+        ready: false,
+        checkedAt: Date.now(),
+        totalCount: 20,
+        okCount: 18,
+        pendingCount: 2,
+        pendingIds: [],
+        pending: [
+          { id: 'kiosk-fleet', name: 'ISABI Android Kiosk', auto: true },
+          { id: 'secret-scan', name: 'Secret Scan' }
+        ]
+      };
+      snap.pcSetup = mixedPcSetup;
+      snap.devices = [
+        {
+          id: 'host-mixed',
+          name: 'GammaMixed',
+          online: true,
+          sessionCount: 1,
+          pcSetup: mixedPcSetup
+        }
+      ];
+      if (rawCache.snapshot) rawCache.snapshot = snap;
+      else rawCache.state = snap;
+      localStorage.setItem('theo_remote_cache_v3', JSON.stringify(rawCache));
+      const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+      prefs.activeTab = 'pulse';
+      localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+      location.reload();
+      return true;
+    })()`);
+    await new Promise((r) => setTimeout(r, 650));
+
+    const pcSetupMixedCheck = await evalJs(`(async () => {
+      const pulseText = document.getElementById('pulse-pc-setup-card')?.textContent || '';
+      const appPcSetup = window.__theoTestWs?.getState()?.pcSetup || null;
+      document.querySelector('[data-tab="analytics"]')?.click();
+      await new Promise((r) => setTimeout(r, 35));
+      const pillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-pending')?.textContent?.trim() || '';
+      document.querySelector('[data-tab="chat"]')?.click();
+      await new Promise((r) => setTimeout(r, 35));
+      const sidebarText = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]')?.textContent || '';
+      return { pulseText, pillText, sidebarText, appPcSetup };
+    })()`);
+    assert.strictEqual(pcSetupMixedCheck.pillText, '! 19/20', 'Mixed auto+owner pending must show ! 19/20 pill');
+    assert.ok(pcSetupMixedCheck.pulseText.includes('Secret Scan') && !pcSetupMixedCheck.pulseText.includes('ISABI Android Kiosk'), 'Pulse card must show only owner step');
+    assert.ok(pcSetupMixedCheck.sidebarText.includes('Secret Scan') && !pcSetupMixedCheck.sidebarText.includes('ISABI Android Kiosk'), 'IDE sidebar card must show only owner step');
+    assert.deepStrictEqual(pcSetupMixedCheck.appPcSetup?.pendingIds, ['secret-scan'], 'sanitizeFleetPcSetup must derive owner pendingIds even when raw.pendingIds is empty');
 
     await evalJs(`(() => {
       const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
       const snap = rawCache.snapshot || rawCache.state || {};
+      const failedAutoPcSetup = {
+        ready: false,
+        checkedAt: Date.now(),
+        totalCount: 20,
+        okCount: 19,
+        pendingCount: 1,
+        pending: [{ id: 'kiosk-fleet', name: 'ISABI Android Kiosk' }]
+      };
+      snap.pcSetup = failedAutoPcSetup;
+      snap.devices = [
+        {
+          id: 'host-failed-auto',
+          name: 'GammaFailed',
+          online: true,
+          sessionCount: 1,
+          pcSetup: failedAutoPcSetup
+        }
+      ];
+      if (rawCache.snapshot) rawCache.snapshot = snap;
+      else rawCache.state = snap;
+      localStorage.setItem('theo_remote_cache_v3', JSON.stringify(rawCache));
+      const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+      prefs.activeTab = 'pulse';
+      localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+      location.reload();
+      return true;
+    })()`);
+    await new Promise((r) => setTimeout(r, 650));
+
+    const pcSetupReversalCheck = await evalJs(`(async () => {
+      const pulseText = document.getElementById('pulse-pc-setup-card')?.textContent || '';
+      document.querySelector('[data-tab="analytics"]')?.click();
+      await new Promise((r) => setTimeout(r, 35));
+      const pillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-pending')?.textContent?.trim() || '';
+      document.querySelector('[data-tab="chat"]')?.click();
+      await new Promise((r) => setTimeout(r, 35));
+      const sidebarText = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]')?.textContent || '';
+      return { pulseText, pillText, sidebarText };
+    })()`);
+    assert.strictEqual(pcSetupReversalCheck.pillText, '! 19/20', 'Failed background auto step (auto dropped) must show ! 19/20 pill');
+    assert.ok(pcSetupReversalCheck.pulseText.includes('ISABI Android Kiosk'), 'Failed background auto step must reappear in Pulse card');
+    assert.ok(pcSetupReversalCheck.sidebarText.includes('ISABI Android Kiosk'), 'Failed background auto step must reappear in IDE sidebar card');
+
+    await evalJs(`(() => {
+      const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
+      const snap = rawCache.snapshot || rawCache.state || {};
+      delete snap.pcSetup;
       snap.devices = [
         {
           id: 'host-beta',

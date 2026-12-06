@@ -449,6 +449,45 @@
     const totalCount = Math.max(0, Math.min(99, Math.trunc(Number(raw.totalCount) || 0)));
     if (totalCount <= 0) return null;
     const okCount = Math.max(0, Math.min(totalCount, Math.trunc(Number(raw.okCount) || 0)));
+    const hasPendingArray = Array.isArray(raw.pending);
+    if (hasPendingArray) {
+      const rawObjPending = raw.pending.filter((p) => p && typeof p === 'object');
+      const autoItems = rawObjPending.filter((p) => p.auto === true);
+      const ownerItems = rawObjPending.filter((p) => p.auto !== true);
+      const autoIdSet = new Set(autoItems.map((p) => String(p.id || '').trim()).filter(Boolean));
+      const rawPendingCount =
+        raw.pendingCount !== undefined ? Math.trunc(Number(raw.pendingCount) || 0) : totalCount - okCount;
+      const pendingCount = Math.min(
+        totalCount,
+        Math.max(ownerItems.length, Math.max(0, Math.min(totalCount, rawPendingCount - autoItems.length)))
+      );
+      const effectiveOkCount = Math.max(0, Math.min(totalCount, okCount + autoItems.length));
+      const rawIds =
+        !rawObjPending.length && Array.isArray(raw.pendingIds)
+          ? raw.pendingIds
+          : ownerItems.map((p) => String(p.id || '').trim());
+      const pendingIds = rawIds
+        .map((x) => String(x || '').trim())
+        .filter((x) => /^[a-z0-9._-]{1,64}$/i.test(x))
+        .slice(0, 16);
+      const rawTitles =
+        !rawObjPending.length && Array.isArray(raw.pendingTitles)
+          ? raw.pendingTitles
+          : ownerItems.map((p) => p.name || p.title || p.id);
+      const pendingTitles = rawTitles
+        .map((x) => String(x || '').replace(/[\\/]+/g, ' ').trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 16);
+      return {
+        ok: Boolean((raw.ok || raw.ready || autoItems.length > 0) && pendingCount === 0 && effectiveOkCount === totalCount),
+        checkedAt: Number(raw.checkedAt || 0),
+        totalCount,
+        okCount: effectiveOkCount,
+        pendingCount,
+        pendingIds,
+        pendingTitles
+      };
+    }
     const pendingCount = Math.max(
       0,
       Math.min(
@@ -465,9 +504,7 @@
     // A host sends its pending steps as `pending: [{ id, name }]`; older snapshots used `pendingTitles`.
     const rawTitles = Array.isArray(raw.pendingTitles)
       ? raw.pendingTitles
-      : Array.isArray(raw.pending)
-        ? raw.pending.map((p) => (p && typeof p === 'object' ? p.name || p.title || p.id : ''))
-        : [];
+      : [];
     const pendingTitles = rawTitles
       .map((x) => String(x || '').replace(/[\\/]+/g, ' ').trim().slice(0, 80))
       .filter(Boolean)
@@ -1713,6 +1750,7 @@
       pendingAccountLogin: activePendingLogin || null,
       releaseQueue: mergedReleaseQueue,
       mfgTopup: bestMfgTopup || null,
+      pcSetup: sanitizeFleetPcSetup(primarySnap?.pcSetup),
       ...(bestHide3p
         ? {
             hideThirdPartyQuota: bestHide3p.value,
@@ -1821,6 +1859,7 @@
     }
     const devId = storeHostSnapshotEntry(st, sourceDeviceId);
     const nextState = rebuildUnifiedAppState(devId) || st;
+    nextState.pcSetup = sanitizeFleetPcSetup(nextState.pcSetup);
     nextState.claudePermissionMode = { ...S.claudeModeState };
 
     const nowMs = Date.now();
@@ -7408,6 +7447,7 @@
     requestTranscriptSearch,
     resetTransportsForFreshPairing,
     revokeFleetAuthenticator,
+    sanitizeFleetPcSetup,
     sanitizeFleetUnsavedWork,
     saveEdgeRelayConfig,
     scheduleTranscriptSearch,
