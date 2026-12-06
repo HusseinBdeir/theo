@@ -315,8 +315,14 @@ function startStaticServer(rootDir) {
         }
         if (u.pathname === '/api/thread' && typeof srv.mockThreadHandler === 'function') {
           const thr = srv.mockThreadHandler(u.searchParams);
-          res.writeHead(thr ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(thr ? { ok: true, thread: thr } : { ok: false, error: 'Thread not found' }));
+          // A check can hold one thread's answer back (#64 races a slow host against a new draft).
+          const holdMs = typeof srv.mockThreadDelayMs === 'function' ? Number(srv.mockThreadDelayMs(u.searchParams) || 0) : 0;
+          const answer = () => {
+            res.writeHead(thr ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(thr ? { ok: true, thread: thr } : { ok: false, error: 'Thread not found' }));
+          };
+          if (holdMs > 0) setTimeout(answer, holdMs);
+          else answer();
           return;
         }
         if (u.pathname === '/api/suggest-prompt' && req.method === 'POST' && typeof srv.mockSuggestHandler === 'function') {
@@ -23946,6 +23952,351 @@ async function main() {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // 27. Adversarial #65 (v156): phase handoff. "+ Phase N" writes into the linked draft, above its Context line,
+    // the plan's own words for that phase and what the session it was pressed in left open; suggested ideas never
+    // travel, the draft is never sent, an edited draft keeps the owner's text, and a draft left before the fill
+    // lands is not touched.
+    {
+      const prevState65 = srv.mockStatePayload;
+      const prevThreadHandler65 = srv.mockThreadHandler;
+      const now65 = Date.now();
+      const plan65 = {
+        v: 1,
+        label: 'Phase',
+        planAt: now65 - 120000,
+        total: 3,
+        finished: 1,
+        current: null,
+        next: { id: '2', title: 'Database migration' },
+        at: now65 - 30000,
+        sig: 'p65-sig-1',
+        items: [
+          { id: '1', title: 'Schema audit', st: 'done' },
+          { id: '2', title: 'Database migration', st: 'open' },
+          { id: '3', title: 'Live cutover', st: 'open' }
+        ]
+      };
+      const baseRow65 = { provider: 'antigravity', folder: 'bhfirms/theo', model: 'Gemini 3.1 Pro (High)', status: 'completed', dot: 'idle' };
+      const rows65 = [
+        { ...baseRow65, id: 'p65-root', title: 'ERP Rollout Plan', open: true, at: now65 - 120000, phasePlan: plan65 },
+        { ...baseRow65, id: 'p65-c1', title: 'Phase 1: Schema audit', open: true, parentId: 'p65-root', parentUpdatedAt: now65 - 20000, at: now65 - 20000 },
+        { ...baseRow65, id: 'p65-solo', title: 'Stand-alone hotfix', open: true, at: now65 - 90000 }
+      ];
+      const planText65 =
+        'Here is the plan.\n\n## Phase 1: Schema audit\nDone.\n\n## Phase 2: Database migration\n- Copy `ledger_rows` into the new table\n- Keep the old view for one release\n\n## Phase 3: Live cutover\nPending.\n\nUp next: Phase 1.';
+      const childReply65 =
+        'Phase 1 shipped as v150.\n\n### Verification\n- `schema-audit` (12/12) passed\n- Failed: 0\n- ❌ verify_mfg.mjs timed out once under load\n\n**Open:** confirm the read replica lag under load.\n\n- [ ] Rotate the staging key\n- [x] Deploy the Worker\n\n### Suggested Next Improvements (Logged, Not Built)\n1. **Lag dashboard** - [ ] add a lag chart\n2. Open: an idea that must never travel\n3. ❌ also never travels';
+      const thrMap65 = {
+        'p65-root': {
+          id: 'p65-root',
+          provider: 'antigravity',
+          title: 'ERP Rollout Plan',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [
+            { id: 'u65-0', role: 'user', text: 'Plan the ERP database rollout', toolCalls: [] },
+            { id: 'a65-0', role: 'assistant', text: planText65, toolCalls: [] }
+          ]
+        },
+        'p65-c1': {
+          id: 'p65-c1',
+          provider: 'antigravity',
+          title: 'Phase 1: Schema audit',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [
+            { id: 'u65-1', role: 'user', text: 'Commence Phase 1: Schema audit', toolCalls: [] },
+            { id: 'a65-1', role: 'assistant', text: childReply65, toolCalls: [] }
+          ]
+        },
+        'p65-solo': {
+          id: 'p65-solo',
+          provider: 'antigravity',
+          title: 'Stand-alone hotfix',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [{ id: 'u65-s', role: 'user', text: 'Hotfix', toolCalls: [] }]
+        }
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        groupOrder: [],
+        rows: rows65,
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap65[sp.get('id')] || null;
+      const waitCond65 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`JSON.stringify({ val: document.getElementById('composer-input')?.value || '', prefs: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '' })`).catch(() => '');
+        throw new Error(`Adversarial #65 timeout: ${label} ${diag}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p65-c1',
+            openEditorTabs: ['p65-root', 'p65-c1', 'p65-solo'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap65)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond65(`Boolean(document.getElementById('mobile-sync-btn')) && Boolean(window.__theoPhaseHandoff)`, 'boot + handoff hook');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The line rules on their own.
+        const rules65 = await evalJs(`((planText, reply) => {
+          const H = window.__theoPhaseHandoff;
+          const listPlan = '1. **Phase 1: Sidebar parity** - match the rows\\n2. **Phase 2: Inspector** - files and git tabs\\n   - add the Files tab\\n3. **Phase 3: Release** (v156)\\nAnything else?';
+          return {
+            ex2: H.excerpt(planText, 'Phase', '2'),
+            ex3: H.excerpt(planText, 'Phase', '3'),
+            exList2: H.excerpt(listPlan, 'Phase', '2'),
+            exList3: H.excerpt(listPlan, 'Phase', '3'),
+            exProse: H.excerpt('Phase 2 is live as v151. **Phase 3 is next.** Then Phase 4.', 'Phase', '3'),
+            exOneUnit: H.excerpt('## Phase 2: Database migration\\n- copy rows', 'Phase', '2'),
+            exWrongLabel: H.excerpt(planText, 'Wave', '2'),
+            open: H.openItems(reply),
+            none: H.openItems('All gates passed.\\n\\nFailed: 0\\nSkipped: none\\n- [x] Deploy'),
+            block: H.block({ unitName: 'Phase 2', planTitle: 'Plan "A"', excerpt: 'x', sourceTitle: 'S', openItems: ['Open: y'] }),
+            emptyBlock: H.block({ unitName: 'Phase 2', planTitle: 'P', excerpt: '', sourceTitle: 'S', openItems: [] })
+          };
+        })(${JSON.stringify(planText65)}, ${JSON.stringify(childReply65)})`);
+        assert.strictEqual(rules65.ex2, '- Copy `ledger_rows` into the new table\n- Keep the old view for one release', JSON.stringify(rules65));
+        assert.strictEqual(rules65.ex3, '', `status-only body and the closing "Up next" line are not plan words: ${JSON.stringify(rules65.ex3)}`);
+        assert.strictEqual(rules65.exList2, 'files and git tabs\n- add the Files tab', JSON.stringify(rules65.exList2));
+        assert.strictEqual(rules65.exList3, '', JSON.stringify(rules65.exList3));
+        assert.strictEqual(rules65.exProse, '', 'prose mentions are never a plan');
+        assert.strictEqual(rules65.exOneUnit, '', 'one unit line is not a plan (the host needs two)');
+        assert.strictEqual(rules65.exWrongLabel, '', 'another label is another plan');
+        assert.deepStrictEqual(
+          rules65.open,
+          ['❌ verify_mfg.mjs timed out once under load', 'Open: confirm the read replica lag under load.', '[ ] Rotate the staging key'],
+          JSON.stringify(rules65.open)
+        );
+        assert.deepStrictEqual(rules65.none, [], JSON.stringify(rules65.none));
+        assert.strictEqual(rules65.block, 'Plan for Phase 2 (from "Plan A"):\nx\n\nStill open in "S":\n- Open: y', JSON.stringify(rules65.block));
+        assert.strictEqual(rules65.emptyBlock, '');
+
+        // 1b. Red-team round 1: ideas at any depth or in any title shape never travel; plain how-to headings are not
+        // open lists; the overview-table layout still finds the detailed section; long lines stay linear.
+        const ideas65 = await evalJs(`(() => {
+          const H = window.__theoPhaseHandoff;
+          const t0 = performance.now();
+          const longEx = H.excerpt('## Phase 1: A\\nx\\n## Phase 2: B\\nfoo' + ' '.repeat(59000) + 'bar', 'Phase', '2');
+          const longMs = performance.now() - t0;
+          return {
+            nested: H.openItems('## Suggested Next Improvements (Logged, Not Built)\\n### 1. Lag dashboard\\n- [ ] add a lag chart\\n- ❌ no lag metrics today\\n**Key rotation**\\n- ❌ none yet'),
+            labelAfterOpen: H.openItems('### Not verified\\n- iOS layout needs a device check\\n\\nSuggested improvements (Hard Rule 18):\\n1. Lag dashboard for replicas\\n2. Weekly key rotation job'),
+            boldPlusText: H.openItems('### Still open\\n- real item\\n\\n**Improvements** (not built):\\n- idea one\\n\\n💡 Ideas, not built:\\n- idea two'),
+            followUps: H.openItems('### Possible follow-ups (not built)\\n- [ ] idea a\\n\\n### Stretch / could do\\n- [ ] idea b\\n\\n# Wrap\\n- [ ] real box'),
+            singleLine: H.openItems('⚠️ Suggestion: add a lag dashboard (not built)\\nOpen: idea - lag dashboard\\nOpen: confirm replica lag'),
+            howTo: H.openItems('### Open in Safari\\n- tap Share\\n- Add to Home Screen\\n\\n### Open questions for you\\n- which key?'),
+            exDeeper: H.excerpt('## Phase 1: A\\n- a\\n## Phase 2: Migration\\n- copy ledger_rows\\n\\n### Suggested improvements (not built)\\n- add a lag dashboard\\n\\n## Phase 3: C\\n- c', 'Phase', '2'),
+            exBoldIdeas: H.excerpt('## Phase 1: A\\n- a\\n## Phase 2: B\\n- b\\n**Ideas (need your yes):**\\n- lag dashboard\\n## Phase 3: C', 'Phase', '2'),
+            exNested: H.excerpt('1. **Phase 1: Ledger** - a\\n2. **Phase 2: Billing** - real scope\\n   - copy rows\\n   - Optional idea: lag dashboard\\n     - with charts\\n   - keep view\\n3. **Phase 3: Cutover** - c', 'Phase', '2'),
+            exSuggestNote: H.excerpt('- **Phase 1: A**: done\\n- **Phase 2: B**: Not started; I suggest we also add a lag dashboard first.\\n- **Phase 3: C**: next', 'Phase', '2'),
+            exOverview: H.excerpt('| Phase 1 | Ledger | done |\\n| Phase 2 | Migration | open |\\n\\n## Phase 1: Ledger\\n- l\\n\\n## Phase 2: Migration\\n- copy rows\\n- keep view', 'Phase', '2'),
+            // Round 2: a bold or "Label:" titled suggestions block ends only at a heading.
+            r2LabelInside: H.openItems('### Not verified\\n- iOS check\\n\\n**Suggested improvements (Hard Rule 18):**\\n1. Lag dashboard\\nEffort:\\n- [ ] add chart\\n- rotate keys weekly'),
+            r2PlainInside: H.openItems('### Not verified\\n- iOS check\\n\\n**Suggested improvements (Hard Rule 18):**\\n1. **Lag dashboard** - adds a chart\\nWhy it helps: replicas drift.\\n2. **Key rotation** - rotate staging keys weekly'),
+            r2NoOpenHeading: H.openItems('**Ideas**\\nTwo things worth doing next:\\n- [ ] lag chart\\n- [ ] weekly key rotation'),
+            r2LabelThenPara: H.openItems('Suggested improvements:\\n1. Lag dashboard\\nThis adds a chart.\\n- [ ] weekly key rotation'),
+            r2LaterLines: H.excerpt('## Phase 1: Ledger\\n- l\\n## Phase 2: Billing\\n- copy rows\\n- Later: lag chart\\n- Future: weekly rotation\\n## Phase 3: Cutover', 'Phase', '2'),
+            longEx,
+            longMs
+          };
+        })()`);
+        assert.deepStrictEqual(ideas65.nested, [], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.labelAfterOpen, ['iOS layout needs a device check'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.boldPlusText, ['real item'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.followUps, ['[ ] real box'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.singleLine, ['Open: confirm replica lag'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.howTo, ['which key?'], JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.exDeeper, '- copy ledger_rows', JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.exBoldIdeas, '- b', JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.exNested, 'real scope\n- copy rows\n- keep view', JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.exSuggestNote, '', JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.exOverview, '- copy rows\n- keep view', JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r2LabelInside, ['iOS check'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r2PlainInside, ['iOS check'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r2NoOpenHeading, [], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r2LabelThenPara, [], JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.r2LaterLines, '- copy rows', JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.longEx, '', JSON.stringify(ideas65.longEx));
+        assert.ok(ideas65.longMs < 50, `a 59k-space line must stay linear: ${ideas65.longMs} ms`);
+
+        // 2. Pressed in the linked session that did Phase 1: plan words + its open items land above the Context line.
+        await waitCond65(
+          `!document.getElementById('composer-plan-strip')?.hidden && Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked][data-plan-unit="2"]'))`,
+          'inherited strip with unit-tagged + Phase 2 on the child'
+        );
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click(); return true; })()`);
+        await waitCond65(`(document.getElementById('composer-input')?.value || '').includes('Still open in')`, 'handoff fill lands in the linked draft');
+        const filled65 = await evalJs(`(() => {
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            val: document.getElementById('composer-input')?.value || '',
+            stored: store?.items?.['__new__']?.text || '',
+            parent: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).newSessionParentId || '',
+            cmd: window.__theoLastQuarantinedCmd || null
+          };
+        })()`);
+        const expected65 = [
+          'Commence Phase 2: Database migration',
+          '',
+          'Plan for Phase 2 (from "ERP Rollout Plan"):',
+          '- Copy `ledger_rows` into the new table',
+          '- Keep the old view for one release',
+          '',
+          'Still open in "Phase 1: Schema audit":',
+          '- ❌ verify_mfg.mjs timed out once under load',
+          '- Open: confirm the read replica lag under load.',
+          '- [ ] Rotate the staging key',
+          '',
+          'Context: [Plan: ERP Rollout Plan](conversation://p65-root)'
+        ].join('\n');
+        assert.strictEqual(filled65.val, expected65, JSON.stringify(filled65.val));
+        assert.strictEqual(filled65.stored, expected65, 'the filled draft is saved under the new-session key at once');
+        assert.strictEqual(filled65.parent, 'p65-root');
+        assert.strictEqual(filled65.cmd, null, '+ Phase N with a handoff must never auto-send');
+        assert.ok(!/never travel|Lag dashboard|lag chart/.test(filled65.val), 'suggested ideas must never reach the draft');
+        if (process.env.THEO_PHASE_HANDOFF_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_PHASE_HANDOFF_SHOT_DIR, { recursive: true });
+          await evalJs(`(() => { const i = document.getElementById('composer-input'); if (i) { i.style.height = 'auto'; i.style.height = Math.min(420, i.scrollHeight) + 'px'; } return true; })()`);
+          const shot65 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PHASE_HANDOFF_SHOT_DIR, 'phase-handoff-desktop.png'), Buffer.from(shot65.data, 'base65'));
+        }
+
+        // 3. The insert keeps the owner's own text and refuses a missing or doubled anchor.
+        const ins65 = await evalJs(`(() => {
+          const H = window.__theoPhaseHandoff;
+          const i = document.getElementById('composer-input');
+          const anchor = 'Context: [Plan: T](conversation://z)';
+          i.value = 'Typed first\\n' + anchor + '\\nTyped after';
+          const r1 = H.insertBefore('__new__', anchor, 'BLOCK\\n\\n');
+          const v1 = i.value;
+          const r2 = H.insertBefore('__new__', 'Context: missing', 'X\\n\\n');
+          const r3 = H.insertBefore('__new__', anchor, 'BLOCK\\n\\n');
+          i.value = 'A Context: q B Context: q';
+          const r4 = H.insertBefore('__new__', 'Context: q', 'Y');
+          const v4 = i.value;
+          i.value = 'typed onto ' + anchor;
+          const r5 = H.insertBefore('__new__', anchor, 'Z\\n\\n');
+          i.value = 'Other text\\n' + anchor;
+          const r6 = H.insertBefore('__new__', anchor, 'Z\\n\\n', { requireText: 'Commence Phase 2' });
+          i.value = '';
+          i.dispatchEvent(new Event('input', { bubbles: true }));
+          return { r1, v1, r2, r3, r4, v4, r5, r6 };
+        })()`);
+        assert.strictEqual(ins65.r5, false, 'an anchor the owner typed onto (not at a line start) changes nothing');
+        assert.strictEqual(ins65.r6, false, 'a draft whose Commence line is gone is not filled');
+        assert.strictEqual(ins65.r1, true, JSON.stringify(ins65));
+        assert.strictEqual(ins65.v1, 'Typed first\nBLOCK\n\nContext: [Plan: T](conversation://z)\nTyped after', JSON.stringify(ins65));
+        assert.strictEqual(ins65.r2, false, 'a missing anchor changes nothing');
+        assert.strictEqual(ins65.r3, false, 'a block already in the draft is not added twice');
+        assert.strictEqual(ins65.r4, false, 'a doubled anchor changes nothing');
+        assert.strictEqual(ins65.v4, 'A Context: q B Context: q');
+
+        // 4. Leaving the draft before the fill lands: the fill finds no linked draft and writes nothing.
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="p65-c1"]')?.click(); return true; })()`);
+        await waitCond65(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'p65-c1' && Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked][data-plan-unit="2"]'))`,
+          'back on the child with its strip'
+        );
+        const genBefore65 = await evalJs(`window.__theoPhaseHandoff.gen()`);
+        await evalJs(`(() => {
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          document.querySelector('[data-ide-open-session="p65-solo"]')?.click();
+          return true;
+        })()`);
+        await waitCond65(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'p65-solo'`, 'left the linked draft');
+        await new Promise((r) => setTimeout(r, 400));
+        const left65 = await evalJs(`(() => {
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            gen: window.__theoPhaseHandoff.gen(),
+            newDraft: store?.items?.['__new__']?.text || '',
+            box: document.getElementById('composer-input')?.value || ''
+          };
+        })()`);
+        assert.ok(left65.gen > genBefore65, JSON.stringify(left65));
+        assert.ok(!left65.newDraft.includes('Plan for Phase 2') && !left65.newDraft.includes('Still open in'), `a left draft must not be filled: ${JSON.stringify(left65)}`);
+        assert.ok(!left65.box.includes('Still open in'), `the other session's box must not be filled: ${JSON.stringify(left65)}`);
+
+        // 5. Pressed in the plan's own session: the source is the linked session worked in last (p65-c1), which needs a
+        // fresh fetch. Its host does not answer, so the cached reply is not shown as still open; the plan words still go in.
+        srv.mockThreadHandler = (sp) => (sp.get('id') === 'p65-c1' ? null : thrMap65[sp.get('id')] || null);
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="p65-root"]')?.click(); return true; })()`);
+        await waitCond65(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'p65-root' && Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked][data-plan-unit="2"]'))`,
+          'plan session with its own strip'
+        );
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click(); return true; })()`);
+        await waitCond65(`(document.getElementById('composer-input')?.value || '').includes('Plan for Phase 2')`, 'plan words land without a fresh source');
+        await new Promise((r) => setTimeout(r, 300));
+        const stale65 = await evalJs(`document.getElementById('composer-input')?.value || ''`);
+        assert.ok(!stale65.includes('Still open in'), `a source whose host did not answer must carry no open items: ${JSON.stringify(stale65)}`);
+
+        // 6. A slow host races a new draft: "+ Phase 2" from the plan session, then at once "+ New Linked Session",
+        // whose Context line is the same text. The late fill must not land in that other draft.
+        srv.mockThreadHandler = (sp) => thrMap65[sp.get('id')] || null;
+        srv.mockThreadDelayMs = (sp) => (sp.get('id') === 'p65-c1' ? 1500 : 0);
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="p65-root"]')?.click(); return true; })()`);
+        await waitCond65(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'p65-root' && Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked][data-plan-unit="2"]'))`,
+          'plan session strip before the race'
+        );
+        await evalJs(`(() => {
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          const tmp = document.createElement('button');
+          tmp.setAttribute('data-family-new-linked', 'p65-root');
+          tmp.setAttribute('data-prov', 'antigravity');
+          document.body.appendChild(tmp);
+          tmp.click();
+          tmp.remove();
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 2400));
+        const race65 = await evalJs(`(() => ({
+          box: document.getElementById('composer-input')?.value || '',
+          parent: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).newSessionParentId || ''
+        }))()`);
+        assert.strictEqual(race65.parent, 'p65-root', JSON.stringify(race65));
+        assert.ok(race65.box.includes('Context: [Plan: ERP Rollout Plan](conversation://p65-root)'), JSON.stringify(race65));
+        assert.ok(!race65.box.includes('Plan for Phase 2') && !race65.box.includes('Still open in') && !race65.box.includes('Commence Phase 2'), `a late fill must not land in another draft: ${JSON.stringify(race65)}`);
+        srv.mockThreadDelayMs = null;
+
+        console.log('[PASS] Adversarial #65: Phase handoff (plan words + open items above Context, ideas never carried at any depth, no auto-send, owner text kept, left or replaced draft untouched, unanswered source carries nothing, linear on long lines) verified');
+      } finally {
+        srv.mockStatePayload = prevState65;
+        srv.mockThreadHandler = prevThreadHandler65;
+        srv.mockThreadDelayMs = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
         })()`).catch(() => {});
       }
     }

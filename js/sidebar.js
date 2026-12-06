@@ -4357,6 +4357,8 @@
   }
 
   function enterNewSessionMode(provider = 'antigravity', opts = {}) {
+    // A new draft replaces the box: a phase handoff still on its way belongs to the draft it was started for (v156).
+    S.notePhaseHandoffDraftReplaced?.();
     if (!opts.preserveOpusRoute) {
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;

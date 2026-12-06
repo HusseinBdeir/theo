@@ -5315,6 +5315,9 @@
   const COMPOSER_DRAFT_ALIAS_MAX = 100;
   let composerDraftBoundKey = null;
   let composerDraftBoundSig = null;
+  // Phase handoff (v156): raised by every "+ Phase N", every new draft and every change of the draft the box holds,
+  // so a fill can only land in the draft it was started for.
+  let phaseHandoffGen = 0;
   let composerDraftSaveTimer = 0;
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
@@ -5534,6 +5537,8 @@
     composerDraftSaveTimer = 0;
     stashComposerDraft(composerDraftBoundKey);
     composerDraftBoundKey = key;
+    // The box now holds another draft: a phase handoff on its way is for the one put away (v156).
+    phaseHandoffGen += 1;
     noteComposerDraftMarksChanged();
     loadComposerDraftInto(key);
     if (hadContent) return 'moved';
@@ -5592,6 +5597,43 @@
     }
     writeComposerDraftEntry(key, nextText, nextAtts);
     if (isLive) composerDraftBoundSig = composerDraftSig(nextText, nextAtts);
+  }
+
+  // Puts text into one session's draft just before `anchor`, a line THEO wrote there itself. Nothing changes unless
+  // the anchor still starts a line, exactly once (the owner may have deleted, rewritten or typed onto it), and,
+  // with `requireText`, that text is still in the draft too; so text typed anywhere else is kept. In the box the
+  // text goes in with setRangeText, which keeps the caret and selection on the owner's own text. Returns true when
+  // the text went in.
+  function insertIntoComposerDraftBefore(rawKey, anchor, text, { requireText = '' } = {}) {
+    const key = rawKey ? resolveComposerDraftKey(rawKey) : rawKey;
+    const add = String(text || '');
+    const mark = String(anchor || '');
+    if (!key || !mark || !add.trim()) return false;
+    // Dictation writes into the box as it hears; an insert now would be overwritten or split a word.
+    if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) return false;
+    const inp = S.$('composer-input');
+    const isLive = Boolean(inp && composerDraftBoundKey === key);
+    const cur = isLive ? null : readComposerDraftEntry(key);
+    const curText = isLive ? String(inp.value || '') : String(cur?.text || '');
+    const at = curText.indexOf(mark);
+    if (at < 0 || curText.indexOf(mark, at + mark.length) >= 0) return false;
+    if (at > 0 && curText[at - 1] !== '\n') return false;
+    if (requireText && !curText.includes(String(requireText))) return false;
+    if (curText.includes(add.trim())) return false;
+    const nextText = `${curText.slice(0, at)}${add}${curText.slice(at)}`;
+    const atts = isLive ? composerAttachments : cur?.atts || [];
+    if (isLive) {
+      if (typeof inp.setRangeText === 'function') {
+        inp.setRangeText(add, at, at, 'preserve');
+      } else {
+        inp.value = nextText;
+      }
+      resizeComposerInput(inp);
+      updateComposerActionButton();
+    }
+    writeComposerDraftEntry(key, nextText, atts);
+    if (isLive) composerDraftBoundSig = composerDraftSig(nextText, atts);
+    return true;
   }
 
   // A button that writes into the box adds to what is there instead of replacing it, since the box may hold a
@@ -8432,7 +8474,7 @@
               const stText = isNext ? 'Up next' : PHASE_PLAN_ST_LABEL[st];
               const itemPrompt = st === 'open' || isNext ? phasePlanUnitPrompt(plan, it) : '';
               const itemActsHtml = itemPrompt
-                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, it)}`)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
+                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, it)}`)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
                 : '';
               return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}${itemActsHtml}</li>`;
             })
@@ -8454,7 +8496,7 @@
         ${
           nxt && startPrompt
             ? `<div class="plan-strip-split" role="group" aria-label="Start next phase">
-                <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, nxt)}`)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
+                <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, nxt)}`)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
                 <button type="button" class="plan-strip-start is-secondary" data-plan-start="${S.esc(startPrompt)}" aria-label="${S.esc(`Fill this chat with: ${startPrompt}`)}">Here</button>
                 <button type="button" class="plan-strip-start is-split-chev" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="Show phase start options">${S.CHEVRON_DOWN_SVG}</button>
               </div>`
@@ -8523,7 +8565,31 @@
     } catch {}
   }
 
-  function startPhaseInLinkedSession(prompt, ownerId = '') {
+  // The last "+ Phase N" press, so a second press inside the linked draft it opened keeps the session it came from.
+  // It holds only while that draft is still the one in the box (its counter value has not moved since).
+  let lastPhaseHandoffPress = { rootId: '', fromSessionId: '', gen: -1 };
+  // An IME composition (Android keyboards, predictive text, CJK input) is under way in the box: a fill waits for it.
+  let composerImeComposing = false;
+  document.addEventListener(
+    'compositionstart',
+    (e) => {
+      if (e.target && e.target.id === 'composer-input') composerImeComposing = true;
+    },
+    true
+  );
+  // compositionend can go missing (the box removed, or an app switch mid-word on some Android keyboards): leaving
+  // the box ends the composition too, so the flag never sticks.
+  for (const evName of ['compositionend', 'focusout']) {
+    document.addEventListener(
+      evName,
+      (e) => {
+        if (e.target && e.target.id === 'composer-input') composerImeComposing = false;
+      },
+      true
+    );
+  }
+
+  function startPhaseInLinkedSession(prompt, ownerId = '', unitId = '') {
     const clean = sanitizeClientSuggestedPrompt(prompt);
     if (!clean) return false;
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
@@ -8532,8 +8598,19 @@
       S.getEffectiveParentIdOrSelf?.(ownerId || S.prefs.newSessionParentId || fallbackId, rows) ||
       String(ownerId || S.prefs.newSessionParentId || '').trim();
     const ownerRow = rootId ? rows.find((r) => r && r.id === rootId && !r.archived) || null : null;
+    // The plan the button belongs to: the strip's own owner (a linked session can hold a plan of its own), else the root.
+    const planOwnerId = String(ownerId || '').trim() || rootId;
+    const planRow = rows.find((r) => r && r.id === planOwnerId && !r.archived) || ownerRow;
+    // The session the button was pressed in, read before the new draft replaces the selection. A press inside the
+    // linked draft that an earlier press opened keeps that earlier session.
+    const fromSessionId = !S.isNewSessionMode?.()
+      ? fallbackId
+      : lastPhaseHandoffPress.rootId === rootId && lastPhaseHandoffPress.gen === phaseHandoffGen
+        ? lastPhaseHandoffPress.fromSessionId
+        : '';
     const safeTitle = String(ownerRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
-    const prefill = rootId ? `${clean}\n\nContext: [Plan: ${safeTitle}](conversation://${rootId})` : clean;
+    const contextLine = rootId ? `Context: [Plan: ${safeTitle}](conversation://${rootId})` : '';
+    const prefill = rootId ? `${clean}\n\n${contextLine}` : clean;
     const prov = ownerRow?.provider === 'claude' ? 'claude' : 'antigravity';
     planStripOpen = false;
     S.enterNewSessionMode(prov, {
@@ -8541,7 +8618,561 @@
       groupId: ownerRow?.group || '',
       prefillPrompt: prefill
     });
+    // Taken after the new draft is in the box: anything that replaces or swaps that draft from here on raises the
+    // counter, and the fill then writes nothing.
+    phaseHandoffGen += 1;
+    const gen = phaseHandoffGen;
+    lastPhaseHandoffPress = { rootId, fromSessionId, gen };
+    const plan = planRow?.phasePlan;
+    const label = String(plan?.label || '').trim();
+    const unit = phaseHandoffCanonId(unitId);
+    // The host caps items at 24 and an older cached row may carry none: its next or current unit still counts.
+    const unitListed = Boolean(
+      unit &&
+        ((Array.isArray(plan?.items) && plan.items.some((it) => it && it.id === unit)) ||
+          plan?.next?.id === unit ||
+          plan?.current?.id === unit)
+    );
+    if (rootId && planRow && label && unitListed) {
+      fillPhaseHandoff({
+        gen,
+        rootId,
+        planOwnerId: planRow.id,
+        planAt: Number(plan?.planAt || 0),
+        label,
+        unitId: unit,
+        planTitle: planRow.title || safeTitle,
+        contextLine,
+        commenceLine: clean,
+        fromSessionId
+      }).catch(() => {});
+    }
     return true;
+  }
+
+  // Phase handoff (v156). A linked phase session cannot open the conversation:// link its draft carries (no host
+  // expands it, and Claude Code cannot follow it), so "+ Phase N" also writes into the draft, as plain text, the
+  // plan's own words for that phase and what was left open. Both come from thread text this page loads anyway (the
+  // last 80 turns of the plan's session and of the source session) by fixed line rules, with no model call (Hard
+  // Rule 15). The host still owns plan detection (v152): the phone only looks up the text of a unit row.phasePlan
+  // names, and when the plan message is out of reach the draft keeps its title line alone.
+  // The source of open items is the linked session the button was pressed in; pressed in the plan's own session or
+  // in a fresh draft, it is the family member (plan session included) worked in last, since a phase usually ran in
+  // a linked session. Its final reply gives marked items only: unticked boxes, "Open:" / "Blocked:" / "Not
+  // verified:" / "Failed:" style leads, the items under such a heading, and ❌ / ⚠️ lines.
+  // Ideas never travel (Hard Rule 18: an idea the owner has not approved must not reach a build prompt): nothing
+  // under a suggestions, ideas or follow-ups title at any depth, and no item or plan line that itself proposes
+  // something. The draft is never sent by itself, each block names where it came from, and the fill lands only in
+  // the draft it was started for, above THEO's own Context line, with the owner's text kept.
+  const PHASE_HANDOFF_FETCH_MS = 4000;
+  const PHASE_HANDOFF_SCAN_MESSAGES = 120;
+  const PHASE_HANDOFF_TEXT_MAX = 60000;
+  const PHASE_HANDOFF_LINE_MAX = 1200;
+  const PHASE_HANDOFF_EXCERPT_MAX_LINES = 24;
+  const PHASE_HANDOFF_EXCERPT_MAX_CHARS = 1400;
+  const PHASE_HANDOFF_OPEN_MAX = 8;
+  const PHASE_HANDOFF_ITEM_MAX = 280;
+  const PH_UNIT_LABEL_RE = /^(phase|wave|stage|milestone|sprint)\s+/i;
+  // The host's unit ids ("2", "2a", "4.5", capital "A".."H"); a lowercase letter alone is prose ("phase a").
+  const PH_UNIT_ID_RE = /^(\d{1,2}(?:\.\d{1,2})?[a-zA-Z]?|[A-H])(?![A-Za-z0-9]|\.\w)/;
+  const PH_BOLD_PROSE_RE =
+    /^\s*(?:is|was|are|were|has|have|had|will|would|shipped|done|now|next|starts?|started|landed|went|goes|complete[ds]?|finished|ready|needs?|can|should|must|and|or|of|in|to|for|first|then)\b/i;
+  const PH_LEAD_EMOJI_RE = /^[✅✔☑⏳\u{1F7E2}\u{1F7E1}\u{1F534}○●☐⬜]️?\s*/u;
+  const PH_STATUS_ONLY_RE =
+    /^(?:status\s*[:=]\s*)?(?:done|ready|pending|in progress|not started|next|up next|planned|queued|tbd|shipped|complete|completed|skipped|deferred|parked|open|todo|to do|v\d{1,4}(?:\.\d{1,4}){0,3})[.!]?$/i;
+  // "Up next: Phase 2." after the last unit speaks about the plan, not about that unit.
+  const PH_NEXT_HINT_LINE_RE = /^(?:up next|next up|coming up|next)\s?[:\-–—]/i;
+  const PH_TITLE_CUT_RE = /\s[–—]\s|\s-\s|:\s|\s·\s|\s\|\s/;
+  const PH_LIST_LEAD_RE = /^(?:[-*+•]|\d{1,2}[.)]) /;
+  const PH_OPEN_WORDS =
+    'open questions?|open items?|open issues?|open points?|open risks?|open|still open|unresolved|outstanding|blocked|blockers?|not done|not yet verified|not verified|unverified|pending|to ?do|left to do|remaining|failed|failures?|skipped|known issues?|known gaps?|known limitations?|caveats?|needs? (?:the )?owner|owner actions?|actions? needed|needs you';
+  // Whitespace runs are collapsed to one space before these run, so no two optional spaces can trade characters.
+  const PH_OPEN_LEAD_RE = new RegExp(
+    `^(?:\\*\\*|__)?(${PH_OPEN_WORDS})(?:\\*\\*|__)? ?[:\\u2013\\u2014](?:\\*\\*|__)? ?(\\S.*)$`,
+    'i'
+  );
+  // A title is an open section only when it is nothing but such words ("Still open", "Open questions for you",
+  // "Failed checks"): "Open in Safari" or "Pending deploy steps" is a how-to, not a list of what is left.
+  const PH_OPEN_SECTION_RE = new RegExp(
+    `^(?:${PH_OPEN_WORDS}|open (?:work|tasks?))(?: (?:items?|questions?|issues?|points?|risks?|work|tasks?|checks?|gates?|steps?|actions?))?(?: for [A-Za-z ]{1,24})?(?: ?\\([^()]{0,60}\\))?$`,
+    'i'
+  );
+  const PH_SKIP_SECTION_RE =
+    /\b(?:suggest\w*|ideas?|improvements?|propos\w*|recommend\w*|lateral|next steps?|backlog|enhancements?|optional|nice[- ]to[- ]have|future|later|parked|follow[- ]?ups?|stretch|could|consider\w*|alternatives?|options?)\b/i;
+  // An item or plan line that itself proposes something is dropped wherever it stands.
+  const PH_IDEA_ITEM_RE =
+    /\b(?:suggest\w*|ideas?|improvements?|propos\w*|recommend\w*|lateral|backlog|enhancements?|nice[- ]to[- ]have|stretch goals?|not built|could (?:also )?add|consider adding|follow[- ]?up ideas?)\b|\boptional ?:/i;
+  const PH_PLAN_WORD_RE = /\b(?:phases?|waves?|stages?|milestones?|sprints?)\b/i;
+  const PH_NONE_VALUE_RE = /^(?:0|none|nothing|n\/a|no|zero|nil)\b/i;
+
+  function phaseHandoffIndentOf(line) {
+    const m = String(line || '').match(/^[ \t]*/);
+    return m ? m[0].replace(/\t/g, '    ').length : 0;
+  }
+
+  function phaseHandoffCanonId(raw) {
+    const s = String(raw || '').trim();
+    return /^[A-H]$/.test(s) ? s : s.toLowerCase();
+  }
+
+  function phaseHandoffPlain(s) {
+    return String(s || '')
+      .replace(/^(?:[-*+•]|\d{1,2}[.)])\s+/, '')
+      .replace(/[*_`]+/g, '')
+      .trim();
+  }
+
+  // A line that opens a section: a heading (level 1 to 6), or a bold line on its own ("**Open items:**") or a short
+  // line ending in a colon ("Suggested improvements (Hard Rule 18):", "💡 Ideas, not built:"), both level 7.
+  // `t` has its whitespace runs collapsed and is trimmed.
+  function phaseHandoffSectionTitle(t) {
+    let m = t.match(/^(#{1,6}) (.*)$/);
+    if (m) return { title: m[2], level: m[1].length };
+    if (t.length > 120 || PH_LIST_LEAD_RE.test(t)) return null;
+    m = t.match(/^(?:\*\*|__)([^*_]{2,80})(?:\*\*|__):?$/);
+    if (m) return { title: m[1], level: 7 };
+    if (t.endsWith(':')) return { title: t.slice(0, -1), level: 7 };
+    return null;
+  }
+
+  // A line that proposes something ("I suggest...", "Optional: ..."), or one led by a suggestions word ("Later: lag
+  // chart", "Future: weekly rotation", "Stretch: ...").
+  function phaseHandoffIsIdeaLine(s) {
+    const t = String(s || '');
+    if (PH_IDEA_ITEM_RE.test(t)) return true;
+    const lead = t.match(/^([^:]{1,40}):/);
+    return Boolean(lead && PH_SKIP_SECTION_RE.test(lead[1]));
+  }
+
+  function phaseHandoffTitleKind(title) {
+    const h = String(title || '')
+      .replace(/[*_`#]+/g, '')
+      .replace(/^[^A-Za-z]+/, '')
+      .replace(/:$/, '')
+      .trim();
+    if (PH_SKIP_SECTION_RE.test(h)) return 'skip';
+    return PH_OPEN_SECTION_RE.test(h) && !PH_PLAN_WORD_RE.test(h) ? 'open' : 'none';
+  }
+
+  // One line of a message read as a unit line of `labelLower` ("## Phase 2: Title", "- **Phase 2** Title",
+  // "| Phase 2 | Title |"), as the host's parseStructuredLine reads it: a bare "Phase 2 is live" or a bold
+  // "**Phase 2 is live.**" is prose. Every pattern is anchored, and lines over 600 characters are not read.
+  function phaseHandoffUnitLead(rawLine, labelLower) {
+    const line = String(rawLine || '');
+    if (!line.trim() || line.length > 600) return null;
+    const indent = phaseHandoffIndentOf(line);
+    let s = line.trim();
+    if (s.startsWith('|')) {
+      if (/^\|?\s*:?-{2,}/.test(s)) return null;
+      const cells = s.replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
+      const first = cells[0].replace(/^(?:\*\*|__)/, '').replace(PH_LEAD_EMOJI_RE, '');
+      const lab = first.match(PH_UNIT_LABEL_RE);
+      if (!lab || lab[1].toLowerCase() !== labelLower) return null;
+      const im = first.slice(lab[0].length).match(PH_UNIT_ID_RE);
+      if (!im) return null;
+      const titleInFirst = phaseHandoffPlain(first.slice(lab[0].length + im[0].length)).replace(/^[\s:.)\]\-–—|]+/, '');
+      return { id: phaseHandoffCanonId(im[1]), kind: 'table', level: 0, indent, rest: '', cells: cells.slice(titleInFirst ? 1 : 2) };
+    }
+    let kind = 'para';
+    let level = 0;
+    s = s.replace(/^>\s*/, '');
+    const hm = s.match(/^(#{1,6})\s+/);
+    if (hm) {
+      kind = 'heading';
+      level = hm[1].length;
+      s = s.slice(hm[0].length);
+    } else {
+      const lm = s.match(/^(?:[-*+•]|\d{1,2}[.)])\s+/);
+      if (lm) {
+        kind = 'list';
+        s = s.slice(lm[0].length);
+      }
+    }
+    const cb = s.match(/^\[[ xX]\]\s+/);
+    if (cb) s = s.slice(cb[0].length);
+    s = s.replace(PH_LEAD_EMOJI_RE, '');
+    const bm = s.match(/^(\*\*|__)\s*/);
+    const openBold = bm ? bm[1] : '';
+    if (bm) s = s.slice(bm[0].length);
+    const lab = s.match(PH_UNIT_LABEL_RE);
+    if (!lab || lab[1].toLowerCase() !== labelLower) return null;
+    s = s.slice(lab[0].length);
+    const im = s.match(PH_UNIT_ID_RE);
+    if (!im) return null;
+    const rest = s.slice(im[0].length);
+    if (kind !== 'heading' && !cb) {
+      const sepM = rest.match(/^ ?(\*\*|__)? ?([:.)\]\-–—|])?/);
+      const closeBold = sepM ? sepM[1] : '';
+      const sep = sepM ? sepM[2] : '';
+      if (!sep && !(openBold && closeBold)) {
+        if (!openBold) return null;
+        const close = rest.indexOf(openBold);
+        if (close <= 0 || close > 90 || PH_BOLD_PROSE_RE.test(rest.slice(0, close))) return null;
+      }
+    }
+    return { id: phaseHandoffCanonId(im[1]), kind, level, indent, rest, cells: null };
+  }
+
+  // What a unit line says beyond its title: "- **Phase 2: Migration** - move the ledger tables" gives
+  // "move the ledger tables"; a table row gives its other cells. A status, a version or an idea is not detail.
+  function phaseHandoffLeadDetail(lead) {
+    if (!lead) return '';
+    let detail = '';
+    if (lead.kind === 'table') {
+      detail = (lead.cells || [])
+        .map((c) => c.trim())
+        .filter((c) => c && !PH_STATUS_ONLY_RE.test(phaseHandoffPlain(c)))
+        .join(' · ');
+    } else {
+      const t = String(lead.rest || '')
+        .replace(/\*\*|__/g, '')
+        .replace(/^[\s:.)\]\-–—|]+/, '')
+        .trim();
+      const cut = t.search(PH_TITLE_CUT_RE);
+      if (cut >= 3) detail = t.slice(cut).replace(/^[\s:.)\]\-–—|·]+/, '').trim();
+    }
+    if (!detail || PH_STATUS_ONLY_RE.test(phaseHandoffPlain(detail)) || PH_IDEA_ITEM_RE.test(detail)) return '';
+    return detail;
+  }
+
+  // The words under one unit line `at`. The section runs to the next unit line, or: under a heading, to a heading of
+  // the same or higher level; for a list item, to the next line indented no deeper; for a paragraph, to a blank
+  // line. It stops at any title that opens suggestions or ideas, and drops any line that proposes something (with
+  // the lines nested under it), code blocks, status-only lines and lines over 1,200 characters. At most 24 lines and
+  // 1,400 characters.
+  function phaseHandoffExcerptAt(lines, leads, at) {
+    const lead = leads[at];
+    const body = [];
+    if (lead.kind !== 'table') {
+      let blankRun = 0;
+      let dropDeeperThan = -1;
+      for (let i = at + 1; i < lines.length && body.length <= PHASE_HANDOFF_EXCERPT_MAX_LINES; i += 1) {
+        const ln = lines[i];
+        if (ln === null) continue;
+        if (leads[i]) break;
+        if (ln.length > PHASE_HANDOFF_LINE_MAX) continue;
+        const t = ln.replace(/[ \t]+/g, ' ').trim();
+        if (!t) {
+          if (lead.kind === 'para') break;
+          blankRun += 1;
+          if (lead.kind === 'list' && blankRun >= 2) break;
+          continue;
+        }
+        const indent = phaseHandoffIndentOf(ln);
+        const hm = t.match(/^(#{1,6})\s/);
+        if (hm && (lead.kind !== 'heading' || hm[1].length <= lead.level)) break;
+        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(t)) break;
+        if (lead.kind === 'list' && indent <= lead.indent) break;
+        const title = phaseHandoffSectionTitle(t);
+        if (title && phaseHandoffTitleKind(title.title) === 'skip') break;
+        if (dropDeeperThan >= 0) {
+          if (indent > dropDeeperThan) continue;
+          dropDeeperThan = -1;
+        }
+        const plainLine = phaseHandoffPlain(t);
+        if (phaseHandoffIsIdeaLine(plainLine)) {
+          dropDeeperThan = indent;
+          continue;
+        }
+        if (PH_STATUS_ONLY_RE.test(plainLine) || PH_NEXT_HINT_LINE_RE.test(plainLine)) {
+          blankRun = 0;
+          continue;
+        }
+        if (blankRun && body.length) body.push('');
+        blankRun = 0;
+        body.push(ln.replace(/^\t+/, (m) => '    '.repeat(m.length)).trimEnd());
+      }
+    }
+    const dedent = body.filter(Boolean).reduce((n, b) => Math.min(n, phaseHandoffIndentOf(b)), Infinity);
+    const out = [];
+    const detail = phaseHandoffLeadDetail(lead);
+    if (detail) out.push(detail);
+    let chars = detail.length;
+    let truncated = body.length > PHASE_HANDOFF_EXCERPT_MAX_LINES;
+    for (const b of body.slice(0, PHASE_HANDOFF_EXCERPT_MAX_LINES)) {
+      const line = b && Number.isFinite(dedent) ? b.slice(dedent) : b;
+      if (chars + line.length + 1 > PHASE_HANDOFF_EXCERPT_MAX_CHARS) {
+        const room = PHASE_HANDOFF_EXCERPT_MAX_CHARS - chars - 2;
+        if (room > 80) {
+          const part = line.slice(0, room);
+          const sp = part.lastIndexOf(' ');
+          out.push(`${sp > 40 ? part.slice(0, sp) : part} …`);
+        } else {
+          truncated = true;
+        }
+        chars = PHASE_HANDOFF_EXCERPT_MAX_CHARS;
+        break;
+      }
+      out.push(line);
+      chars += line.length + 1;
+    }
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    if (truncated && out.length && !out[out.length - 1].endsWith('…')) out.push('…');
+    return out.join('\n').trim();
+  }
+
+  // The plan's own words for one unit, from one message that lays out a plan of that label (two or more unit lines,
+  // the host's own test). Every line naming the unit is tried in order (an overview table before the detailed
+  // sections gives nothing, so its section below is used).
+  function extractPhasePlanExcerpt(rawText, label, unitId) {
+    const labelLower = String(label || '').trim().toLowerCase();
+    const want = phaseHandoffCanonId(unitId);
+    if (!labelLower || !want) return '';
+    const src = String(rawText || '').slice(0, PHASE_HANDOFF_TEXT_MAX).replace(/\r\n?/g, '\n');
+    if (src.toLowerCase().indexOf(labelLower) < 0) return '';
+    const lines = [];
+    let inFence = false;
+    for (const ln of src.split('\n')) {
+      if (/^\s{0,3}(?:```|~~~)/.test(ln)) {
+        inFence = !inFence;
+        lines.push(null);
+        continue;
+      }
+      lines.push(inFence ? null : ln);
+    }
+    const leads = lines.map((ln) => (ln === null ? null : phaseHandoffUnitLead(ln, labelLower)));
+    const ids = new Set();
+    for (const l of leads) if (l) ids.add(l.id);
+    if (ids.size < 2 || !ids.has(want)) return '';
+    for (let i = 0; i < leads.length; i += 1) {
+      if (!leads[i] || leads[i].id !== want) continue;
+      const ex = phaseHandoffExcerptAt(lines, leads, i);
+      if (ex) return ex;
+    }
+    return '';
+  }
+
+  // The newest message in a thread whose plan has words for this unit. A later restatement with titles only (a
+  // status table) gives nothing, so the search goes on to the fuller plan before it.
+  function findPhasePlanExcerpt(messages, label, unitId) {
+    const list = Array.isArray(messages) ? messages : [];
+    let seen = 0;
+    for (let i = list.length - 1; i >= 0 && seen < PHASE_HANDOFF_SCAN_MESSAGES; i -= 1) {
+      const m = list[i];
+      if (!m || (m.role !== 'assistant' && m.role !== 'user') || typeof m.text !== 'string' || !m.text) continue;
+      seen += 1;
+      const ex = extractPhasePlanExcerpt(m.text, label, unitId);
+      if (ex) return ex;
+    }
+    return '';
+  }
+
+  // What a reply left open, as marked items, at most 8 of 280 characters each. Sections nest: a heading closes the
+  // sections of its own level and deeper; a level-7 title (bold line, "Label:" line) closes only level-7 ones, and
+  // ends at the first plain paragraph after its list. A section is skipped when any section around it is a
+  // suggestions or ideas one, and is open when one around it is an open one.
+  function extractPhaseOpenItems(rawText) {
+    const src = String(rawText || '').slice(0, PHASE_HANDOFF_TEXT_MAX).replace(/\r\n?/g, '\n');
+    const out = [];
+    const seen = new Set();
+    const push = (raw) => {
+      let s = String(raw || '')
+        .replace(/\[([^\]\n]{0,200})\]\([^)\s]{0,800}\)/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (s.length < 3 || phaseHandoffIsIdeaLine(s)) return;
+      if (s.length > PHASE_HANDOFF_ITEM_MAX) {
+        const cut = s.lastIndexOf(' ', PHASE_HANDOFF_ITEM_MAX - 1);
+        s = `${s.slice(0, cut > 120 ? cut : PHASE_HANDOFF_ITEM_MAX - 1).replace(/[.,;: ]{1,8}$/, '')}…`;
+      }
+      const k = s.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(s);
+    };
+    const stack = []; // { level, kind, listed, itemIndent }
+    const sectionKind = () => {
+      let kind = 'none';
+      for (const e of stack) {
+        if (e.kind === 'skip') return 'skip';
+        if (e.kind === 'open') kind = 'open';
+      }
+      return kind;
+    };
+    let inFence = false;
+    for (const raw of src.split('\n')) {
+      if (out.length >= PHASE_HANDOFF_OPEN_MAX) break;
+      if (/^\s{0,3}(?:```|~~~)/.test(raw)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence || raw.length > PHASE_HANDOFF_LINE_MAX) continue;
+      const t = raw.replace(/[ \t]+/g, ' ').trim();
+      if (!t || t.startsWith('|')) continue;
+      const head = phaseHandoffSectionTitle(t);
+      if (head) {
+        // Only a heading ends a suggestions block: a bold or "Label:" line inside one ("Effort:", "**Lag
+        // dashboard**") stacks above it.
+        while (stack.length) {
+          const e = stack[stack.length - 1];
+          if (e.level < head.level || (head.level === 7 && e.kind === 'skip')) break;
+          stack.pop();
+        }
+        stack.push({ level: head.level, kind: phaseHandoffTitleKind(head.title), listed: false, itemIndent: -1 });
+        continue;
+      }
+      const indent = phaseHandoffIndentOf(raw);
+      const bm = t.match(PH_LIST_LEAD_RE);
+      const top = stack[stack.length - 1];
+      // A plain paragraph after its list ends a level-7 section, but never a suggestions one ("Why it helps: ...").
+      if (!bm && indent === 0 && top && top.level === 7 && top.listed && top.kind !== 'skip') stack.pop();
+      const kind = sectionKind();
+      const cur = stack[stack.length - 1];
+      if (bm && cur) cur.listed = true;
+      if (kind === 'skip') continue;
+      const body = bm ? t.slice(bm[0].length) : t;
+      const cb = body.match(/^\[([ xX])\] (\S.*)$/);
+      if (cb) {
+        if (cb[1] === ' ') push(`[ ] ${cb[2]}`);
+        continue;
+      }
+      const lead = body.match(PH_OPEN_LEAD_RE);
+      if (lead) {
+        if (!PH_NONE_VALUE_RE.test(lead[2].replace(/^[*_`]+/, ''))) push(`${lead[1]}: ${lead[2]}`);
+        continue;
+      }
+      if (/^(?:❌|⚠️?|\u{1F534}) ?\S/u.test(body)) {
+        push(body);
+        continue;
+      }
+      if (kind === 'open' && bm && cur) {
+        if (cur.itemIndent < 0) cur.itemIndent = indent;
+        if (indent <= cur.itemIndent) push(body);
+      }
+    }
+    return out;
+  }
+
+  function phaseHandoffQuoteTitle(t) {
+    return (
+      String(t || '')
+        .replace(/["“”\r\n]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80) || 'Untitled session'
+    );
+  }
+
+  function buildPhaseHandoffBlock({ unitName = '', planTitle = '', excerpt = '', sourceTitle = '', openItems = [] } = {}) {
+    const parts = [];
+    if (excerpt) parts.push(`Plan for ${unitName} (from "${phaseHandoffQuoteTitle(planTitle)}"):\n${excerpt}`);
+    const items = Array.isArray(openItems) ? openItems.filter(Boolean) : [];
+    if (items.length) {
+      parts.push(`Still open in "${phaseHandoffQuoteTitle(sourceTitle)}":\n${items.map((x) => `- ${x}`).join('\n')}`);
+    }
+    return parts.join('\n\n');
+  }
+
+  // Whose last reply holds what is still open: the linked session the button was pressed in, else the plan family
+  // member (plan session included) worked in last.
+  function pickPhaseHandoffSourceId(rootId, fromSessionId, rows) {
+    const list = Array.isArray(rows) ? rows : [];
+    const rootRow = list.find((r) => r && r.id === rootId && !r.archived) || null;
+    const kids = S.getLinkedChildrenForParent?.(rootId, list) || [];
+    const from = String(fromSessionId || '').trim();
+    if (from && from !== rootId && kids.some((k) => k && k.id === from)) return from;
+    const workedMs = (r) =>
+      typeof S.getRowLastWorkedMs === 'function' ? S.getRowLastWorkedMs(r) : Math.max(Number(r?.at || 0), Number(r?.lastWorkedAt || 0));
+    let best = rootRow;
+    let bestAt = rootRow ? workedMs(rootRow) : -1;
+    for (const k of kids) {
+      if (!k || k.archived) continue;
+      const at = workedMs(k);
+      if (at > bestAt) {
+        best = k;
+        bestAt = at;
+      }
+    }
+    return best ? best.id : rootId;
+  }
+
+  function phaseHandoffWithin(promise, ms) {
+    let timer = 0;
+    return Promise.race([
+      Promise.resolve(promise).catch(() => null),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      })
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  function phaseHandoffMsgMs(m) {
+    const v = m ? m.createdAt ?? m.at ?? m.ts : 0;
+    if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
+    const n = Date.parse(String(v || ''));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  // A thread's turns: from this page's cache, fetched from its host when there is none, when `fresh` is asked, or
+  // when the cached turns all predate `notBefore`. `freshOk` says the host answered (a failed fetch leaves the
+  // cached copy, whose _fetchedAt does not move).
+  async function loadPhaseHandoffMessages(sessionId, { fresh = false, notBefore = 0 } = {}) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return { msgs: [], fetched: false, freshOk: false };
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    let raw = Array.isArray(S.threadsCache?.[sid]?.messages) ? S.threadsCache[sid].messages : [];
+    let stale = false;
+    if (!fresh && notBefore > 0 && raw.length) {
+      const newest = raw.reduce((n, m) => Math.max(n, phaseHandoffMsgMs(m)), 0);
+      stale = newest > 0 && newest + 60000 < notBefore;
+    }
+    let fetched = false;
+    let freshOk = false;
+    if ((fresh || stale || !raw.length) && typeof S.fetchThreadDetail === 'function') {
+      const askedAt = Date.now();
+      const t = await phaseHandoffWithin(S.fetchThreadDetail(sid, row?.provider || ''), PHASE_HANDOFF_FETCH_MS);
+      fetched = true;
+      const fetchedAt = Number(t?._fetchedAt || S.threadsCache?.[sid]?._fetchedAt || 0);
+      if (t && Array.isArray(t.messages) && t.messages.length && !t.isHistoricalWindow && fetchedAt >= askedAt) {
+        raw = t.messages;
+        freshOk = true;
+      }
+    }
+    return { msgs: coalesceThreadMessages(raw), fetched, freshOk };
+  }
+
+  async function fillPhaseHandoff({ gen, rootId, planOwnerId, planAt, label, unitId, planTitle, contextLine, commenceLine, fromSessionId }) {
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const sourceId = pickPhaseHandoffSourceId(rootId, fromSessionId, rows);
+    // The session the button was pressed in is live in this page; any other one may have replied since it was cached.
+    const sourceFresh = sourceId !== fromSessionId;
+    const sourceP = loadPhaseHandoffMessages(sourceId, { fresh: sourceFresh });
+    const ownerP = sourceId === planOwnerId ? sourceP : loadPhaseHandoffMessages(planOwnerId, { notBefore: planAt });
+    const [source, owner] = await Promise.all([sourceP, ownerP]);
+    if (gen !== phaseHandoffGen) return false;
+    let excerpt = findPhasePlanExcerpt(owner.msgs, label, unitId);
+    if (!excerpt && !owner.fetched) {
+      const fresh = await loadPhaseHandoffMessages(planOwnerId, { fresh: true });
+      if (gen !== phaseHandoffGen) return false;
+      excerpt = findPhasePlanExcerpt(fresh.msgs, label, unitId);
+    }
+    // A reply known only from an old copy is not shown as still open: when its host did not answer, none is carried.
+    const lastReply =
+      !sourceFresh || source.freshOk
+        ? [...source.msgs]
+            .reverse()
+            .find((m) => m && m.role === 'assistant' && String(m.finalReplyText || m.text || '').trim())
+        : null;
+    // The turn's final reply, not its running commentary: a failure fixed mid-turn is not still open.
+    const openItems = lastReply ? extractPhaseOpenItems(String(lastReply.finalReplyText || lastReply.text || '')) : [];
+    const sourceRow = (S.appState?.rows || []).find((r) => r && r.id === sourceId) || null;
+    const block = buildPhaseHandoffBlock({
+      unitName: `${label} ${unitId}`,
+      planTitle,
+      excerpt,
+      sourceTitle: sourceRow?.title || planTitle,
+      openItems
+    });
+    if (!block) return false;
+    for (let i = 0; i < 20 && composerImeComposing; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    if (composerImeComposing || gen !== phaseHandoffGen || S.isPinLocked?.() || !S.isNewSessionMode?.()) return false;
+    const curRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const curParent =
+      S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId, curRows) || String(S.prefs.newSessionParentId || '').trim();
+    if (curParent !== rootId) return false;
+    return insertIntoComposerDraftBefore(COMPOSER_DRAFT_NEW_KEY, contextLine, `${block}\n\n`, { requireText: commenceLine });
   }
 
   // One dismissal covers the strip and the Pulse row of that session, for this plan position only.
@@ -10326,7 +10957,8 @@
           ev.preventDefault();
           startPhaseInLinkedSession(
             startLinkedBtn.getAttribute('data-plan-start-linked') || '',
-            startLinkedBtn.getAttribute('data-plan-owner') || ''
+            startLinkedBtn.getAttribute('data-plan-owner') || '',
+            startLinkedBtn.getAttribute('data-plan-unit') || ''
           );
           return;
         }
@@ -10767,6 +11399,13 @@
     hasComposerAttachments,
     startPhaseFromPlanStrip,
     startPhaseInLinkedSession,
+    extractPhasePlanExcerpt,
+    extractPhaseOpenItems,
+    buildPhaseHandoffBlock,
+    pickPhaseHandoffSourceId,
+    notePhaseHandoffDraftReplaced: () => {
+      phaseHandoffGen += 1;
+    },
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,
@@ -10797,6 +11436,15 @@
           timerPending: Boolean(composerDraftMarkTimer)
         }),
         bindDraftToReal: (draftId, realId) => S.bindDraftThreadToRealSession?.(draftId, realId, 'antigravity')
+      };
+      // Phase handoff (v156): the line rules, and whether a fill is still on its way.
+      window.__theoPhaseHandoff = {
+        excerpt: extractPhasePlanExcerpt,
+        openItems: extractPhaseOpenItems,
+        block: buildPhaseHandoffBlock,
+        pickSource: (rootId, fromId) => pickPhaseHandoffSourceId(rootId, fromId, S.appState?.rows || []),
+        insertBefore: insertIntoComposerDraftBefore,
+        gen: () => phaseHandoffGen
       };
     } catch {}
   }
