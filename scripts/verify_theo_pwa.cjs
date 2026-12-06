@@ -22996,6 +22996,15 @@ async function main() {
           '  A[Mobile Tap] --> B[Expand Modal]',
           '  B --> C[Pinch & Pan]',
           '  C --> D[Crisp 1:1 Labels]',
+          '```',
+          '',
+          '```mermaid',
+          'sequenceDiagram',
+          '  participant Orch as Antigravity Orchestrator Hub',
+          '  participant V as Memory Vault',
+          '  Orch-)V: Persist the full cascade trajectory snapshot with tool calls',
+          '  V--xOrch: Lost ack',
+          '  Orch->>+V: Retry',
           '```'
         ].join('\n');
 
@@ -23056,7 +23065,36 @@ async function main() {
           return true;
         })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap62)})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
-        await waitCond62(`document.querySelectorAll('#chat-stream .md-mermaid-block').length === 2`, 'two mermaid blocks rendered');
+        await waitCond62(`document.querySelectorAll('#chat-stream .md-mermaid-block').length === 3`, 'three mermaid blocks rendered');
+
+        // 0. Sequence parsing and wrapping: `-->>` replies make no phantom "Hub-" / "Host-" participants and stay dashed;
+        //    `-)` async gets the open head, `--x` the cross, `->>+` the filled head; long labels wrap onto two lines uncut.
+        const seqCheck = await evalJs(`(() => {
+          const blocks = [...document.querySelectorAll('#chat-stream .md-mermaid-block')];
+          const svg1 = blocks[0]?.querySelector('.md-mermaid-stage > svg');
+          const svg3 = blocks[2]?.querySelector('.md-mermaid-stage > svg');
+          const lineText = (t) => [...t.querySelectorAll('tspan')].map((s) => s.textContent).join(' ') || t.textContent;
+          const kind = (el) => ((el.getAttribute('marker-end') || '').match(/theo-seq-(arrow|open|cross)-/) || [])[1] || 'none';
+          const msgLines3 = [...(svg3?.querySelectorAll('line[stroke="var(--steel)"]') || [])];
+          const texts3 = [...(svg3?.querySelectorAll('text') || [])];
+          return {
+            boxes1: svg1 ? svg1.querySelectorAll('rect').length : -1,
+            labels1: svg1 ? [...svg1.querySelectorAll('text')].slice(0, 5).map(lineText) : [],
+            dashedReplies1: svg1 ? svg1.querySelectorAll('line[stroke-dasharray="4 3"][marker-end]').length : -1,
+            boxes3: svg3 ? svg3.querySelectorAll('rect').length : -1,
+            kinds3: msgLines3.map(kind),
+            partSpans3: texts3[0] ? texts3[0].querySelectorAll('tspan').length : 0,
+            texts3: texts3.map(lineText)
+          };
+        })()`);
+        assert.strictEqual(seqCheck.boxes1, 5, `Sequence diagram must draw exactly 5 participants, no phantom "Hub-" / "Host-" (got ${seqCheck.boxes1}: ${seqCheck.labels1.join(', ')})`);
+        assert.deepStrictEqual(seqCheck.labels1, ['iPhone PWA', 'Edge Relay', 'PC Daemon', 'Antigravity Hub', 'Memory Vault']);
+        assert.strictEqual(seqCheck.dashedReplies1, 2, 'Both -->> replies must be dashed lines with an arrowhead');
+        assert.strictEqual(seqCheck.boxes3, 2, 'Async / cross / activation arrows must not create extra participants');
+        assert.deepStrictEqual(seqCheck.kinds3, ['open', 'cross', 'arrow'], 'Arrow heads: -) open, --x cross, ->>+ filled');
+        assert.strictEqual(seqCheck.partSpans3, 2, 'A long participant name must wrap onto two lines');
+        assert.ok(seqCheck.texts3.includes('Antigravity Orchestrator Hub'), `Participant name must be whole (got ${JSON.stringify(seqCheck.texts3)})`);
+        assert.ok(seqCheck.texts3.includes('Persist the full cascade trajectory snapshot with tool calls'), `Long message must be whole, not cut (got ${JSON.stringify(seqCheck.texts3)})`);
 
         // 1. Unique defs IDs, zero [title], expand button visible in Diagram mode & hidden in Source mode
         const inlineCheck = await evalJs(`(() => {

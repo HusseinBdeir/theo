@@ -3557,6 +3557,46 @@
     return t;
   }
 
+  // Wraps a diagram label onto at most `maxLines` lines of about `maxChars` characters.
+  // Mermaid `<br>` tags and newlines are hard breaks; a word longer than a line is split.
+  // Only text that does not fit in the last line is dropped, and that line then ends in an ellipsis.
+  function wrapMermaidLabel(text, maxChars, maxLines = 2) {
+    const limit = Math.max(4, Math.floor(maxChars));
+    const out = [];
+    const paras = String(text || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .split('\n')
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    for (const para of paras) {
+      let cur = '';
+      for (const word of para.split(' ')) {
+        for (let i = 0; i < word.length; i += limit) {
+          const piece = word.slice(i, i + limit);
+          if (!cur) cur = piece;
+          else if (i === 0 && cur.length + 1 + piece.length <= limit) cur += ` ${piece}`;
+          else {
+            out.push(cur);
+            cur = piece;
+          }
+        }
+      }
+      if (cur) out.push(cur);
+    }
+    if (out.length <= maxLines) return out;
+    const kept = out.slice(0, maxLines);
+    const last = kept[maxLines - 1];
+    kept[maxLines - 1] = `${last.length >= limit ? last.slice(0, limit - 1).trimEnd() : last}…`;
+    return kept;
+  }
+
+  // One <text> with a <tspan> per line; the block of lines is centred on `midBaseline`.
+  function mermaidTextLinesSvg(lines, x, midBaseline, lineH, attrs) {
+    const firstY = midBaseline - ((lines.length - 1) * lineH) / 2;
+    const spans = lines.map((ln, i) => `<tspan x="${x}" y="${+(firstY + i * lineH).toFixed(1)}">${S.esc(ln)}</tspan>`).join('');
+    return `<text ${attrs}>${spans}</text>`;
+  }
+
   function parseMermaidNodeExpr(rawToken) {
     const raw = String(rawToken || '').trim();
     if (!raw) return null;
@@ -3614,11 +3654,30 @@
     const boxH = 34;
     const colGap = 48;
     const rowGap = 24;
+    const nodeLineH = 14;
     const coords = new Map();
     for (const n of nodes) {
-      n.w = n.shape === 'circle' && !n.label ? 24 : Math.max(88, Math.min(200, (n.label || n.id).length * 7.2 + 24));
-      n.h = n.shape === 'circle' && !n.label ? 24 : boxH;
+      if (n.shape === 'circle' && !n.label) {
+        n.lines = [];
+        n.w = 24;
+        n.h = 24;
+        continue;
+      }
+      n.lines = wrapMermaidLabel(n.label, 26);
+      const longest = Math.max(0, ...n.lines.map((ln) => ln.length));
+      const extraH = Math.max(0, n.lines.length - 1) * nodeLineH;
+      if (n.shape === 'diamond') {
+        // A diamond narrows away from its middle, so a two-line label needs more room.
+        n.w = Math.max(96, Math.min(240, longest * 7.2 + 48));
+        n.h = boxH + extraH + (extraH ? 10 : 0);
+      } else {
+        n.w = Math.max(88, Math.min(212, longest * 7.2 + 24));
+        n.h = boxH + extraH;
+      }
     }
+    for (const e of edges) e.lblLines = e.label ? wrapMermaidLabel(e.label, 24) : [];
+    // A two-line edge label sits between two rows, so top-down rows then need a little more room.
+    const rowLabelExtra = !isHoriz && edges.some((e) => e.lblLines.length > 1) ? 14 : 0;
     let maxW = 260;
     let maxH = 110;
     const sortedLvls = Array.from(layers.keys()).sort((a, b) => a - b);
@@ -3647,13 +3706,15 @@
       for (const l of sortedLvls) {
         const rowNodes = layers.get(l);
         const rowW = rowNodes.reduce((acc, n) => acc + n.w, 0) + Math.max(0, rowNodes.length - 1) * colGap;
+        const rowH = Math.max(boxH, ...rowNodes.map((n) => n.h));
         let curX = padX + Math.max(0, (contentW - rowW) / 2);
         for (const n of rowNodes) {
-          coords.set(n.id, { x: curX, y: curY, w: n.w, h: n.h, cx: curX + n.w / 2, cy: curY + n.h / 2 });
+          const y = curY + (rowH - n.h) / 2;
+          coords.set(n.id, { x: curX, y, w: n.w, h: n.h, cx: curX + n.w / 2, cy: y + n.h / 2 });
           curX += n.w + colGap;
         }
-        curY += boxH + rowGap + 12;
-        maxH = Math.max(maxH, curY + padY - rowGap);
+        curY += rowH + rowGap + 12 + rowLabelExtra;
+        maxH = Math.max(maxH, curY + padY - rowGap - rowLabelExtra);
       }
     }
     const arrowId = `theo-mmd-arrow-${++mermaidRenderSeq}`;
@@ -3672,7 +3733,13 @@
       const dashAttr = e.dashed ? ' stroke-dasharray="4 3"' : '';
       const sw = e.thick ? '2.2' : '1.4';
       const markerAttr = e.noArrow ? '' : ` marker-end="url(#${arrowId})"`;
-      const lblHtml = e.label ? `<rect x="${mx - Math.min(80, e.label.length * 3.6 + 8)}" y="${my - 9}" width="${Math.min(160, e.label.length * 7.2 + 16)}" height="18" rx="4" fill="var(--bg-obsidian)" stroke="var(--border-subtle)" stroke-width="1"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">${S.esc(e.label)}</text>` : '';
+      let lblHtml = '';
+      if (e.lblLines.length) {
+        const lblLines = e.lblLines;
+        const lw = Math.min(190, Math.max(0, ...lblLines.map((ln) => ln.length)) * 7.2 + 16);
+        const lh = 18 + Math.max(0, lblLines.length - 1) * 13;
+        lblHtml = `<rect x="${mx - lw / 2}" y="${my - lh / 2}" width="${lw}" height="${lh}" rx="4" fill="var(--bg-obsidian)" stroke="var(--border-subtle)" stroke-width="1"/>${mermaidTextLinesSvg(lblLines, mx, my + 3.5, 13, 'text-anchor="middle" fill="var(--text-secondary)" font-size="10.5"')}`;
+      }
       return `<path d="${d}" fill="none" stroke="var(--text-secondary)" stroke-width="${sw}"${dashAttr}${markerAttr}/>${lblHtml}`;
     }).join('');
     const nodeParts = nodes.map((n) => {
@@ -3688,7 +3755,7 @@
         const rx = n.shape === 'pill' ? '17' : '6';
         shapeEl = `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="${rx}" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/>`;
       }
-      const txtEl = n.label ? `<text x="${c.cx}" y="${c.cy + 4}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="500">${S.esc(n.label.slice(0, 28))}</text>` : '';
+      const txtEl = n.lines.length ? mermaidTextLinesSvg(n.lines, c.cx, c.cy + 4, nodeLineH, 'text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="500"') : '';
       return `${shapeEl}${txtEl}`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${Math.ceil(maxH)}" width="${Math.ceil(maxW)}" height="${Math.ceil(maxH)}" role="img" aria-label="${S.esc(ariaLabel)}">${defs}${edgeParts}${nodeParts}</svg>`;
@@ -3711,12 +3778,17 @@
     };
     const msgs = [];
     for (const line of lines.slice(1)) {
+      if (line.length > 2000) continue;
       let m;
       if ((m = line.match(/^(?:participant|actor)\s+([A-Za-z0-9_.-]+)(?:\s+as\s+(.+))?$/i))) {
         ensurePart(m[1], m[2] || m[1]);
         continue;
       }
-      if ((m = line.match(/^([A-Za-z0-9_.-]+)\s*(--?>>|--?>|-x)\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/))) {
+      // The sender name is matched lazily so the first hyphen of an arrow is never read as part of
+      // the name: `Hub-->>Vault` is Hub with a dashed arrow, not a participant called "Hub-".
+      // Arrows: ->> -->> (arrowhead), -> --> (no head), -x --x (cross), -) --) (async, open head),
+      // each optionally followed by + or - (activation), which is accepted and not drawn.
+      if ((m = line.match(/^([A-Za-z0-9_.-]+?)\s*(--?>>|--?>|--?x|--?\))\s*[+-]?\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/))) {
         ensurePart(m[1]);
         ensurePart(m[3]);
         msgs.push({ from: m[1], arrow: m[2], to: m[3], text: m[4].trim() });
@@ -3726,27 +3798,67 @@
     const colW = 148;
     const padX = 24;
     const topY = 16;
-    const boxH = 30;
     const rowH = 36;
-    const w = Math.max(300, padX * 2 + (participants.length - 1) * colW + 120);
-    const totalH = topY + boxH + msgs.length * rowH + 34;
-    const xByPart = new Map(participants.map((p, idx) => [p.id, padX + 60 + idx * colW]));
-    const seqArrowId = `theo-seq-arrow-${++mermaidRenderSeq}`;
-    const defs = `<defs><marker id="${seqArrowId}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--steel)"/></marker></defs>`;
+    const lineH = 13;
+    const msgCharPx = 6.2;
+    for (const p of participants) p.lines = wrapMermaidLabel(p.label, 17);
+    const boxH = 30 + (Math.max(1, ...participants.map((p) => p.lines.length)) - 1) * lineH;
+    const baseX = new Map(participants.map((p, idx) => [p.id, padX + 60 + idx * colW]));
+    let y = topY + boxH + 22 - rowH;
+    let textBottom = 0;
+    let minLeft = Infinity;
+    let maxRight = 0;
+    const placed = msgs.map((m) => {
+      const x1 = baseX.get(m.from);
+      const x2 = baseX.get(m.to);
+      const self = x1 === x2;
+      // A line may run past the two lifelines, as the old single line did (34 characters,
+      // about 210px over a 148px gap); wider spans get longer lines. Text that would still
+      // need a third line gets longer lines (up to 64 characters) instead of being cut.
+      const lineChars = self ? 26 : Math.max(34, Math.floor(Math.abs(x2 - x1) / 6.4));
+      let textLines = wrapMermaidLabel(m.text, lineChars, 3);
+      if (textLines.length > 2) textLines = wrapMermaidLabel(m.text, Math.max(lineChars, Math.min(64, Math.ceil(m.text.length / 2) + 8)));
+      const extra = Math.max(0, textLines.length - 1) * lineH;
+      y += rowH + extra;
+      const textW = Math.max(0, ...textLines.map((ln) => ln.length)) * msgCharPx;
+      const left = self ? x1 : (x1 + x2) / 2 - textW / 2;
+      const right = self ? x1 + 36 + textW : (x1 + x2) / 2 + textW / 2;
+      minLeft = Math.min(minLeft, left);
+      maxRight = Math.max(maxRight, right);
+      if (self) textBottom = Math.max(textBottom, y + 5 + extra / 2);
+      return { ...m, x1, x2, self, y, textLines, extra };
+    });
+    // Shift everything right when a long first message would start left of the margin.
+    const shiftX = Math.max(0, Math.ceil(padX - minLeft));
+    const xByPart = new Map(Array.from(baseX, ([id, x]) => [id, x + shiftX]));
+    for (const m of placed) {
+      m.x1 += shiftX;
+      m.x2 += shiftX;
+    }
+    const w = Math.max(300, padX * 2 + (participants.length - 1) * colW + 120 + shiftX, Math.ceil(maxRight + shiftX + padX));
+    const totalH = Math.ceil(Math.max(y + 48, textBottom + 26));
+    const seqN = ++mermaidRenderSeq;
+    const seqArrowId = `theo-seq-arrow-${seqN}`;
+    const seqOpenId = `theo-seq-open-${seqN}`;
+    const seqCrossId = `theo-seq-cross-${seqN}`;
+    const defs = `<defs><marker id="${seqArrowId}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--steel)"/></marker><marker id="${seqOpenId}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5" fill="none" stroke="var(--steel)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="${seqCrossId}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 3 1.5 L 10 8.5 M 10 1.5 L 3 8.5" fill="none" stroke="var(--steel)" stroke-width="1.6" stroke-linecap="round"/></marker></defs>`;
     const lifeHtml = participants.map((p) => {
       const cx = xByPart.get(p.id);
-      return `<line x1="${cx}" y1="${topY + boxH}" x2="${cx}" y2="${totalH - 14}" stroke="var(--border-subtle)" stroke-dasharray="4 3" stroke-width="1.2"/><rect x="${cx - 56}" y="${topY}" width="112" height="${boxH}" rx="6" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/><text x="${cx}" y="${topY + 19}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="600">${S.esc(p.label.slice(0, 18))}</text>`;
+      const label = mermaidTextLinesSvg(p.lines, cx, topY + boxH / 2 + 4, lineH, 'text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="600"');
+      return `<line x1="${cx}" y1="${topY + boxH}" x2="${cx}" y2="${totalH - 14}" stroke="var(--border-subtle)" stroke-dasharray="4 3" stroke-width="1.2"/><rect x="${cx - 66}" y="${topY}" width="132" height="${boxH}" rx="6" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/>${label}`;
     }).join('');
-    const msgHtml = msgs.map((m, idx) => {
-      const x1 = xByPart.get(m.from);
-      const x2 = xByPart.get(m.to);
-      const y = topY + boxH + 22 + idx * rowH;
+    const msgHtml = placed.map((m) => {
+      const head = m.arrow.slice(-1);
+      const markerId = head === ')' ? seqOpenId : head === 'x' ? seqCrossId : m.arrow.endsWith('>>') ? seqArrowId : '';
+      const markerAttr = markerId ? ` marker-end="url(#${markerId})"` : '';
       const dashed = m.arrow.startsWith('--') ? ' stroke-dasharray="4 3"' : '';
-      if (x1 === x2) {
-        return `<path d="M ${x1} ${y - 6} h 32 v 16 h -32" fill="none" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#${seqArrowId})"/><text x="${x1 + 36}" y="${y + 5}" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 32))}</text>`;
+      if (m.self) {
+        const text = m.textLines.length ? mermaidTextLinesSvg(m.textLines, m.x1 + 36, m.y + 5, lineH, 'fill="var(--text-primary)" font-size="11"') : '';
+        return `<path d="M ${m.x1} ${m.y - 6} h 32 v 16 h -32" fill="none" stroke="var(--steel)" stroke-width="1.4"${dashed}${markerAttr}/>${text}`;
       }
-      const midX = (x1 + x2) / 2;
-      return `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#${seqArrowId})"/><text x="${midX}" y="${y - 6}" text-anchor="middle" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 34))}</text>`;
+      const midX = (m.x1 + m.x2) / 2;
+      const text = m.textLines.length ? mermaidTextLinesSvg(m.textLines, midX, m.y - 6 - m.extra / 2, lineH, 'text-anchor="middle" fill="var(--text-primary)" font-size="11"') : '';
+      return `<line x1="${m.x1}" y1="${m.y}" x2="${m.x2}" y2="${m.y}" stroke="var(--steel)" stroke-width="1.4"${dashed}${markerAttr}/>${text}`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${totalH}" width="${w}" height="${totalH}" role="img" aria-label="Sequence diagram">${defs}${lifeHtml}${msgHtml}</svg>`;
   }
