@@ -3032,7 +3032,7 @@
                 const on = Boolean(info && info.enrolled);
                 return `<span class="fleet-totp-pill ${on ? 'is-enrolled' : ''}">${on ? '●' : '○'} ${lbl}${on ? ` · v${Number(info.enrollGen || 1)}` : ''}</span>`;
               })
-              .join('')}</div>`;
+              .join('')}<span class="fleet-totp-pill ${Number(st.browserEpoch || 1) > 1 ? 'is-enrolled' : ''}">Browser Epoch · v${Math.max(1, Number(st.browserEpoch || 1))}</span></div>`;
           })()}
           ${
             S.fleetTotpStatus?.loaded && S.fleetTotpStatus?.fitnessReady === false
@@ -3046,6 +3046,11 @@
           }
           <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
             <button type="button" class="btn-brass-sm" id="btn-gen-fleet-qr" ${!isPaired || S.fleetTotpBusy ? 'disabled' : ''}>${S.fleetTotpBusy ? 'Working…' : S.fleetTotpStatus?.enrolled ? 'Rotate Fleet Setup QR' : 'Generate Fleet Setup QR'}</button>
+            ${
+              isPaired
+                ? `<button type="button" class="btn-ghost-sm" id="btn-revoke-fleet-browsers" ${S.fleetTotpBusy ? 'disabled' : ''}>Revoke Trusted Browsers</button>`
+                : ''
+            }
             ${
               S.fleetTotpStatus?.enrolled
                 ? `<button type="button" class="btn-ghost-sm" id="btn-revoke-fleet-totp" ${S.fleetTotpBusy ? 'disabled' : ''}>Revoke All</button>`

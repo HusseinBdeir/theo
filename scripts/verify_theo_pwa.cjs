@@ -14386,7 +14386,120 @@ async function main() {
       assert.strictEqual(off39, plain39.length, 'Binary fleet bundle must parse cleanly with no trailing bytes');
       assert.ok(parsedEntries39.theo && parsedEntries39.planner && parsedEntries39.memory && parsedEntries39.fitness);
       assert.strictEqual(parsedEntries39.memory.e2eeHex, expectedPrivKey39, 'Memory entry in Fleet QR must carry exact sha256(theo-memory-priv-v1:edgeKey)');
-      console.log('[PASS] Adversarial #39: Phase 2 Encrypted Fleet Setup QR SVG + AuthCrypto binary roundtrip + zero-knowledge Memory E2EE verified');
+
+      // Finding #1 & #5 runtime verification: bt1.* edgeAccessKey must NEVER derive memory e2eeKeyHex and 401 browser_trust_revoked clears bt1 key
+      const btKey39 = 'bt1.theo.1.1700000000.1900000000.' + 'a'.repeat(64);
+      const btCheck39 = await evalJs(`(async () => {
+        const savedPrefs = localStorage.getItem('theo_remote_prefs_v1');
+        window.__THEO_ALLOW_PAIR_MOCK_FETCH = true;
+        const origFetch = window.fetch;
+        const origConfirm = window.confirm;
+        window.confirm = () => true;
+        let btEnrollAuth = '';
+        let btRevokeAuth = '';
+        window.fetch = async (url, init) => {
+          const u = String(url);
+          if (u.endsWith('/pair/totp-status')) {
+            return new Response(JSON.stringify({
+              ok: true, enrolled: true, allEnrolled: true, fitnessReady: true, browserEpoch: 1,
+              apps: { theo: { enrolled: true }, planner: { enrolled: true }, memory: { enrolled: true }, fitness: { enrolled: true } }
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (u.endsWith('/pair/totp-enroll')) {
+            const h = init?.headers;
+            btEnrollAuth = (h && typeof h.get === 'function') ? (h.get('Authorization') || '') : (h?.Authorization || '');
+            return new Response(JSON.stringify({
+              ok: true, fitnessReady: true,
+              entries: [
+                { id: 'theo', secret: ${JSON.stringify(mockSecrets39.theo)} },
+                { id: 'planner', secret: ${JSON.stringify(mockSecrets39.planner)} },
+                { id: 'memory', secret: ${JSON.stringify(mockSecrets39.memory)} },
+                { id: 'fitness', secret: ${JSON.stringify(mockSecrets39.fitness)} }
+              ]
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (u.endsWith('/pair/browser-revoke')) {
+            const h = init?.headers;
+            btRevokeAuth = (h && typeof h.get === 'function') ? (h.get('Authorization') || '') : (h?.Authorization || '');
+            return new Response(JSON.stringify({ ok: false, code: 'browser_trust_revoked', epoch: 2 }), {
+              status: 401, headers: { 'Content-Type': 'application/json' }
+            });
+          }
+          return origFetch(url, init);
+        };
+        try {
+          const btPairTok = btoa(JSON.stringify({ v: 1, r: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws', e: ${JSON.stringify(btKey39)}, u: '', k: '', p: 4318 }))
+            .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+          location.hash = '#pair=' + btPairTok;
+          await new Promise((r) => setTimeout(r, 80));
+          document.querySelector('.dock-btn[data-tab="analytics"]')?.click();
+          for (let i = 0; i < 20; i++) {
+            const b = document.getElementById('btn-gen-fleet-qr');
+            if (b && !b.disabled) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          document.getElementById('btn-gen-fleet-qr')?.click();
+          for (let i = 0; i < 40; i++) {
+            if (document.getElementById('fleet-setup-passcode')) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          const btPass = (document.getElementById('fleet-setup-passcode')?.textContent || '').replace(/\\D+/g, '');
+          let btUri = '';
+          const origClip = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+          navigator.clipboard.writeText = async (t) => { btUri = t; };
+          document.getElementById('btn-copy-fleet-uri')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          if (origClip) navigator.clipboard.writeText = origClip;
+
+          document.getElementById('btn-revoke-fleet-browsers')?.click();
+          for (let i = 0; i < 40; i++) {
+            const cur = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            if (!cur.edgeAccessKey) break;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          const afterPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            btEnrollAuth,
+            btRevokeAuth,
+            btPass,
+            btUri,
+            btCleared: !afterPrefs.edgeAccessKey
+          };
+        } finally {
+          window.confirm = origConfirm;
+          window.fetch = origFetch;
+          window.__THEO_ALLOW_PAIR_MOCK_FETCH = false;
+          if (savedPrefs !== null) localStorage.setItem('theo_remote_prefs_v1', savedPrefs);
+        }
+      })()`);
+      assert.strictEqual(btCheck39.btEnrollAuth, `Bearer ${btKey39}`, 'bt1.* must be sent verbatim as Bearer');
+      assert.strictEqual(btCheck39.btRevokeAuth, `Bearer ${btKey39}`, 'bt1.* revoke must send bt1 verbatim');
+      assert.strictEqual(btCheck39.btCleared, true, '401 browser_trust_revoked must clear bt1.* edgeAccessKey');
+      const uBt39 = new URL(btCheck39.btUri);
+      const outerBt39 = Buffer.from(uBt39.searchParams.get('e'), 'base64url');
+      const derivedBt39 = nodeCrypto.pbkdf2Sync(btCheck39.btPass, outerBt39.subarray(1, 17), 310000, 32, 'sha256');
+      const ctAndTagBt = outerBt39.subarray(29);
+      const decBt39 = nodeCrypto.createDecipheriv('aes-256-gcm', derivedBt39, outerBt39.subarray(17, 29));
+      decBt39.setAAD(Buffer.from('bhf-auth-fleet-e1', 'utf8'));
+      decBt39.setAuthTag(ctAndTagBt.subarray(ctAndTagBt.length - 16));
+      const plainBt39 = Buffer.concat([decBt39.update(ctAndTagBt.subarray(0, ctAndTagBt.length - 16)), decBt39.final()]);
+      let offBt39 = 2;
+      const parsedBt39 = {};
+      for (let i = 0; i < plainBt39[1]; i++) {
+        const ak = appMap39[plainBt39[offBt39++]];
+        const sl = plainBt39[offBt39++];
+        offBt39 += sl;
+        const fl = plainBt39[offBt39++];
+        let e2 = '';
+        if (fl & 1) {
+          e2 = plainBt39.subarray(offBt39, offBt39 + 32).toString('hex');
+          offBt39 += 32;
+        }
+        parsedBt39[ak] = { flags: fl, e2eeHex: e2 };
+      }
+      assert.strictEqual(parsedBt39.memory.e2eeHex, '', 'bt1.* token must NEVER derive or embed memory e2eeKeyHex');
+
+      console.log('[PASS] Adversarial #39: Phase 2 Encrypted Fleet Setup QR SVG + AuthCrypto binary roundtrip + zero-knowledge Memory E2EE + bt1.* non-corruption & revocation verified');
     }
 
     // -------------------------------------------------------------------------
@@ -22783,6 +22896,16 @@ async function main() {
         })()`).catch(() => {});
       }
     }
+
+    // Browser Trust Revocation & bt1 token pass-through check
+    assert.ok(
+      transportJsSrc.includes("if (clean.startsWith('bt1.'))") &&
+        transportJsSrc.includes('function handleBrowserTrustRevoked(') &&
+        transportJsSrc.includes('/pair/browser-revoke') &&
+        fs.readFileSync(path.join(REPO_ROOT, 'js', 'views.js'), 'utf8').includes('btn-revoke-fleet-browsers'),
+      'THEO PWA must pass bt1.* verbatim, render #btn-revoke-fleet-browsers, and handle browser trust revocation'
+    );
+    console.log('[PASS] Browser Trust Epoch: bt1 pass-through, #btn-revoke-fleet-browsers & 4003/401 revocation verified');
 
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);

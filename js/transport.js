@@ -13,6 +13,7 @@
     enrolled: false,
     allEnrolled: false,
     fitnessReady: false,
+    browserEpoch: 1,
     apps: {},
     error: ''
   };
@@ -38,7 +39,7 @@
 
   function resetTransportsForFreshPairing() {
     clearActiveFleetSetupQr(true);
-    fleetTotpStatus = { loading: false, loaded: false, enrolled: false, allEnrolled: false, fitnessReady: false, apps: {}, error: '' };
+    fleetTotpStatus = { loading: false, loaded: false, enrolled: false, allEnrolled: false, fitnessReady: false, browserEpoch: 1, apps: {}, error: '' };
     lastLocalProbeFailedAt = 0;
     cachedBridgeTokenHex = '';
     cachedBridgeTokenSrc = '';
@@ -135,6 +136,11 @@
   function getEdgeStoreKeyHex(edgeKey) {
     const clean = String(edgeKey || '').trim();
     if (!clean) return '';
+    if (clean.startsWith('bt1.')) {
+      edgeStoreKeySrc = clean;
+      edgeStoreKeyHex = clean;
+      return clean;
+    }
     if (edgeStoreKeySrc !== clean) {
       edgeStoreKeySrc = clean;
       edgeStoreKeyHex = sha256HexSync(`theo-edge-v1:${clean}`);
@@ -245,12 +251,73 @@
 
   async function deriveEdgeAuthTokenHex(rawKey) {
     const clean = String(rawKey || '').trim();
-    if (!clean || !window.crypto || !window.crypto.subtle) return '';
+    if (!clean) return '';
+    if (clean.startsWith('bt1.')) return clean;
+    if (!window.crypto || !window.crypto.subtle) return '';
     const bytes = new TextEncoder().encode(`theo-edge-v1:${clean}`);
     const digest = await window.crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+  }
+
+  let browserRevokeNoticeAt = 0;
+  function handleBrowserTrustRevoked(reason = '') {
+    const hadAnyCreds = Boolean(S.prefs.edgeAccessKey || S.prefs.cloudKey);
+    S.prefs.edgeAccessKey = '';
+    S.prefs.cloudKey = '';
+    S.prefs.cloudUrl = '';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    edgeStoreKeySrc = '';
+    edgeStoreKeyHex = '';
+    cachedBridgeTokenSrc = '';
+    cachedBridgeTokenHex = '';
+    clearActiveFleetSetupQr(true);
+    if (edgeWsReconnectTimer) {
+      clearTimeout(edgeWsReconnectTimer);
+      edgeWsReconnectTimer = null;
+    }
+    if (edgeWs) {
+      try {
+        edgeWs.close(4000, 'Browser session cleared');
+      } catch {}
+      edgeWs = null;
+      edgeWsAuthed = false;
+      edgeWsTokenConnected = '';
+    }
+    refreshCloudConfig();
+    if (connMode === 'edge' || connMode === 'cloud') connMode = S.appState ? 'offline' : 'offline';
+    updateConnectionBanner();
+    S.syncAuthFirstGateUi?.();
+    S.renderAll();
+    const now = Date.now();
+    if (hadAnyCreds || now - browserRevokeNoticeAt > 3000) {
+      browserRevokeNoticeAt = now;
+      S.showToast(reason || 'Browser session revoked — verify with Authenticator to reconnect.');
+    }
+    return true;
+  }
+
+  async function maybeHandleEdgeHttpAuthError(res, parsedBody = null) {
+    if (!res || res.status !== 401) return false;
+    let data = parsedBody;
+    if (!data) {
+      try {
+        data = await res.clone().json();
+      } catch {
+        data = {};
+      }
+    }
+    const curEdgeKey = String(cloudCfg.edgeAccessKey || S.prefs.edgeAccessKey || '').trim();
+    if (data?.code === 'browser_trust_revoked' || curEdgeKey.startsWith('bt1.')) {
+      handleBrowserTrustRevoked(
+        data?.code === 'browser_trust_revoked'
+          ? 'Browser session revoked — verify with Authenticator to reconnect.'
+          : 'Browser authorization expired — verify with Authenticator to reconnect.'
+      );
+      return true;
+    }
+    return false;
   }
 
   async function getBridgeAuthTokenHex() {
@@ -958,6 +1025,8 @@
               ingestQuietHostsDoc(ack.quiet_hosts || ack.docs.quiet_hosts, { fromStoreAck: true });
             }
           }
+        } else if (res.status === 401) {
+          await maybeHandleEdgeHttpAuthError(res);
         }
       } catch {} finally {
         clearTimeout(timer);
@@ -2796,10 +2865,18 @@
             flushPendingPrewarmHint();
             updateConnectionBanner();
             S.renderAll();
+          } else if (msg.type === 'browser_trust_revoked') {
+            handleBrowserTrustRevoked(msg.reason || 'Browser session revoked — verify with Authenticator to reconnect.');
+            try {
+              ws.close(4003, 'Browser trust revoked');
+            } catch {}
           } else if (msg.type === 'auth_err') {
+            if (msg.code === 'browser_trust_revoked') {
+              handleBrowserTrustRevoked(msg.error || 'Browser session revoked — verify with Authenticator to reconnect.');
+            }
             edgeReconnectAttempts = Math.max(edgeReconnectAttempts, 5);
             try {
-              ws.close();
+              ws.close(msg.code === 'browser_trust_revoked' ? 4003 : undefined);
             } catch {}
           } else if (msg.type === 'pong') {
             const sentTs = Number(msg.echoTs || msg.ts || 0);
@@ -2875,9 +2952,17 @@
         }
         updateConnectionBanner();
         const code = Number(ev?.code || 0);
+        const reasonStr = String(ev?.reason || '');
+        const isRevokedClose =
+          code === 4003 &&
+          (/revoked/i.test(reasonStr) || String(S.prefs.edgeAccessKey || '').trim().startsWith('bt1.'));
+        if (isRevokedClose) {
+          handleBrowserTrustRevoked();
+          return;
+        }
         edgeReconnectAttempts += 1;
         const delay =
-          code === 4001
+          code === 4001 || code === 4003
             ? 45000
             : Math.min(35000, Math.round(2500 * Math.pow(1.6, Math.min(edgeReconnectAttempts, 7))));
         const retryUrl = S.prefs.edgeRelayUrl || discoveredEdgeUrl;
@@ -3445,6 +3530,8 @@
               S.showToast(`Synced Multi-Device Fleet (${(S.appState?.rows || []).length} sessions)`);
             }
             return true;
+          } else if (res.status === 401) {
+            await maybeHandleEdgeHttpAuthError(res);
           }
         } catch {}
       }
@@ -4332,6 +4419,10 @@
             ...(ctrl ? { signal: ctrl.signal } : {})
           });
           const data = await res.json().catch(() => null);
+          if (res.status === 401) {
+            await maybeHandleEdgeHttpAuthError(res, data);
+            return null;
+          }
           if (res.ok && data && data.ok) {
             if (!data.skipped || data.skipped === 'private' || data.skipped === 'short') {
               promptSuggestRetryAfter.delete(cacheKey);
@@ -4360,6 +4451,10 @@
             body: JSON.stringify(payloadBody)
           });
           const data = await res.json().catch(() => null);
+          if (res.status === 401) {
+            await maybeHandleEdgeHttpAuthError(res, data);
+            return null;
+          }
           if (res.ok && data && data.ok) {
             if (!data.skipped || data.skipped === 'private' || data.skipped === 'short') {
               promptSuggestRetryAfter.delete(cacheKey);
@@ -4457,6 +4552,9 @@
           ...(ctrl ? { signal: ctrl.signal } : {})
         });
         const data = await res.json().catch(() => null);
+        if (res.status === 401) {
+          await maybeHandleEdgeHttpAuthError(res, data);
+        }
         if (res.ok && data && data.ok && data.transcript) {
           return {
             ok: true,
@@ -4491,6 +4589,9 @@
           })
         });
         const data = await res.json().catch(() => null);
+        if (res.status === 401) {
+          await maybeHandleEdgeHttpAuthError(res, data);
+        }
         if (res.ok && data && data.ok && data.transcript) {
           return {
             ok: true,
@@ -4929,6 +5030,10 @@
           body: JSON.stringify({ key: cloudCfg.key, op: 'get_control' }),
           signal: ctrlGet.signal
         }).finally(() => clearTimeout(tGet));
+        if (curRes.status === 401) {
+          await maybeHandleEdgeHttpAuthError(curRes);
+          return null;
+        }
         const rawCur = curRes.ok ? await curRes.json() : {};
         const curStore =
           rawCur?.docs && typeof rawCur.docs === 'object' ? rawCur.docs : rawCur || {};
@@ -4962,6 +5067,10 @@
           }),
           signal: ctrlPost.signal
         }).finally(() => clearTimeout(tPost));
+        if (postRes.status === 401) {
+          await maybeHandleEdgeHttpAuthError(postRes);
+          return false;
+        }
         return Boolean(postRes.ok);
       };
 
@@ -5934,7 +6043,9 @@
         headers: { Authorization: `Bearer ${authToken}` }
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok) {
+      if (res.status === 401 && await maybeHandleEdgeHttpAuthError(res, data)) {
+        fleetTotpStatus = { ...fleetTotpStatus, loading: false, loaded: true, error: data?.error || 'Session revoked.' };
+      } else if (!res.ok || !data?.ok) {
         fleetTotpStatus = { ...fleetTotpStatus, loading: false, loaded: true, error: data?.error || 'Could not read Authenticator status.' };
       } else {
         fleetTotpStatus = {
@@ -5943,6 +6054,7 @@
           enrolled: Boolean(data.enrolled),
           allEnrolled: Boolean(data.allEnrolled),
           fitnessReady: Boolean(data.fitnessReady),
+          browserEpoch: Math.max(1, Number(data.browserEpoch || 1) || 1),
           apps: data.apps && typeof data.apps === 'object' ? data.apps : {},
           error: ''
         };
@@ -6008,13 +6120,16 @@
         });
         data = await res.json().catch(() => ({}));
       }
+      if (res.status === 401 && await maybeHandleEdgeHttpAuthError(res, data)) {
+        return null;
+      }
       if (!res.ok || !data?.ok || !Array.isArray(data.entries)) {
         S.showToast(data?.error || 'Authenticator enrollment failed.');
         return null;
       }
-      const privKeyHex = sha256HexSync(`theo-memory-priv-v1:${edgeKey}`);
+      const privKeyHex = edgeKey.startsWith('bt1.') ? '' : sha256HexSync(`theo-memory-priv-v1:${edgeKey}`);
       const enriched = data.entries.map((entry) =>
-        String(entry.id || '').toLowerCase() === 'memory'
+        String(entry.id || '').toLowerCase() === 'memory' && privKeyHex
           ? { ...entry, e2eeKeyHex: privKeyHex }
           : entry
       );
@@ -6070,6 +6185,9 @@
         body: JSON.stringify({ app: targetApp })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && await maybeHandleEdgeHttpAuthError(res, data)) {
+        return false;
+      }
       if (!res.ok || !data?.ok) {
         S.showToast(data?.error || 'Could not revoke Authenticator secrets.');
         return false;
@@ -6083,6 +6201,62 @@
       return true;
     } catch {
       S.showToast('Could not reach Edge Relay to revoke.');
+      return false;
+    } finally {
+      fleetTotpBusy = false;
+    }
+  }
+
+  async function revokeFleetTrustedBrowsers() {
+    if (fleetTotpBusy) return false;
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PAIR_MOCK_FETCH) return false;
+    refreshCloudConfig();
+    const httpBase = getEdgeHttpBaseUrl();
+    const edgeKey = String(cloudCfg.edgeAccessKey || S.prefs.edgeAccessKey || '').trim();
+    const authToken = edgeKey ? getEdgeStoreKeyHex(edgeKey) : '';
+    if (!httpBase || !authToken) {
+      S.showToast('Pair THEO first before revoking trusted browsers.');
+      return false;
+    }
+    if (
+      typeof confirm === 'function' &&
+      !confirm('Sign out all paired browsers across THEO, Planner, Memory Vault, and Fitness? PCs stay connected.')
+    ) {
+      return false;
+    }
+    fleetTotpBusy = true;
+    try {
+      const res = await fetch(`${httpBase}/pair/browser-revoke`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ reason: 'Revoked from THEO Settings' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        await maybeHandleEdgeHttpAuthError(res, data);
+        return false;
+      }
+      if (!res.ok || !data?.ok) {
+        S.showToast(data?.error || 'Could not revoke trusted browsers.');
+        return false;
+      }
+      const nextEpoch = Math.max(1, Number(data.epoch || 1) || 1);
+      fleetTotpStatus = { ...fleetTotpStatus, browserEpoch: nextEpoch };
+      if (edgeKey.startsWith('bt1.')) {
+        handleBrowserTrustRevoked(`Revoked all trusted browsers (epoch v${nextEpoch}) — re-verify to reconnect.`);
+      } else {
+        await fetchFleetTotpStatus({ silent: true });
+        if (typeof S.renderAnalyticsView === 'function' && S.prefs?.activeTab === 'analytics') {
+          S.renderAnalyticsView();
+        }
+        S.showToast(`Revoked all trusted browsers (epoch v${nextEpoch})`);
+      }
+      return true;
+    } catch {
+      S.showToast('Could not reach Edge Relay to revoke browsers.');
       return false;
     } finally {
       fleetTotpBusy = false;
@@ -6139,6 +6313,9 @@
         signal: ctrl.signal
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && await maybeHandleEdgeHttpAuthError(res, data)) {
+        return null;
+      }
       if (!res.ok || !data?.ok || !data?.code) {
         S.showToast(data?.error || 'Could not generate 6-digit code');
         return null;
@@ -6957,6 +7134,8 @@
     encryptTheoFleetQrUri,
     enrollFleetAuthenticatorQr,
     fetchFleetTotpStatus,
+    handleBrowserTrustRevoked,
+    revokeFleetTrustedBrowsers,
     fetchInlineImagePreview,
     fetchPairingInfoFromBridge,
     fetchThreadDetail,

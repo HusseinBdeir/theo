@@ -578,6 +578,9 @@
         port: Number(obj.p || obj.port || 4318) || 4318
       };
     } catch {
+      if (/^bt1\.theo\.\d+\.\d+\.\d+\.[a-f0-9]{64}$/i.test(token)) {
+        return { cloudUrl: '', cloudKey: '', edgeAccessKey: token, edgeRelayUrl: '', port: 4318 };
+      }
       if (/^[a-fA-F0-9]{32,128}$/.test(token)) {
         return { cloudUrl: '', cloudKey: '', edgeAccessKey: token, edgeRelayUrl: '', port: 4318 };
       }
@@ -595,6 +598,10 @@
     }
     if (parsed.edgeAccessKey) {
       prefs.edgeAccessKey = parsed.edgeAccessKey;
+      if (String(parsed.edgeAccessKey).startsWith('bt1.') && !parsed.cloudKey) {
+        prefs.cloudKey = '';
+        prefs.cloudUrl = '';
+      }
     } else if (parsed.cloudKey) {
       prefs.edgeAccessKey = '';
     }
@@ -6947,6 +6954,11 @@
         return;
       }
 
+      if (e.target.closest('#btn-revoke-fleet-browsers')) {
+        await S.revokeFleetTrustedBrowsers();
+        return;
+      }
+
       if (e.target.closest('#btn-revoke-fleet-totp')) {
         await S.revokeFleetAuthenticator('all');
         return;
@@ -8462,7 +8474,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=153', { updateViaCache: 'none' })
+        .register('sw.js?v=154', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
