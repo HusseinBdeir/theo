@@ -326,13 +326,23 @@ function buildParityFixture(now = Date.now()) {
     }
   ];
 
+  const parityHostPower = {
+    onBattery: false,
+    batteryPct: 84,
+    quietHost: false,
+    quietUpdatedAt: now - 300000,
+    quietExpiresAt: 0,
+    quietExpirySupported: true
+  };
+
   const statePayload = {
     generatedAt: now,
     bridge: { active: true, attachFailed: false, reload: false, message: '', skipMessage: '' },
-    device: { id: 'parity-host', name: 'Workstation', role: 'primary' },
+    hostPower: { ...parityHostPower },
+    device: { id: 'parity-host', name: 'Workstation', role: 'primary', hostPower: { ...parityHostPower } },
     connection: { hostname: 'WORKSTATION', localPort: 4318, edgeConnected: true },
     devices: [
-      { id: 'parity-host', name: 'Workstation', online: true, lastSeenAt: now, sessionCount: rows.length }
+      { id: 'parity-host', name: 'Workstation', online: true, local: true, lastSeenAt: now, sessionCount: rows.length, hostPower: { ...parityHostPower } }
     ],
     providers,
     accountOrder: [
@@ -779,6 +789,39 @@ async function runParity() {
       const pwaProvBar = pd.getElementById('ide-provider-bar');
       const pwaProvTabs = [...pd.querySelectorAll('#ide-provider-bar .ide-provider-tab')];
 
+      // Account & Usage single-line header + Quiet pill parity (Hub & PWA)
+      const hubAcctHdr = hd.querySelector('.section-header');
+      const hubAcctToggle = hubAcctHdr?.querySelector('.section-toggle[data-section="usage"]');
+      const hubAcctLabel = hubAcctToggle?.querySelector('.section-label');
+      const hubAcctActions = hubAcctHdr?.querySelector('.section-header-actions');
+      const hubAcctCount = hd.getElementById('accounts-count-pill');
+      const hubQuietBtn = hd.getElementById('quiet-host-btn');
+      const prevHubOverflowY = hd.documentElement.style.overflowY;
+      hd.documentElement.style.overflowY = 'scroll';
+      const hubAcctHdrH = hubAcctHdr ? Math.round(hubAcctHdr.getBoundingClientRect().height) : 0;
+      const hubAcctHdrWrapDelta =
+        hubAcctToggle && hubAcctActions
+          ? Math.abs(Math.round(hubAcctToggle.getBoundingClientRect().top) - Math.round(hubAcctActions.getBoundingClientRect().top))
+          : 99;
+      const hubAcctLabelClipped = hubAcctLabel ? hubAcctLabel.scrollWidth > hubAcctLabel.clientWidth + 1 : true;
+      const hubAcctCountHiddenOpen = !isShown(hubAcctCount);
+      hd.documentElement.style.overflowY = prevHubOverflowY;
+
+      const pwaAcctSec = pd.getElementById('ide-sec-accounts');
+      const pwaAcctSum = pwaAcctSec?.querySelector(':scope > summary.ide-side-summary');
+      const pwaAcctLeft = pwaAcctSum?.querySelector('.ide-side-summary-left');
+      const pwaAcctLabel = pwaAcctLeft?.querySelector('span:not(.ide-chevron):not(.ide-side-count)');
+      const pwaAcctRight = pwaAcctSum?.querySelector('.ide-side-summary-right');
+      const pwaAcctCount = pd.getElementById('ide-accounts-count');
+      const pwaQuietBtn = pd.getElementById('ide-quiet-host-btn');
+      const pwaAcctHdrH = pwaAcctSum ? Math.round(pwaAcctSum.getBoundingClientRect().height) : 0;
+      const pwaAcctHdrWrapDelta =
+        pwaAcctLeft && pwaAcctRight
+          ? Math.abs(Math.round(pwaAcctLeft.getBoundingClientRect().top) - Math.round(pwaAcctRight.getBoundingClientRect().top))
+          : 99;
+      const pwaAcctLabelClipped = pwaAcctLabel ? pwaAcctLabel.scrollWidth > pwaAcctLabel.clientWidth + 1 : true;
+      const pwaAcctCountHiddenOpen = !isShown(pwaAcctCount);
+
       const searchActionsEl = hd.querySelector('.search-actions');
       const hubToolbarBtns = ['filter-button', 'active-toggle', 'smart-fold-toggle', 'new-group'].map((id) => hd.getElementById(id));
       const hubToolbarTops = hubToolbarBtns.filter(Boolean).map((b) => Math.round(b.getBoundingClientRect().top));
@@ -947,7 +990,7 @@ async function runParity() {
         hubMoveGrp.style.display = prevDisp;
       }
 
-      return {
+      const out = {
         hubSidebarBg,
         pwaSidebarBg,
         sidebarBgDiff: maxRgbDiff(hubSidebarBg, pwaSidebarBg),
@@ -1012,6 +1055,26 @@ async function runParity() {
         acctPillHeights,
         hubMoveDisplayRest,
         hubMoveHdrShift: hubMoveHdrHRest >= 0 && hubMoveHdrHHover >= 0 ? Math.abs(hubMoveHdrHHover - hubMoveHdrHRest) : 99,
+        hubAcctHdrH,
+        hubAcctHdrWrapDelta,
+        hubAcctLabelClipped,
+        hubAcctCountHiddenOpen,
+        hubAcctCountShownClosed: false,
+        hubQuietShown: isShown(hubQuietBtn),
+        hubQuietHasSvg: Boolean(hubQuietBtn && hubQuietBtn.querySelector('svg.quiet-ico')),
+        hubQuietText: (hubQuietBtn?.textContent || '').replace(/\s+/g, ' ').trim(),
+        hubQuietTip: String(hubQuietBtn?.dataset?.tip || ''),
+        hubQuietHasTitle: Boolean(hubQuietBtn && hubQuietBtn.hasAttribute('title')),
+        pwaAcctHdrH,
+        pwaAcctHdrWrapDelta,
+        pwaAcctLabelClipped,
+        pwaAcctCountHiddenOpen,
+        pwaAcctCountShownClosed: false,
+        pwaQuietShown: isShown(pwaQuietBtn),
+        pwaQuietHasSvg: Boolean(pwaQuietBtn && pwaQuietBtn.querySelector('svg.quiet-ico')),
+        pwaQuietText: (pwaQuietBtn?.textContent || '').replace(/\s+/g, ' ').trim(),
+        pwaQuietTip: String(pwaQuietBtn?.dataset?.microTip || ''),
+        pwaQuietHasTitle: Boolean(pwaQuietBtn && pwaQuietBtn.hasAttribute('title')),
         userTurnMetaCount,
         userFootBelow,
         userInlineCodeCount,
@@ -1030,6 +1093,13 @@ async function runParity() {
         mentionInFooterLeft,
         slashInFooterLeft
       };
+      if (hubAcctToggle) hubAcctToggle.click();
+      out.hubAcctCountShownClosed = isShown(hd.getElementById('accounts-count-pill'));
+      if (hubAcctToggle) hubAcctToggle.click();
+      if (pwaAcctSec) pwaAcctSec.open = false;
+      out.pwaAcctCountShownClosed = isShown(pd.getElementById('ide-accounts-count'));
+      if (pwaAcctSec) pwaAcctSec.open = true;
+      return out;
     })()`);
 
     function validateParity(r) {
@@ -1058,6 +1128,26 @@ async function runParity() {
       assert.strictEqual(r.pwaGrpH, 26, `PWA group header must be 26px (got ${r.pwaGrpH})`);
       assert.strictEqual(r.hubTaskH, 26, `Hub side-task row must be 26px (got ${r.hubTaskH})`);
       assert.strictEqual(r.pwaTaskH, 26, `PWA side-task row must be 26px (got ${r.pwaTaskH})`);
+      assert.strictEqual(r.hubAcctHdrH, 26, `Hub Account & usage header must stay one 26px line (got ${r.hubAcctHdrH})`);
+      assert.ok(r.hubAcctHdrWrapDelta <= 2, `Hub Account & usage header wrapped onto two lines (delta=${r.hubAcctHdrWrapDelta}px)`);
+      assert.strictEqual(r.hubAcctLabelClipped, false, 'Hub ACCOUNT & USAGE label must not clip with scrollbar');
+      assert.strictEqual(r.hubAcctCountHiddenOpen, true, 'Hub #accounts-count-pill must be hidden while expanded');
+      assert.strictEqual(r.hubAcctCountShownClosed, true, 'Hub #accounts-count-pill must show while collapsed');
+      assert.strictEqual(r.hubQuietShown, true, 'Hub #quiet-host-btn must be visible');
+      assert.strictEqual(r.hubQuietHasSvg, true, 'Hub #quiet-host-btn must contain svg.quiet-ico');
+      assert.strictEqual(r.hubQuietText, 'Quiet', `Hub #quiet-host-btn must render compact "Quiet" (got "${r.hubQuietText}")`);
+      assert.ok(r.hubQuietTip.includes('AC 84%'), `Hub #quiet-host-btn tip must keep AC 84% (got "${r.hubQuietTip}")`);
+      assert.strictEqual(r.hubQuietHasTitle, false, 'Hub #quiet-host-btn must not use native title=');
+      assert.strictEqual(r.pwaAcctHdrH, 28, `PWA Account & Usage header must stay one 28px line (got ${r.pwaAcctHdrH})`);
+      assert.ok(r.pwaAcctHdrWrapDelta <= 2, `PWA Account & Usage header wrapped onto two lines (delta=${r.pwaAcctHdrWrapDelta}px)`);
+      assert.strictEqual(r.pwaAcctLabelClipped, false, 'PWA ACCOUNT & USAGE label must not clip');
+      assert.strictEqual(r.pwaAcctCountHiddenOpen, true, 'PWA #ide-accounts-count must be hidden while expanded');
+      assert.strictEqual(r.pwaAcctCountShownClosed, true, 'PWA #ide-accounts-count must show while collapsed');
+      assert.strictEqual(r.pwaQuietShown, true, 'PWA #ide-quiet-host-btn must be visible');
+      assert.strictEqual(r.pwaQuietHasSvg, true, 'PWA #ide-quiet-host-btn must contain svg.quiet-ico');
+      assert.strictEqual(r.pwaQuietText, 'Quiet', `PWA #ide-quiet-host-btn must render compact "Quiet" (got "${r.pwaQuietText}")`);
+      assert.ok(r.pwaQuietTip.includes('AC 84%'), `PWA #ide-quiet-host-btn micro-tip must keep AC 84% (got "${r.pwaQuietTip}")`);
+      assert.strictEqual(r.pwaQuietHasTitle, false, 'PWA #ide-quiet-host-btn must not use native title=');
       assert.strictEqual(r.pwaProvBarVisible, true, 'Provider bar must be visible when both providers have sessions');
       assert.strictEqual(r.pwaProvTabsCount, 3, 'Provider bar must show 3 tabs (All, Antigravity, Claude)');
       assert.strictEqual(r.pwaProvTabH, r.hubProvTabH, `PWA provider tab height must match Hub (${r.pwaProvTabH} vs ${r.hubProvTabH})`);
@@ -1162,12 +1252,22 @@ async function runParity() {
       const clippedNicks = [...hd.querySelectorAll('#account-cards-list .account-nick-text')]
         .filter((el) => el.scrollWidth > el.clientWidth)
         .map((el) => ({ text: el.textContent, scrollW: el.scrollWidth, clientW: el.clientWidth }));
+      const acctHdr = hd.querySelector('.section-header');
+      const acctTgl = acctHdr?.querySelector('.section-toggle[data-section="usage"]');
+      const acctActs = acctHdr?.querySelector('.section-header-actions');
+      const acctHdrH = acctHdr ? Math.round(acctHdr.getBoundingClientRect().height) : 0;
+      const acctWrapDelta =
+        acctTgl && acctActs
+          ? Math.abs(Math.round(acctTgl.getBoundingClientRect().top) - Math.round(acctActs.getBoundingClientRect().top))
+          : 99;
       const result = {
         tops,
         scrollX,
         docScrollX,
         activeText,
-        clippedNicks
+        clippedNicks,
+        acctHdrH,
+        acctWrapDelta
       };
       fh.style.width = origW;
       await new Promise((r) => setTimeout(r, 50));
@@ -1182,6 +1282,34 @@ async function runParity() {
     assert.strictEqual(narrowToolbarCheck.docScrollX, false, 'Narrow 240px Hub sidebar must not overflow horizontally');
     assert.strictEqual(narrowToolbarCheck.activeText, 'Active · 2', `Narrow 240px Hub toolbar must show "Active · 2" (got "${narrowToolbarCheck.activeText}")`);
     assert.deepStrictEqual(narrowToolbarCheck.clippedNicks, [], `240px narrow Hub sidebar must fit 8-char account pills without clipping: ${JSON.stringify(narrowToolbarCheck.clippedNicks)}`);
+    assert.strictEqual(narrowToolbarCheck.acctHdrH, 26, `Narrow 240px Hub Account & usage header must stay 26px (got ${narrowToolbarCheck.acctHdrH})`);
+    assert.ok(narrowToolbarCheck.acctWrapDelta <= 2, `Narrow 240px Hub Account & usage header must not wrap (delta=${narrowToolbarCheck.acctWrapDelta})`);
+
+    // Verify clicking #ide-quiet-host-btn toggles Quiet Host without collapsing #ide-sec-accounts
+    const pwaQuietClickCheck = await evalJs(`(async () => {
+      const pd = document.getElementById('frame-pwa').contentDocument;
+      const sec = pd.getElementById('ide-sec-accounts');
+      const btn = pd.getElementById('ide-quiet-host-btn');
+      if (!sec || !btn) return { found: false };
+      const openBefore = sec.open;
+      const pressedBefore = btn.getAttribute('aria-pressed');
+      btn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const openAfterOn = sec.open;
+      const pressedAfterOn = btn.getAttribute('aria-pressed');
+      btn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const openAfterOff = sec.open;
+      const pressedAfterOff = btn.getAttribute('aria-pressed');
+      return { found: true, openBefore, pressedBefore, openAfterOn, pressedAfterOn, openAfterOff, pressedAfterOff };
+    })()`);
+    assert.strictEqual(pwaQuietClickCheck.found, true, '#ide-quiet-host-btn must exist for click verification');
+    assert.strictEqual(pwaQuietClickCheck.openBefore, true, '#ide-sec-accounts starts open');
+    assert.strictEqual(pwaQuietClickCheck.pressedBefore, 'false', '#ide-quiet-host-btn starts unpressed');
+    assert.strictEqual(pwaQuietClickCheck.openAfterOn, true, 'Clicking #ide-quiet-host-btn must keep #ide-sec-accounts open');
+    assert.strictEqual(pwaQuietClickCheck.pressedAfterOn, 'true', 'Clicking #ide-quiet-host-btn must toggle aria-pressed="true"');
+    assert.strictEqual(pwaQuietClickCheck.openAfterOff, true, 'Second click on #ide-quiet-host-btn must keep #ide-sec-accounts open');
+    assert.strictEqual(pwaQuietClickCheck.pressedAfterOff, 'false', 'Second click on #ide-quiet-host-btn must restore aria-pressed="false"');
 
     // Verify in-place DOM preservation when switching editor tabs (no innerHTML tear-down)
     const tabReuseCheck = await evalJs(`(async () => {
@@ -1516,6 +1644,7 @@ async function runParity() {
     // Negative planted-regression self-tests (ensuring parity checks cannot silently pass on broken DOM)
     const plantedChecks = [
       ['wrapped Hub search-actions toolbar', { ...report, hubToolbarTops: [report.hubToolbarTops[0], report.hubToolbarTops[0], report.hubToolbarTops[0] + 28, report.hubToolbarTops[0] + 28] }],
+      ['wrapped Hub Account & usage section header', { ...report, hubAcctHdrH: 52, hubAcctHdrWrapDelta: 26 }],
       ['wrapped filter chips', { ...report, filterChips: [...report.filterChips.slice(0, 5), { text: 'Archived', top: report.filterChips[0].top + 26, right: report.filterChips[5].right, bottom: report.filterChips[0].top + 48 }] }],
       ['horizontally clipped filter chip', { ...report, filterStripScrollX: true }],
       ['missing footer label', { ...report, footBtns: report.footBtns.map((f, i) => (i === 0 ? { ...f, lblVisible: false } : f)) }],

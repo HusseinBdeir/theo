@@ -3461,6 +3461,39 @@
     const hide3pSide = S.isThirdPartyQuotaHidden();
     const has3pSide = S.hasAnyAntigravityThirdPartyBars();
     const side3pPill = S.$('ide-toggle-3p-pill');
+    const sideQuietBtn = S.$('ide-quiet-host-btn');
+    if (sideQuietBtn) {
+      const fleet = S.getUnifiedFleetDevices ? S.getUnifiedFleetDevices() : [];
+      const devFilter =
+        S.prefs?.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+          ? S.prefs.selectedDeviceFilter
+          : '';
+      const targetHost =
+        (devFilter ? fleet.find((d) => d && d.id === devFilter) : null) ||
+        fleet.find((d) => d && d.local && d.hostPower) ||
+        fleet.find((d) => d && d.online && d.hostPower) ||
+        fleet.find((d) => d && d.hostPower) ||
+        null;
+      if (targetHost?.id && targetHost?.hostPower) {
+        const qOn = Boolean(S.getEffectiveQuietHostInfo?.(targetHost)?.quietHost);
+        const onBatt = Boolean(targetHost.hostPower?.onBattery);
+        const qLabel = S.quietPillLabel ? S.quietPillLabel(targetHost, 'sidebar') : 'Quiet';
+        sideQuietBtn.hidden = false;
+        sideQuietBtn.dataset.quietToggle = targetHost.id;
+        sideQuietBtn.setAttribute('aria-pressed', qOn ? 'true' : 'false');
+        sideQuietBtn.classList.toggle('active', qOn);
+        sideQuietBtn.classList.toggle('is-battery', onBatt);
+        sideQuietBtn.setAttribute('aria-label', S.quietPillAria ? S.quietPillAria(targetHost) : 'Toggle Quiet Host');
+        sideQuietBtn.dataset.microTip = S.quietSidebarTip ? S.quietSidebarTip(targetHost) : '';
+        const qTxtEl = sideQuietBtn.querySelector?.('.quiet-pill-text');
+        if (qTxtEl) qTxtEl.textContent = qLabel;
+        else sideQuietBtn.textContent = qLabel;
+      } else {
+        sideQuietBtn.hidden = true;
+        sideQuietBtn.dataset.quietToggle = '';
+        delete sideQuietBtn.dataset.microTip;
+      }
+    }
     if (accountsEl) {
       const { ordered, sameProvCounts } = S.getOrderedPulseQuotaCards();
       const signedInCards = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));

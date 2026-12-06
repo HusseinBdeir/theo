@@ -13655,9 +13655,9 @@ html[data-theme="dark"] .btn-approve {
     white-space: nowrap;
   }
 
-  /* The cards below already show how many accounts there are; without the count the header
-     keeps its three actions on one line even when the sidebar shows a scrollbar. */
-  #ide-accounts-count {
+  /* The cards below already show how many accounts there are; without the count when expanded the header
+     keeps all actions on one line even when the sidebar shows a scrollbar. */
+  #ide-sec-accounts[open] #ide-accounts-count {
     display: none;
   }
 
@@ -14158,11 +14158,79 @@ html[data-theme="dark"] .btn-approve {
     color: var(--text-secondary);
   }
 
+  #ide-sec-accounts > .ide-side-summary {
+    padding: 0 6px;
+    gap: 4px;
+    letter-spacing: 0.02em;
+  }
+
+  #ide-sec-accounts .ide-side-summary-left {
+    gap: 3px;
+  }
+
+  #ide-sec-accounts .ide-chevron svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  #ide-sec-accounts .ide-side-summary-right {
+    gap: 4px;
+  }
+
+  .ide-side-summary #ide-quiet-host-btn {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 5px;
+    gap: 2px;
+    border-radius: var(--r-pill);
+    background: var(--tint-1);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .ide-side-summary #ide-quiet-host-btn .quiet-ico {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+  }
+
+  .ide-side-summary #ide-quiet-host-btn:hover {
+    background: var(--tint-2);
+    border-color: var(--border-strong);
+    color: var(--text-heading);
+    text-decoration: none;
+  }
+
+  .ide-side-summary #ide-quiet-host-btn.is-battery:not(.active) {
+    border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+    color: var(--text-primary);
+  }
+
+  .ide-side-summary #ide-quiet-host-btn.active {
+    background: var(--amber-soft);
+    border-color: var(--amber);
+    color: var(--amber);
+  }
+
+  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn {
+    width: 20px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn .quiet-pill-text {
+    display: none;
+  }
+
   .ide-side-summary #ide-acct-add-btn {
     display: inline-flex;
     align-items: center;
     height: 20px;
-    padding: 0 6px;
+    padding: 0 5px;
     border-radius: var(--r-pill);
     background: var(--agy-soft);
     color: var(--steel);

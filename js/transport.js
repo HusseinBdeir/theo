@@ -808,7 +808,24 @@
     const on = Boolean(device?.hostPower?.quietHost);
     const left = quietHostLeftText(device);
     if (variant === 'modal') return on ? `Quiet ON${left ? ` · ${left}` : ''}` : 'Quiet';
+    if (variant === 'sidebar') {
+      if (on) return left || 'Quiet';
+      if (device?.hostPower?.onBattery) return formatHostPowerBadge(device) || 'Batt';
+      return 'Quiet';
+    }
     return on && left ? `Quiet ${left}` : 'Quiet';
+  }
+
+  function quietSidebarTip(device) {
+    const hp = device?.hostPower && typeof device.hostPower === 'object' ? device.hostPower : null;
+    if (!hp) return '';
+    const on = Boolean(getEffectiveQuietHostInfo(device).quietHost);
+    const left = quietHostLeftText(device);
+    const onBatt = Boolean(hp.onBattery);
+    const pwrLabel = formatHostPowerBadge(device) || (onBatt ? 'Batt' : 'AC');
+    return on
+      ? `Quiet Host active (${pwrLabel}, 1 browser lane / 1 light suite)${left ? `, ends by itself in ${left}` : ''}. A release already running keeps 1 lane until it finishes. Click to resume normal AC concurrency now.`
+      : `${onBatt ? 'On battery power' : 'On AC power'} (${pwrLabel}). Click for 2 h of Quiet Host 1-lane desk mode; it ends by itself.`;
   }
 
   function quietPillAria(device) {
@@ -829,14 +846,24 @@
     pills.forEach((btn) => {
       const dev = byId.get(btn.dataset.quietToggle || '');
       if (!dev) return;
+      const variant = btn.dataset.quietVariant || 'strip';
       const on = Boolean(dev.hostPower?.quietHost);
       if ((btn.getAttribute('aria-pressed') === 'true') !== on) {
         moved = true;
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         btn.classList.toggle('active', on);
       }
-      const label = quietPillLabel(dev, btn.dataset.quietVariant || 'strip');
-      if (btn.textContent !== label) btn.textContent = label;
+      if (variant === 'sidebar') {
+        btn.classList.toggle('is-battery', Boolean(dev.hostPower?.onBattery));
+        btn.dataset.microTip = quietSidebarTip(dev);
+      }
+      const label = quietPillLabel(dev, variant);
+      const txtEl = variant === 'sidebar' ? btn.querySelector?.('.quiet-pill-text') : null;
+      if (txtEl) {
+        if (txtEl.textContent !== label) txtEl.textContent = label;
+      } else if (btn.textContent !== label) {
+        btn.textContent = label;
+      }
       btn.setAttribute('aria-label', quietPillAria(dev));
     });
     return moved;
@@ -7298,6 +7325,7 @@
     getEffectiveQuietHostInfo,
     quietPillLabel,
     quietPillAria,
+    quietSidebarTip,
     quietHostLeftText,
     refreshQuietHostPills,
     getFleetStalledWtCount,
