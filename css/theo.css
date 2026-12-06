@@ -10326,7 +10326,7 @@ html[data-theme="light"] .sb-q-btn.primary {
 
 .ide-micro-tip {
   position: fixed;
-  z-index: 140;
+  z-index: 9600;
   pointer-events: none;
   padding: 3px 8px;
   border-radius: var(--r-sm);

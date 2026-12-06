@@ -23151,12 +23151,37 @@ async function main() {
         assert.ok(gestureCheck.zAfterPinch > gestureCheck.zBeforePinch, `2-pointer pinch must increase zoom (${gestureCheck.zBeforePinch} -> ${gestureCheck.zAfterPinch})`);
         assert.ok(gestureCheck.liftDelta <= 2, `Dropping 2->1 pinch finger must not jump diagram position (delta=${gestureCheck.liftDelta})`);
 
-        // 4. Escape closes lightbox; re-open via button; zIndex < pin-overlay; closeFloatingUiMenus & PIN lock teardown/guard
-        await evalJs(`(() => {
+        // 4. Keyboard leak guard (Ctrl+K blocked while modal open), backdrop click after pan/pinch closes lightbox, micro-tip zIndex > lightbox, Enter on stage opens once, closeFloatingUiMenus & PIN lock guard
+        const modalInteractions = await evalJs(`(() => {
+          const lb = document.getElementById('md-mermaid-lightbox');
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+          const cmdModalEl = document.getElementById('cmd-modal');
+          const cmdStayedClosed = Boolean(!cmdModalEl || cmdModalEl.hidden);
+
+          const tipEl = document.getElementById('ide-micro-tip');
+          const tipZ = tipEl ? Number(getComputedStyle(tipEl).zIndex || '0') : 0;
+          const lbZ = lb ? Number(getComputedStyle(lb).zIndex || '0') : 0;
+
+          // Backdrop click right after pan/pinch gesture must close the lightbox
+          lb.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 21, pointerType: 'mouse', button: 0 }));
+          lb.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          const closedByBackdropAfterPan = !document.getElementById('md-mermaid-lightbox');
+
+          // Keyboard Enter on .md-mermaid-stage opens lightbox cleanly once
+          const stage = document.querySelector('#chat-stream .md-mermaid-block .md-mermaid-stage[data-expand-mermaid="1"]');
+          stage?.focus();
+          stage?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          const openedByEnter = document.querySelectorAll('#md-mermaid-lightbox').length === 1;
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-          return true;
+          const closedByEscape = !document.getElementById('md-mermaid-lightbox');
+
+          return { cmdStayedClosed, tipZ, lbZ, closedByBackdropAfterPan, openedByEnter, closedByEscape };
         })()`);
-        await waitCond61(`!document.getElementById('md-mermaid-lightbox')`, 'Escape closes mermaid lightbox');
+        assert.strictEqual(modalInteractions.cmdStayedClosed, true, 'Ctrl+K must not open command palette behind Mermaid lightbox');
+        assert.ok(modalInteractions.tipZ > modalInteractions.lbZ, `.ide-micro-tip z-index (${modalInteractions.tipZ}) must exceed lightbox (${modalInteractions.lbZ})`);
+        assert.strictEqual(modalInteractions.closedByBackdropAfterPan, true, 'Backdrop click after pan/pinch must close Mermaid lightbox');
+        assert.strictEqual(modalInteractions.openedByEnter, true, 'Enter on .md-mermaid-stage must open single Mermaid lightbox');
+        assert.strictEqual(modalInteractions.closedByEscape, true, 'Escape must close Mermaid lightbox');
 
         const secCheck = await evalJs(`(() => {
           const btn = document.querySelector('#chat-stream .md-mermaid-block [data-expand-mermaid-btn="1"]');

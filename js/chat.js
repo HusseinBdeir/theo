@@ -4480,7 +4480,8 @@
       panX: 14,
       panY: 14,
       fitZoom: computeFitZoom(),
-      didGestureMove: false
+      didGestureMove: false,
+      downOnBackdrop: false
     };
 
     const clampPan = (px, py, z) => {
@@ -4564,6 +4565,7 @@
     const onPointerDown = (ev) => {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
       state.didGestureMove = false;
+      state.downOnBackdrop = false;
       activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (activePointers.size === 1) {
         gestureStartX = ev.clientX;
@@ -4674,8 +4676,15 @@
       }
     });
 
+    const onWrapPointerDown = (ev) => {
+      state.downOnBackdrop = ev.target === wrap;
+    };
+    wrap.addEventListener('pointerdown', onWrapPointerDown);
+
     wrap.addEventListener('click', (ev) => {
-      if (ev.target === wrap && !state.didGestureMove) {
+      const shouldClose = ev.target === wrap && state.downOnBackdrop;
+      state.downOnBackdrop = false;
+      if (shouldClose) {
         closeMermaidLightbox({ restoreFocus: true });
       }
     });
@@ -4688,36 +4697,50 @@
         closeMermaidLightbox({ restoreFocus: true });
         return;
       }
-      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        if (String(ev.key || '').toLowerCase() === 'k') {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        return;
+      }
       const tag = String(ev.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || ev.target?.isContentEditable) return;
       if (ev.key === '+' || ev.key === '=') {
         ev.preventDefault();
+        ev.stopPropagation();
         zoomAtViewportCenter(state.zoom * 1.25);
       } else if (ev.key === '-' || ev.key === '_') {
         ev.preventDefault();
+        ev.stopPropagation();
         zoomAtViewportCenter(state.zoom / 1.25);
       } else if (ev.key === '0') {
         ev.preventDefault();
+        ev.stopPropagation();
         zoomAtViewportCenter(1);
       } else if (ev.key === 'f' || ev.key === 'F') {
         ev.preventDefault();
+        ev.stopPropagation();
         state.fitZoom = computeFitZoom();
         centerAtZoom(state.fitZoom, false);
       } else if (ev.key === 'ArrowLeft') {
         ev.preventDefault();
+        ev.stopPropagation();
         state.panX += 48;
         applyTransform();
       } else if (ev.key === 'ArrowRight') {
         ev.preventDefault();
+        ev.stopPropagation();
         state.panX -= 48;
         applyTransform();
       } else if (ev.key === 'ArrowUp') {
         ev.preventDefault();
+        ev.stopPropagation();
         state.panY += 48;
         applyTransform();
       } else if (ev.key === 'ArrowDown') {
         ev.preventDefault();
+        ev.stopPropagation();
         state.panY -= 48;
         applyTransform();
       }
@@ -4734,6 +4757,7 @@
     activeMermaidLightboxCleanup = () => {
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onResize);
+      wrap.removeEventListener('pointerdown', onWrapPointerDown);
       viewport.removeEventListener('pointerdown', onPointerDown);
       viewport.removeEventListener('pointermove', onPointerMove);
       viewport.removeEventListener('pointerup', onPointerEnd);
@@ -4862,6 +4886,7 @@
       const blockEl = mmdStage.closest('.md-mermaid-block');
       if (!blockEl || blockEl.classList.contains('is-source')) return;
       ev.preventDefault();
+      ev.stopPropagation();
       openMermaidLightbox(blockEl, mmdStage);
     });
     document.addEventListener('click', (ev) => {

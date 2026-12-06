@@ -7951,6 +7951,7 @@
     });
     window.addEventListener('keydown', (e) => {
       if (isPinLocked()) return;
+      if (document.getElementById('md-mermaid-lightbox') || document.getElementById('md-img-lightbox')) return;
       if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
         if (e.key === 'Enter') {
           e.preventDefault();
