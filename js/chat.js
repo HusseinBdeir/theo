@@ -6445,7 +6445,9 @@
       }
 
       if (totalChosen === 0 && questions.some((q) => Array.isArray(q.options) && q.options.length > 0)) {
-        S.showToast('Tap one or more options above (or type a custom answer) first');
+        S.showToast(
+          isDialogCard ? 'Pick an answer first' : 'Tap one or more options above (or type a custom answer) first'
+        );
         return;
       }
 
