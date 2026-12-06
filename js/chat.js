@@ -12,6 +12,9 @@
   let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
   const mermaidSourceViewKeys = new Set();
+  let mermaidRenderSeq = 0;
+  let activeMermaidLightboxCleanup = null;
+  let activeMermaidTriggerEl = null;
   const openStepsCardKeys = new Set();
   const closedStepsCardKeys = new Set();
   const resolvedPlanArtifactKeys = new Set();
@@ -40,6 +43,7 @@
   const REUSE_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.3 7.3-2.9.6.6-2.9z"/><path d="M9.4 4.1l2.5 2.5"/></svg>';
   const EDIT_TURN_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2.5 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7.5"/></svg>';
   const WRAP_CODE_SVG = '<svg class="ui-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h8.5a2.2 2.2 0 1 1 0 4.4H8.2"/><path d="M9.8 10.8L8 12.4l1.8 1.6"/><path d="M2.5 12.4h3.2"/></svg>';
+  const EXPAND_MERMAID_SVG = '<svg class="ui-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.5 6.5M2.5 13.5l4-4"/></svg>';
   const CHAT_FIND_PREV_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>';
   const CHAT_FIND_NEXT_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
   const CHAT_FIND_CLOSE_SVG = '<svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -3568,7 +3572,7 @@
     return null;
   }
 
-  function renderLayeredGraphSvg(nodesMap, edges, dir = 'TD') {
+  function renderLayeredGraphSvg(nodesMap, edges, dir = 'TD', ariaLabel = 'Mermaid diagram') {
     const nodes = Array.from(nodesMap.values());
     if (!nodes.length) return null;
     const isHoriz = dir === 'LR' || dir === 'RL';
@@ -3652,7 +3656,8 @@
         maxH = Math.max(maxH, curY + padY - rowGap);
       }
     }
-    const defs = '<defs><marker id="theo-mmd-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--text-secondary)"/></marker></defs>';
+    const arrowId = `theo-mmd-arrow-${++mermaidRenderSeq}`;
+    const defs = `<defs><marker id="${arrowId}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--text-secondary)"/></marker></defs>`;
     const edgeParts = edges.map((e) => {
       const a = coords.get(e.from);
       const b = coords.get(e.to);
@@ -3666,7 +3671,7 @@
       const d = isHoriz ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
       const dashAttr = e.dashed ? ' stroke-dasharray="4 3"' : '';
       const sw = e.thick ? '2.2' : '1.4';
-      const markerAttr = e.noArrow ? '' : ' marker-end="url(#theo-mmd-arrow)"';
+      const markerAttr = e.noArrow ? '' : ` marker-end="url(#${arrowId})"`;
       const lblHtml = e.label ? `<rect x="${mx - Math.min(80, e.label.length * 3.6 + 8)}" y="${my - 9}" width="${Math.min(160, e.label.length * 7.2 + 16)}" height="18" rx="4" fill="var(--bg-obsidian)" stroke="var(--border-subtle)" stroke-width="1"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">${S.esc(e.label)}</text>` : '';
       return `<path d="${d}" fill="none" stroke="var(--text-secondary)" stroke-width="${sw}"${dashAttr}${markerAttr}/>${lblHtml}`;
     }).join('');
@@ -3686,7 +3691,7 @@
       const txtEl = n.label ? `<text x="${c.cx}" y="${c.cy + 4}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="500">${S.esc(n.label.slice(0, 28))}</text>` : '';
       return `${shapeEl}${txtEl}`;
     }).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${Math.ceil(maxH)}" width="${Math.ceil(maxW)}" height="${Math.ceil(maxH)}" role="img" aria-label="Mermaid diagram">${defs}${edgeParts}${nodeParts}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${Math.ceil(maxH)}" width="${Math.ceil(maxW)}" height="${Math.ceil(maxH)}" role="img" aria-label="${S.esc(ariaLabel)}">${defs}${edgeParts}${nodeParts}</svg>`;
   }
 
   function renderMermaidSequenceSvg(lines) {
@@ -3726,7 +3731,8 @@
     const w = Math.max(300, padX * 2 + (participants.length - 1) * colW + 120);
     const totalH = topY + boxH + msgs.length * rowH + 34;
     const xByPart = new Map(participants.map((p, idx) => [p.id, padX + 60 + idx * colW]));
-    const defs = '<defs><marker id="theo-seq-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--steel)"/></marker></defs>';
+    const seqArrowId = `theo-seq-arrow-${++mermaidRenderSeq}`;
+    const defs = `<defs><marker id="${seqArrowId}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8 z" fill="var(--steel)"/></marker></defs>`;
     const lifeHtml = participants.map((p) => {
       const cx = xByPart.get(p.id);
       return `<line x1="${cx}" y1="${topY + boxH}" x2="${cx}" y2="${totalH - 14}" stroke="var(--border-subtle)" stroke-dasharray="4 3" stroke-width="1.2"/><rect x="${cx - 56}" y="${topY}" width="112" height="${boxH}" rx="6" fill="var(--bg-ink)" stroke="var(--border-subtle)" stroke-width="1.3"/><text x="${cx}" y="${topY + 19}" text-anchor="middle" fill="var(--text-heading)" font-size="11.5" font-weight="600">${S.esc(p.label.slice(0, 18))}</text>`;
@@ -3737,10 +3743,10 @@
       const y = topY + boxH + 22 + idx * rowH;
       const dashed = m.arrow.startsWith('--') ? ' stroke-dasharray="4 3"' : '';
       if (x1 === x2) {
-        return `<path d="M ${x1} ${y - 6} h 32 v 16 h -32" fill="none" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#theo-seq-arrow)"/><text x="${x1 + 36}" y="${y + 5}" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 32))}</text>`;
+        return `<path d="M ${x1} ${y - 6} h 32 v 16 h -32" fill="none" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#${seqArrowId})"/><text x="${x1 + 36}" y="${y + 5}" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 32))}</text>`;
       }
       const midX = (x1 + x2) / 2;
-      return `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#theo-seq-arrow)"/><text x="${midX}" y="${y - 6}" text-anchor="middle" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 34))}</text>`;
+      return `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="var(--steel)" stroke-width="1.4"${dashed} marker-end="url(#${seqArrowId})"/><text x="${midX}" y="${y - 6}" text-anchor="middle" fill="var(--text-primary)" font-size="11">${S.esc(m.text.slice(0, 34))}</text>`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${totalH}" width="${w}" height="${totalH}" role="img" aria-label="Sequence diagram">${defs}${lifeHtml}${msgHtml}</svg>`;
   }
@@ -3871,7 +3877,7 @@
         const lone = parseMermaidNodeExpr(line);
         if (lone) upsertNode(lone);
       }
-      return nodesMap.size ? renderLayeredGraphSvg(nodesMap, edges, dir) : null;
+      return nodesMap.size ? renderLayeredGraphSvg(nodesMap, edges, dir, head.startsWith('statediagram') ? 'State diagram' : 'Flowchart') : null;
     }
     return null;
   }
@@ -3909,7 +3915,7 @@
       const mmdSvg = renderMermaidDiagramSvg(trimmedCode);
       if (mmdSvg) {
         const showSource = mermaidSourceViewKeys.has(codeKey);
-        return `<div class="md-code-block md-mermaid-block${showSource ? ' is-source' : ''}" data-code-lang="mermaid" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">mermaid</span><div class="md-code-actions"><button type="button" class="md-mermaid-mode-btn${!showSource ? ' active' : ''}" data-mermaid-view="diagram" aria-pressed="${!showSource ? 'true' : 'false'}">Diagram</button><button type="button" class="md-mermaid-mode-btn${showSource ? ' active' : ''}" data-mermaid-view="source" aria-pressed="${showSource ? 'true' : 'false'}">Source</button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><div class="md-mermaid-stage">${mmdSvg}</div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
+        return `<div class="md-code-block md-mermaid-block${showSource ? ' is-source' : ''}" data-code-lang="mermaid" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">mermaid</span><div class="md-code-actions"><button type="button" class="md-mermaid-mode-btn${!showSource ? ' active' : ''}" data-mermaid-view="diagram" aria-pressed="${!showSource ? 'true' : 'false'}">Diagram</button><button type="button" class="md-mermaid-mode-btn${showSource ? ' active' : ''}" data-mermaid-view="source" aria-pressed="${showSource ? 'true' : 'false'}">Source</button><button type="button" class="md-mermaid-expand-btn" data-expand-mermaid-btn="1" data-micro-tip="Expand diagram" aria-label="Expand diagram">${EXPAND_MERMAID_SVG}</button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><div class="md-mermaid-stage" data-expand-mermaid="1" role="button" tabindex="0" aria-label="Expand diagram">${mmdSvg}</div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
       }
     }
     const isWrapped = wrappedCodeBlockKeys.has(codeKey);
@@ -4312,8 +4318,440 @@
     }
   }
 
+  function closeMermaidLightbox(opts = {}) {
+    if (typeof activeMermaidLightboxCleanup === 'function') {
+      const cleanup = activeMermaidLightboxCleanup;
+      activeMermaidLightboxCleanup = null;
+      try {
+        cleanup();
+      } catch {}
+    }
+    const el = document.getElementById('md-mermaid-lightbox');
+    if (el && el.parentNode) {
+      el.parentNode.removeChild(el);
+    }
+    const trig = activeMermaidTriggerEl;
+    activeMermaidTriggerEl = null;
+    if (opts?.restoreFocus && trig && trig.isConnected && !S.isPinLocked?.()) {
+      try {
+        trig.focus({ preventScroll: true });
+      } catch {}
+    }
+  }
+
+  function cloneMermaidSvgForLightbox(srcSvg) {
+    const vbAttr = String(srcSvg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const vbW = vbAttr.length >= 4 && Number.isFinite(vbAttr[2]) && vbAttr[2] > 0 ? vbAttr[2] : 0;
+    const vbH = vbAttr.length >= 4 && Number.isFinite(vbAttr[3]) && vbAttr[3] > 0 ? vbAttr[3] : 0;
+    const attrW = Number(srcSvg.getAttribute('width'));
+    const attrH = Number(srcSvg.getAttribute('height'));
+    const natW = Math.max(40, vbW || (Number.isFinite(attrW) && attrW > 0 ? attrW : 400));
+    const natH = Math.max(40, vbH || (Number.isFinite(attrH) && attrH > 0 ? attrH : 240));
+
+    const svgClone = srcSvg.cloneNode(true);
+    svgClone.querySelectorAll('script, foreignObject').forEach((n) => n.remove());
+    const idMap = new Map();
+    const walkEls = [svgClone, ...svgClone.querySelectorAll('*')];
+    for (const el of walkEls) {
+      for (const attr of Array.from(el.attributes || [])) {
+        if (/^on/i.test(attr.name)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      const oldId = el.getAttribute('id');
+      if (oldId) {
+        const nextId = `${oldId}-lb`;
+        idMap.set(oldId, nextId);
+        el.setAttribute('id', nextId);
+      }
+    }
+    if (idMap.size > 0) {
+      for (const el of walkEls) {
+        for (const attr of Array.from(el.attributes || [])) {
+          let val = attr.value;
+          if (!val) continue;
+          let changed = false;
+          for (const [oldId, nextId] of idMap) {
+            if (val.includes(`#${oldId}`)) {
+              const escaped = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              val = val
+                .replace(new RegExp(`url\\(#${escaped}\\)`, 'g'), `url(#${nextId})`)
+                .replace(new RegExp(`^#${escaped}$`, 'g'), `#${nextId}`);
+              changed = true;
+            }
+          }
+          if (changed) el.setAttribute(attr.name, val);
+        }
+      }
+    }
+    svgClone.setAttribute('width', String(natW));
+    svgClone.setAttribute('height', String(natH));
+    svgClone.classList.add('md-mermaid-lightbox-svg');
+    return { svgClone, natW, natH };
+  }
+
+  function openMermaidLightbox(blockEl, triggerEl = null) {
+    if (!blockEl || S.isPinLocked?.()) return false;
+    const srcSvg = blockEl.querySelector('.md-mermaid-stage > svg');
+    if (!srcSvg) return false;
+
+    S.closeFloatingUiMenus?.();
+    closeInlineImageLightbox();
+    closeMermaidLightbox();
+    activeMermaidTriggerEl =
+      triggerEl ||
+      blockEl.querySelector('.md-mermaid-expand-btn') ||
+      blockEl.querySelector('.md-mermaid-stage');
+
+    const { svgClone, natW, natH } = cloneMermaidSvgForLightbox(srcSvg);
+    const caption = String(srcSvg.getAttribute('aria-label') || 'Mermaid diagram').trim() || 'Mermaid diagram';
+
+    const wrap = document.createElement('div');
+    wrap.id = 'md-mermaid-lightbox';
+    wrap.className = 'md-mermaid-lightbox';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', `${caption} viewer`);
+
+    const head = document.createElement('div');
+    head.className = 'md-mermaid-lightbox-head';
+    const capEl = document.createElement('div');
+    capEl.className = 'md-mermaid-lightbox-cap';
+    capEl.textContent = caption;
+
+    const controls = document.createElement('div');
+    controls.className = 'md-mermaid-lightbox-controls';
+
+    const mkBtn = (cls, text, zoomAction, tip, aria) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = cls;
+      if (zoomAction) b.setAttribute('data-mmd-zoom', zoomAction);
+      b.setAttribute('data-micro-tip', tip);
+      b.setAttribute('aria-label', aria);
+      b.textContent = text;
+      return b;
+    };
+
+    const outBtn = mkBtn('md-mermaid-lb-btn', '−', 'out', 'Zoom out', 'Zoom out');
+    const pctBtn = mkBtn('md-mermaid-lb-pct tabular', '100%', '100', 'Reset zoom to 100%', 'Reset zoom to 100%');
+    const inBtn = mkBtn('md-mermaid-lb-btn', '+', 'in', 'Zoom in', 'Zoom in');
+    const fitBtn = mkBtn('md-mermaid-lb-fit', 'Fit', 'fit', 'Fit diagram to screen', 'Fit diagram to screen');
+    const closeBtn = mkBtn('md-mermaid-lb-close', '✕', '', 'Close preview', 'Close diagram preview');
+    closeBtn.setAttribute('data-mmd-lightbox-close', '1');
+
+    controls.appendChild(outBtn);
+    controls.appendChild(pctBtn);
+    controls.appendChild(inBtn);
+    controls.appendChild(fitBtn);
+    controls.appendChild(closeBtn);
+    head.appendChild(capEl);
+    head.appendChild(controls);
+
+    const viewport = document.createElement('div');
+    viewport.className = 'md-mermaid-lightbox-viewport';
+    viewport.setAttribute('data-mmd-viewport', '1');
+    const canvas = document.createElement('div');
+    canvas.className = 'md-mermaid-lightbox-canvas';
+    canvas.setAttribute('data-mmd-canvas', '1');
+    canvas.appendChild(svgClone);
+    viewport.appendChild(canvas);
+
+    wrap.appendChild(head);
+    wrap.appendChild(viewport);
+    document.body.appendChild(wrap);
+
+    const MIN_ZOOM = 0.2;
+    const MAX_ZOOM = 4.0;
+    const clampZoom = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(z) || 1));
+
+    const getViewportSize = () => ({
+      vpW: Math.max(120, viewport.clientWidth || ((window.innerWidth || 390) - 24)),
+      vpH: Math.max(120, viewport.clientHeight || ((window.innerHeight || 600) - 76))
+    });
+
+    const computeFitZoom = () => {
+      const { vpW, vpH } = getViewportSize();
+      return clampZoom(Math.min((vpW - 28) / natW, (vpH - 28) / natH, 1.5));
+    };
+
+    const state = {
+      zoom: 1,
+      panX: 14,
+      panY: 14,
+      fitZoom: computeFitZoom(),
+      didGestureMove: false
+    };
+
+    const clampPan = (px, py, z) => {
+      const { vpW, vpH } = getViewportSize();
+      const scaledW = natW * z;
+      const scaledH = natH * z;
+      const keepX = Math.min(64, Math.max(28, scaledW * 0.25));
+      const keepY = Math.min(64, Math.max(28, scaledH * 0.25));
+      const minX = keepX - scaledW;
+      const maxX = vpW - keepX;
+      const minY = keepY - scaledH;
+      const maxY = vpH - keepY;
+      return {
+        x: minX <= maxX ? Math.max(minX, Math.min(maxX, px)) : Math.round((vpW - scaledW) / 2),
+        y: minY <= maxY ? Math.max(minY, Math.min(maxY, py)) : Math.round((vpH - scaledH) / 2)
+      };
+    };
+
+    const applyTransform = () => {
+      const clamped = clampPan(state.panX, state.panY, state.zoom);
+      state.panX = clamped.x;
+      state.panY = clamped.y;
+      canvas.style.transform = `translate(${Math.round(state.panX * 100) / 100}px, ${Math.round(state.panY * 100) / 100}px) scale(${Math.round(state.zoom * 10000) / 10000})`;
+      const pct = Math.round(state.zoom * 100);
+      wrap.dataset.zoomPct = String(pct);
+      pctBtn.textContent = `${pct}%`;
+      outBtn.disabled = state.zoom <= MIN_ZOOM + 0.01;
+      inBtn.disabled = state.zoom >= MAX_ZOOM - 0.01;
+    };
+
+    const centerAtZoom = (targetZoom, alignStartIfOverflow = false) => {
+      const z = clampZoom(targetZoom);
+      const { vpW, vpH } = getViewportSize();
+      const scaledW = natW * z;
+      const scaledH = natH * z;
+      state.zoom = z;
+      state.panX = alignStartIfOverflow && scaledW > vpW - 28 ? 14 : Math.round((vpW - scaledW) / 2);
+      state.panY = alignStartIfOverflow && scaledH > vpH - 28 ? 14 : Math.round((vpH - scaledH) / 2);
+      applyTransform();
+    };
+
+    const zoomAtClientPoint = (targetZoom, clientX, clientY) => {
+      const nextZoom = clampZoom(targetZoom);
+      const rect = viewport.getBoundingClientRect();
+      const fx = Number.isFinite(clientX) ? clientX - rect.left : rect.width / 2;
+      const fy = Number.isFinite(clientY) ? clientY - rect.top : rect.height / 2;
+      const dx = (fx - state.panX) / state.zoom;
+      const dy = (fy - state.panY) / state.zoom;
+      state.zoom = nextZoom;
+      state.panX = fx - dx * nextZoom;
+      state.panY = fy - dy * nextZoom;
+      applyTransform();
+    };
+
+    const zoomAtViewportCenter = (targetZoom) => {
+      const rect = viewport.getBoundingClientRect();
+      zoomAtClientPoint(targetZoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    };
+
+    if (state.fitZoom < 0.75) {
+      centerAtZoom(1, true);
+    } else {
+      centerAtZoom(Math.min(state.fitZoom, 1.15), false);
+    }
+
+    const activePointers = new Map();
+    let gestureStartX = 0;
+    let gestureStartY = 0;
+
+    const getTwoPointerStats = () => {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return null;
+      const [a, b] = pts;
+      return {
+        mx: (a.x + b.x) / 2,
+        my: (a.y + b.y) / 2,
+        dist: Math.hypot(b.x - a.x, b.y - a.y)
+      };
+    };
+
+    const onPointerDown = (ev) => {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      state.didGestureMove = false;
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (activePointers.size === 1) {
+        gestureStartX = ev.clientX;
+        gestureStartY = ev.clientY;
+      }
+      try {
+        viewport.setPointerCapture?.(ev.pointerId);
+      } catch {}
+    };
+
+    const onPointerMove = (ev) => {
+      if (!activePointers.has(ev.pointerId)) return;
+      const prevPt = activePointers.get(ev.pointerId);
+      if (activePointers.size === 1) {
+        const dx = ev.clientX - prevPt.x;
+        const dy = ev.clientY - prevPt.y;
+        activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (!state.didGestureMove && Math.hypot(ev.clientX - gestureStartX, ev.clientY - gestureStartY) > 3) {
+          state.didGestureMove = true;
+          viewport.classList.add('is-dragging');
+        }
+        state.panX += dx;
+        state.panY += dy;
+        applyTransform();
+        return;
+      }
+      const prevStats = getTwoPointerStats();
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const nextStats = getTwoPointerStats();
+      if (!prevStats || !nextStats) return;
+      state.didGestureMove = true;
+      viewport.classList.add('is-dragging');
+      state.panX += nextStats.mx - prevStats.mx;
+      state.panY += nextStats.my - prevStats.my;
+      if (prevStats.dist > 6 && nextStats.dist > 6) {
+        const nextZoom = state.zoom * (nextStats.dist / prevStats.dist);
+        zoomAtClientPoint(nextZoom, nextStats.mx, nextStats.my);
+      } else {
+        applyTransform();
+      }
+    };
+
+    const onPointerEnd = (ev) => {
+      if (activePointers.has(ev.pointerId)) {
+        activePointers.delete(ev.pointerId);
+      }
+      try {
+        if (viewport.hasPointerCapture?.(ev.pointerId)) {
+          viewport.releasePointerCapture(ev.pointerId);
+        }
+      } catch {}
+      if (activePointers.size === 0) {
+        viewport.classList.remove('is-dragging');
+      } else if (activePointers.size === 1) {
+        const [remId, remPt] = activePointers.entries().next().value;
+        activePointers.set(remId, { x: remPt.x, y: remPt.y });
+      }
+    };
+
+    viewport.addEventListener('pointerdown', onPointerDown);
+    viewport.addEventListener('pointermove', onPointerMove);
+    viewport.addEventListener('pointerup', onPointerEnd);
+    viewport.addEventListener('pointercancel', onPointerEnd);
+
+    const preventSafariGesture = (ev) => ev.preventDefault();
+    viewport.addEventListener('gesturestart', preventSafariGesture);
+    viewport.addEventListener('gesturechange', preventSafariGesture);
+
+    viewport.addEventListener(
+      'wheel',
+      (ev) => {
+        ev.preventDefault();
+        const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.008 : 0.0022));
+        zoomAtClientPoint(state.zoom * factor, ev.clientX, ev.clientY);
+      },
+      { passive: false }
+    );
+
+    viewport.addEventListener('dblclick', (ev) => {
+      ev.preventDefault();
+      state.fitZoom = computeFitZoom();
+      if (state.zoom > 1.05 && Math.abs(state.zoom - state.fitZoom) > 0.08) {
+        centerAtZoom(state.fitZoom, false);
+      } else {
+        zoomAtClientPoint(Math.min(MAX_ZOOM, Math.max(1.6, state.zoom * 1.65)), ev.clientX, ev.clientY);
+      }
+    });
+
+    controls.addEventListener('click', (ev) => {
+      const zoomBtn = ev.target?.closest?.('[data-mmd-zoom]');
+      if (zoomBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const act = zoomBtn.getAttribute('data-mmd-zoom');
+        if (act === 'out') zoomAtViewportCenter(state.zoom / 1.25);
+        else if (act === 'in') zoomAtViewportCenter(state.zoom * 1.25);
+        else if (act === '100') zoomAtViewportCenter(1);
+        else if (act === 'fit') {
+          state.fitZoom = computeFitZoom();
+          centerAtZoom(state.fitZoom, false);
+        }
+        return;
+      }
+      if (ev.target?.closest?.('[data-mmd-lightbox-close="1"]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMermaidLightbox({ restoreFocus: true });
+      }
+    });
+
+    wrap.addEventListener('click', (ev) => {
+      if (ev.target === wrap && !state.didGestureMove) {
+        closeMermaidLightbox({ restoreFocus: true });
+      }
+    });
+
+    const onKeyDown = (ev) => {
+      if (!document.getElementById('md-mermaid-lightbox') || S.isPinLocked?.()) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMermaidLightbox({ restoreFocus: true });
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const tag = String(ev.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || ev.target?.isContentEditable) return;
+      if (ev.key === '+' || ev.key === '=') {
+        ev.preventDefault();
+        zoomAtViewportCenter(state.zoom * 1.25);
+      } else if (ev.key === '-' || ev.key === '_') {
+        ev.preventDefault();
+        zoomAtViewportCenter(state.zoom / 1.25);
+      } else if (ev.key === '0') {
+        ev.preventDefault();
+        zoomAtViewportCenter(1);
+      } else if (ev.key === 'f' || ev.key === 'F') {
+        ev.preventDefault();
+        state.fitZoom = computeFitZoom();
+        centerAtZoom(state.fitZoom, false);
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        state.panX += 48;
+        applyTransform();
+      } else if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        state.panX -= 48;
+        applyTransform();
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        state.panY += 48;
+        applyTransform();
+      } else if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        state.panY -= 48;
+        applyTransform();
+      }
+    };
+
+    const onResize = () => {
+      state.fitZoom = computeFitZoom();
+      applyTransform();
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onResize);
+
+    activeMermaidLightboxCleanup = () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onResize);
+      viewport.removeEventListener('pointerdown', onPointerDown);
+      viewport.removeEventListener('pointermove', onPointerMove);
+      viewport.removeEventListener('pointerup', onPointerEnd);
+      viewport.removeEventListener('pointercancel', onPointerEnd);
+      viewport.removeEventListener('gesturestart', preventSafariGesture);
+      viewport.removeEventListener('gesturechange', preventSafariGesture);
+      S.hideIdeMicroTip?.();
+    };
+
+    try {
+      closeBtn.focus({ preventScroll: true });
+    } catch {}
+    return true;
+  }
+
   function openInlineImageLightbox(url, caption = '') {
     if (!url) return;
+    closeMermaidLightbox();
     closeInlineImageLightbox();
     const wrap = document.createElement('div');
     wrap.id = 'md-img-lightbox';
@@ -4416,6 +4854,16 @@
 
   if (typeof document !== 'undefined' && !window.__theoChatCopyListenersInstalled) {
     window.__theoChatCopyListenersInstalled = true;
+    document.addEventListener('keydown', (ev) => {
+      if (S.isPinLocked?.()) return;
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const mmdStage = ev.target?.closest?.('.md-mermaid-stage[data-expand-mermaid="1"]');
+      if (!mmdStage || ev.target !== mmdStage) return;
+      const blockEl = mmdStage.closest('.md-mermaid-block');
+      if (!blockEl || blockEl.classList.contains('is-source')) return;
+      ev.preventDefault();
+      openMermaidLightbox(blockEl, mmdStage);
+    });
     document.addEventListener('click', (ev) => {
       if (S.isPinLocked?.()) return;
       const mmdBtn = ev.target?.closest?.('[data-mermaid-view]');
@@ -4436,6 +4884,27 @@
           if (wantSource) mermaidSourceViewKeys.add(codeKey);
           else mermaidSourceViewKeys.delete(codeKey);
         }
+        return;
+      }
+      const mmdExpandBtn = ev.target?.closest?.('[data-expand-mermaid-btn="1"]');
+      if (mmdExpandBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const blockEl = mmdExpandBtn.closest('.md-mermaid-block');
+        if (blockEl && !blockEl.classList.contains('is-source')) {
+          openMermaidLightbox(blockEl, mmdExpandBtn);
+        }
+        return;
+      }
+      const mmdStage = ev.target?.closest?.('.md-mermaid-stage[data-expand-mermaid="1"]');
+      if (mmdStage) {
+        const blockEl = mmdStage.closest('.md-mermaid-block');
+        if (!blockEl || blockEl.classList.contains('is-source')) return;
+        const sel = window.getSelection ? String(window.getSelection() || '').trim() : '';
+        if (sel) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openMermaidLightbox(blockEl, mmdStage);
         return;
       }
       const stepsToggleBtn = ev.target?.closest?.('[data-toggle-steps-card]');
@@ -9773,6 +10242,8 @@
     cleanUserPromptPreview,
     clearChatSearchHighlight,
     closeComposerPlusMenu,
+    closeInlineImageLightbox,
+    closeMermaidLightbox,
     closeSlashPopover,
     coalesceThreadMessages,
     countDraftSelections,
@@ -9803,6 +10274,7 @@
     onChatStreamScroll,
     openBgTaskDetails,
     openChatFindBar,
+    openMermaidLightbox,
     openRepoFilePicker,
     openSessionAtSearchHit,
     openUserTurnEdit,

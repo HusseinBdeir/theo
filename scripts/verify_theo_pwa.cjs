@@ -22915,6 +22915,285 @@ async function main() {
     );
     console.log('[PASS] Browser Trust Epoch: bt1 pass-through, #btn-revoke-fleet-browsers & 4003/401 revocation verified');
 
+    // ---- Adversarial #62: Tap-to-expand Mermaid Pan & Zoom Lightbox Modal (unique defs, 390px mobile 100% start, Fit/Zoom/Wheel/1-finger Pan/2-finger Pinch/Escape/PIN-lock teardown) ----
+    {
+      const prevState62 = srv.mockStatePayload;
+      const prevThreadHandler62 = srv.mockThreadHandler;
+      const waitCond62 = async (expr, label, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const ok = await evalJs(`Boolean(${expr})`);
+          if (ok) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw new Error(`Adversarial #62 timeout: ${label}`);
+      };
+      try {
+        const now62 = Date.now();
+        const wideSeqDiagram = [
+          '```mermaid',
+          'sequenceDiagram',
+          '  participant Phone as iPhone PWA',
+          '  participant Edge as Edge Relay',
+          '  participant Host as PC Daemon',
+          '  participant Hub as Antigravity Hub',
+          '  participant Vault as Memory Vault',
+          '  Phone->>Edge: WS connect & auth token',
+          '  Edge->>Host: Forward command stream',
+          '  Host->>Hub: Start cascade turn',
+          '  Hub-->>Vault: Sync state snapshot',
+          '  Host-->>Phone: Stream markdown reply',
+          '```',
+          '',
+          '```mermaid',
+          'flowchart LR',
+          '  A[Mobile Tap] --> B[Expand Modal]',
+          '  B --> C[Pinch & Pan]',
+          '  C --> D[Crisp 1:1 Labels]',
+          '```'
+        ].join('\n');
+
+        const thr62 = {
+          id: 'p62-mmd',
+          provider: 'antigravity',
+          title: 'Mermaid Lightbox Thread',
+          model: 'Gemini 4 Carbon (High)',
+          status: 'completed',
+          updatedAt: Math.floor(now62 / 1000),
+          messages: [
+            { id: 'u62-1', role: 'user', text: 'Show architecture diagram', createdAt: new Date(now62 - 4000).toISOString() },
+            { id: 'a62-1', role: 'assistant', text: wideSeqDiagram, createdAt: new Date(now62 - 1000).toISOString() }
+          ]
+        };
+        const thrMap62 = { 'p62-mmd': thr62 };
+
+        srv.mockStatePayload = {
+          generatedAt: new Date(now62).toISOString(),
+          device: { id: 'dev62', name: 'Theo PC', online: true },
+          providers: {
+            antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+            claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+          },
+          rows: [
+            { id: 'p62-mmd', title: 'Mermaid Lightbox Thread', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now62 - 2000, deviceId: 'dev62' }
+          ],
+          groups: [],
+          ungroupedCollapsed: false,
+          openTabs: ['p62-mmd'],
+          activeTabId: 'p62-mmd',
+          selectedThreadId: 'p62-mmd',
+          claudeMode: { defaultMode: 'bypassPermissions', rev: 1, updatedAt: now62 }
+        };
+        srv.mockThreadHandler = (sp) => thrMap62[sp.get('id')] || null;
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await waitCond62(`document.readyState === 'complete'`, 'manifest seed page load');
+        await evalJs(`((bridgeOrigin, snap, thrs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p62-mmd',
+            openEditorTabs: ['p62-mmd'],
+            selectedProvider: 'antigravity',
+            customBridgeUrl: bridgeOrigin,
+            inspectorOpen: false,
+            sidebarCollapsed: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: thrs,
+            updatedAt: Date.now()
+          }));
+          return true;
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap62)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond62(`document.querySelectorAll('#chat-stream .md-mermaid-block').length === 2`, 'two mermaid blocks rendered');
+
+        // 1. Unique defs IDs, zero [title], expand button visible in Diagram mode & hidden in Source mode
+        const inlineCheck = await evalJs(`(() => {
+          const blocks = [...document.querySelectorAll('#chat-stream .md-mermaid-block')];
+          const b1 = blocks[0];
+          const b2 = blocks[1];
+          const m1 = b1?.querySelector('defs marker')?.getAttribute('id') || '';
+          const m2 = b2?.querySelector('defs marker')?.getAttribute('id') || '';
+          const titledCount = document.querySelectorAll('.md-mermaid-block [title]').length;
+          const expandBtn1 = b1?.querySelector('[data-expand-mermaid-btn="1"]');
+          const expandVisibleBefore = Boolean(expandBtn1 && getComputedStyle(expandBtn1).display !== 'none');
+          b1?.querySelector('[data-mermaid-view="source"]')?.click();
+          const expandHiddenInSource = Boolean(expandBtn1 && getComputedStyle(expandBtn1).display === 'none');
+          const b2ArrowRef = b2?.querySelector('path[marker-end]')?.getAttribute('marker-end') || '';
+          b1?.querySelector('[data-mermaid-view="diagram"]')?.click();
+          return {
+            m1, m2,
+            uniqueMarkerIds: Boolean(m1 && m2 && m1 !== m2),
+            titledCount,
+            expandVisibleBefore,
+            expandHiddenInSource,
+            b2ArrowIntact: Boolean(m2 && b2ArrowRef.includes(m2))
+          };
+        })()`);
+        assert.strictEqual(inlineCheck.uniqueMarkerIds, true, `Mermaid SVG marker IDs must be unique across blocks (got ${inlineCheck.m1} vs ${inlineCheck.m2})`);
+        assert.strictEqual(inlineCheck.titledCount, 0, 'Mermaid blocks must have zero native [title] attributes');
+        assert.strictEqual(inlineCheck.expandVisibleBefore, true, 'Expand button must be visible in Diagram view');
+        assert.strictEqual(inlineCheck.expandHiddenInSource, true, 'Expand button must hide in Source view');
+        assert.strictEqual(inlineCheck.b2ArrowIntact, true, 'Hiding block 1 in Source mode must leave block 2 marker ref intact');
+
+        // 2. Tap .md-mermaid-stage on 390x844 portrait phone -> opens at 100% legible scale (width >= 700px), 0px overflow, single-row controls
+        await evalJs(`(() => {
+          const stage = document.querySelector('#chat-stream .md-mermaid-block .md-mermaid-stage[data-expand-mermaid="1"]');
+          stage?.click();
+          return true;
+        })()`);
+        await waitCond62(`Boolean(document.getElementById('md-mermaid-lightbox'))`, 'mermaid lightbox opens on stage tap');
+        const mobileOpen = await evalJs(`(() => {
+          const lb = document.getElementById('md-mermaid-lightbox');
+          const svg = lb?.querySelector('.md-mermaid-lightbox-svg');
+          const vp = lb?.querySelector('[data-mmd-viewport="1"]');
+          const btns = [...(lb?.querySelectorAll('.md-mermaid-lightbox-controls button') || [])];
+          const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
+          const lbMarkerId = lb?.querySelector('defs marker')?.getAttribute('id') || '';
+          const titledInLb = lb ? lb.querySelectorAll('[title]').length : -1;
+          return {
+            zoomPct: lb?.dataset?.zoomPct || '',
+            pctText: lb?.querySelector('.md-mermaid-lb-pct')?.textContent?.trim() || '',
+            svgW: Math.round(svg?.getBoundingClientRect().width || 0),
+            svgLeft: Math.round(svg?.getBoundingClientRect().left || 0),
+            vpLeft: Math.round(vp?.getBoundingClientRect().left || 0),
+            vpW: Math.round(vp?.getBoundingClientRect().width || 0),
+            scrollX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            wrapDelta: tops.length ? Math.max(...tops) - Math.min(...tops) : 99,
+            lbMarkerScoped: lbMarkerId.endsWith('-lb'),
+            titledInLb
+          };
+        })()`);
+        assert.strictEqual(mobileOpen.zoomPct, '100', 'Wide diagram on 390px phone must open at 100% legible scale');
+        assert.strictEqual(mobileOpen.pctText, '100%');
+        assert.ok(mobileOpen.svgW >= 700, `Opened 100% SVG width must be >=700px (got ${mobileOpen.svgW})`);
+        assert.strictEqual(mobileOpen.scrollX, false, 'Mobile lightbox must have 0px horizontal document overflow');
+        assert.ok(mobileOpen.wrapDelta <= 2, `Lightbox controls must stay on 1 single row (wrapDelta=${mobileOpen.wrapDelta})`);
+        assert.strictEqual(mobileOpen.lbMarkerScoped, true, 'Lightbox cloned SVG marker ID must be suffixed -lb');
+        assert.strictEqual(mobileOpen.titledInLb, 0, 'Lightbox must have zero native [title] attributes');
+
+        // 3. Fit, 100%, +, Wheel zoom, 1-finger pan + clamp, and 2-finger pinch + 2->1 lift stability
+        const gestureCheck = await evalJs(`(() => {
+          const lb = document.getElementById('md-mermaid-lightbox');
+          const vp = lb.querySelector('[data-mmd-viewport="1"]');
+          const svg = lb.querySelector('.md-mermaid-lightbox-svg');
+          const vpRect = vp.getBoundingClientRect();
+
+          lb.querySelector('[data-mmd-zoom="fit"]')?.click();
+          const fitZoomPct = Number(lb.dataset.zoomPct || '0');
+          const fitSvgW = Math.round(svg.getBoundingClientRect().width);
+
+          lb.querySelector('[data-mmd-zoom="100"]')?.click();
+          const resetZoomPct = Number(lb.dataset.zoomPct || '0');
+
+          lb.querySelector('[data-mmd-zoom="in"]')?.click();
+          const plusZoomPct = Number(lb.dataset.zoomPct || '0');
+
+          vp.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true,
+            cancelable: true,
+            deltaY: -120,
+            clientX: vpRect.left + vpRect.width / 2,
+            clientY: vpRect.top + vpRect.height / 2
+          }));
+          const wheelZoomPct = Number(lb.dataset.zoomPct || '0');
+
+          // 1-pointer drag pan + extreme clamp check
+          const leftBeforeDrag = svg.getBoundingClientRect().left;
+          const cx = vpRect.left + vpRect.width / 2;
+          const cy = vpRect.top + vpRect.height / 2;
+          vp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: cx, clientY: cy }));
+          vp.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: cx - 60, clientY: cy - 30 }));
+          const leftAfterDrag = svg.getBoundingClientRect().left;
+          vp.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: cx - 99999, clientY: cy - 99999 }));
+          const rightAfterClamp = svg.getBoundingClientRect().right;
+          vp.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: cx - 99999, clientY: cy - 99999 }));
+
+          // 2-pointer pinch zoom (80px -> 160px) and 2->1 finger lift stability
+          const zBeforePinch = Number(lb.dataset.zoomPct || '0');
+          vp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 11, pointerType: 'touch', clientX: cx - 40, clientY: cy }));
+          vp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 12, pointerType: 'touch', clientX: cx + 40, clientY: cy }));
+          vp.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 11, pointerType: 'touch', clientX: cx - 80, clientY: cy }));
+          vp.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 12, pointerType: 'touch', clientX: cx + 80, clientY: cy }));
+          const zAfterPinch = Number(lb.dataset.zoomPct || '0');
+          const leftAtTwoFingers = svg.getBoundingClientRect().left;
+          vp.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 12, pointerType: 'touch', clientX: cx + 80, clientY: cy }));
+          vp.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 11, pointerType: 'touch', clientX: cx - 80, clientY: cy }));
+          const leftAfterLift = svg.getBoundingClientRect().left;
+          vp.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 11, pointerType: 'touch', clientX: cx - 80, clientY: cy }));
+
+          return {
+            fitZoomPct,
+            fitSvgW,
+            vpW: Math.round(vpRect.width),
+            resetZoomPct,
+            plusZoomPct,
+            wheelZoomPct,
+            dragDelta: Math.round(leftAfterDrag - leftBeforeDrag),
+            clampedInside: rightAfterClamp >= vpRect.left + 20,
+            zBeforePinch,
+            zAfterPinch,
+            liftDelta: Math.abs(leftAfterLift - leftAtTwoFingers)
+          };
+        })()`);
+        assert.ok(gestureCheck.fitZoomPct > 15 && gestureCheck.fitZoomPct < 75, `Fit zoom on 390px phone must scale below 75% (got ${gestureCheck.fitZoomPct}%)`);
+        assert.ok(gestureCheck.fitSvgW <= gestureCheck.vpW, `Fit SVG (${gestureCheck.fitSvgW}) must fit within viewport (${gestureCheck.vpW})`);
+        assert.strictEqual(gestureCheck.resetZoomPct, 100);
+        assert.strictEqual(gestureCheck.plusZoomPct, 125);
+        assert.ok(gestureCheck.wheelZoomPct > gestureCheck.plusZoomPct, `Wheel zoom must increase zoom beyond ${gestureCheck.plusZoomPct}% (got ${gestureCheck.wheelZoomPct}%)`);
+        assert.ok(gestureCheck.dragDelta <= -40 && gestureCheck.dragDelta >= -80, `1-finger drag must pan left cleanly (delta=${gestureCheck.dragDelta})`);
+        assert.strictEqual(gestureCheck.clampedInside, true, 'Extreme pan must clamp diagram edge inside viewport');
+        assert.ok(gestureCheck.zAfterPinch > gestureCheck.zBeforePinch, `2-pointer pinch must increase zoom (${gestureCheck.zBeforePinch} -> ${gestureCheck.zAfterPinch})`);
+        assert.ok(gestureCheck.liftDelta <= 2, `Dropping 2->1 pinch finger must not jump diagram position (delta=${gestureCheck.liftDelta})`);
+
+        // 4. Escape closes lightbox; re-open via button; zIndex < pin-overlay; closeFloatingUiMenus & PIN lock teardown/guard
+        await evalJs(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          return true;
+        })()`);
+        await waitCond61(`!document.getElementById('md-mermaid-lightbox')`, 'Escape closes mermaid lightbox');
+
+        const secCheck = await evalJs(`(() => {
+          const btn = document.querySelector('#chat-stream .md-mermaid-block [data-expand-mermaid-btn="1"]');
+          btn?.click();
+          const lb = document.getElementById('md-mermaid-lightbox');
+          const lbZ = lb ? Number(getComputedStyle(lb).zIndex || '0') : 0;
+          const pinOverlay = document.getElementById('pin-overlay');
+          const pinZ = pinOverlay ? Number(getComputedStyle(pinOverlay).zIndex || '0') : 9999;
+          window.__theoTestWs?.closeFloatingUiMenus?.();
+          const closedByMenus = !document.getElementById('md-mermaid-lightbox');
+
+          // While PIN overlay is open, opening Mermaid lightbox must be blocked
+          if (pinOverlay) pinOverlay.hidden = false;
+          btn?.click();
+          const blockedWhenLocked = !document.getElementById('md-mermaid-lightbox');
+          if (pinOverlay) pinOverlay.hidden = true;
+          return { lbZ, pinZ, closedByMenus, blockedWhenLocked };
+        })()`);
+        assert.ok(secCheck.lbZ > 500 && secCheck.lbZ < secCheck.pinZ, `Lightbox z-index (${secCheck.lbZ}) must sit below pin-overlay (${secCheck.pinZ})`);
+        assert.strictEqual(secCheck.closedByMenus, true, 'closeFloatingUiMenus must close open mermaid lightbox');
+        assert.strictEqual(secCheck.blockedWhenLocked, true, 'Mermaid lightbox must remain blocked while PIN locked');
+
+        console.log('[PASS] Adversarial #62: Tap-to-expand Mermaid Pan & Zoom Lightbox Modal (unique defs, 390px 100% legibility, Fit/Zoom/Wheel/Pan/Pinch/Escape/PIN-lock) verified');
+      } finally {
+        srv.mockStatePayload = prevState62;
+        srv.mockThreadHandler = prevThreadHandler62;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          const ov = document.getElementById('pin-overlay');
+          if (ov) ov.hidden = true;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

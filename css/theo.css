@@ -2659,7 +2659,7 @@ html[data-theme="dark"] .md-chip-ico.json { color: var(--amber); }
 .md-img-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: 9500;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -17632,6 +17632,164 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   color: var(--text-heading);
 }
 
+.md-mermaid-stage[data-expand-mermaid="1"] {
+  cursor: zoom-in;
+}
+
+.md-mermaid-stage[data-expand-mermaid="1"]:focus-visible {
+  outline: 1px solid var(--steel);
+  outline-offset: -1px;
+}
+
+.md-mermaid-block.is-source .md-mermaid-expand-btn {
+  display: none;
+}
+
+.md-mermaid-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.md-mermaid-expand-btn:hover {
+  color: var(--text-heading);
+  background: var(--tint-1);
+}
+
+.md-mermaid-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--bg-obsidian) 78%, transparent);
+}
+
+.md-mermaid-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(96vw, 1200px);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.md-mermaid-lightbox-cap {
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-heading);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-mermaid-lightbox-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.md-mermaid-lb-btn,
+.md-mermaid-lb-pct,
+.md-mermaid-lb-fit,
+.md-mermaid-lb-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.md-mermaid-lb-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.md-mermaid-lb-pct {
+  min-width: 44px;
+  padding: 0 6px;
+}
+
+.md-mermaid-lb-fit {
+  padding: 0 9px;
+}
+
+.md-mermaid-lb-close {
+  width: 28px;
+  padding: 0;
+  border-radius: var(--r-pill);
+}
+
+.md-mermaid-lb-btn:hover:not(:disabled),
+.md-mermaid-lb-pct:hover,
+.md-mermaid-lb-fit:hover,
+.md-mermaid-lb-close:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-card);
+}
+
+.md-mermaid-lb-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.md-mermaid-lightbox-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  width: min(96vw, 1200px);
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.md-mermaid-lightbox-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.md-mermaid-lightbox-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.md-mermaid-lightbox-svg {
+  display: block;
+  max-width: none;
+  height: auto;
+  pointer-events: none;
+}
+
 .md-math-display {
   margin: 8px 0;
   padding: 8px 12px;
@@ -18112,7 +18270,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   .ide-hover-card,
   .theme-palette-popover,
   .vs-model-menu-popover,
-  .md-img-lightbox {
+  .md-img-lightbox,
+  .md-mermaid-lightbox {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -18195,7 +18354,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  html.ios-standalone .md-img-lightbox {
+  html.ios-standalone .md-img-lightbox,
+  html.ios-standalone .md-mermaid-lightbox {
     padding-top: var(--ios-pwa-top-clear);
   }
   html.ios-standalone .cmd-dialog {

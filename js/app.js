@@ -3649,6 +3649,9 @@
     const sessFilterPop = $('sess-filter-popover');
     if (sessFilterPop) sessFilterPop.hidden = true;
     $('btn-sess-filter')?.setAttribute('aria-expanded', 'false');
+    S.hideIdeMicroTip?.();
+    S.closeInlineImageLightbox?.();
+    S.closeMermaidLightbox?.();
     if (typeof S.ideMenuPinFreeze !== 'undefined' && S.ideMenuPinFreeze) {
       S.ideMenuPinFreeze = false;
       if (typeof S.flushDeferredIdeTreeOrder === 'function') S.flushDeferredIdeTreeOrder();
@@ -8874,6 +8877,7 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           getEffectiveQuietHostInfo: (dev) => S.getEffectiveQuietHostInfo?.(dev),
           syncData: (opts) => S.syncData?.(opts),
