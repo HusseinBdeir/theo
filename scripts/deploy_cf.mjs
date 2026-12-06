@@ -104,17 +104,20 @@ function verifyAtomicShellParity(repoRoot, distDir) {
   const manifestSrc = fs.readFileSync(path.join(repoRoot, 'manifest.json'), 'utf8');
   const appJsSrc = fs.readFileSync(path.join(repoRoot, 'js', 'app.js'), 'utf8');
 
-  const cacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+)['"]/);
+  const cacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
   if (!cacheMatch) {
-    throw new Error('sw.js must define CACHE_NAME = "theo-remote-v<N>"');
+    throw new Error('sw.js must define CACHE_NAME = "theo-remote-v<MAJOR.MINOR.PATCH>"');
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(cacheMatch[1])) {
+    throw new Error(`sw.js version ${cacheMatch[1]} is not MAJOR.MINOR.PATCH; bump with memory/Admin/pwa-version.py`);
   }
   const expectedVer = cacheMatch[1];
 
   const versionChecks = [
-    ['index.html', indexSrc, /\?v=(\d+)/g],
-    ['sw.js', swSrc, /\?v=(\d+)/g],
-    ['manifest.json', manifestSrc, /\?v=(\d+)/g],
-    ['js/app.js registerServiceWorker', appJsSrc, /serviceWorker\s*\.register\(\s*['"]sw\.js\?v=(\d+)['"]/g],
+    ['index.html', indexSrc, /\?v=(\d+(?:\.\d+)*)/g],
+    ['sw.js', swSrc, /\?v=(\d+(?:\.\d+)*)/g],
+    ['manifest.json', manifestSrc, /\?v=(\d+(?:\.\d+)*)/g],
+    ['js/app.js registerServiceWorker', appJsSrc, /serviceWorker\s*\.register\(\s*['"]sw\.js\?v=(\d+(?:\.\d+)*)['"]/g],
   ];
   for (const [label, src, re] of versionChecks) {
     const matches = [...src.matchAll(re)];
@@ -147,7 +150,7 @@ function verifyAtomicShellParity(repoRoot, distDir) {
     }
   }
 
-  const htmlScriptMatches = [...indexSrc.matchAll(/<script\s+src="js\/([^"?]+)\?v=(\d+)"><\/script>/g)];
+  const htmlScriptMatches = [...indexSrc.matchAll(/<script\s+src="js\/([^"?]+)\?v=(\d+(?:\.\d+)*)"><\/script>/g)];
   const htmlJsOrder = htmlScriptMatches.map((m) => m[1]);
   for (const m of htmlScriptMatches) {
     if (m[2] !== expectedVer) {
@@ -159,7 +162,7 @@ function verifyAtomicShellParity(repoRoot, distDir) {
   const optionalShell = extractArrayLiteralEntries(swSrc, 'OPTIONAL_SHELL');
   const swCoreJsFiles = coreShell
     .map((entry) => {
-      const m = entry.match(/^\.\/js\/([^"?]+)\?v=(\d+)$/);
+      const m = entry.match(/^\.\/js\/([^"?]+)\?v=(\d+(?:\.\d+)*)$/);
       return m ? { file: m[1], ver: m[2] } : null;
     })
     .filter(Boolean);
@@ -238,6 +241,41 @@ for (const f of copied) console.log(`  + ${f}`);
 if (IS_DRY) {
   console.log('[deploy_cf:theo] --dry mode: skipping wrangler deploy.');
   process.exit(0);
+}
+
+// A release lands above what is live: a version number never repeats or goes back
+// (rules: python ~/bhfirms/memory/Admin/pwa-version.py rules). --redeploy allows the same number again.
+const LIVE_SW_URL = 'https://theo.husseinbdeir.workers.dev/sw.js';
+const verParts = (v) => {
+  const p = String(v).split('.').map((x) => Number(x));
+  while (p.length < 3) p.push(0);
+  return p;
+};
+const verCmp = (a, b) => {
+  const x = verParts(a);
+  const y = verParts(b);
+  for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+};
+if (!process.argv.includes('--skip-live-version-check')) {
+  let liveVer = '';
+  try {
+    const res = await fetch(LIVE_SW_URL, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const m = (await res.text()).match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
+    liveVer = m ? m[1] : '';
+  } catch {
+    liveVer = '';
+  }
+  if (!liveVer) {
+    console.error(`[deploy_cf:theo] Cannot read the live version from ${LIVE_SW_URL}; not deploying blind (--skip-live-version-check only for a first deploy).`);
+    process.exit(1);
+  }
+  const cmp = verCmp(parity.expectedVer, liveVer);
+  if (cmp < 0 || (cmp === 0 && !process.argv.includes('--redeploy'))) {
+    console.error(`[deploy_cf:theo] v${parity.expectedVer} is not above live v${liveVer}: another release went out first. Rebase onto origin/main and bump with memory/Admin/pwa-version.py.`);
+    process.exit(1);
+  }
+  console.log(`[deploy_cf:theo] Version check: v${parity.expectedVer} is above live v${liveVer}.`);
 }
 
 const UNDICI_INIT_JS =

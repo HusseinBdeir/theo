@@ -113,8 +113,8 @@ async function main() {
   const plnHtml = fs.readFileSync(path.join(ROOT, 'planner', 'index.html'), 'utf8');
 
   assert.equal(manifest.id, './', 'manifest.id must be ./');
-  const swVerMatch = sw.match(/CACHE_NAME = 'theo-remote-v(\d+)'/);
-  assert.ok(swVerMatch && Number(swVerMatch[1]) >= 88, 'sw.js must be >= v88');
+  const swVerMatch = sw.match(/CACHE_NAME = 'theo-remote-v(\d+(?:\.\d+)*)'/);
+  assert.ok(swVerMatch && Number(swVerMatch[1].split('.')[0]) >= 88, 'sw.js must be >= v88');
   const swVer = swVerMatch[1];
   assert.ok(html.includes(`css/theo.css?v=${swVer}`) && html.includes(`js/app.js?v=${swVer}`), 'index.html must match sw.js version');
   for (const f of jsFiles) {

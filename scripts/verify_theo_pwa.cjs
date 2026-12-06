@@ -673,24 +673,24 @@ async function main() {
   const chatJsSrc = jsByFile['chat.js'] || '';
   const allJsCombinedSrc = allJsFiles.map((f) => jsByFile[f]).join('\n');
 
-  const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+)['"]/);
+  const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
   assert.ok(swCacheMatch, 'sw.js must define CACHE_NAME = theo-remote-vN');
   const expectedVer = swCacheMatch[1];
   for (const reqMod of ['endpoints.js', 'models.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
     assert.ok(allJsFiles.includes(reqMod), `Missing expected module js/${reqMod}`);
   }
   const checksList = [
-    ['index.html css', indexSrc, /css\/theo\.css\?v=(\d+)/g],
-    ['index.html manifest', indexSrc, /manifest\.json\?v=(\d+)/g],
-    ['index.html icon.svg', indexSrc, /icon\.svg\?v=(\d+)/g],
-    ['sw.js shell assets', swSrc, /\?v=(\d+)/g],
-    ['manifest.json icons', manifestSrc, /\?v=(\d+)/g],
-    ['js/app.js registerServiceWorker', appJsSrc, /serviceWorker\s*\.register\(\s*['"]sw\.js\?v=(\d+)['"]/g]
+    ['index.html css', indexSrc, /css\/theo\.css\?v=(\d+(?:\.\d+)*)/g],
+    ['index.html manifest', indexSrc, /manifest\.json\?v=(\d+(?:\.\d+)*)/g],
+    ['index.html icon.svg', indexSrc, /icon\.svg\?v=(\d+(?:\.\d+)*)/g],
+    ['sw.js shell assets', swSrc, /\?v=(\d+(?:\.\d+)*)/g],
+    ['manifest.json icons', manifestSrc, /\?v=(\d+(?:\.\d+)*)/g],
+    ['js/app.js registerServiceWorker', appJsSrc, /serviceWorker\s*\.register\(\s*['"]sw\.js\?v=(\d+(?:\.\d+)*)['"]/g]
   ];
   for (const modFile of allJsFiles) {
     const escaped = modFile.replace('.', '\\.');
-    checksList.push([`index.html ${modFile}`, indexSrc, new RegExp(`js\\/${escaped}\\?v=(\\d+)`, 'g')]);
-    checksList.push([`sw.js ${modFile}`, swSrc, new RegExp(`\\.\\/js\\/${escaped}\\?v=(\\d+)`, 'g')]);
+    checksList.push([`index.html ${modFile}`, indexSrc, new RegExp(`js\\/${escaped}\\?v=(\\d+(?:\\.\\d+)*)`, 'g')]);
+    checksList.push([`sw.js ${modFile}`, swSrc, new RegExp(`\\.\\/js\\/${escaped}\\?v=(\\d+(?:\\.\\d+)*)`, 'g')]);
   }
   for (const [label, src, regex] of checksList) {
     const matches = [...src.matchAll(regex)];
@@ -8212,9 +8212,10 @@ async function main() {
       const dlvProbe = await evalJs(`(async () => {
         const swText = await fetch('./sw.js', { cache: 'no-store' }).then((r) => r.text());
         const mfJson = await fetch('./manifest.json', { cache: 'no-store' }).then((r) => r.json());
-        const swMatch = swText.match(/CACHE_NAME = 'theo-remote-v(\\d+)'/);
-        const swVer = swMatch ? Number(swMatch[1]) : 0;
-        const mfAllMatched = Array.isArray(mfJson.icons) && mfJson.icons.every((ic) => String(ic.src || '').includes('?v=' + swVer));
+        const swMatch = swText.match(/CACHE_NAME = 'theo-remote-v(\\d+(?:\\.\\d+)*)'/);
+        const swFull = swMatch ? swMatch[1] : '';
+        const swVer = swFull ? Number(swFull.split('.')[0]) : 0;
+        const mfAllMatched = Boolean(swFull) && Array.isArray(mfJson.icons) && mfJson.icons.every((ic) => String(ic.src || '').split('?v=')[1] === swFull);
 
         document.querySelector('[data-tab="analytics"]')?.click();
         await new Promise((r) => setTimeout(r, 25));
@@ -9984,12 +9985,18 @@ async function main() {
         ['unreferenced js module on disk', (r) => {
           fs.writeFileSync(path.join(r, 'js', 'orphan.js'), '(() => {})();\n');
         }],
+        ['version not MAJOR.MINOR.PATCH', (r) => {
+          for (const rel of ['sw.js', 'index.html', 'manifest.json', path.join('js', 'app.js')]) {
+            const p = path.join(r, rel);
+            fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split(expectedVer).join('152'));
+          }
+        }, 'not MAJOR.MINOR.PATCH'],
         ['missing CORE_SHELL asset', (r) => {
           const p = path.join(r, 'sw.js');
           fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace("'./index.html',", "'./missing-shell-file.html',"));
         }]
       ];
-      for (const [label, mutate] of negFixtures) {
+      for (const [label, mutate, expectMsg] of negFixtures) {
         const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-p5-neg-'));
         const tmpNegDist = path.join(tmpRepo, '.cf-dist-test');
         try {
@@ -9997,6 +10004,7 @@ async function main() {
           mutate(tmpRepo);
           const failRes = await runDeployDry(['--root', tmpRepo, '--dist', tmpNegDist]);
           assert.notStrictEqual(failRes.code, 0, `deploy_cf.mjs --dry must fail on ${label}`);
+          if (expectMsg) assert.ok((failRes.stderr + failRes.stdout).includes(expectMsg), `deploy_cf.mjs --dry on ${label} must say ${expectMsg}`);
         } finally {
           fs.rmSync(tmpRepo, { recursive: true, force: true });
         }
@@ -12866,8 +12874,8 @@ async function main() {
       const theoCssSrc = fs.readFileSync(path.join(__dirname, '..', 'css', 'theo.css'), 'utf8');
       const theoManSrc = fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8');
       const theoSwSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-      const swVerMatch = theoSwSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+)['"]/);
-      assert.ok(swVerMatch && Number(swVerMatch[1]) >= 101, 'sw.js must declare CACHE_NAME = theo-remote-v101+');
+      const swVerMatch = theoSwSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
+      assert.ok(swVerMatch && Number(swVerMatch[1].split('.')[0]) >= 101, 'sw.js must declare CACHE_NAME = theo-remote-v101+');
       assert.ok(theoHtmlSrc.includes('class="pwa-status-bar-surface"'), 'index.html must include .pwa-status-bar-surface element');
       assert.ok(theoCssSrc.includes('--ios-pwa-top-clear') && theoCssSrc.includes('@supports (-webkit-touch-callout: none)'), 'css/theo.css must guard --ios-pwa-top-clear under @supports');
       assert.ok(theoManSrc.includes(`?v=${swVerMatch[1]}`), `manifest.json must be bumped to v${swVerMatch[1]}`);
@@ -15571,8 +15579,8 @@ async function main() {
     // ---- Adversarial #42: Smart Fold sidebar mode (open-tab-only chats, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, manual header peek, hover-freeze rowPatch, immediate close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, v126+ SW & reload) ----
     {
       const swSrc42 = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
-      const swVerMatch42 = swSrc42.match(/const CACHE_NAME = 'theo-remote-v(\d+)'/);
-      assert.ok(swVerMatch42 && Number(swVerMatch42[1]) >= 127, 'sw.js must declare theo-remote-v127+');
+      const swVerMatch42 = swSrc42.match(/const CACHE_NAME = 'theo-remote-v(\d+(?:\.\d+)*)'/);
+      assert.ok(swVerMatch42 && Number(swVerMatch42[1].split('.')[0]) >= 127, 'sw.js must declare theo-remote-v127+');
       const nodeCrypto42 = require('crypto');
       const wsSockets42 = new Set();
       const recvCmds42 = [];
