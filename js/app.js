@@ -6997,7 +6997,7 @@
           if (inp) inp.value = onlyDigits;
           await S.claimSixDigitPairCode(onlyDigits);
         } else {
-          if (inp) inp.focus({ preventScroll: true });
+          if (inp && !inp.readOnly) inp.focus({ preventScroll: true });
           showToast(clipText ? 'Clipboard does not contain a 6-digit code' : 'Paste your 6-digit Authenticator code');
         }
         return;
@@ -8474,7 +8474,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=154', { updateViaCache: 'none' })
+        .register('sw.js?v=155', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -9,11 +9,11 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=154">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=154">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=154">
-  <link rel="apple-touch-icon" href="icon-180.png?v=154">
-  <link rel="stylesheet" href="css/theo.css?v=154">
+  <link rel="manifest" href="manifest.json?v=155">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=155">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=155">
+  <link rel="apple-touch-icon" href="icon-180.png?v=155">
+  <link rel="stylesheet" href="css/theo.css?v=155">
   <script id="pre">
     (() => {
       try {
@@ -68,7 +68,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=154" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=155" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -97,28 +97,44 @@
   <div id="auth-first-gate" class="pin-overlay auth-first-gate" role="dialog" aria-modal="true" aria-labelledby="auth-first-gate-title" hidden>
     <div class="pin-card auth-first-gate-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=154" alt="THEO" class="pin-logo">
-        <div class="pin-title" id="auth-first-gate-title">PAIR THEO</div>
+        <img src="icon.svg?v=155" alt="THEO" class="pin-logo">
+        <div class="pin-title" id="auth-first-gate-title">Verify THEO</div>
         <div class="brass-double-rule"></div>
       </div>
-      <p class="pin-subtitle">Open Authenticator to enter your 6-digit <strong>THEO Remote</strong> code or tap <strong>Approve on Phone</strong>.</p>
+      <p class="pin-subtitle">Enter your 6-digit <strong>THEO Remote</strong> code or approve on your phone.</p>
       <div class="quick-pair-card auth-first-gate-pair" data-quick-pair-surface="gate">
-        <div class="quick-pair-row">
+        <div class="quick-pair-row auth-first-code-row">
           <input
             type="text"
             inputmode="numeric"
             autocomplete="one-time-code"
             maxlength="7"
-            class="input-field mono quick-pair-code-input"
+            class="input-field quick-pair-code-input"
             data-pair-code-input
             placeholder="000 000"
+            dir="ltr"
             aria-label="6-digit Authenticator code"
           >
-          <button type="button" class="btn-ghost-sm quick-pair-btn" data-pair-paste-code>Paste</button>
-          <button type="button" class="btn-brass-sm quick-pair-btn" data-pair-code-submit>Connect</button>
+          <button type="button" class="btn-brass-sm quick-pair-btn" data-pair-code-submit>Verify</button>
+        </div>
+        <div class="auth-numpad" id="theoGateNumpad" data-auth-numpad="1" dir="ltr" role="group" aria-label="Numeric keypad">
+          <button type="button" class="auth-numpad-key" data-numpad-digit="1">1</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="2">2</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="3">3</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="4">4</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="5">5</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="6">6</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="7">7</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="8">8</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="9">9</button>
+          <button type="button" class="auth-numpad-key is-action" data-pair-paste-code>Paste</button>
+          <button type="button" class="auth-numpad-key" data-numpad-digit="0">0</button>
+          <button type="button" class="auth-numpad-key is-action" data-numpad-back="1" aria-label="Delete digit">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 6H9l-6 6 6 6h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><path d="m17 10-4 4"/><path d="m13 10 4 4"/></svg>
+          </button>
         </div>
         <div class="quick-pair-subrow">
-          <button type="button" class="btn-brass-sm" data-pair-push-start>Approve on Phone</button>
+          <button type="button" class="btn-ghost-sm" style="width:100%" data-pair-push-start>Approve on Phone</button>
         </div>
         <div class="quick-pair-push-box" data-pair-push-box hidden></div>
         <p class="auth-first-gate-error" id="auth-first-gate-error" hidden></p>
@@ -129,7 +145,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=154" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=155" alt="" class="wco-titlebar-icon">
       <button type="button" class="wco-titlebar-search" id="wco-titlebar-search" data-open-cmd-palette="1" aria-label="Search sessions and commands (⌘K)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Search sessions and commands</span>
@@ -142,7 +158,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=154" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=155" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -333,7 +349,7 @@
       <!-- Mobile & Compact Top Header -->
       <header class="mobile-topbar">
         <div class="mobile-brand">
-          <img src="icon.svg?v=154" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=155" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -1069,13 +1085,13 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=154"></script>
-  <script src="js/models.js?v=154"></script>
-  <script src="js/transport.js?v=154"></script>
-  <script src="js/sidebar.js?v=154"></script>
-  <script src="js/inspector.js?v=154"></script>
-  <script src="js/chat.js?v=154"></script>
-  <script src="js/views.js?v=154"></script>
-  <script src="js/app.js?v=154"></script>
+  <script src="js/endpoints.js?v=155"></script>
+  <script src="js/models.js?v=155"></script>
+  <script src="js/transport.js?v=155"></script>
+  <script src="js/sidebar.js?v=155"></script>
+  <script src="js/inspector.js?v=155"></script>
+  <script src="js/chat.js?v=155"></script>
+  <script src="js/views.js?v=155"></script>
+  <script src="js/app.js?v=155"></script>
 </body>
 </html>

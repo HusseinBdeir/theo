@@ -5331,7 +5331,124 @@
     return Boolean(hasAnyPairingCredentials());
   }
 
+  let theoAuthGateBindingsReady = false;
+
+  function formatSixDigitAuthDisplay(raw) {
+    const d = String(raw || '').replace(/\D+/g, '').slice(0, 6);
+    return d.length > 3 ? `${d.slice(0, 3)} ${d.slice(3)}` : d;
+  }
+
+  function applyTheoGateTouchMode(gate) {
+    const inp = gate?.querySelector?.('[data-pair-code-input]');
+    if (!inp) return;
+    const isAutomation = Boolean(navigator.webdriver || S.isHeadlessBrowser);
+    const isTouch = !isAutomation && (
+      window.matchMedia?.('(pointer: coarse)')?.matches ||
+      (Number(navigator.maxTouchPoints || 0) > 0 && window.innerWidth <= 1024)
+    );
+    if (isTouch) {
+      inp.inputMode = 'none';
+      inp.setAttribute('inputmode', 'none');
+      inp.readOnly = true;
+    } else {
+      inp.inputMode = 'numeric';
+      inp.setAttribute('inputmode', 'numeric');
+      inp.readOnly = false;
+    }
+  }
+
+  function syncTheoAuthViewport() {
+    const root = document.documentElement;
+    const gate = S.$('auth-first-gate');
+    const gateOpen = Boolean(gate && !gate.hidden && root.classList.contains('auth-unpaired-boot'));
+    const vv = window.visualViewport;
+    if (!gateOpen || !vv) {
+      root.classList.remove('auth-kb-open');
+      root.style.removeProperty('--auth-vv-h');
+      root.style.removeProperty('--auth-vv-top');
+      return;
+    }
+    const kbOpen = (window.innerHeight - vv.height) > 100;
+    root.classList.toggle('auth-kb-open', kbOpen);
+    if (kbOpen) {
+      root.style.setProperty('--auth-vv-h', `${Math.max(240, Math.round(vv.height))}px`);
+      root.style.setProperty('--auth-vv-top', `${Math.max(0, Math.round(vv.offsetTop || 0))}px`);
+    } else {
+      root.style.removeProperty('--auth-vv-h');
+      root.style.removeProperty('--auth-vv-top');
+    }
+  }
+
+  function ensureTheoAuthGateBindings() {
+    if (theoAuthGateBindingsReady) return;
+    theoAuthGateBindingsReady = true;
+    const updateCodeDigits = (mutateFn) => {
+      const gate = S.$('auth-first-gate');
+      const inp = gate?.querySelector?.('[data-pair-code-input]');
+      if (!inp) return;
+      const prev = String(inp.value || '').replace(/\D+/g, '').slice(0, 6);
+      const next = mutateFn(prev);
+      inp.value = formatSixDigitAuthDisplay(next);
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    document.addEventListener('pointerdown', (ev) => {
+      if (ev.target?.closest?.('#theoGateNumpad button')) {
+        ev.preventDefault();
+      }
+    });
+    document.addEventListener('click', (ev) => {
+      const gate = ev.target?.closest?.('#auth-first-gate');
+      if (!gate) return;
+      const digitBtn = ev.target.closest?.('#theoGateNumpad [data-numpad-digit]');
+      if (digitBtn) {
+        const d = String(digitBtn.getAttribute('data-numpad-digit') || '').replace(/\D+/g, '');
+        if (d) updateCodeDigits((cur) => (cur.length >= 6 ? cur : `${cur}${d}`).slice(0, 6));
+        return;
+      }
+      if (ev.target.closest?.('#theoGateNumpad [data-numpad-back]')) {
+        updateCodeDigits((cur) => cur.slice(0, -1));
+      }
+    });
+    document.addEventListener('keydown', (ev) => {
+      const gate = S.$('auth-first-gate');
+      if (!gate || gate.hidden) return;
+      const inp = gate.querySelector('[data-pair-code-input]');
+      if (!inp || !inp.readOnly) return;
+      const ae = document.activeElement;
+      if (ae && ae !== inp && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable)) return;
+      if (/^\d$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        updateCodeDigits((cur) => (cur.length >= 6 ? cur : `${cur}${ev.key}`).slice(0, 6));
+      } else if (ev.key === 'Backspace') {
+        ev.preventDefault();
+        updateCodeDigits((cur) => cur.slice(0, -1));
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        claimSixDigitPairCode(inp.value || '');
+      }
+    });
+    document.addEventListener('paste', (ev) => {
+      const gate = S.$('auth-first-gate');
+      if (!gate || gate.hidden) return;
+      const inp = gate.querySelector('[data-pair-code-input]');
+      const ae = document.activeElement;
+      if (ae && ae !== inp && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable)) return;
+      const txt = ev.clipboardData?.getData('text') || '';
+      const digits = txt.replace(/\D+/g, '');
+      if (digits.length === 6 && /^[\d\s-]+$/.test(txt.trim())) {
+        ev.preventDefault();
+        updateCodeDigits(() => digits);
+      }
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncTheoAuthViewport);
+      window.visualViewport.addEventListener('scroll', syncTheoAuthViewport);
+    }
+    window.addEventListener('resize', syncTheoAuthViewport);
+  }
+
   function syncAuthFirstGateUi() {
+    ensureTheoAuthGateBindings();
     const gate = S.$('auth-first-gate');
     const pinOverlay = S.$('pin-overlay');
     const pinLocked = Boolean(pinOverlay && !pinOverlay.hidden);
@@ -5339,7 +5456,9 @@
     document.documentElement.classList.toggle('auth-unpaired-boot', !paired);
     if (gate) {
       gate.hidden = paired || pinLocked;
+      applyTheoGateTouchMode(gate);
     }
+    syncTheoAuthViewport();
     const appShell = S.$('app-shell');
     if (appShell && !pinLocked) {
       appShell.inert = !paired;
