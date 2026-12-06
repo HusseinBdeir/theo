@@ -228,6 +228,26 @@
     return null;
   }
 
+  // A Claude Code dialog relayed by the PC (theo-hub `buildClaudeDialogQuestion`, e.g. "Fable is used up"):
+  // it takes only the choices on its card, so it has no typed answer and no Skip; an `answerOnPc` dialog has
+  // no buttons at all and is answered on the PC.
+  function isDialogQuestionList(questions = []) {
+    return Array.isArray(questions) && questions.some((q) => q && q.isDialog);
+  }
+
+  function isAnswerOnPcQuestionList(questions = []) {
+    return Array.isArray(questions) && questions.some((q) => q && q.answerOnPc);
+  }
+
+  function questionSubmitLabel(questions = [], count = 0, short = false) {
+    const list = Array.isArray(questions) ? questions : [];
+    if (isDialogQuestionList(list)) return '✓ Confirm';
+    const anyToolPerm = list.some((q) => q && q.isToolPermission);
+    const n = count > 0 ? ` (${count})` : '';
+    if (short) return `✓ ${anyToolPerm ? 'Allow' : 'Submit'}${n}`;
+    return `✓ ${anyToolPerm ? (count > 0 ? `Confirm (${count})` : 'Yes (Allow)') : `Submit Answer${n}`}`;
+  }
+
   function recordQuestionAnswered({
     sessionId = '',
     approvalId = '',
@@ -294,6 +314,37 @@
           d.submittedSkipped = Boolean(skipped);
           d.submittedSummary = entry.summary;
         }
+      }
+    }
+  }
+
+  // Takes back what `recordQuestionAnswered` wrote, when the PC refused the answer: the card opens again.
+  function forgetQuestionAnswered({ sessionId = '', approvalId = '', stepIndex = null, questions = [] } = {}) {
+    const cleanSess = String(sessionId || '').trim();
+    if (!cleanSess) return;
+    const cleanApp = String(approvalId || '').trim();
+    const resolvedStep = extractQuestionsStepIndex(questions, stepIndex);
+    const sig = buildQuestionPromptSignature(questions);
+    if (cleanApp && cleanApp !== cleanSess) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
+    if (resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
+    if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
+    const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
+    if (sessEntry && (!cleanApp || sessEntry.approvalId === cleanApp || (sig && sessEntry.sig === sig))) {
+      delete answeredQuestionsLedger[`sess:${cleanSess}`];
+    }
+    const pending = pendingAnsweredSessions.get(cleanSess);
+    if (pending && (!cleanApp || pending.approvalId === cleanApp || (sig && pending.sig === sig))) {
+      pendingAnsweredSessions.delete(cleanSess);
+    }
+    S.saveJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, answeredQuestionsLedger);
+    for (const [k, meta] of renderedQuestionsByCardKey.entries()) {
+      if (!meta || meta.sessionId !== cleanSess) continue;
+      const metaSig = buildQuestionPromptSignature(meta.questions);
+      if (!sig || !metaSig || metaSig === sig || (cleanApp && meta.approvalId === cleanApp)) {
+        const d = getQuestionDraft(k);
+        d.submitted = false;
+        d.submittedSkipped = false;
+        d.submittedSummary = '';
       }
     }
   }
@@ -504,6 +555,13 @@
           codePreview: String(q.codePreview || '').trim(),
           description: String(q.description || '').trim(),
           isToolPermission: Boolean(q.isToolPermission),
+          ...(q.isDialog
+            ? {
+                isDialog: true,
+                dialogKind: String(q.dialogKind || '').trim(),
+                ...(q.answerOnPc ? { answerOnPc: true } : {})
+              }
+            : {}),
           writeInPlaceholder: String(q.writeInPlaceholder || '').trim(),
           isMultiSelect: Boolean(explicitMulti),
           stepIndex:
@@ -648,8 +706,11 @@
 
   function resolveQuestionsForTurn(m, matchingApproval = null) {
     const parsedFromText = extractStructuredQuestionsFromText(m?.text || '');
+    // An empty list on the turn is no question: the approval's own questions (with their kind, such as a
+    // Claude Code dialog) win over a copy rebuilt from its text.
+    const turnQs = Array.isArray(m?.questions) ? (m.questions.length > 0 ? m.questions : null) : m?.questions;
     const explicitQuestions = normalizeFrontendQuestions(
-      m?.questions || matchingApproval?.questions,
+      turnQs || matchingApproval?.questions,
       matchingApproval?.detail || '',
       matchingApproval?.options || [],
       matchingApproval?.isMultiSelect
@@ -741,6 +802,8 @@
     const selectedCount = countDraftSelections(draft, questions.length);
     const anyMulti = questions.some((q) => q.isMultiSelect);
     const anyToolPerm = questions.some((q) => q.isToolPermission);
+    const anyDialog = isDialogQuestionList(questions);
+    const anyAnswerOnPc = isAnswerOnPcQuestionList(questions);
 
     const answeredState =
       opts.answeredState ||
@@ -838,7 +901,10 @@
             ${q.codePreview ? `<pre class="code-step-snippet mono" style="margin:6px 0 4px;padding:8px 10px;border-radius:var(--r-md);white-space:pre-wrap;word-break:break-all">${S.esc(q.codePreview)}</pre>` : ''}
             ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${S.esc(q.description)}</div>` : ''}
             ${optionsList.length > 0 ? `<div class="vs-q-options-list">${optionsHtml}</div>` : ''}
-            <div class="vs-q-writein-wrap">
+            ${
+              q.isDialog
+                ? ''
+                : `<div class="vs-q-writein-wrap">
               <input
                 type="text"
                 class="vs-q-writein-input"
@@ -849,42 +915,60 @@
                 value="${S.esc(writeInVal)}"
                 autocomplete="off"
               >
-            </div>
+            </div>`
+            }
           </div>
         `;
       })
       .join('');
 
-    const badgeRight = anyToolPerm
-      ? questions[0]?.header || 'Permission'
-      : anyMulti
-        ? 'Multi-Select'
-        : 'Interactive Choice';
+    const badgeRight = anyDialog
+      ? questions[0]?.header || 'Claude Code'
+      : anyToolPerm
+        ? questions[0]?.header || 'Permission'
+        : anyMulti
+          ? 'Multi-Select'
+          : 'Interactive Choice';
+    const kindLabel = anyAnswerOnPc
+      ? 'Waiting on the PC'
+      : anyDialog
+        ? 'Needs your choice'
+        : anyToolPerm
+          ? 'Tool Permission'
+          : 'Question';
 
     return `
-      <div class="vs-question-card" data-q-card="${S.esc(cardKey)}">
+      <div class="vs-question-card${anyDialog ? ' is-dialog' : ''}" data-q-card="${S.esc(cardKey)}">
         <div class="vs-q-card-top">
           <span class="approval-prov">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
-            <span>${provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${anyToolPerm ? 'Tool Permission' : 'Question'}</span>
+            <span>${provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${kindLabel}</span>
           </span>
           <span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>
         </div>
         ${sessionTitle ? `<div class="approval-title">${S.esc(sessionTitle)}</div>` : ''}
         ${blocksHtml}
         <div class="vs-q-actions">
-          <button
+          ${
+            anyAnswerOnPc
+              ? ''
+              : `<button
             type="button"
             class="btn-approve btn-q-submit"
             data-q-submit="1"
             data-card-key="${S.esc(cardKey)}"
-          >✓ ${anyToolPerm ? (selectedCount > 0 ? `Confirm (${selectedCount})` : 'Yes (Allow)') : `Submit Answer${selectedCount > 0 ? ` (${selectedCount})` : ''}`}</button>
-          <button
+          >${questionSubmitLabel(questions, selectedCount)}</button>`
+          }
+          ${
+            anyDialog
+              ? ''
+              : `<button
             type="button"
             class="btn-inspect btn-q-skip"
             data-q-skip="1"
             data-card-key="${S.esc(cardKey)}"
-          >${anyToolPerm ? '✕ Deny' : 'Skip'}</button>
+          >${anyToolPerm ? '✕ Deny' : 'Skip'}</button>`
+          }
           ${showInspectBtn && sessionId ? `<button type="button" class="btn-inspect" data-open-chat="${S.esc(sessionId)}">Inspect</button>` : ''}
         </div>
       </div>
@@ -1611,6 +1695,8 @@
     const writeVal = String(draft.writeInByQ[stepIdx] || '');
     const opts = Array.isArray(curQ?.options) ? curQ.options : [];
     const anyToolPerm = qList.some((q) => q.isToolPermission);
+    const anyDialog = isDialogQuestionList(qList);
+    const anyAnswerOnPc = isAnswerOnPcQuestionList(qList);
     const totalSelected = countDraftSelections(draft, qList.length);
 
     const stepsHtml =
@@ -1644,23 +1730,28 @@
         <div class="q-dock-top">
           <span class="q-dock-kicker">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-            <span>${anyToolPerm ? 'Tool Permission Required' : qList.length > 1 ? `Question ${stepIdx + 1} of ${qList.length}` : 'Question Waiting for Your Choice'}</span>
+            <span>${anyAnswerOnPc ? 'Claude Code is waiting on the PC' : anyDialog ? 'Claude Code needs your choice' : anyToolPerm ? 'Tool Permission Required' : qList.length > 1 ? `Question ${stepIdx + 1} of ${qList.length}` : 'Question Waiting for Your Choice'}</span>
           </span>
           ${stepsHtml}
         </div>
         <div data-q-block="${stepIdx}" style="display:flex;flex-direction:column;gap:6px">
           <div class="q-dock-prompt">${S.esc(curQ?.question || 'Select an option')}</div>
+          ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${S.esc(curQ.description)}</div>` : ''}
           ${opts.length > 0 ? `<div class="q-dock-options">${optsHtml}</div>` : ''}
-          <div class="q-dock-foot">
-            <input type="text" class="q-dock-other" data-q-writein-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="${S.esc(opts.length > 0 ? 'Or type custom answer…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">
-            <button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(cardKey)}">${anyToolPerm ? '✕ Deny' : 'Skip'}</button>
+          ${
+            anyAnswerOnPc
+              ? ''
+              : `<div class="q-dock-foot"${anyDialog ? ' style="justify-content:flex-end"' : ''}>
+            ${anyDialog ? '' : `<input type="text" class="q-dock-other" data-q-writein-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="${S.esc(opts.length > 0 ? 'Or type custom answer…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
+            ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(cardKey)}">${anyToolPerm ? '✕ Deny' : 'Skip'}</button>`}
             ${
               qList.length > 1 && stepIdx < qList.length - 1
                 ? `<button type="button" class="sb-q-btn" data-q-dock-step="${stepIdx + 1}" data-card-key="${S.esc(cardKey)}">Next ›</button>`
                 : ''
             }
-            <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(cardKey)}">✓ ${anyToolPerm ? (totalSelected > 0 ? `Confirm (${totalSelected})` : 'Yes (Allow)') : `Submit Answer${totalSelected > 0 ? ` (${totalSelected})` : ''}`}</button>
-          </div>
+            <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(cardKey)}">${questionSubmitLabel(qList, totalSelected)}</button>
+          </div>`
+          }
         </div>
       </div>
     `;
@@ -6319,6 +6410,12 @@
     const questions = Array.isArray(meta.questions) ? meta.questions : [];
     const sessId = String(meta.sessionId || S.prefs.selectedThreadId || '').trim();
     const provider = meta.provider === 'claude' ? 'claude' : 'antigravity';
+    // A Claude Code dialog takes one of its own choices; it is never skipped or answered in words from here.
+    const isDialogCard = isDialogQuestionList(questions);
+    if (isDialogCard && (skipped || isAnswerOnPcQuestionList(questions))) {
+      S.showToast('Answer this one on the PC.');
+      return;
+    }
 
     const responses = [];
     const allSelectedIds = [];
@@ -6428,6 +6525,22 @@
       questions,
       meta.stepIndex ?? row?.pendingQuestion?.stepIndex ?? row?.stepCount ?? null
     );
+    // What a dialog answer changes here, so a refusal from the PC can put it back.
+    const dialogUndo = isDialogCard
+      ? {
+          approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
+          row: row
+            ? {
+                pendingQuestion: row.pendingQuestion,
+                status: row.status,
+                statusLabel: row.statusLabel,
+                dot: row.dot
+              }
+            : null,
+          asstMsg: null,
+          asstQuestions: null
+        }
+      : null;
 
     if (sessId) {
       recordQuestionAnswered({
@@ -6470,6 +6583,10 @@
         .reverse()
         .find((m) => m && m.role === 'assistant');
       if (lastAsstMsg) {
+        if (dialogUndo) {
+          dialogUndo.asstMsg = lastAsstMsg;
+          dialogUndo.asstQuestions = lastAsstMsg.questions;
+        }
         const stampedQs = questions.map((q) => ({
           ...q,
           answered: true,
@@ -6480,7 +6597,8 @@
       }
     }
 
-    if (sessId && !skipped) {
+    // A dialog choice is not a message in the transcript: no stand-in user turn for it.
+    if (sessId && !skipped && !isDialogCard) {
       if (!S.threadsCache[sessId]) {
         S.threadsCache[sessId] = {
           id: sessId,
@@ -6508,12 +6626,13 @@
     S.persistCache();
     S.renderAll();
 
-    await S.dispatchRemoteCommand({
+    const answerRes = await S.dispatchRemoteCommand({
       type: 'answerQuestion',
       kind: 'question',
       decision: skipped ? 'skip' : 'answer',
       skipped,
       isToolPermission: Boolean(questions.some((q) => q.isToolPermission)),
+      ...(isDialogCard ? { isDialog: true } : {}),
       approvalId: meta.approvalId || sessId,
       sessionId: sessId,
       threadId: sessId,
@@ -6527,6 +6646,30 @@
       answerText: humanSummary,
       plainQuestionFallback: Boolean(meta.plainQuestionFallback)
     });
+
+    if (dialogUndo) {
+      const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
+      if (info?.answered && info.reply?.resolved === false) {
+        // The PC refused it (the question changed, or it was answered there): the card opens again.
+        forgetQuestionAnswered({
+          sessionId: sessId,
+          approvalId: meta.approvalId || '',
+          stepIndex: resolvedStepIdx,
+          questions
+        });
+        draft.submitted = false;
+        draft.submittedSkipped = false;
+        draft.submittedSummary = '';
+        if (dialogUndo.approvals && S.appState) S.appState.approvals = dialogUndo.approvals;
+        if (row && dialogUndo.row) Object.assign(row, dialogUndo.row);
+        if (dialogUndo.asstMsg) dialogUndo.asstMsg.questions = dialogUndo.asstQuestions;
+        S.persistCache();
+        S.renderAll();
+        S.showToast(String(info.reply.error || 'The PC did not take that answer. Answer it on the PC.'));
+        setTimeout(() => S.syncData?.(), 300);
+        return;
+      }
+    }
 
     S.showToast(
       skipped
@@ -11390,6 +11533,10 @@
     submitComposerPrompt,
     submitEditedUserTurn,
     submitInteractiveQuestionCard,
+    isDialogQuestionList,
+    isAnswerOnPcQuestionList,
+    questionSubmitLabel,
+    forgetQuestionAnswered,
     syncChatJumpToBottomUi,
     syncComposerDraftBinding,
     syncComposerPlaceholder,

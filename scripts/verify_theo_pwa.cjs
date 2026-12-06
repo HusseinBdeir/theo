@@ -24433,6 +24433,267 @@ async function main() {
       }
     }
 
+    // 28. Adversarial #66: Claude Code dialogs on the phone. The PC relays Claude Code's own questions
+    //     (`user_dialog_request`, theo-hub `buildClaudeDialogQuestion`). "Fable is used up" gets its two choices
+    //     only: no typed answer, no Skip / Deny, a "Confirm" button; the answer goes out as a dialog choice
+    //     (`isDialog`, option id). A refusal from the PC opens the card again and says why. Any other dialog
+    //     reads "answer it on the PC" with no buttons. Phone: the card fits 12..378 px.
+    {
+      const prevState66 = srv.mockStatePayload;
+      const prevThreadHandler66 = srv.mockThreadHandler;
+      const now66 = Date.now();
+      const fableQ66 = {
+        question: 'Fable is used up. Switch to Opus and continue?',
+        header: 'Model limit',
+        codePreview: '',
+        description: 'Continue with usage credits is only offered at the PC.',
+        isToolPermission: false,
+        isDialog: true,
+        dialogKind: 'fable_overage_consent_prompt',
+        writeInPlaceholder: '',
+        isMultiSelect: false,
+        options: [
+          { id: 'switch_default', text: 'Switch to Opus and continue', description: '', isRecommended: true },
+          { id: 'not_now', text: 'Not now', description: '', isRecommended: false }
+        ]
+      };
+      const autoQ66 = {
+        question: 'Auto mode is asking whether to continue or stop.',
+        header: 'Claude Code',
+        codePreview: '',
+        description: 'Answer it on the PC. THEO cannot give this answer from the phone.',
+        isToolPermission: false,
+        isDialog: true,
+        answerOnPc: true,
+        dialogKind: 'auto_mode_server_fallback',
+        writeInPlaceholder: '',
+        isMultiSelect: false,
+        options: []
+      };
+      const approval66 = (id, sid, title, q) => ({
+        id,
+        approvalId: id,
+        provider: 'claude',
+        sessionId: sid,
+        title,
+        toolName: q.header,
+        detail: q.question,
+        description: q.description,
+        isToolPermission: false,
+        isDialog: true,
+        dialogKind: q.dialogKind,
+        ...(q.answerOnPc ? { answerOnPc: true } : {}),
+        writeInPlaceholder: '',
+        isMultiSelect: false,
+        options: q.options.map((o) => o.text),
+        questions: [q],
+        inputs: {},
+        suggestions: [],
+        kind: 'question',
+        createdAt: now66 - 60000
+      });
+      const row66 = (id, title, q, permId, at) => ({
+        id,
+        title,
+        provider: 'claude',
+        folder: 'bhfirms/theo',
+        model: 'Fable 5.2',
+        status: 'waiting',
+        dot: 'waiting',
+        open: true,
+        unread: false,
+        at,
+        pendingQuestion: {
+          questionText: q.question,
+          options: q.options.map((o) => o.text),
+          questions: [q],
+          approvalId: permId,
+          isToolPermission: false,
+          stepIndex: 3
+        }
+      });
+      const thr66 = (id, title) => ({
+        id,
+        provider: 'claude',
+        title,
+        model: 'Fable 5.2',
+        messages: [
+          { id: `u-${id}`, role: 'user', text: title, toolCalls: [] },
+          { id: `a-${id}`, role: 'assistant', text: 'Working on it.', toolCalls: [] }
+        ]
+      });
+      const thrMap66 = {
+        'd66-fable': thr66('d66-fable', 'Fable ledger refactor'),
+        'd66-auto': thr66('d66-auto', 'Auto mode sweep')
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: [
+          row66('d66-fable', 'Fable ledger refactor', fableQ66, 'perm-d66', now66 - 60000),
+          row66('d66-auto', 'Auto mode sweep', autoQ66, 'perm-d66-auto', now66 - 120000)
+        ],
+        approvals: [
+          approval66('perm-d66', 'd66-fable', 'Fable ledger refactor', fableQ66),
+          approval66('perm-d66-auto', 'd66-auto', 'Auto mode sweep', autoQ66)
+        ],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap66[sp.get('id')] || null;
+      const waitCond66 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`Array.from(document.querySelectorAll('[data-q-card]')).map((c) => c.className + ': ' + (c.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160))`).catch(() => []);
+        throw new Error(`Adversarial #66 timeout: ${label} ${JSON.stringify(diag)}`);
+      };
+      // Every rendered card that holds the text, with what it offers.
+      const cardsWith66 = (text) => `Array.from(document.querySelectorAll('[data-q-card]'))
+        .filter((c) => (c.textContent || '').includes(${JSON.stringify(text)}) && c.getClientRects().length > 0)
+        .map((c) => ({
+          cls: c.className,
+          key: c.getAttribute('data-q-card') || '',
+          input: Boolean(c.querySelector('[data-q-writein-input]')),
+          skip: Boolean(c.querySelector('[data-q-skip]')),
+          submit: (c.querySelector('[data-q-submit]')?.textContent || '').trim(),
+          opts: Array.from(c.querySelectorAll('[data-q-opt-toggle]')).map((b) => (b.textContent || '').replace(/\\s+/g, ' ').trim()),
+          text: (c.textContent || '').replace(/\\s+/g, ' ').trim()
+        }))`;
+      const shotDir66 = process.env.THEO_DIALOG_CARD_SHOT_DIR || '';
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'd66-fable',
+            openEditorTabs: ['d66-fable', 'd66-auto'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap66)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond66(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The Fable card: its two choices, Confirm, no typed answer, no Skip / Deny, wherever it shows.
+        await waitCond66(`${cardsWith66('Switch to Opus and continue')}.length > 0`, 'Fable dialog card');
+        const fable66 = await evalJs(cardsWith66('Switch to Opus and continue'));
+        for (const c of fable66) {
+          assert.ok(!c.input, `no typed answer on a dialog card: ${JSON.stringify(c)}`);
+          assert.ok(!c.skip, `no Skip / Deny on a dialog card: ${JSON.stringify(c)}`);
+          assert.strictEqual(c.submit, '✓ Confirm', JSON.stringify(c));
+          assert.ok(c.opts.some((o) => o.includes('Switch to Opus and continue')) && c.opts.some((o) => o.includes('Not now')), JSON.stringify(c));
+          assert.ok(!/Tool Permission|Yes \(Allow\)|Deny/.test(c.text), `never dressed as a tool permission: ${JSON.stringify(c)}`);
+        }
+        if (shotDir66) {
+          fs.mkdirSync(shotDir66, { recursive: true });
+          const shotDesk66 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(shotDir66, 'dialog-card-desktop.png'), Buffer.from(shotDesk66.data, 'base64'));
+        }
+
+        // 2. Phone: the card fits the 12..378 px column with no sideways overflow.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await waitCond66(`${cardsWith66('Switch to Opus and continue')}.length > 0`, 'phone Fable card');
+        const mob66 = await evalJs(`(() => {
+          const card = Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes('Switch to Opus and continue') && c.getClientRects().length > 0);
+          const r = card ? card.getBoundingClientRect() : null;
+          const btn = card?.querySelector('[data-q-submit]')?.getBoundingClientRect();
+          return {
+            left: r ? r.left : -1,
+            right: r ? r.right : -1,
+            btnRight: btn ? btn.right : -1,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mob66.left >= 12 && mob66.right <= 378 && mob66.btnRight <= 378 && !mob66.overflow, `phone card bounds: ${JSON.stringify(mob66)}`);
+        if (shotDir66) {
+          const shotMob66 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(shotDir66, 'dialog-card-mobile.png'), Buffer.from(shotMob66.data, 'base64'));
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await waitCond66(`${cardsWith66('Switch to Opus and continue')}.length > 0`, 'desktop Fable card again');
+
+        // 3. The PC refuses (the question was answered there): the card opens again and the phone says why.
+        const pressChoice66 = (optText) => `(() => {
+          const card = Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes('Switch to Opus and continue') && c.getClientRects().length > 0 && c.querySelector('[data-q-submit]'));
+          const opt = Array.from(card?.querySelectorAll('[data-q-opt-toggle]') || []).find((b) => (b.textContent || '').includes(${JSON.stringify(optText)}));
+          opt?.click();
+          return Boolean(opt);
+        })()`;
+        const pressConfirm66 = `(() => {
+          const card = Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes('Switch to Opus and continue') && c.getClientRects().length > 0 && c.querySelector('[data-q-submit]'));
+          card?.querySelector('[data-q-submit]')?.click();
+          return Boolean(card);
+        })()`;
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, started: false, resolved: false, refused: 'dialog-gone', error: 'This question is no longer waiting. It may have been answered on the PC.' } };
+          return true;
+        })()`);
+        assert.ok(await evalJs(pressChoice66('Switch to Opus and continue')), 'Switch option found');
+        assert.ok(await evalJs(pressConfirm66), 'Confirm found');
+        await waitCond66(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'dialog answer dispatched');
+        const cmd66 = await evalJs(`window.__theoLastQuarantinedCmd`);
+        assert.deepStrictEqual(
+          [cmd66.isDialog, cmd66.selectedOptionIds, cmd66.approvalId, cmd66.provider, cmd66.skipped, cmd66.writeInResponse],
+          [true, ['switch_default'], 'perm-d66', 'claude', false, ''],
+          JSON.stringify(cmd66)
+        );
+        await waitCond66(
+          `(document.getElementById('toast-stack')?.textContent || '').includes('no longer waiting')`,
+          'refusal toast'
+        );
+        await waitCond66(
+          `${cardsWith66('Switch to Opus and continue')}.some((c) => c.submit === '✓ Confirm')`,
+          'refused card opens again'
+        );
+        const thr66After = await evalJs(`(() => JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').threads?.['d66-fable']?.messages?.map((m) => m.text) || [])()`);
+        assert.ok(!thr66After.includes('Switch to Opus and continue'), `a dialog choice is never shown as a typed message: ${JSON.stringify(thr66After)}`);
+
+        // 4. Accepted: Not now goes out as its own choice and the card reads answered.
+        await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; window.__theoLastQuarantinedCmd = null; return true; })()`);
+        assert.ok(await evalJs(pressChoice66('Not now')), 'Not now option found');
+        assert.ok(await evalJs(pressConfirm66), 'Confirm found again');
+        await waitCond66(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'Not now dispatched');
+        const cmd66b = await evalJs(`window.__theoLastQuarantinedCmd`);
+        assert.deepStrictEqual(cmd66b.selectedOptionIds, ['not_now'], JSON.stringify(cmd66b));
+        await waitCond66(`${cardsWith66('Fable is used up')}.every((c) => !c.submit)`, 'answered card has no Confirm');
+
+        // 5. Another dialog: answered on the PC, no buttons and nothing to type.
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="d66-auto"]')?.click(); return true; })()`);
+        await waitCond66(`${cardsWith66('Auto mode is asking whether to continue or stop.')}.length > 0`, 'answer-on-PC card');
+        const auto66 = await evalJs(cardsWith66('Auto mode is asking whether to continue or stop.'));
+        for (const c of auto66) {
+          assert.ok(!c.input && !c.skip && !c.submit && c.opts.length === 0, `answer-on-PC card offers nothing: ${JSON.stringify(c)}`);
+          assert.ok(c.text.includes('Answer it on the PC'), JSON.stringify(c));
+        }
+        console.log('[PASS] Adversarial #66: Claude Code dialogs (Fable: Switch to Opus / Not now + Confirm only, sent as a dialog choice, refusal reopens with the reason, answer-on-PC card offers nothing, phone bounds) verified');
+      } finally {
+        srv.mockStatePayload = prevState66;
+        srv.mockThreadHandler = prevThreadHandler66;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

@@ -3907,6 +3907,10 @@
               const draft = S.getQuestionDraft(meta.cardKey);
               const selectedCount = S.countDraftSelections(draft, meta.questions.length);
               const anyToolPerm = meta.questions.some((q) => q.isToolPermission);
+              // A Claude Code dialog: its own choices only (no typed answer, no Skip); none at all on the phone
+              // when it is answered on the PC.
+              const anyDialog = S.isDialogQuestionList(meta.questions);
+              const anyAnswerOnPc = S.isAnswerOnPcQuestionList(meta.questions);
               const qBlocks = meta.questions
                 .map((qItem, qIdx) => {
                   const selSet = draft.selectedByQ[qIdx] || new Set();
@@ -3925,7 +3929,8 @@
                               .join('')}</div>`
                           : ''
                       }
-                      <input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">
+                      ${qItem.isDialog && qItem.description ? `<div class="vs-q-opt-desc">${S.esc(qItem.description)}</div>` : ''}
+                      ${qItem.isDialog ? '' : `<input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
                     </div>
                   `;
                 })
@@ -3940,10 +3945,14 @@
                     <span class="ide-side-count amber tabular">${meta.questions.length}Q</span>
                   </div>
                   ${qBlocks}
-                  <div class="sb-q-actions">
-                    <button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(meta.cardKey)}">${anyToolPerm ? 'Deny' : 'Skip'}</button>
-                    <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(meta.cardKey)}">✓ ${anyToolPerm ? (selectedCount > 0 ? `Confirm (${selectedCount})` : 'Yes (Allow)') : `Submit Answer${selectedCount > 0 ? ` (${selectedCount})` : ''}`}</button>
-                  </div>
+                  ${
+                    anyAnswerOnPc
+                      ? ''
+                      : `<div class="sb-q-actions">
+                    ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(meta.cardKey)}">${anyToolPerm ? 'Deny' : 'Skip'}</button>`}
+                    <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(meta.cardKey)}">${S.questionSubmitLabel(meta.questions, selectedCount)}</button>
+                  </div>`
+                  }
                 </div>
               `;
             })

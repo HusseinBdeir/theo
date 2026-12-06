@@ -4315,14 +4315,11 @@
           });
           const cDraft = S.getQuestionDraft(cKey);
           const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
-          const anyToolPerm = Boolean((cMeta?.questions || meta?.questions)?.some((q) => q.isToolPermission));
           const totalCount = S.countDraftSelections(cDraft, qCount);
           const subBtn = cardEl.querySelector('[data-q-submit]');
           if (subBtn) {
-            const isShortSub = cardEl.classList.contains('sb-q-card');
-            subBtn.textContent = isShortSub
-              ? `✓ ${anyToolPerm ? 'Allow' : 'Submit'}${totalCount > 0 ? ` (${totalCount})` : ''}`
-              : `✓ ${anyToolPerm ? (totalCount > 0 ? `Confirm (${totalCount})` : 'Yes (Allow)') : `Submit Answer${totalCount > 0 ? ` (${totalCount})` : ''}`}`;
+            const cQs = cMeta?.questions || meta?.questions || [];
+            subBtn.textContent = S.questionSubmitLabel(cQs, totalCount, cardEl.classList.contains('sb-q-card'));
           }
         });
       }
@@ -5135,14 +5132,11 @@
           });
           const cDraft = S.getQuestionDraft(cKey);
           const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
-          const anyToolPerm = Boolean((cMeta?.questions || meta?.questions)?.some((q) => q.isToolPermission));
           const totalCount = S.countDraftSelections(cDraft, qCount);
           const subBtn = cardEl.querySelector('[data-q-submit]');
           if (subBtn) {
-            const isShortSub = cardEl.classList.contains('sb-q-card');
-            subBtn.textContent = isShortSub
-              ? `✓ ${anyToolPerm ? 'Allow' : 'Submit'}${totalCount > 0 ? ` (${totalCount})` : ''}`
-              : `✓ ${anyToolPerm ? (totalCount > 0 ? `Confirm (${totalCount})` : 'Yes (Allow)') : `Submit Answer${totalCount > 0 ? ` (${totalCount})` : ''}`}`;
+            const cQs = cMeta?.questions || meta?.questions || [];
+            subBtn.textContent = S.questionSubmitLabel(cQs, totalCount, cardEl.classList.contains('sb-q-card'));
           }
         });
         return;
