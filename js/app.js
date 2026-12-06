@@ -75,20 +75,11 @@
   const PIN_OUTLINE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.85 3.25l3.9 3.9M9.6 4L7.6 6 4.4 7l4.6 4.6 1-3.2 2-2M6.7 9.3L3.2 12.8"/></svg>';
   const PIN_FILLED_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.6 4L7.6 6 4.4 7l4.6 4.6 1-3.2 2-2Z" fill="currentColor" stroke-width="1"/><path d="M8.85 3.25l3.9 3.9M6.7 9.3L3.2 12.8"/></svg>';
   const isRowPinned = (r) => Boolean(r && r.pinned && !r.archived);
-  const compareRowsPinnedFirst = (a, b) =>
-    (isRowPinned(b) ? 1 : 0) - (isRowPinned(a) ? 1 : 0) ||
-    Number(b?.at || 0) - Number(a?.at || 0) ||
-    Number(b?.pinnedAt || 0) - Number(a?.pinnedAt || 0);
-  const rankSearchMatchesWithPinnedFirst = (rawFiltered, q, weightFn) => {
-    const rankPart = (list) => {
-      if (!list.length) return [];
-      const exact = list.filter((r) => String(r.title || '').toLowerCase() === q);
-      const rest = list.filter((r) => String(r.title || '').toLowerCase() !== q);
-      return exact.concat(rankByFreq(rest, 'threads', (r) => r.id, weightFn));
-    };
-    return rankPart(rawFiltered.filter((r) => isRowPinned(r))).concat(
-      rankPart(rawFiltered.filter((r) => !isRowPinned(r)))
-    );
+  const compareRowsPinnedFirst = (a, b) => {
+    const ap = isRowPinned(a) ? 1 : 0, bp = isRowPinned(b) ? 1 : 0;
+    if (ap !== bp) return bp - ap;
+    const d = ap ? Number(b?.pinnedAt || 0) - Number(a?.pinnedAt || 0) : Number(b?.at || 0) - Number(a?.at || 0);
+    return d || String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''));
   };
 
   const $ = (id) => document.getElementById(id);
@@ -304,7 +295,6 @@
     isRowPinned,
     loadJson,
     normalizeInspectorTab,
-    rankSearchMatchesWithPinnedFirst,
     saveJson,
     timeAgo
   });

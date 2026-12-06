@@ -1681,12 +1681,7 @@
     return {
       ...primarySnap,
       generatedAt: maxGeneratedAt || Date.now(),
-      rows: Array.from(rowMap.values()).sort(
-        (a, b) =>
-          (S.isRowPinned(b) ? 1 : 0) - (S.isRowPinned(a) ? 1 : 0) ||
-          Number(b.at || 0) - Number(a.at || 0) ||
-          Number(b.pinnedAt || 0) - Number(a.pinnedAt || 0)
-      ),
+      rows: Array.from(rowMap.values()).sort(S.compareRowsPinnedFirst),
       approvals: Array.from(appMap.values()),
       workspaces: Array.from(wsMap.values()),
       groups: S.sortGroupsByOrder
@@ -2596,13 +2591,7 @@
       }
     }
 
-    nextRows.sort(
-      (a, b) =>
-        (S.isRowPinned(b) ? 1 : 0) - (S.isRowPinned(a) ? 1 : 0) ||
-        Number(b.at || 0) - Number(a.at || 0) ||
-        Number(b.pinnedAt || 0) - Number(a.pinnedAt || 0) ||
-        String(a.id || '').localeCompare(String(b.id || ''))
-    );
+    nextRows.sort(S.compareRowsPinnedFirst);
 
     const nextSnap = {
       ...base.snapshot,

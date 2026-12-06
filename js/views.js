@@ -2356,13 +2356,7 @@
             (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
             Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, Date.now() - S.getRowLastWorkedMs(r)) / 3600000)))
         )
-      : [...rawFiltered].sort(
-          (a, b) =>
-            (S.isRowPinned(b) ? 1 : 0) - (S.isRowPinned(a) ? 1 : 0) ||
-            (S.isSessionActivelyRunning(b.id) ? 1 : 0) - (S.isSessionActivelyRunning(a.id) ? 1 : 0) ||
-            S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a) ||
-            Number(b.pinnedAt || 0) - Number(a.pinnedAt || 0)
-        );
+      : [...rawFiltered].sort(S.compareChronoRowsPinnedStable);
 
     if (S.isFocusInsideContainerInputs(container)) return;
     const unpairedBannerHtml =

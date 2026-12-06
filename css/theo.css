@@ -18483,8 +18483,6 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 .ide-tree-row.is-sub-row {
   margin-left: 14px;
-  padding-left: 8px;
-  border-left: 1px solid color-mix(in srgb, var(--brass) 36%, transparent);
 }
 
 .ide-tree-row.is-dragging {
@@ -18559,7 +18557,6 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 .session-card.is-sub-card {
   margin-left: 18px;
-  border-left: 2px solid color-mix(in srgb, var(--brass) 36%, transparent);
 }
 
 @media (max-width: 640px) {

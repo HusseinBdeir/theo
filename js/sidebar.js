@@ -924,6 +924,7 @@
   let ideMenuPinFreeze = false;
   let ideDeferredTreeOrderChanged = false;
   const ideFrozenOrderByGroup = new Map();
+  const ideFrozenKidOrderByParent = new Map();
   let pendingSmartFold = null;
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
@@ -1101,9 +1102,11 @@
     if (!idePointerInsideTree && !ideMenuPinFreeze && !activeIdeRename && ideDeferredTreeOrderChanged) {
       ideDeferredTreeOrderChanged = false;
       ideFrozenOrderByGroup.clear();
+      ideFrozenKidOrderByParent.clear();
       renderIdeSidebar();
     } else if (!idePointerInsideTree && !ideMenuPinFreeze && !activeIdeRename) {
       ideFrozenOrderByGroup.clear();
+      ideFrozenKidOrderByParent.clear();
     }
   }
 
@@ -2062,6 +2065,52 @@
       }
     }
 
+    const compareLinkedChildRows = (a, b) => {
+      const aPin = S.isRowPinned(a) ? 1 : 0;
+      const bPin = S.isRowPinned(b) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      if (aPin && bPin) {
+        return (
+          Number(b?.pinnedAt || 0) - Number(a?.pinnedAt || 0) ||
+          String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''))
+        );
+      }
+      const aAnchor = Number(a?.parentUpdatedAt || a?.createdAt || 0);
+      const bAnchor = Number(b?.parentUpdatedAt || b?.createdAt || 0);
+      if (aAnchor !== bAnchor) return bAnchor - aAnchor;
+      if (aAnchor === 0 && bAnchor === 0) {
+        const atDiff = Number(b?.at || 0) - Number(a?.at || 0);
+        if (atDiff) return atDiff;
+      }
+      return String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''));
+    };
+
+    const freezeOrder = Boolean(opts.freezeOrder);
+    if (!freezeOrder) {
+      const rootMeta = roots.map((root, idx) => {
+        const selfPin = Boolean(S.isRowPinned(root));
+        const kids = childrenByRoot.get(root.id) || [];
+        let maxPinAt = selfPin ? Number(root.pinnedAt || 0) : 0;
+        let hasPin = selfPin;
+        for (const k of kids) {
+          if (S.isRowPinned(k)) {
+            hasPin = true;
+            const kPinAt = Number(k.pinnedAt || 0);
+            if (kPinAt > maxPinAt) maxPinAt = kPinAt;
+          }
+        }
+        return { root, idx, hasPin, maxPinAt };
+      });
+      rootMeta.sort((a, b) => {
+        if (a.hasPin !== b.hasPin) return b.hasPin ? 1 : -1;
+        if (a.hasPin && b.hasPin) {
+          return b.maxPinAt - a.maxPinAt || a.idx - b.idx;
+        }
+        return a.idx - b.idx;
+      });
+      roots.splice(0, roots.length, ...rootMeta.map((m) => m.root));
+    }
+
     const ordered = [];
     const metaById = new Map();
     for (const root of roots) {
@@ -2077,18 +2126,31 @@
         }
         continue;
       }
+      let sortedKids;
+      const frozenKidIds = freezeOrder ? ideFrozenKidOrderByParent.get(root.id) : null;
+      if (frozenKidIds && frozenKidIds.length > 0) {
+        const fRank = new Map(frozenKidIds.map((id, i) => [id, i]));
+        sortedKids = [...kids].sort((a, b) => {
+          const ai = fRank.has(a.id) ? fRank.get(a.id) : Number.MAX_SAFE_INTEGER;
+          const bi = fRank.has(b.id) ? fRank.get(b.id) : Number.MAX_SAFE_INTEGER;
+          return ai !== bi ? ai - bi : compareLinkedChildRows(a, b);
+        });
+      } else {
+        sortedKids = [...kids].sort(compareLinkedChildRows);
+        ideFrozenKidOrderByParent.set(root.id, sortedKids.map((k) => k.id));
+      }
       const collapsed = !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
       let subWorking = 0;
       let subInput = 0;
       let subUnread = 0;
-      for (const k of kids) {
+      for (const k of sortedKids) {
         if (S.isSessionActivelyRunning(k.id)) subWorking++;
         else if (k.status === 'waiting' || getSessionPendingQuestionCount(k) > 0) subInput++;
         if (k.unread) subUnread++;
       }
       metaById.set(root.id, {
         isSubRow: false,
-        subCount: kids.length,
+        subCount: sortedKids.length,
         subCollapsed: collapsed,
         subWorking,
         subInput,
@@ -2096,7 +2158,7 @@
         orphanParentTitle
       });
       if (!collapsed) {
-        for (const k of kids) {
+        for (const k of sortedKids) {
           ordered.push(k);
           metaById.set(k.id, {
             isSubRow: true,
@@ -2204,6 +2266,9 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     S.persistCache();
+    ideFrozenOrderByGroup.clear();
+    ideFrozenKidOrderByParent.clear();
+    ideDeferredTreeOrderChanged = false;
     S.renderAll();
     const res = await S.dispatchRemoteCommand(
       {
@@ -4137,13 +4202,7 @@
     const sortRowsChrono = (list) =>
       q
         ? S.rankSearchMatchesWithPinnedFirst(list, q, rowBaseWeight)
-        : [...list].sort(
-            (a, b) =>
-              (S.isRowPinned(b) ? 1 : 0) - (S.isRowPinned(a) ? 1 : 0) ||
-              (S.isSessionActivelyRunning(b.id) ? 1 : 0) - (S.isSessionActivelyRunning(a.id) ? 1 : 0) ||
-              getRowLastWorkedMs(b) - getRowLastWorkedMs(a) ||
-              Number(b.pinnedAt || 0) - Number(a.pinnedAt || 0)
-          );
+        : [...list].sort(compareChronoRowsPinnedStable);
     const filtered = sortRowsChrono(rawFiltered);
     const showContentSearch = q.length >= 3;
     const contentHits = showContentSearch
@@ -4252,7 +4311,8 @@
           ? `<button type="button" class="ide-group-act-btn" data-group-act="move-down" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group down (Alt+Down)" aria-label="Move ${S.esc(g.name || 'group')} down">${S.UI_ICONS.arrowDown}</button>`
           : '';
         const orgGrp = organizeSectionRowsOneLevel(gItems, {
-          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive
+          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
+          freezeOrder: Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename)
         });
         groupSpecs.push({
           key: g.id,
@@ -4289,7 +4349,8 @@
         const archivableIds = filterArchivableUngroupedRows(ungrouped);
         const archivableCount = archivableIds.length;
         const orgUg = organizeSectionRowsOneLevel(ungrouped, {
-          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive
+          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
+          freezeOrder: Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename)
         });
         groupSpecs.push({
           key: 'ungrouped',
@@ -4324,7 +4385,8 @@
 
     const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
     const orgFlat = organizeSectionRowsOneLevel(flatList, {
-      forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn
+      forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
+      freezeOrder: Boolean((idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !q)
     });
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById);
     if (showContentSearch) {
@@ -4819,6 +4881,9 @@
     }
     S.haptic(12);
     S.persistCache();
+    ideFrozenOrderByGroup.clear();
+    ideFrozenKidOrderByParent.clear();
+    ideDeferredTreeOrderChanged = false;
     S.renderAll();
     await S.dispatchRemoteCommand({
       type: 'sessionAction',
@@ -5188,12 +5253,7 @@
       }
       if (settled) pendingRowOverrides.delete(id);
     }
-    rows.sort(
-      (a, b) =>
-        (S.isRowPinned(b) ? 1 : 0) - (S.isRowPinned(a) ? 1 : 0) ||
-        Number(b?.at || 0) - Number(a?.at || 0) ||
-        Number(b?.pinnedAt || 0) - Number(a?.pinnedAt || 0)
-    );
+    rows.sort(S.compareRowsPinnedFirst);
   }
 
   function recordCreatedGroupOrder(newId) {
@@ -5462,12 +5522,43 @@
     }
   }
 
+  function compareChronoRowsPinnedStable(a, b) {
+    const aPin = S.isRowPinned(a) ? 1 : 0;
+    const bPin = S.isRowPinned(b) ? 1 : 0;
+    if (aPin !== bPin) return bPin - aPin;
+    if (aPin && bPin) {
+      return (
+        Number(b?.pinnedAt || 0) - Number(a?.pinnedAt || 0) ||
+        String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''))
+      );
+    }
+    return (
+      (S.isSessionActivelyRunning(b?.id) ? 1 : 0) - (S.isSessionActivelyRunning(a?.id) ? 1 : 0) ||
+      getRowLastWorkedMs(b) - getRowLastWorkedMs(a) ||
+      String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''))
+    );
+  }
+
+  function rankSearchMatchesWithPinnedFirst(rawFiltered, q, weightFn) {
+    const rankPart = (list) => {
+      if (!list.length) return [];
+      const exact = list.filter((r) => String(r.title || '').toLowerCase() === q);
+      const rest = list.filter((r) => String(r.title || '').toLowerCase() !== q);
+      return exact.concat(S.rankByFreq(rest, 'threads', (r) => r.id, weightFn));
+    };
+    return rankPart(rawFiltered.filter((r) => S.isRowPinned(r))).concat(
+      rankPart(rawFiltered.filter((r) => !S.isRowPinned(r)))
+    );
+  }
+
   Object.assign(S, {
     alignLinkedChildrenGroup,
     applyPendingLocalOverrides,
     archivePlanWithChildren,
     attachGroupReorderDnd,
     closeLinkParentModal,
+    compareChronoRowsPinnedStable,
+    rankSearchMatchesWithPinnedFirst,
     computeNextGroupOrder,
     applyStoppedSessionOverrides,
     beginIdeInlineRename,

@@ -23508,8 +23508,17 @@ async function main() {
           const toggle = document.querySelector('[data-sub-toggle="p63-root"]');
           const arcBtn = document.querySelector('[data-ide-group="ungrouped"] [data-group-act="archive-closed"]');
           const arcIds = (arcBtn?.getAttribute('data-archive-ids') || '').split(',').filter(Boolean);
-          return { order, toggleText: (toggle?.textContent || '').trim(), arcIds };
+          const subRowEl = document.querySelector('.ide-tree-row.is-sub-row[data-ide-open-session="p63-c1"]');
+          const subRowCs = subRowEl ? getComputedStyle(subRowEl) : null;
+          return {
+            order,
+            toggleText: (toggle?.textContent || '').trim(),
+            arcIds,
+            subBorderLeftWidth: subRowCs ? subRowCs.borderLeftWidth : '',
+            subBorderLeftStyle: subRowCs ? subRowCs.borderLeftStyle : ''
+          };
         })()`);
+        assert.ok(tree63.subBorderLeftWidth === '0px' || tree63.subBorderLeftStyle === 'none', `sub-row must have no vertical border line: ${JSON.stringify(tree63)}`);
         const rootIdx = tree63.order.findIndex((x) => x.id === 'p63-root');
         assert.ok(rootIdx !== -1 && tree63.order[rootIdx + 1]?.id === 'p63-c1' && tree63.order[rootIdx + 1]?.sub === true, JSON.stringify(tree63));
         assert.ok(tree63.order[rootIdx + 2]?.id === 'p63-c2' && tree63.order[rootIdx + 2]?.sub === true, JSON.stringify(tree63));
@@ -23567,6 +23576,13 @@ async function main() {
         // 4. Link modal + Sessions view sub-card + dispatch setParent command
         await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
         await waitCond63(`Boolean(document.querySelector('.session-card.is-sub-card[data-session-id="p63-c1"]'))`, 'sessions view sub-card');
+        const subCardCss63 = await evalJs(`(() => {
+          const el = document.querySelector('.session-card.is-sub-card[data-session-id="p63-c2"]');
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return { blw: cs.borderLeftWidth, brw: cs.borderRightWidth, blc: cs.borderLeftColor, brc: cs.borderRightColor };
+        })()`);
+        assert.ok(subCardCss63 && subCardCss63.blw === subCardCss63.brw && subCardCss63.blc === subCardCss63.brc, `idle sub-card must not override left border: ${JSON.stringify(subCardCss63)}`);
         await evalJs(`(() => { document.querySelector('.session-card[data-session-id="p63-solo"] [data-sess-act="link-parent"]')?.click(); return true; })()`);
         await waitCond63(`!document.getElementById('link-parent-modal')?.hidden`, 'link-parent modal opens');
         const pickIds63 = await evalJs(`Array.from(document.querySelectorAll('#link-parent-list [data-link-parent-pick]')).map((b) => b.getAttribute('data-link-parent-pick'))`);
@@ -23679,6 +23695,113 @@ async function main() {
         );
         assert.strictEqual(mergedLww2.parentId, 'pNew', 'Host A higher at must preserve Host B newer parentUpdatedAt');
         assert.strictEqual(mergedLww2.parentUpdatedAt, 9500);
+
+        // Pinned root, pinned child under unpinned parent, & linked sibling order stability across live sync churn
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        const makeStableRows63 = (bumpPhase = false) => [
+          {
+            id: 'p63-pin-a',
+            title: 'Pinned Top Plan',
+            provider: 'antigravity',
+            folder: 'bhfirms/theo',
+            model: 'Gemini 3.1 Pro (High)',
+            status: 'completed',
+            dot: 'idle',
+            open: false,
+            pinned: true,
+            pinnedAt: now63 - 1000,
+            pinUpdatedAt: now63 - 1000,
+            at: now63 - 90000
+          },
+          {
+            id: 'p63-pin-b',
+            title: 'Bazooka Plan',
+            provider: 'antigravity',
+            folder: 'bhfirms/theo',
+            model: 'Gemini 3.1 Pro (High)',
+            status: bumpPhase ? 'working' : 'completed',
+            dot: bumpPhase ? 'running' : 'idle',
+            open: bumpPhase,
+            pinned: true,
+            pinnedAt: now63 - 2000,
+            pinUpdatedAt: now63 - 2000,
+            at: bumpPhase ? now63 + 80000 : now63 - 60000
+          },
+          {
+            ...rows63[1],
+            parentId: 'p63-pin-b',
+            parentUpdatedAt: now63 - 10000,
+            at: now63 - 50000
+          },
+          {
+            ...rows63[2],
+            parentId: 'p63-pin-b',
+            parentUpdatedAt: now63 - 20000,
+            status: 'working',
+            dot: 'running',
+            open: bumpPhase,
+            at: bumpPhase ? now63 + 90000 : now63 + 50000
+          },
+          {
+            id: 'p63-unpin-par',
+            title: 'Unpinned Parent Family',
+            provider: 'antigravity',
+            folder: 'bhfirms/theo',
+            model: 'Gemini 3.1 Pro (High)',
+            status: bumpPhase ? 'working' : 'completed',
+            dot: bumpPhase ? 'running' : 'idle',
+            open: false,
+            pinned: false,
+            at: bumpPhase ? now63 - 85000 : now63 - 95000
+          },
+          {
+            id: 'p63-pin-kid',
+            title: 'Pinned Child Session',
+            provider: 'antigravity',
+            folder: 'bhfirms/theo',
+            model: 'Gemini 3.1 Pro (High)',
+            status: 'completed',
+            dot: 'idle',
+            open: true,
+            pinned: true,
+            pinnedAt: now63 - 3000,
+            pinUpdatedAt: now63 - 3000,
+            parentId: 'p63-unpin-par',
+            parentUpdatedAt: now63 - 15000,
+            at: now63 - 95000
+          },
+          {
+            id: 'p63-busy-unpin',
+            title: 'Busy Unpinned Session',
+            provider: 'claude',
+            folder: 'bhfirms/theo',
+            model: 'Claude Opus 4.6',
+            status: 'working',
+            dot: 'running',
+            open: true,
+            pinned: false,
+            at: bumpPhase ? now63 + 120000 : now63 + 99000
+          }
+        ];
+        srv.mockStatePayload = { ...srv.mockStatePayload, rows: makeStableRows63(false) };
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="p63-pin-kid"]'))`, 'pinned stability rows rendered');
+        const expectedStableIds63 = ['p63-pin-a', 'p63-pin-b', 'p63-c1', 'p63-c2', 'p63-unpin-par', 'p63-pin-kid', 'p63-busy-unpin'];
+        const ideBefore63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((el) => el.dataset.ideOpenSession)`);
+        assert.deepStrictEqual(ideBefore63, expectedStableIds63, `initial desktop order mismatch: ${JSON.stringify(ideBefore63)}`);
+
+        // Push second live sync bumping p63-pin-b, p63-c2, p63-unpin-par, and p63-busy-unpin
+        srv.mockStatePayload = { ...srv.mockStatePayload, rows: makeStableRows63(true) };
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="p63-pin-b"] .ide-dot.working'))`, 'second sync working dot applied');
+        const ideAfter63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((el) => el.dataset.ideOpenSession)`);
+        assert.deepStrictEqual(ideAfter63, expectedStableIds63, `desktop order shifted after live sync: ${JSON.stringify(ideAfter63)}`);
+
+        // Verify Sessions view (#sessions-full-list) preserves identical order too
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="p63-pin-kid"]'))`, 'sessions view stability cards rendered');
+        const sessOrder63 = await evalJs(`Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((el) => el.dataset.sessionId)`);
+        assert.deepStrictEqual(sessOrder63, expectedStableIds63, `sessions view order shifted: ${JSON.stringify(sessOrder63)}`);
         console.log('[PASS] Adversarial #63: 1-Level Sub-Sessions + Split "+ Phase N | Here" Plan Strip verified');
       } finally {
         srv.mockStatePayload = prevState63;
