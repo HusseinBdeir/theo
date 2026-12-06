@@ -1774,12 +1774,22 @@
     const hasCustomGroup = Boolean(
       r.group && (S.appState?.groups || []).some((g) => g && g.id === r.group)
     );
+    const effParentId = getEffectiveParentId(r);
+    const effParentRow = effParentId ? (S.appState?.rows || []).find((x) => x && x.id === effParentId) : null;
+    const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
     // "Reveal in VS Code" is offered only when connected and that host reports VS Code open and online.
     const canRevealInVsCode = S.isHostVsCodeOpenForSession(r, false);
     menuEl.innerHTML = `
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="open" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span>Open in Workbench</span><span class="meta-timestamp">↵</span>
       </button>
+      ${
+        !r.archived
+          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="new-linked" data-id="${S.esc(r.id)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.plus}</span><span>New Linked Session</span></span>
+      </button>`
+          : ''
+      }
       ${
         isSessionOpenTab(r)
           ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="close-tab" data-id="${S.esc(r.id)}" data-prov="${provKey}">
@@ -1814,12 +1824,27 @@
           ? `<button type="button" class="ctx-menu-item" data-sess-act="group-remove" data-id="${S.esc(r.id)}"><span>Remove from Group</span></button>`
           : ''
       }
+      ${
+        !r.archived
+          ? `<button type="button" class="ctx-menu-item" data-sess-act="link-parent" data-id="${S.esc(r.id)}"><span>${effParentId ? 'Change Parent Plan…' : 'Link under Plan…'}</span></button>`
+          : ''
+      }
+      ${
+        !r.archived && effParentId
+          ? `<button type="button" class="ctx-menu-item" data-sess-act="unlink-parent" data-id="${S.esc(r.id)}"><span>Unlink from ${S.esc((effParentRow?.title || 'Plan').slice(0, 28))}</span></button>`
+          : ''
+      }
       <button type="button" class="ctx-menu-item" data-sess-act="unread" data-id="${S.esc(r.id)}" data-val="${r.unread ? 'false' : 'true'}">
         <span>${r.unread ? 'Mark as Read' : 'Mark as Unread'}</span>
       </button>
       ${
         isRunning
           ? `<button type="button" class="ctx-menu-item danger" data-sess-act="stop" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.stop}</span><span>Stop Running Session</span></span></button>`
+          : ''
+      }
+      ${
+        !r.archived && linkedKids.length > 0
+          ? `<button type="button" class="ctx-menu-item danger" data-sess-act="archive-family" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.archive}</span><span>Archive Plan &amp; ${linkedKids.length} Linked</span></span></button>`
           : ''
       }
       <button type="button" class="ctx-menu-item${r.archived ? '' : ' danger'}" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${r.archived ? 'false' : 'true'}">
@@ -1834,6 +1859,477 @@
     const top = Math.max(8, Math.min(clientY, vh - (rect.height || 240) - 8));
     menuEl.style.left = `${left}px`;
     menuEl.style.top = `${top}px`;
+  }
+
+  function isParentSubSessionsCollapsed(parentId) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return false;
+    return Boolean(S.prefs?.collapsedParentSessions && S.prefs.collapsedParentSessions[pid]);
+  }
+
+  function toggleParentSubSessions(parentId, force = null) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return false;
+    if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+      S.prefs.collapsedParentSessions = {};
+    }
+    const next = force === null ? !Boolean(S.prefs.collapsedParentSessions[pid]) : Boolean(force);
+    S.prefs.collapsedParentSessions[pid] = next;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.renderAll();
+    return next;
+  }
+
+  function buildAllRowsMap(allRows = S.appState?.rows || []) {
+    const map = new Map();
+    for (const r of Array.isArray(allRows) ? allRows : []) {
+      if (r && r.id) map.set(r.id, r);
+    }
+    return map;
+  }
+
+  function resolveRowCanonicalParentId(row, rowById) {
+    if (!row || !row.id || row.archived) return '';
+    let curPid = String(row.parentId || '').trim();
+    if (!curPid || curPid === row.id) return '';
+    const seen = new Set([row.id]);
+    let lastValid = '';
+    for (let depth = 0; depth < 8 && curPid; depth++) {
+      if (seen.has(curPid)) return '';
+      seen.add(curPid);
+      const next = rowById.get(curPid);
+      if (!next) return lastValid || curPid;
+      if (next.archived) return '';
+      lastValid = curPid;
+      const up = String(next.parentId || '').trim();
+      if (!up || up === curPid) return curPid;
+      curPid = up;
+    }
+    return lastValid;
+  }
+
+  function getEffectiveParentId(rowOrId, allRows = S.appState?.rows || []) {
+    const rowById = buildAllRowsMap(allRows);
+    const row = typeof rowOrId === 'string' ? rowById.get(String(rowOrId || '').trim()) : rowOrId;
+    if (!row || !row.id) return '';
+    return resolveRowCanonicalParentId(row, rowById);
+  }
+
+  function getEffectiveParentIdOrSelf(sessionOrParentId, allRows = S.appState?.rows || []) {
+    const clean = String(sessionOrParentId || '').trim();
+    if (!clean) return '';
+    const rowById = buildAllRowsMap(allRows);
+    const target = rowById.get(clean);
+    if (!target || target.archived) return '';
+    const root = resolveRowCanonicalParentId(target, rowById);
+    return root || clean;
+  }
+
+  function getLinkedChildrenForParent(parentId, allRows = S.appState?.rows || []) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return [];
+    const list = Array.isArray(allRows) ? allRows : [];
+    const rowById = buildAllRowsMap(list);
+    return list.filter((r) => r && r.id && r.id !== pid && !r.archived && resolveRowCanonicalParentId(r, rowById) === pid);
+  }
+
+  function organizeSectionRowsOneLevel(sectionRows, opts = {}) {
+    const list = Array.isArray(sectionRows) ? sectionRows.filter((r) => r && r.id) : [];
+    const allRows = Array.isArray(opts.allRows) ? opts.allRows : S.appState?.rows || list;
+    const rowById = buildAllRowsMap(allRows);
+    const inSecIds = new Set(list.map((r) => r.id));
+    const roots = [];
+    const childrenByRoot = new Map();
+    const rootIdsInSec = new Set();
+
+    for (const r of list) {
+      const pid = resolveRowCanonicalParentId(r, rowById);
+      if (pid && pid !== r.id && inSecIds.has(pid)) {
+        let bucket = childrenByRoot.get(pid);
+        if (!bucket) {
+          bucket = [];
+          childrenByRoot.set(pid, bucket);
+        }
+        bucket.push(r);
+      } else {
+        roots.push(r);
+        rootIdsInSec.add(r.id);
+      }
+    }
+
+    const ordered = [];
+    const metaById = new Map();
+    for (const root of roots) {
+      ordered.push(root);
+      const pid = resolveRowCanonicalParentId(root, rowById);
+      const orphanParentRow = pid && pid !== root.id && !inSecIds.has(pid) ? rowById.get(pid) : null;
+      const orphanParentTitle =
+        orphanParentRow && !orphanParentRow.archived ? String(orphanParentRow.title || 'Plan') : '';
+      const kids = childrenByRoot.get(root.id) || [];
+      if (kids.length === 0) {
+        if (orphanParentTitle) {
+          metaById.set(root.id, { isSubRow: false, subCount: 0, orphanParentTitle });
+        }
+        continue;
+      }
+      const collapsed = !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
+      let subWorking = 0;
+      let subInput = 0;
+      let subUnread = 0;
+      for (const k of kids) {
+        if (S.isSessionActivelyRunning(k.id)) subWorking++;
+        else if (k.status === 'waiting' || getSessionPendingQuestionCount(k) > 0) subInput++;
+        if (k.unread) subUnread++;
+      }
+      metaById.set(root.id, {
+        isSubRow: false,
+        subCount: kids.length,
+        subCollapsed: collapsed,
+        subWorking,
+        subInput,
+        subUnread,
+        orphanParentTitle
+      });
+      if (!collapsed) {
+        for (const k of kids) {
+          ordered.push(k);
+          metaById.set(k.id, {
+            isSubRow: true,
+            parentId: root.id,
+            parentTitle: String(root.title || 'Plan')
+          });
+        }
+      }
+    }
+    return { rows: ordered, metaById };
+  }
+
+  function filterArchivableUngroupedRows(ungroupedRows, allRows = S.appState?.rows || ungroupedRows) {
+    const list = Array.isArray(ungroupedRows) ? ungroupedRows : [];
+    const rows = Array.isArray(allRows) ? allRows : list;
+    const rowById = buildAllRowsMap(rows);
+    const isProtectedMember = (m) =>
+      Boolean(
+        m &&
+          !m.archived &&
+          (S.isRowPinned(m) ||
+            isSessionOpenTab(m) ||
+            m.status === 'working' ||
+            m.status === 'waiting' ||
+            S.isSessionActivelyRunning(m.id) ||
+            m.unread ||
+            hasSessionDraft(m.id))
+      );
+    const protectedFamilies = new Set();
+    for (const r of rows) {
+      if (!r || !r.id || r.archived) continue;
+      if (isProtectedMember(r)) {
+        protectedFamilies.add(r.id);
+        const rootId = resolveRowCanonicalParentId(r, rowById);
+        if (rootId) protectedFamilies.add(rootId);
+      }
+    }
+    return list
+      .filter((r) => {
+        if (!r || !r.id || r.archived || isProtectedMember(r)) return false;
+        const familyRootId = resolveRowCanonicalParentId(r, rowById) || r.id;
+        return !protectedFamilies.has(familyRootId);
+      })
+      .map((r) => r.id);
+  }
+
+  async function setSessionParent(sessionId, rawParentId, opts = {}) {
+    const sid = String(sessionId || '').trim();
+    const rawPid = String(rawParentId || '').trim();
+    if (!sid || sid === '__new__' || sid.startsWith('draft-')) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const targetRow = rows.find((r) => r && r.id === sid);
+    if (!targetRow || targetRow.archived) return false;
+    const rowById = buildAllRowsMap(rows);
+    let canonicalParent = '';
+    let parentRow = null;
+    if (rawPid) {
+      if (rawPid === sid) return false;
+      const cand = rowById.get(rawPid);
+      if (cand && cand.archived) {
+        S.showToast?.('Cannot link under an archived session');
+        return false;
+      }
+      canonicalParent = cand ? resolveRowCanonicalParentId(cand, rowById) || cand.id : rawPid;
+      if (!canonicalParent || canonicalParent === sid) return false;
+      parentRow = rowById.get(canonicalParent) || null;
+      if (parentRow && parentRow.archived) return false;
+    }
+    const ts = Date.now();
+    const nextGroup = canonicalParent && parentRow ? String(parentRow.group || '') : undefined;
+    targetRow.parentId = canonicalParent;
+    targetRow.parentUpdatedAt = ts;
+    if (nextGroup !== undefined && (targetRow.group || '') !== nextGroup) {
+      targetRow.group = nextGroup;
+    }
+    // 1-level enforcement: re-point any existing direct children of sid to canonicalParent
+    for (const r of rows) {
+      if (!r || !r.id || r.id === sid || r.archived) continue;
+      if (r.parentId === sid) {
+        r.parentId = canonicalParent;
+        r.parentUpdatedAt = ts;
+        if (nextGroup !== undefined && canonicalParent && (r.group || '') !== nextGroup) {
+          r.group = nextGroup;
+        }
+        noteRowOverride(r.id, {
+          parentId: canonicalParent,
+          parentUpdatedAt: ts,
+          ...(nextGroup !== undefined && canonicalParent ? { group: nextGroup } : {})
+        });
+      }
+    }
+    noteRowOverride(sid, {
+      parentId: canonicalParent,
+      parentUpdatedAt: ts,
+      ...(nextGroup !== undefined ? { group: nextGroup } : {})
+    });
+    if (canonicalParent) {
+      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+        S.prefs.collapsedParentSessions = {};
+      }
+      S.prefs.collapsedParentSessions[canonicalParent] = false;
+      if (nextGroup && S.prefs.collapsedSessionGroups) {
+        S.prefs.collapsedSessionGroups[nextGroup] = false;
+      }
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    S.persistCache();
+    S.renderAll();
+    const res = await S.dispatchRemoteCommand(
+      {
+        type: 'sessionAction',
+        action: 'setParent',
+        subAction: 'setParent',
+        id: sid,
+        parentId: canonicalParent,
+        updatedAt: ts,
+        provider: targetRow.provider || 'antigravity'
+      },
+      opts.targetDeviceId ? { targetDeviceId: opts.targetDeviceId } : undefined
+    );
+    if (!opts.silent) {
+      S.showToast?.(
+        canonicalParent
+          ? `Linked under ${String(parentRow?.title || 'plan').slice(0, 32)}`
+          : 'Unlinked from parent plan'
+      );
+    }
+    return Boolean(!res || res.ok !== false);
+  }
+
+  async function archivePlanWithChildren(parentId) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const kids = getLinkedChildrenForParent(pid, rows);
+    const ids = [pid, ...kids.map((k) => k.id)].filter(Boolean);
+    if (!ids.length) return false;
+    const arcTs = Date.now();
+    for (const tid of ids) {
+      const r = rows.find((x) => x && x.id === tid);
+      if (r) {
+        r.archived = true;
+        r.group = '';
+        r.pinned = false;
+        r.pinnedAt = 0;
+        r.pinUpdatedAt = arcTs;
+      }
+      noteRowOverride(tid, {
+        archived: true,
+        group: '',
+        pinned: false,
+        pinnedAt: 0,
+        pinUpdatedAt: arcTs
+      });
+      S.markNotificationsCheckedForSession?.(tid);
+    }
+    removeEditorTabIds(ids, true);
+    S.persistCache();
+    S.renderAll();
+    await S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'archive',
+      subAction: 'archive',
+      id: pid,
+      ids,
+      value: true
+    });
+    S.showToast?.(
+      kids.length > 0
+        ? `Archived plan & ${kids.length} linked session${kids.length === 1 ? '' : 's'}`
+        : 'Archived session'
+    );
+    return true;
+  }
+
+  let linkParentModalSessionId = '';
+
+  function renderLinkParentModalList(query = '') {
+    const listEl = S.$('link-parent-list');
+    const modal = S.$('link-parent-modal');
+    if (!listEl || !modal || modal.hidden) return;
+    const sid = linkParentModalSessionId;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const targetRow = rows.find((r) => r && r.id === sid) || null;
+    const effParentId = targetRow ? getEffectiveParentId(targetRow, rows) : '';
+    const subEl = S.$('link-parent-modal-sub');
+    if (subEl) {
+      subEl.textContent = targetRow
+        ? `Select parent plan for "${String(targetRow.title || 'Session').slice(0, 48)}"`
+        : 'Choose a parent plan session';
+    }
+    const q = String(query || '').trim().toLowerCase();
+    const rowById = buildAllRowsMap(rows);
+    // Candidates: non-archived, non-draft, not self, not a child of another parent (show roots cleanly).
+    const candidates = rows.filter((r) => {
+      if (!r || !r.id || r.archived || r.draft || r.id === sid || String(r.id).startsWith('draft-')) return false;
+      const cp = resolveRowCanonicalParentId(r, rowById);
+      if (cp && cp !== sid) return false;
+      if (!q) return true;
+      return `${r.title || ''} ${r.folder || ''}`.toLowerCase().includes(q);
+    });
+    // Rank per Hard Rule 11: pinned / plan-owning / usage frequency + recency, never alphabetical.
+    const ranked = typeof S.rankByFreq === 'function'
+      ? S.rankByFreq(candidates, 'threads', (r) => r.id)
+      : [...candidates];
+    ranked.sort((a, b) => {
+      const aPlan = a.phasePlan ? 1 : 0;
+      const bPlan = b.phasePlan ? 1 : 0;
+      if (aPlan !== bPlan) return bPlan - aPlan;
+      const aPin = S.isRowPinned(a) ? 1 : 0;
+      const bPin = S.isRowPinned(b) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return 0;
+    });
+
+    const unlinkHtml = effParentId
+      ? `<button type="button" class="link-parent-item is-unlink" data-link-parent-pick="" role="option" aria-selected="false">
+          <span class="link-parent-item-main"><strong>Unlink from current plan</strong><small>Return session to top level</small></span>
+        </button>`
+      : '';
+    const rowsHtml = ranked
+      .slice(0, 40)
+      .map((r) => {
+        const isCurrent = r.id === effParentId;
+        const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
+        const kidCount = getLinkedChildrenForParent(r.id, rows).length;
+        const planTag = r.phasePlan ? `${r.phasePlan.label || 'Plan'} ${r.phasePlan.finished || 0}/${r.phasePlan.total || 0}` : '';
+        const metaParts = [r.folder || '', planTag, kidCount > 0 ? `${kidCount} linked` : ''].filter(Boolean);
+        return `<button type="button" class="link-parent-item${isCurrent ? ' is-current' : ''}" data-link-parent-pick="${S.esc(r.id)}" role="option" aria-selected="${isCurrent ? 'true' : 'false'}">
+          <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+          <span class="link-parent-item-main">
+            <strong>${S.esc(r.title || 'Untitled Session')}</strong>
+            ${metaParts.length ? `<small class="tabular">${S.esc(metaParts.join(' · '))}</small>` : ''}
+          </span>
+          ${isCurrent ? '<span class="link-parent-current-pill">Current</span>' : ''}
+        </button>`;
+      })
+      .join('');
+    listEl.innerHTML =
+      unlinkHtml +
+      (rowsHtml || `<div class="link-parent-empty">No matching plan sessions found.</div>`);
+  }
+
+  function openLinkParentModal(sessionId) {
+    if (S.isPinLocked?.()) return;
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid === '__new__' || sid.startsWith('draft-')) return;
+    const modal = S.$('link-parent-modal');
+    if (!modal) return;
+    S.closeFloatingUiMenus?.();
+    linkParentModalSessionId = sid;
+    const searchEl = S.$('link-parent-search');
+    if (searchEl) searchEl.value = '';
+    modal.hidden = false;
+    renderLinkParentModalList('');
+    const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    if (searchEl && !isCoarse) {
+      setTimeout(() => searchEl.focus({ preventScroll: true }), 20);
+    }
+  }
+
+  function closeLinkParentModal() {
+    const modal = S.$('link-parent-modal');
+    if (modal) modal.hidden = true;
+    linkParentModalSessionId = '';
+  }
+
+  function openNewLinkedSession(sessionId, fallbackProv = '') {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const rRow = rows.find((x) => x && x.id === sid) || null;
+    const rootId = getEffectiveParentIdOrSelf(sid, rows) || sid;
+    const rootRow = rows.find((x) => x && x.id === rootId) || rRow;
+    const safeTitle = String(rootRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
+    const prov = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
+    enterNewSessionMode(prov, {
+      parentId: rootId,
+      groupId: rootRow?.group || '',
+      prefillPrompt: `Context: [Plan: ${safeTitle}](conversation://${rootId})\n\n`
+    });
+    return true;
+  }
+
+  function alignLinkedChildrenGroup(parentId, groupId) {
+    for (const kid of getLinkedChildrenForParent(parentId)) {
+      kid.group = groupId || '';
+      noteRowOverride(kid.id, { group: groupId || '' });
+    }
+  }
+
+  function handleSubSessionClick(e) {
+    const subToggleBtn = e.target.closest('[data-sub-toggle]');
+    if (subToggleBtn && subToggleBtn.dataset.subToggle) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleParentSubSessions(subToggleBtn.dataset.subToggle);
+      return true;
+    }
+    if (e.target.closest('#link-parent-close') || e.target === S.$('link-parent-modal')) {
+      closeLinkParentModal();
+      return true;
+    }
+    const linkPickBtn = e.target.closest('[data-link-parent-pick]');
+    if (linkPickBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const sid = linkParentModalSessionId || '';
+      const pid = linkPickBtn.getAttribute('data-link-parent-pick') || '';
+      closeLinkParentModal();
+      if (sid) setSessionParent(sid, pid).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+
+  async function handleSubSessionSessAct(action, id, targetRow) {
+    if (!targetRow) return false;
+    if (action === 'new-linked') {
+      openNewLinkedSession(id, targetRow.provider || '');
+      return true;
+    }
+    if (action === 'link-parent') {
+      openLinkParentModal(id);
+      return true;
+    }
+    if (action === 'unlink-parent') {
+      await setSessionParent(id, '');
+      return true;
+    }
+    if (action === 'archive-family') {
+      const kids = getLinkedChildrenForParent(id);
+      if (!kids.length || confirm(`Archive "${targetRow.title || 'Plan'}" and its ${kids.length} linked session${kids.length === 1 ? '' : 's'}?`)) {
+        await archivePlanWithChildren(id);
+      }
+      return true;
+    }
+    return false;
   }
 
   function showSidebarHoverCard(rowEl) {
@@ -2239,10 +2735,23 @@
     isOpenTab,
     relMark = null,
     inChatCount = 0,
-    hasDraft = false
+    hasDraft = false,
+    subMeta = null
   ) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
+    const subCount = Number(subMeta?.subCount || 0);
+    const subCollapsed = Boolean(subMeta?.subCollapsed);
+    const subWorking = Number(subMeta?.subWorking || 0);
+    const subInput = Number(subMeta?.subInput || 0);
+    const subUnread = Number(subMeta?.subUnread || 0);
+    const subDotsHtml = subCollapsed
+      ? `${subWorking > 0 ? '<span class="ide-sub-dot working" aria-hidden="true"></span>' : ''}${subInput > 0 ? '<span class="ide-sub-dot waiting" aria-hidden="true"></span>' : ''}${subUnread > 0 ? '<span class="ide-sub-dot unread" aria-hidden="true"></span>' : ''}`
+      : '';
+    const subToggleHtml =
+      subCount > 0
+        ? `<button type="button" class="ide-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id)}" aria-expanded="${!subCollapsed}" data-micro-tip="${S.esc(subCollapsed ? `Show ${subCount} linked session${subCount === 1 ? '' : 's'}` : `Hide ${subCount} linked session${subCount === 1 ? '' : 's'}`)}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span class="ide-sub-chev" aria-hidden="true">${subCollapsed ? '▸' : '▾'}</span><span>${subCount}</span>${subDotsHtml}</button>`
+        : '';
     return `
       <span class="ide-dot ${dotCls}"></span>
       <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
@@ -2252,7 +2761,13 @@
           : ''
       }
       ${hasDraft ? renderDraftMarkHtml() : ''}
+      ${subToggleHtml}
       <span class="ide-tree-title">${S.esc(r.title || 'Untitled Session')}</span>
+      ${
+        subMeta?.orphanParentTitle
+          ? `<span class="ide-orphan-parent-pill" data-micro-tip="${S.esc(`Linked under ${subMeta.orphanParentTitle}`)}">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
+          : ''
+      }
       ${
         inChatCount > 0
           ? `<button type="button" class="search-in-chat-pill tabular" data-open-search-hit="${S.esc(r.id)}" data-micro-tip="Jump to match in chat">${inChatCount} in chat</button>`
@@ -2317,7 +2832,7 @@
             : 'closed';
   }
 
-  function patchIdeTreeRowNode(rowEl, r, curSelected) {
+  function patchIdeTreeRowNode(rowEl, r, curSelected, subMeta = null) {
     const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
     const isSelected = r.id === curSelected;
     const isOpenTab = isSessionOpenTab(r);
@@ -2328,12 +2843,19 @@
     const bgInfo = getSessionRunningBgInfo(r);
     const bgSig = bgInfo ? `${bgInfo.count}:${bgInfo.isAgent ? 1 : 0}` : '';
     const isArc = Boolean(r.archived);
-    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}`;
+    const isSubRow = Boolean(subMeta?.isSubRow);
+    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
     if (rowEl.getAttribute('role') !== 'button') rowEl.setAttribute('role', 'button');
     if (rowEl.getAttribute('tabindex') !== '0') rowEl.setAttribute('tabindex', '0');
     if (rowEl.dataset.ideOpenSession !== r.id) rowEl.dataset.ideOpenSession = r.id;
     if (rowEl.dataset.sessionProv !== provKey) rowEl.dataset.sessionProv = provKey;
+    const wantDrag = Boolean(!isArc && r.id && !String(r.id).startsWith('draft-'));
+    if (wantDrag) {
+      if (rowEl.getAttribute('draggable') !== 'true') rowEl.setAttribute('draggable', 'true');
+    } else if (rowEl.hasAttribute('draggable')) {
+      rowEl.removeAttribute('draggable');
+    }
 
     const hasDraft = hasSessionDraft(r.id);
     if (activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id) {
@@ -2354,10 +2876,13 @@
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
         : null;
     const inChatCount = Number(hitGroup?.matchCount || 0);
+    const subSig = subMeta
+      ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.orphanParentTitle || ''}`
+      : '';
     // The draft mark is not part of the signature: it is added or removed in place below, so a mark that appears
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}`;
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}|${subSig}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -2371,13 +2896,14 @@
         isOpenTab,
         relMark,
         inChatCount,
-        hasDraft
+        hasDraft,
+        subMeta
       );
     }
     syncRowDraftMark(rowEl, hasDraft);
   }
 
-  function reconcileIdeRowsContainer(itemsEl, rows, curSelected) {
+  function reconcileIdeRowsContainer(itemsEl, rows, curSelected, metaById = null) {
     const existingById = new Map();
     for (const child of Array.from(itemsEl.children)) {
       const sid = child.dataset?.ideOpenSession;
@@ -2399,7 +2925,7 @@
       if (!rowEl) {
         rowEl = document.createElement('div');
       }
-      patchIdeTreeRowNode(rowEl, r, curSelected);
+      patchIdeTreeRowNode(rowEl, r, curSelected, metaById?.get?.(r.id) || null);
       const curAtIdx = itemsEl.children[idx];
       if (curAtIdx !== rowEl) {
         itemsEl.insertBefore(rowEl, curAtIdx || null);
@@ -2407,7 +2933,7 @@
     });
   }
 
-  function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected) {
+  function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null) {
     if (!groupSpecs) {
       const sliceRows = Array.isArray(flatRows) ? flatRows : [];
       for (const ch of Array.from(treeEl.children)) {
@@ -2426,7 +2952,7 @@
         flatContainer.dataset.flatRoot = '1';
         treeEl.appendChild(flatContainer);
       }
-      reconcileIdeRowsContainer(flatContainer, sliceRows, curSelected);
+      reconcileIdeRowsContainer(flatContainer, sliceRows, curSelected, flatMetaById);
       return;
     }
 
@@ -2634,7 +3160,7 @@
           itemsEl.className = 'ide-tree-group-items';
           grpEl.appendChild(itemsEl);
         }
-        reconcileIdeRowsContainer(itemsEl, spec.items, curSelected);
+        reconcileIdeRowsContainer(itemsEl, spec.displayItems || spec.items, curSelected, spec.metaById || null);
       }
       const curAtIdx = treeEl.children[gIdx];
       if (curAtIdx !== grpEl) {
@@ -3580,12 +4106,17 @@
         const moveDownHtml = canMoveDown
           ? `<button type="button" class="ide-group-act-btn" data-group-act="move-down" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group down (Alt+Down)" aria-label="Move ${S.esc(g.name || 'group')} down">${S.UI_ICONS.arrowDown}</button>`
           : '';
+        const orgGrp = organizeSectionRowsOneLevel(gItems, {
+          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive
+        });
         groupSpecs.push({
           key: g.id,
           name: g.name || 'Group',
           collapsed,
           draggable: visibleCustom.length > 1,
           items: gItems,
+          displayItems: orgGrp.rows,
+          metaById: orgGrp.metaById,
           alwaysShowActions: false,
           actionsHtml: `
             ${moveUpHtml}
@@ -3609,27 +4140,19 @@
           allowHoverFreeze: true,
           qActive: false
         });
-        // Matches the archive-closed handler in js/app.js, drafted chats left out (v149). The button carries the ids
-        // it counted, and the handler archives only those.
-        const archivableIds = ungrouped
-          .filter(
-            (r) =>
-              r.id &&
-              !r.archived &&
-              !S.isRowPinned(r) &&
-              !isSessionOpenTab(r) &&
-              r.status !== 'working' &&
-              r.status !== 'waiting' &&
-              !r.unread &&
-              !hasSessionDraft(r.id)
-          )
-          .map((r) => r.id);
+        // Matches the archive-closed handler in js/app.js, drafted chats and active families left out.
+        const archivableIds = filterArchivableUngroupedRows(ungrouped);
         const archivableCount = archivableIds.length;
+        const orgUg = organizeSectionRowsOneLevel(ungrouped, {
+          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive
+        });
         groupSpecs.push({
           key: 'ungrouped',
           name: 'Ungrouped',
           collapsed: ugCollapsed,
           items: ungrouped,
+          displayItems: orgUg.rows,
+          metaById: orgUg.metaById,
           alwaysShowActions: false,
           actionsHtml:
             archivableCount > 0
@@ -3655,7 +4178,10 @@
     }
 
     const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
-    reconcileIdeTreeDOM(treeEl, null, flatList, curSelected);
+    const orgFlat = organizeSectionRowsOneLevel(flatList, {
+      forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn
+    });
+    reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById);
     if (showContentSearch) {
       let searchBandEl = treeEl.querySelector(':scope > .ide-search-band[data-ide-search-band]');
       if (!searchBandEl) {
@@ -3741,10 +4267,16 @@
       if (!clean || clean === 'ungrouped') return '';
       return validGroupIds ? (validGroupIds.has(clean) ? clean : '') : clean;
     };
+    const nextParentId = opts.parentId ? getEffectiveParentIdOrSelf(opts.parentId) : '';
+    const parentRow = nextParentId
+      ? (S.appState?.rows || []).find((r) => r && r.id === nextParentId) || null
+      : null;
     const nextGroupId =
       opts.groupId !== undefined
         ? validateExplicitGroup(opts.groupId)
-        : resolveCurrentActiveSessionGroupId();
+        : nextParentId && parentRow?.group
+          ? validateExplicitGroup(parentRow.group)
+          : resolveCurrentActiveSessionGroupId();
     if (
       S.prefs.selectedThreadId &&
       S.prefs.selectedThreadId !== '__new__' &&
@@ -3755,11 +4287,18 @@
     S.prefs.composerMode = prov === 'claude' ? 'new-claude' : 'new-antigravity';
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
+    S.prefs.newSessionParentId = nextParentId;
     if (nextGroupId) {
       if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
         S.prefs.collapsedSessionGroups = {};
       }
       S.prefs.collapsedSessionGroups[nextGroupId] = false;
+    }
+    if (nextParentId) {
+      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+        S.prefs.collapsedParentSessions = {};
+      }
+      S.prefs.collapsedParentSessions[nextParentId] = false;
     }
     if (opts.repoPrefix !== undefined) {
       S.prefs.composerRepoPrefix = opts.repoPrefix;
@@ -3768,7 +4307,13 @@
     S.switchTab('chat');
     S.updateComposerModePills();
     S.renderChatView(true);
-    if (nextGroupId) renderIdeSidebar();
+    if (opts.prefillPrompt) {
+      const inpEl = S.$('composer-input');
+      if (inpEl && opts.replacePrefill !== false) inpEl.value = '';
+      const prefilled = S.insertComposerPrefill?.(opts.prefillPrompt);
+      prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (nextGroupId || nextParentId) renderIdeSidebar();
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
@@ -3814,6 +4359,7 @@
     S.prefs.selectedThreadId = candidateId;
     S.prefs.lastReplyThreadId = candidateId;
     S.prefs.newSessionGroupId = '';
+    S.prefs.newSessionParentId = '';
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.updateComposerModePills();
     S.renderChatView(true);
@@ -3928,6 +4474,27 @@
       S.prefs.collapsedSessionGroups[boundGroupId] = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
+    const boundParentId = String(
+      (pendingNewSessionBind && (!draftId || pendingNewSessionBind.draftThreadId === draftId)
+        ? pendingNewSessionBind.parentId
+        : '') ||
+        (draftId && pendingRowOverrides.has(draftId) ? pendingRowOverrides.get(draftId)?.parentId : '') ||
+        ''
+    ).trim();
+    if (boundParentId && boundParentId !== cleanReal) {
+      const parentUpd = Date.now();
+      noteRowOverride(cleanReal, { parentId: boundParentId, parentUpdatedAt: parentUpd });
+      const existingRealRow = (S.appState?.rows || []).find((r) => r && r.id === cleanReal);
+      if (existingRealRow) {
+        existingRealRow.parentId = boundParentId;
+        existingRealRow.parentUpdatedAt = parentUpd;
+      }
+      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+        S.prefs.collapsedParentSessions = {};
+      }
+      S.prefs.collapsedParentSessions[boundParentId] = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
     if (pendingNewSessionBind && (!draftId || pendingNewSessionBind.draftThreadId === draftId)) {
       pendingNewSessionBind = null;
     }
@@ -3963,6 +4530,12 @@
           matchedRow.group = pendingNewSessionBind.groupId;
           noteRowOverride(matchedRow.id, { group: pendingNewSessionBind.groupId });
         }
+        if (matchedRow && pendingNewSessionBind.parentId && pendingNewSessionBind.parentId !== matchedRow.id) {
+          const pUpd = Date.now();
+          matchedRow.parentId = pendingNewSessionBind.parentId;
+          matchedRow.parentUpdatedAt = pUpd;
+          noteRowOverride(matchedRow.id, { parentId: pendingNewSessionBind.parentId, parentUpdatedAt: pUpd });
+        }
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
           resolvedId,
@@ -3990,6 +4563,12 @@
       if (pendingNewSessionBind.groupId) {
         freshRow.group = pendingNewSessionBind.groupId;
         noteRowOverride(freshRow.id, { group: pendingNewSessionBind.groupId });
+      }
+      if (pendingNewSessionBind.parentId && pendingNewSessionBind.parentId !== freshRow.id) {
+        const pUpd = Date.now();
+        freshRow.parentId = pendingNewSessionBind.parentId;
+        freshRow.parentUpdatedAt = pUpd;
+        noteRowOverride(freshRow.id, { parentId: pendingNewSessionBind.parentId, parentUpdatedAt: pUpd });
       }
       bindDraftThreadToRealSession(
         pendingNewSessionBind.draftThreadId,
@@ -4437,6 +5016,29 @@
           settled = false;
         }
       }
+      if ('parentId' in rec) {
+        const srvPid = String(r.parentId || '').trim();
+        const srvParUpd = Number(r.parentUpdatedAt || 0);
+        const recPid = String(rec.parentId || '').trim();
+        const recParUpd = Number(rec.parentUpdatedAt || rec.at || 0);
+        if (r.archived) {
+          r.parentId = '';
+          r.parentUpdatedAt = Math.max(srvParUpd, recParUpd);
+          if (srvArchived || srvParUpd >= recParUpd) {
+            delete rec.parentId;
+            delete rec.parentUpdatedAt;
+          } else {
+            settled = false;
+          }
+        } else if (srvParUpd > recParUpd || (srvPid === recPid && srvParUpd >= recParUpd)) {
+          delete rec.parentId;
+          delete rec.parentUpdatedAt;
+        } else {
+          r.parentId = recPid;
+          r.parentUpdatedAt = recParUpd;
+          settled = false;
+        }
+      }
       if (settled) pendingRowOverrides.delete(id);
     }
     rows.sort(
@@ -4550,32 +5152,76 @@
     if (!treeEl || treeEl.dataset.groupDndAttached) return;
     treeEl.dataset.groupDndAttached = '1';
     let draggedGroupId = '';
+    let draggedSessionId = '';
     const clearDragState = () => {
       treeEl
-        .querySelectorAll('.ide-tree-group-hdr.is-dragging, .ide-tree-group-hdr.drag-over-before, .ide-tree-group-hdr.drag-over-after')
-        .forEach((el) => el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after'));
+        .querySelectorAll('.ide-tree-group-hdr.is-dragging, .ide-tree-group-hdr.drag-over-before, .ide-tree-group-hdr.drag-over-after, .ide-tree-group-hdr.drag-over-parent, .ide-tree-row.is-dragging, .ide-tree-row.drag-over-parent')
+        .forEach((el) => el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after', 'drag-over-parent'));
     };
     treeEl.addEventListener('dragstart', (e) => {
       if (S.isPinLocked() || activeIdeRename) return;
       const hdr = e.target.closest?.('.ide-tree-group-hdr[draggable="true"]');
-      if (!hdr) return;
-      if (e.target.closest?.('.ide-group-act-btn, input, textarea, [contenteditable="true"]')) {
+      if (hdr) {
+        if (e.target.closest?.('.ide-group-act-btn, input, textarea, [contenteditable="true"]')) {
+          e.preventDefault();
+          return;
+        }
+        const grp = hdr.closest?.('.ide-tree-group[data-ide-group]');
+        const gid = grp?.dataset?.ideGroup || '';
+        if (!gid || gid === 'ungrouped' || gid === 'archived') return;
+        draggedGroupId = gid;
+        draggedSessionId = '';
+        hdr.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try {
+            e.dataTransfer.setData('text/plain', `group:${gid}`);
+          } catch {}
+        }
+        return;
+      }
+      const rowEl = e.target.closest?.('.ide-tree-row[draggable="true"][data-ide-open-session]');
+      if (!rowEl) return;
+      if (e.target.closest?.('.ide-row-act, .ide-sub-toggle, input, textarea, [contenteditable="true"]')) {
         e.preventDefault();
         return;
       }
-      const grp = hdr.closest?.('.ide-tree-group[data-ide-group]');
-      const gid = grp?.dataset?.ideGroup || '';
-      if (!gid || gid === 'ungrouped' || gid === 'archived') return;
-      draggedGroupId = gid;
-      hdr.classList.add('is-dragging');
+      const sid = rowEl.dataset?.ideOpenSession || '';
+      if (!sid || sid.startsWith('draft-')) return;
+      draggedSessionId = sid;
+      draggedGroupId = '';
+      rowEl.classList.add('is-dragging');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         try {
-          e.dataTransfer.setData('text/plain', `group:${gid}`);
+          e.dataTransfer.setData('text/plain', `session:${sid}`);
         } catch {}
       }
     });
     treeEl.addEventListener('dragover', (e) => {
+      if (draggedSessionId) {
+        const targetRow = e.target.closest?.('.ide-tree-row[data-ide-open-session]');
+        const targetSid = targetRow?.dataset?.ideOpenSession || '';
+        const targetRowObj = targetSid ? (S.appState?.rows || []).find((x) => x && x.id === targetSid) : null;
+        if (targetRow && targetSid && targetSid !== draggedSessionId && targetRowObj && !targetRowObj.archived && !targetSid.startsWith('draft-')) {
+          e.preventDefault();
+          treeEl.querySelectorAll('.ide-tree-row.drag-over-parent, .ide-tree-group-hdr.drag-over-parent').forEach((el) => {
+            if (el !== targetRow) el.classList.remove('drag-over-parent');
+          });
+          targetRow.classList.add('drag-over-parent');
+          return;
+        }
+        const hdr = e.target.closest?.('.ide-tree-group-hdr');
+        const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
+        if (hdr && grp?.dataset?.ideGroup === 'ungrouped') {
+          e.preventDefault();
+          treeEl.querySelectorAll('.ide-tree-row.drag-over-parent, .ide-tree-group-hdr.drag-over-parent').forEach((el) => {
+            if (el !== hdr) el.classList.remove('drag-over-parent');
+          });
+          hdr.classList.add('drag-over-parent');
+        }
+        return;
+      }
       if (!draggedGroupId) return;
       const hdr = e.target.closest?.('.ide-tree-group-hdr');
       const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
@@ -4593,10 +5239,36 @@
     treeEl.addEventListener('dragleave', (e) => {
       const hdr = e.target.closest?.('.ide-tree-group-hdr');
       if (hdr && !hdr.contains(e.relatedTarget)) {
-        hdr.classList.remove('drag-over-before', 'drag-over-after');
+        hdr.classList.remove('drag-over-before', 'drag-over-after', 'drag-over-parent');
+      }
+      const rowEl = e.target.closest?.('.ide-tree-row');
+      if (rowEl && !rowEl.contains(e.relatedTarget)) {
+        rowEl.classList.remove('drag-over-parent');
       }
     });
     treeEl.addEventListener('drop', async (e) => {
+      if (draggedSessionId) {
+        const srcSid = draggedSessionId;
+        draggedSessionId = '';
+        const targetRow = e.target.closest?.('.ide-tree-row[data-ide-open-session]');
+        const targetSid = targetRow?.dataset?.ideOpenSession || '';
+        const hdr = e.target.closest?.('.ide-tree-group-hdr');
+        const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
+        clearDragState();
+        if (targetRow && targetSid && targetSid !== srcSid) {
+          e.preventDefault();
+          await setSessionParent(srcSid, targetSid);
+          return;
+        }
+        if (hdr && grp?.dataset?.ideGroup === 'ungrouped') {
+          const srcRow = (S.appState?.rows || []).find((x) => x && x.id === srcSid);
+          if (srcRow && getEffectiveParentId(srcRow)) {
+            e.preventDefault();
+            await setSessionParent(srcSid, '');
+          }
+        }
+        return;
+      }
       if (!draggedGroupId) return;
       const hdr = e.target.closest?.('.ide-tree-group-hdr');
       const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
@@ -4612,6 +5284,7 @@
     });
     treeEl.addEventListener('dragend', () => {
       draggedGroupId = '';
+      draggedSessionId = '';
       clearDragState();
     });
   }
@@ -4643,8 +5316,11 @@
   }
 
   Object.assign(S, {
+    alignLinkedChildrenGroup,
     applyPendingLocalOverrides,
+    archivePlanWithChildren,
     attachGroupReorderDnd,
+    closeLinkParentModal,
     computeNextGroupOrder,
     applyStoppedSessionOverrides,
     beginIdeInlineRename,
@@ -4661,6 +5337,7 @@
     ensureSelectedThread,
     enterNewSessionMode,
     exitNewSessionModeToReply,
+    filterArchivableUngroupedRows,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
     formatReleaseLeftOutWait,
@@ -4669,11 +5346,17 @@
     renderReleaseHoldCaptionsHtml,
     formatSearchOfflineNote,
     formatSearchSnippetHtml,
+    getEffectiveParentId,
+    getEffectiveParentIdOrSelf,
     getFilteredTranscriptHits,
+    getLinkedChildrenForParent,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
+    handleSubSessionClick,
+    handleSubSessionSessAct,
+    isParentSubSessionsCollapsed,
     isRowOpenInSmartFold,
     isSessionCreatedGroup,
     isLeftBehindDraft,
@@ -4701,7 +5384,10 @@
     openAddAccountTray,
     openEditorTabContextMenu,
     openGroupContextMenu,
+    openLinkParentModal,
+    openNewLinkedSession,
     openSessionContextMenu,
+    organizeSectionRowsOneLevel,
     pendingRowOverrides,
     reconcilePendingNewSessionBind,
     removeEditorTabIds,
@@ -4714,19 +5400,23 @@
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,
     renderIdeSidebar,
+    renderLinkParentModalList,
     reorderSessionGroup,
     resolveCurrentActiveSessionGroupId,
     resolveLiveAccountHostForAdd,
     resolveSmartFoldCollapsed,
+    setSessionParent,
     setSmartFoldRemote,
     showSidebarHoverCard,
     sortGroupsByOrder,
     stoppedSessionsById,
     submitAddAccountTray,
     syncAndRenderEditorTabs,
+    toggleParentSubSessions,
     toggleSessionGroupCollapsed,
     toggleSessionPin,
-    toggleSmartFoldGroupOverride
+    toggleSmartFoldGroupOverride,
+    getLinkParentModalSessionId: () => linkParentModalSessionId
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },

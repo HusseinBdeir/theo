@@ -1528,6 +1528,21 @@
             winChatPinnedAt = winChatPinned ? Number(r.pinnedAt || rChatUpd || 1) : 0;
             winChatPinUpd = rChatUpd;
           }
+          const rParId = String(r.parentId || '').trim();
+          const pParId = String(prev.parentId || '').trim();
+          const rParUpd = Number(r.parentUpdatedAt || (rParId ? 1 : 0));
+          const pParUpd = Number(prev.parentUpdatedAt || (pParId ? 1 : 0));
+          let winParId = effArchived ? '' : pParId;
+          let winParUpd = effArchived ? Math.max(rParUpd, pParUpd) : pParUpd;
+          if (!effArchived) {
+            if (
+              rParUpd > pParUpd ||
+              (rParUpd === pParUpd && ((rParUpd > 0 && !rParId && Boolean(pParId)) || (rWinsRow && rParId !== pParId)))
+            ) {
+              winParId = rParId;
+              winParUpd = rParUpd;
+            }
+          }
           if (rWinsRow) {
             const { promptSuggestion: _dropPrevSug, ...prevBase } = prev;
             rowMap.set(r.id, {
@@ -1536,14 +1551,23 @@
               _snapAt: snapAt,
               pinned: winChatPinned,
               pinnedAt: winChatPinnedAt,
-              pinUpdatedAt: winChatPinUpd
+              pinUpdatedAt: winChatPinUpd,
+              parentId: winParId,
+              ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
             });
-          } else if (winChatPinUpd > pChatUpd || winChatPinned !== Boolean(prev.pinned)) {
+          } else if (
+            winChatPinUpd > pChatUpd ||
+            winChatPinned !== Boolean(prev.pinned) ||
+            winParUpd > pParUpd ||
+            winParId !== pParId
+          ) {
             rowMap.set(r.id, {
               ...prev,
               pinned: winChatPinned,
               pinnedAt: winChatPinnedAt,
-              pinUpdatedAt: winChatPinUpd
+              pinUpdatedAt: winChatPinUpd,
+              parentId: winParId,
+              ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
             });
           }
         }
@@ -2069,6 +2093,8 @@
           folder: delta.folder || delta.workspaceName || '',
           model: delta.model || '',
           group: S.pendingRowOverrides.get(realId)?.group || '',
+          parentId: S.pendingRowOverrides.get(realId)?.parentId || '',
+          parentUpdatedAt: Number(S.pendingRowOverrides.get(realId)?.parentUpdatedAt || 0),
           deviceId: delta.deviceId || '',
           deviceName: delta.deviceName || '',
           status: 'working',

@@ -2575,6 +2575,7 @@
     if (folderEl) {
       folderEl.textContent = folderLabel;
     }
+    renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
     const openIdeBtn = S.$('btn-chat-open-vscode');
@@ -8254,27 +8255,168 @@
     return plan;
   }
 
+  function getEffectivePlanContext(sessionId) {
+    const sid = String(sessionId || '').trim();
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    if (S.isNewSessionMode?.() || sid === '__new__') {
+      const pid = S.prefs.newSessionParentId
+        ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId, rows) || String(S.prefs.newSessionParentId || '').trim()
+        : '';
+      if (!pid) return null;
+      const pRow = rows.find((r) => r && r.id === pid && !r.archived) || null;
+      const pPlan = pRow?.phasePlan;
+      if (!pPlan || typeof pPlan !== 'object' || (!pPlan.next && !pPlan.current)) return null;
+      return { plan: pPlan, ownerId: pRow.id, ownerRow: pRow, inherited: true };
+    }
+    if (!sid || /^(?:draft-|cmd-)/.test(sid)) return null;
+    const row = rows.find((r) => r && r.id === sid) || null;
+    if (!row || row.archived) return null;
+    if (row.phasePlan && typeof row.phasePlan === 'object' && (row.phasePlan.next || row.phasePlan.current)) {
+      return { plan: row.phasePlan, ownerId: row.id, ownerRow: row, inherited: false };
+    }
+    if (S.isSessionActivelyRunning?.(row.id) || row.status === 'working') return null;
+    const pid = S.getEffectiveParentId?.(row, rows) || '';
+    if (!pid) return null;
+    const pRow = rows.find((r) => r && r.id === pid && !r.archived) || null;
+    const pPlan = pRow?.phasePlan;
+    if (!pPlan || typeof pPlan !== 'object' || (!pPlan.next && !pPlan.current)) return null;
+    return { plan: pPlan, ownerId: pRow.id, ownerRow: pRow, inherited: true };
+  }
+
   function phasePlanUnitName(plan, unit) {
     return unit && unit.id ? `${plan?.label || 'Phase'} ${unit.id}` : '';
   }
 
+  function phasePlanUnitPrompt(plan, unit) {
+    if (!unit || !unit.id) return '';
+    const name = phasePlanUnitName(plan, unit);
+    return sanitizeClientSuggestedPrompt(unit.title ? `Commence ${name}: ${unit.title}` : `Commence ${name}`);
+  }
+
   function phasePlanStartPrompt(plan) {
-    const n = plan?.next;
-    if (!n || !n.id) return '';
-    const name = phasePlanUnitName(plan, n);
-    return sanitizeClientSuggestedPrompt(n.title ? `Commence ${name}: ${n.title}` : `Commence ${name}`);
+    return phasePlanUnitPrompt(plan, plan?.next);
   }
 
   function phasePlanDismissKey(sid, plan) {
     return `${sid}|${plan?.label || ''}|${plan?.current?.id || ''}|${plan?.next?.id || ''}`;
   }
 
-  function renderPlanStripHtml(plan) {
+  let lastPlanFamilySig = '';
+
+  function renderChatPlanFamilySwitcher(activeRow, isNewDraft = false) {
+    const wrap = S.$('chat-plan-family-wrap');
+    const btn = S.$('btn-chat-plan-family');
+    const menu = S.$('chat-plan-family-menu');
+    const moreLinkBtn = S.$('btn-chat-more-link');
+    const moreLinkMeta = S.$('chat-more-link-meta');
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const activeId = !isNewDraft ? String(activeRow?.id || '').trim() : '';
+    const effPid = isNewDraft
+      ? (S.prefs.newSessionParentId ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId, rows) || String(S.prefs.newSessionParentId || '').trim() : '')
+      : activeRow && !activeRow.archived
+        ? S.getEffectiveParentId?.(activeRow, rows) || ''
+        : '';
+    const rootId = effPid || (!isNewDraft && activeRow && !activeRow.archived ? activeId : '');
+    const rootRow = rootId ? rows.find((r) => r && r.id === rootId && !r.archived) || (rootId === activeId ? activeRow : null) : null;
+    const kids = rootRow && rootRow.id ? S.getLinkedChildrenForParent?.(rootRow.id, rows) || [] : [];
+    const hasFamily = Boolean(rootRow && (effPid || kids.length > 0));
+
+    if (moreLinkBtn) {
+      const canManageLink = Boolean(
+        (!isNewDraft && activeId && !activeRow?.archived && !activeId.startsWith('draft-')) ||
+          (isNewDraft && Boolean(effPid))
+      );
+      moreLinkBtn.hidden = !canManageLink;
+      const lbl = moreLinkBtn.querySelector('span:first-child');
+      if (lbl) lbl.textContent = effPid ? 'Change Parent Plan…' : 'Link under Plan…';
+      if (moreLinkMeta) {
+        moreLinkMeta.textContent = effPid
+          ? String(rootRow?.title || 'Plan').slice(0, 20)
+          : kids.length > 0
+            ? `${kids.length} linked`
+            : 'Sub-session';
+      }
+    }
+
+    if (!wrap || !btn || !menu) return;
+    if (!hasFamily) {
+      wrap.hidden = true;
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      lastPlanFamilySig = '';
+      return;
+    }
+
+    const familyTotal = kids.length + (isNewDraft ? 2 : 1);
+    const parentTitle = String(rootRow.title || 'Plan').trim() || 'Plan';
+    const isChildView = Boolean(effPid);
+    const pillSig = `${activeId || '__new__'}|${rootRow.id}|${parentTitle}|${isChildView ? 1 : 0}|${isNewDraft ? 1 : 0}|${kids.map((k) => `${k.id}:${k.title || ''}:${k.status || ''}:${k.unread ? 1 : 0}`).join(',')}`;
+    wrap.hidden = false;
+    if (pillSig === lastPlanFamilySig) return;
+    lastPlanFamilySig = pillSig;
+
+    btn.innerHTML = isChildView
+      ? `<span class="chat-plan-family-arrow" aria-hidden="true">↳</span><span class="chat-plan-family-name">${S.esc(parentTitle)}</span><span class="chat-plan-family-cnt">· ${familyTotal}</span>`
+      : `<span class="chat-plan-family-cnt">${kids.length} linked</span><span class="chat-plan-family-chev" aria-hidden="true">▾</span>`;
+    btn.setAttribute(
+      'aria-label',
+      isChildView ? `Linked under ${parentTitle}. Switch family sessions` : `${kids.length} linked sessions. Switch family sessions`
+    );
+
+    const statusDotCls = (r) =>
+      S.isSessionActivelyRunning?.(r.id) || r.status === 'working'
+        ? 'working'
+        : r.status === 'waiting'
+          ? 'waiting'
+          : r.unread
+            ? 'unread'
+            : r.open
+              ? 'open'
+              : 'closed';
+    const rootProv = rootRow.provider === 'claude' ? 'claude' : 'antigravity';
+    const rootPlanTag = rootRow.phasePlan
+      ? `${rootRow.phasePlan.finished || 0}/${rootRow.phasePlan.total || 0}`
+      : 'Plan';
+    const rootItemHtml = `<button type="button" class="ctx-menu-item${!isNewDraft && activeId === rootRow.id ? ' active' : ''}" data-family-open="${S.esc(rootRow.id)}" data-prov="${rootProv}" role="menuitem">
+      <span class="ctx-menu-label"><span class="ide-dot ${statusDotCls(rootRow)}"></span><span class="chat-family-menu-title">${S.esc(parentTitle)}</span></span>
+      <span class="meta-timestamp tabular">${S.esc(rootPlanTag)}</span>
+    </button>`;
+    const kidsHtml = kids
+      .map((k) => {
+        const kProv = k.provider === 'claude' ? 'claude' : 'antigravity';
+        return `<button type="button" class="ctx-menu-item${!isNewDraft && activeId === k.id ? ' active' : ''}" data-family-open="${S.esc(k.id)}" data-prov="${kProv}" role="menuitem">
+          <span class="ctx-menu-label"><span class="ide-dot ${statusDotCls(k)}"></span><span class="chat-family-menu-title">${S.esc(k.title || 'Linked session')}</span></span>
+          <span class="meta-timestamp">${!isNewDraft && activeId === k.id ? 'Active' : ''}</span>
+        </button>`;
+      })
+      .join('');
+    const draftLineHtml = isNewDraft
+      ? `<div class="ctx-menu-item active" role="menuitem"><span class="ctx-menu-label"><span class="ide-dot open"></span><span class="chat-family-menu-title">New Linked Draft</span></span><span class="meta-timestamp">Now</span></div>`
+      : '';
+    const unlinkItemHtml = isChildView
+      ? `<button type="button" class="ctx-menu-item danger" data-family-unlink="${S.esc(isNewDraft ? '__new__' : activeId)}" role="menuitem">
+          <span>${isNewDraft ? 'Detach Draft from Plan' : 'Unlink from Plan'}</span>
+        </button>`
+      : '';
+    menu.innerHTML = `
+      ${rootItemHtml}
+      ${kidsHtml}
+      ${draftLineHtml}
+      <div class="ctx-menu-sep" role="separator"></div>
+      <button type="button" class="ctx-menu-item" data-family-new-linked="${S.esc(rootRow.id)}" data-prov="${rootProv}" role="menuitem">
+        <span>+ New Linked Session</span>
+      </button>
+      ${unlinkItemHtml}
+    `;
+  }
+
+  function renderPlanStripHtml(plan, ctx = null) {
     const total = Math.max(0, Number(plan.total) || 0);
     const finished = Math.min(total, Math.max(0, Number(plan.finished) || 0));
     const label = String(plan.label || 'Phase');
     const cur = plan.current && plan.current.id ? plan.current : null;
     const nxt = plan.next && plan.next.id ? plan.next : null;
+    const ownerId = String(ctx?.ownerId || S.prefs.selectedThreadId || '').trim();
     // Spaces between the parts are real text so the line reads "Up next Phase 3 Title" to a screen reader;
     // a flex container ignores them for layout.
     const unitHtml = (u) =>
@@ -8288,20 +8430,36 @@
               const st = Object.prototype.hasOwnProperty.call(PHASE_PLAN_ST_LABEL, it?.st) ? it.st : 'open';
               const isNext = Boolean(nxt && it.id === nxt.id);
               const stText = isNext ? 'Up next' : PHASE_PLAN_ST_LABEL[st];
-              return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}</li>`;
+              const itemPrompt = st === 'open' || isNext ? phasePlanUnitPrompt(plan, it) : '';
+              const itemActsHtml = itemPrompt
+                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, it)}`)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
+                : '';
+              return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}${itemActsHtml}</li>`;
             })
             .join('')}</ol>`
         : '';
+    const inheritedLbl = ctx?.inherited && ctx?.ownerRow?.title
+      ? `<span class="plan-strip-inherited" data-micro-tip="${S.esc(`Inherited from ${ctx.ownerRow.title}`)}" aria-label="${S.esc(`Inherited from ${ctx.ownerRow.title}`)}">↳</span>`
+      : '';
     return `
       <div class="plan-strip-main${nxt ? ' has-next' : ''}${cur ? ' has-current' : ''}">
         <button type="button" class="plan-strip-toggle" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="${S.esc(`${finished} of ${total} ${label.toLowerCase()}s done. ${planStripOpen ? 'Hide' : 'Show'} the plan`)}">
           ${PLAN_STRIP_SVG}<span class="plan-strip-count tabular">${finished}/${total}</span>
         </button>
+        ${inheritedLbl}
         <span class="plan-strip-copy">
           ${cur ? `<span class="plan-strip-now"><span class="plan-strip-lbl">Now</span>${unitHtml(cur)}</span>` : ''}
           ${nxt ? `<span class="plan-strip-next"><span class="plan-strip-lbl">Up next</span>${unitHtml(nxt)}</span>` : ''}
         </span>
-        ${nxt && startPrompt ? `<button type="button" class="plan-strip-start" data-plan-start="${S.esc(startPrompt)}" aria-label="${S.esc(`Fill the box with: ${startPrompt}`)}">Start<span class="plan-strip-start-unit"> ${S.esc(phasePlanUnitName(plan, nxt))}</span></button>` : ''}
+        ${
+          nxt && startPrompt
+            ? `<div class="plan-strip-split" role="group" aria-label="Start next phase">
+                <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, nxt)}`)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
+                <button type="button" class="plan-strip-start is-secondary" data-plan-start="${S.esc(startPrompt)}" aria-label="${S.esc(`Fill this chat with: ${startPrompt}`)}">Here</button>
+                <button type="button" class="plan-strip-start is-split-chev" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="Show phase start options">${S.CHEVRON_DOWN_SVG}</button>
+              </div>`
+            : ''
+        }
         <button type="button" class="plan-strip-dismiss" data-plan-dismiss="1" aria-label="Hide until the plan moves on">${SUGGEST_DISMISS_SVG}</button>
       </div>
       ${listHtml}
@@ -8329,10 +8487,12 @@
       window.addEventListener('pointercancel', release, true);
     }
     const sid = String(S.prefs.selectedThreadId || '').trim();
-    const plan = !S.isNewSessionMode?.() && !S.isPinLocked?.() ? getSessionPhasePlan(sid) : null;
-    const dismissed = plan ? isPhasePlanDismissed(sid, plan) : false;
+    const ctx = !S.isPinLocked?.() ? getEffectivePlanContext(sid) : null;
+    const plan = ctx?.plan || null;
+    const ownerId = ctx?.ownerId || sid;
+    const dismissed = plan ? isPhasePlanDismissed(ownerId, plan) : false;
     const sig = plan && !dismissed
-      ? `${sid}|${plan.sig || ''}|${plan.current?.id || ''}|${plan.next?.id || ''}|${plan.finished}|${plan.total}|${planStripOpen ? 1 : 0}`
+      ? `${sid}|${ownerId}|${ctx?.inherited ? 1 : 0}|${plan.sig || ''}|${plan.current?.id || ''}|${plan.next?.id || ''}|${plan.finished}|${plan.total}|${planStripOpen ? 1 : 0}`
       : '';
     if (sig === lastPlanStripSig) return;
     // Pointer state only: Safari never focuses a tapped button, so focus cannot tell a press is under way.
@@ -8346,7 +8506,7 @@
       strip.innerHTML = '';
       return;
     }
-    strip.innerHTML = renderPlanStripHtml(plan);
+    strip.innerHTML = renderPlanStripHtml(plan, ctx);
     strip.classList.toggle('is-open', planStripOpen);
     strip.hidden = false;
   }
@@ -8361,6 +8521,27 @@
       inp.focus({ preventScroll: true });
       inp.setSelectionRange(inp.value.length, inp.value.length);
     } catch {}
+  }
+
+  function startPhaseInLinkedSession(prompt, ownerId = '') {
+    const clean = sanitizeClientSuggestedPrompt(prompt);
+    if (!clean) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const fallbackId = String(S.prefs.selectedThreadId || '').trim();
+    const rootId =
+      S.getEffectiveParentIdOrSelf?.(ownerId || S.prefs.newSessionParentId || fallbackId, rows) ||
+      String(ownerId || S.prefs.newSessionParentId || '').trim();
+    const ownerRow = rootId ? rows.find((r) => r && r.id === rootId && !r.archived) || null : null;
+    const safeTitle = String(ownerRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
+    const prefill = rootId ? `${clean}\n\nContext: [Plan: ${safeTitle}](conversation://${rootId})` : clean;
+    const prov = ownerRow?.provider === 'claude' ? 'claude' : 'antigravity';
+    planStripOpen = false;
+    S.enterNewSessionMode(prov, {
+      parentId: rootId,
+      groupId: ownerRow?.group || '',
+      prefillPrompt: prefill
+    });
+    return true;
   }
 
   // One dismissal covers the strip and the Pulse row of that session, for this plan position only.
@@ -8387,6 +8568,12 @@
   }
 
   function dismissPlanStrip() {
+    const ctx = getEffectivePlanContext(S.prefs.selectedThreadId);
+    if (ctx?.ownerId) {
+      dismissPhasePlanForSession(ctx.ownerId);
+      if (ctx.inherited) syncComposerPlanStrip();
+      return;
+    }
     dismissPhasePlanForSession(S.prefs.selectedThreadId);
   }
 
@@ -8650,6 +8837,7 @@
     const prevSelectedThreadId = S.prefs.selectedThreadId;
     const prevComposerMode = S.prefs.composerMode;
     const prevNewSessionGroupId = S.prefs.newSessionGroupId;
+    const prevNewSessionParentId = S.prefs.newSessionParentId;
     const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -8778,11 +8966,19 @@
       }
       return;
     }
+    const targetParentId =
+      isNew && S.prefs.newSessionParentId
+        ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId) || String(S.prefs.newSessionParentId || '').trim()
+        : '';
+    const targetParentRow = targetParentId
+      ? (S.appState?.rows || []).find((r) => r && r.id === targetParentId && !r.archived) || null
+      : null;
+    const resolvedGroupPrefId = S.prefs.newSessionGroupId || targetParentRow?.group || '';
     const targetGroupObj =
-      isNew && S.prefs.newSessionGroupId
+      isNew && resolvedGroupPrefId
         ? Array.isArray(S.appState?.groups)
-          ? S.appState.groups.find((g) => g && g.id === S.prefs.newSessionGroupId) || null
-          : { id: S.prefs.newSessionGroupId, name: '' }
+          ? S.appState.groups.find((g) => g && g.id === resolvedGroupPrefId) || null
+          : { id: resolvedGroupPrefId, name: '' }
         : null;
     const targetGroupId = targetGroupObj ? targetGroupObj.id : '';
     const targetGroupName = targetGroupObj?.name || '';
@@ -8862,20 +9058,34 @@
         targetDeviceId: boundDev,
         promptText: rawText || text,
         groupId: targetGroupId,
+        parentId: targetParentId,
         knownIds,
         createdAt: Date.now()
       };
-      if (targetGroupId) {
-        S.noteRowOverride(draftId, { group: targetGroupId });
-        if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
-          S.prefs.collapsedSessionGroups = {};
+      if (targetGroupId || targetParentId) {
+        const parentNowMs = Date.now();
+        S.noteRowOverride(draftId, {
+          ...(targetGroupId ? { group: targetGroupId } : {}),
+          ...(targetParentId ? { parentId: targetParentId, parentUpdatedAt: parentNowMs } : {})
+        });
+        if (targetGroupId) {
+          if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+            S.prefs.collapsedSessionGroups = {};
+          }
+          S.prefs.collapsedSessionGroups[targetGroupId] = false;
         }
-        S.prefs.collapsedSessionGroups[targetGroupId] = false;
+        if (targetParentId) {
+          if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+            S.prefs.collapsedParentSessions = {};
+          }
+          S.prefs.collapsedParentSessions[targetParentId] = false;
+        }
       }
       S.ensureEditorTabOpen(draftId);
       S.prefs.selectedThreadId = draftId;
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
+      S.prefs.newSessionParentId = '';
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -8973,6 +9183,7 @@
       prompt: text,
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
+      parentId: targetParentId || undefined,
       attachments: preparedFileAttachments,
       newSession: isNew
     });
@@ -8992,6 +9203,7 @@
         S.prefs.selectedThreadId = prevSelectedThreadId;
         S.prefs.composerMode = prevComposerMode;
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
+        S.prefs.newSessionParentId = prevNewSessionParentId;
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -9065,6 +9277,7 @@
               prompt: text,
               group: targetGroupId || undefined,
               groupName: targetGroupName || undefined,
+              parentId: targetParentId || undefined,
               attachments: preparedFileAttachments,
               newSession: isNew
             }).catch(() => {});
@@ -9374,6 +9587,7 @@
     S.prefs.lastReplyThreadId = sid;
     S.prefs.composerMode = 'reply';
     S.prefs.newSessionGroupId = '';
+    S.prefs.newSessionParentId = '';
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.switchTab?.('chat');
     S.renderIdeSidebar?.();
@@ -9452,6 +9666,86 @@
       }
       return true;
     }
+    if (e.target.closest('#btn-chat-plan-family')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = S.$('chat-plan-family-menu');
+      const btn = S.$('btn-chat-plan-family');
+      if (menu) {
+        const nextOpen = menu.hidden;
+        if (nextOpen) S.closeFloatingUiMenus?.();
+        if (nextOpen && btn) {
+          const rect = btn.getBoundingClientRect();
+          const vw = window.innerWidth || 1280;
+          if (rect.left + 260 > vw - 12) {
+            menu.style.left = 'auto';
+            menu.style.right = '0';
+          } else {
+            menu.style.left = '0';
+            menu.style.right = 'auto';
+          }
+        }
+        menu.hidden = !nextOpen;
+        btn?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      }
+      return true;
+    }
+    const famOpenBtn = e.target.closest('[data-family-open]');
+    if (famOpenBtn && famOpenBtn.dataset.familyOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      const sid = famOpenBtn.dataset.familyOpen;
+      const prov = famOpenBtn.dataset.prov || '';
+      const effPid = S.getEffectiveParentId?.(sid);
+      if (effPid) {
+        if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+          S.prefs.collapsedParentSessions = {};
+        }
+        S.prefs.collapsedParentSessions[effPid] = false;
+      }
+      S.recentResumeUntil = 0;
+      S.clearChatSearchHighlight?.();
+      S.clearHistoricalThreadWindow?.(sid);
+      S.ensureEditorTabOpen?.(sid);
+      S.recordFreqUsage?.('threads', sid);
+      S.setPinnedNav?.({ threadId: sid, provider: prov, durationMs: 45000 });
+      S.prefs.selectedThreadId = sid;
+      S.prefs.lastReplyThreadId = sid;
+      S.prefs.composerMode = 'reply';
+      S.prefs.newSessionGroupId = '';
+      S.prefs.newSessionParentId = '';
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      S.markNotificationsCheckedForSession?.(sid);
+      S.switchTab?.('chat');
+      S.renderIdeSidebar?.();
+      S.fetchThreadDetail(sid, prov);
+      return true;
+    }
+    const famNewBtn = e.target.closest('[data-family-new-linked]');
+    if (famNewBtn && famNewBtn.dataset.familyNewLinked) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      S.openNewLinkedSession?.(famNewBtn.dataset.familyNewLinked, famNewBtn.dataset.prov || '');
+      return true;
+    }
+    const famUnlinkBtn = e.target.closest('[data-family-unlink]');
+    if (famUnlinkBtn && famUnlinkBtn.dataset.familyUnlink) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      const rawTid = famUnlinkBtn.dataset.familyUnlink;
+      if (rawTid === '__new__') {
+        S.prefs.newSessionParentId = '';
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        renderChatView(true);
+        S.showToast?.('Detached new draft from parent plan');
+      } else {
+        S.setSessionParent?.(rawTid, '')?.catch?.(() => {});
+      }
+      return true;
+    }
     if (e.target.closest('#btn-chat-more-search')) {
       e.preventDefault();
       e.stopPropagation();
@@ -9482,6 +9776,22 @@
       e.stopPropagation();
       S.closeFloatingUiMenus?.();
       S.openNotifModal?.();
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-link')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      if (!S.isPinLocked?.()) {
+        if (S.isNewSessionMode?.()) {
+          S.prefs.newSessionParentId = '';
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+          renderChatView(true);
+          S.showToast?.('Detached new draft from parent plan');
+        } else if (S.cleanTargetThreadId?.(S.prefs.selectedThreadId)) {
+          S.openLinkParentModal?.(S.prefs.selectedThreadId);
+        }
+      }
       return true;
     }
     if (e.target.closest('#btn-chat-more-sync')) {
@@ -10011,6 +10321,15 @@
           syncComposerPlanStrip();
           return;
         }
+        const startLinkedBtn = ev.target.closest('[data-plan-start-linked]');
+        if (startLinkedBtn) {
+          ev.preventDefault();
+          startPhaseInLinkedSession(
+            startLinkedBtn.getAttribute('data-plan-start-linked') || '',
+            startLinkedBtn.getAttribute('data-plan-owner') || ''
+          );
+          return;
+        }
         const startBtn = ev.target.closest('[data-plan-start]');
         if (startBtn) {
           ev.preventDefault();
@@ -10441,10 +10760,13 @@
     syncComposerPromptSuggestions,
     acceptComposerSuggestion,
     dismissComposerSuggestion,
+    getEffectivePlanContext,
     getPrimaryComposerSuggestion,
     handleComposerSuggestKeydown,
     hasVisibleComposerSuggestion,
     hasComposerAttachments,
+    startPhaseFromPlanStrip,
+    startPhaseInLinkedSession,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,

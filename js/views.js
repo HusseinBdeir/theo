@@ -1877,7 +1877,7 @@
     `;
   }
 
-  function renderSessionCardHtml(r) {
+  function renderSessionCardHtml(r, subMeta = null) {
     const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
@@ -1929,8 +1929,16 @@
       : '';
     const isPinnedCard = S.isRowPinned(r);
     const relMark = !r.archived && typeof S.getSessionReleaseMark === 'function' ? S.getSessionReleaseMark(r) : null;
+    const isSubCard = Boolean(subMeta?.isSubRow);
+    const subCount = Number(subMeta?.subCount || 0);
+    const subCollapsed = Boolean(subMeta?.subCollapsed);
+    const effParentId = typeof S.getEffectiveParentId === 'function' ? S.getEffectiveParentId(r) : '';
+    const subToggleHtml =
+      subCount > 0
+        ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount} linked</span></button>`
+        : '';
     return `
-      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}">
+      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}">
         <div class="sess-left">
           <span class="sess-status-dot ${statusCls}" aria-label="${S.esc(r.status || 'idle')}"></span>
           <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
@@ -1939,6 +1947,11 @@
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
               <span class="sess-title">${S.esc(r.title || 'Untitled Session')}</span>
+              ${
+                subMeta?.orphanParentTitle
+                  ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
+                  : ''
+              }
               ${
                 (() => {
                   const qCur = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
@@ -1973,6 +1986,7 @@
               ${bgPillHtml}
               <span>· ${S.timeAgo(S.getRowLastWorkedMs(r))}</span>
               ${S.isSessionOpenTab(r) ? `<span class="tag-pill" style="color:var(--brass)">Open Tab</span>` : ''}
+              ${subToggleHtml}
             </div>
           </div>
         </div>
@@ -1990,6 +2004,21 @@
           ${
             !r.archived && r.id
               ? `<button type="button" class="sess-act-btn pin-btn${isPinnedCard ? ' active' : ''}" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${!isPinnedCard}" aria-pressed="${isPinnedCard}" aria-label="${isPinnedCard ? 'Unpin chat' : 'Pin chat'}">${isPinnedCard ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}<span>${isPinnedCard ? 'Pinned' : 'Pin'}</span></button>`
+              : ''
+          }
+          ${
+            !r.archived && r.id
+              ? `<button type="button" class="sess-act-btn" data-sess-act="new-linked" data-id="${S.esc(r.id)}" aria-label="Start new linked sub-session">+ Linked</button>`
+              : ''
+          }
+          ${
+            !r.archived && r.id
+              ? `<button type="button" class="sess-act-btn" data-sess-act="link-parent" data-id="${S.esc(r.id)}" aria-label="${effParentId ? 'Change parent plan' : 'Link under plan'}">${effParentId ? 'Relink' : 'Link'}</button>`
+              : ''
+          }
+          ${
+            !r.archived && r.id && effParentId
+              ? `<button type="button" class="sess-act-btn" data-sess-act="unlink-parent" data-id="${S.esc(r.id)}" aria-label="Unlink from parent plan">↳ Unlink</button>`
               : ''
           }
           <button type="button" class="sess-act-btn" data-sess-act="group" data-id="${S.esc(r.id || '')}" aria-label="Assign or move session to a group">
@@ -2031,10 +2060,14 @@
     isCustomGroup = false,
     canMoveUp = false,
     canMoveDown = false,
-    archivableIds = []
+    archivableIds = [],
+    forceExpandSubs = false
   }) {
-    const bodyHtml = items.length
-      ? items.map((r) => renderSessionCardHtml(r)).join('')
+    const org = typeof S.organizeSectionRowsOneLevel === 'function'
+      ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs })
+      : { rows: items, metaById: null };
+    const bodyHtml = org.rows.length
+      ? org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('')
       : `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Use <strong>Group</strong> on any session card to move it here.</div>`;
 
     const moveUpBtnHtml = canMoveUp
@@ -2460,25 +2493,28 @@
           isCollapsed,
           isCustomGroup: true,
           canMoveUp: gi > 0,
-          canMoveDown: gi < visibleCustomGroups.length - 1
+          canMoveDown: gi < visibleCustomGroups.length - 1,
+          forceExpandSubs: sessFilterActive || smartFoldActive
         });
       });
 
       const ungroupedItems = filtered.filter((r) => !r.group || !groupIds.has(r.group));
       if (ungroupedItems.length > 0) {
-        // Matches the archive-closed handler in js/app.js, drafted chats left out (v149).
-        const archivableIds = ungroupedItems
-          .filter(
-            (r) =>
-              r.id &&
-              !S.isRowPinned(r) &&
-              !S.isSessionOpenTab(r) &&
-              r.status !== 'working' &&
-              r.status !== 'waiting' &&
-              !r.unread &&
-              !isDraftSessRow(r)
-          )
-          .map((r) => r.id);
+        // Matches the archive-closed handler in js/app.js, drafted chats and active families left out.
+        const archivableIds = typeof S.filterArchivableUngroupedRows === 'function'
+          ? S.filterArchivableUngroupedRows(ungroupedItems)
+          : ungroupedItems
+              .filter(
+                (r) =>
+                  r.id &&
+                  !S.isRowPinned(r) &&
+                  !S.isSessionOpenTab(r) &&
+                  r.status !== 'working' &&
+                  r.status !== 'waiting' &&
+                  !r.unread &&
+                  !isDraftSessRow(r)
+              )
+              .map((r) => r.id);
         const manualUgCollapsed = sessFilterActive ? false : isSessionGroupCollapsed('ungrouped', false);
         const isUngroupedCollapsed = sessFilterActive
           ? false
@@ -2496,7 +2532,8 @@
           items: ungroupedItems,
           isCollapsed: isUngroupedCollapsed,
           isCustomGroup: false,
-          archivableIds
+          archivableIds,
+          forceExpandSubs: sessFilterActive || smartFoldActive
         });
       }
 
@@ -2508,8 +2545,13 @@
     const searchBandHtml = showContentSearch
       ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'mobile' })}</div>`
       : '';
+    const orgFlat = typeof S.organizeSectionRowsOneLevel === 'function'
+      ? S.organizeSectionRowsOneLevel(filtered, { forceExpand: Boolean(q) || sessFilterActive })
+      : { rows: filtered, metaById: null };
     container.innerHTML =
-      unpairedBannerHtml + filtered.map((r) => renderSessionCardHtml(r)).join('') + searchBandHtml;
+      unpairedBannerHtml +
+      orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('') +
+      searchBandHtml;
     S.reconcileIdeMicroTip();
     });
   }

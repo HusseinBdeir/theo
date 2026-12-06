@@ -3645,6 +3645,9 @@
     const chatMoreMenu = $('chat-more-menu');
     if (chatMoreMenu) chatMoreMenu.hidden = true;
     $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+    const familyMenu = $('chat-plan-family-menu');
+    if (familyMenu) familyMenu.hidden = true;
+    $('btn-chat-plan-family')?.setAttribute('aria-expanded', 'false');
     S.closeComposerPlusMenu?.();
     const sessFilterPop = $('sess-filter-popover');
     if (sessFilterPop) sessFilterPop.hidden = true;
@@ -4677,6 +4680,7 @@
       }
       if (S.handleSessionsToolbarClick?.(e)) return;
       if (S.handleChatMoreClick?.(e)) return;
+      if (S.handleSubSessionClick?.(e)) return;
       const quoteLineBtn = e.target.closest('[data-quote-line]');
       if (quoteLineBtn) {
         e.preventDefault();
@@ -5026,6 +5030,10 @@
         const sid = ctxActBtn.dataset.id || '';
         const prov = ctxActBtn.dataset.prov || 'antigravity';
         if (!sid) return;
+        if (cAct === 'new-linked') {
+          S.openNewLinkedSession?.(sid, prov);
+          return;
+        }
         if (cAct === 'open' || cAct === 'inspect-outline') {
           recentResumeUntil = 0;
           S.ensureEditorTabOpen(sid);
@@ -5034,6 +5042,8 @@
           prefs.selectedThreadId = sid;
           prefs.lastReplyThreadId = sid;
           prefs.composerMode = 'reply';
+          prefs.newSessionGroupId = '';
+          prefs.newSessionParentId = '';
           saveJson(STORAGE_KEYS.PREFS, prefs);
           switchTab('chat');
           if (cAct === 'inspect-outline') {
@@ -5395,6 +5405,7 @@
           prefs.lastReplyThreadId = tid;
           prefs.composerMode = 'reply';
           prefs.newSessionGroupId = '';
+          prefs.newSessionParentId = '';
           saveJson(STORAGE_KEYS.PREFS, prefs);
           markNotificationsCheckedForSession(tid);
           switchTab('chat');
@@ -5425,6 +5436,7 @@
               prefs.lastReplyThreadId = sid;
               prefs.composerMode = 'reply';
               prefs.newSessionGroupId = '';
+              prefs.newSessionParentId = '';
               saveJson(STORAGE_KEYS.PREFS, prefs);
               markNotificationsCheckedForSession(sid);
             } else {
@@ -5480,6 +5492,7 @@
         prefs.lastReplyThreadId = tid;
         prefs.composerMode = 'reply';
         prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(tid);
         S.renderChatView(true);
@@ -5575,10 +5588,17 @@
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
+        !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
+        const effPid = S.getEffectiveParentId?.(sid);
+        if (effPid) {
+          if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
+            prefs.collapsedParentSessions = {};
+          }
+          prefs.collapsedParentSessions[effPid] = false;
+        }
         recentResumeUntil = 0;
         S.clearChatSearchHighlight?.();
         S.clearHistoricalThreadWindow?.(sid);
@@ -5593,6 +5613,7 @@
         prefs.lastReplyThreadId = sid;
         prefs.composerMode = 'reply';
         prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(sid);
         switchTab('chat');
@@ -6236,6 +6257,7 @@
 
       if (e.target.closest('[data-clear-new-session-group]')) {
         prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderChatView();
         S.renderIdeSidebar();
@@ -6267,6 +6289,7 @@
         prefs.lastReplyThreadId = targetSid;
         prefs.composerMode = 'reply';
         prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         if (focusTask) {
           S.openBgTaskDetails.add(`${targetSid}:${focusTask}`);
@@ -6350,6 +6373,8 @@
         prefs.selectedThreadId = openChat.dataset.openChat;
         prefs.lastReplyThreadId = openChat.dataset.openChat;
         prefs.composerMode = 'reply';
+        prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(prefs.selectedThreadId);
         S.emitPrewarmHint(prefs.selectedThreadId, { source: 'open-chat' });
@@ -6566,10 +6591,15 @@
           return;
         }
         const targetRow = (appState?.rows || []).find((r) => r.id === id);
+        if (action === 'new-linked' || action === 'link-parent' || action === 'unlink-parent' || action === 'archive-family') {
+          S.handleSubSessionSessAct?.(action, id, targetRow);
+          return;
+        }
         if (action === 'group-remove' && targetRow) {
           const prevGrp = targetRow.group || '';
           targetRow.group = '';
           S.noteRowOverride(id, { group: '' });
+          S.alignLinkedChildrenGroup?.(id, '');
           S.persistCache();
           renderAll();
           await S.dispatchRemoteCommand({
@@ -6596,6 +6626,7 @@
           if (!clean || clean === '0' || clean.toLowerCase() === 'ungrouped' || clean.toLowerCase() === 'none') {
             targetRow.group = '';
             S.noteRowOverride(id, { group: '' });
+            S.alignLinkedChildrenGroup?.(id, '');
             S.persistCache();
             renderAll();
             await S.dispatchRemoteCommand({
@@ -6617,6 +6648,7 @@
           if (matchedGrp) {
             targetRow.group = matchedGrp.id;
             S.noteRowOverride(id, { group: matchedGrp.id });
+            S.alignLinkedChildrenGroup?.(id, matchedGrp.id);
             if (prefs.collapsedSessionGroups) {
               prefs.collapsedSessionGroups[matchedGrp.id] = false;
               saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -6641,6 +6673,7 @@
             }
             S.recordCreatedGroupOrder(newId);
             targetRow.group = newId;
+            S.alignLinkedChildrenGroup?.(id, newId);
             S.persistCache();
             renderAll();
             await S.dispatchRemoteCommand({
@@ -6710,21 +6743,30 @@
       }
 
       const sessCard = e.target.closest('.session-card[data-session-id]');
-      if (sessCard && sessCard.dataset.sessionId) {
+      if (sessCard && sessCard.dataset.sessionId && !e.target.closest('[data-sub-toggle]')) {
+        const sidCard = sessCard.dataset.sessionId;
+        const effPidCard = S.getEffectiveParentId?.(sidCard);
+        if (effPidCard) {
+          if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
+            prefs.collapsedParentSessions = {};
+          }
+          prefs.collapsedParentSessions[effPidCard] = false;
+        }
         recentResumeUntil = 0;
         S.clearChatSearchHighlight?.();
-        S.clearHistoricalThreadWindow?.(sessCard.dataset.sessionId);
-        S.ensureEditorTabOpen(sessCard.dataset.sessionId);
-        recordFreqUsage('threads', sessCard.dataset.sessionId);
+        S.clearHistoricalThreadWindow?.(sidCard);
+        S.ensureEditorTabOpen(sidCard);
+        recordFreqUsage('threads', sidCard);
         setPinnedNav({
-          threadId: sessCard.dataset.sessionId,
+          threadId: sidCard,
           provider: sessCard.dataset.sessionProv || '',
           durationMs: 45000
         });
-        prefs.selectedThreadId = sessCard.dataset.sessionId;
-        prefs.lastReplyThreadId = sessCard.dataset.sessionId;
+        prefs.selectedThreadId = sidCard;
+        prefs.lastReplyThreadId = sidCard;
         prefs.composerMode = 'reply';
         prefs.newSessionGroupId = '';
+        prefs.newSessionParentId = '';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(prefs.selectedThreadId);
         switchTab('chat');
@@ -7267,6 +7309,14 @@
           prefs.lastReplyThreadId = tid;
           prefs.composerMode = 'reply';
           prefs.newSessionGroupId = '';
+          prefs.newSessionParentId = '';
+          const effPidCmd = S.getEffectiveParentId?.(tid);
+          if (effPidCmd) {
+            if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
+              prefs.collapsedParentSessions = {};
+            }
+            prefs.collapsedParentSessions[effPidCmd] = false;
+          }
           saveJson(STORAGE_KEYS.PREFS, prefs);
           switchTab('chat');
           S.renderIdeSidebar();
@@ -7861,6 +7911,9 @@
     });
 
     // Search in Sessions & IDE Explorer Sidebar
+    $('link-parent-search')?.addEventListener('input', (e) => {
+      S.renderLinkParentModalList?.(e.currentTarget.value);
+    });
     $('sess-search-input')?.addEventListener('input', (e) => {
       S.scheduleTranscriptSearch(e.currentTarget.value, { provider: prefs.sessProvider || 'all' });
       S.renderSessionsView();
@@ -8130,6 +8183,9 @@
         S.closeCommandPalette();
         S.closeConnModal();
         S.closeNotifModal();
+        if ($('link-parent-modal') && !$('link-parent-modal').hidden) {
+          S.closeLinkParentModal?.();
+        }
         if ($('acct-signin-modal') && !$('acct-signin-modal').hidden) {
           S.closeAccountSignInModal();
         }

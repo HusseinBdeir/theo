@@ -23303,6 +23303,389 @@ async function main() {
       }
     }
 
+    // 25. Adversarial #63: 1-Level Sub-Sessions + Split "+ Phase N | Here" Plan Strip
+    {
+      const prevState63 = srv.mockStatePayload;
+      const prevThreadHandler63 = srv.mockThreadHandler;
+      const now63 = Date.now();
+      const plan63 = {
+        v: 1,
+        label: 'Phase',
+        planAt: now63 - 60000,
+        total: 3,
+        finished: 1,
+        current: null,
+        next: { id: '2', title: 'Database migration' },
+        at: now63 - 30000,
+        sig: 'p63-sig-1',
+        items: [
+          { id: '1', title: 'Schema audit', st: 'done' },
+          { id: '2', title: 'Database migration', st: 'open' },
+          { id: '3', title: 'Live cutover', st: 'open' }
+        ]
+      };
+      const rows63 = [
+        {
+          id: 'p63-root',
+          title: 'ERP Rollout Plan',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'completed',
+          dot: 'idle',
+          open: true,
+          at: now63 - 60000,
+          phasePlan: plan63
+        },
+        {
+          id: 'p63-c1',
+          title: 'Phase 1: Schema audit',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'working',
+          statusLabel: 'Running',
+          dot: 'running',
+          open: true,
+          active: true,
+          parentId: 'p63-root',
+          parentUpdatedAt: now63 - 10000,
+          at: now63 - 10000
+        },
+        {
+          id: 'p63-c2',
+          title: 'Phase 1b: Read replica check',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'completed',
+          dot: 'idle',
+          open: true,
+          parentId: 'p63-root',
+          parentUpdatedAt: now63 - 20000,
+          at: now63 - 20000
+        },
+        {
+          id: 'p63-solo',
+          title: 'Stand-alone hotfix',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'completed',
+          dot: null,
+          open: false,
+          at: now63 - 30000
+        },
+        {
+          id: 'p63-alpha',
+          title: 'Alpha baseline',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'completed',
+          dot: null,
+          open: false,
+          at: now63 - 120000
+        },
+        {
+          id: 'p63-grouped',
+          title: 'Release notes draft',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          group: 'grp-notes',
+          status: 'completed',
+          dot: null,
+          open: false,
+          at: now63 - 90000
+        }
+      ];
+      const thrMap63 = {
+        'p63-root': {
+          id: 'p63-root',
+          provider: 'antigravity',
+          title: 'ERP Rollout Plan',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [
+            { id: 'u63-0', role: 'user', text: 'Plan the ERP database rollout', toolCalls: [] },
+            { id: 'a63-0', role: 'assistant', text: '## Phase 1: Schema audit\nDone.\n\n## Phase 2: Database migration\nReady.\n\n## Phase 3: Live cutover\nPending.', toolCalls: [] }
+          ]
+        },
+        'p63-c1': {
+          id: 'p63-c1',
+          provider: 'antigravity',
+          title: 'Phase 1: Schema audit',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [{ id: 'u63-1', role: 'user', text: 'Commence Phase 1: Schema audit', toolCalls: [] }]
+        },
+        'p63-c2': {
+          id: 'p63-c2',
+          provider: 'antigravity',
+          title: 'Phase 1b: Read replica check',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [
+            { id: 'u63-2', role: 'user', text: 'Check read replicas', toolCalls: [] },
+            { id: 'a63-2', role: 'assistant', text: 'Read replicas healthy and caught up.', toolCalls: [] }
+          ]
+        },
+        'p63-solo': {
+          id: 'p63-solo',
+          provider: 'antigravity',
+          title: 'Stand-alone hotfix',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [{ id: 'u63-s', role: 'user', text: 'Hotfix', toolCalls: [] }]
+        },
+        'p63-alpha': {
+          id: 'p63-alpha',
+          provider: 'antigravity',
+          title: 'Alpha baseline',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [{ id: 'u63-a', role: 'user', text: 'Alpha baseline', toolCalls: [] }]
+        },
+        'p63-grouped': {
+          id: 'p63-grouped',
+          provider: 'antigravity',
+          title: 'Release notes draft',
+          model: 'Gemini 3.1 Pro (High)',
+          messages: [{ id: 'u63-g', role: 'user', text: 'Release notes', toolCalls: [] }]
+        }
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [{ id: 'grp-notes', name: 'Notes', collapsed: false }],
+        groupOrder: ['grp-notes'],
+        rows: rows63,
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap63[sp.get('id')] || null;
+      const waitCond63 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #63 timeout: ${label}`);
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p63-root',
+            openEditorTabs: ['p63-root', 'p63-c1', 'p63-c2'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap63)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond63(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. Sidebar 1-level sub-session nesting, collapse, working dot bubble-up, archive protection & orphan badge
+        await waitCond63(`Boolean(document.querySelector('.ide-tree-row.is-sub-row[data-ide-open-session="p63-c1"]'))`, 'nested child rows');
+        const tree63 = await evalJs(`(() => {
+          const order = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((el) => ({
+            id: el.dataset.ideOpenSession,
+            sub: el.classList.contains('is-sub-row')
+          }));
+          const toggle = document.querySelector('[data-sub-toggle="p63-root"]');
+          const arcBtn = document.querySelector('[data-ide-group="ungrouped"] [data-group-act="archive-closed"]');
+          const arcIds = (arcBtn?.getAttribute('data-archive-ids') || '').split(',').filter(Boolean);
+          return { order, toggleText: (toggle?.textContent || '').trim(), arcIds };
+        })()`);
+        const rootIdx = tree63.order.findIndex((x) => x.id === 'p63-root');
+        assert.ok(rootIdx !== -1 && tree63.order[rootIdx + 1]?.id === 'p63-c1' && tree63.order[rootIdx + 1]?.sub === true, JSON.stringify(tree63));
+        assert.ok(tree63.order[rootIdx + 2]?.id === 'p63-c2' && tree63.order[rootIdx + 2]?.sub === true, JSON.stringify(tree63));
+        assert.ok(tree63.toggleText.includes('2'), JSON.stringify(tree63));
+        assert.ok(!tree63.arcIds.includes('p63-c2') && !tree63.arcIds.includes('p63-root'), `active family must be excluded from bulk archive: ${JSON.stringify(tree63.arcIds)}`);
+        assert.ok(tree63.arcIds.includes('p63-solo'), `unlinked idle closed solo row must remain archivable: ${JSON.stringify(tree63.arcIds)}`);
+
+        await evalJs(`(() => { document.querySelector('[data-sub-toggle="p63-root"]')?.click(); return true; })()`);
+        await waitCond63(`!document.querySelector('[data-ide-open-session="p63-c1"]') && Boolean(document.querySelector('[data-sub-toggle="p63-root"].is-collapsed .ide-sub-dot.working'))`, 'collapse children + working dot');
+        await evalJs(`(() => { document.querySelector('[data-sub-toggle="p63-root"]')?.click(); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('.ide-tree-row.is-sub-row[data-ide-open-session="p63-c1"]'))`, 're-expand children');
+
+        // Filter search to child alone -> orphan parent pill
+        await evalJs(`(() => { const inp = document.getElementById('ide-sidebar-search'); inp.value = 'Schema audit'; inp.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('[data-ide-open-session="p63-c1"] .ide-orphan-parent-pill'))`, 'orphan parent pill when filtered');
+        await evalJs(`(() => { const inp = document.getElementById('ide-sidebar-search'); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('.ide-tree-row.is-sub-row[data-ide-open-session="p63-c2"]'))`, 'restore unsearched tree');
+
+        // 2. Desktop split plan strip & family pill on p63-root
+        await waitCond63(`Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked]')) && !document.getElementById('chat-plan-family-wrap')?.hidden`, 'desktop split plan strip + family pill');
+        if (process.env.THEO_SUBSESSIONS_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_SUBSESSIONS_SHOT_DIR, { recursive: true });
+          const shotDesktop = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_SUBSESSIONS_SHOT_DIR, 'sub-sessions-desktop.png'), Buffer.from(shotDesktop.data, 'base64'));
+        }
+
+        // Click Here -> fills #composer-input in-place
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-start]')?.click(); return true; })()`);
+        await waitCond63(`document.getElementById('composer-input').value === 'Commence Phase 2: Database migration'`, 'Here fills current session box');
+        await evalJs(`(() => { const i = document.getElementById('composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); window.__theoLastQuarantinedCmd = null; return true; })()`);
+
+        // Click + Phase 2 -> opens linked new draft prefilled with multiline context, no auto-send, inherited strip + family pill
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click(); return true; })()`);
+        await waitCond63(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).newSessionParentId === 'p63-root'`, 'linked new session mode');
+        const draftSt63 = await evalJs(`(() => ({
+          val: document.getElementById('composer-input')?.value || '',
+          stripHidden: Boolean(document.getElementById('composer-plan-strip')?.hidden),
+          famText: (document.getElementById('btn-chat-plan-family')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+          cmd: window.__theoLastQuarantinedCmd || null
+        }))()`);
+        assert.ok(draftSt63.val.includes('Commence Phase 2: Database migration') && draftSt63.val.includes('conversation://p63-root'), JSON.stringify(draftSt63));
+        assert.strictEqual(draftSt63.stripHidden, false, 'linked new draft must inherit parent plan strip');
+        assert.ok(draftSt63.famText.includes('ERP Rollout Plan'), JSON.stringify(draftSt63));
+        assert.strictEqual(draftSt63.cmd, null, '+ Phase N must never auto-send');
+        await evalJs(`(() => { const i = document.getElementById('composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+
+        // 3. Idle linked child inherits plan strip & opens family switcher menu
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="p63-c2"]')?.click(); return true; })()`);
+        await waitCond63(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'p63-c2' && !document.getElementById('composer-plan-strip')?.hidden`, 'idle child inherits strip');
+        await evalJs(`(() => { document.getElementById('btn-chat-plan-family')?.click(); return true; })()`);
+        await waitCond63(`!document.getElementById('chat-plan-family-menu')?.hidden`, 'family menu opens');
+        const famItems63 = await evalJs(`Array.from(document.querySelectorAll('#chat-plan-family-menu [data-family-open]')).map((b) => b.dataset.familyOpen)`);
+        assert.deepStrictEqual(famItems63, ['p63-root', 'p63-c1', 'p63-c2'], JSON.stringify(famItems63));
+
+        // 4. Link modal + Sessions view sub-card + dispatch setParent command
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond63(`Boolean(document.querySelector('.session-card.is-sub-card[data-session-id="p63-c1"]'))`, 'sessions view sub-card');
+        await evalJs(`(() => { document.querySelector('.session-card[data-session-id="p63-solo"] [data-sess-act="link-parent"]')?.click(); return true; })()`);
+        await waitCond63(`!document.getElementById('link-parent-modal')?.hidden`, 'link-parent modal opens');
+        const pickIds63 = await evalJs(`Array.from(document.querySelectorAll('#link-parent-list [data-link-parent-pick]')).map((b) => b.getAttribute('data-link-parent-pick'))`);
+        assert.ok(pickIds63.indexOf('p63-root') !== -1 && pickIds63.indexOf('p63-root') < pickIds63.indexOf('p63-alpha'), `plan root must rank before Alpha baseline: ${JSON.stringify(pickIds63)}`);
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('#link-parent-list [data-link-parent-pick="p63-root"]')?.click(); return true; })()`);
+        await waitCond63(`window.__theoLastQuarantinedCmd?.subAction === 'setParent' && Boolean(document.querySelector('.session-card.is-sub-card[data-session-id="p63-solo"]'))`, 'link-parent dispatches setParent & nests');
+
+        // 5. Mobile 390x844 layout & split toggle -> inline + New / Here list actions
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p63-root"]')?.click(); return true; })()`);
+        await waitCond63(`!document.getElementById('composer-plan-strip')?.hidden`, 'mobile plan strip on p63-root');
+        await new Promise((r) => setTimeout(r, 150));
+        const mobBefore = await evalJs(`(() => {
+          const main = document.querySelector('#composer-plan-strip .plan-strip-main');
+          const sec = document.querySelector('#composer-plan-strip .plan-strip-split [data-plan-start]');
+          const chev = document.querySelector('#composer-plan-strip .plan-strip-split .is-split-chev');
+          const mr = main ? main.getBoundingClientRect() : null;
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            left: mr ? mr.left : -1,
+            right: mr ? mr.right : -1,
+            secHidden: !sec || getComputedStyle(sec).display === 'none',
+            chevVis: Boolean(chev && getComputedStyle(chev).display !== 'none')
+          };
+        })()`);
+        assert.strictEqual(mobBefore.overflow, false, JSON.stringify(mobBefore));
+        assert.ok(mobBefore.left >= 8 && mobBefore.right <= 382, `mobile strip bounds: ${JSON.stringify(mobBefore)}`);
+        assert.strictEqual(mobBefore.secHidden, true, JSON.stringify(mobBefore));
+        assert.strictEqual(mobBefore.chevVis, true, JSON.stringify(mobBefore));
+
+        await evalJs(`(() => { document.querySelector('#composer-plan-strip .plan-strip-split .is-split-chev')?.click(); return true; })()`);
+        await waitCond63(`document.querySelectorAll('#composer-plan-strip .plan-strip-list .plan-item-act').length >= 2`, 'mobile expanded inline + New / Here buttons');
+        if (process.env.THEO_SUBSESSIONS_SHOT_DIR) {
+          const shotMobile = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_SUBSESSIONS_SHOT_DIR, 'sub-sessions-mobile.png'), Buffer.from(shotMobile.data, 'base64'));
+        }
+
+        // 6. Red-team parity assertions: mobile #chat-plan-family-menu right-edge clamp & [data-open-chat] newSessionParentId clear
+        const famClamp63 = await evalJs(`(() => {
+          document.querySelector('[data-ide-open-session="p63-c2"]')?.click();
+          const btn = document.getElementById('btn-chat-plan-family');
+          const menu = document.getElementById('chat-plan-family-menu');
+          if (btn && btn.getClientRects().length) {
+            btn.click();
+            const r = menu && !menu.hidden ? menu.getBoundingClientRect() : null;
+            return { checked: Boolean(r), rightOk: !r || r.right <= window.innerWidth + 1, leftOk: !r || r.left >= -1 };
+          }
+          return { checked: false, rightOk: true, leftOk: true };
+        })()`);
+        assert.ok(famClamp63.rightOk && famClamp63.leftOk, `mobile family menu clipped: ${JSON.stringify(famClamp63)}`);
+
+        // [data-open-chat] clears linked newSessionParentId
+        await evalJs(`(() => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p63-root"]')?.click();
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          return true;
+        })()`);
+        await waitCond63(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).newSessionParentId === 'p63-root'`, 're-entered linked draft');
+        const clearedOnOpenChat = await evalJs(`(() => {
+          const tmp = document.createElement('button');
+          tmp.setAttribute('data-open-chat', 'p63-solo');
+          document.body.appendChild(tmp);
+          tmp.click();
+          tmp.remove();
+          return (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).newSessionParentId || '';
+        })()`);
+        assert.strictEqual(clearedOnOpenChat, '', '[data-open-chat] must clear prefs.newSessionParentId');
+
+        // Multi-host rebuildUnifiedAppState LWW tie-breaker on parentId/parentUpdatedAt
+        const transportSrc63 = fs.readFileSync(path.join(REPO_ROOT, 'js', 'transport.js'), 'utf8');
+        const lwwStart63 = transportSrc63.indexOf('const effArchived = rWinsRow ?');
+        const lwwEnd63 = transportSrc63.indexOf('\n      for (const a of snap.approvals || [])', lwwStart63);
+        const rawBlock63 = transportSrc63.slice(lwwStart63, lwwEnd63).trimEnd();
+        const lwwBody63 = rawBlock63.replace(/\n\s*\}\s*\n\s*\}\s*$/, '');
+        const vm63 = require('vm');
+        const runPairMerge63 = (prevRow, nextRow, devIdNext) => {
+          const rowMap = new Map([[prevRow.id, { ...prevRow }]]);
+          const r = { ...nextRow };
+          const prev = rowMap.get(r.id);
+          const snapAt = 2000;
+          const rAt = Number(r.at || 0);
+          const pAt = Number(prev.at || 0);
+          const rOwned = r.deviceId === devIdNext;
+          const pOwned = prev.deviceId !== r.deviceId;
+          const rWinsRow = rAt > pAt || (rAt === pAt && rOwned && pOwned);
+          vm63.runInNewContext(`(function(){ const rWinsRow = ${Boolean(rWinsRow)}; ${lwwBody63} })()`, {
+            r,
+            prev,
+            snapAt,
+            rowMap,
+            Number,
+            Boolean,
+            String,
+            Math
+          });
+          return rowMap.get(prevRow.id);
+        };
+        const mergedLww1 = runPairMerge63(
+          { id: 's-lww', deviceId: 'host-a', at: 5000, parentId: 'pOld', parentUpdatedAt: 100 },
+          { id: 's-lww', deviceId: 'host-b', at: 1000, parentId: '', parentUpdatedAt: 9000 },
+          'host-b'
+        );
+        assert.strictEqual(mergedLww1.parentId, '', 'Host B newer unlink must beat busier Host A stale parentId');
+        assert.strictEqual(mergedLww1.parentUpdatedAt, 9000);
+        const mergedLww2 = runPairMerge63(
+          { id: 's-lww2', deviceId: 'host-b', at: 1000, parentId: 'pNew', parentUpdatedAt: 9500 },
+          { id: 's-lww2', deviceId: 'host-a', at: 8000, parentId: 'pOld', parentUpdatedAt: 200 },
+          'host-a'
+        );
+        assert.strictEqual(mergedLww2.parentId, 'pNew', 'Host A higher at must preserve Host B newer parentUpdatedAt');
+        assert.strictEqual(mergedLww2.parentUpdatedAt, 9500);
+        console.log('[PASS] Adversarial #63: 1-Level Sub-Sessions + Split "+ Phase N | Here" Plan Strip verified');
+      } finally {
+        srv.mockStatePayload = prevState63;
+        srv.mockThreadHandler = prevThreadHandler63;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
