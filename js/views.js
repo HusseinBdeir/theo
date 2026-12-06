@@ -1913,9 +1913,11 @@
         ? 'waiting'
         : r.status === 'working'
           ? 'working'
-          : r.unread
-            ? 'unread'
-            : '';
+          : r.limitWait && !r.archived
+            ? 'limit'
+            : r.unread
+              ? 'unread'
+              : '';
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
       getSessionBackgroundTasks(r, td);
     const bgPillHtml =
@@ -1968,6 +1970,7 @@
             </div>
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
+              ${!r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : ''}
               ${relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}

@@ -5508,6 +5508,8 @@
         return;
       }
 
+      const limitNowBtn = e.target.closest('[data-limit-resume-now]'); // v155.4.0 usage-limit pill: resume now, never open
+      if (limitNowBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeLimitWaitNow(limitNowBtn.dataset.limitResumeNow); return; }
       const retryRlBtn = e.target.closest('[data-rl-retry]');
       if (retryRlBtn && retryRlBtn.dataset.rlRetry) {
         e.preventDefault();
@@ -5588,7 +5590,7 @@
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
+        !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-limit-resume-now], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
@@ -8534,7 +8536,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.3.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.4.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -797,6 +797,111 @@
     return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span>${watch}</span>`;
   }
 
+  // Usage-limit pill (v155.4.0): a session that stopped on a usage limit and waits for THEO to resume it carries
+  // row.limitWait (theo-hub compat/resume-ledger.cjs, projected by data.js). Amber pause bars, the hue of a stage
+  // paused for the owner: "Limit · 07:00" (when THEO resumes it), then "Resuming" once the owner pressed it, which
+  // sends "Resume now" to the PC holding the session. Same wording as the VS Code sidebar (resources/hub.js).
+  function formatLimitClock(ms) {
+    const t = Number(ms) || 0;
+    if (!(t > 0)) return '';
+    try {
+      const d = new Date(t);
+      const now = new Date();
+      const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      if (d.toDateString() === now.toDateString()) return hm;
+      // A weekly reset a week out would read as today with a weekday alone: give the date instead.
+      if (t - now.getTime() > 6 * 86400000) return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hm}`;
+      return `${d.toLocaleDateString([], { weekday: 'short' })} ${hm}`;
+    } catch {
+      return '';
+    }
+  }
+
+  const LIMIT_RESUME_NOW_OFF_NOTE = 'Resume now is off: the last two tries stopped on the limit again.';
+
+  function getSessionLimitMark(r) {
+    const lw = r && r.id && !r.archived && r.limitWait && typeof r.limitWait === 'object' ? r.limitWait : null;
+    // A session that is running or asking again (the owner replied) has moved on, whatever an older field says.
+    if (!lw || r.status === 'working' || r.status === 'waiting') return null;
+    const label = String(lw.label || 'usage limit');
+    if (Number(lw.resumeNowAt) > 0) {
+      return {
+        text: 'Resuming',
+        resuming: true,
+        off: false,
+        line: `Resuming after the ${label}`,
+        tip: `Resuming now at your request (was paused on the ${label})`
+      };
+    }
+    const off = Boolean(lw.resumeNowOff);
+    const tail = off ? ` ${LIMIT_RESUME_NOW_OFF_NOTE}` : ' Tap to resume now.';
+    if (lw.why === 'cutover_pending') {
+      return {
+        text: 'Limit · switching',
+        resuming: false,
+        off,
+        line: `Paused on the ${label}: switching to a standby account`,
+        tip: `Paused on the ${label}. THEO is switching to a standby account with room and resumes it right after.${tail}`
+      };
+    }
+    const until = Number(lw.until) || 0;
+    const due = until > 0 && until <= Date.now();
+    const when = due ? '' : formatLimitClock(until);
+    return {
+      text: due ? 'Limit · due' : when ? `Limit · ${when}` : 'Limit',
+      resuming: false,
+      off,
+      line: due ? `Paused on the ${label}: reset due, resuming at THEO's next check` : `Paused on the ${label}${when ? ` until ${when}` : ''}`,
+      tip: `Paused on the ${label}. THEO resumes it by itself ${due ? 'at its next check, now that the limit has reset' : when ? `at ${when}` : 'once the limit lifts'}, or sooner if a standby account with room takes over.${tail}`
+    };
+  }
+
+  // A button, on the desktop tree row and the phone's session card alike (it never opens the session).
+  function renderLimitPillHtml(r, mark = getSessionLimitMark(r)) {
+    if (!mark) return '';
+    const inert = mark.resuming || mark.off;
+    return `<button type="button" class="ide-row-pill limit-pill${mark.resuming ? ' is-resuming' : ''}${mark.off ? ' is-off' : ''} tabular" data-limit-resume-now="${S.esc(r.id)}" data-micro-tip="${S.esc(mark.tip)}" aria-label="${S.esc(mark.tip)}"${inert ? ' aria-disabled="true"' : ''}>${S.UI_ICONS.relPaused || ''}<span>${S.esc(mark.text)}</span></button>`;
+  }
+
+  // The pill's press: ask the PC holding the session to resume it now (live link only, never queued). The pill
+  // reads "Resuming" at once; the host's next state confirms it, or the wait comes back on a refusal.
+  async function resumeLimitWaitNow(sessionId) {
+    const sid = String(sessionId || '').trim();
+    const row = sid ? (S.appState?.rows || []).find((x) => x && x.id === sid) : null;
+    if (!row || !row.limitWait || Number(row.limitWait.resumeNowAt) > 0) return;
+    if (row.limitWait.resumeNowOff) {
+      S.showToast(`${LIMIT_RESUME_NOW_OFF_NOTE} THEO resumes it by itself when the limit resets.`);
+      return;
+    }
+    const prevLw = row.limitWait;
+    row.limitWait = { ...prevLw, resumeNowAt: Date.now() };
+    renderIdeSidebar();
+    S.renderSessionsView();
+    const res = await S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'limitResumeNow',
+      subAction: 'limitResumeNow',
+      id: sid,
+      threadId: sid,
+      provider: row.provider === 'claude' ? 'claude' : 'antigravity',
+      liveOnly: true,
+      ...(row.deviceId ? { targetDeviceId: row.deviceId } : {})
+    }).catch(() => null);
+    const reply = S.readDirectPcReply ? S.readDirectPcReply(res)?.reply : res?.out;
+    const ok = Boolean(
+      res && res.ok !== false && reply?.ok !== false && reply?.resumed !== false && reply?.skipped !== 'live_only'
+    );
+    if (ok) {
+      S.showToast(`Resuming ${row.title || 'the session'} now`);
+      return;
+    }
+    const cur = (S.appState?.rows || []).find((x) => x && x.id === sid);
+    if (cur && cur.limitWait && Number(cur.limitWait.resumeNowAt) > 0) cur.limitWait = prevLw;
+    renderIdeSidebar();
+    S.renderSessionsView();
+    S.showToast(String(reply?.error || res?.error || 'Could not reach that PC to resume the session'));
+  }
+
   // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.
   function renderReleaseBadgeHtml(badge, iconKey) {
     const glyph = iconKey ? S.UI_ICONS[iconKey] || '' : '';
@@ -2353,8 +2458,10 @@
     const { runningCount, totalCount } = S.getSessionBackgroundTasks(r, td);
     const qCnt = getSessionPendingQuestionCount(r);
     const relMark = getSessionReleaseMark(r);
+    const limMark = getSessionLimitMark(r);
     card.innerHTML = `
       <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
+      ${limMark ? `<div class="hc-meta tabular"><span>${S.esc(limMark.line)}</span></div>` : ''}
       ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
         <span>${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
@@ -2783,6 +2890,7 @@
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
           : ''
       }
+      ${isArc ? '' : renderLimitPillHtml(r)}
       ${
         relMark
           ? renderReleasePillHtml(relMark)
@@ -2825,11 +2933,13 @@
       ? 'working'
       : r.status === 'waiting' || qCnt > 0
         ? 'waiting'
-        : r.unread
-          ? 'unread'
-          : isOpenTab
-            ? 'open'
-            : 'closed';
+        : r.limitWait && !r.archived
+          ? 'limit'
+          : r.unread
+            ? 'unread'
+            : isOpenTab
+              ? 'open'
+              : 'closed';
   }
 
   function patchIdeTreeRowNode(rowEl, r, curSelected, subMeta = null) {
@@ -2869,6 +2979,8 @@
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
     const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
+    const limMark = isArc ? null : getSessionLimitMark(r);
+    const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
     const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
     const hitGroup =
       qCur.length >= 3 &&
@@ -2882,7 +2994,7 @@
     // The draft mark is not part of the signature: it is added or removed in place below, so a mark that appears
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${inChatCount}|${subSig}`;
+    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${inChatCount}|${subSig}`;
     if (rowEl.dataset.rowRenderSig !== sig) {
       rowEl.dataset.rowRenderSig = sig;
       rowEl.innerHTML = buildIdeTreeRowInnerHtml(
@@ -5354,6 +5466,9 @@
     getRowLastWorkedMs,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
+    getSessionLimitMark,
+    renderLimitPillHtml,
+    resumeLimitWaitNow,
     handleSubSessionClick,
     handleSubSessionSessAct,
     isParentSubSessionsCollapsed,

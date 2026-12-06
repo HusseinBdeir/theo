@@ -23686,6 +23686,270 @@ async function main() {
       }
     }
 
+    // 26. Adversarial #64: Usage-limit pill (v155.4.0). A session waiting on a usage limit shows "Limit · HH:MM" in
+    //     amber with an amber ring dot instead of an unread mark; tapping it sends limitResumeNow (live link only) to
+    //     the PC holding it without opening the session, reads "Resuming" at once, sends once, and goes back to the
+    //     wait when the PC refuses. Phone Sessions card: same pill, inside 12..378 px, no overflow.
+    {
+      const prevState64 = srv.mockStatePayload;
+      const prevThreadHandler64 = srv.mockThreadHandler;
+      const now64 = Date.now();
+      // A reset later today when there is room before midnight, else tomorrow (the pill then names the day).
+      const until64 = new Date(now64);
+      until64.setHours(until64.getHours() < 22 ? 23 : 7, 15, 0, 0);
+      if (until64.getTime() <= now64) until64.setDate(until64.getDate() + 1);
+      const rows64 = [
+        {
+          id: 'l64-wait',
+          title: 'Fable ledger refactor',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Fable 5.2',
+          status: 'failed',
+          dot: 'limit',
+          open: true,
+          unread: false,
+          deviceId: 'pc-l64',
+          at: now64 - 300000,
+          limitWait: { since: now64 - 300000, until: until64.getTime(), label: 'Fable limit', pool: 'fable', why: 'at_limit' }
+        },
+        {
+          id: 'l64-noclock',
+          title: 'Claude on Antigravity sweep',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 4.6',
+          status: 'failed',
+          dot: 'limit',
+          open: false,
+          unread: false,
+          at: now64 - 400000,
+          limitWait: { since: now64 - 400000, until: 0, label: 'Claude & GPT limit', pool: '3p', why: 'stale_quota' }
+        },
+        {
+          id: 'l64-off',
+          title: 'Twice re-stopped job',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Fable 5.2',
+          status: 'failed',
+          dot: 'limit',
+          open: false,
+          unread: false,
+          at: now64 - 500000,
+          limitWait: { since: now64 - 500000, until: until64.getTime(), label: 'Fable limit', pool: 'fable', why: 'at_limit', resumeNowOff: true }
+        },
+        {
+          id: 'l64-switch',
+          title: 'Switching account job',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'failed',
+          dot: 'limit',
+          open: false,
+          unread: false,
+          at: now64 - 600000,
+          limitWait: { since: now64 - 600000, until: 0, label: 'Gemini limit', pool: 'gemini', why: 'cutover_pending' }
+        },
+        {
+          id: 'l64-plain',
+          title: 'Plain finished chat',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 4.6',
+          status: 'completed',
+          dot: 'unread',
+          open: true,
+          unread: true,
+          at: now64 - 200000
+        }
+      ];
+      const thr64 = (id, title, prov) => ({
+        id,
+        provider: prov,
+        title,
+        model: 'Claude Opus 4.6',
+        messages: [{ id: `u-${id}`, role: 'user', text: title, toolCalls: [] }]
+      });
+      const thrMap64 = {
+        'l64-wait': thr64('l64-wait', 'Fable ledger refactor', 'claude'),
+        'l64-noclock': thr64('l64-noclock', 'Claude on Antigravity sweep', 'antigravity'),
+        'l64-off': thr64('l64-off', 'Twice re-stopped job', 'claude'),
+        'l64-switch': thr64('l64-switch', 'Switching account job', 'antigravity'),
+        'l64-plain': thr64('l64-plain', 'Plain finished chat', 'claude')
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: rows64,
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap64[sp.get('id')] || null;
+      const waitCond64 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #64 timeout: ${label}`);
+      };
+      const pillSel64 = (id) => `.ide-tree-row[data-ide-open-session="${id}"] .limit-pill`;
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'l64-plain',
+            openEditorTabs: ['l64-plain', 'l64-wait'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap64)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond64(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The tree row: pill text and hue, amber ring dot, no unread mark; a plain row is untouched.
+        await waitCond64(`Boolean(document.querySelector('${pillSel64('l64-wait')}'))`, 'limit pill on the waiting row');
+        const desk64 = await evalJs(`((untilMs) => {
+          const row = document.querySelector('.ide-tree-row[data-ide-open-session="l64-wait"]');
+          const pill = row?.querySelector('.limit-pill');
+          const d = new Date(untilMs);
+          const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+          const want = d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm;
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--amber)';
+          document.body.appendChild(probe);
+          const amber = getComputedStyle(probe).color;
+          probe.remove();
+          const plain = document.querySelector('.ide-tree-row[data-ide-open-session="l64-plain"]');
+          const noClock = document.querySelector('${pillSel64('l64-noclock')}');
+          return {
+            text: (pill?.textContent || '').trim(),
+            want: 'Limit · ' + want,
+            isButton: pill?.tagName === 'BUTTON',
+            tip: pill?.getAttribute('data-micro-tip') || '',
+            pillColor: pill ? getComputedStyle(pill).color : '',
+            amber,
+            dotLimit: Boolean(row?.querySelector('.ide-dot.limit')),
+            dotUnread: Boolean(row?.querySelector('.ide-dot.unread')),
+            plainPill: Boolean(plain?.querySelector('.limit-pill')),
+            plainUnread: Boolean(plain?.querySelector('.ide-dot.unread')),
+            noClockText: (noClock?.textContent || '').trim()
+          };
+        })(${until64.getTime()})`);
+        assert.strictEqual(desk64.text, desk64.want, JSON.stringify(desk64));
+        assert.ok(desk64.isButton, 'the limit pill is a button');
+        assert.ok(/Fable limit/.test(desk64.tip) && /resume now/i.test(desk64.tip), JSON.stringify(desk64));
+        assert.strictEqual(desk64.pillColor, desk64.amber, `pill must be amber: ${JSON.stringify(desk64)}`);
+        assert.ok(desk64.dotLimit && !desk64.dotUnread, `waiting row: amber ring, no unread dot: ${JSON.stringify(desk64)}`);
+        assert.ok(!desk64.plainPill && desk64.plainUnread, `plain row untouched: ${JSON.stringify(desk64)}`);
+        assert.strictEqual(desk64.noClockText, 'Limit', 'no known reset time: the word alone');
+        if (process.env.THEO_LIMIT_PILL_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_LIMIT_PILL_SHOT_DIR, { recursive: true });
+          const shotDesk = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_LIMIT_PILL_SHOT_DIR, 'limit-pill-desktop.png'), Buffer.from(shotDesk.data, 'base64'));
+        }
+
+        // 2. A refusal from the PC puts the wait back and says why; nothing opens.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, subAction: 'limitResumeNow', resumed: false, error: 'This session is no longer waiting on a usage limit on this PC.' } };
+          document.querySelector('${pillSel64('l64-wait')}')?.click();
+          return true;
+        })()`);
+        await waitCond64(`window.__theoLastQuarantinedCmd?.subAction === 'limitResumeNow'`, 'refused press dispatches');
+        await waitCond64(`(document.querySelector('${pillSel64('l64-wait')}')?.textContent || '').trim().startsWith('Limit')`, 'refusal puts the wait back');
+        const refused64 = await evalJs(`(() => ({
+          cmd: window.__theoLastQuarantinedCmd,
+          selected: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId || ''
+        }))()`);
+        assert.deepStrictEqual(
+          // The outbox gives the command its own `cmd-...` id; the session rides in threadId, which the host reads first.
+          [refused64.cmd.type, refused64.cmd.subAction, refused64.cmd.threadId, refused64.cmd.provider, refused64.cmd.liveOnly, refused64.cmd.targetDeviceId],
+          ['sessionAction', 'limitResumeNow', 'l64-wait', 'claude', true, 'pc-l64'],
+          JSON.stringify(refused64.cmd)
+        );
+        assert.strictEqual(refused64.selected, 'l64-plain', 'tapping the pill never opens the session');
+
+        // 3. An accepted press: "Resuming" at once, and a second tap sends nothing more.
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('${pillSel64('l64-wait')}')?.click();
+          return true;
+        })()`);
+        await waitCond64(`window.__theoLastQuarantinedCmd?.subAction === 'limitResumeNow' && (document.querySelector('${pillSel64('l64-wait')}')?.textContent || '').trim() === 'Resuming'`, 'accepted press reads Resuming');
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('${pillSel64('l64-wait')}')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, 'one request per wait');
+
+        // 3b. Resume now used up (two tries stopped on the limit again): an inert pill that says so and sends nothing;
+        //     a pending switch to a standby reads "switching".
+        const off64 = await evalJs(`(() => {
+          const pill = document.querySelector('${pillSel64('l64-off')}');
+          window.__theoLastQuarantinedCmd = null;
+          pill?.click();
+          return {
+            off: Boolean(pill?.classList.contains('is-off')),
+            disabled: pill?.getAttribute('aria-disabled') || '',
+            tip: pill?.getAttribute('data-micro-tip') || '',
+            switching: (document.querySelector('${pillSel64('l64-switch')}')?.textContent || '').trim()
+          };
+        })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        assert.ok(off64.off && off64.disabled === 'true' && /Resume now is off/.test(off64.tip), JSON.stringify(off64));
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, 'a used-up pill sends nothing');
+        assert.strictEqual(off64.switching, 'Limit · switching', JSON.stringify(off64));
+
+        // 4. Phone Sessions card: the same pill, inside the 12..378 px column, no sideways overflow.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond64(`Boolean(document.querySelector('.session-card[data-session-id="l64-noclock"] .limit-pill'))`, 'phone card pill');
+        const mob64 = await evalJs(`(() => {
+          const card = document.querySelector('.session-card[data-session-id="l64-noclock"]');
+          const pill = card?.querySelector('.limit-pill');
+          const r = pill ? pill.getBoundingClientRect() : null;
+          return {
+            cardLimit: Boolean(card?.classList.contains('limit')),
+            dotLimit: Boolean(card?.querySelector('.sess-status-dot.limit')),
+            text: (pill?.textContent || '').trim(),
+            left: r ? r.left : -1,
+            right: r ? r.right : -1,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mob64.cardLimit && mob64.dotLimit && mob64.text === 'Limit', JSON.stringify(mob64));
+        assert.ok(mob64.left >= 12 && mob64.right <= 378 && !mob64.overflow, `phone pill bounds: ${JSON.stringify(mob64)}`);
+        if (process.env.THEO_LIMIT_PILL_SHOT_DIR) {
+          const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_LIMIT_PILL_SHOT_DIR, 'limit-pill-mobile.png'), Buffer.from(shotMob.data, 'base64'));
+        }
+        console.log('[PASS] Adversarial #64: Usage-limit pill (amber Limit · HH:MM, ring dot, live-only Resume now without opening, Resuming once, refusal restores, phone card bounds) verified');
+      } finally {
+        srv.mockStatePayload = prevState64;
+        srv.mockThreadHandler = prevThreadHandler64;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
