@@ -24705,6 +24705,302 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #67: Terminal host send errors never fall through to Cloud
+    // Relay / Outbox, draft-new-* rolls back to restored prompt with zero blank
+    // "Session" tab, and async failed stream_delta surfaces cleanly
+    // -------------------------------------------------------------------------
+    {
+      const vm = require('vm');
+      const tpText = fs.readFileSync(path.join(__dirname, '..', 'js', 'transport.js'), 'utf8');
+      const dStart = tpText.indexOf('  async function dispatchRemoteCommand(cmdObj) {');
+      const dEnd = tpText.indexOf('\n  async function flushOutbox()', dStart);
+      assert.ok(dStart !== -1 && dEnd > dStart, 'dispatchRemoteCommand bounds found');
+      const fetchCalls67 = [];
+      const outboxSaved67 = [];
+      let rpcMockMode67 = 'noRetry';
+      const vmBox67 = {
+        S: {
+          prefs: {
+            targetDeviceId: 'dev-67',
+            composerRepoPrefix: '',
+            composerDirectStream: true,
+            selectedThreadId: '__new__',
+            openEditorTabs: ['__new__']
+          },
+          appState: { rows: [] },
+          outbox: [],
+          isHeadlessBrowser: false,
+          STORAGE_KEYS: { OUTBOX: 'outbox' },
+          recordFreqUsage: () => {},
+          saveJson: (_k, v) => outboxSaved67.push(v)
+        },
+        cleanTargetThreadId: (v) => String(v || '').trim(),
+        refreshCloudConfig: () => {},
+        cloudCfg: { url: 'https://relay.example.workers.dev/ctrl', key: 'k-67' },
+        localWsDevice: { id: 'dev-67' },
+        localWsAuthed: true,
+        localWs: { readyState: 1 },
+        edgeWsAuthed: false,
+        edgeWs: null,
+        connMode: 'local',
+        localBridgeBase: '',
+        cloudCmdChain: Promise.resolve(true),
+        sendWsRpc: async () => ({
+          type: 'rpc_result',
+          ok: true,
+          result:
+            rpcMockMode67 === 'legacy'
+              ? { ok: false, error: 'Antigravity CLI (agy) binary not found on this device' }
+              : rpcMockMode67 === 'timeout'
+                ? { ok: false, error: 'Peer device RPC timed out' }
+                : { ok: false, noRetry: true, error: 'Print mode: invalid model selection' }
+        }),
+        fetch: async (url, init) => {
+          fetchCalls67.push({ url: String(url), body: init?.body || '' });
+          return { ok: true, status: 200, json: async () => ({}) };
+        },
+        authFetchLocal: async () => ({ ok: false }),
+        syncData: () => {},
+        renderOutboxBadge: () => {},
+        console,
+        Date,
+        Math,
+        JSON,
+        Promise,
+        setTimeout,
+        clearTimeout,
+        AbortController
+      };
+      vm.runInNewContext(`${tpText.slice(dStart, dEnd)}\nthis.__dispatch67 = dispatchRemoteCommand;`, vmBox67);
+      const vmErrRes = await vmBox67.__dispatch67({
+        type: 'send',
+        newSession: true,
+        provider: 'antigravity',
+        model: 'MODEL_PLACEHOLDER_M667',
+        prompt: 'Start new Carbon session'
+      });
+      assert.strictEqual(vmErrRes.ok, false, 'Terminal host noRetry failure must return ok:false');
+      assert.strictEqual(vmErrRes.noRetry, true);
+      assert.strictEqual(vmErrRes.error, 'Print mode: invalid model selection');
+      assert.strictEqual(fetchCalls67.length, 0, 'Terminal host failure must make 0 Cloud Relay fetch calls');
+      assert.strictEqual(outboxSaved67.length, 0, 'Terminal host failure must NOT queue into Offline Outbox');
+
+      // Older host rejection without noRetry also aborts immediately with 0 Cloud Relay calls
+      rpcMockMode67 = 'legacy';
+      const legacyErrRes = await vmBox67.__dispatch67({
+        type: 'send',
+        newSession: true,
+        provider: 'antigravity',
+        prompt: 'Legacy missing binary'
+      });
+      assert.strictEqual(legacyErrRes.ok, false);
+      assert.strictEqual(legacyErrRes.error, 'Antigravity CLI (agy) binary not found on this device');
+      assert.strictEqual(fetchCalls67.length, 0, 'Legacy non-noRetry deterministic rejection must make 0 Cloud Relay calls');
+
+      // Peer RPC timeout DOES still fall through to Cloud Relay
+      rpcMockMode67 = 'timeout';
+      const timeoutRes = await vmBox67.__dispatch67({
+        type: 'send',
+        newSession: true,
+        provider: 'antigravity',
+        prompt: 'Timeout fallback'
+      });
+      assert.strictEqual(timeoutRes.ok, true);
+      assert.strictEqual(timeoutRes.mode, 'cloud');
+      assert.ok(fetchCalls67.length > 0, 'Peer device RPC timed out must still fall back to Cloud Relay');
+
+      // handleStreamDelta on draft-* must NEVER schedule fetchThreadDetail, and preserves slow failure message
+      const hStart = tpText.indexOf('  function handleStreamDelta(rawDelta) {');
+      const hEnd = tpText.indexOf('\n  function rejectPendingRpcsForSocket', hStart);
+      assert.ok(hStart !== -1 && hEnd > hStart, 'handleStreamDelta bounds found');
+      let draftFetchCount67 = 0;
+      const deltaToasts67 = [];
+      const deltaBox67 = {
+        S: {
+          prefs: { activeTab: 'chat', selectedThreadId: 'draft-new-slow67' },
+          appState: { rows: [] },
+          threadsCache: { 'draft-new-slow67': { id: 'draft-new-slow67', title: 'Slow test', messages: [] } },
+          pendingNewSessionBind: { draftThreadId: 'draft-new-slow67', provider: 'antigravity', createdAt: Date.now() },
+          showToast: (m) => deltaToasts67.push(m),
+          compareRowsPinnedFirst: () => 0,
+          renderPulseView: () => {},
+          renderSessionsView: () => {},
+          renderIdeSidebar: () => {},
+          syncAndRenderEditorTabs: () => {},
+          renderSplitWatchPane: () => {}
+        },
+        cleanTargetThreadId: (v) => {
+          const s = String(v || '').trim();
+          return !s || s === '__new__' || s.startsWith('cmd-') || s.startsWith('draft-new-') ? '' : s;
+        },
+        liveStreamsByThreadId: new Map(),
+        pendingThreadRequests: new Map(),
+        streamDomTargetTid: '',
+        streamDomRafId: 0,
+        fetchThreadDetail: async () => {
+          draftFetchCount67 += 1;
+          return { title: 'Session', messages: [] };
+        },
+        requestAnimationFrame: () => 1,
+        patchLiveStreamingDom: () => {},
+        Date,
+        Map,
+        Array,
+        String,
+        Number,
+        Boolean,
+        Promise,
+        setTimeout
+      };
+      vm.runInNewContext(`${tpText.slice(hStart, hEnd)}\nthis.__handleDelta67 = handleStreamDelta;`, deltaBox67);
+      deltaBox67.__handleDelta67({
+        type: 'stream_delta',
+        draftId: 'draft-new-slow67',
+        threadId: 'draft-new-slow67',
+        provider: 'antigravity',
+        status: 'failed',
+        error: 'Slow CLI startup failure'
+      });
+      await new Promise((r) => setTimeout(r, 550));
+      assert.strictEqual(draftFetchCount67, 0, 'Failed draft-* stream_delta must NEVER trigger fetchThreadDetail');
+      assert.strictEqual(deltaBox67.S.pendingNewSessionBind, null, 'Failed draft-* must clear pendingNewSessionBind');
+      assert.ok(deltaToasts67.some((m) => m.includes('Slow CLI startup failure')), 'Slow failed stream_delta must surface error toast');
+      assert.ok(
+        deltaBox67.S.threadsCache['draft-new-slow67']?.messages?.some((m) => String(m.text || '').includes('Slow CLI startup failure')),
+        'Slow failed stream_delta error message must remain visible after 550ms'
+      );
+
+      const prevState67 = srv.mockStatePayload;
+      const prevThread67 = srv.mockThreadHandler;
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: [
+          {
+            id: 'existing-67',
+            title: 'Existing session 67',
+            provider: 'antigravity',
+            status: 'completed',
+            statusLabel: 'Completed',
+            open: true,
+            at: Date.now() - 10000
+          }
+        ],
+        approvals: [],
+        providers: {
+          antigravity: {
+            signedIn: true,
+            account: { email: 'test@example.com' },
+            defaultModel: 'MODEL_PLACEHOLDER_M667',
+            models: ['Orchestrator (Carbon)', 'Gemini 4 Carbon (High)']
+          },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) =>
+        sp.get('id') === 'existing-67'
+          ? { id: 'existing-67', title: 'Existing session 67', provider: 'antigravity', messages: [] }
+          : null;
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 200));
+        await evalJs(`((snap) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'new',
+            composerProvider: 'antigravity',
+            selectedThreadId: '__new__',
+            openEditorTabs: ['existing-67', '__new__'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: { 'existing-67': { id: 'existing-67', title: 'Existing session 67', provider: 'antigravity', messages: [] } },
+            updatedAt: Date.now()
+          }));
+        })(${JSON.stringify(srv.mockStatePayload)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 500));
+        const uiRollback67 = await evalJs(`(async () => {
+          document.getElementById('rail-new-agy')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.value = 'Test Carbon session rollback';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          window.__THEO_TEST_QUARANTINE_RES = {
+            ok: false,
+            noRetry: true,
+            error: 'Print mode: invalid model selection'
+          };
+          document.getElementById('chat-composer-form')?.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true })
+          );
+          await new Promise((r) => setTimeout(r, 120));
+          const tabs = Array.from(document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')).map((el) => ({
+            id: el.getAttribute('data-editor-tab-id'),
+            text: (el.textContent || '').replace(/\\s+/g, ' ').trim()
+          }));
+          const prefsAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            restoredInput: document.getElementById('composer-input')?.value || '',
+            toastText: document.getElementById('toast-stack')?.textContent || '',
+            tabs,
+            selectedThreadId: prefsAfter.selectedThreadId || ''
+          };
+        })()`);
+        assert.strictEqual(uiRollback67.restoredInput, 'Test Carbon session rollback', 'Failed new session must restore composer draft');
+        assert.ok(uiRollback67.toastText.includes('Print mode: invalid model selection'), `Toast must show startup error, got: ${uiRollback67.toastText}`);
+        assert.strictEqual(uiRollback67.tabs.some((t) => String(t.id || '').startsWith('draft-new-')), false, 'Failed new session must remove draft-new-* tab');
+        assert.strictEqual(uiRollback67.tabs.some((t) => t.text === 'Session'), false, 'Failed new session must never leave a blank Session tab');
+
+        // Also verify started:false triggers rollback in live UI
+        const startedFalse67 = await evalJs(`(async () => {
+          document.getElementById('rail-new-agy')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.value = 'Started false test';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          window.__THEO_TEST_QUARANTINE_RES = {
+            ok: true,
+            mode: 'local_ws',
+            out: { ok: true, started: false, error: 'Busy guard refused start' }
+          };
+          document.getElementById('chat-composer-form')?.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true })
+          );
+          await new Promise((r) => setTimeout(r, 120));
+          return {
+            restoredInput: document.getElementById('composer-input')?.value || '',
+            toastText: document.getElementById('toast-stack')?.textContent || '',
+            hasDraftTab: Array.from(document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')).some((el) =>
+              String(el.getAttribute('data-editor-tab-id') || '').startsWith('draft-new-')
+            )
+          };
+        })()`);
+        assert.strictEqual(startedFalse67.restoredInput, 'Started false test');
+        assert.ok(startedFalse67.toastText.includes('Busy guard refused start'));
+        assert.strictEqual(startedFalse67.hasDraftTab, false);
+        console.log('[PASS] Adversarial #67: Terminal host send failure stops Cloud Relay/Outbox fallback, restores draft & removes phantom Session tab');
+      } finally {
+        srv.mockStatePayload = prevState67;
+        srv.mockThreadHandler = prevThread67;
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

@@ -2193,7 +2193,8 @@
       prompt: text,
       ...(provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
     });
-    if (res && res.ok === false) {
+    const sendFailed2 = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
+    if (sendFailed2) {
       if (activeRow && prevRowSnap) {
         Object.assign(activeRow, prevRowSnap);
       }
@@ -2205,7 +2206,7 @@
       opts.onRollback?.();
       S.persistCache();
       S.renderAll();
-      S.showToast?.(res.error || 'Failed to send prompt');
+      S.showToast?.(res.error || res.out?.error || 'Failed to send prompt');
       return false;
     }
     S.showToast?.('Sent to session');
@@ -9972,7 +9973,8 @@
       newSession: isNew
     });
 
-    if (res && res.ok === false) {
+    const sendFailed = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
+    if (sendFailed) {
       // Give the text back to the session it was written for, even if another session is open by now.
       // A draft session that got its real id while this send was in flight answers to that id now.
       const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
@@ -9981,6 +9983,7 @@
       updateComposerActionButton();
       if (isNew && draftId) {
         S.pendingNewSessionBind = null;
+        S.liveStreamsByThreadId?.delete?.(draftId);
         delete S.threadsCache[draftId];
         if (S.prefs.threadModelConfig) delete S.prefs.threadModelConfig[draftId];
         S.pendingRowOverrides.delete(draftId);
@@ -10017,7 +10020,7 @@
       updateComposerModePills();
       renderChatView(true);
       S.renderIdeSidebar();
-      S.showToast(res.error || 'Failed to send message');
+      S.showToast(res.error || res.out?.error || 'Failed to send message');
       return;
     }
 

@@ -2185,11 +2185,15 @@
     } else if (delta.status === 'working' || delta.status === 'failed' || delta.status === 'error') {
       delete S.threadsCache[tid].promptSuggestion;
     }
+    const isFailed = delta.status === 'failed' || delta.status === 'error';
+    const errText = isFailed ? String(delta.error || mergedDelta.error || '').trim() : '';
     const msgs = Array.isArray(S.threadsCache[tid].messages) ? S.threadsCache[tid].messages : [];
     const streamMsgId = `stream-${delta.runKey || delta.runId || tid}`;
     let streamMsg = msgs.find((m) => m && (m.id === streamMsgId || m.isStreaming));
     const isWorking = delta.status === 'working';
     const incomingTrimmed = String(mergedDelta.fullText || '').trim();
+    const displayStreamText =
+      mergedDelta.fullText || (!isWorking && errText ? `⚠️ Session failed: ${errText}` : '');
     const lastNonStreamAssistant = [...msgs]
       .reverse()
       .find((m) => m && m.role === 'assistant' && m.id !== streamMsgId && !m.isStreaming);
@@ -2205,7 +2209,7 @@
         id: streamMsgId,
         role: 'assistant',
         createdAt: new Date().toISOString(),
-        text: mergedDelta.fullText || '',
+        text: displayStreamText,
         thinking: mergedDelta.fullThinking || '',
         toolCalls: Array.isArray(mergedDelta.toolSteps) ? mergedDelta.toolSteps : [],
         stepsChecklist: Array.isArray(mergedDelta.stepsChecklist) ? mergedDelta.stepsChecklist : [],
@@ -2216,7 +2220,8 @@
       };
       msgs.push(streamMsg);
     } else if (streamMsg) {
-      if (mergedDelta.fullText !== undefined) streamMsg.text = mergedDelta.fullText;
+      if (displayStreamText) streamMsg.text = displayStreamText;
+      else if (mergedDelta.fullText !== undefined) streamMsg.text = mergedDelta.fullText;
       if (mergedDelta.fullThinking !== undefined) streamMsg.thinking = mergedDelta.fullThinking;
       if (Array.isArray(mergedDelta.toolSteps)) streamMsg.toolCalls = mergedDelta.toolSteps;
       if (Array.isArray(mergedDelta.stepsChecklist)) streamMsg.stepsChecklist = mergedDelta.stepsChecklist;
@@ -2226,19 +2231,31 @@
       if (mergedDelta.deviceName) streamMsg.deviceName = mergedDelta.deviceName;
     }
     S.threadsCache[tid].messages = msgs;
+    if (isFailed) {
+      const wasPendingDraft = S.pendingNewSessionBind?.draftThreadId === tid;
+      if (tid.startsWith('draft-') && wasPendingDraft) {
+        S.pendingNewSessionBind = null;
+      }
+      if (errText && (S.prefs.selectedThreadId === tid || wasPendingDraft)) {
+        S.showToast?.(errText);
+      }
+    }
 
     if (!isWorking) {
+      const skipUnboundDraftFetch = tid.startsWith('draft-');
       setTimeout(() => {
-        fetchThreadDetail(tid, prov)
-          .then((loaded) => {
-            if (loaded && Array.isArray(loaded.messages) && loaded.messages.length > 0) {
-              const curLive = liveStreamsByThreadId.get(tid);
-              if (curLive && curLive.status !== 'working') {
-                liveStreamsByThreadId.delete(tid);
+        if (!skipUnboundDraftFetch) {
+          fetchThreadDetail(tid, prov)
+            .then((loaded) => {
+              if (loaded && Array.isArray(loaded.messages) && loaded.messages.length > 0) {
+                const curLive = liveStreamsByThreadId.get(tid);
+                if (curLive && curLive.status !== 'working') {
+                  liveStreamsByThreadId.delete(tid);
+                }
               }
-            }
-          })
-          .catch(() => {});
+            })
+            .catch(() => {});
+        }
         S.renderPulseView();
         S.renderSessionsView();
       }, 450);
@@ -3209,8 +3226,16 @@
       const fetchedAt = markFresh
         ? now
         : Number(remoteThread._fetchedAt || existing?._fetchedAt || 0);
+      const preservedTitle =
+        remoteMsgs.length === 0 &&
+        (!remoteThread.title || remoteThread.title === 'Session') &&
+        existing?.title &&
+        existing.title !== 'Session'
+          ? existing.title
+          : remoteThread.title;
       S.threadsCache[tid] = {
         ...remoteThread,
+        ...(preservedTitle ? { title: preservedTitle } : {}),
         ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
         messages: remoteMsgs
       };
@@ -3619,6 +3644,9 @@
     const allowHeadlessMock = Boolean(
       window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS
     );
+    if (String(threadId || '').trim().startsWith('draft-')) {
+      return S.threadsCache[threadId] || null;
+    }
     if ((S.isHeadlessBrowser && !allowHeadlessMock) || !threadId) return null;
     S.setBoundedMap(lastThreadDetailFetchAtById, threadId, Date.now());
     const matchedRow = (S.appState?.rows || []).find((r) => r && r.id === threadId);
@@ -3641,7 +3669,9 @@
           : '';
 
     const applyLoadedThread = (threadObj) => {
-      if (!threadObj || typeof threadObj !== 'object') return null;
+      if (!threadObj || typeof threadObj !== 'object' || (threadObj.error && !Array.isArray(threadObj.messages))) {
+        return null;
+      }
       S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
       if (threadObj.isHistoricalWindow) {
         S.setBoundedMap(historicalThreadWindowById, threadId, threadObj, 12);
@@ -3704,7 +3734,7 @@
       } catch {}
     }
 
-    if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser) {
+    if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser && !String(threadId || '').startsWith('draft-')) {
       const cached = S.threadsCache[threadId];
       const hasMessages = Array.isArray(cached?.messages) && cached.messages.length > 0;
       const lastReq = pendingThreadRequests.get(threadId) || 0;
@@ -4449,7 +4479,7 @@
       let attemptedAny = false;
 
       // Tier A: Direct Cloudflare THEO Store Workers AI endpoint
-      if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser) {
+      if (cloudCfg.url && cloudCfg.key && !S.isHeadlessBrowser && !String(threadId || '').startsWith('draft-')) {
         attemptedAny = true;
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
@@ -4922,6 +4952,28 @@
         resolvedTargetDevice !== localWsDevice.id
     );
 
+    const unwrapTerminalHostFailure = (raw, modeName) => {
+      const payload = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
+      if (!payload || payload.ok !== false) return null;
+      const errStr = String(payload.error || raw?.error || '').trim();
+      const isTransientRelayMiss =
+        Boolean(payload.deferCommand || payload.wrongDevice) ||
+        /Peer device RPC timed out|Target device .* is offline|not reachable over a live link/i.test(errStr);
+      if (!isTransientRelayMiss) {
+        return {
+          ok: false,
+          mode: modeName,
+          id: cmd.id,
+          error: errStr || 'Command rejected by host',
+          out: payload,
+          ...(payload.noRetry ? { noRetry: true } : {}),
+          ...(payload.blocked ? { blocked: payload.blocked } : {}),
+          ...(payload.busy ? { busy: true, reason: payload.reason } : {})
+        };
+      }
+      return null;
+    };
+
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
     const wsTimeoutMs = subActionName === 'editUserMessage' ? 30000 : 10000;
     let wsTimedOut = false;
@@ -4954,6 +5006,8 @@
           },
           wsTimeoutMs
         );
+        const terminalWsErr = unwrapTerminalHostFailure(wsRes, 'local_ws');
+        if (terminalWsErr) return terminalWsErr;
         const innerOk = wsRes && wsRes.ok !== false && wsRes?.result?.ok !== false;
         if (innerOk) {
           return { ok: true, mode: 'local_ws', id: cmd.id, out: wsRes.result || wsRes };
@@ -4991,6 +5045,8 @@
           },
           wsTimeoutMs
         );
+        const terminalEdgeErr = unwrapTerminalHostFailure(edgeRes, 'edge_ws');
+        if (terminalEdgeErr) return terminalEdgeErr;
         const innerOk = edgeRes && edgeRes.ok !== false && edgeRes?.result?.ok !== false;
         if (innerOk) {
           return { ok: true, mode: 'edge_ws', id: cmd.id, out: edgeRes.result || edgeRes };
@@ -5026,6 +5082,8 @@
         });
         if (res.ok) {
           const out = await res.json();
+          const terminalLocalErr = unwrapTerminalHostFailure(out, 'local');
+          if (terminalLocalErr) return terminalLocalErr;
           if (out && out.ok !== false) {
             setTimeout(() => syncData(), 500);
             return { ok: true, mode: 'local', id: cmd.id, out };
