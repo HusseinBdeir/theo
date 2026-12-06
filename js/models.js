@@ -1409,6 +1409,407 @@
       <div class="vs-model-menu-list">${familyGroupsHtml}</div>
       ${effortFooterHtml}
     `;
+    renderModelPickerRecommendation(cleanProv);
+  }
+
+  function formatProviderPlanLabel(cand) {
+    if (!cand) return '';
+    if (cand.provider === 'claude') {
+      const plan = String(cand.accountPlan || '');
+      if (/ultra/i.test(plan)) return 'Claude Ultra';
+      if (/\bmax\b/i.test(plan)) return 'Claude Max';
+      return 'Claude Code';
+    }
+    return 'Antigravity';
+  }
+
+  function formatPoolShortLabel(subPoolKey = '') {
+    if (subPoolKey === 'thirdParty') return '3P';
+    if (subPoolKey === 'argon') return 'Argon';
+    if (subPoolKey === 'flash') return 'Flash';
+    if (subPoolKey === 'claudeOpus' || subPoolKey === 'claudeSonnet') return 'Weekly';
+    return 'Gemini';
+  }
+
+  function formatResetShort(resetInMs) {
+    const ms = Number(resetInMs || 0);
+    if (!(ms > 0)) return '';
+    const mins = Math.round(ms / 60000);
+    if (mins < 60) return `${Math.max(1, mins)}m`;
+    const hrs = Math.round(ms / 3600000);
+    if (hrs < 48) return `${Math.max(1, hrs)} hr`;
+    const days = Math.round(ms / 86400000);
+    return `${Math.max(1, days)}d`;
+  }
+
+  function formatAccountTargetPhrase(cand, totalProvAccts = 1) {
+    if (!cand) return '';
+    const provLbl = formatProviderPlanLabel(cand);
+    const lbl = String(cand.accountLabel || '').trim();
+    if (!lbl || (lbl === 'Primary' && !cand.accountEmail && totalProvAccts <= 1)) {
+      return provLbl;
+    }
+    return `${lbl} (${provLbl})`;
+  }
+
+  function formatCandidateModelDisplay(cand) {
+    if (!cand) return '';
+    if (cand.isOrchestrator) return cand.modelLabel || 'Orchestrator';
+    return cand.effortLabel ? `${cand.modelLabel} (${cand.effortLabel})` : String(cand.modelLabel || '');
+  }
+
+  function formatModelRecommendationText(recOrOpts, opts = {}) {
+    const rec =
+      recOrOpts &&
+      typeof recOrOpts === 'object' &&
+      Array.isArray(recOrOpts.candidates) &&
+      recOrOpts.intent
+        ? recOrOpts
+        : recommendAccountAndModel(
+            typeof recOrOpts === 'string' ? { ...opts, promptText: recOrOpts } : recOrOpts || {}
+          );
+    const intent = rec.intent || {};
+    const hostBusy = rec.hostBusy || {};
+    const winner =
+      opts.forceInPlace && rec.inPlaceRecommendation
+        ? rec.inPlaceRecommendation
+        : rec.suggestNewSession && rec.crossAccountRecommendation
+          ? rec.crossAccountRecommendation
+          : rec.recommended;
+
+    if (!winner) {
+      return {
+        available: false,
+        winner: null,
+        runnerUp: null,
+        intentBadge: 'Account',
+        targetSummary: 'No signed-in accounts',
+        headline: 'Sign in to Antigravity or Claude Code to get model recommendations.',
+        reason: 'Connect a host or sign in to an account so THEO can compare live pool headroom.',
+        runnerUpText: '',
+        compactHintText: 'Connect a host or sign in to compare model pools',
+        text: 'Sign in to Antigravity or Claude Code to compare live model pools.',
+        actionLabel: '',
+        isAlreadySelected: false,
+        suggestNewSession: false,
+        accountComparisons: []
+      };
+    }
+
+    const provCounts = {
+      antigravity: getSignedInProviderAccounts('antigravity').length,
+      claude: getSignedInProviderAccounts('claude').length
+    };
+    const winnerAcctTarget = formatAccountTargetPhrase(winner, provCounts[winner.provider] || 1);
+    const winnerModelDisp = formatCandidateModelDisplay(winner);
+    const winnerPoolShort = formatPoolShortLabel(winner.subPoolKey);
+    const targetSummary = `${winnerAcctTarget} · ${winnerModelDisp}`;
+
+    let intentBadge = 'Balanced';
+    let fitPhrase = intent.promptLength > 0 ? 'balanced coding & verification' : 'healthiest pool for this session';
+    if (intent.kind === 'orchestrator') {
+      intentBadge = 'Orchestrator';
+      fitPhrase = 'multi-step build & release fits Auto Planner+Worker';
+    } else if (intent.kind === 'deep_reasoning') {
+      intentBadge = 'Frontier';
+      fitPhrase =
+        intent.opusWorkload === 'propagate'
+          ? 'cross-vertical propagation fits frontier reasoning'
+          : 'spec & math review';
+    } else if (intent.kind === 'deliverable_trilingual') {
+      intentBadge = 'Docs & i18n';
+      fitPhrase = 'deliverables & trilingual copy fit Opus 5.5';
+    } else if (intent.kind === 'visual_browser_ui') {
+      intentBadge = 'Browser UI';
+      if (winner.provider === 'claude') {
+        const bExt = /hbdeir22/i.test(winner.accountEmail || '')
+          ? 'Edge'
+          : /hbdeir16/i.test(winner.accountEmail || '')
+            ? 'Chrome'
+            : 'browser';
+        fitPhrase = `matches ${bExt} extension pairing`;
+      } else {
+        fitPhrase = 'live UI & browser tasks fit Antigravity DevTools';
+      }
+    } else if (intent.kind === 'large_context') {
+      intentBadge = 'Large Context';
+      const usedK = Math.max(450, Math.round(Math.max(intent.activeUsedTokens || 0, intent.minContextTokens || 0) / 1000));
+      fitPhrase = `${usedK}k+ context fits ${winner.contextLimit >= 950000 ? '1M Claude' : '840k 3P'} window`;
+    } else if (intent.kind === 'quick_lookup') {
+      intentBadge = 'Quick';
+      fitPhrase = 'quick lookup conserves frontier weekly quota';
+    } else if (rec.hintReason === 'avoid_neon') {
+      fitPhrase = 'avoids experimental Neon tier';
+    } else if (rec.hintReason === 'avoid_fable') {
+      fitPhrase = 'avoids capped Fable pool';
+    } else if (rec.hintReason === 'avoid_leaving_soon') {
+      fitPhrase = 'avoids retiring model';
+    }
+
+    const reasonParts = [];
+    if (winner.remainingPct !== null) {
+      if (winner.expiringSoonHours !== null) {
+        const expLabel =
+          winner.expiringSoonHours < 1
+            ? `${Math.max(5, Math.round(winner.expiringSoonHours * 60))}m`
+            : `${Math.round(winner.expiringSoonHours * 10) / 10} hr`;
+        const saveTarget =
+          (rec.candidates || []).find(
+            (c) =>
+              c &&
+              c.accountId !== winner.accountId &&
+              !c.atFailoverLimit &&
+              !c.exhausted &&
+              !c.contextTooSmall &&
+              c.remainingPct !== null &&
+              c.resetInMs !== null &&
+              c.resetInMs > 24 * 3600000
+          ) || rec.runnerUp;
+        let saveClause = '';
+        if (saveTarget && saveTarget.remainingPct !== null && saveTarget.resetInMs !== null && saveTarget.resetInMs > 24 * 3600000) {
+          const ruDays = formatResetShort(saveTarget.resetInMs);
+          const ruScope =
+            saveTarget.provider !== winner.provider
+              ? `${formatProviderPlanLabel(saveTarget)}${saveTarget.subPoolKey === 'thirdParty' ? ' 3P' : ''}`
+              : formatAccountTargetPhrase(saveTarget, provCounts[saveTarget.provider] || 1);
+          saveClause = `, saving ${ruScope} (${saveTarget.remainingPct}%, ${ruDays} left)`;
+        }
+        reasonParts.push(`${winner.remainingPct}% ${winnerPoolShort} resets in ${expLabel}${saveClause}`);
+      } else {
+        const curSel = rec.currentSelection;
+        let curComp = '';
+        if (
+          curSel &&
+          curSel.accountId !== winner.accountId &&
+          curSel.remainingPct !== null &&
+          curSel.remainingPct < 30
+        ) {
+          curComp = ` (${curSel.accountLabel} is at ${curSel.remainingPct}%)`;
+        } else if (winner.resetInMs !== null && winner.resetInMs > 0) {
+          curComp = ` (resets in ${formatResetShort(winner.resetInMs)})`;
+        }
+        reasonParts.push(`${winner.remainingPct}% ${winnerPoolShort} free${curComp}`);
+      }
+    } else if (winner.unprobedStandby) {
+      reasonParts.push('standby pool unprobed');
+    }
+
+    if (winner.effortSteppedDown && winner.steppedDownFrom) {
+      const fromWord = formatEffortWord(winner.steppedDownFrom) || 'XHigh';
+      reasonParts.push(`stepped from ${fromWord} to ${winner.effortLabel} at ${winner.remainingPct}% left`);
+    }
+
+    const busySkipped = (rec.candidates || []).find(
+      (c) =>
+        c &&
+        (c.switchBlockedByBusy || c.switchDeferredByBusy) &&
+        !c.atFailoverLimit &&
+        !c.exhausted &&
+        !c.contextTooSmall &&
+        c.accountId !== winner.accountId &&
+        c.score + 120 > winner.score
+    );
+    let busyNote = '';
+    if (busySkipped) {
+      const busyAccts = getSignedInProviderAccounts(busySkipped.provider);
+      const activeBusyAcct = busyAccts.find((a) => a.active);
+      const busyCount =
+        busySkipped.provider === 'claude'
+          ? (hostBusy.claudeBusyIds || []).length || 1
+          : (hostBusy.antigravityBusyIds || []).length || 1;
+      const provWord = busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
+      const remWord = busySkipped.remainingPct !== null ? `${busySkipped.remainingPct}%` : 'more';
+      const onAcct = activeBusyAcct?.displayName ? ` on ${activeBusyAcct.displayName}` : '';
+      busyNote = `${busySkipped.accountLabel} ${provWord} has ${remWord} left, but ${busyCount} ${provWord} ${busyCount === 1 ? 'chat is' : 'chats are'} running${onAcct} right now.`;
+    }
+
+    const headline = `Use ${targetSummary}: ${fitPhrase}.`;
+    const baseReason = `${fitPhrase}${reasonParts.length ? `; ${reasonParts.join('; ')}` : ''}.`;
+    const reason = busyNote ? `${baseReason} ${busyNote}` : baseReason;
+
+    const ru =
+      (rec.candidates || []).find(
+        (c) => c && c.accountId !== winner.accountId && !c.atFailoverLimit && !c.exhausted && !c.contextTooSmall
+      ) || rec.runnerUp;
+    const runnerUpText = ru
+      ? `Runner-up: ${formatAccountTargetPhrase(ru, provCounts[ru.provider] || 1)} · ${formatCandidateModelDisplay(ru)}${
+          ru.remainingPct !== null ? ` (${ru.remainingPct}% ${formatPoolShortLabel(ru.subPoolKey)} left)` : ''
+        }.`
+      : '';
+
+    const curSel = rec.currentSelection;
+    const isAlreadySelected = Boolean(
+      curSel &&
+        !rec.suggestNewSession &&
+        winner.provider === curSel.provider &&
+        winner.accountId === curSel.accountId &&
+        winner.modelId === curSel.modelId &&
+        (winner.effort || '') === (curSel.effort || '')
+    );
+    const needsNewSession = Boolean(
+      rec.suggestNewSession || (!rec.isNewDraft && winner.provider !== rec.currentProvider)
+    );
+    const actionLabel = isAlreadySelected ? 'Selected' : needsNewSession ? 'New Chat' : 'Use';
+
+    let compactHintText = `Try ${targetSummary}`;
+    if (rec.hintReason === 'avoid_neon') {
+      compactHintText = `Switch off Neon: use ${targetSummary}`;
+    } else if (rec.hintReason === 'avoid_fable') {
+      compactHintText = `Switch off Fable: use ${targetSummary}`;
+    } else if (rec.hintReason === 'avoid_leaving_soon') {
+      compactHintText = `Model retiring soon: switch to ${targetSummary}`;
+    } else if (rec.hintReason === 'context_headroom') {
+      compactHintText = `Context near limit: open ${targetSummary}`;
+    } else if (rec.hintReason === 'low_quota_failover') {
+      const curPct = curSel?.remainingPct !== null ? ` (${curSel.remainingPct}% left)` : '';
+      compactHintText = `Current pool low${curPct}: use ${targetSummary}${
+        winner.remainingPct !== null ? ` (${winner.remainingPct}% free)` : ''
+      }`;
+    } else if (rec.hintReason === 'underpowered_for_task') {
+      compactHintText = `${fitPhrase}: switch to ${targetSummary}`;
+    } else if (rec.hintReason === 'overpowered_quick_lookup') {
+      compactHintText = `Save weekly pool: use ${targetSummary} for quick lookup`;
+    } else if (winner.remainingPct !== null) {
+      compactHintText = `Better fit: ${targetSummary} (${winner.remainingPct}% ${winnerPoolShort} free)`;
+    }
+
+    // Best candidate per signed-in account for comparison views
+    const byAccount = new Map();
+    for (const c of rec.candidates || []) {
+      if (!c || !c.accountId) continue;
+      if (!byAccount.has(c.accountId)) {
+        byAccount.set(c.accountId, c);
+      }
+    }
+    const accountComparisons = Array.from(byAccount.values()).map((c) => ({
+      accountId: c.accountId,
+      provider: c.provider,
+      accountLabel: c.accountLabel,
+      providerLabel: formatProviderPlanLabel(c),
+      targetLabel: formatAccountTargetPhrase(c, provCounts[c.provider] || 1),
+      modelId: c.modelId,
+      modelLabel: c.modelLabel,
+      effort: c.effort,
+      modelDisplay: formatCandidateModelDisplay(c),
+      poolShort: formatPoolShortLabel(c.subPoolKey),
+      remainingPct: c.remainingPct,
+      expiringSoonHours: c.expiringSoonHours,
+      resetInLabel: c.resetInMs ? formatResetShort(c.resetInMs) : '',
+      isWinner: c.accountId === winner.accountId && c.modelId === winner.modelId,
+      isActiveAccount: !c.isStandbyAccount,
+      isBusyBlocked: Boolean(c.switchBlockedByBusy || c.switchDeferredByBusy),
+      unprobedStandby: Boolean(c.unprobedStandby),
+      atFailoverLimit: Boolean(c.atFailoverLimit),
+      candidate: c
+    }));
+
+    return {
+      available: true,
+      winner,
+      runnerUp: ru || null,
+      intentBadge,
+      fitPhrase,
+      targetSummary,
+      headline,
+      reason,
+      runnerUpText,
+      compactHintText,
+      text: `${headline} ${reasonParts.length ? `${reasonParts.join('; ')}.` : ''}${busyNote ? ` ${busyNote}` : ''}`.trim(),
+      actionLabel,
+      isAlreadySelected,
+      suggestNewSession: Boolean(rec.suggestNewSession),
+      needsNewSession,
+      accountComparisons
+    };
+  }
+
+  let lastPickerRecResult = null;
+
+  function renderModelPickerRecommendation(provKey = '') {
+    const recEl = S.$('model-picker-rec');
+    if (!recEl) return null;
+    const promptText = String(S.$('composer-input')?.value || '');
+    const attachments = Array.isArray(S.composerAttachments) ? S.composerAttachments : [];
+    const rec = recommendAccountAndModel({
+      promptText,
+      attachments,
+      ...(provKey ? {} : {})
+    });
+    lastPickerRecResult = rec;
+    const fmt = formatModelRecommendationText(rec);
+    if (!fmt.available) {
+      recEl.hidden = true;
+      recEl.innerHTML = '';
+      return rec;
+    }
+    recEl.hidden = false;
+    recEl.innerHTML = `
+      <div class="vs-model-rec-head">
+        <span class="vs-model-rec-badge">${S.esc(fmt.intentBadge)}</span>
+        <span class="vs-model-rec-title">Recommended</span>
+        ${
+          fmt.isAlreadySelected
+            ? '<span class="vs-model-rec-selected">Selected</span>'
+            : `<button type="button" class="vs-model-rec-use-btn" data-apply-model-rec="picker">${S.esc(fmt.actionLabel)}</button>`
+        }
+      </div>
+      <div class="vs-model-rec-target">${S.esc(fmt.targetSummary)}</div>
+      <div class="vs-model-rec-reason">${S.esc(fmt.reason)}</div>
+    `;
+    return rec;
+  }
+
+  function handleModelRecGlobalClick(e, modPop) {
+    const openRecCardBtn = e?.target?.closest?.('[data-open-recommend-card]');
+    if (openRecCardBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const src = String(openRecCardBtn.dataset.openRecommendCard || 'button');
+      if (src === 'picker-head' && modPop) {
+        modPop.hidden = true;
+        modelPickerAdjustEffortOpen = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      }
+      S.openComposerRecommendCard?.({ source: src, fromMetaPrompt: false });
+      return true;
+    }
+    const applyRecBtn = e?.target?.closest?.('[data-apply-model-rec]');
+    if (applyRecBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const recNow =
+        lastPickerRecResult ||
+        recommendAccountAndModel({
+          promptText: String(S.$('composer-input')?.value || ''),
+          attachments: S.composerAttachments || []
+        });
+      if (recNow) {
+        const applied = applyModelRecommendation(recNow, {
+          preferNewSession: Boolean(recNow.suggestNewSession),
+          carryDraft: true
+        });
+        modelPickerAdjustEffortOpen = false;
+        if (modPop) modPop.hidden = true;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.syncComposerRecommendationUi?.();
+        if (applied?.applied) {
+          const fmtApplied = formatModelRecommendationText(recNow);
+          S.showToast?.(
+            applied.openedNewSession
+              ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
+              : `Model set to ${fmtApplied?.targetSummary || applied.config?.displayLabel || ''}`
+          );
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   const OPUS_WORKLOAD_ROUTES = [
@@ -1689,8 +2090,9 @@
         longestResetIn = ev.resetInMs;
       }
     }
-    const effResetAt = bottleneck.resetAtMs;
-    const effResetIn = bottleneck.resetInMs;
+    const firstDated = valid.find((v) => v.resetAtMs !== null && v.resetInMs !== null) || null;
+    const effResetAt = bottleneck.resetAtMs ?? firstDated?.resetAtMs ?? null;
+    const effResetIn = bottleneck.resetInMs ?? longestResetIn ?? firstDated?.resetInMs ?? null;
     const hasLongerWindow = longestResetIn !== null && longestResetIn > 12 * 3600 * 1000;
     const expiringSoonHours =
       minRem >= 15 && effResetIn !== null && effResetIn > 0 && effResetIn <= 12 * 3600 * 1000 && !hasLongerWindow
@@ -1868,7 +2270,9 @@
   function classifyPromptIntent(promptText = '', context = {}) {
     const raw = String(promptText || '');
     const trimmed = raw.trim();
-    const low = trimmed.toLowerCase();
+    const sample =
+      trimmed.length > 4000 ? `${trimmed.slice(0, 3000)}\n${trimmed.slice(-1000)}` : trimmed;
+    const low = sample.toLowerCase();
     const activeRow = context.activeRow || null;
     const isNewDraft =
       context.isNewDraft !== undefined
@@ -1886,12 +2290,18 @@
       ) || 0;
 
     const isMetaRecommendationQuery =
-      /^\s*\/recommend\b/i.test(raw) ||
+      /^\s*\/recommend(?:\s|$)/i.test(raw) ||
       (trimmed.length > 0 &&
-        trimmed.length <= 160 &&
-        /\b(which|what)\s+(ai\s+)?(model|account|pool)\s+(should|do|to)\s+(i\s+)?(use|pick|choose)|recommend\s+(a\s+|the\s+|best\s+)?(model|account)\b/i.test(
-          trimmed
-        ));
+        trimmed.length <= 200 &&
+        !/^\s*(?:fix|debug|test|update|edit|refactor|remove|rename|check|grep|inspect|add|wire|implement|build)\b/i.test(
+          sample
+        ) &&
+        (/(?:^\s*(?:please\s+|can\s+you\s+|could\s+you\s+|hey\s+theo[,:\s]+)?(?:(?:which|what)\s+(?:ai\s+|registered\s+)?(?:model|account|pool|provider)s?\s+(?:should|do|would|can|to)\s+(?:i\s+|we\s+)?(?:use|pick|choose|run)|recommend\s+(?:me\s+)?(?:a\s+|the\s+|which\s+|best\s+)?(?:model|account|pool)\b))/i.test(
+          sample
+        ) ||
+          /\b(?:which|what)\s+(?:ai\s+|registered\s+)?(?:model|account|pool)\s+(?:should|do|would)\s+(?:i|we)\s+(?:use|pick|choose)\b[^.!]*\?\s*$/i.test(
+            sample
+          )));
 
     const workspaceNames = new Set([
       'isabi-app',
@@ -1921,30 +2331,31 @@
 
     const hasLargeCtxSignal =
       (!isNewDraft && activeUsedTokens >= 450000) ||
+      trimmed.length >= 120000 ||
       /(?:(?<!\w)>\s*[4-9]\d\d\s*k\b|\b(?:1\s*m\s*(?:context|tokens?)|whole[- ]monorepo|entire\s+codebase\s+audit|full\s+transcript\s+audit)\b)/i.test(
-        trimmed
+        sample
       );
     const hasDeliverableSignal =
       /^\s*\/opus-prose\b/i.test(raw) ||
       /(?:(?<!\.)\.(?:docx|pptx|pdf|xlsx)\b|\b(?:en\s*\|\s*عربي\s*\|\s*fr|trilingual|arabic\s+rtl|executive\s+pack|board\s+deck)\b)/i.test(
-        trimmed
+        sample
       ) ||
-      (/[\u0600-\u06FF]/.test(trimmed) && /\b(translate|arabic|french|trilingual|copy|i18n)\b/i.test(trimmed));
+      (/[\u0600-\u06FF]/.test(sample) && /\b(translate|arabic|french|trilingual|copy|i18n)\b/i.test(sample));
     const hasDeepSignal =
       /^\s*\/(plan|boost|opus-audit|opus-propagate)\b/i.test(raw) ||
       /\b(red[- ]team|cross[- ]check|adversarial|schema|migration|vat|ttc|fifo|3[- ]leg|ledger|reconcil\w*|accounting|double[- ]entry|coa|auth|totp|passkey|rls|crypto|security|race\s+condition|deadlock|root[- ]cause|architect\w*)\b/i.test(
-        trimmed
+        sample
       );
     const hasOrchestratorSignal =
       !/^\s*\/opus-propagate\b/i.test(raw) &&
       (/^\s*\/goal\b/i.test(raw) ||
         /\b(commence\s+phase|implement\s+phase|build\s+and\s+deploy|build\s*\+\s*verify|verify\s+and\s+deploy|parallel\s+subagent|subagent\s+sweep|(?:5|6)[- ]vertical|cross[- ]industry\s+propagat|ship\s+live|release\s+batch)\b/i.test(
-          trimmed
+          sample
         ) ||
         mentionedRepos >= 2);
     const hasVisualSignal =
       /\b(localhost:\d+|devtools|cdp|browser\s+subagent|viewport|overflow|responsive\s+css|screenshot|visual\s+review|ui\s+layout|mobile\s+layout|css\s+debug)\b/i.test(
-        trimmed
+        sample
       ) ||
       attachments.some((a) => /image/i.test(String(a?.kind || a?.type || a?.mimeType || '')));
 
@@ -1978,7 +2389,7 @@
     } else if (
       trimmed.length > 0 &&
       trimmed.length <= 140 &&
-      !/\b(refactor|implement|build|migrate|redesign|audit|debug|multi[- ]file)\b/i.test(trimmed)
+      !/\b(refactor|implement|build|migrate|redesign|audit|debug|multi[- ]file)\b/i.test(sample)
     ) {
       kind = 'quick_lookup';
       targetEffort = 'low';
@@ -2565,6 +2976,8 @@
       intent,
       hostBusy,
       candidates,
+      isNewDraft,
+      currentProvider,
       elapsedMs: +(t1 - t0).toFixed(2)
     };
   }
@@ -2621,7 +3034,11 @@
     );
 
     if (needNewSession && !curIsNew) {
-      S.enterNewSessionMode?.(cleanProv, { preserveOpusRoute: true });
+      if (opts.carryDraft && typeof S.enterNewSessionCarryingDraft === 'function') {
+        S.enterNewSessionCarryingDraft(cleanProv, { preserveOpusRoute: true });
+      } else {
+        S.enterNewSessionMode?.(cleanProv, { preserveOpusRoute: true });
+      }
     } else if (curIsNew && S.prefs) {
       const nextMode = cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
       if (S.prefs.composerMode !== nextMode) {
@@ -2879,9 +3296,11 @@
     applyOpusWorkloadRoute,
     classifyPromptIntent,
     extractAccountPoolSnapshot,
+    formatModelRecommendationText,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
     getSignedInProviderAccounts,
+    handleModelRecGlobalClick,
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
@@ -2891,6 +3310,7 @@
     positionModelPickerPopover,
     recommendAccountAndModel,
     renderModelPickerPopover,
+    renderModelPickerRecommendation,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     scoreRegisteredAccountPools,
@@ -2898,6 +3318,7 @@
   });
   Object.defineProperties(S, {
     lastModelAnchorEl: { get: () => lastModelAnchorEl, set: (v) => { lastModelAnchorEl = v; }, enumerable: true, configurable: true },
+    lastPickerRecResult: { get: () => lastPickerRecResult, set: (v) => { lastPickerRecResult = v; }, enumerable: true, configurable: true },
     liveAntigravityCatalog: { get: () => liveAntigravityCatalog, set: (v) => { liveAntigravityCatalog = v; }, enumerable: true, configurable: true },
     liveClaudeCatalog: { get: () => liveClaudeCatalog, set: (v) => { liveClaudeCatalog = v; }, enumerable: true, configurable: true },
     modelPickerAdjustEffortOpen: { get: () => modelPickerAdjustEffortOpen, set: (v) => { modelPickerAdjustEffortOpen = v; }, enumerable: true, configurable: true }

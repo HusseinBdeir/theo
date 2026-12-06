@@ -673,8 +673,12 @@
           <div class="vs-model-menu-popover model-picker-popover" id="model-picker-popover" role="menu" aria-label="Model and Thinking Level Selector" hidden>
             <div class="vs-model-menu-head">
               <span class="vs-model-menu-title" id="model-popover-title">Model Selection</span>
-              <button type="button" class="vs-model-close-btn" id="btn-close-model-picker" aria-label="Close Model Selector"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+              <div class="vs-model-head-actions">
+                <button type="button" class="vs-model-compare-btn" id="btn-model-picker-recommend" data-open-recommend-card="picker-head" data-micro-tip="Compare all signed-in account pools" aria-label="Compare all signed-in account pools">Compare</button>
+                <button type="button" class="vs-model-close-btn" id="btn-close-model-picker" aria-label="Close Model Selector"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+              </div>
             </div>
+            <div class="vs-model-rec-card" id="model-picker-rec" hidden></div>
             <div class="model-picker-body" id="model-picker-body"></div>
           </div>
 
@@ -735,6 +739,8 @@
               <form class="chat-composer" id="chat-composer-form">
                 <div class="composer-plan-strip" id="composer-plan-strip" role="region" aria-label="Plan progress" hidden></div>
                 <div class="composer-git-strip tabular" id="composer-git-strip" hidden></div>
+                <div class="composer-recommend-card" id="composer-recommend-card" role="region" aria-label="Account and model recommendation" hidden></div>
+                <div class="composer-mismatch-strip" id="composer-mismatch-strip" role="region" aria-label="Recommended model switch" hidden></div>
                 <div class="composer-suggest-strip" id="composer-suggest-strip" role="region" aria-label="Suggested follow-up prompts" hidden></div>
                 <div class="composer-box" id="composer-box">
                   <!-- Interactive / & @ Autocomplete Popover -->

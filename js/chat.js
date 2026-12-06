@@ -2238,16 +2238,18 @@
 
     const opusRoutes = Array.isArray(S.OPUS_WORKLOAD_ROUTES) ? S.OPUS_WORKLOAD_ROUTES : [];
     const activeOpusWorkload = String(S.activeOpusRouteWorkload || '').trim();
+    const recLaunchChipHtml = `<button type="button" class="lp-opus-chip lp-recommend-chip" data-open-recommend-card="launchpad" data-micro-tip="Compare signed-in accounts and recommend the best model for your prompt"><span>Recommend</span></button>`;
     const opusChipsHtml =
       opusRoutes.length && typeof S.resolveBestOpusPoolRoute === 'function'
-        ? opusRoutes
+        ? recLaunchChipHtml +
+          opusRoutes
             .map((spec) => {
               const route = S.resolveBestOpusPoolRoute(spec.id);
               const isAct = activeOpusWorkload === spec.id;
               return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"><span>${S.esc(spec.label)}</span><span class="lp-opus-pool-tag tabular">${S.esc(route.poolBadge)}</span></button>`;
             })
             .join('')
-        : '';
+        : recLaunchChipHtml;
 
     const rawRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const usableRows = rawRows.filter(
@@ -5895,6 +5897,7 @@
     { id: '/plan', label: '/plan', desc: 'Draft a step-by-step architecture & implementation plan', kind: 'prompt', insert: '/plan ', baseWeight: 88 },
     { id: '/boost', label: '/boost', desc: 'Deep multi-perspective reasoning & rigorous verification', kind: 'prompt', insert: '/boost ', baseWeight: 84 },
     { id: '/goal', label: '/goal', desc: 'Autonomous thorough execution until goal is achieved', kind: 'prompt', insert: '/goal ', baseWeight: 80 },
+    { id: '/recommend', label: '/recommend', desc: 'Recommend best account, model & effort across signed-in pools', kind: 'action', act: 'recommend', baseWeight: 79 },
     { id: '/new-agy', label: '/new-agy', desc: 'Start a fresh Google Antigravity session tab', kind: 'action', act: 'new-agy', baseWeight: 76 },
     { id: '/new-claude', label: '/new-claude', desc: 'Start a fresh Claude Code session tab', kind: 'action', act: 'new-claude', baseWeight: 74 },
     { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
@@ -6140,6 +6143,8 @@
       scheduleComposerDraftSave();
       if (item.act === 'compact') {
         await triggerActiveSessionCompact();
+      } else if (item.act === 'recommend') {
+        openComposerRecommendCard({ source: 'slash' });
       } else if (item.act === 'new-agy' || item.act === 'new-claude') {
         // Text and files typed with the command are meant for the new session: they leave this session's draft
         // and go in front of whatever the new-session box already holds.
@@ -8264,6 +8269,286 @@
     syncComposerPromptSuggestions();
   }
 
+  const RECOMMEND_SPARK_SVG =
+    '<svg class="rec-spark-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.4 3.8L13.2 7.2l-3.8 1.4L8 12.4 6.6 8.6 2.8 7.2l3.8-1.4z"/></svg>';
+  let recUiSyncTimer = 0;
+  let recUiPointerDown = false;
+  let recUiPendingSync = false;
+  let activeRecommendCardState = { open: false, boundKey: '', fromMetaPrompt: false, source: '' };
+  let lastComposerRecResult = null;
+  let lastRenderedRecommendCardSig = '';
+  let lastRenderedMismatchSig = '';
+  let activeMismatchDismissSig = '';
+  const dismissedMismatchSigs = new Set();
+
+  function enterNewSessionCarryingDraft(provider = 'antigravity', opts = {}) {
+    const inp = S.$('composer-input');
+    const wasNew = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+    if (wasNew) {
+      S.enterNewSessionMode?.(provider, opts);
+      return true;
+    }
+    const carryText = inp ? String(inp.value || '') : '';
+    const carryAtts = composerAttachments.slice();
+    const oldKey = currentComposerDraftKey();
+    if (inp) inp.value = '';
+    composerAttachments = [];
+    renderComposerAttachments();
+    if (oldKey) clearComposerDraft(oldKey);
+    S.enterNewSessionMode?.(provider, opts);
+    if (carryText.trim() || carryAtts.length) {
+      mergeIntoComposerDraft(currentComposerDraftKey(), carryText, carryAtts);
+      updateComposerActionButton();
+    }
+    return true;
+  }
+
+  function bindRecUiPointerGuard(el) {
+    if (!el || el.dataset.recPointerBound) return;
+    el.dataset.recPointerBound = '1';
+    el.addEventListener('pointerdown', () => {
+      recUiPointerDown = true;
+    });
+    if (!window.__theoRecPointerReleaseBound) {
+      window.__theoRecPointerReleaseBound = true;
+      const release = () => {
+        if (!recUiPointerDown) return;
+        recUiPointerDown = false;
+        if (recUiPendingSync) {
+          recUiPendingSync = false;
+          setTimeout(() => syncComposerRecommendationUi(), 0);
+        }
+      };
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+    }
+  }
+
+  function hideComposerRecommendCard() {
+    activeRecommendCardState = { open: false, boundKey: '', fromMetaPrompt: false, source: '' };
+    const cardEl = S.$('composer-recommend-card');
+    if (cardEl && !cardEl.hidden) cardEl.hidden = true;
+    if (cardEl && lastRenderedRecommendCardSig !== '') {
+      cardEl.innerHTML = '';
+      lastRenderedRecommendCardSig = '';
+    }
+  }
+
+  function openComposerRecommendCard({ source = 'button', fromMetaPrompt = false } = {}) {
+    if (S.isPinLocked?.()) return false;
+    activeRecommendCardState = {
+      open: true,
+      boundKey: currentComposerDraftKey(),
+      fromMetaPrompt: Boolean(fromMetaPrompt),
+      source: String(source || 'button')
+    };
+    syncComposerRecommendationUi();
+    return true;
+  }
+
+  function scheduleComposerRecommendationSync(delayMs = 250) {
+    clearTimeout(recUiSyncTimer);
+    recUiSyncTimer = setTimeout(() => {
+      recUiSyncTimer = 0;
+      syncComposerRecommendationUi();
+    }, Math.max(0, Number(delayMs || 0)));
+  }
+
+  function syncComposerRecommendationUi() {
+    const cardEl = S.$('composer-recommend-card');
+    const stripEl = S.$('composer-mismatch-strip');
+    if (!cardEl && !stripEl) return;
+    bindRecUiPointerGuard(cardEl);
+    bindRecUiPointerGuard(stripEl);
+    if (recUiPointerDown) {
+      recUiPendingSync = true;
+      return;
+    }
+
+    const draftKey = currentComposerDraftKey();
+    if (activeRecommendCardState.open && activeRecommendCardState.boundKey && activeRecommendCardState.boundKey !== draftKey) {
+      activeRecommendCardState = { open: false, boundKey: '', fromMetaPrompt: false, source: '' };
+    }
+
+    const modPop = S.$('model-picker-popover');
+    if (modPop && !modPop.hidden && typeof S.renderModelPickerRecommendation === 'function') {
+      S.renderModelPickerRecommendation();
+    }
+
+    if (S.isPinLocked?.()) {
+      hideComposerRecommendCard();
+      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
+      if (stripEl && lastRenderedMismatchSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedMismatchSig = '';
+      }
+      return;
+    }
+
+    const inp = S.$('composer-input');
+    const promptText = String(inp?.value || '');
+    const trimmed = promptText.trim();
+    const voiceBusy = Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing);
+    const hasSlashTrigger = /^\s*\/(plan|boost|goal|opus-)\b/i.test(trimmed) && trimmed.length >= 6;
+    const isCardOpen = Boolean(activeRecommendCardState.open);
+    const shouldCheckMismatch = !isCardOpen && !voiceBusy && (trimmed.length >= 24 || hasSlashTrigger);
+
+    if (!isCardOpen && !shouldCheckMismatch) {
+      if (cardEl && !cardEl.hidden) cardEl.hidden = true;
+      if (cardEl && lastRenderedRecommendCardSig !== '') {
+        cardEl.innerHTML = '';
+        lastRenderedRecommendCardSig = '';
+      }
+      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
+      if (stripEl && lastRenderedMismatchSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedMismatchSig = '';
+      }
+      activeMismatchDismissSig = '';
+      return;
+    }
+
+    const rec = S.recommendAccountAndModel?.({
+      promptText,
+      attachments: composerAttachments
+    });
+    if (!rec) return;
+    lastComposerRecResult = rec;
+    const fmt = S.formatModelRecommendationText?.(rec);
+    if (!fmt) return;
+
+    if (isCardOpen && cardEl) {
+      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
+      if (stripEl && lastRenderedMismatchSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedMismatchSig = '';
+      }
+      const acctRowsHtml = (fmt.accountComparisons || [])
+        .map((ac) => {
+          const statusTxt = ac.isWinner
+            ? 'Best'
+            : ac.isBusyBlocked
+              ? 'Busy'
+              : ac.atFailoverLimit
+                ? 'Limit'
+                : ac.unprobedStandby
+                  ? 'Unprobed'
+                  : ac.isActiveAccount
+                    ? 'Active'
+                    : 'Standby';
+          const statusCls = ac.isWinner
+            ? ' is-best'
+            : ac.isBusyBlocked || ac.atFailoverLimit
+              ? ' is-warn'
+              : ac.isActiveAccount
+                ? ' is-active'
+                : '';
+          const remTxt = ac.remainingPct !== null ? `${ac.remainingPct}%` : '--';
+          const expTxt = ac.expiringSoonHours !== null ? ` · ${ac.resetInLabel}` : '';
+          return `
+            <button type="button" class="rec-card-acct-row${ac.isWinner ? ' is-winner' : ''}${ac.isBusyBlocked ? ' is-busy' : ''}" data-rec-card-pick-acct="${S.esc(ac.accountId)}" data-rec-acct-prov="${S.esc(ac.provider)}" data-rec-acct-model="${S.esc(ac.modelId)}" data-rec-acct-effort="${S.esc(ac.effort)}">
+              <span class="prov-glyph">${S.PROVIDER_ICONS?.[ac.provider] || ''}</span>
+              <span class="rec-acct-name">${S.esc(ac.targetLabel)}</span>
+              <span class="rec-acct-model">${S.esc(ac.modelDisplay)}</span>
+              <span class="rec-acct-status${statusCls}">${S.esc(statusTxt)}</span>
+              <span class="rec-acct-pct tabular">${S.esc(`${remTxt}${expTxt}`)}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      const canUseHere = Boolean(rec.suggestNewSession && rec.inPlaceRecommendation);
+      const canSendAnyway = Boolean(activeRecommendCardState.fromMetaPrompt && trimmed);
+      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}`).join(',')}`;
+      if (sig !== lastRenderedRecommendCardSig) {
+        const primaryActionLabel = fmt.actionLabel === 'Use' ? 'Apply' : fmt.actionLabel;
+        cardEl.innerHTML = `
+          <div class="rec-card-head">
+            <span class="rec-card-head-left">
+              ${RECOMMEND_SPARK_SVG}
+              <span class="rec-card-title">Model Recommendation</span>
+              <span class="rec-card-intent-pill">${S.esc(fmt.intentBadge)}</span>
+            </span>
+            <span class="rec-card-actions">
+              ${
+                fmt.available
+                  ? fmt.isAlreadySelected
+                    ? '<span class="rec-card-selected-pill">Selected</span>'
+                    : `<button type="button" class="rec-card-apply-btn" data-rec-card-apply="primary">${S.esc(primaryActionLabel)}</button>`
+                  : ''
+              }
+              ${
+                canUseHere
+                  ? '<button type="button" class="rec-card-sec-btn" data-rec-card-apply="inplace">Use here</button>'
+                  : ''
+              }
+              ${
+                canSendAnyway
+                  ? '<button type="button" class="rec-card-sec-btn" data-rec-card-send-anyway="1">Send as prompt</button>'
+                  : ''
+              }
+              <button type="button" class="rec-card-dismiss-btn" data-rec-card-dismiss="1" aria-label="Dismiss recommendation">${SUGGEST_DISMISS_SVG}</button>
+            </span>
+          </div>
+          <div class="rec-card-body">
+            <div class="rec-card-headline">${S.esc(fmt.headline)}</div>
+            <div class="rec-card-reason">${S.esc(fmt.reason)}</div>
+            ${fmt.runnerUpText ? `<div class="rec-card-runnerup">${S.esc(fmt.runnerUpText)}</div>` : ''}
+          </div>
+          ${acctRowsHtml ? `<div class="rec-card-acct-list" role="group" aria-label="Compare signed-in account pools">${acctRowsHtml}</div>` : ''}
+        `;
+        lastRenderedRecommendCardSig = sig;
+      }
+      cardEl.hidden = false;
+      return;
+    }
+
+    if (cardEl && !cardEl.hidden) cardEl.hidden = true;
+    if (cardEl && lastRenderedRecommendCardSig !== '') {
+      cardEl.innerHTML = '';
+      lastRenderedRecommendCardSig = '';
+    }
+
+    if (!stripEl) return;
+    if (!rec.shouldHintInComposer || !fmt.available) {
+      if (!stripEl.hidden) stripEl.hidden = true;
+      if (lastRenderedMismatchSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedMismatchSig = '';
+      }
+      activeMismatchDismissSig = '';
+      return;
+    }
+
+    const dismissSig = `${draftKey}|${rec.hintReason}|${fmt.winner?.accountId || ''}|${fmt.winner?.modelId || ''}|${fmt.winner?.effort || ''}|${rec.currentSelection?.modelId || ''}|${rec.currentSelection?.accountId || ''}`;
+    activeMismatchDismissSig = dismissSig;
+    if (dismissedMismatchSigs.has(dismissSig)) {
+      if (!stripEl.hidden) stripEl.hidden = true;
+      if (lastRenderedMismatchSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedMismatchSig = '';
+      }
+      return;
+    }
+
+    const btnText = fmt.needsNewSession ? 'New Chat' : 'Switch';
+    const renderSig = `${dismissSig}|${fmt.compactHintText}|${btnText}`;
+    if (renderSig !== lastRenderedMismatchSig) {
+      stripEl.innerHTML = `
+        <span class="mismatch-strip-main">
+          ${RECOMMEND_SPARK_SVG}
+          <span class="mismatch-strip-copy" data-micro-tip="${S.esc(fmt.text)}">${S.esc(fmt.compactHintText)}</span>
+        </span>
+        <span class="mismatch-strip-acts">
+          <button type="button" class="mismatch-strip-apply" data-mismatch-apply="1">${S.esc(btnText)}</button>
+          <button type="button" class="mismatch-strip-dismiss" data-mismatch-dismiss="1" aria-label="Dismiss model suggestion">${SUGGEST_DISMISS_SVG}</button>
+        </span>
+      `;
+      lastRenderedMismatchSig = renderSig;
+    }
+    stripEl.hidden = false;
+  }
+
   function handleComposerSuggestKeydown(e) {
     if (!e || S.isPinLocked?.() || Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing)) return false;
     if (e.isComposing || e.keyCode === 229) return false;
@@ -9412,6 +9697,7 @@
     syncComposerQueuedStrip();
     syncComposerPlanStrip();
     syncComposerPromptSuggestions();
+    syncComposerRecommendationUi();
   }
 
   async function stopActiveSession(explicitId = '') {
@@ -9573,6 +9859,39 @@
       return;
     }
 
+    const activeRowPre = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null;
+    const isNewPre = Boolean(
+      S.prefs.composerMode === 'new-antigravity' ||
+        S.prefs.composerMode === 'new-claude' ||
+        !S.prefs.selectedThreadId ||
+        S.prefs.selectedThreadId === '__new__'
+    );
+
+    // Phase 2: intercept /recommend [prompt] and meta recommendation questions locally (0 tokens burned)
+    if (!submitOpts?.bypassMetaRecommend) {
+      const recSlashMatch = rawText.match(/^\/recommend(?:\s+([\s\S]*))?$/i);
+      if (recSlashMatch) {
+        const restPrompt = String(recSlashMatch[1] || '').trim();
+        inp.value = restPrompt;
+        resizeComposerInput(inp);
+        updateComposerActionButton();
+        scheduleComposerDraftSave();
+        openComposerRecommendCard({ source: 'slash', fromMetaPrompt: false });
+        return;
+      }
+      if (composerAttachments.length === 0 && typeof S.classifyPromptIntent === 'function') {
+        const preIntent = S.classifyPromptIntent(rawText, {
+          activeRow: activeRowPre,
+          isNewDraft: isNewPre,
+          attachments: composerAttachments
+        });
+        if (preIntent?.isMetaRecommendationQuery) {
+          openComposerRecommendCard({ source: 'meta-prompt', fromMetaPrompt: true });
+          return;
+        }
+      }
+    }
+
     // Intercept standalone local IDE action slash commands so they execute directly
     if (composerAttachments.length === 0 && /^\/[a-z-]+$/i.test(rawText)) {
       const cmdMatch = SLASH_COMMAND_CATALOG.find(
@@ -9586,15 +9905,10 @@
       }
     }
 
+    hideComposerRecommendCard();
+
     const repoRefs = composerAttachments.filter((a) => a.kind === 'repo');
     const fileRefs = composerAttachments.filter((a) => a.kind !== 'repo');
-    const activeRowPre = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null;
-    const isNewPre = Boolean(
-      S.prefs.composerMode === 'new-antigravity' ||
-        S.prefs.composerMode === 'new-claude' ||
-        !S.prefs.selectedThreadId ||
-        S.prefs.selectedThreadId === '__new__'
-    );
     const targetDevPre = isNewPre
       ? S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
         ? S.prefs.composerTargetDevice
@@ -11130,6 +11444,121 @@
         }
         return;
       }
+      const recCard = ev.target?.closest?.('#composer-recommend-card');
+      if (recCard) {
+        if (S.isPinLocked?.()) return;
+        if (ev.target.closest('[data-rec-card-dismiss]')) {
+          ev.preventDefault();
+          hideComposerRecommendCard();
+          syncComposerRecommendationUi();
+          return;
+        }
+        if (ev.target.closest('[data-rec-card-send-anyway]')) {
+          ev.preventDefault();
+          hideComposerRecommendCard();
+          void submitComposerPrompt({ bypassMetaRecommend: true });
+          return;
+        }
+        const applyBtn = ev.target.closest('[data-rec-card-apply]');
+        if (applyBtn) {
+          ev.preventDefault();
+          const mode = applyBtn.getAttribute('data-rec-card-apply') || 'primary';
+          const inpNow = S.$('composer-input');
+          const recNow =
+            lastComposerRecResult ||
+            S.recommendAccountAndModel?.({
+              promptText: String(inpNow?.value || ''),
+              attachments: composerAttachments
+            });
+          if (!recNow) return;
+          const targetObj =
+            mode === 'inplace' && recNow.inPlaceRecommendation ? recNow.inPlaceRecommendation : recNow;
+          const applied = S.applyModelRecommendation?.(targetObj, {
+            preferNewSession: mode === 'primary' && Boolean(recNow.suggestNewSession),
+            carryDraft: true
+          });
+          if (applied?.applied) {
+            hideComposerRecommendCard();
+            syncComposerRecommendationUi();
+            const fmtApplied = S.formatModelRecommendationText?.(recNow, { forceInPlace: mode === 'inplace' });
+            S.showToast?.(
+              applied.openedNewSession
+                ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
+                : `Switched to ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
+            );
+          }
+          return;
+        }
+        const pickAcctBtn = ev.target.closest('[data-rec-card-pick-acct]');
+        if (pickAcctBtn) {
+          ev.preventDefault();
+          const acctId = pickAcctBtn.getAttribute('data-rec-card-pick-acct') || '';
+          const recNow = lastComposerRecResult;
+          const fmtNow = recNow ? S.formatModelRecommendationText?.(recNow) : null;
+          const matchedComp = (fmtNow?.accountComparisons || []).find((a) => a.accountId === acctId) || null;
+          const pickTarget = matchedComp?.candidate || {
+            accountId: acctId,
+            provider: pickAcctBtn.getAttribute('data-rec-acct-prov') || 'antigravity',
+            modelId: pickAcctBtn.getAttribute('data-rec-acct-model') || '',
+            effort: pickAcctBtn.getAttribute('data-rec-acct-effort') || ''
+          };
+          const applied = S.applyModelRecommendation?.(pickTarget, { carryDraft: true });
+          if (applied?.applied) {
+            hideComposerRecommendCard();
+            syncComposerRecommendationUi();
+            S.showToast?.(
+              applied.openedNewSession
+                ? `Opened new chat on ${applied.config?.displayLabel || 'selected account'}`
+                : `Switched to ${matchedComp?.targetLabel || 'account'} · ${applied.config?.displayLabel || ''}`
+            );
+          }
+          return;
+        }
+        return;
+      }
+      const mismatchStrip = ev.target?.closest?.('#composer-mismatch-strip');
+      if (mismatchStrip) {
+        if (S.isPinLocked?.()) return;
+        if (ev.target.closest('[data-mismatch-dismiss]')) {
+          ev.preventDefault();
+          if (activeMismatchDismissSig) {
+            dismissedMismatchSigs.add(activeMismatchDismissSig);
+            while (dismissedMismatchSigs.size > 200) {
+              const first = dismissedMismatchSigs.values().next().value;
+              if (!first) break;
+              dismissedMismatchSigs.delete(first);
+            }
+          }
+          syncComposerRecommendationUi();
+          return;
+        }
+        if (ev.target.closest('[data-mismatch-apply]')) {
+          ev.preventDefault();
+          const inpNow = S.$('composer-input');
+          const recNow =
+            lastComposerRecResult ||
+            S.recommendAccountAndModel?.({
+              promptText: String(inpNow?.value || ''),
+              attachments: composerAttachments
+            });
+          if (!recNow) return;
+          const applied = S.applyModelRecommendation?.(recNow, {
+            preferNewSession: Boolean(recNow.suggestNewSession),
+            carryDraft: true
+          });
+          if (applied?.applied) {
+            syncComposerRecommendationUi();
+            const fmtApplied = S.formatModelRecommendationText?.(recNow);
+            S.showToast?.(
+              applied.openedNewSession
+                ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
+                : `Switched to ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
+            );
+          }
+          return;
+        }
+        return;
+      }
       const strip = ev.target?.closest?.('#composer-suggest-strip');
       if (!strip || S.isPinLocked?.()) return;
       const dismissBtn = ev.target?.closest?.('[data-suggest-dismiss]');
@@ -11397,6 +11826,13 @@
       updateComposerActionButton();
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
+      if (!String(el.value || '').trim()) {
+        clearTimeout(recUiSyncTimer);
+        recUiSyncTimer = 0;
+        syncComposerRecommendationUi();
+      } else {
+        scheduleComposerRecommendationSync(250);
+      }
     });
     S.$('composer-input')?.addEventListener('click', () => {
       updateComposerSlashPopover();
@@ -11505,6 +11941,8 @@
     insertComposerPrefill,
     isPhasePlanDismissed,
     dismissPhasePlanForSession,
+    enterNewSessionCarryingDraft,
+    hideComposerRecommendCard,
     isHostVsCodeOpenForSession,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,
@@ -11518,6 +11956,7 @@
     onChatStreamScroll,
     openBgTaskDetails,
     openChatFindBar,
+    openComposerRecommendCard,
     openMermaidLightbox,
     openRepoFilePicker,
     openSessionAtSearchHit,
@@ -11532,6 +11971,7 @@
     resolveQuestionsForApproval,
     resolveQuestionsForTurn,
     scheduleComposerDraftSave,
+    scheduleComposerRecommendationSync,
     sessionHasComposerDraft,
     stepKindFilterByTurnKey,
     stopActiveSession,
@@ -11547,6 +11987,7 @@
     syncComposerDraftBinding,
     syncComposerPlaceholder,
     syncComposerQueuedStrip,
+    syncComposerRecommendationUi,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,
     syncComposerPromptSuggestions,

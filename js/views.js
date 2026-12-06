@@ -3262,6 +3262,7 @@
       ...(hasSignedInProviderRemote('claude')
         ? [{ title: '+ New Claude Code Session', sub: 'Action', act: 'new-claude' }]
         : []),
+      { title: 'Recommend Account & Model for Prompt', sub: 'Cross-Account Pool Advisor', act: 'recommend' },
       { title: 'Opus 5.5: Cross-Check Diff / Spec (Free Pool)', sub: 'Opus Pool Route', act: 'opus-audit' },
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
       { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },

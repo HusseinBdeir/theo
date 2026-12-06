@@ -4526,6 +4526,7 @@
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         return;
       }
+      if (S.handleModelRecGlobalClick?.(e, modPop)) return;
       if (e.target.closest('[data-toggle-model-effort-bar]')) {
         e.preventDefault();
         e.stopPropagation();
@@ -7323,6 +7324,9 @@
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'new-agy' || act === 'new-claude') {
           S.enterNewSessionMode(act === 'new-claude' ? 'claude' : 'antigravity');
+        } else if (act === 'recommend') {
+          switchTab('chat');
+          S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
         } else if (act === 'opus-audit' || act === 'opus-propagate' || act === 'opus-prose') {
           S.applyOpusWorkloadRoute(act === 'opus-audit' ? 'cross-check' : act.slice(5));
         } else if (act === 'claude-mode-bypass') {
@@ -8916,6 +8920,9 @@
             classifyPromptIntent: S.classifyPromptIntent,
             scoreRegisteredAccountPools: S.scoreRegisteredAccountPools,
             recommendAccountAndModel: S.recommendAccountAndModel,
+            formatModelRecommendationText: S.formatModelRecommendationText,
+            renderModelPickerRecommendation: S.renderModelPickerRecommendation,
+            syncComposerRecommendationUi: S.syncComposerRecommendationUi,
             resolveBestOpusPoolRoute: S.resolveBestOpusPoolRoute,
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,

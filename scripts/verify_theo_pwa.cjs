@@ -25124,6 +25124,502 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #68: Model Picker Plan Phase 2 (Plain-English Recommendation Text & 3 Trigger Surfaces) ----
+    {
+      const prevState67 = srv.mockStatePayload;
+      const now67 = Date.now();
+      const mkSnap67 = () => ({
+        generatedAt: now67,
+        bridge: { active: true, attachFailed: false, reload: false, message: '' },
+        device: { id: 'host-67', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-67', name: 'Workstation', online: true, lastSeenAt: now67 }],
+        antigravityModelCatalog: {
+          updatedAt: now67,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M667',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, isFirstPartyGemini: true, supportsThinking: false, quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 0 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 1 },
+            { modelId: 'MODEL_PLACEHOLDER_M417', label: 'Gemini 4 Argon (High)', baseLabel: 'Gemini 4 Argon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 2 },
+            { modelId: 'MODEL_PLACEHOLDER_M318', label: 'Gemini 3.8 Flash (High)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 3 },
+            { modelId: 'MODEL_PLACEHOLDER_M320', label: 'Gemini 3.8 Flash (Low)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 4 },
+            { modelId: 'MODEL_PLACEHOLDER_M402', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 840000, quotaRemainingFraction: 0.74, inClientPicker: true, sortOrder: 5 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now67,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            active: true,
+            available: true,
+            account: { email: 'personal67@example.com', available: true, plan: 'Google AI Pro' },
+            usage: {
+              allLimits: [
+                { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 88, reset: now67 + 2 * 3600000 },
+                { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 90, reset: now67 + 4 * 86400000 },
+                { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 92, reset: now67 + 4 * 86400000 }
+              ]
+            },
+            accounts: [
+              {
+                id: 'antigravity:personal67@example.com',
+                active: true,
+                available: true,
+                nickname: 'Personal',
+                account: { email: 'personal67@example.com', available: true, plan: 'Google AI Pro' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 88, reset: now67 + 2 * 3600000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 90, reset: now67 + 4 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 92, reset: now67 + 4 * 86400000 }
+                  ]
+                }
+              },
+              {
+                id: 'antigravity:work67@example.com',
+                active: false,
+                available: true,
+                nickname: 'Work',
+                account: { email: 'work67@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 12, reset: now67 + 3 * 3600000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 14, reset: now67 + 5 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 26, reset: now67 + 5 * 86400000 }
+                  ]
+                }
+              }
+            ]
+          },
+          claude: {
+            active: true,
+            available: true,
+            account: { email: 'hbdeir16@example.com', available: true, plan: 'Claude Ultra (10x)' },
+            usage: {
+              allLimits: [
+                { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now67 + 2 * 3600000 }
+              ]
+            },
+            accounts: [
+              {
+                id: 'claude:hbdeir16@example.com',
+                active: true,
+                available: true,
+                nickname: 'hbdeir16',
+                account: { email: 'hbdeir16@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now67 + 2 * 3600000 }
+                  ]
+                }
+              },
+              {
+                id: 'claude:hbdeir22@example.com',
+                active: false,
+                available: true,
+                nickname: 'hbdeir22<img src=x onerror=window.__xss67=1>',
+                account: { email: 'hbdeir22@example.com', available: true, plan: 'Claude Max (5x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 8, reset: now67 + 6 * 86400000 }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        workspaces: [
+          { id: 'isabi-app', name: 'isabi-app', dirtyCount: 0 },
+          { id: 'isabi', name: 'isabi', dirtyCount: 0 }
+        ],
+        rows: [
+          {
+            id: 'p67-mid-agy',
+            provider: 'antigravity',
+            title: 'Active Low-Quota Antigravity Session',
+            model: 'Gemini 4 Carbon (High)',
+            usedTokens: 45000,
+            limitTokens: 512000,
+            status: 'completed',
+            deviceId: 'host-67',
+            open: true,
+            at: now67 - 2000
+          }
+        ]
+      });
+
+      try {
+        const snap67 = mkSnap67();
+        srv.mockStatePayload = snap67;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          p.composerMode = 'new-antigravity';
+          p.selectedThreadId = '__new__';
+          p.selectedModelByProvider = { antigravity: 'gemini-3.8-flash', claude: 'claude-opus-5-5' };
+          p.selectedThinkingEffort = { antigravity: 'low', claude: 'xhigh' };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+        })(${JSON.stringify(JSON.stringify(snap67))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 420));
+
+        // 1. Unit checks for formatModelRecommendationText & imperative meta-query guard
+        const unit67 = await evalJs(`(() => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const st = window.__theoTestWs.getState();
+          const now = Date.now();
+
+          // (a) Multi-repo orchestrator picks Work (Antigravity) Orchestrator (Carbon) and mentions low Personal account
+          const recOrch = api.recommendAccountAndModel({
+            promptText: 'Build, verify, and deploy Phase 2 across isabi-app and isabi',
+            isNewDraft: true,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-3.8-flash', effort: 'low' }
+          });
+          const fmtOrch = api.formatModelRecommendationText(recOrch);
+
+          // (b) Reset-window burn urgency: 32% Weekly resets in 2 hr, saving long-window runner-up
+          const origAgy = st.providers.antigravity.accounts;
+          const origCl = st.providers.claude.accounts;
+          st.providers.antigravity.accounts = [
+            {
+              id: 'antigravity:long3p@example.com',
+              active: true,
+              available: true,
+              nickname: 'Long3P',
+              account: { email: 'long3p@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: { allLimits: [{ key: '3p-weekly', pool: '3p', label: 'Claude & GPT (7 day)', pct: 21, reset: now + 5 * 86400000 }] }
+            }
+          ];
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:burn2h@example.com',
+              active: true,
+              available: true,
+              nickname: 'hbdeir16',
+              account: { email: 'burn2h@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now + 2 * 3600000 }] }
+            }
+          ];
+          const fmtExpiry = api.formatModelRecommendationText('/plan ledger schema audit', { isNewDraft: true });
+
+          // (c) Busy guard copy + effort step-down
+          st.providers.antigravity.accounts = [
+            {
+              id: 'antigravity:stepped@example.com',
+              active: true,
+              available: true,
+              nickname: 'Work',
+              account: { email: 'stepped@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: {
+                allLimits: [
+                  { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 88, reset: now + 5 * 86400000 },
+                  { key: '3p-weekly', pool: '3p', label: 'Claude & GPT (7 day)', pct: 90, reset: now + 5 * 86400000 }
+                ]
+              }
+            }
+          ];
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:busyactive@example.com',
+              active: true,
+              available: true,
+              nickname: 'hbdeir16',
+              account: { email: 'busyactive@example.com', available: true, plan: 'Claude Max (5x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 82, reset: now + 4 * 86400000 }] }
+            },
+            {
+              id: 'claude:busystandby@example.com',
+              active: false,
+              available: true,
+              nickname: 'hbdeir22',
+              account: { email: 'busystandby@example.com', available: true, plan: 'Claude Max (5x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 8, reset: now + 6 * 86400000 }] }
+            }
+          ];
+          st.rows.push({
+            id: 'p67-busy-cl',
+            provider: 'claude',
+            title: 'Busy Claude Task',
+            status: 'working',
+            deviceId: 'host-67',
+            open: true,
+            at: now - 500
+          });
+          const fmtBusyAndStep = api.formatModelRecommendationText('/plan VAT schema deep audit', { isNewDraft: true });
+          st.rows = st.rows.filter((r) => r.id !== 'p67-busy-cl');
+          st.providers.antigravity.accounts = origAgy;
+          st.providers.claude.accounts = origCl;
+
+          // (d) Imperative coding prompt must NOT trigger isMetaRecommendationQuery
+          const impIntent = api.classifyPromptIntent('fix the recommend a model button in models.js', { isNewDraft: true });
+          const metaIntent = api.classifyPromptIntent('which model should I use for this VAT migration?', { isNewDraft: true });
+
+          return { fmtOrch, fmtExpiry, fmtBusyAndStep, impIntent, metaIntent };
+        })()`);
+
+        assert.strictEqual(unit67.fmtOrch.available, true);
+        assert.ok(unit67.fmtOrch.targetSummary.includes('Work (Antigravity)') && unit67.fmtOrch.targetSummary.includes('Orchestrator (Carbon)'), unit67.fmtOrch.targetSummary);
+        assert.ok(unit67.fmtOrch.reason.includes('Personal is at 10%'), unit67.fmtOrch.reason);
+        assert.ok(!unit67.fmtOrch.text.includes('—') && !unit67.fmtOrch.text.includes('→'), 'Recommendation copy must contain zero em-dashes or arrows');
+        assert.ok(unit67.fmtExpiry.reason.includes('32% Weekly resets in 2 hr') && unit67.fmtExpiry.reason.includes('saving'), unit67.fmtExpiry.reason);
+        assert.ok(unit67.fmtBusyAndStep.reason.includes('hbdeir22 Claude has 92% left') && unit67.fmtBusyAndStep.reason.includes('1 Claude chat is running on hbdeir16'), unit67.fmtBusyAndStep.reason);
+        assert.ok(unit67.fmtBusyAndStep.reason.includes('stepped from XHigh to High'), unit67.fmtBusyAndStep.reason);
+        assert.strictEqual(unit67.impIntent.isMetaRecommendationQuery, false, 'Imperative coding prompt must not trigger meta recommendation interception');
+        assert.strictEqual(unit67.metaIntent.isMetaRecommendationQuery, true, 'Question asking which model to use must trigger meta recommendation');
+
+        // 2. Surface 1: Top of #model-picker-popover (#model-picker-rec) + 1-tap Use
+        const surf1 = await evalJs(`(async () => {
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const popOpen = document.getElementById('model-picker-popover')?.hidden === false;
+          const recEl = document.getElementById('model-picker-rec');
+          const recVisible = Boolean(recEl && !recEl.hidden);
+          const recOutsideBody = Boolean(recEl && !document.getElementById('model-picker-body')?.contains(recEl));
+          const recText = recEl?.textContent || '';
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.value = 'Build, verify, and deploy Phase 2 across isabi-app and isabi';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          await new Promise((r) => setTimeout(r, 40));
+          const recAfterPrompt = document.getElementById('model-picker-rec')?.textContent || '';
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#model-picker-rec [data-apply-model-rec]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const popClosedAfterUse = document.getElementById('model-picker-popover')?.hidden === true;
+          const labelAfterUse = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const cmdSwitch = window.__theoLastQuarantinedCmd;
+          if (inp) {
+            inp.value = '';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          return { popOpen, recVisible, recOutsideBody, recText, recAfterPrompt, popClosedAfterUse, labelAfterUse, cmdSwitch };
+        })()`);
+        assert.strictEqual(surf1.popOpen, true);
+        assert.strictEqual(surf1.recVisible, true, '#model-picker-rec must be visible at top of model picker');
+        assert.strictEqual(surf1.recOutsideBody, true, '#model-picker-rec must stay sibling above #model-picker-body');
+        assert.ok(surf1.recAfterPrompt.includes('Work (Antigravity)') && surf1.recAfterPrompt.includes('Orchestrator (Carbon)'), surf1.recAfterPrompt);
+        assert.strictEqual(surf1.popClosedAfterUse, true, 'Clicking Use in #model-picker-rec must close popover');
+        assert.strictEqual(surf1.labelAfterUse, 'Orchestrator (Carbon)', `Expected Orchestrator (Carbon), got ${surf1.labelAfterUse}`);
+        assert.strictEqual(surf1.cmdSwitch?.action, 'accountSwitch');
+        assert.strictEqual(surf1.cmdSwitch?.accountId, 'antigravity:work67@example.com');
+
+        // 3. Surface 2: /recommend interception, Launchpad Recommend chip, natural-language question interception + Send as prompt, XSS escaping
+        const surf2 = await evalJs(`(async () => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__xss67 = 0;
+          const inp = document.getElementById('composer-input');
+          // (a) Submit /recommend with prompt keeps trailing prompt in box, opens card, 0 outbound send
+          inp.value = '/recommend plan VAT ledger audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          const cardEl = document.getElementById('composer-recommend-card');
+          const slashCardOpen = Boolean(cardEl && !cardEl.hidden);
+          const inpAfterSlash = inp.value;
+          const acctRowsCount = cardEl ? cardEl.querySelectorAll('[data-rec-card-pick-acct]').length : 0;
+          const cmdAfterSlash = window.__theoLastQuarantinedCmd;
+          const xssCount = window.__xss67 || 0;
+          const hasEscapedNick = (cardEl?.textContent || '').includes('<img src=x');
+
+          // Dismiss card, then test natural-language question interception + Send as prompt
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const closedAfterDismiss = Boolean(cardEl && cardEl.hidden);
+
+          inp.value = 'which model should I use for this VAT migration?';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          const metaCardOpen = Boolean(cardEl && !cardEl.hidden);
+          const hasSendAnywayBtn = Boolean(cardEl?.querySelector('[data-rec-card-send-anyway="1"]'));
+          const cmdBeforeSendAnyway = window.__theoLastQuarantinedCmd;
+
+          // Click Launchpad Recommend chip after dismissing & clearing (already-selected shows Selected pill)
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('[data-open-recommend-card="launchpad"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const launchpadOpenedCard = Boolean(cardEl && !cardEl.hidden);
+          const launchpadSelectedPill = Boolean(cardEl?.querySelector('.rec-card-selected-pill'));
+
+          // Submit /recommend /plan so recommendation shifts to Claude -> Apply becomes clickable and closes card with 0 outbound sends
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const closedAfterApply = Boolean(cardEl && cardEl.hidden);
+
+          // Now verify "Send as prompt" escape hatch actually dispatches
+          inp.value = 'which model should I use for this VAT migration?';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('#composer-recommend-card [data-rec-card-send-anyway="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const cmdAfterSendAnyway = window.__theoLastQuarantinedCmd;
+
+          return {
+            slashCardOpen,
+            inpAfterSlash,
+            acctRowsCount,
+            cmdAfterSlash,
+            xssCount,
+            hasEscapedNick,
+            closedAfterDismiss,
+            metaCardOpen,
+            hasSendAnywayBtn,
+            cmdBeforeSendAnyway,
+            launchpadOpenedCard,
+            launchpadSelectedPill,
+            closedAfterApply,
+            cmdAfterSendAnyway
+          };
+        })()`);
+        assert.strictEqual(surf2.slashCardOpen, true, '/recommend must open #composer-recommend-card');
+        assert.strictEqual(surf2.inpAfterSlash, 'plan VAT ledger audit', '/recommend must keep trailing prompt intact');
+        assert.strictEqual(surf2.acctRowsCount, 4, `Expected 4 account comparison rows, got ${surf2.acctRowsCount}`);
+        assert.strictEqual(surf2.cmdAfterSlash, null, '/recommend must not burn an outbound send');
+        assert.strictEqual(surf2.xssCount, 0, 'Account nickname HTML must never execute');
+        assert.strictEqual(surf2.hasEscapedNick, true, 'Escaped account nickname text must render safely');
+        assert.strictEqual(surf2.closedAfterDismiss, true);
+        assert.strictEqual(surf2.metaCardOpen, true, 'Meta-question must open #composer-recommend-card locally');
+        assert.strictEqual(surf2.hasSendAnywayBtn, true, 'Meta-question card must expose Send as prompt');
+        assert.strictEqual(surf2.cmdBeforeSendAnyway, null, 'Meta-question intercept must not dispatch outbound send');
+        assert.strictEqual(surf2.launchpadOpenedCard, true, 'Launchpad Recommend chip must open #composer-recommend-card');
+        assert.strictEqual(surf2.launchpadSelectedPill, true, 'Already-selected match should show Selected pill');
+        assert.strictEqual(surf2.closedAfterApply, true);
+        assert.strictEqual(surf2.cmdAfterSendAnyway?.type, 'send', 'Send as prompt must dispatch the prompt');
+
+        // 4. Surface 3: Debounced 250ms #composer-mismatch-strip + selection preservation + Dismiss + New Chat draft carry + PIN lock + 320px overflow
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          p.composerMode = 'reply';
+          p.selectedThreadId = 'p67-mid-agy';
+          p.selectedModelByProvider = { antigravity: 'gemini-3.8-flash', claude: 'claude-opus-5-5' };
+          p.selectedThinkingEffort = { antigravity: 'low', claude: 'xhigh' };
+          p.threadModelConfig = { 'p67-mid-agy': { modelId: 'gemini-3.8-flash', effort: 'low', provider: 'antigravity', updatedAt: Date.now() } };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+        })(${JSON.stringify(JSON.stringify(snap67))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 420));
+
+        const surf3Pre = await evalJs(`(async () => {
+          const stripEl = document.getElementById('composer-mismatch-strip');
+          const inp = document.getElementById('composer-input');
+          const idleHidden = Boolean(stripEl && stripEl.hidden);
+          inp.value = 'short check';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 320));
+          const shortHidden = Boolean(stripEl && stripEl.hidden);
+
+          inp.focus();
+          const longText = 'Build, verify, and deploy Phase 2 across isabi-app and isabi carefully';
+          inp.value = longText;
+          inp.setSelectionRange(7, 13);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 340));
+          const shownOnMismatch = Boolean(stripEl && !stripEl.hidden);
+          const stripText = stripEl?.textContent || '';
+          const selPreserved = inp.selectionStart === 7 && inp.selectionEnd === 13 && document.activeElement === inp;
+
+          // Dismiss hides for that signature and stays hidden on further typing
+          document.querySelector('#composer-mismatch-strip [data-mismatch-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const hiddenAfterDismiss = Boolean(stripEl && stripEl.hidden);
+          inp.value = longText + ' now';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 320));
+          const stayedHiddenAfterDismiss = Boolean(stripEl && stripEl.hidden);
+
+          return { idleHidden, shortHidden, shownOnMismatch, stripText, selPreserved, hiddenAfterDismiss, stayedHiddenAfterDismiss };
+        })()`);
+        assert.strictEqual(surf3Pre.idleHidden, true, '#composer-mismatch-strip must be hidden when idle');
+        assert.strictEqual(surf3Pre.shortHidden, true, '#composer-mismatch-strip must stay hidden below 24 chars');
+        assert.strictEqual(surf3Pre.shownOnMismatch, true, '#composer-mismatch-strip must appear after 250ms debounce on mismatch');
+        assert.strictEqual(surf3Pre.selPreserved, true, 'Debounced mismatch strip must never clobber composer focus or caret selection');
+        assert.strictEqual(surf3Pre.hiddenAfterDismiss, true);
+        assert.strictEqual(surf3Pre.stayedHiddenAfterDismiss, true);
+
+        // Trigger fresh mismatch via /plan prefix when Antigravity pools are tight (<15% vs Claude 92%) -> verify PIN lock blocks -> unlock -> click New Chat -> verify draft carried + 320px overflow 0
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const surf3Mobile = await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          for (const acct of st?.providers?.antigravity?.accounts || []) {
+            for (const bar of acct?.usage?.allLimits || []) bar.pct = 92;
+          }
+          const inp = document.getElementById('composer-input');
+          const stripEl = document.getElementById('composer-mismatch-strip');
+          const draftText = '/plan VAT FIFO migration ledger architecture audit';
+          inp.value = draftText;
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 340));
+          const shownForPlan = Boolean(stripEl && !stripEl.hidden);
+          const overflow320Strip = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const stillOldThreadWhenPin = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === 'p67-mid-agy';
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const afterApplyThread = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId;
+          const carriedDraftText = document.getElementById('composer-input')?.value || '';
+          const oldHasDraft = window.__theoComposerDrafts?.hasDraft?.('p67-mid-agy');
+          const overflow320After = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          const titleCount = document.querySelectorAll('[title]').length;
+          return {
+            shownForPlan,
+            overflow320Strip,
+            stillOldThreadWhenPin,
+            afterApplyThread,
+            carriedDraftText,
+            oldHasDraft,
+            overflow320After,
+            titleCount
+          };
+        })()`);
+        assert.strictEqual(surf3Mobile.shownForPlan, true);
+        assert.strictEqual(surf3Mobile.overflow320Strip, 0, '320x568 with mismatch strip must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.stillOldThreadWhenPin, true, 'PIN lock must block #composer-mismatch-strip apply');
+        assert.strictEqual(surf3Mobile.afterApplyThread, '__new__', 'Exhausted mid-session recommendation must open __new__ when cross-provider wins');
+        assert.strictEqual(surf3Mobile.carriedDraftText, '/plan VAT FIFO migration ledger architecture audit', 'New Chat switch must carry typed draft text');
+        assert.strictEqual(surf3Mobile.oldHasDraft, false, 'Old session must not keep a duplicate stale draft after carrying it to New Chat');
+        assert.strictEqual(surf3Mobile.overflow320After, 0, '320x568 after New Chat carry must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.titleCount, 0, '0 native [title] attributes allowed');
+
+        console.log('[PASS] Adversarial #68: Model Picker Plan Phase 2 (plain-English recommender copy, picker card, /recommend & meta-prompt interception, Launchpad chip, debounced mismatch strip, draft carry, XSS/PIN/320px guards) verified');
+      } finally {
+        srv.mockStatePayload = prevState67;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__xss67 = 0;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
