@@ -13520,11 +13520,32 @@ async function main() {
             const arc = hits.find((h) => h.dataset.openSearchHit === 's37-archived');
             const note = band?.querySelector('.search-offline-note')?.textContent || '';
             const outBtn = band?.querySelector('[data-toggle-search-output]');
+            const lead = (id) => {
+              const h = hits.find((x) => x.dataset.openSearchHit === id);
+              if (!h) return null;
+              const dot = h.querySelector('.search-hit-head > .ide-dot');
+              const box = h.querySelector('.search-hit-head > .search-hit-arch');
+              const title = h.querySelector('.search-hit-title');
+              const snip = h.querySelector('.search-hit-snippet');
+              return {
+                dot: dot ? dot.className : '',
+                dotShown: Boolean(dot && getComputedStyle(dot).display !== 'none' && dot.getBoundingClientRect().width > 0),
+                box: Boolean(box && box.getBoundingClientRect().width > 0),
+                boxTip: box?.dataset?.microTip || '',
+                // The snippet's text starts under the title whatever marks lead the row.
+                snipOffset: title && snip
+                  ? Math.round(title.getBoundingClientRect().left - (snip.getBoundingClientRect().left + parseFloat(getComputedStyle(snip).paddingLeft)))
+                  : null
+              };
+            };
             return {
               bandHeader: band?.querySelector('.search-band-header')?.textContent || '',
               staleTreeCount: document.querySelectorAll('#ide-sidebar-tree .ide-tree-row, #ide-sidebar-tree .ide-tree-group, #ide-sidebar-tree .ide-tree-empty').length,
               hitIds: hits.map((h) => h.dataset.openSearchHit),
               hasArchivedDimmed: Boolean(arc && arc.classList.contains('is-archived')),
+              leadOpen: lead('s37-name'),
+              leadClosed: lead('s37-hist'),
+              leadArchived: lead('s37-archived'),
               note,
               outLabel: outBtn?.textContent || '',
               titlesFound: document.querySelectorAll('#ide-sidebar-tree [title]').length
@@ -13535,6 +13556,19 @@ async function main() {
         assert.strictEqual(desktopDiag.staleTreeCount, 0, `reconcileIdeTreeDOM must clear stale rows/groups/empty when 0 name matches exist: ${JSON.stringify(desktopDiag)}`);
         assert.ok(desktopDiag.hitIds.includes('s37-hist'), `Desktop Mentioned band must ignore 'working' filter: ${JSON.stringify(desktopDiag)}`);
         assert.ok(desktopDiag.hitIds.includes('s37-archived') && desktopDiag.hasArchivedDimmed, 'Archived session must appear dimmed in Mentioned band');
+        // Each hit carries its session's light (user 2026-12-06: the hits all looked the same): open tab = grey
+        // light, closed = no light, archived = archive box and no light; the snippet stays under the title.
+        const leads37 = JSON.stringify({ o: desktopDiag.leadOpen, c: desktopDiag.leadClosed, a: desktopDiag.leadArchived });
+        assert.ok(desktopDiag.leadOpen && /\bopen\b/.test(desktopDiag.leadOpen.dot) && desktopDiag.leadOpen.dotShown && !desktopDiag.leadOpen.box, `Open-tab hit must show the open light: ${leads37}`);
+        assert.ok(desktopDiag.leadClosed && !desktopDiag.leadClosed.dotShown && !desktopDiag.leadClosed.box, `Closed hit must show no light: ${leads37}`);
+        assert.ok(desktopDiag.leadArchived && desktopDiag.leadArchived.box && desktopDiag.leadArchived.boxTip === 'Archived' && !desktopDiag.leadArchived.dotShown, `Archived hit must show the archive box: ${leads37}`);
+        for (const l of [desktopDiag.leadOpen, desktopDiag.leadClosed, desktopDiag.leadArchived]) {
+          assert.ok(Math.abs(l.snipOffset) <= 2, `Hit snippet must start under its title: ${leads37}`);
+        }
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot37 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 420, height: 900, scale: 2 } }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'mentioned-lights-desktop.png'), Buffer.from(shot37.data, 'base64'));
+        }
         assert.ok(/1 PC offline/i.test(desktopDiag.note), `Expected offline PC note, got: ${desktopDiag.note}`);
         assert.strictEqual(desktopDiag.titlesFound, 0, 'Must never add native [title] attributes');
 
@@ -13646,13 +13680,25 @@ async function main() {
           si.dispatchEvent(new Event('input', { bubbles: true }));
         })()`);
         await new Promise((r) => setTimeout(r, 320));
-        const mobDiag = await evalJs(`(() => ({
-          hitCards: document.querySelectorAll('#sessions-full-list .mobile-search-hit-card').length,
-          scrollW: document.documentElement.scrollWidth,
-          innerW: window.innerWidth,
-          titles: document.querySelectorAll('#sessions-full-list [title]').length
-        }))()`);
+        const mobDiag = await evalJs(`(() => {
+          const card = (id) => document.querySelector('#sessions-full-list .mobile-search-hit-card[data-open-search-hit="' + id + '"]');
+          const arcCard = card('s37-archived');
+          const histCard = card('s37-hist');
+          return {
+            hitCards: document.querySelectorAll('#sessions-full-list .mobile-search-hit-card').length,
+            scrollW: document.documentElement.scrollWidth,
+            innerW: window.innerWidth,
+            titles: document.querySelectorAll('#sessions-full-list [title]').length,
+            histDot: histCard?.querySelector('.search-hit-head > .sess-status-dot')?.className || '',
+            arcBox: Boolean(arcCard?.querySelector('.search-hit-head > .search-hit-arch'))
+          };
+        })()`);
         assert.ok(mobDiag.hitCards >= 2, `Mobile Mentioned cards missing: ${JSON.stringify(mobDiag)}`);
+        assert.ok(/^sess-status-dot\s*$/.test(mobDiag.histDot) && mobDiag.arcBox, `Mobile Mentioned cards must carry the Sessions card dot and the archive box: ${JSON.stringify(mobDiag)}`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shotM37 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'mentioned-lights-mobile.png'), Buffer.from(shotM37.data, 'base64'));
+        }
         assert.ok(mobDiag.scrollW <= 390, `Mobile horizontal overflow at 390px: ${mobDiag.scrollW}`);
         assert.strictEqual(mobDiag.titles, 0);
 

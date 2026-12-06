@@ -15379,6 +15379,48 @@ html[data-theme="dark"] .btn-approve {
   word-break: break-word;
 }
 
+/* Status light and archive box in front of a hit, as on the session's own row or card; the snippet stays under
+   the title. */
+.search-hit-arch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.search-hit-arch svg {
+  width: 12px;
+  height: 12px;
+}
+
+.search-hit-head .sess-status-dot {
+  margin-top: 0;
+}
+
+.ide-search-hit-row.lead-dot .search-hit-snippet {
+  padding-left: 33px;
+}
+
+.mobile-search-hit-card.lead-dot .search-hit-snippet {
+  padding-left: 35px;
+}
+
+.ide-search-hit-row.lead-arch .search-hit-snippet,
+.mobile-search-hit-card.lead-arch .search-hit-snippet {
+  padding-left: 38px;
+}
+
+.ide-search-hit-row.lead-dot.lead-arch .search-hit-snippet {
+  padding-left: 51px;
+}
+
+.mobile-search-hit-card.lead-dot.lead-arch .search-hit-snippet {
+  padding-left: 53px;
+}
+
 mark.search-hit-mark,
 mark.chat-search-mark {
   background: var(--amber-soft);

@@ -2097,9 +2097,28 @@
     const loading = Boolean(ts.loading && String(ts.query || '').trim().toLowerCase() === query.toLowerCase());
     const offlineNote = formatSearchOfflineNote(ts.offlineHosts, loading, contentHits.length > 0);
     const multiHost = (S.getUnifiedFleetDevices?.() || []).length > 1;
+    const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
     const rowsHtml = contentHits
       .map((hit) => {
         const provKey = hit.provider === 'claude' ? 'claude' : 'antigravity';
+        // The hit shows its session's light, as that session's row or card would (user 2026-12-06: the hits all
+        // looked the same). Desktop: the sidebar row's light, none when closed. Phone: the Sessions card's dot.
+        // An archived session also gets the archive box.
+        const liveRow = rowsById.get(hit.sessionId) || null;
+        const row = liveRow && (liveRow.provider === 'claude' ? 'claude' : 'antigravity') === provKey ? liveRow : null;
+        const isArc = Boolean(row ? row.archived : hit.archived);
+        let dotHtml = '';
+        if (row && variant === 'mobile') {
+          const st = row.status === 'waiting' ? 'waiting' : row.status === 'working' ? 'working' : row.unread ? 'unread' : '';
+          dotHtml = `<span class="sess-status-dot ${st}" aria-label="${S.esc(row.status || 'idle')}"></span>`;
+        } else if (row) {
+          const st = ideRowDotClass(row);
+          if (st !== 'closed') dotHtml = `<span class="ide-dot ${st}"></span>`;
+        }
+        const arcHtml = isArc
+          ? `<span class="search-hit-arch" role="img" aria-label="Archived" data-micro-tip="Archived">${S.UI_ICONS.archive}</span>`
+          : '';
+        const leadCls = `${dotHtml ? ' lead-dot' : ''}${isArc ? ' lead-arch' : ''}`;
         const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
         const countBadge =
           Number(hit.matchCount || 0) > 1
@@ -2113,8 +2132,9 @@
         const snippetHtml = formatSearchSnippetHtml(hit.bestHit?.snippet);
         const cls = variant === 'mobile' ? 'mobile-search-hit-card' : 'ide-search-hit-row';
         return `
-          <button type="button" class="${cls}${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${provKey}">
+          <button type="button" class="${cls}${isArc ? ' is-archived' : ''}${leadCls}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${provKey}">
             <span class="search-hit-head">
+              ${dotHtml}${arcHtml}
               <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
               <span class="search-hit-title">${S.esc(titleTxt)}</span>
               ${countBadge}
@@ -2283,14 +2303,10 @@
     `;
   }
 
-  function patchIdeTreeRowNode(rowEl, r, curSelected) {
-    const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
-    const isSelected = r.id === curSelected;
-    const isRunningNow = S.isSessionActivelyRunning(r.id);
-    const isOpenTab = isSessionOpenTab(r);
-    const isPinnedRow = S.isRowPinned(r);
-    const qCnt = getSessionPendingQuestionCount(r);
-    const dotCls = isRunningNow
+  // A sidebar row's light: working, waiting, unread, open in a tab, or closed (no light). Session rows and the
+  // "Mentioned in conversation" hits both read it here, so a hit shows the same light as its session's row.
+  function ideRowDotClass(r, qCnt = getSessionPendingQuestionCount(r), isOpenTab = isSessionOpenTab(r)) {
+    return S.isSessionActivelyRunning(r.id)
       ? 'working'
       : r.status === 'waiting' || qCnt > 0
         ? 'waiting'
@@ -2299,6 +2315,15 @@
           : isOpenTab
             ? 'open'
             : 'closed';
+  }
+
+  function patchIdeTreeRowNode(rowEl, r, curSelected) {
+    const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
+    const isSelected = r.id === curSelected;
+    const isOpenTab = isSessionOpenTab(r);
+    const isPinnedRow = S.isRowPinned(r);
+    const qCnt = getSessionPendingQuestionCount(r);
+    const dotCls = ideRowDotClass(r, qCnt, isOpenTab);
     const age = shortSidebarAge(getRowLastWorkedMs(r));
     const bgInfo = getSessionRunningBgInfo(r);
     const bgSig = bgInfo ? `${bgInfo.count}:${bgInfo.isAgent ? 1 : 0}` : '';
