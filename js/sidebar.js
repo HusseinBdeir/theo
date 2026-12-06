@@ -544,7 +544,8 @@
       sessionId: sid,
       sessionTitle: String(r?.title || qApproval?.title || 'Session').trim(),
       provider: provKey,
-      approvalId: qApproval?.approvalId || sid,
+      // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
+      approvalId: qApproval?.approvalId || r?.pendingQuestion?.approvalId || sid,
       turnId: lastTurnId,
       stepIndex: qApproval?.stepIndex ?? r?.pendingQuestion?.stepIndex ?? null,
       selector: qApproval?.selector || '',

@@ -24453,7 +24453,7 @@ async function main() {
         writeInPlaceholder: '',
         isMultiSelect: false,
         options: [
-          { id: 'switch_default', text: 'Switch to Opus and continue', description: '', isRecommended: true },
+          { id: 'switch_default', text: 'Switch to Opus and continue', description: '', isRecommended: false },
           { id: 'not_now', text: 'Not now', description: '', isRecommended: false }
         ]
       };
@@ -24637,6 +24637,17 @@ async function main() {
           card?.querySelector('[data-q-submit]')?.click();
           return Boolean(card);
         })()`;
+        // 3a. Confirm with nothing picked sends nothing: switching the model is always pressed.
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
+        assert.ok(await evalJs(pressConfirm66), 'Confirm found for the bare press');
+        await new Promise((r) => setTimeout(r, 300));
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, 'a bare Confirm never switches the model');
+        assert.ok(
+          await evalJs(`${cardsWith66('Switch to Opus and continue')}.some((c) => c.submit === '✓ Confirm')`),
+          'the card stays open after a bare Confirm'
+        );
+
+        // 3b. The PC refuses.
         await evalJs(`(() => {
           window.__theoLastQuarantinedCmd = null;
           window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, started: false, resolved: false, refused: 'dialog-gone', error: 'This question is no longer waiting. It may have been answered on the PC.' } };

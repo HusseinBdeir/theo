@@ -1668,7 +1668,8 @@
       cardKey,
       sessionId: sid,
       provider: provKey,
-      approvalId: effectiveApproval?.approvalId || sid,
+      // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
+      approvalId: effectiveApproval?.approvalId || activeRow?.pendingQuestion?.approvalId || sid,
       turnId: lastTurnId,
       stepIndex: extractQuestionsStepIndex(qList, effectiveApproval?.stepIndex ?? null),
       selector: effectiveApproval?.selector || '',
