@@ -1731,6 +1731,87 @@
     return out;
   }
 
+  const AUTO_SWITCH_WEEKLY_PCT = 99;
+  const AUTO_SWITCH_SESSION_PCT = 95;
+
+  function inspectAccountFailoverLimits(acctEntry, nowMs = Date.now()) {
+    const cleanProv = acctEntry?.provider === 'claude' ? 'claude' : 'antigravity';
+    const rawLimits = Array.isArray(acctEntry?.limits)
+      ? acctEntry.limits
+      : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
+        ? acctEntry.usage.allLimits
+        : Array.isArray(acctEntry?.usage?.limits)
+          ? acctEntry.usage.limits
+          : [];
+    const evalUsed = (bar) => {
+      if (!bar || typeof bar !== 'object') return null;
+      const resetRaw = Number(bar.reset || 0);
+      const resetAtSec = Number(bar.resetAt || 0);
+      const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
+      const expired = Boolean(bar.expired || bar.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+      if (bar.known === false && !expired) return { known: false, pct: null };
+      const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
+      if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) {
+        return expired ? { known: true, pct: 0 } : { known: false, pct: null };
+      }
+      const pct = expired ? 0 : Math.max(0, Math.min(100, Math.round(rawPct)));
+      return { known: true, pct };
+    };
+    let sessionBar = null;
+    let weeklyBar = null;
+    if (cleanProv === 'antigravity') {
+      const isCoreGem = (b) => {
+        if (!b || typeof b !== 'object') return false;
+        if (b.pool === '3p' || /^3p-/i.test(String(b.bucketId || b.key || ''))) return false;
+        const meta = `${b.key || ''} ${b.bucketId || ''} ${b.groupName || ''} ${b.label || ''}`.toLowerCase();
+        if (/\bargon\b|claude|gpt|third[- ]party/i.test(meta)) return false;
+        return true;
+      };
+      sessionBar =
+        rawLimits.find((b) => isCoreGem(b) && (b.key === 'session' || b.key === 'gemini-5h' || b.bucketId === 'gemini-5h')) ||
+        rawLimits.find((b) => isCoreGem(b) && (b.window === '5h' || /^session\s*\(5\s*hr\)/i.test(String(b.label || '')))) ||
+        null;
+      weeklyBar =
+        rawLimits.find((b) => isCoreGem(b) && (b.key === 'weekly' || b.key === 'gemini-weekly' || b.bucketId === 'gemini-weekly')) ||
+        rawLimits.find((b) => isCoreGem(b) && (b.window === 'weekly' || /^weekly\s*\(7\s*day\)/i.test(String(b.label || '')))) ||
+        null;
+    } else {
+      const isCoreCl = (b) => {
+        if (!b || typeof b !== 'object') return false;
+        const meta = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
+        return !/\bfable\b|extra\s*usage/i.test(meta);
+      };
+      sessionBar =
+        rawLimits.find((b) => isCoreCl(b) && (b.key === 'session' || b.bucketId === 'claude-5h' || b.window === 'five_hour')) ||
+        rawLimits.find((b) => isCoreCl(b) && /^session\s*\(5\s*hr\)/i.test(String(b.label || ''))) ||
+        null;
+      weeklyBar =
+        rawLimits.find((b) => isCoreCl(b) && (b.key === 'weekly' || b.bucketId === 'claude-weekly' || b.window === 'seven_day')) ||
+        rawLimits.find((b) => isCoreCl(b) && /^weekly\s*\(7\s*day\)/i.test(String(b.label || ''))) ||
+        null;
+    }
+    const sessEval = evalUsed(sessionBar);
+    const wkEval = evalUsed(weeklyBar);
+    const sessionPct = sessEval?.known ? sessEval.pct : null;
+    const weeklyPct = wkEval?.known ? wkEval.pct : null;
+    const known =
+      cleanProv === 'claude'
+        ? Boolean(wkEval?.known && (!sessionBar || sessEval?.known))
+        : Boolean(sessEval?.known && wkEval?.known);
+    const atWeeklyLimit = weeklyPct !== null && weeklyPct >= AUTO_SWITCH_WEEKLY_PCT;
+    const atSessionLimit = sessionPct !== null && sessionPct >= AUTO_SWITCH_SESSION_PCT;
+    const overFailoverThreshold = atWeeklyLimit || atSessionLimit;
+    return {
+      known,
+      sessionPct,
+      weeklyPct,
+      atWeeklyLimit,
+      atSessionLimit,
+      overFailoverThreshold,
+      eligibleSwitchTarget: known && !overFailoverThreshold
+    };
+  }
+
   function extractAccountPoolSnapshot(acctEntry, nowMs = Date.now()) {
     const cleanProv = acctEntry?.provider === 'claude' ? 'claude' : 'antigravity';
     const rawLimits = Array.isArray(acctEntry?.limits)
@@ -2113,6 +2194,7 @@
   function evaluateSelectionAgainstPools(provKey, acctEntry, modelEntry, effort, intent, activeUsedTokens, nowMs) {
     if (!acctEntry || !modelEntry) return null;
     const pools = extractAccountPoolSnapshot(acctEntry, nowMs);
+    const failover = inspectAccountFailoverLimits(acctEntry, nowMs);
     const subPoolKey = resolveModelSubPoolKey(provKey, modelEntry);
     const pool = pools[subPoolKey] || {
       remainingPct: null,
@@ -2124,11 +2206,12 @@
     const contextLimit = inferDefaultContextLimit(provKey, modelEntry.label || modelEntry.id);
     const minReq = Math.max(intent.minContextTokens || 0, activeUsedTokens > 0 ? Math.ceil(activeUsedTokens * 1.05) : 0);
     const contextTooSmall = Boolean(minReq > 0 && contextLimit < minReq);
-    const exhausted = pool.remainingPct !== null && pool.remainingPct <= 2;
+    const atFailoverLimit = failover.overFailoverThreshold;
+    const exhausted = atFailoverLimit || (pool.remainingPct !== null && pool.remainingPct <= 2);
 
     const capabilityScore = scoreCapabilityFit(provKey, modelEntry, intent, acctEntry);
-    const quotaScore = scoreQuotaHeadroom(pool.remainingPct, !acctEntry.active);
-    const expiryScore = scoreExpiryUrgency(pool);
+    const quotaScore = atFailoverLimit ? -60 : scoreQuotaHeadroom(pool.remainingPct, !acctEntry.active);
+    const expiryScore = atFailoverLimit ? 0 : scoreExpiryUrgency(pool);
     const planScore = !acctEntry.active && pool.remainingPct === null ? 0 : scorePlanMultiplier(acctEntry.planMultiplier);
     const continuityScore = acctEntry.active ? 4 : 0;
     const contextPenalty = contextTooSmall ? -80 : 0;
@@ -2147,6 +2230,8 @@
       expiringSoonHours: pool.expiringSoonHours,
       contextLimit,
       contextTooSmall,
+      atFailoverLimit,
+      eligibleSwitchTarget: failover.eligibleSwitchTarget,
       exhausted,
       isNeon: Boolean(modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id} ${modelEntry.label}`)),
       isFable: /\bfable\b/i.test(`${modelEntry.id} ${modelEntry.label}`),
@@ -2207,6 +2292,7 @@
 
       for (const acct of accts) {
         const pools = extractAccountPoolSnapshot(acct, nowMs);
+        const failover = inspectAccountFailoverLimits(acct, nowMs);
         const isStandby = !acct.active;
         const switchBlockedByBusy = Boolean(isStandby && provKey === 'claude' && hostBusy.claudeSwitchBlocked);
         const switchDeferredByBusy = Boolean(isStandby && provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
@@ -2227,12 +2313,14 @@
             !isNewDraft && intent.activeUsedTokens > 0 ? Math.ceil(intent.activeUsedTokens * 1.05) : 0
           );
           const contextTooSmall = Boolean(minReq > 0 && contextLimit < minReq);
-          const exhausted = pool.remainingPct !== null && pool.remainingPct <= 2;
+          const atFailoverLimit = failover.overFailoverThreshold;
+          const exhausted = atFailoverLimit || (pool.remainingPct !== null && pool.remainingPct <= 2);
 
           const capabilityScore = scoreCapabilityFit(provKey, modelEntry, intent, acct);
-          const quotaScore = scoreQuotaHeadroom(pool.remainingPct, isStandby);
-          const expiryScore = scoreExpiryUrgency(pool);
+          const quotaScore = atFailoverLimit ? -60 : scoreQuotaHeadroom(pool.remainingPct, isStandby);
+          const expiryScore = atFailoverLimit ? 0 : scoreExpiryUrgency(pool);
           const planScore = isStandby && pool.remainingPct === null ? 0 : scorePlanMultiplier(acct.planMultiplier);
+          const standbyFailoverPenalty = isStandby && !failover.eligibleSwitchTarget ? -80 : 0;
           const continuityScore =
             !isStandby && provKey === currentProvider
               ? 4
@@ -2241,7 +2329,7 @@
                 : 0;
           const contextPenalty = contextTooSmall ? -80 : 0;
           const score =
-            capabilityScore + quotaScore + expiryScore + planScore + continuityScore + contextPenalty;
+            capabilityScore + quotaScore + expiryScore + planScore + standbyFailoverPenalty + continuityScore + contextPenalty;
 
           let switchMode = 'none';
           if (isStandby) {
@@ -2262,7 +2350,9 @@
             accountPlan: acct.plan,
             planMultiplier: acct.planMultiplier,
             isStandbyAccount: isStandby,
-            unprobedStandby: Boolean(isStandby && pool.remainingPct === null),
+            unprobedStandby: Boolean(isStandby && (pool.remainingPct === null || !failover.known)),
+            atFailoverLimit,
+            eligibleSwitchTarget: failover.eligibleSwitchTarget,
             modelId: modelEntry.id,
             modelLabel: modelEntry.label,
             shortLabel: modelEntry.shortLabel || modelEntry.label,
@@ -2406,6 +2496,13 @@
         shouldHintInComposer = true;
         hintReason = 'context_headroom';
       } else if (
+        currentSelection.atFailoverLimit &&
+        !effectiveWinner.atFailoverLimit &&
+        !sameTarget
+      ) {
+        shouldHintInComposer = true;
+        hintReason = 'low_quota_failover';
+      } else if (
         curRem !== null &&
         curRem < 15 &&
         (recRem === null || recRem >= 30) &&
@@ -2537,17 +2634,27 @@
     const liveBusy = inspectHostBusySessions();
     const providerBusyNow =
       cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
+    const matchedAcct = target.accountId
+      ? getSignedInProviderAccounts(cleanProv).find((a) => a.id === target.accountId) || null
+      : null;
+    const liveFailover = matchedAcct ? inspectAccountFailoverLimits(matchedAcct) : null;
+    const targetBlockedByFailover = Boolean(
+      target.atFailoverLimit ||
+        target.unprobedStandby ||
+        (target.isStandbyAccount && liveFailover && !liveFailover.eligibleSwitchTarget)
+    );
     const immediateSwitch = Boolean(
       target.isStandbyAccount &&
         target.accountId &&
         !providerBusyNow &&
+        !targetBlockedByFailover &&
         (target.switchMode === 'immediate' || target.switchMode === 'new_session_immediate')
     );
     if (immediateSwitch) {
       applyAccountSwitchOptimistically(cleanProv, target.accountId, liveBusy.deviceId);
     }
 
-    const willStageAcct = Boolean(target.accountId && (immediateSwitch || target.isStandbyAccount));
+    const willStageAcct = Boolean(!targetBlockedByFailover && target.accountId && (immediateSwitch || target.isStandbyAccount));
     const cfg = setSessionModelConfig({
       provider: cleanProv,
       modelId: target.modelId,
@@ -2592,6 +2699,10 @@
           ((provKey === 'claude' && hostBusy.claudeSwitchBlocked) ||
             (provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred))
         ) {
+          continue;
+        }
+        const failover = inspectAccountFailoverLimits(acct, nowMs);
+        if (isStandby && !failover.eligibleSwitchTarget) {
           continue;
         }
         const pools = extractAccountPoolSnapshot(acct, nowMs);
@@ -2774,6 +2885,7 @@
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
+    inspectAccountFailoverLimits,
     inspectHostBusySessions,
     normalizeDisplayModel,
     positionModelPickerPopover,

@@ -8462,7 +8462,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=152', { updateViaCache: 'none' })
+        .register('sw.js?v=153', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8848,6 +8848,7 @@
           renderSidebar: () => S.renderIdeSidebar(),
           getModelRecommenderApi: () => ({
             getSignedInProviderAccounts: S.getSignedInProviderAccounts,
+            inspectAccountFailoverLimits: S.inspectAccountFailoverLimits,
             inspectHostBusySessions: S.inspectHostBusySessions,
             extractAccountPoolSnapshot: S.extractAccountPoolSnapshot,
             classifyPromptIntent: S.classifyPromptIntent,

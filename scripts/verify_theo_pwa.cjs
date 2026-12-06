@@ -17988,6 +17988,79 @@ async function main() {
 
           // Restore standby healthy Antigravity account for immediate switch test
           st.providers.antigravity.accounts = p49Snap.providers.antigravity.accounts.map((a) => ({ ...a }));
+
+          // 9. 99% Weekly / 95% 5hr Session failover guards (and 3P/Fable exclusions)
+          const agyOver5hLim = api.inspectAccountFailoverLimits({
+            provider: 'antigravity',
+            limits: [
+              { key: 'gemini-5h', label: 'Primary 5h', pct: 95, reset: now + 3600000 },
+              { key: 'gemini-weekly', label: 'Primary 7d', pct: 20, reset: now + 3 * 86400000 }
+            ]
+          }, now);
+          const agyOverWkLim = api.inspectAccountFailoverLimits({
+            provider: 'antigravity',
+            limits: [
+              { key: 'session', label: 'Session (5hr)', pct: 10, reset: now + 3600000 },
+              { key: 'weekly', label: 'Weekly (7 day)', pct: 99, reset: now + 3 * 86400000 }
+            ]
+          }, now);
+          const agyIgnore3pLim = api.inspectAccountFailoverLimits({
+            provider: 'antigravity',
+            limits: [
+              { key: 'session', label: 'Session (5hr)', pct: 94, reset: now + 3600000 },
+              { key: 'weekly', label: 'Weekly (7 day)', pct: 98, reset: now + 3 * 86400000 },
+              { key: '3p-5h', pool: '3p', label: 'Claude & GPT (5hr)', pct: 99, reset: now + 3600000 },
+              { key: '3p-weekly', pool: '3p', label: 'Claude & GPT (7 day)', pct: 100, reset: now + 3 * 86400000 }
+            ]
+          }, now);
+          const clIgnoreFableLim = api.inspectAccountFailoverLimits({
+            provider: 'claude',
+            limits: [
+              { key: 'claude-weekly', label: 'Weekly (7 day)', pct: 45, reset: now + 3 * 86400000 },
+              { key: 'claude-fable', label: 'Fable limit', pct: 100, reset: now + 3 * 86400000 }
+            ]
+          }, now);
+          const savedAgyFor95 = st.providers.antigravity.accounts;
+          st.providers.antigravity.accounts = [
+            {
+              id: 'antigravity:active94@example.com',
+              active: true,
+              available: true,
+              nickname: 'Active94',
+              account: { email: 'active94@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: {
+                allLimits: [
+                  { key: 'session', label: 'Session (5hr)', pct: 40, reset: now + 3600000 },
+                  { key: 'weekly', label: 'Weekly (7 day)', pct: 40, reset: now + 3 * 86400000 }
+                ]
+              }
+            },
+            {
+              id: 'antigravity:standby95@example.com',
+              active: false,
+              available: true,
+              nickname: 'Standby95',
+              account: { email: 'standby95@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+              usage: {
+                allLimits: [
+                  { key: 'session', label: 'Session (5hr)', pct: 95, reset: now + 3600000 },
+                  { key: 'weekly', label: 'Weekly (7 day)', pct: 10, reset: now + 3 * 86400000 }
+                ]
+              }
+            }
+          ];
+          window.__theoLastQuarantinedCmd = null;
+          const blockedStandby95Apply = api.applyModelRecommendation({
+            provider: 'antigravity',
+            accountId: 'antigravity:standby95@example.com',
+            isStandbyAccount: true,
+            modelId: 'orchestrator-carbon',
+            effort: '',
+            switchMode: 'immediate'
+          });
+          const cmdOnBlockedStandby95 = window.__theoLastQuarantinedCmd;
+          st.providers.antigravity.accounts = savedAgyFor95;
+
           const recStandbyOrch = api.recommendAccountAndModel({
             promptText: 'Build, verify, and deploy Phase 1 across isabi-app and isabi',
             isNewDraft: true
@@ -18036,7 +18109,13 @@ async function main() {
             recStandbyOrchSwitchMode: recStandbyOrch.switchMode,
             appliedIdleRes,
             cmdAfterIdle,
-            draftOv
+            draftOv,
+            agyOver5hLim,
+            agyOverWkLim,
+            agyIgnore3pLim,
+            clIgnoreFableLim,
+            blockedStandby95Apply,
+            cmdOnBlockedStandby95
           };
         })(${JSON.stringify(JSON.stringify(p49Snap))})`);
 
@@ -18094,6 +18173,17 @@ async function main() {
         assert.strictEqual(res49.cmdAfterIdle?.accountId, 'antigravity:standby-agy@example.com');
         assert.strictEqual(res49.cmdAfterIdle?.targetDeviceId, 'host-49', '#49: accountSwitch must carry resolved host targetDeviceId');
         assert.strictEqual(res49.draftOv?.accountId, 'antigravity:standby-agy@example.com');
+        assert.strictEqual(res49.agyOver5hLim.overFailoverThreshold, true, '#49: 95% 5hr session must trip failover threshold');
+        assert.strictEqual(res49.agyOver5hLim.eligibleSwitchTarget, false);
+        assert.strictEqual(res49.agyOverWkLim.overFailoverThreshold, true, '#49: 99% weekly must trip failover threshold');
+        assert.strictEqual(res49.agyOverWkLim.eligibleSwitchTarget, false);
+        assert.strictEqual(res49.agyIgnore3pLim.overFailoverThreshold, false, '#49: 94% session / 98% weekly with 99/100% 3P must stay eligible');
+        assert.strictEqual(res49.agyIgnore3pLim.eligibleSwitchTarget, true);
+        assert.strictEqual(res49.clIgnoreFableLim.overFailoverThreshold, false, '#49: Claude Fable 100% must stay ignored');
+        assert.strictEqual(res49.clIgnoreFableLim.eligibleSwitchTarget, true);
+        assert.strictEqual(res49.blockedStandby95Apply?.switchedAccountImmediately, false, '#49: applyModelRecommendation must refuse switching to standby at 95% 5hr');
+        assert.strictEqual(res49.blockedStandby95Apply?.stagedAccountId, '', '#49: blocked standby must not stage blocked accountId');
+        assert.strictEqual(res49.cmdOnBlockedStandby95, null, '#49: blocked standby must not dispatch accountSwitch');
 
         console.log('[PASS] Adversarial #49: v139 Phase 1 Deterministic Cross-Account & Prompt Scoring Engine verified');
       } finally {
