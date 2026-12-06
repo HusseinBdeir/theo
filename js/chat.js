@@ -8303,15 +8303,29 @@
     return true;
   }
 
+  let recUiPointerTimer = 0;
+
   function bindRecUiPointerGuard(el) {
     if (!el || el.dataset.recPointerBound) return;
     el.dataset.recPointerBound = '1';
     el.addEventListener('pointerdown', () => {
       recUiPointerDown = true;
+      clearTimeout(recUiPointerTimer);
+      recUiPointerTimer = setTimeout(() => {
+        recUiPointerTimer = 0;
+        if (!recUiPointerDown) return;
+        recUiPointerDown = false;
+        if (recUiPendingSync) {
+          recUiPendingSync = false;
+          syncComposerRecommendationUi();
+        }
+      }, 5000);
     });
     if (!window.__theoRecPointerReleaseBound) {
       window.__theoRecPointerReleaseBound = true;
       const release = () => {
+        clearTimeout(recUiPointerTimer);
+        recUiPointerTimer = 0;
         if (!recUiPointerDown) return;
         recUiPointerDown = false;
         if (recUiPendingSync) {
@@ -8321,6 +8335,8 @@
       };
       window.addEventListener('pointerup', release, true);
       window.addEventListener('pointercancel', release, true);
+      window.addEventListener('blur', release, true);
+      window.addEventListener('contextmenu', release, true);
     }
   }
 
@@ -8354,7 +8370,7 @@
     }, Math.max(0, Number(delayMs || 0)));
   }
 
-  function syncComposerRecommendationUi() {
+  function syncComposerRecommendationUi(opts = {}) {
     const cardEl = S.$('composer-recommend-card');
     const stripEl = S.$('composer-mismatch-strip');
     if (!cardEl && !stripEl) return;
@@ -8391,6 +8407,7 @@
     const voiceBusy = Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing);
     const hasSlashTrigger = /^\s*\/(plan|boost|goal|opus-)\b/i.test(trimmed) && trimmed.length >= 6;
     const isCardOpen = Boolean(activeRecommendCardState.open);
+    if (opts.onlyOpenPanels && !isCardOpen) return;
     const shouldCheckMismatch = !isCardOpen && !voiceBusy && (trimmed.length >= 24 || hasSlashTrigger);
 
     if (!isCardOpen && !shouldCheckMismatch) {
@@ -8459,7 +8476,7 @@
 
       const canUseHere = Boolean(rec.suggestNewSession && rec.inPlaceRecommendation);
       const canSendAnyway = Boolean(activeRecommendCardState.fromMetaPrompt && trimmed);
-      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}`).join(',')}`;
+      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}:${a.isBusyBlocked ? 1 : 0}${a.atFailoverLimit ? 1 : 0}${a.isActiveAccount ? 1 : 0}`).join(',')}`;
       if (sig !== lastRenderedRecommendCardSig) {
         const primaryActionLabel = fmt.actionLabel === 'Use' ? 'Apply' : fmt.actionLabel;
         cardEl.innerHTML = `
@@ -8509,7 +8526,7 @@
       lastRenderedRecommendCardSig = '';
     }
 
-    if (!stripEl) return;
+    if (opts.onlyOpenPanels || !stripEl) return;
     if (!rec.shouldHintInComposer || !fmt.available) {
       if (!stripEl.hidden) stripEl.hidden = true;
       if (lastRenderedMismatchSig !== '') {
@@ -9647,7 +9664,7 @@
     dismissPhasePlanForSession(S.prefs.selectedThreadId);
   }
 
-  function updateComposerActionButton() {
+  function updateComposerActionButton(opts = {}) {
     const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
@@ -9697,7 +9714,9 @@
     syncComposerQueuedStrip();
     syncComposerPlanStrip();
     syncComposerPromptSuggestions();
-    syncComposerRecommendationUi();
+    if (!opts?.skipRecSync) {
+      syncComposerRecommendationUi();
+    }
   }
 
   async function stopActiveSession(explicitId = '') {
@@ -11480,13 +11499,9 @@
           if (applied?.applied) {
             hideComposerRecommendCard();
             syncComposerRecommendationUi();
-            const fmtApplied = S.formatModelRecommendationText?.(recNow, { forceInPlace: mode === 'inplace' });
-            S.showToast?.(
-              applied.openedNewSession
-                ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
-                : `Switched to ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
-            );
           }
+          const toastMsg = S.formatModelApplyToast?.(applied, recNow, { forceInPlace: mode === 'inplace' });
+          if (toastMsg) S.showToast?.(toastMsg);
           return;
         }
         const pickAcctBtn = ev.target.closest('[data-rec-card-pick-acct]');
@@ -11502,16 +11517,18 @@
             modelId: pickAcctBtn.getAttribute('data-rec-acct-model') || '',
             effort: pickAcctBtn.getAttribute('data-rec-acct-effort') || ''
           };
-          const applied = S.applyModelRecommendation?.(pickTarget, { carryDraft: true });
+          const applied = S.applyModelRecommendation?.(pickTarget, {
+            carryDraft: true,
+            requireAccountSwitch: true
+          });
           if (applied?.applied) {
             hideComposerRecommendCard();
             syncComposerRecommendationUi();
-            S.showToast?.(
-              applied.openedNewSession
-                ? `Opened new chat on ${applied.config?.displayLabel || 'selected account'}`
-                : `Switched to ${matchedComp?.targetLabel || 'account'} · ${applied.config?.displayLabel || ''}`
-            );
           }
+          const toastMsg = S.formatModelApplyToast?.(applied, null, {
+            targetLabel: `${matchedComp?.targetLabel || 'account'} · ${applied?.config?.displayLabel || pickTarget?.modelLabel || ''}`
+          });
+          if (toastMsg) S.showToast?.(toastMsg);
           return;
         }
         return;
@@ -11548,13 +11565,9 @@
           });
           if (applied?.applied) {
             syncComposerRecommendationUi();
-            const fmtApplied = S.formatModelRecommendationText?.(recNow);
-            S.showToast?.(
-              applied.openedNewSession
-                ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
-                : `Switched to ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
-            );
           }
+          const toastMsg = S.formatModelApplyToast?.(applied, recNow);
+          if (toastMsg) S.showToast?.(toastMsg);
           return;
         }
         return;
@@ -11658,7 +11671,7 @@
         inp.setSelectionRange(nextPos, nextPos);
       }
       slashPopoverActiveIdx = 0;
-      updateComposerActionButton();
+      updateComposerActionButton({ skipRecSync: true });
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
     };
@@ -11823,7 +11836,7 @@
       el.style.height = 'auto';
       el.style.height = `${Math.min(132, el.scrollHeight)}px`;
       slashPopoverActiveIdx = 0;
-      updateComposerActionButton();
+      updateComposerActionButton({ skipRecSync: true });
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
       if (!String(el.value || '').trim()) {
@@ -11831,6 +11844,10 @@
         recUiSyncTimer = 0;
         syncComposerRecommendationUi();
       } else {
+        const modPopOpen = Boolean(S.$('model-picker-popover') && !S.$('model-picker-popover').hidden);
+        if (activeRecommendCardState.open || modPopOpen) {
+          syncComposerRecommendationUi({ onlyOpenPanels: true });
+        }
         scheduleComposerRecommendationSync(250);
       }
     });

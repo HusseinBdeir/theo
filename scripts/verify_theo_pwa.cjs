@@ -25392,6 +25392,13 @@ async function main() {
           }
           await new Promise((r) => setTimeout(r, 40));
           const recAfterPrompt = document.getElementById('model-picker-rec')?.textContent || '';
+          document.getElementById('btn-model-picker-recommend')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const popClosedByCompare = document.getElementById('model-picker-popover')?.hidden === true;
+          const cardOpenedByCompare = document.getElementById('composer-recommend-card')?.hidden === false;
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
           window.__theoLastQuarantinedCmd = null;
           document.querySelector('#model-picker-rec [data-apply-model-rec]')?.click();
           await new Promise((r) => setTimeout(r, 40));
@@ -25402,12 +25409,25 @@ async function main() {
             inp.value = '';
             inp.dispatchEvent(new Event('input', { bubbles: true }));
           }
-          return { popOpen, recVisible, recOutsideBody, recText, recAfterPrompt, popClosedAfterUse, labelAfterUse, cmdSwitch };
+          return {
+            popOpen,
+            recVisible,
+            recOutsideBody,
+            recText,
+            recAfterPrompt,
+            popClosedByCompare,
+            cardOpenedByCompare,
+            popClosedAfterUse,
+            labelAfterUse,
+            cmdSwitch
+          };
         })()`);
         assert.strictEqual(surf1.popOpen, true);
         assert.strictEqual(surf1.recVisible, true, '#model-picker-rec must be visible at top of model picker');
         assert.strictEqual(surf1.recOutsideBody, true, '#model-picker-rec must stay sibling above #model-picker-body');
         assert.ok(surf1.recAfterPrompt.includes('Work (Antigravity)') && surf1.recAfterPrompt.includes('Orchestrator (Carbon)'), surf1.recAfterPrompt);
+        assert.strictEqual(surf1.popClosedByCompare, true, 'Compare button must close model picker popover');
+        assert.strictEqual(surf1.cardOpenedByCompare, true, 'Compare button must open #composer-recommend-card');
         assert.strictEqual(surf1.popClosedAfterUse, true, 'Clicking Use in #model-picker-rec must close popover');
         assert.strictEqual(surf1.labelAfterUse, 'Orchestrator (Carbon)', `Expected Orchestrator (Carbon), got ${surf1.labelAfterUse}`);
         assert.strictEqual(surf1.cmdSwitch?.action, 'accountSwitch');
@@ -25462,11 +25482,62 @@ async function main() {
           await new Promise((r) => setTimeout(r, 35));
           const closedAfterApply = Boolean(cardEl && cardEl.hidden);
 
+          // Test blocked standby pick refuses account switch without misleading toast
+          const stBusyTest = window.__theoTestWs.getState();
+          const claudeBusyRow = {
+            id: 'p67-surf2-busy-cl',
+            provider: 'claude',
+            title: 'Busy Claude Gate',
+            status: 'working',
+            deviceId: 'host-67',
+            open: true,
+            at: Date.now()
+          };
+          stBusyTest.rows.push(claudeBusyRow);
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#composer-recommend-card [data-rec-card-pick-acct="claude:hbdeir22@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const cardStayedOpenOnBusyPick = Boolean(cardEl && !cardEl.hidden);
+          const busyPickToast =
+            Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '';
+          const cmdOnBusyPick = window.__theoLastQuarantinedCmd;
+          stBusyTest.rows = stBusyTest.rows.filter((r) => r.id !== 'p67-surf2-busy-cl');
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+
+          // Healthy standby row click switches account & closes card
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          document.querySelector('#composer-recommend-card [data-rec-card-pick-acct="claude:hbdeir22@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const closedAfterHealthyAcctPick = Boolean(cardEl && cardEl.hidden);
+          const cmdOnHealthyPick = window.__theoLastQuarantinedCmd;
+
+          // Command Palette 'Recommend Account & Model for Prompt' opens #composer-recommend-card
+          document.getElementById('open-cmd-palette')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const cmdSearch = document.getElementById('cmd-input');
+          if (cmdSearch) {
+            cmdSearch.value = 'Recommend Account';
+            cmdSearch.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('[data-cmd-act="recommend"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const cmdPaletteOpenedCard = Boolean(cardEl && !cardEl.hidden);
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+
           // Now verify "Send as prompt" escape hatch actually dispatches
           inp.value = 'which model should I use for this VAT migration?';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
           await new Promise((r) => setTimeout(r, 30));
+          window.__theoLastQuarantinedCmd = null;
           document.querySelector('#composer-recommend-card [data-rec-card-send-anyway="1"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
           const cmdAfterSendAnyway = window.__theoLastQuarantinedCmd;
@@ -25485,6 +25556,12 @@ async function main() {
             launchpadOpenedCard,
             launchpadSelectedPill,
             closedAfterApply,
+            cardStayedOpenOnBusyPick,
+            busyPickToast,
+            cmdOnBusyPick,
+            closedAfterHealthyAcctPick,
+            cmdOnHealthyPick,
+            cmdPaletteOpenedCard,
             cmdAfterSendAnyway
           };
         })()`);
@@ -25501,6 +25578,13 @@ async function main() {
         assert.strictEqual(surf2.launchpadOpenedCard, true, 'Launchpad Recommend chip must open #composer-recommend-card');
         assert.strictEqual(surf2.launchpadSelectedPill, true, 'Already-selected match should show Selected pill');
         assert.strictEqual(surf2.closedAfterApply, true);
+        assert.strictEqual(surf2.cardStayedOpenOnBusyPick, true, 'Blocked busy standby pick must keep recommend card open');
+        assert.ok(/running/i.test(surf2.busyPickToast) && !/^Switched to\b/i.test(surf2.busyPickToast), `Expected honest busy explanation toast, got: ${surf2.busyPickToast}`);
+        assert.strictEqual(surf2.cmdOnBusyPick, null, 'Blocked busy standby pick must not fire accountSwitch');
+        assert.strictEqual(surf2.closedAfterHealthyAcctPick, true, 'Healthy standby pick must apply and close card');
+        assert.strictEqual(surf2.cmdOnHealthyPick?.action, 'accountSwitch');
+        assert.strictEqual(surf2.cmdOnHealthyPick?.accountId, 'claude:hbdeir22@example.com');
+        assert.strictEqual(surf2.cmdPaletteOpenedCard, true, 'Command Palette Recommend item must open #composer-recommend-card');
         assert.strictEqual(surf2.cmdAfterSendAnyway?.type, 'send', 'Send as prompt must dispatch the prompt');
 
         // 4. Surface 3: Debounced 250ms #composer-mismatch-strip + selection preservation + Dismiss + New Chat draft carry + PIN lock + 320px overflow
@@ -25533,10 +25617,17 @@ async function main() {
           inp.value = longText;
           inp.setSelectionRange(7, 13);
           inp.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 340));
+          await new Promise((r) => setTimeout(r, 80));
+          const debounceNotBypassed = Boolean(stripEl && stripEl.hidden);
+          await new Promise((r) => setTimeout(r, 250));
           const shownOnMismatch = Boolean(stripEl && !stripEl.hidden);
           const stripText = stripEl?.textContent || '';
           const selPreserved = inp.selectionStart === 7 && inp.selectionEnd === 13 && document.activeElement === inp;
+
+          // Pointer-hold guard must defer during pointerdown and unlock on contextmenu without wedging
+          stripEl?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+          window.dispatchEvent(new Event('contextmenu', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 20));
 
           // Dismiss hides for that signature and stays hidden on further typing
           document.querySelector('#composer-mismatch-strip [data-mismatch-dismiss]')?.click();
@@ -25547,10 +25638,11 @@ async function main() {
           await new Promise((r) => setTimeout(r, 320));
           const stayedHiddenAfterDismiss = Boolean(stripEl && stripEl.hidden);
 
-          return { idleHidden, shortHidden, shownOnMismatch, stripText, selPreserved, hiddenAfterDismiss, stayedHiddenAfterDismiss };
+          return { idleHidden, shortHidden, debounceNotBypassed, shownOnMismatch, stripText, selPreserved, hiddenAfterDismiss, stayedHiddenAfterDismiss };
         })()`);
         assert.strictEqual(surf3Pre.idleHidden, true, '#composer-mismatch-strip must be hidden when idle');
         assert.strictEqual(surf3Pre.shortHidden, true, '#composer-mismatch-strip must stay hidden below 24 chars');
+        assert.strictEqual(surf3Pre.debounceNotBypassed, true, '#composer-mismatch-strip must stay hidden before 250ms debounce expires');
         assert.strictEqual(surf3Pre.shownOnMismatch, true, '#composer-mismatch-strip must appear after 250ms debounce on mismatch');
         assert.strictEqual(surf3Pre.selPreserved, true, 'Debounced mismatch strip must never clobber composer focus or caret selection');
         assert.strictEqual(surf3Pre.hiddenAfterDismiss, true);
@@ -25572,6 +25664,29 @@ async function main() {
           const shownForPlan = Boolean(stripEl && !stripEl.hidden);
           const overflow320Strip = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
 
+          // Check 320x568 #model-picker-rec + #composer-recommend-card + [data-rec-card-apply="inplace"] (Use here)
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const overflow320PickerRec = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.getElementById('btn-model-picker-recommend')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const overflow320Card = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          const hasUseHereBtn = Boolean(document.querySelector('#composer-recommend-card [data-rec-card-apply="inplace"]'));
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="inplace"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const stayedInPlaceAfterUseHere = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === 'p67-mid-agy';
+
+          // Reset current thread model back to low flash so mismatch strip returns for PIN + New Chat carry test
+          window.__theoTestWs.getModelRecommenderApi().setSessionModelConfig({
+            provider: 'antigravity',
+            modelId: 'gemini-3.8-flash',
+            effort: 'low',
+            persistProviderDefault: false
+          });
+          inp.value = draftText + ' v2';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 340));
+
           const pinOverlay = document.getElementById('pin-overlay');
           if (pinOverlay) pinOverlay.hidden = false;
           document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
@@ -25589,6 +25704,10 @@ async function main() {
           return {
             shownForPlan,
             overflow320Strip,
+            overflow320PickerRec,
+            overflow320Card,
+            hasUseHereBtn,
+            stayedInPlaceAfterUseHere,
             stillOldThreadWhenPin,
             afterApplyThread,
             carriedDraftText,
@@ -25599,9 +25718,13 @@ async function main() {
         })()`);
         assert.strictEqual(surf3Mobile.shownForPlan, true);
         assert.strictEqual(surf3Mobile.overflow320Strip, 0, '320x568 with mismatch strip must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.overflow320PickerRec, 0, '320x568 with #model-picker-rec must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.overflow320Card, 0, '320x568 with #composer-recommend-card must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.hasUseHereBtn, true, 'Use here button must render when cross-provider New Chat is suggested');
+        assert.strictEqual(surf3Mobile.stayedInPlaceAfterUseHere, true, 'Use here must keep active session instead of opening __new__');
         assert.strictEqual(surf3Mobile.stillOldThreadWhenPin, true, 'PIN lock must block #composer-mismatch-strip apply');
         assert.strictEqual(surf3Mobile.afterApplyThread, '__new__', 'Exhausted mid-session recommendation must open __new__ when cross-provider wins');
-        assert.strictEqual(surf3Mobile.carriedDraftText, '/plan VAT FIFO migration ledger architecture audit', 'New Chat switch must carry typed draft text');
+        assert.strictEqual(surf3Mobile.carriedDraftText, '/plan VAT FIFO migration ledger architecture audit v2', 'New Chat switch must carry typed draft text');
         assert.strictEqual(surf3Mobile.oldHasDraft, false, 'Old session must not keep a duplicate stale draft after carrying it to New Chat');
         assert.strictEqual(surf3Mobile.overflow320After, 0, '320x568 after New Chat carry must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.titleCount, 0, '0 native [title] attributes allowed');

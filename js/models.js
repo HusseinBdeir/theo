@@ -1618,9 +1618,10 @@
           ? (hostBusy.claudeBusyIds || []).length || 1
           : (hostBusy.antigravityBusyIds || []).length || 1;
       const provWord = busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
-      const remWord = busySkipped.remainingPct !== null ? `${busySkipped.remainingPct}%` : 'more';
+      const remPhrase =
+        busySkipped.remainingPct !== null ? `${busySkipped.remainingPct}% left` : 'unprobed quota';
       const onAcct = activeBusyAcct?.displayName ? ` on ${activeBusyAcct.displayName}` : '';
-      busyNote = `${busySkipped.accountLabel} ${provWord} has ${remWord} left, but ${busyCount} ${provWord} ${busyCount === 1 ? 'chat is' : 'chats are'} running${onAcct} right now.`;
+      busyNote = `${busySkipped.accountLabel} ${provWord} has ${remPhrase}, but ${busyCount} ${provWord} ${busyCount === 1 ? 'chat is' : 'chats are'} running${onAcct} right now.`;
     }
 
     const headline = `Use ${targetSummary}: ${fitPhrase}.`;
@@ -1798,14 +1799,8 @@
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
-        if (applied?.applied) {
-          const fmtApplied = formatModelRecommendationText(recNow);
-          S.showToast?.(
-            applied.openedNewSession
-              ? `Opened new chat on ${fmtApplied?.targetSummary || applied.config?.displayLabel || 'recommended model'}`
-              : `Model set to ${fmtApplied?.targetSummary || applied.config?.displayLabel || ''}`
-          );
-        }
+        const toastMsg = formatModelApplyToast(applied, recNow);
+        if (toastMsg) S.showToast?.(toastMsg);
       }
       return true;
     }
@@ -3033,6 +3028,43 @@
         target.switchMode === 'new_session_stage'
     );
 
+    const liveBusy = inspectHostBusySessions();
+    const providerBusyNow =
+      cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
+    const matchedAcct = target.accountId
+      ? getSignedInProviderAccounts(cleanProv).find((a) => a.id === target.accountId) || null
+      : null;
+    const liveFailover = matchedAcct ? inspectAccountFailoverLimits(matchedAcct) : null;
+    const isAtFailover = Boolean(
+      target.atFailoverLimit ||
+        (target.isStandbyAccount && liveFailover && liveFailover.overFailoverThreshold)
+    );
+    const isUnprobed = Boolean(
+      target.unprobedStandby || (target.isStandbyAccount && liveFailover && !liveFailover.known)
+    );
+    const targetBlockedByFailover = isAtFailover || isUnprobed;
+    const explicitBlockedReason =
+      target.isStandbyAccount && opts.requireAccountSwitch
+        ? isAtFailover
+          ? 'limit'
+          : isUnprobed
+            ? 'unprobed'
+            : providerBusyNow
+              ? 'busy'
+              : ''
+        : '';
+    if (explicitBlockedReason) {
+      return {
+        applied: false,
+        target,
+        config: null,
+        switchedAccountImmediately: false,
+        accountSwitchBlockedReason: explicitBlockedReason,
+        stagedAccountId: '',
+        openedNewSession: false
+      };
+    }
+
     if (needNewSession && !curIsNew) {
       if (opts.carryDraft && typeof S.enterNewSessionCarryingDraft === 'function') {
         S.enterNewSessionCarryingDraft(cleanProv, { preserveOpusRoute: true });
@@ -3048,24 +3080,15 @@
       }
     }
 
-    const liveBusy = inspectHostBusySessions();
-    const providerBusyNow =
-      cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
-    const matchedAcct = target.accountId
-      ? getSignedInProviderAccounts(cleanProv).find((a) => a.id === target.accountId) || null
-      : null;
-    const liveFailover = matchedAcct ? inspectAccountFailoverLimits(matchedAcct) : null;
-    const targetBlockedByFailover = Boolean(
-      target.atFailoverLimit ||
-        target.unprobedStandby ||
-        (target.isStandbyAccount && liveFailover && !liveFailover.eligibleSwitchTarget)
-    );
+    const switchModeStr = String(target.switchMode || '');
+    const allowsImmediateSwitch =
+      !switchModeStr || switchModeStr === 'immediate' || switchModeStr === 'new_session_immediate';
     const immediateSwitch = Boolean(
       target.isStandbyAccount &&
         target.accountId &&
         !providerBusyNow &&
         !targetBlockedByFailover &&
-        (target.switchMode === 'immediate' || target.switchMode === 'new_session_immediate')
+        allowsImmediateSwitch
     );
     if (immediateSwitch) {
       applyAccountSwitchOptimistically(cleanProv, target.accountId, liveBusy.deviceId);
@@ -3080,14 +3103,57 @@
       accountId: willStageAcct ? target.accountId : ''
     });
 
+    const deferredReason =
+      target.isStandbyAccount && !immediateSwitch
+        ? isAtFailover
+          ? 'limit'
+          : isUnprobed
+            ? 'unprobed'
+            : providerBusyNow
+              ? 'busy'
+              : 'deferred'
+        : '';
     return {
       applied: true,
       target,
       config: cfg,
       switchedAccountImmediately: immediateSwitch,
+      accountSwitchBlockedReason: deferredReason,
       stagedAccountId: willStageAcct ? target.accountId : '',
       openedNewSession: Boolean(needNewSession && !curIsNew)
     };
+  }
+
+  function formatModelApplyToast(applied, recOrCand = null, opts = {}) {
+    if (!applied) return '';
+    if (!applied.applied) {
+      const r = applied.accountSwitchBlockedReason;
+      if (r === 'limit') return 'Cannot switch: standby account is at failover limit';
+      if (r === 'unprobed') return 'Cannot switch: standby quota unprobed (refresh in Pulse first)';
+      if (r === 'busy') return 'Cannot switch standby account while another chat is running';
+      return '';
+    }
+    const fmt =
+      recOrCand && Array.isArray(recOrCand.candidates)
+        ? formatModelRecommendationText(recOrCand, { forceInPlace: Boolean(opts.forceInPlace) })
+        : null;
+    const modelLabel = applied.config?.displayLabel || applied.target?.modelLabel || 'model';
+    if (applied.accountSwitchBlockedReason) {
+      const note =
+        applied.accountSwitchBlockedReason === 'busy'
+          ? 'standby account waits while a chat is running'
+          : applied.accountSwitchBlockedReason === 'unprobed'
+            ? 'standby quota unprobed'
+            : 'standby account unavailable';
+      return `${applied.openedNewSession ? 'Opened new chat' : 'Model set'} (${modelLabel}) on active account; ${note}`;
+    }
+    const summary =
+      fmt?.targetSummary ||
+      opts.targetLabel ||
+      modelLabel;
+    return applied.openedNewSession
+      ? `Opened new chat on ${summary}`
+      : `Switched to ${summary}`;
   }
 
   function resolveBestOpusPoolRoute(workloadId = 'cross-check') {
@@ -3296,6 +3362,7 @@
     applyOpusWorkloadRoute,
     classifyPromptIntent,
     extractAccountPoolSnapshot,
+    formatModelApplyToast,
     formatModelRecommendationText,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
