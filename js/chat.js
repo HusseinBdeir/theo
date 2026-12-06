@@ -8697,11 +8697,17 @@
     `^(?:${PH_OPEN_WORDS}|open (?:work|tasks?))(?: (?:items?|questions?|issues?|points?|risks?|work|tasks?|checks?|gates?|steps?|actions?))?(?: for [A-Za-z ]{1,24})?(?: ?\\([^()]{0,60}\\))?$`,
     'i'
   );
+  // "could" only as "could do" / "could add": "What I could not verify" is a list of what is left, not of ideas.
+  // A list of options is a choice put to the owner, not an idea to build, and is not marked open anyway.
   const PH_SKIP_SECTION_RE =
-    /\b(?:suggest\w*|ideas?|improvements?|propos\w*|recommend\w*|lateral|next steps?|backlog|enhancements?|optional|nice[- ]to[- ]have|future|later|parked|follow[- ]?ups?|stretch|could|consider\w*|alternatives?|options?)\b/i;
-  // An item or plan line that itself proposes something is dropped wherever it stands.
+    /\b(?:suggest\w*|ideas?|improvements?|propos\w*|recommend\w*|lateral|next steps?|backlog|enhancements?|optional|nice[- ]to[- ]have|future|later|parked|follow[- ]?ups?|stretch|could (?:also )?(?:do|add)|consider\w*)\b/i;
+  // An item or plan line that itself proposes something is dropped wherever it stands. "Performance improvements"
+  // as a phase's subject, or a backlog merely named, is plan text.
   const PH_IDEA_ITEM_RE =
-    /\b(?:suggest\w*|ideas?|improvements?|propos\w*|recommend\w*|lateral|backlog|enhancements?|nice[- ]to[- ]have|stretch goals?|not built|could (?:also )?add|consider adding|follow[- ]?up ideas?)\b|\boptional ?:/i;
+    /\b(?:suggest\w*|ideas?|suggested improvements?|improvement ideas?|propos\w*|recommend\w*|lateral|(?:added|logged|parked) (?:to|in) (?:the )?backlog|backlog ideas?|enhancements?|nice[- ]to[- ]have|stretch goals?|not built|could (?:also )?add|consider adding|follow[- ]?up ideas?)\b|\boptional ?:/i;
+  // A title that reports what was not checked ("What I could not verify", "Not tested on a phone").
+  const PH_OPEN_TITLE_EXTRA_RE =
+    /\b(?:could not|couldn['’]t|did not|didn['’]t|was unable to|wasn['’]t able to|unable to) (?:verify|check|test|run|confirm|reproduce)\b|\bnot (?:yet )?(?:verified|tested)\b/i;
   const PH_PLAN_WORD_RE = /\b(?:phases?|waves?|stages?|milestones?|sprints?)\b/i;
   const PH_NONE_VALUE_RE = /^(?:0|none|nothing|n\/a|no|zero|nil)\b/i;
 
@@ -8751,7 +8757,8 @@
       .replace(/:$/, '')
       .trim();
     if (PH_SKIP_SECTION_RE.test(h)) return 'skip';
-    return PH_OPEN_SECTION_RE.test(h) && !PH_PLAN_WORD_RE.test(h) ? 'open' : 'none';
+    if (PH_PLAN_WORD_RE.test(h)) return 'none';
+    return PH_OPEN_SECTION_RE.test(h) || PH_OPEN_TITLE_EXTRA_RE.test(h) ? 'open' : 'none';
   }
 
   // One line of a message read as a unit line of `labelLower` ("## Phase 2: Title", "- **Phase 2** Title",

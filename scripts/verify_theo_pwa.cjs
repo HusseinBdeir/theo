@@ -24121,6 +24121,11 @@ async function main() {
             r2PlainInside: H.openItems('### Not verified\\n- iOS check\\n\\n**Suggested improvements (Hard Rule 18):**\\n1. **Lag dashboard** - adds a chart\\nWhy it helps: replicas drift.\\n2. **Key rotation** - rotate staging keys weekly'),
             r2NoOpenHeading: H.openItems('**Ideas**\\nTwo things worth doing next:\\n- [ ] lag chart\\n- [ ] weekly key rotation'),
             r2LabelThenPara: H.openItems('Suggested improvements:\\n1. Lag dashboard\\nThis adds a chart.\\n- [ ] weekly key rotation'),
+            // Round 3: real open items are not lost to over-broad idea words.
+            r3CouldNot: H.openItems('What I could not verify:\\n- iOS layout on a device\\n- [ ] Rotate staging key'),
+            r3NotVerifiedParen: H.openItems('### Not verified (could not reach the host)\\n- iOS layout on a device'),
+            r3Options: H.openItems('Two options came up:\\n- A\\n- B\\n\\n❌ verify_mfg timed out\\nBlocked: DNS approval'),
+            r3PerfPhase: H.excerpt('## Phase 1: Ledger\\n- l\\n## Phase 2: Speed\\n- Performance improvements for the ledger\\n- trim the backlog of stale rows\\n## Phase 3: Cutover', 'Phase', '2'),
             r2LaterLines: H.excerpt('## Phase 1: Ledger\\n- l\\n## Phase 2: Billing\\n- copy rows\\n- Later: lag chart\\n- Future: weekly rotation\\n## Phase 3: Cutover', 'Phase', '2'),
             longEx,
             longMs
@@ -24142,6 +24147,10 @@ async function main() {
         assert.deepStrictEqual(ideas65.r2NoOpenHeading, [], JSON.stringify(ideas65));
         assert.deepStrictEqual(ideas65.r2LabelThenPara, [], JSON.stringify(ideas65));
         assert.strictEqual(ideas65.r2LaterLines, '- copy rows', JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r3CouldNot, ['iOS layout on a device', '[ ] Rotate staging key'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r3NotVerifiedParen, ['iOS layout on a device'], JSON.stringify(ideas65));
+        assert.deepStrictEqual(ideas65.r3Options, ['❌ verify_mfg timed out', 'Blocked: DNS approval'], JSON.stringify(ideas65));
+        assert.strictEqual(ideas65.r3PerfPhase, '- Performance improvements for the ledger\n- trim the backlog of stale rows', JSON.stringify(ideas65));
         assert.strictEqual(ideas65.longEx, '', JSON.stringify(ideas65.longEx));
         assert.ok(ideas65.longMs < 50, `a 59k-space line must stay linear: ${ideas65.longMs} ms`);
 
@@ -24184,7 +24193,7 @@ async function main() {
           fs.mkdirSync(process.env.THEO_PHASE_HANDOFF_SHOT_DIR, { recursive: true });
           await evalJs(`(() => { const i = document.getElementById('composer-input'); if (i) { i.style.height = 'auto'; i.style.height = Math.min(420, i.scrollHeight) + 'px'; } return true; })()`);
           const shot65 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-          fs.writeFileSync(path.join(process.env.THEO_PHASE_HANDOFF_SHOT_DIR, 'phase-handoff-desktop.png'), Buffer.from(shot65.data, 'base65'));
+          fs.writeFileSync(path.join(process.env.THEO_PHASE_HANDOFF_SHOT_DIR, 'phase-handoff-desktop.png'), Buffer.from(shot65.data, 'base64'));
         }
 
         // 3. The insert keeps the owner's own text and refuses a missing or doubled anchor.
