@@ -105,6 +105,8 @@
     { id: 'xhigh', label: 'XHigh', desc: 'Maximum extended reasoning budget' }
   ];
 
+  const THINKING_EFFORT_SHORT = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH' };
+
   const CHEVRON_DOWN_SVG = `<svg class="ui-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg>`;
   const CHEVRON_RIGHT_SVG = `<svg class="ui-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.5L9.5 8L6 11.5"/></svg>`;
   const CHECK_MARK_SVG = `<svg class="vs-model-check-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`;
@@ -162,6 +164,18 @@
     return '';
   }
 
+  let optimisticSwitchedAgyAcctId = '';
+  let optimisticSwitchedAgyAtCatalogTs = 0;
+
+  function doesLiveAgyCatalogMatchAccount(acctEntry) {
+    return Boolean(
+      acctEntry?.active &&
+        (!optimisticSwitchedAgyAcctId ||
+          acctEntry.id !== optimisticSwitchedAgyAcctId ||
+          Number(liveAntigravityCatalog.updatedAt || 0) > optimisticSwitchedAgyAtCatalogTs)
+    );
+  }
+
   function ingestLiveAntigravityCatalog(catObj) {
     if (!catObj || typeof catObj !== 'object' || !Array.isArray(catObj.models)) return;
     const nextAt = Number(catObj.updatedAt || 0);
@@ -172,6 +186,9 @@
       liveAntigravityCatalog.models.length > 0
     ) {
       return;
+    }
+    if ((nextAt || Date.now()) > optimisticSwitchedAgyAtCatalogTs) {
+      optimisticSwitchedAgyAcctId = '';
     }
     const cleanModels = [];
     const byAlias = new Map();
@@ -1156,12 +1173,17 @@
     }
 
     const cleanAcctId = String(accountId || '').trim();
-    if (isNewDraft && persistProviderDefault === false) {
+    const prevDraftAcctId =
+      isNewDraft && S.newDraftModelOverride?.provider === cleanProv
+        ? String(S.newDraftModelOverride.accountId || '').trim()
+        : '';
+    const effDraftAcctId = cleanAcctId || prevDraftAcctId;
+    if (isNewDraft && (persistProviderDefault === false || effDraftAcctId)) {
       S.newDraftModelOverride = {
         provider: cleanProv,
         modelId: nextModelId || current.modelId || defaultMod.id,
         effort: nextEffort,
-        ...(cleanAcctId ? { accountId: cleanAcctId } : {})
+        ...(effDraftAcctId ? { accountId: effDraftAcctId } : {})
       };
     } else {
       if (isNewDraft) S.newDraftModelOverride = null;
@@ -1184,12 +1206,17 @@
     const nowAt = Date.now();
     const targetTid = !isNewDraft ? String(targetTidArg || S.prefs.selectedThreadId || '').trim() : '';
     if (targetTid && targetTid !== '__new__') {
+      const prevThreadAcctId =
+        S.prefs.threadModelConfig[targetTid]?.provider === cleanProv
+          ? String(S.prefs.threadModelConfig[targetTid]?.accountId || '').trim()
+          : '';
+      const effThreadAcctId = cleanAcctId || prevThreadAcctId;
       S.prefs.threadModelConfig[targetTid] = {
         modelId: nextModelId,
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
         effort: nextEffort,
         provider: cleanProv,
-        ...(cleanAcctId ? { accountId: cleanAcctId } : {}),
+        ...(effThreadAcctId ? { accountId: effThreadAcctId } : {}),
         updatedAt: nowAt
       };
       const keys = Object.keys(S.prefs.threadModelConfig);
@@ -1282,7 +1309,7 @@
     const rect = trigger.getBoundingClientRect();
     const vw = Math.max(280, window.innerWidth || 1280);
     const vh = Math.max(320, window.innerHeight || 800);
-    const menuW = Math.min(280, vw - 16);
+    const menuW = Math.min(340, vw - 16);
     const clampedLeft = Math.max(8, Math.min(Math.round(rect.left), vw - menuW - 8));
     modPop.style.width = `${menuW}px`;
     modPop.style.left = `${clampedLeft}px`;
@@ -1300,6 +1327,218 @@
     }
   }
 
+  const PICKER_GROUP_SPECS = [
+    { id: 'orchestrator', title: 'Orchestrator (Auto Plan + Execute)' },
+    { id: 'frontier', title: 'Frontier Reasoning' },
+    { id: 'fast', title: 'Fast & Sweeps' }
+  ];
+
+  function classifyPickerModelGroup(provKey, modelEntry) {
+    const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
+    const tagMeta = `${modelEntry?.tagTitle || ''} ${modelEntry?.badge || ''}`.toLowerCase();
+    if (
+      Boolean(modelEntry?.isNeon) ||
+      /\b(neon|fable)\b/.test(idLbl) ||
+      /\bneon\b/.test(tagMeta) ||
+      /leaving\s+soon|deprecated|retiring/.test(tagMeta)
+    ) {
+      return 'secondary';
+    }
+    if (Boolean(modelEntry?.isOrchestrator || /orchestrator/.test(idLbl))) {
+      return 'orchestrator';
+    }
+    if (/\b(flash|fast[- ]lite|haiku|sonnet|gpt[-_\s]*oss)\b/.test(idLbl)) {
+      return 'fast';
+    }
+    return 'frontier';
+  }
+
+  function resolveModelPickerQuotaPct(provKey, modelEntry, selectedAcct, acctPools) {
+    if (!modelEntry) return null;
+    if (provKey === 'antigravity') {
+      if (
+        typeof modelEntry.quotaRemainingFraction === 'number' &&
+        Number.isFinite(modelEntry.quotaRemainingFraction) &&
+        (!selectedAcct || doesLiveAgyCatalogMatchAccount(selectedAcct))
+      ) {
+        return Math.max(0, Math.min(100, Math.round(modelEntry.quotaRemainingFraction * 100)));
+      }
+      if (modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
+        return null;
+      }
+      return acctPools?.[resolveModelSubPoolKey('antigravity', modelEntry)]?.remainingPct ?? null;
+    }
+    if (/\bfable\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
+      return null;
+    }
+    return acctPools?.[resolveModelSubPoolKey('claude', modelEntry)]?.remainingPct ?? null;
+  }
+
+  function resolvePickerSelectedAccount(provKey, isNewDraft, activeRow) {
+    const accts = getSignedInProviderAccounts(provKey);
+    if (!accts.length) return null;
+    const stagedId = isNewDraft
+      ? S.newDraftModelOverride?.provider === provKey
+        ? String(S.newDraftModelOverride.accountId || '').trim()
+        : ''
+      : activeRow?.id && S.prefs?.threadModelConfig?.[activeRow.id]?.provider === provKey
+        ? String(S.prefs.threadModelConfig[activeRow.id].accountId || '').trim()
+        : '';
+    if (stagedId) {
+      const hit = accts.find((a) => a.id === stagedId);
+      if (hit) return hit;
+    }
+    return accts.find((a) => a.active) || accts[0] || null;
+  }
+
+  function renderModelPickerAccounts(cleanProv, modelCfg) {
+    const acctEl = S.$('model-picker-accounts');
+    const titleEl = S.$('model-popover-title');
+    if (!acctEl) return;
+    const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+    const activeRow = !isNewDraft
+      ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+      : null;
+    const nowMs = Date.now();
+    const hostBusy = inspectHostBusySessions();
+
+    const resolveAccountPillMeta = (acct) => {
+      const pools = extractAccountPoolSnapshot(acct, nowMs);
+      const failover = inspectAccountFailoverLimits(acct, nowMs);
+      const pct =
+        acct.provider === 'claude'
+          ? pools.claudeOpus?.remainingPct ?? pools.claudeSonnet?.remainingPct ?? null
+          : pools.carbonHydrogen?.remainingPct ?? pools.argon?.remainingPct ?? pools.thirdParty?.remainingPct ?? null;
+      const provShort = acct.provider === 'claude' ? 'Claude' : 'AGY';
+      const provFull = acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const isBusy = Boolean(
+        !acct.active &&
+          ((acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
+            (acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+      );
+      const statusSuffix = failover.overFailoverThreshold
+        ? ' Limit'
+        : !acct.active && acct.unprobed
+          ? ' Unprobed'
+          : pct !== null
+            ? ` ${pct}%`
+            : '';
+      const pillText = `${acct.displayName} · ${provShort}${statusSuffix}`;
+      const toneCls =
+        failover.overFailoverThreshold || (pct !== null && pct <= 10)
+          ? ' is-crit'
+          : (pct !== null && pct <= 25) || isBusy
+            ? ' is-low'
+            : '';
+      const tipText = failover.overFailoverThreshold
+        ? `${acct.displayName} (${provFull}): at failover limit`
+        : !acct.active && acct.unprobed
+          ? `${acct.displayName} (${provFull}): standby quota unprobed`
+          : isBusy
+            ? `${acct.displayName} (${provFull}): busy chat running on host`
+            : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''})`;
+      return { pct, provShort, isBusy, pillText, toneCls, tipText };
+    };
+
+    const renderAccountPillHtml = (acct, selectedId) => {
+      const meta = resolveAccountPillMeta(acct);
+      const isSel = Boolean(selectedId && acct.id === selectedId);
+      return `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></button>`;
+    };
+
+    if (isNewDraft) {
+      const agyAccts = getSignedInProviderAccounts('antigravity');
+      const claudeAccts = getSignedInProviderAccounts('claude');
+      const orderMap = getOrderedAccountSortMap();
+      const allAccts = [...agyAccts, ...claudeAccts]
+        .map((a, idx) => ({ a, idx }))
+        .sort((x, y) => {
+          const ix = orderMap.has(x.a.id) ? orderMap.get(x.a.id) : 1000 + x.idx;
+          const iy = orderMap.has(y.a.id) ? orderMap.get(y.a.id) : 1000 + y.idx;
+          return ix !== iy ? ix - iy : x.idx - y.idx;
+        })
+        .map((x) => x.a);
+
+      if (titleEl) {
+        titleEl.textContent = allAccts.length > 0 ? 'Account & Model' : cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      }
+      if (!allAccts.length) {
+        acctEl.hidden = true;
+        acctEl.innerHTML = '';
+        return;
+      }
+      const selectedAcct = resolvePickerSelectedAccount(cleanProv, true, null);
+      const selectedId = selectedAcct?.id || '';
+      const pillsHtml = allAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
+      acctEl.hidden = false;
+      acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Registered accounts">${pillsHtml}</div>`;
+      return;
+    }
+
+    if (titleEl) {
+      titleEl.textContent = cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+    }
+    const sameProvAccts = getSignedInProviderAccounts(cleanProv);
+    const curAcct = resolvePickerSelectedAccount(cleanProv, false, activeRow);
+    const subKey = resolveModelSubPoolKey(
+      cleanProv,
+      modelCfg?.modelEntry || { id: modelCfg?.modelId || '', label: modelCfg?.displayLabel || '' }
+    );
+    const curPools = curAcct ? extractAccountPoolSnapshot(curAcct, nowMs) : null;
+    const curMeta = curAcct ? resolveAccountPillMeta(curAcct) : null;
+    const curSubRem = curPools?.[subKey]?.remainingPct ?? curMeta?.pct ?? null;
+    const poolName = formatPoolShortLabel(subKey);
+    const curFailover = curAcct ? inspectAccountFailoverLimits(curAcct, nowMs) : null;
+    const curToneCls =
+      curFailover?.overFailoverThreshold || (curSubRem !== null && curSubRem <= 10)
+        ? ' is-crit'
+        : curSubRem !== null && curSubRem <= 25
+          ? ' is-low'
+          : '';
+
+    const rec = lastPickerRecResult;
+    const crossWin = rec?.crossAccountRecommendation || rec?.recommended || null;
+    const otherWins = Boolean(
+      crossWin &&
+        !crossWin.atFailoverLimit &&
+        !crossWin.unprobedStandby &&
+        !crossWin.exhausted &&
+        !crossWin.switchBlockedByBusy &&
+        !crossWin.switchDeferredByBusy &&
+        (crossWin.provider !== cleanProv || (curAcct && crossWin.accountId !== curAcct.id))
+    );
+
+    if (!curAcct && !otherWins) {
+      acctEl.hidden = true;
+      acctEl.innerHTML = '';
+      return;
+    }
+
+    const parts = [];
+    if (sameProvAccts.length > 1) {
+      const selectedId = curAcct?.id || '';
+      const pillsHtml = sameProvAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
+      parts.push(`<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
+    }
+    if (curAcct) {
+      const provShort = cleanProv === 'claude' ? 'Claude' : 'AGY';
+      const statusText = `${curAcct.displayName} · ${provShort}${curSubRem !== null ? ` · ${poolName} ${curSubRem}% left` : ''}`;
+      parts.push(
+        `<div class="vs-model-session-acct-status${curToneCls}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[cleanProv] || ''}</span><span class="vs-model-session-acct-txt tabular">${S.esc(statusText)}</span></div>`
+      );
+    }
+    if (otherWins) {
+      const winProvShort = crossWin.provider === 'claude' ? 'Claude' : 'AGY';
+      const winRem = crossWin.remainingPct !== null ? ` ${crossWin.remainingPct}%` : '';
+      parts.push(
+        `<button type="button" class="vs-model-acct-newchat-btn" data-picker-newchat-rec="1" data-micro-tip="Start a new chat on the recommended account and carry your draft">+ New chat on ${S.esc(`${crossWin.accountLabel} · ${winProvShort}${winRem}`)}</button>`
+      );
+    }
+
+    acctEl.hidden = false;
+    acctEl.innerHTML = parts.join('');
+  }
+
   function renderModelPickerPopover(provKey, modelCfg) {
     const bodyEl = S.$('model-picker-body');
     const titleEl = S.$('model-popover-title');
@@ -1309,7 +1548,14 @@
     if (titleEl) {
       titleEl.textContent = cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
-    const effortOrder = ['xhigh', 'high', 'medium', 'low'];
+    const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+    const activeRow = !isNewDraft
+      ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+      : null;
+    const selectedAcct = resolvePickerSelectedAccount(cleanProv, isNewDraft, activeRow);
+    const acctPools = selectedAcct ? extractAccountPoolSnapshot(selectedAcct, Date.now()) : null;
+
+    const effortOrder = ['low', 'medium', 'high', 'xhigh'];
     const tagClassFor = (txt) => {
       const l = String(txt || '').toLowerCase();
       if (l.includes('leaving')) return ' tag-leaving';
@@ -1318,67 +1564,69 @@
       if (l.includes('notice') || l.includes('neon')) return ' tag-notice';
       return '';
     };
-    const familyGroupsHtml = catalog
-      .map((m, famIdx) => {
-        const tagTxt = String(
-          m.tagTitle ||
-            (cleanProv === 'antigravity'
-              ? m.id.includes('flash')
-                ? 'Fast'
-                : m.badge === 'Live' || m.badge === 'Recommended'
-                  ? m.badge
-                  : ''
-              : m.badge) ||
-            ''
-        ).trim();
-        const tagHtml = tagTxt ? `<span class="vs-model-item-tag${tagClassFor(tagTxt)}">${S.esc(tagTxt)}</span>` : '';
-        const quotaPct =
-          typeof m.quotaRemainingFraction === 'number' && Number.isFinite(m.quotaRemainingFraction)
-            ? Math.max(0, Math.min(100, Math.round(m.quotaRemainingFraction * 100)))
-            : null;
-        const quotaCls = quotaPct == null ? '' : quotaPct <= 10 ? ' is-crit' : quotaPct <= 25 ? ' is-low' : '';
-        const quotaBarHtml =
-          quotaPct == null
-            ? ''
-            : `<span class="vs-model-quota${quotaCls}" aria-hidden="true"><span class="vs-model-quota-bar"><i style="width:${quotaPct}%"></i></span><span class="vs-model-quota-pct tabular">${quotaPct}%</span></span>`;
-        const quotaAttr =
-          quotaPct != null
-            ? ` data-micro-tip="Quota remaining: ${quotaPct}%"`
-            : '';
-        const modelSupportsEff =
-          m.supportsEffort !== false && (!Array.isArray(m.efforts) || m.efforts.length > 0);
-        if (!modelSupportsEff) {
-          const isSel = m.id === modelCfg.modelId;
-          return `${famIdx > 0 ? '<div class="vs-model-menu-sep" role="separator"></div>' : ''}
-            <button type="button" role="menuitemradio" aria-checked="${isSel ? 'true' : 'false'}" class="vs-model-menu-item${isSel ? ' active' : ''}" data-select-model-combo="${S.esc(`${m.id}:`)}" data-select-ai-model="${S.esc(m.id)}" data-model-prov="${cleanProv}"${quotaAttr}>
-              <span class="vs-model-item-check">${isSel ? CHECK_MARK_SVG : ''}</span>
-              <span class="vs-model-item-name">${S.esc(m.label)}</span>
-              ${quotaBarHtml}
-              ${tagHtml}
-            </button>
-          `;
-        }
-        const mEffs = Array.isArray(m.efforts) && m.efforts.length ? m.efforts : ['low', 'medium', 'high'];
-        const visibleEffs = effortOrder.filter((e) => mEffs.includes(e));
-        const rowsHtml = visibleEffs
-          .map((effId) => {
-            const effObj =
-              THINKING_EFFORT_LEVELS.find((e) => e.id === effId) || THINKING_EFFORT_LEVELS[2];
-            const isSel = m.id === modelCfg.modelId && effObj.id === modelCfg.effort;
-            const isPrimaryFamilyMatch = effObj.id === modelCfg.effort;
-            return `
-              <button type="button" role="menuitemradio" aria-checked="${isSel ? 'true' : 'false'}" class="vs-model-menu-item${isSel ? ' active' : ''}" data-select-model-combo="${S.esc(`${m.id}:${effObj.id}`)}"${isPrimaryFamilyMatch ? ` data-select-ai-model="${S.esc(m.id)}"` : ''} data-model-prov="${cleanProv}"${quotaAttr}>
-                <span class="vs-model-item-check">${isSel ? CHECK_MARK_SVG : ''}</span>
-                <span class="vs-model-item-name">${S.esc(`${m.label} (${effObj.label})`)}</span>
-                ${quotaBarHtml}
-                ${tagHtml}
-              </button>
-            `;
-          })
-          .join('');
-        return `${famIdx > 0 ? '<div class="vs-model-menu-sep" role="separator"></div>' : ''}${rowsHtml}`;
-      })
-      .join('');
+
+    const renderModelRowHtml = (m, isSecondary = false) => {
+      const tagTxt = String(
+        m.tagTitle ||
+          (cleanProv === 'antigravity'
+            ? m.id.includes('flash')
+              ? 'Fast'
+              : m.badge === 'Live' || m.badge === 'Recommended'
+                ? m.badge
+                : ''
+            : m.badge) ||
+          ''
+      ).trim();
+      const tagHtml = tagTxt ? `<span class="vs-model-item-tag${tagClassFor(tagTxt)}">${S.esc(tagTxt)}</span>` : '';
+      const quotaPct = resolveModelPickerQuotaPct(cleanProv, m, selectedAcct, acctPools);
+      const quotaCls = quotaPct == null ? '' : quotaPct <= 10 ? ' is-crit' : quotaPct <= 25 ? ' is-low' : '';
+      const quotaBarHtml =
+        quotaPct == null
+          ? ''
+          : `<span class="vs-model-quota${quotaCls}" aria-hidden="true"><span class="vs-model-quota-bar"><i style="width:${quotaPct}%"></i></span><span class="vs-model-quota-pct tabular">${quotaPct}%</span></span>`;
+      const quotaAttr = quotaPct != null ? ` data-micro-tip="Quota remaining: ${quotaPct}%"` : '';
+      const modelSupportsEff =
+        m.supportsEffort !== false && (!Array.isArray(m.efforts) || m.efforts.length > 0);
+
+      if (!modelSupportsEff) {
+        const isSel = m.id === modelCfg.modelId;
+        return `<button type="button" role="menuitemradio" aria-checked="${isSel ? 'true' : 'false'}" class="vs-model-menu-item vs-model-single-btn${isSel ? ' active' : ''}${isSecondary ? ' is-secondary-model' : ''}" data-select-model-combo="${S.esc(`${m.id}:`)}" data-select-ai-model="${S.esc(m.id)}" data-model-prov="${cleanProv}"${quotaAttr}><span class="vs-model-item-check">${isSel ? CHECK_MARK_SVG : ''}</span><span class="vs-model-item-name">${S.esc(m.label)}</span>${tagHtml}${quotaBarHtml}</button>`;
+      }
+
+      const mEffs = Array.isArray(m.efforts) && m.efforts.length ? m.efforts : ['low', 'medium', 'high'];
+      const visibleEffs = effortOrder.filter((e) => mEffs.includes(e));
+      const isFamSel = m.id === modelCfg.modelId;
+      const chipsHtml = visibleEffs
+        .map((effId) => {
+          const effObj =
+            THINKING_EFFORT_LEVELS.find((e) => e.id === effId) || THINKING_EFFORT_LEVELS[2];
+          const isChipSel = isFamSel && effObj.id === modelCfg.effort;
+          const shortLbl = THINKING_EFFORT_SHORT[effObj.id] || effObj.label;
+          return `<button type="button" role="menuitemradio" aria-checked="${isChipSel ? 'true' : 'false'}" aria-label="${S.esc(`${m.label} (${effObj.label})`)}" class="vs-model-menu-item vs-model-eff-chip${isChipSel ? ' active' : ''}" data-select-model-combo="${S.esc(`${m.id}:${effObj.id}`)}" data-model-prov="${cleanProv}" data-micro-tip="${S.esc(`${m.label} (${effObj.label})`)}">${S.esc(shortLbl)}</button>`;
+        })
+        .join('');
+
+      return `<div class="vs-model-family-row${isFamSel ? ' active' : ''}${isSecondary ? ' is-secondary-model' : ''}"><button type="button" class="vs-model-family-btn${isFamSel ? ' active' : ''}" data-select-ai-model="${S.esc(m.id)}" data-model-prov="${cleanProv}"${quotaAttr}><span class="vs-model-item-check">${isFamSel ? CHECK_MARK_SVG : ''}</span><span class="vs-model-item-name">${S.esc(m.label)}</span>${tagHtml}${quotaBarHtml}</button><div class="vs-model-inline-efforts" role="group" aria-label="${S.esc(`${m.label} thinking level`)}">${chipsHtml}</div></div>`;
+    };
+
+    const grouped = { orchestrator: [], frontier: [], fast: [], secondary: [] };
+    for (const m of catalog) {
+      grouped[classifyPickerModelGroup(cleanProv, m)].push(m);
+    }
+
+    const groupBlocks = [];
+    for (const spec of PICKER_GROUP_SPECS) {
+      const items = grouped[spec.id];
+      if (!items.length) continue;
+      const rows = items.map((m) => renderModelRowHtml(m, false)).join('');
+      groupBlocks.push(`<div class="vs-model-group-hdr">${S.esc(spec.title)}</div>${rows}`);
+    }
+    const secondaryItems = grouped.secondary;
+    let familyGroupsHtml = groupBlocks.join('<div class="vs-model-menu-sep" role="separator"></div>');
+    if (secondaryItems.length) {
+      const secRows = secondaryItems.map((m) => renderModelRowHtml(m, true)).join('');
+      familyGroupsHtml += `${familyGroupsHtml ? '<div class="vs-model-menu-sep vs-model-secondary-sep" role="separator"></div>' : ''}<div class="vs-model-group-hdr is-secondary">Legacy &amp; Experimental</div>${secRows}`;
+    }
 
     const showEffortBar = modelCfg?.supportsEffort !== false;
     const activeInCatalog = catalog.some((m) => m.id === modelCfg.modelId);
@@ -1409,6 +1657,7 @@
       <div class="vs-model-menu-list">${familyGroupsHtml}</div>
       ${effortFooterHtml}
     `;
+    lastPickerRenderMeta = { provKey: cleanProv, modelCfg };
     renderModelPickerRecommendation(cleanProv);
   }
 
@@ -1725,6 +1974,7 @@
   }
 
   let lastPickerRecResult = null;
+  let lastPickerRenderMeta = null;
 
   function renderModelPickerRecommendation(provKey = '') {
     const recEl = S.$('model-picker-rec');
@@ -1741,6 +1991,9 @@
     if (!fmt.available) {
       recEl.hidden = true;
       recEl.innerHTML = '';
+      if (lastPickerRenderMeta) {
+        renderModelPickerAccounts(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
+      }
       return rec;
     }
     recEl.hidden = false;
@@ -1757,10 +2010,112 @@
       <div class="vs-model-rec-target">${S.esc(fmt.targetSummary)}</div>
       <div class="vs-model-rec-reason">${S.esc(fmt.reason)}</div>
     `;
+    if (lastPickerRenderMeta) {
+      renderModelPickerAccounts(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
+    }
     return rec;
   }
 
   function handleModelRecGlobalClick(e, modPop) {
+    const pickerAcctBtn = e?.target?.closest?.('[data-picker-select-account]');
+    if (pickerAcctBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const acctId = String(pickerAcctBtn.dataset.pickerSelectAccount || '').trim();
+      const prov = pickerAcctBtn.dataset.pickerAcctProv === 'claude' ? 'claude' : 'antigravity';
+      const acct = getSignedInProviderAccounts(prov).find((a) => a.id === acctId);
+      if (!acct) return true;
+      const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+      const activeRow = !isNewDraft
+        ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+        : null;
+      if (!isNewDraft && activeRow && activeRow.provider !== prov) return true;
+      if (!acct.active) {
+        const failover = inspectAccountFailoverLimits(acct);
+        const liveBusy = inspectHostBusySessions();
+        if (failover.overFailoverThreshold) {
+          S.showToast?.('Cannot switch: standby account is at failover limit');
+          return true;
+        }
+        if (acct.unprobed || !failover.known) {
+          S.showToast?.('Cannot switch: standby quota unprobed (refresh in Pulse first)');
+          return true;
+        }
+        if (
+          (prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
+          (prov === 'antigravity' && liveBusy.antigravitySwitchDeferred)
+        ) {
+          S.showToast?.('Cannot switch standby account while another chat is running');
+          return true;
+        }
+        applyAccountSwitchOptimistically(prov, acct.id, liveBusy.deviceId);
+      }
+      if (isNewDraft) {
+        S.activeOpusRouteWorkload = '';
+        if (S.prefs) {
+          S.prefs.composerMode = prov === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+          S.updateComposerModePills?.();
+        }
+      }
+      setSessionModelConfig({ provider: prov, persistProviderDefault: false, accountId: acct.id });
+      if (modPop) {
+        modPop.hidden = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+        positionModelPickerPopover(S.$('composer-model-btn'));
+      }
+      S.syncComposerRecommendationUi?.();
+      S.showToast?.(`Switched to ${acct.displayName} (${prov === 'claude' ? 'Claude Code' : 'Antigravity'})`);
+      return true;
+    }
+    const newChatRecBtn = e?.target?.closest?.('[data-picker-newchat-rec]');
+    if (newChatRecBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const recNow =
+        lastPickerRecResult ||
+        recommendAccountAndModel({
+          promptText: String(S.$('composer-input')?.value || ''),
+          attachments: S.composerAttachments || []
+        });
+      const applied = applyModelRecommendation(recNow, {
+        forceNewSession: true,
+        preferNewSession: true,
+        carryDraft: true
+      });
+      modelPickerAdjustEffortOpen = false;
+      if (modPop) modPop.hidden = true;
+      S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      S.syncComposerRecommendationUi?.();
+      const toastMsg = formatModelApplyToast(applied, recNow);
+      if (toastMsg) S.showToast?.(toastMsg);
+      return true;
+    }
+    const famBtn = e?.target?.closest?.('.vs-model-family-btn[data-select-ai-model]');
+    if (famBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const mId = famBtn.dataset.selectAiModel || '';
+      const prov = famBtn.dataset.modelProv || '';
+      if (mId) {
+        const cfg = setSessionModelConfig({ modelId: mId, provider: prov });
+        modelPickerAdjustEffortOpen = false;
+        if (modPop) modPop.hidden = true;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.syncComposerRecommendationUi?.();
+        S.showToast?.(`Model set to ${cfg.displayLabel}`);
+      }
+      return true;
+    }
     const openRecCardBtn = e?.target?.closest?.('[data-open-recommend-card]');
     if (openRecCardBtn) {
       if (S.isPinLocked?.()) return true;
@@ -2236,7 +2591,7 @@
         else geminiEvals.push(ev);
       }
       // Only the active account's liveAntigravityCatalog reflects its own per-model fractions.
-      const liveFrac = acctEntry?.active ? readLiveAntigravitySubPoolFractions() : {};
+      const liveFrac = doesLiveAgyCatalogMatchAccount(acctEntry) ? readLiveAntigravitySubPoolFractions() : {};
       return {
         carbonHydrogen: buildSubPoolMetric(geminiEvals, liveFrac.carbonHydrogen ?? null, 'Gemini live quota'),
         argon: buildSubPoolMetric([...geminiEvals, ...argonEvals], liveFrac.argon ?? null, 'Argon live quota'),
@@ -2983,6 +3338,13 @@
     if (!cleanAcctId) return false;
     const provList = S.appState?.providers?.[cleanProv]?.accounts;
     if (Array.isArray(provList) && provList.some((item) => item && item.id === cleanAcctId)) {
+      if (cleanProv === 'antigravity') {
+        const prevActive = provList.find((x) => x && x.active);
+        if (prevActive && prevActive.id !== cleanAcctId) {
+          optimisticSwitchedAgyAcctId = cleanAcctId;
+          optimisticSwitchedAgyAtCatalogTs = Number(liveAntigravityCatalog.updatedAt || 0);
+        }
+      }
       for (const item of provList) {
         if (!item) continue;
         item.active = item.id === cleanAcctId;
@@ -3191,8 +3553,18 @@
         const pools = extractAccountPoolSnapshot(acct, nowMs);
         const pool = provKey === 'antigravity' ? pools.thirdParty : pools.claudeOpus;
         const rem = pool?.remainingPct ?? null;
-        // Keep unprobed standby below MIN_OPUS_HEADROOM so known active accounts win over unknown standby.
-        const effRem = rem !== null ? rem : isStandby ? 5 : provKey === 'antigravity' ? 50 : 40;
+        // Keep unprobed standby below MIN_OPUS_HEADROOM so known active accounts win over unknown standby,
+        // and demote an active account at failover limit so healthy pools win.
+        const effRem =
+          !isStandby && failover.overFailoverThreshold
+            ? 0
+            : rem !== null
+              ? rem
+              : isStandby
+                ? 5
+                : provKey === 'antigravity'
+                  ? 50
+                  : 40;
         const expiryBonus = pool?.expiringSoonHours !== null ? (pool.expiringSoonHours <= 3 ? 14 : 7) : 0;
         const planBonus = acct.planMultiplier >= 20 ? 5 : acct.planMultiplier >= 10 ? 3 : 0;
         const activeBonus = acct.active ? 2 : 0;
@@ -3249,6 +3621,8 @@
       provider = 'claude';
     } else if (effClRem < MIN_OPUS_HEADROOM && effAgyRem >= MIN_OPUS_HEADROOM) {
       provider = 'antigravity';
+    } else if (effAgyRem < MIN_OPUS_HEADROOM && effClRem < MIN_OPUS_HEADROOM) {
+      provider = effClRem > effAgyRem ? 'claude' : 'antigravity';
     } else if (spec.id === 'propagate') {
       provider = effClRem >= 15 && effAgyRem - effClRem < 35 ? 'claude' : 'antigravity';
     } else if (spec.id === 'prose') {
@@ -3327,7 +3701,11 @@
     }
     S.activeOpusRouteWorkload = route.workloadId;
     if (typeof S.isNewSessionMode === 'function' && !S.isNewSessionMode()) {
-      S.enterNewSessionMode?.(route.provider, { preserveOpusRoute: true });
+      if (typeof S.enterNewSessionCarryingDraft === 'function') {
+        S.enterNewSessionCarryingDraft(route.provider, { preserveOpusRoute: true });
+      } else {
+        S.enterNewSessionMode?.(route.provider, { preserveOpusRoute: true });
+      }
     } else if (S.prefs) {
       S.prefs.composerMode = route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
       S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);

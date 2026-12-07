@@ -2246,7 +2246,7 @@
             .map((spec) => {
               const route = S.resolveBestOpusPoolRoute(spec.id);
               const isAct = activeOpusWorkload === spec.id;
-              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"><span>${S.esc(spec.label)}</span><span class="lp-opus-pool-tag tabular">${S.esc(route.poolBadge)}</span></button>`;
+              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"><span class="prov-glyph lp-opus-prov-ico" aria-hidden="true">${S.PROVIDER_ICONS?.[route.provider] || ''}</span><span>${S.esc(spec.label)}</span><span class="lp-opus-pool-tag tabular">${S.esc(route.poolBadge)}</span></button>`;
             })
             .join('')
         : recLaunchChipHtml;

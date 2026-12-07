@@ -25743,6 +25743,432 @@ async function main() {
       }
     }
 
+    // ---------------------------------------------------------------------------
+    // Adversarial Check #69: Model Picker Plan Phase 3 (Registered Account &
+    // Provider Switcher in #model-picker-accounts, 1 Row Per Model Family +
+    // Grouped Roles + Inline L|M|H|XH Effort Chips, Claude & AGY Quota Bars,
+    // Existing-Session + New chat on Recommended Account, Optimistic AGY Guard,
+    // Launchpad Provider Icons & Tie-Break, PIN / Busy / Unprobed / Limit / 320px)
+    // ---------------------------------------------------------------------------
+    {
+      const prevState69 = srv.mockStatePayload;
+      const now69 = Date.now();
+      const snap69 = {
+        generatedAt: new Date(now69).toISOString(),
+        device: { id: 'host-69', name: 'Workstation', online: true },
+        devices: [{ id: 'host-69', name: 'Workstation', online: true, local: true, pwaReady: { ready: true, vscodeOpen: false } }],
+        groups: [],
+        antigravityModelCatalog: {
+          source: 'live-rpc',
+          updatedAt: now69,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M667',
+          activeDefaultLabel: 'Orchestrator (Carbon)',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', slugId: 'orchestrator-carbon', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, supportsThinking: false, inClientPicker: true, sortOrder: 0, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', slugId: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 1, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M437', slugId: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'medium', inClientPicker: true, sortOrder: 2, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M438', slugId: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', inClientPicker: true, sortOrder: 3, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M528', slugId: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'xhigh', inClientPicker: true, sortOrder: 4, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M525', slugId: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 5, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M526', slugId: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'medium', inClientPicker: true, sortOrder: 6, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M527', slugId: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', inClientPicker: true, sortOrder: 7, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M318', slugId: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 8, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M319', slugId: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'medium', inClientPicker: true, sortOrder: 9, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M320', slugId: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', inClientPicker: true, sortOrder: 10, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M532', slugId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', baseLabel: 'Gemini 4 Neon', isFirstPartyGemini: true, isNeon: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 11, maxContextTokens: 512000 },
+            { modelId: 'MODEL_PLACEHOLDER_M399', slugId: 'gemini-3.5-old-high', label: 'Gemini 3.5 Legacy (High)', baseLabel: 'Gemini 3.5 Legacy', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', tagTitle: 'Leaving Soon', inClientPicker: true, sortOrder: 12, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'MODEL_PLACEHOLDER_M402', slugId: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 13, maxContextTokens: 840000, quotaRemainingFraction: 0.78 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now69,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', displayName: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', supports1m: true, contextLimit: 1000000, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', displayName: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high'], supports1m: true, contextLimit: 1000000, inClientPicker: true },
+            { modelId: 'claude-fable-5-2', label: 'Fable 5.2', displayName: 'Fable 5.2', family: 'fable', efforts: ['low', 'medium', 'high', 'xhigh'], supports1m: true, contextLimit: 1000000, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            active: true,
+            available: true,
+            account: { email: 'work69@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+            usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 12, reset: now69 + 3 * 3600000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 14, reset: now69 + 5 * 86400000 }, { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 22, reset: now69 + 5 * 86400000 }] },
+            accounts: [
+              {
+                id: 'antigravity:work69@example.com',
+                active: true,
+                available: true,
+                nickname: 'Work',
+                account: { email: 'work69@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 12, reset: now69 + 3 * 3600000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 14, reset: now69 + 5 * 86400000 }, { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 22, reset: now69 + 5 * 86400000 }] }
+              },
+              {
+                id: 'antigravity:personal69@example.com',
+                active: false,
+                available: true,
+                nickname: 'Personal',
+                account: { email: 'personal69@example.com', available: true, plan: 'Google AI Pro' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 60, reset: now69 + 3 * 3600000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 82, reset: now69 + 4 * 86400000 }, { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 80, reset: now69 + 4 * 86400000 }] }
+              }
+            ]
+          },
+          claude: {
+            active: true,
+            available: true,
+            account: { email: 'hb16@example.com', available: true, plan: 'Claude Ultra (10x)' },
+            usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 36, reset: now69 + 4 * 86400000 }] },
+            accounts: [
+              {
+                id: 'claude:hb16@example.com',
+                active: true,
+                available: true,
+                nickname: 'hb16',
+                account: { email: 'hb16@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 36, reset: now69 + 4 * 86400000 }] }
+              },
+              {
+                id: 'claude:hb22@example.com',
+                active: false,
+                available: true,
+                nickname: 'hb22',
+                account: { email: 'hb22@example.com', available: true, plan: 'Claude Max (5x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 8, reset: now69 + 6 * 86400000 }] }
+              }
+            ]
+          }
+        },
+        rows: [
+          {
+            id: 'p69-parent',
+            provider: 'antigravity',
+            title: 'Parent Phase Plan',
+            model: 'Orchestrator (Carbon)',
+            status: 'completed',
+            deviceId: 'host-69',
+            open: true,
+            at: now69 - 4000
+          },
+          {
+            id: 'p69-existing-agy',
+            provider: 'antigravity',
+            title: 'Low-Quota Active Session',
+            model: 'Gemini 4 Carbon (High)',
+            usedTokens: 45000,
+            limitTokens: 512000,
+            status: 'completed',
+            deviceId: 'host-69',
+            open: true,
+            at: now69 - 2000
+          }
+        ]
+      };
+
+      try {
+        srv.mockStatePayload = snap69;
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            theme: 'dark',
+            themeUserSet: true,
+            activeTab: 'chat',
+            desktopWorkbenchBootV92: true,
+            selectedThreadId: '__new__',
+            composerMode: 'new-antigravity',
+            newSessionParentId: 'p69-parent',
+            selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
+            selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
+            edgeAccessKey: '9'.repeat(64)
+          }));
+        })(${JSON.stringify(JSON.stringify(snap69))})`);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 600));
+
+        const p69NewSession = await evalJs(`(async () => {
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.value = 'Keep my draft across account switch';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+
+          const popTitle = document.getElementById('model-popover-title')?.textContent?.trim() || '';
+          const acctStrip = document.getElementById('model-picker-accounts');
+          const acctStripOutsideBody = Boolean(acctStrip && !document.getElementById('model-picker-body')?.contains(acctStrip));
+          const acctPills = Array.from(document.querySelectorAll('#model-picker-accounts [data-picker-select-account]')).map((b) => b.textContent.trim());
+          const groupHdrsAgy = Array.from(document.querySelectorAll('#model-picker-body .vs-model-group-hdr')).map((el) => el.textContent.trim());
+          const carbonRowsCount = document.querySelectorAll('#model-picker-body [data-select-ai-model="gemini-4-carbon"]').length;
+          const hydrogenEffChips = Array.from(document.querySelectorAll('#model-picker-body [data-select-model-combo^="gemini-4-hydrogen:"]')).map((b) => b.textContent.trim());
+          const orchHasEffChips = document.querySelectorAll('#model-picker-body [data-select-model-combo="orchestrator-carbon:"]').length === 1 && !document.querySelector('[data-select-model-combo="orchestrator-carbon:"]')?.closest('.vs-model-inline-efforts');
+          const leavingTagInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model .vs-model-item-tag.tag-leaving'));
+          const neonInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model[data-select-ai-model="gemini-4-neon"], #model-picker-body .is-secondary-model [data-select-ai-model="gemini-4-neon"]'));
+
+          // Click standby Claude pill (hb22 · Claude 92%) -> switches active Claude account, switches composer to new-claude, preserves draft + newSessionParentId, keeps picker open, renders 92% Claude quota bars (and 0 on Fable)
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#model-picker-accounts [data-picker-select-account="claude:hb22@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 45));
+          const switchClaudeCmd = window.__theoLastQuarantinedCmd;
+          const popStillOpenAfterAcctSwitch = document.getElementById('model-picker-popover')?.hidden === false;
+          const launchpadProvAfterClaude = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
+          const draftPreservedAfterAcct = document.getElementById('composer-input')?.value || '';
+          const parentPreservedAfterAcct = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
+          const claudeGroupHdrs = Array.from(document.querySelectorAll('#model-picker-body .vs-model-group-hdr')).map((el) => el.textContent.trim());
+          const opusQuotaText = document.querySelector('#model-picker-body [data-select-ai-model="claude-opus-5-5"] .vs-model-quota-pct')?.textContent?.trim() || '';
+          const fableHasQuotaBar = Boolean(document.querySelector('#model-picker-body [data-select-ai-model="claude-fable-5-2"] .vs-model-quota'));
+
+          // Click inline effort chip (claude-opus-5-5:high) -> selects model+effort, closes picker, retains staged accountId
+          document.querySelector('#model-picker-body [data-select-model-combo="claude-opus-5-5:high"]')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const popClosedAfterChip = document.getElementById('model-picker-popover')?.hidden === true;
+          const pillAfterChip = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const stagedAcctAfterChip = window.__theoTestWs.getModelRecommenderApi().getNewDraftModelOverride()?.accountId || '';
+
+          // Re-open, click Personal · AGY 18% -> optimistic Antigravity switch must show 18% on Carbon (never leak Work's 86%)
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:personal69@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const carbonQuotaAfterPersonalSwitch = document.querySelector('#model-picker-body [data-select-ai-model="gemini-4-carbon"] .vs-model-quota-pct')?.textContent?.trim() || '';
+
+          // 1-click family button (.vs-model-family-btn) -> selects model and closes picker
+          document.querySelector('#model-picker-body .vs-model-family-btn[data-select-ai-model="gemini-4-hydrogen"]')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const popClosedAfterFamilyBtn = document.getElementById('model-picker-popover')?.hidden === true;
+          const pillAfterFamilyBtn = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+
+          // Launchpad .lp-opus-prov-ico presence
+          const lpOpusProvIcons = document.querySelectorAll('.lp-opus-route-row .lp-opus-prov-ico svg').length;
+
+          return {
+            popTitle,
+            acctStripOutsideBody,
+            acctPills,
+            groupHdrsAgy,
+            carbonRowsCount,
+            hydrogenEffChips,
+            orchHasEffChips,
+            leavingTagInsideLegacy,
+            neonInsideLegacy,
+            switchClaudeCmd,
+            popStillOpenAfterAcctSwitch,
+            launchpadProvAfterClaude,
+            draftPreservedAfterAcct,
+            parentPreservedAfterAcct,
+            claudeGroupHdrs,
+            opusQuotaText,
+            fableHasQuotaBar,
+            popClosedAfterChip,
+            pillAfterChip,
+            stagedAcctAfterChip,
+            carbonQuotaAfterPersonalSwitch,
+            popClosedAfterFamilyBtn,
+            pillAfterFamilyBtn,
+            lpOpusProvIcons
+          };
+        })()`);
+
+        assert.strictEqual(p69NewSession.popTitle, 'Account & Model');
+        assert.strictEqual(p69NewSession.acctStripOutsideBody, true);
+        assert.strictEqual(p69NewSession.acctPills.length, 4, `Expected 4 account pills, got ${JSON.stringify(p69NewSession.acctPills)}`);
+        assert.deepStrictEqual(p69NewSession.groupHdrsAgy, [
+          'Orchestrator (Auto Plan + Execute)',
+          'Frontier Reasoning',
+          'Fast & Sweeps',
+          'Legacy & Experimental'
+        ]);
+        assert.strictEqual(p69NewSession.carbonRowsCount, 1, 'Gemini 4 Carbon must render 1 family row instead of stacked effort rows');
+        assert.deepStrictEqual(p69NewSession.hydrogenEffChips, ['L', 'M', 'H', 'XH']);
+        assert.strictEqual(p69NewSession.orchHasEffChips, true);
+        assert.strictEqual(p69NewSession.leavingTagInsideLegacy && p69NewSession.neonInsideLegacy, true);
+        assert.strictEqual(p69NewSession.switchClaudeCmd?.subAction, 'accountSwitch');
+        assert.strictEqual(p69NewSession.switchClaudeCmd?.accountId, 'claude:hb22@example.com');
+        assert.strictEqual(p69NewSession.popStillOpenAfterAcctSwitch, true, 'Switching account pill must keep model picker open');
+        assert.strictEqual(p69NewSession.launchpadProvAfterClaude, 'claude');
+        assert.strictEqual(p69NewSession.draftPreservedAfterAcct, 'Keep my draft across account switch');
+        assert.strictEqual(p69NewSession.parentPreservedAfterAcct, 'p69-parent');
+        assert.deepStrictEqual(p69NewSession.claudeGroupHdrs, ['Frontier Reasoning', 'Fast & Sweeps', 'Legacy & Experimental']);
+        assert.strictEqual(p69NewSession.opusQuotaText, '92%', 'Claude picker rows must show live quota bar for selected account');
+        assert.strictEqual(p69NewSession.fableHasQuotaBar, false, 'Fable must never show a fabricated Opus/Sonnet quota bar');
+        assert.strictEqual(p69NewSession.popClosedAfterChip, true);
+        assert.strictEqual(p69NewSession.pillAfterChip, 'Claude Opus 5.5 (High)');
+        assert.strictEqual(p69NewSession.stagedAcctAfterChip, 'claude:hb22@example.com', 'Effort chip pick must retain staged accountId');
+        assert.strictEqual(p69NewSession.carbonQuotaAfterPersonalSwitch, '18%', 'Optimistic Antigravity account switch must not leak Work 86% quota');
+        assert.strictEqual(p69NewSession.popClosedAfterFamilyBtn, true);
+        assert.ok(p69NewSession.pillAfterFamilyBtn.startsWith('Gemini 4 Hydrogen'), p69NewSession.pillAfterFamilyBtn);
+        assert.ok(p69NewSession.lpOpusProvIcons >= 3, 'Launchpad Opus chips must show provider icon');
+
+        // Existing session status + "+ New chat on ..." + PIN / Busy / Unprobed / Limit / 320px + Launchpad draft carry
+        const p69ExistingAndGuards = await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          // Clear previous __new__ draft before switching to existing session
+          const clrInp = document.getElementById('composer-input');
+          if (clrInp) {
+            clrInp.value = '';
+            clrInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          // Restore Work active 86% and Personal 18%, make hb22 busy/healthy for cross-provider recommendation
+          st.providers.antigravity.accounts[0].active = false;
+          st.providers.antigravity.accounts[1].active = true;
+          document.querySelector('.ide-tree-row[data-ide-open-session="p69-existing-agy"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const inp = document.getElementById('composer-input');
+          if (inp) {
+            inp.value = '/plan VAT FIFO ledger architecture audit';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 45));
+
+          const existingStatusText = document.querySelector('#model-picker-accounts .vs-model-session-acct-txt')?.textContent?.trim() || '';
+          const newChatRecText = document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.textContent?.trim() || '';
+
+          // PIN lock negative guard on account pill, newchat rec, and family btn
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          const beforePinPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:work69@example.com"]')?.click();
+          document.querySelector('#model-picker-body .vs-model-family-btn[data-select-ai-model="gemini-4-hydrogen"]')?.click();
+          document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const afterPinThread = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const afterPinPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          // Click + New chat on ... -> switches to __new__ and carries draft
+          document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.click();
+          await new Promise((r) => setTimeout(r, 45));
+          const afterRecNewThread = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const afterRecDraft = document.getElementById('composer-input')?.value || '';
+
+          // Busy / Unprobed / At-Limit standby toast guards
+          st.providers.claude.accounts.push({
+            id: 'claude:unprobed69@example.com',
+            active: false,
+            available: true,
+            nickname: 'Unprobed69',
+            account: { email: 'unprobed69@example.com', available: true, plan: 'Claude Max' },
+            usage: { allLimits: [] }
+          });
+          st.providers.claude.accounts.push({
+            id: 'claude:limit69@example.com',
+            active: false,
+            available: true,
+            nickname: 'Limit69',
+            account: { email: 'limit69@example.com', available: true, plan: 'Claude Max' },
+            usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 99, reset: Date.now() + 86400000 }] }
+          });
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#model-picker-accounts [data-picker-select-account="claude:unprobed69@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const toastUnprobed = document.getElementById('toast-stack')?.textContent || '';
+          document.querySelector('#model-picker-accounts [data-picker-select-account="claude:limit69@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const toastLimit = document.getElementById('toast-stack')?.textContent || '';
+          const blockedCmd = window.__theoLastQuarantinedCmd;
+
+          // Busy Claude chat blocks standby Claude switch
+          st.rows.push({ id: 'p69-busy-cl', provider: 'claude', title: 'Busy Claude', status: 'working', deviceId: 'host-69', open: true, at: Date.now() });
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          document.querySelector('#model-picker-accounts [data-picker-select-account="claude:hb16@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const toastBusy = document.getElementById('toast-stack')?.textContent || '';
+          st.rows = st.rows.filter((r) => r.id !== 'p69-busy-cl');
+
+          // Low-headroom tie-break in resolveBestOpusPoolRoute (both <8% -> higher % wins)
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const savedAgy = st.providers.antigravity.accounts;
+          const savedCl = st.providers.claude.accounts;
+          st.providers.antigravity.accounts = [{ id: 'a-tie', active: true, available: true, account: { email: 'a@example.com', plan: 'Google AI Pro' }, usage: { allLimits: [{ key: '3p-weekly', pool: '3p', pct: 97, reset: Date.now() + 86400000 }] } }];
+          st.providers.claude.accounts = [{ id: 'c-tie', active: true, available: true, account: { email: 'c@example.com', plan: 'Claude Pro' }, usage: { allLimits: [{ key: 'claude-weekly', pct: 94, reset: Date.now() + 86400000 }] } }];
+          const tieRoute = api.resolveBestOpusPoolRoute('cross-check');
+          st.providers.antigravity.accounts = savedAgy;
+          st.providers.claude.accounts = savedCl;
+
+          // Clear stale __new__ draft from prior + New chat action before testing Opus route carry
+          if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+
+          // applyOpusWorkloadRoute from existing session carries draft
+          document.querySelector('.ide-tree-row[data-ide-open-session="p69-existing-agy"]')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          if (inp) inp.value = 'Opus route draft carry';
+          api.applyOpusWorkloadRoute('cross-check');
+          await new Promise((r) => setTimeout(r, 35));
+          const opusCarryDraft = document.getElementById('composer-input')?.value || '';
+
+          return {
+            existingStatusText,
+            newChatRecText,
+            afterPinThread,
+            beforePinPill,
+            afterPinPill,
+            afterRecNewThread,
+            afterRecDraft,
+            toastUnprobed,
+            toastLimit,
+            blockedCmd,
+            toastBusy,
+            tieProv: tieRoute.provider,
+            opusCarryDraft
+          };
+        })()`);
+
+        assert.ok(p69ExistingAndGuards.existingStatusText.includes('Personal · AGY · Gemini 18% left'), p69ExistingAndGuards.existingStatusText);
+        assert.ok(p69ExistingAndGuards.newChatRecText.startsWith('+ New chat on hb22 · Claude'), p69ExistingAndGuards.newChatRecText);
+        assert.strictEqual(p69ExistingAndGuards.afterPinThread, 'p69-existing-agy');
+        assert.strictEqual(p69ExistingAndGuards.afterPinPill, p69ExistingAndGuards.beforePinPill);
+        assert.strictEqual(p69ExistingAndGuards.afterRecNewThread, '__new__');
+        assert.strictEqual(p69ExistingAndGuards.afterRecDraft, '/plan VAT FIFO ledger architecture audit');
+        assert.ok(p69ExistingAndGuards.toastUnprobed.includes('unprobed'), p69ExistingAndGuards.toastUnprobed);
+        assert.ok(p69ExistingAndGuards.toastLimit.includes('failover limit'), p69ExistingAndGuards.toastLimit);
+        assert.strictEqual(p69ExistingAndGuards.blockedCmd, null, 'Blocked standby switches must not dispatch accountSwitch');
+        assert.ok(p69ExistingAndGuards.toastBusy.includes('chat is running'), p69ExistingAndGuards.toastBusy);
+        assert.strictEqual(p69ExistingAndGuards.tieProv, 'claude', 'When both Opus pools <8%, higher remaining % must win');
+        assert.strictEqual(p69ExistingAndGuards.opusCarryDraft, 'Opus route draft carry');
+
+        // Narrow 320x568 viewport check with #model-picker-popover open
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
+        const p69Narrow = await evalJs(`(async () => {
+          document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          window.dispatchEvent(new Event('resize'));
+          await new Promise((r) => setTimeout(r, 30));
+          const pop = document.getElementById('model-picker-popover');
+          const r = pop?.getBoundingClientRect();
+          const clamped320 = Boolean(pop && !pop.hidden && r && r.left >= 4 && r.right <= 316 && r.bottom <= 564);
+          const overflow320 = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          const titleCount = document.querySelectorAll('[title]').length;
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          return { clamped320, overflow320, titleCount };
+        })()`);
+        assert.strictEqual(p69Narrow.clamped320, true, '320x568 redesigned #model-picker-popover must clamp cleanly');
+        assert.strictEqual(p69Narrow.overflow320, 0, '320x568 redesigned #model-picker-popover must have 0px overflow');
+        assert.strictEqual(p69Narrow.titleCount, 0, 'Zero native [title] attributes allowed');
+        console.log('[PASS] Adversarial #69: Model Picker Plan Phase 3 (cross-provider account switcher, 1-row family + inline L|M|H|XH chips, role groups, Claude & AGY quota bars, existing-session + New chat, optimistic AGY guard, Launchpad icons/tie-break, PIN/busy/unprobed/limit/320px guards) verified');
+      } finally {
+        srv.mockStatePayload = prevState69;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
