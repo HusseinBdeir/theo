@@ -3088,6 +3088,12 @@ html[data-theme="dark"] .tools-details {
   color: var(--agy);
 }
 
+.code-step-badge.kind-browser {
+  background: var(--agy-soft);
+  color: var(--steel);
+  border: 1px solid var(--steel-line);
+}
+
 .code-step-summary {
   color: var(--text-secondary);
   font-size: var(--fs-sm);
@@ -5145,6 +5151,45 @@ html[data-theme="light"] .mobile-bottom-dock {
   border-color: var(--brass);
 }
 
+.vs-q-totp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.is-totp-code {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-align: center;
+}
+
+.vs-q-paste-btn {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.vs-q-gate-preview {
+  margin: 4px 0 6px;
+}
+
+.vs-q-gate-preview .md-inline-img-card {
+  margin: 0;
+}
+
+.q-dock-gate-preview .md-inline-img {
+  max-height: 156px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
 .vs-q-actions {
   display: flex;
   align-items: center;
@@ -6281,7 +6326,8 @@ html[data-theme="light"] .code-step-badge.kind-command {
 }
 
 html[data-theme="light"] .code-step-badge.kind-search,
-html[data-theme="light"] .code-step-badge.kind-mcp {
+html[data-theme="light"] .code-step-badge.kind-mcp,
+html[data-theme="light"] .code-step-badge.kind-browser {
   color: var(--agy);
   background: var(--agy-soft);
   border-color: color-mix(in srgb, var(--agy) 22%, transparent);
@@ -8926,6 +8972,11 @@ html[data-theme="light"] .ide-group-pin-badge {
   font-weight: 500;
 }
 
+#view-chat .code-step-badge.kind-browser {
+  color: var(--steel);
+  font-weight: 500;
+}
+
 .code-step-chevron {
   font-size: var(--fs-sm);
   color: var(--text-muted);
@@ -10144,6 +10195,17 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: var(--bg-obsidian);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+}
+
+.vs-q-writein-input.is-totp-code,
+.q-dock-other.is-totp-code,
+.sb-q-other.is-totp-code {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-align: center;
 }
 
 /* Answered Question Compact 1-Line Accordion in Stream */

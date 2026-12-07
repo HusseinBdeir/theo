@@ -4277,37 +4277,7 @@
       }
       const qInput = e.target.closest('[data-q-writein-input]');
       if (qInput) {
-        const cardKey = qInput.dataset.cardKey || '';
-        const qIdx = Number(qInput.dataset.qIdx || 0);
-        const draft = S.getQuestionDraft(cardKey);
-        draft.writeInByQ[qIdx] = qInput.value;
-        const meta = S.renderedQuestionsByCardKey.get(cardKey);
-        if (meta?.sessionId) {
-          for (const [sibKey, sibMeta] of S.renderedQuestionsByCardKey.entries()) {
-            if (sibKey !== cardKey && sibMeta?.sessionId === meta.sessionId) {
-              const sibDraft = S.getQuestionDraft(sibKey);
-              sibDraft.writeInByQ[qIdx] = qInput.value;
-            }
-          }
-        }
-        document.querySelectorAll('[data-q-card]').forEach((cardEl) => {
-          const cKey = cardEl.dataset.qCard || '';
-          const cMeta = S.renderedQuestionsByCardKey.get(cKey);
-          if (cKey !== cardKey && (!meta?.sessionId || cMeta?.sessionId !== meta.sessionId)) return;
-          cardEl.querySelectorAll(`[data-q-writein-input][data-q-idx="${qIdx}"]`).forEach((inp) => {
-            if (inp !== qInput && document.activeElement !== inp && inp.value !== qInput.value) {
-              inp.value = qInput.value;
-            }
-          });
-          const cDraft = S.getQuestionDraft(cKey);
-          const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
-          const totalCount = S.countDraftSelections(cDraft, qCount);
-          const subBtn = cardEl.querySelector('[data-q-submit]');
-          if (subBtn) {
-            const cQs = cMeta?.questions || meta?.questions || [];
-            subBtn.textContent = S.questionSubmitLabel(cQs, totalCount, cardEl.classList.contains('sb-q-card'));
-          }
-        });
+        S.handleQuestionWriteInInput(qInput);
       }
     });
 
@@ -5065,67 +5035,16 @@
         return;
       }
 
+      const qPasteBtn = e.target.closest('[data-q-paste-totp]');
+      if (qPasteBtn) {
+        await S.handleQuestionTotpPaste(qPasteBtn);
+        return;
+      }
+
       // 0. Interactive VS Code Question & Recommendation Card Actions
       const qOptBtn = e.target.closest('[data-q-opt-toggle]');
       if (qOptBtn) {
-        haptic(10);
-        const cardKey = qOptBtn.dataset.cardKey || '';
-        const qIdx = Number(qOptBtn.dataset.qIdx || 0);
-        const optIdx = String(qOptBtn.dataset.optIdx || '0');
-        const draft = S.getQuestionDraft(cardKey);
-        const meta = S.renderedQuestionsByCardKey.get(cardKey);
-        const qObj = meta?.questions?.[qIdx];
-        const isMulti = Boolean(qObj?.isMultiSelect);
-
-        if (!draft.selectedByQ[qIdx]) {
-          draft.selectedByQ[qIdx] = new Set();
-        }
-        const selSet = draft.selectedByQ[qIdx];
-        if (isMulti) {
-          if (selSet.has(optIdx)) selSet.delete(optIdx);
-          else selSet.add(optIdx);
-        } else {
-          if (selSet.has(optIdx) && selSet.size === 1) {
-            selSet.clear();
-          } else {
-            selSet.clear();
-            selSet.add(optIdx);
-          }
-        }
-
-        // Mirror selection across sibling question cards (sidebar / dock / chat stream) for the same session
-        if (meta?.sessionId) {
-          for (const [sibKey, sibMeta] of S.renderedQuestionsByCardKey.entries()) {
-            if (sibKey !== cardKey && sibMeta?.sessionId === meta.sessionId) {
-              const sibDraft = S.getQuestionDraft(sibKey);
-              sibDraft.selectedByQ[qIdx] = new Set(selSet);
-            }
-          }
-        }
-
-        document.querySelectorAll('[data-q-card]').forEach((cardEl) => {
-          const cKey = cardEl.dataset.qCard || '';
-          const cMeta = S.renderedQuestionsByCardKey.get(cKey);
-          if (cKey !== cardKey && (!meta?.sessionId || cMeta?.sessionId !== meta.sessionId)) return;
-          const blockEl = cardEl.querySelector(`[data-q-block="${qIdx}"]`) || cardEl;
-          blockEl.querySelectorAll(`[data-q-opt-toggle][data-q-idx="${qIdx}"]`).forEach((btn) => {
-            const idx = String(btn.dataset.optIdx || '');
-            const active = selSet.has(idx);
-            btn.classList.toggle('is-selected', active);
-            btn.classList.toggle('selected', active);
-            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-            const chk = btn.querySelector('.vs-q-check');
-            if (chk) chk.textContent = active ? '✓' : '';
-          });
-          const cDraft = S.getQuestionDraft(cKey);
-          const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
-          const totalCount = S.countDraftSelections(cDraft, qCount);
-          const subBtn = cardEl.querySelector('[data-q-submit]');
-          if (subBtn) {
-            const cQs = cMeta?.questions || meta?.questions || [];
-            subBtn.textContent = S.questionSubmitLabel(cQs, totalCount, cardEl.classList.contains('sb-q-card'));
-          }
-        });
+        S.handleQuestionOptToggle(qOptBtn);
         return;
       }
 

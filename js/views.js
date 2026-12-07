@@ -1451,6 +1451,7 @@
                     provider: provKey,
                     approvalId: a.approvalId || a.sessionId,
                     selector: a.selector || '',
+                    previewImagePath: a.previewImagePath || '',
                     sessionTitle: a.title || 'Session',
                     showInspectBtn: true,
                     questions: qList
@@ -1484,6 +1485,7 @@
             })
             .join('');
         }
+        S.hydrateChatInlineImages?.(listEl);
       }
     }
 

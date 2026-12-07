@@ -27185,6 +27185,456 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #72: Browser · <Action> Step Cards & Cold-Gate Helper
+    // -------------------------------------------------------------------------
+    {
+      const prevState72 = srv.mockStatePayload;
+      const prevThreadHandler72 = srv.mockThreadHandler;
+      const now72 = Date.now();
+      const gateShotPath72 = 'C:/Users/hbdei/.theo/task-previews/sess-72/coldgate_local_ok.png';
+      const gateQuestionText72 = 'Enter the 6-digit Authenticator code to sign in to isabisystems.com/app/';
+      const gateQuestionObj72 = {
+        header: 'Auth Code',
+        question: gateQuestionText72,
+        multiSelect: false,
+        previewImagePath: gateShotPath72,
+        options: [
+          { id: 'push', label: 'Send Push Approval', description: 'Send authenticator push' },
+          { id: 'skip', label: 'Skip sign-in', description: 'Pause without signing in' }
+        ]
+      };
+      const mkGatePending72 = (aid) => ({
+        stepIndex: 4,
+        approvalId: aid,
+        isToolPermission: false,
+        previewImagePath: gateShotPath72,
+        questionText: gateQuestionText72,
+        options: ['Send Push Approval', 'Skip sign-in'],
+        questions: [gateQuestionObj72]
+      });
+      const mkGateApproval72 = (aid, sid, title) => ({
+        id: aid,
+        approvalId: aid,
+        sessionId: sid,
+        title,
+        provider: 'claude',
+        toolName: 'Auth Code',
+        detail: gateQuestionText72,
+        isToolPermission: false,
+        previewImagePath: gateShotPath72,
+        options: ['Send Push Approval', 'Skip sign-in'],
+        questions: [gateQuestionObj72],
+        kind: 'question',
+        createdAt: now72 - 15000
+      });
+      const thrMap72 = {
+        's72-gate': {
+          id: 's72-gate',
+          provider: 'claude',
+          title: 'ISABI Cold-Gate Login',
+          model: 'Claude Opus 4.6',
+          messages: [
+            { id: 'u72-1', role: 'user', text: 'Sign into isabisystems.com/app/ and check receivables', toolCalls: [] },
+            {
+              id: 'a72-1',
+              role: 'assistant',
+              text: 'Reached the Authenticator gate on ISABI Systems. Enter the 6-digit code below to continue.\n\n![Authenticator Gate](file:///C:/Users/hbdei/.theo/task-previews/sess-72/coldgate_local_ok.png)',
+              previewImagePath: gateShotPath72,
+              toolCalls: [
+                {
+                  name: 'read_file',
+                  kind: 'read',
+                  label: 'Read',
+                  file: 'auth.js',
+                  relPath: 'isabi-app/js/auth.js',
+                  summary: 'isabi-app/js/auth.js',
+                  arguments: { Path: 'isabi-app/js/auth.js' }
+                },
+                {
+                  name: 'mcp__chrome-devtools__navigate_page',
+                  kind: 'browser',
+                  label: 'Browser · Navigate',
+                  target: 'https://isabisystems.com/app/',
+                  summary: 'https://isabisystems.com/app/',
+                  arguments: { type: 'url', url: 'https://isabisystems.com/app/' }
+                },
+                {
+                  name: 'mcp__chrome-devtools__take_screenshot',
+                  kind: 'browser',
+                  label: 'Browser · Screenshot',
+                  file: 'coldgate_local_ok.png',
+                  relPath: gateShotPath72,
+                  summary: 'coldgate_local_ok.png',
+                  arguments: { filePath: gateShotPath72 }
+                },
+                {
+                  name: 'mcp__chrome-devtools__click',
+                  kind: 'browser',
+                  label: 'Browser · Click',
+                  target: '#auth-submit',
+                  summary: '#auth-submit',
+                  arguments: { selector: '#auth-submit' }
+                },
+                {
+                  name: 'mcp__chrome-devtools__fill',
+                  kind: 'browser',
+                  label: 'Browser · Fill',
+                  target: '#totp-input',
+                  summary: '#totp-input · ••••••',
+                  arguments: { selector: '#totp-input', value: '482915' }
+                }
+              ],
+              questionPrompt: mkGatePending72('direct-q-72-gate')
+            }
+          ]
+        },
+        's72-gate-only': {
+          id: 's72-gate-only',
+          provider: 'claude',
+          title: 'ISABI Gate Only',
+          model: 'Claude Opus 4.6',
+          messages: [
+            { id: 'u72-2', role: 'user', text: 'Open ISABI Admin', toolCalls: [] },
+            {
+              id: 'a72-2',
+              role: 'assistant',
+              text: 'Waiting for your Authenticator code.',
+              toolCalls: [],
+              questionPrompt: mkGatePending72('direct-q-72-only')
+            }
+          ]
+        }
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: [
+          {
+            id: 's72-gate',
+            title: 'ISABI Cold-Gate Login',
+            provider: 'claude',
+            folder: 'bhfirms/isabi',
+            model: 'Claude Opus 4.6',
+            status: 'waiting',
+            dot: 'waiting',
+            open: true,
+            unread: false,
+            at: now72 - 10000,
+            pendingQuestion: mkGatePending72('direct-q-72-gate')
+          },
+          {
+            id: 's72-gate-only',
+            title: 'ISABI Gate Only',
+            provider: 'claude',
+            folder: 'bhfirms/isabi',
+            model: 'Claude Opus 4.6',
+            status: 'waiting',
+            dot: 'waiting',
+            open: true,
+            unread: false,
+            at: now72 - 20000,
+            pendingQuestion: mkGatePending72('direct-q-72-only')
+          }
+        ],
+        approvals: [
+          mkGateApproval72('direct-q-72-gate', 's72-gate', 'ISABI Cold-Gate Login'),
+          mkGateApproval72('direct-q-72-only', 's72-gate-only', 'ISABI Gate Only')
+        ],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 4 Carbon'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap72[sp.get('id')] || null;
+      const waitCond72 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #72 timeout: ${label}`);
+      };
+      const shotDir72 = process.env.THEO_COLDGATE_SHOT_DIR || '';
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 200));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 's72-gate',
+            openEditorTabs: ['s72-gate', 's72-gate-only'],
+            customBridgeUrl: location.origin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap72)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond72(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond72(`document.querySelectorAll('#chat-stream .code-step-card[data-step-kind="browser"]').length === 4`, '4 browser step cards');
+        await waitCond72(`Boolean(document.querySelector('#chat-question-dock .q-dock-gate-preview img.md-inline-img[src^="blob:"]'))`, 'dock inline gate screenshot blob hydration');
+
+        // 1. Browser · <Action> step cards, Browser (4) filter pill, 4 browser actions summary & zero raw mcp__chrome-devtools__* / plaintext TOTP
+        const stepCheck72 = await evalJs(`(async () => {
+          const stream = document.getElementById('chat-stream');
+          const cards = Array.from(stream.querySelectorAll('.code-step-card[data-step-kind="browser"]'));
+          const labels = cards.map((c) => (c.querySelector('.code-step-badge')?.textContent || '').trim());
+          const hasKindBrowser = cards.every((c) => Boolean(c.querySelector('.code-step-badge.kind-browser')));
+          const streamText = stream.textContent || '';
+          const browserPill = stream.querySelector('[data-step-kind-filter="browser"]');
+          const pillText = (browserPill?.textContent || '').trim();
+          const summaryText = Array.from(stream.querySelectorAll('.turn-cs-summary, .code-steps-details summary, summary'))
+            .map((el) => (el.textContent || '').trim())
+            .join(' | ');
+          browserPill?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const visibleOnBrowserFilter = cards.filter((c) => !c.hidden).length;
+          const hiddenNonBrowserOnFilter = Array.from(stream.querySelectorAll('.code-step-card:not([data-step-kind="browser"])')).filter((c) => c.hidden).length;
+          stream.querySelector('[data-step-kind-filter="all"]')?.click();
+          const dupCardGateImgs = stream.querySelectorAll('[data-q-card] .vs-q-gate-preview').length;
+          const dockImgSrc = document.querySelector('#chat-question-dock .q-dock-gate-preview img.md-inline-img')?.getAttribute('src') || '';
+          const dockTotpInp = document.querySelector('#chat-question-dock [data-q-totp-input="1"]');
+          const dockTotpFontPx = dockTotpInp ? parseFloat(getComputedStyle(dockTotpInp).fontSize || '0') : 0;
+          const sbTotpInp = document.querySelector('.sb-q-card [data-q-totp-input="1"]');
+          const sbTotpFontPx = sbTotpInp ? parseFloat(getComputedStyle(sbTotpInp).fontSize || '0') : 0;
+          return {
+            count: cards.length,
+            labels,
+            hasKindBrowser,
+            hasRawMcp: streamText.includes('mcp__chrome-devtools__'),
+            hasRawSecret: streamText.includes('482915'),
+            hasMaskedDots: streamText.includes('••••••'),
+            pillText,
+            hasBrowserSummary: /4 browser actions/i.test(summaryText),
+            visibleOnBrowserFilter,
+            hiddenNonBrowserOnFilter,
+            dupCardGateImgs,
+            dockImgBlob: dockImgSrc.startsWith('blob:'),
+            dockTotpFontPx,
+            sbTotpFontPx
+          };
+        })()`);
+        assert.strictEqual(stepCheck72.count, 4);
+        assert.deepStrictEqual(stepCheck72.labels, ['Browser · Navigate', 'Browser · Screenshot', 'Browser · Click', 'Browser · Fill']);
+        assert.strictEqual(stepCheck72.hasKindBrowser, true);
+        assert.strictEqual(stepCheck72.hasRawMcp, false, 'Raw mcp__chrome-devtools__ name must never render');
+        assert.strictEqual(stepCheck72.hasRawSecret, false, 'Sensitive Browser · Fill code must be masked');
+        assert.strictEqual(stepCheck72.hasMaskedDots, true);
+        assert.strictEqual(stepCheck72.pillText, 'Browser (4)');
+        assert.strictEqual(stepCheck72.hasBrowserSummary, true);
+        assert.strictEqual(stepCheck72.visibleOnBrowserFilter, 4);
+        assert.strictEqual(stepCheck72.hiddenNonBrowserOnFilter, 1);
+        assert.strictEqual(stepCheck72.dupCardGateImgs, 0, 'Duplicate gate preview suppressed when turn already shows same screenshot');
+        assert.strictEqual(stepCheck72.dockImgBlob, true, 'Dock gate preview must hydrate via blob URL');
+        assert.ok(stepCheck72.dockTotpFontPx >= 16, `Desktop dock TOTP input must be >=16px, got ${stepCheck72.dockTotpFontPx}`);
+        assert.ok(stepCheck72.sbTotpFontPx >= 16, `Desktop sidebar TOTP input must be >=16px, got ${stepCheck72.sbTotpFontPx}`);
+
+        if (shotDir72) {
+          fs.mkdirSync(shotDir72, { recursive: true });
+          await evalJs(`(() => { const d = document.querySelector('#chat-stream .tools-details'); if (d) d.open = true; return true; })()`);
+          await new Promise((r) => setTimeout(r, 40));
+          const shotDesk72 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(shotDir72, 'browser-coldgate-desktop.png'), Buffer.from(shotDesk72.data, 'base64'));
+        }
+
+        // 2. Non-duplicate chat card & Pulse card preview hydration + Sidebar card TOTP row
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="s72-gate-only"]')?.click(); return true; })()`);
+        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'non-dup chat gate preview');
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond72(`Boolean(document.querySelector('#approvals-list [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'pulse gate preview');
+        const sbTotpCount = await evalJs(`document.querySelectorAll('.sb-q-card [data-q-totp-input="1"]').length`);
+        assert.ok(sbTotpCount >= 1, 'Sidebar question card must expose TOTP numeric input');
+        await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
+        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'))`, 'back to chat gate card');
+
+        // 3. Mobile 390x844 (.ios-standalone): >=16px input fontSize (no iOS auto-zoom), dir="ltr", zero horizontal overflow
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.documentElement.classList.add('ios-standalone'); return true; })()`);
+        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'))`, 'mobile chat gate card');
+        const mobCheck72 = await evalJs(`(() => {
+          const inp = document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]');
+          const cs = inp ? getComputedStyle(inp) : null;
+          const fontPx = cs ? parseFloat(cs.fontSize || '0') : 0;
+          const card = inp?.closest('[data-q-card]');
+          const r = card ? card.getBoundingClientRect() : null;
+          return {
+            dir: inp?.getAttribute('dir'),
+            inputMode: inp?.getAttribute('inputmode'),
+            fontPx,
+            cardRight: r ? r.right : 999,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.strictEqual(mobCheck72.dir, 'ltr');
+        assert.strictEqual(mobCheck72.inputMode, 'numeric');
+        assert.ok(mobCheck72.fontPx >= 16, `iOS numeric input fontSize must be >=16px, got ${mobCheck72.fontPx}`);
+        assert.ok(mobCheck72.cardRight <= 390 && !mobCheck72.overflow, `mobile overflow: ${JSON.stringify(mobCheck72)}`);
+        if (shotDir72) {
+          const shotMob72 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(shotDir72, 'browser-coldgate-mobile.png'), Buffer.from(shotMob72.data, 'base64'));
+        }
+
+        // 4. Desktop interaction matrix: Paste failure/success, option exclusion, 3-digit guard, PIN-lock block, clean send vs masked local storage
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => { document.documentElement.classList.remove('ios-standalone'); return true; })()`);
+        const inter72 = await evalJs(`(async () => {
+          const card = document.querySelector('#chat-stream [data-q-card]');
+          const inp = card.querySelector('[data-q-totp-input="1"]');
+          const pasteBtn = card.querySelector('[data-q-paste-totp="1"]');
+          const submitBtn = card.querySelector('[data-q-submit]');
+          const firstOpt = card.querySelector('[data-q-opt-toggle]');
+          const origClipboard = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard') || Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+          let clipText = 'no digits here';
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { readText: async () => clipText }
+          });
+          try {
+            // Bad clipboard -> toast error, input stays empty
+            pasteBtn.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const valAfterBadPaste = inp.value;
+
+            // Good clipboard ("Code: 482-915") -> formats "482 915", updates button to Submit 6-digit code
+            firstOpt.click();
+            const optSelectedBeforePaste = firstOpt.classList.contains('selected');
+            clipText = 'Code: 482-915';
+            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const valAfterGoodPaste = inp.value;
+            const optClearedByPaste = !firstOpt.classList.contains('selected');
+            const submitTextWithCode = (submitBtn.textContent || '').trim();
+
+            // Selecting an option clears TOTP
+            firstOpt.click();
+            const valClearedByOpt = inp.value;
+
+            // Direct OS paste of "Code: 482-915" into input formats cleanly to "482 915"
+            inp.value = 'Code: 482-915';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const valAfterDirectOsPaste = inp.value;
+
+            // Incomplete 3-digit guard
+            inp.value = '482';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            window.__theoLastQuarantinedCmd = null;
+            submitBtn.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const cmdOn3Digits = window.__theoLastQuarantinedCmd;
+
+            // PIN lock blocks Paste and Submit
+            const pinOverlay = document.getElementById('pin-overlay');
+            if (pinOverlay) pinOverlay.hidden = false;
+            clipText = '999111';
+            pasteBtn.click();
+            submitBtn.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const valDuringPin = inp.value;
+            const cmdDuringPin = window.__theoLastQuarantinedCmd;
+            if (pinOverlay) pinOverlay.hidden = true;
+
+            // Dropped live link on liveOnly TOTP rolls back submitted/ledger/optimistic turn cleanly
+            clipText = 'Code: 482-915';
+            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = { ok: false, mode: 'no_live_link' };
+            submitBtn.click();
+            await new Promise((r) => setTimeout(r, 80));
+            const cmdOnDroppedLive = window.__theoLastQuarantinedCmd;
+            const cardReopenedAfterDrop = Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'));
+            const ledgerAfterDrop = localStorage.getItem('theo_remote_answered_questions_v1') || '{}';
+
+            // Peer skipped: 'live_only' or result: null also rolls back cleanly
+            clipText = 'Code: 482-915';
+            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'edge_ws', out: { ok: true, accepted: false, skipped: 'live_only', error: 'Peer unreachable' } };
+            document.querySelector('#chat-stream [data-q-card] [data-q-submit]')?.click();
+            await new Promise((r) => setTimeout(r, 80));
+            const cardReopenedAfterPeerLiveSkip = Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'));
+
+            // Valid 6-digit paste + submit -> liveOnly: true, outbound payload '482915', stored ledger masked '•••••• (6-digit code sent)'
+            clipText = 'Code: 482-915';
+            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = null;
+            document.querySelector('#chat-stream [data-q-card] [data-q-submit]')?.click();
+            await new Promise((r) => setTimeout(r, 80));
+            const sentCmd = window.__theoLastQuarantinedCmd;
+            const ledgerRaw = localStorage.getItem('theo_remote_answered_questions_v1') || '';
+            const collapsedText = (document.querySelector('#chat-stream')?.textContent || '');
+            return {
+              valAfterBadPaste,
+              optSelectedBeforePaste,
+              valAfterGoodPaste,
+              optClearedByPaste,
+              submitTextWithCode,
+              valClearedByOpt,
+              valAfterDirectOsPaste,
+              cmdOn3Digits,
+              valDuringPin,
+              cmdDuringPin,
+              cmdOnDroppedLive,
+              cardReopenedAfterDrop,
+              cardReopenedAfterPeerLiveSkip,
+              ledgerAfterDrop,
+              sentCmd,
+              ledgerRaw,
+              hasPlaintextInCollapsed: collapsedText.includes('482915') || collapsedText.includes('482 915'),
+              hasMaskedSummaryInCollapsed: collapsedText.includes('•••••• (6-digit code sent)')
+            };
+          } finally {
+            if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
+          }
+        })()`);
+        assert.strictEqual(inter72.valAfterBadPaste, '');
+        assert.strictEqual(inter72.optSelectedBeforePaste, true);
+        assert.strictEqual(inter72.valAfterGoodPaste, '482 915');
+        assert.strictEqual(inter72.optClearedByPaste, true);
+        assert.strictEqual(inter72.submitTextWithCode, '✓ Verify 6-Digit Code');
+        assert.strictEqual(inter72.valClearedByOpt, '');
+        assert.strictEqual(inter72.valAfterDirectOsPaste, '482 915');
+        assert.strictEqual(inter72.cmdOn3Digits, null, 'Incomplete 3-digit code must never dispatch RPC');
+        assert.strictEqual(inter72.valDuringPin, '482', 'PIN lock must block Paste button');
+        assert.strictEqual(inter72.cmdDuringPin, null, 'PIN lock must block Submit button');
+        assert.strictEqual(inter72.cmdOnDroppedLive?.liveOnly, true);
+        assert.strictEqual(inter72.cardReopenedAfterDrop, true, 'Failed liveOnly TOTP must reopen question card');
+        assert.strictEqual(inter72.cardReopenedAfterPeerLiveSkip, true, 'Peer skipped live_only must reopen question card');
+        assert.ok(!inter72.ledgerAfterDrop.includes('6-digit code sent'), 'Failed liveOnly TOTP must roll back answered ledger');
+        assert.ok(inter72.sentCmd && inter72.sentCmd.type === 'answerQuestion', 'Valid 6-digit code must dispatch answerQuestion');
+        assert.strictEqual(inter72.sentCmd.liveOnly, true, 'TOTP answerQuestion must set liveOnly: true');
+        assert.strictEqual(inter72.sentCmd.writeInResponse, '482915');
+        assert.strictEqual(inter72.sentCmd.answers[gateQuestionText72], '482915');
+        assert.ok(!inter72.ledgerRaw.includes('482915') && inter72.ledgerRaw.includes('•••••• (6-digit code sent)'), 'Answered ledger must mask TOTP code');
+        assert.strictEqual(inter72.hasPlaintextInCollapsed, false, 'Collapsed chat card must not expose raw TOTP');
+        assert.strictEqual(inter72.hasMaskedSummaryInCollapsed, true);
+
+        console.log('[PASS] Adversarial #72: Browser · <Action> step cards (Filter + Secret Mask) & Remote Cold-Gate Login Helper (Chat/Dock/Pulse/Sidebar, 390x844 iOS >=16px, Paste/PIN/Submit redaction) verified');
+      } finally {
+        srv.mockStatePayload = prevState72;
+        srv.mockThreadHandler = prevThreadHandler72;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          document.documentElement.classList.remove('ios-standalone');
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

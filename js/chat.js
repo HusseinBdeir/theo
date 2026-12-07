@@ -239,9 +239,76 @@
     return Array.isArray(questions) && questions.some((q) => q && q.answerOnPc);
   }
 
-  function questionSubmitLabel(questions = [], count = 0, short = false) {
+  function isColdGateTotpQuestion(q) {
+    if (!q || typeof q !== 'object') return false;
+    if (q.isDialog || q.isToolPermission) return false;
+    const hdr = String(q.header || '').trim();
+    const qText = String(q.question || q.questionText || '').trim();
+    if (/^(?:auth\s*code|totp|2fa|authenticator|verify\s*code)$/i.test(hdr)) return true;
+    return /\b6[- ]?digit\b.*\b(?:authenticator|totp|verification|auth|code)\b|\bauthenticator\s+(?:totp\s+)?code\b|\bcold[- ]gate\b/i.test(
+      qText
+    );
+  }
+
+  function normalizePreviewPathForMatch(rawPath) {
+    let s = String(rawPath || '').trim();
+    if (!s) return '';
+    try {
+      if (/^file:\/\//i.test(s)) {
+        s = decodeURIComponent(s.replace(/^file:\/\/(?:localhost)?/i, ''));
+      }
+    } catch {}
+    s = s.split('#')[0].split('?')[0].replace(/\\/g, '/');
+    if (/^\/[a-z]:\//i.test(s)) s = s.slice(1);
+    return /^[a-z]:\//i.test(s) ? s.toLowerCase() : s;
+  }
+
+  function textAlreadyEmbedsPreviewPath(text, previewPath) {
+    const targetNorm = normalizePreviewPathForMatch(previewPath);
+    if (!targetNorm || !text) return false;
+    const rawStr = String(text);
+    const normText = rawStr.replace(/\\/g, '/');
+    if (normText.includes(targetNorm) || normText.toLowerCase().includes(targetNorm.toLowerCase())) {
+      return true;
+    }
+    const mdImgRe = /!\[[^\]]*\]\(([^)]+)\)/g;
+    let m;
+    while ((m = mdImgRe.exec(rawStr)) !== null) {
+      if (normalizePreviewPathForMatch(m[1]) === targetNorm) return true;
+    }
+    return false;
+  }
+
+  function formatTotpDisplayValue(raw) {
+    const val = String(raw ?? '');
+    if (!val.trim()) return '';
+    const codeMatch = val.match(/\b(\d{3})[\s-]?(\d{3})\b/);
+    const digits = codeMatch ? `${codeMatch[1]}${codeMatch[2]}` : val.replace(/\D+/g, '').slice(0, 6);
+    if (!digits) return '';
+    if (digits.length > 3) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+    return digits;
+  }
+
+  function extractCleanTotpDigits(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed || !/^[\d\s-]+$/.test(trimmed)) return '';
+    return trimmed.replace(/\D+/g, '');
+  }
+
+  function draftHasColdGateTotpCode(draft, questions = []) {
+    if (!draft || !Array.isArray(questions)) return false;
+    return questions.some((q, idx) => {
+      if (!isColdGateTotpQuestion(q)) return false;
+      const sel = draft.selectedByQ?.[idx];
+      if (sel && sel.size > 0) return false;
+      return /^\d{6}$/.test(extractCleanTotpDigits(draft.writeInByQ?.[idx] || ''));
+    });
+  }
+
+  function questionSubmitLabel(questions = [], count = 0, short = false, hasTotpCode = false) {
     const list = Array.isArray(questions) ? questions : [];
     if (isDialogQuestionList(list)) return '✓ Confirm';
+    if (hasTotpCode) return short ? '✓ Verify Code' : '✓ Verify 6-Digit Code';
     const anyToolPerm = list.some((q) => q && q.isToolPermission);
     const n = count > 0 ? ` (${count})` : '';
     if (short) return `✓ ${anyToolPerm ? 'Allow' : 'Submit'}${n}`;
@@ -319,12 +386,14 @@
   }
 
   // Takes back what `recordQuestionAnswered` wrote, when the PC refused the answer: the card opens again.
-  function forgetQuestionAnswered({ sessionId = '', approvalId = '', stepIndex = null, questions = [] } = {}) {
+  function forgetQuestionAnswered({ sessionId = '', approvalId = '', turnId = '', stepIndex = null, questions = [] } = {}) {
     const cleanSess = String(sessionId || '').trim();
     if (!cleanSess) return;
     const cleanApp = String(approvalId || '').trim();
+    const cleanTurn = String(turnId || '').trim();
     const resolvedStep = extractQuestionsStepIndex(questions, stepIndex);
     const sig = buildQuestionPromptSignature(questions);
+    if (cleanTurn) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
     if (cleanApp && cleanApp !== cleanSess) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
     if (resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
     if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
@@ -554,6 +623,7 @@
           header: String(q.header || '').trim(),
           codePreview: String(q.codePreview || '').trim(),
           description: String(q.description || '').trim(),
+          ...(q.previewImagePath ? { previewImagePath: String(q.previewImagePath).trim() } : {}),
           isToolPermission: Boolean(q.isToolPermission),
           ...(q.isDialog
             ? {
@@ -800,10 +870,14 @@
 
     const draft = getQuestionDraft(cardKey);
     const selectedCount = countDraftSelections(draft, questions.length);
+    const hasTotpCode = draftHasColdGateTotpCode(draft, questions);
     const anyMulti = questions.some((q) => q.isMultiSelect);
     const anyToolPerm = questions.some((q) => q.isToolPermission);
     const anyDialog = isDialogQuestionList(questions);
     const anyAnswerOnPc = isAnswerOnPcQuestionList(questions);
+    const previewImagePath = String(
+      opts.previewImagePath || questions.find((q) => q?.previewImagePath)?.previewImagePath || ''
+    ).trim();
 
     const answeredState =
       opts.answeredState ||
@@ -858,12 +932,42 @@
     const blocksHtml = questions
       .map((q, qIdx) => {
         const selSet = draft.selectedByQ[qIdx] || new Set();
-        const writeInVal = String(draft.writeInByQ[qIdx] || '');
+        const isTotpQ = isColdGateTotpQuestion(q);
+        const rawWriteIn = String(draft.writeInByQ[qIdx] || '');
+        const writeInVal = isTotpQ ? formatTotpDisplayValue(rawWriteIn) : rawWriteIn;
         const optionsList = Array.isArray(q.options) ? q.options : [];
-        const modeHint = q.isMultiSelect ? 'Select all that apply' : 'Select one option';
+        const modeHint = isTotpQ
+          ? '6-digit code'
+          : q.isMultiSelect
+            ? 'Select all that apply'
+            : 'Select one option';
         const writeInPh =
           q.writeInPlaceholder ||
-          (optionsList.length > 0 ? 'Other (type custom answer or notes)…' : 'Type your answer…');
+          (isTotpQ
+            ? '000 000'
+            : optionsList.length > 0
+              ? 'Other (type custom answer or notes)…'
+              : 'Type your answer…');
+
+        const totpEntryHtml = isTotpQ
+          ? `<div class="vs-q-totp-row" dir="ltr">
+              <input
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                dir="ltr"
+                class="vs-q-writein-input is-totp-code tabular"
+                data-q-writein-input="1"
+                data-q-totp-input="1"
+                data-card-key="${S.esc(cardKey)}"
+                data-q-idx="${qIdx}"
+                placeholder="000 000"
+                value="${S.esc(writeInVal)}"
+                aria-label="6-digit Authenticator code"
+              >
+              <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${qIdx}">Paste</button>
+            </div>`
+          : '';
 
         const optionsHtml = optionsList
           .map((opt, oIdx) => {
@@ -900,9 +1004,10 @@
             </div>
             ${q.codePreview ? `<pre class="code-step-snippet mono" style="margin:6px 0 4px;padding:8px 10px;border-radius:var(--r-md);white-space:pre-wrap;word-break:break-all">${S.esc(q.codePreview)}</pre>` : ''}
             ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${S.esc(q.description)}</div>` : ''}
+            ${totpEntryHtml}
             ${optionsList.length > 0 ? `<div class="vs-q-options-list">${optionsHtml}</div>` : ''}
             ${
-              q.isDialog
+              q.isDialog || isTotpQ
                 ? ''
                 : `<div class="vs-q-writein-wrap">
               <input
@@ -947,6 +1052,7 @@
           <span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>
         </div>
         ${sessionTitle ? `<div class="approval-title">${S.esc(sessionTitle)}</div>` : ''}
+        ${previewImagePath && !opts.suppressDuplicateTurnPreview ? `<div class="vs-q-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', previewImagePath, true, sessionId)}</div>` : ''}
         ${blocksHtml}
         <div class="vs-q-actions">
           ${
@@ -957,7 +1063,7 @@
             class="btn-approve btn-q-submit"
             data-q-submit="1"
             data-card-key="${S.esc(cardKey)}"
-          >${questionSubmitLabel(questions, selectedCount)}</button>`
+          >${questionSubmitLabel(questions, selectedCount, false, hasTotpCode)}</button>`
           }
           ${
             anyDialog
@@ -973,6 +1079,165 @@
         </div>
       </div>
     `;
+  }
+
+  function syncQuestionCardDomAndSiblings(cardKey, qIdx, { skipInputEl = null, syncWriteInValue = null, clearSelectedOpts = false, syncOptSelectionSet = null, clearTotpInputs = false } = {}) {
+    const meta = renderedQuestionsByCardKey.get(cardKey);
+    if (meta?.sessionId) {
+      for (const [sibKey, sibMeta] of renderedQuestionsByCardKey.entries()) {
+        if (sibKey !== cardKey && sibMeta?.sessionId === meta.sessionId) {
+          const sibDraft = getQuestionDraft(sibKey);
+          if (syncWriteInValue !== null) {
+            sibDraft.writeInByQ[qIdx] = syncWriteInValue;
+          }
+          if (syncOptSelectionSet) {
+            sibDraft.selectedByQ[qIdx] = new Set(syncOptSelectionSet);
+          }
+          if (clearSelectedOpts && sibDraft.selectedByQ[qIdx]?.size) {
+            sibDraft.selectedByQ[qIdx].clear();
+          }
+          if (clearTotpInputs) {
+            sibDraft.writeInByQ[qIdx] = '';
+          }
+        }
+      }
+    }
+    document.querySelectorAll('[data-q-card]').forEach((cardEl) => {
+      const cKey = cardEl.dataset.qCard || '';
+      const cMeta = renderedQuestionsByCardKey.get(cKey);
+      if (cKey !== cardKey && (!meta?.sessionId || cMeta?.sessionId !== meta.sessionId)) return;
+      if (syncWriteInValue !== null) {
+        cardEl.querySelectorAll(`[data-q-writein-input][data-q-idx="${qIdx}"]`).forEach((inp) => {
+          if (inp !== skipInputEl && (skipInputEl === null || document.activeElement !== inp) && inp.value !== syncWriteInValue) {
+            inp.value = syncWriteInValue;
+          }
+        });
+      }
+      const blockEl = cardEl.querySelector(`[data-q-block="${qIdx}"]`) || cardEl;
+      if (syncOptSelectionSet) {
+        blockEl.querySelectorAll(`[data-q-opt-toggle][data-q-idx="${qIdx}"]`).forEach((btn) => {
+          const idx = String(btn.dataset.optIdx || '');
+          const active = syncOptSelectionSet.has(idx);
+          btn.classList.toggle('is-selected', active);
+          btn.classList.toggle('selected', active);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          const chk = btn.querySelector('.vs-q-check');
+          if (chk) chk.textContent = active ? '✓' : '';
+        });
+      } else if (clearSelectedOpts) {
+        blockEl.querySelectorAll(`[data-q-opt-toggle][data-q-idx="${qIdx}"]`).forEach((btn) => {
+          btn.classList.remove('is-selected', 'selected');
+          btn.setAttribute('aria-pressed', 'false');
+          const chk = btn.querySelector('.vs-q-check');
+          if (chk) chk.textContent = '';
+        });
+      }
+      if (clearTotpInputs) {
+        cardEl.querySelectorAll(`[data-q-totp-input][data-q-idx="${qIdx}"]`).forEach((inp) => {
+          inp.value = '';
+        });
+      }
+      const cDraft = getQuestionDraft(cKey);
+      const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
+      const totalCount = countDraftSelections(cDraft, qCount);
+      const subBtn = cardEl.querySelector('[data-q-submit]');
+      if (subBtn) {
+        const cQs = cMeta?.questions || meta?.questions || [];
+        const hasTotpCode = draftHasColdGateTotpCode(cDraft, cQs);
+        subBtn.textContent = questionSubmitLabel(
+          cQs,
+          totalCount,
+          cardEl.classList.contains('sb-q-card'),
+          hasTotpCode
+        );
+      }
+    });
+  }
+
+  function handleQuestionWriteInInput(qInput) {
+    if (!qInput) return;
+    const cardKey = qInput.dataset.cardKey || '';
+    const qIdx = Number(qInput.dataset.qIdx || 0);
+    const draft = getQuestionDraft(cardKey);
+    const isTotpInput = qInput.dataset.qTotpInput === '1';
+    const formattedVal = isTotpInput ? formatTotpDisplayValue(qInput.value) : qInput.value;
+    if (isTotpInput && qInput.value !== formattedVal) {
+      qInput.value = formattedVal;
+    }
+    draft.writeInByQ[qIdx] = formattedVal;
+    const clearOpts = Boolean(isTotpInput && formattedVal.trim());
+    if (clearOpts && draft.selectedByQ[qIdx]?.size) {
+      draft.selectedByQ[qIdx].clear();
+    }
+    syncQuestionCardDomAndSiblings(cardKey, qIdx, {
+      skipInputEl: qInput,
+      syncWriteInValue: formattedVal,
+      clearSelectedOpts: clearOpts
+    });
+  }
+
+  async function handleQuestionTotpPaste(qPasteBtn) {
+    if (!qPasteBtn) return;
+    S.haptic?.(10);
+    const cardKey = qPasteBtn.dataset.cardKey || '';
+    const qIdx = Number(qPasteBtn.dataset.qIdx || 0);
+    let clipText = '';
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        clipText = await navigator.clipboard.readText();
+      }
+    } catch {
+      clipText = '';
+    }
+    if (S.isPinLocked?.()) return;
+    const mCode = String(clipText || '').match(/\b(\d{3})[\s-]?(\d{3})\b/);
+    if (!mCode) {
+      S.showToast?.('Clipboard has no 6-digit code');
+      return;
+    }
+    const formattedCode = `${mCode[1]} ${mCode[2]}`;
+    const draft = getQuestionDraft(cardKey);
+    draft.writeInByQ[qIdx] = formattedCode;
+    if (draft.selectedByQ[qIdx]?.size) draft.selectedByQ[qIdx].clear();
+    syncQuestionCardDomAndSiblings(cardKey, qIdx, {
+      syncWriteInValue: formattedCode,
+      clearSelectedOpts: true
+    });
+  }
+
+  function handleQuestionOptToggle(qOptBtn) {
+    if (!qOptBtn) return;
+    S.haptic?.(10);
+    const cardKey = qOptBtn.dataset.cardKey || '';
+    const qIdx = Number(qOptBtn.dataset.qIdx || 0);
+    const optIdx = String(qOptBtn.dataset.optIdx || '0');
+    const draft = getQuestionDraft(cardKey);
+    const meta = renderedQuestionsByCardKey.get(cardKey);
+    const qObj = meta?.questions?.[qIdx];
+    const isMulti = Boolean(qObj?.isMultiSelect);
+    const isTotpQ = Boolean(isColdGateTotpQuestion(qObj));
+
+    if (!draft.selectedByQ[qIdx]) {
+      draft.selectedByQ[qIdx] = new Set();
+    }
+    const selSet = draft.selectedByQ[qIdx];
+    if (isMulti) {
+      if (selSet.has(optIdx)) selSet.delete(optIdx);
+      else selSet.add(optIdx);
+    } else if (selSet.has(optIdx) && selSet.size === 1) {
+      selSet.clear();
+    } else {
+      selSet.clear();
+      selSet.add(optIdx);
+    }
+    const clearTotp = Boolean(isTotpQ && selSet.size > 0);
+    if (clearTotp) {
+      draft.writeInByQ[qIdx] = '';
+    }
+    syncQuestionCardDomAndSiblings(cardKey, qIdx, {
+      syncOptSelectionSet: selSet,
+      clearTotpInputs: clearTotp
+    });
   }
 
   // Background Tasks & Subagents Telemetry + Control (Antigravity + Claude Code)
@@ -1401,14 +1666,27 @@
       } else if (k === 'search' || /grep|find|search/i.test(String(lastTool.name || ''))) {
         verb = 'Searching';
         target = lastTool.summary || 'workspace';
+      } else if (k === 'browser' || /^mcp__(?:chrome-devtools|claude-in-chrome|playwright|puppeteer)__/i.test(String(lastTool.name || ''))) {
+        const bFmt = formatBrowserToolFallbackClient(lastTool.name, lastTool.summary || '');
+        verb = lastTool.label && /^Browser · /i.test(lastTool.label) ? lastTool.label : bFmt.label;
+        target = lastTool.summary || bFmt.summary || 'browser';
+        kind = 'browser';
       } else {
         verb = 'Working on';
         target = file || lastTool.summary || lastTool.label || 'step';
       }
     } else if (m?.activeTool) {
-      verb = 'Running';
-      target = String(m.activeTool);
-      kind = 'command';
+      const rawAct = String(m.activeTool).trim();
+      const bAct = formatBrowserToolFallbackClient(rawAct, '');
+      if (bAct.isBrowser || /^Browser\s*·\s*/i.test(rawAct)) {
+        verb = bAct.isBrowser ? bAct.label : rawAct;
+        target = '';
+        kind = 'browser';
+      } else {
+        verb = 'Running';
+        target = rawAct;
+        kind = 'command';
+      }
     }
 
     const cleanTarget = String(target || '')
@@ -1692,13 +1970,19 @@
       stepIdx = 0;
     }
     const curQ = qList[stepIdx];
+    const isCurTotpQ = isColdGateTotpQuestion(curQ);
     const selSet = draft.selectedByQ[stepIdx] || new Set();
-    const writeVal = String(draft.writeInByQ[stepIdx] || '');
+    const rawWriteVal = String(draft.writeInByQ[stepIdx] || '');
+    const writeVal = isCurTotpQ ? formatTotpDisplayValue(rawWriteVal) : rawWriteVal;
     const opts = Array.isArray(curQ?.options) ? curQ.options : [];
     const anyToolPerm = qList.some((q) => q.isToolPermission);
     const anyDialog = isDialogQuestionList(qList);
     const anyAnswerOnPc = isAnswerOnPcQuestionList(qList);
     const totalSelected = countDraftSelections(draft, qList.length);
+    const hasTotpCode = draftHasColdGateTotpCode(draft, qList);
+    const dockPreviewPath = String(
+      effectiveApproval?.previewImagePath || qList.find((q) => q?.previewImagePath)?.previewImagePath || ''
+    ).trim();
 
     const stepsHtml =
       qList.length > 1
@@ -1736,35 +2020,109 @@
           ${stepsHtml}
         </div>
         <div data-q-block="${stepIdx}" style="display:flex;flex-direction:column;gap:6px">
+          ${dockPreviewPath ? `<div class="vs-q-gate-preview q-dock-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', dockPreviewPath, true, sid)}</div>` : ''}
           <div class="q-dock-prompt">${S.esc(curQ?.question || 'Select an option')}</div>
           ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${S.esc(curQ.description)}</div>` : ''}
+          ${
+            isCurTotpQ
+              ? `<div class="vs-q-totp-row" dir="ltr">
+                  <input type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" class="q-dock-other is-totp-code tabular" data-q-writein-input="1" data-q-totp-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="000 000" value="${S.esc(writeVal)}" aria-label="6-digit Authenticator code">
+                  <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}">Paste</button>
+                </div>`
+              : ''
+          }
           ${opts.length > 0 ? `<div class="q-dock-options">${optsHtml}</div>` : ''}
           ${
             anyAnswerOnPc
               ? ''
-              : `<div class="q-dock-foot"${anyDialog ? ' style="justify-content:flex-end"' : ''}>
-            ${anyDialog ? '' : `<input type="text" class="q-dock-other" data-q-writein-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="${S.esc(opts.length > 0 ? 'Or type custom answer…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
+              : `<div class="q-dock-foot"${anyDialog || isCurTotpQ ? ' style="justify-content:flex-end"' : ''}>
+            ${anyDialog || isCurTotpQ ? '' : `<input type="text" class="q-dock-other" data-q-writein-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="${S.esc(opts.length > 0 ? 'Or type custom answer…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
             ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(cardKey)}">${anyToolPerm ? '✕ Deny' : 'Skip'}</button>`}
             ${
               qList.length > 1 && stepIdx < qList.length - 1
                 ? `<button type="button" class="sb-q-btn" data-q-dock-step="${stepIdx + 1}" data-card-key="${S.esc(cardKey)}">Next ›</button>`
                 : ''
             }
-            <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(cardKey)}">${questionSubmitLabel(qList, totalSelected)}</button>
+            <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(cardKey)}">${questionSubmitLabel(qList, totalSelected, false, hasTotpCode)}</button>
           </div>`
           }
         </div>
       </div>
     `;
+    hydrateChatInlineImages(dockEl);
     return true;
+  }
+
+  function formatBrowserToolFallbackClient(rawName, rawSummary = '') {
+    const cleanName = String(rawName || '').trim().replace(/^default_api:/i, '');
+    const m = cleanName.match(/^mcp__(?:chrome-devtools|claude-in-chrome|playwright|puppeteer)__([a-z0-9_]+)$/i);
+    if (!m) {
+      return { isBrowser: false, label: cleanName || 'Tool', summary: String(rawSummary || '').trim() };
+    }
+    const act = String(m[1] || '').toLowerCase();
+    const map = {
+      navigate_page: 'Navigate',
+      navigate: 'Navigate',
+      new_page: 'New Tab',
+      select_page: 'Switch Tab',
+      close_page: 'Close Tab',
+      list_pages: 'Tabs',
+      tabs_context_mcp: 'Tabs',
+      get_tab_id: 'Tabs',
+      resize_page: 'Resize',
+      click: 'Click',
+      click_at: 'Click',
+      hover: 'Hover',
+      fill: 'Fill',
+      fill_form: 'Fill Form',
+      type_text: 'Type',
+      type: 'Type',
+      press_key: 'Key',
+      drag: 'Drag',
+      upload_file: 'Upload',
+      take_screenshot: 'Screenshot',
+      screenshot: 'Screenshot',
+      take_snapshot: 'Snapshot',
+      read_page: 'Snapshot',
+      wait_for: 'Wait',
+      evaluate_script: 'Evaluate',
+      javascript_tool: 'Evaluate',
+      handle_dialog: 'Dialog',
+      get_css_styles: 'Styles',
+      list_console_messages: 'Console',
+      get_console_message: 'Console',
+      set_logpoints: 'Console',
+      list_network_requests: 'Network',
+      get_network_request: 'Network',
+      emulate: 'Emulate',
+      lighthouse_audit: 'Lighthouse',
+      configure_webauthn: 'WebAuthn'
+    };
+    const actionTitle =
+      map[act] ||
+      act
+        .split('_')
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ') ||
+      'Action';
+    return {
+      isBrowser: true,
+      label: `Browser · ${actionTitle}`,
+      summary: String(rawSummary || actionTitle).trim()
+    };
   }
 
   function renderToolCallCardHtml(tc, detailKey = '', savedOpenMap = null, activeKindFilter = 'all') {
     const rawName = String(tc?.name || 'tool').trim();
     const low = rawName.toLowerCase();
+    const browserFallback = formatBrowserToolFallbackClient(rawName, tc?.summary || '');
     let kind = tc?.kind || 'tool';
     let label = tc?.label || rawName;
-    if (!tc?.kind) {
+    if (browserFallback.isBrowser && (kind === 'tool' || !tc?.kind || /^mcp__/i.test(label))) {
+      kind = 'browser';
+      label = browserFallback.label;
+    } else if (!tc?.kind) {
       if (low.includes('replace') || low.includes('edit') || low === 'multiedit') {
         kind = 'edit';
         label = 'Edited';
@@ -1794,7 +2152,9 @@
             ? 'cmd'
             : kind === 'search'
               ? 'search'
-              : 'other';
+              : kind === 'browser'
+                ? 'browser'
+                : 'other';
     const isFilteredOut =
       Boolean(activeKindFilter && activeKindFilter !== 'all' && activeKindFilter !== filterCat);
 
@@ -2940,6 +3300,7 @@
                 provider: aProv,
                 approvalId: a.approvalId || S.prefs.selectedThreadId,
                 selector: a.selector || '',
+                previewImagePath: a.previewImagePath || '',
                 questions: qList
               });
             }
@@ -3173,6 +3534,11 @@
           const readTools = stepToolCalls.filter((t) => t.kind === 'read');
           const cmdTools = stepToolCalls.filter((t) => t.kind === 'command' || t.kind === 'cmd');
           const searchTools = stepToolCalls.filter((t) => t.kind === 'search');
+          const browserTools = stepToolCalls.filter(
+            (t) =>
+              t.kind === 'browser' ||
+              /^mcp__(?:chrome-devtools|claude-in-chrome|playwright|puppeteer)__/i.test(String(t.name || ''))
+          );
           const changedFilesSet = new Set(
             editTools.map((t) => t.relPath || t.file || t.summary).filter(Boolean)
           );
@@ -3200,6 +3566,11 @@
               `<span>${cmdTools.length} ${cmdTools.length === 1 ? 'command' : 'commands'}</span>`
             );
           }
+          if (browserTools.length > 0 && filesChangedCount === 0) {
+            summaryHtmlParts.push(
+              `<span>${browserTools.length} browser ${browserTools.length === 1 ? 'action' : 'actions'}</span>`
+            );
+          }
           summaryHtmlParts.push(
             `<span>${toolCount} ${toolCount === 1 ? 'step' : 'steps'}</span>`
           );
@@ -3213,6 +3584,7 @@
             if (readTools.length > 0) filterPills.push({ key: 'read', label: `Reads (${readTools.length})` });
             if (cmdTools.length > 0) filterPills.push({ key: 'cmd', label: `Cmds (${cmdTools.length})` });
             if (searchTools.length > 0) filterPills.push({ key: 'search', label: `Search (${searchTools.length})` });
+            if (browserTools.length > 0) filterPills.push({ key: 'browser', label: `Browser (${browserTools.length})` });
           }
           const filterBarHtml =
             filterPills.length > 2
@@ -3367,6 +3739,14 @@
             isStreamingTurn: isLiveStreamingTurn
           });
 
+          const turnGatePreviewPath = String(
+            effectiveTurnApproval?.previewImagePath ||
+              turnQuestions.find((q) => q?.previewImagePath)?.previewImagePath ||
+              ''
+          ).trim();
+          const suppressDuplicateTurnPreview = Boolean(
+            turnGatePreviewPath && cleanedText && textAlreadyEmbedsPreviewPath(cleanedText, turnGatePreviewPath)
+          );
           const questionCardHtml = hasTurnQuestions
             ? renderInteractiveQuestionCardHtml({
                 cardKey:
@@ -3380,6 +3760,8 @@
                 turnId: turnIdKey,
                 stepIndex: effectiveTurnApproval?.stepIndex ?? null,
                 selector: (isLastTurn && effectiveTurnApproval?.selector) || '',
+                previewImagePath: turnGatePreviewPath,
+                suppressDuplicateTurnPreview,
                 isLastTurn,
                 hasFollowingTurn: !isLastTurn,
                 answeredState: turnAnsweredState,
@@ -3406,8 +3788,11 @@
                 `${turnIdKey}:checklist`,
                 Boolean(isLastTurn && isThreadActivelyWorking)
               );
+          const formattedLiveTool = m.activeTool
+            ? formatBrowserToolFallbackClient(String(m.activeTool), '').label
+            : '';
           const liveToolHtml = isLiveStreamingTurn
-            ? `<div class="live-tool-chip mono" data-stream-tool-slot="1" ${m.activeTool ? '' : 'hidden'}>${m.activeTool ? `${S.esc(m.activeTool)}` : ''}</div>`
+            ? `<div class="live-tool-chip mono" data-stream-tool-slot="1" ${formattedLiveTool ? '' : 'hidden'}>${formattedLiveTool ? `${S.esc(formattedLiveTool)}` : ''}</div>`
             : '';
           const streamTextHtml = isLiveStreamingTurn
             ? `<div class="turn-text md-rich" data-stream-text-body="1">${cleanedText ? formatTurnMarkdown(cleanedText) : ''}<span class="stream-cursor"></span></div>`
@@ -3596,7 +3981,7 @@
     }
   }
 
-  function renderInlineImageCardHtml(rawAlt, rawTarget, isBlock = true) {
+  function renderInlineImageCardHtml(rawAlt, rawTarget, isBlock = true, sessionId = '') {
     const cleanAlt = String(rawAlt || '').trim();
     const targetUrl = String(rawTarget || '').trim();
     const baseName = extractInlineImageBaseName(targetUrl);
@@ -3610,13 +3995,15 @@
     const ariaLabel = cleanAlt ? `View ${cleanAlt} full screen` : `View ${baseName} full screen`;
     const hydratedAttr = cachedUrl ? ' data-img-hydrated="1"' : '';
     const resolvedAttr = cachedUrl ? ` data-resolved-img-url="${S.esc(cachedUrl)}"` : '';
+    const cleanSid = String(sessionId || '').trim();
+    const sidAttr = cleanSid ? ` data-inline-img-session="${S.esc(cleanSid)}"` : '';
     const imgHtml = cachedUrl
       ? `<img class="md-inline-img" src="${S.esc(cachedUrl)}" alt="${S.esc(cleanAlt || baseName)}" decoding="async">`
       : `<img class="md-inline-img" alt="${S.esc(cleanAlt || baseName)}" decoding="async" hidden>`;
     const skelHtml = cachedUrl
       ? `<span class="md-inline-img-skeleton" data-inline-img-status="1" hidden>Loading preview…</span>`
       : `<span class="md-inline-img-skeleton" data-inline-img-status="1">Loading preview…</span>`;
-    return `<${tag} class="${cls}" data-inline-img-src="${S.esc(targetUrl)}" data-inline-img-cap="${S.esc(cleanAlt)}"${hydratedAttr}${resolvedAttr}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(ariaLabel)}">${imgHtml}${skelHtml}</button>${capHtml}<span class="md-inline-img-fallback" hidden>${fallbackChip}</span></${tag}>`;
+    return `<${tag} class="${cls}" data-inline-img-src="${S.esc(targetUrl)}" data-inline-img-cap="${S.esc(cleanAlt)}"${sidAttr}${hydratedAttr}${resolvedAttr}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(ariaLabel)}">${imgHtml}${skelHtml}</button>${capHtml}<span class="md-inline-img-fallback" hidden>${fallbackChip}</span></${tag}>`;
   }
 
   const CODE_LANG_ALIASES = {
@@ -5026,14 +5413,14 @@
     const cards = root.querySelectorAll('[data-inline-img-src]:not([data-img-hydrated="1"])');
     if (!cards.length) return;
     const sid = S.cleanTargetThreadId ? S.cleanTargetThreadId(S.prefs.selectedThreadId || '') : String(S.prefs.selectedThreadId || '');
-    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
-    const targetDeviceId = row?.deviceId || '';
-
     for (const card of cards) {
       card.setAttribute('data-img-hydrated', '1');
       const rawSrc = card.getAttribute('data-inline-img-src') || '';
       if (!rawSrc) continue;
-      S.fetchInlineImagePreview(rawSrc, sid, targetDeviceId)
+      const cardSid = String(card.getAttribute('data-inline-img-session') || sid || '').trim();
+      const row = (S.appState?.rows || []).find((r) => r && r.id === cardSid) || null;
+      const targetDeviceId = row?.deviceId || '';
+      S.fetchInlineImagePreview(rawSrc, cardSid, targetDeviceId)
         .then((out) => {
           if (!card.isConnected) return;
           const btn = card.querySelector('[data-zoom-inline-img="1"]');
@@ -6430,6 +6817,7 @@
     const writeIns = [];
     const answersMap = {};
     const summaryParts = [];
+    let hasSecretTotp = false;
 
     if (!skipped) {
       let totalChosen = countDraftSelections(draft, questions.length);
@@ -6457,10 +6845,33 @@
         return;
       }
 
+      for (let qIdx = 0; qIdx < questions.length; qIdx += 1) {
+        const q = questions[qIdx];
+        const selSet = draft.selectedByQ[qIdx] || new Set();
+        const rawWriteIn = String(draft.writeInByQ[qIdx] || '').trim();
+        if (isColdGateTotpQuestion(q) && selSet.size === 0) {
+          const digits = extractCleanTotpDigits(rawWriteIn);
+          const hasOpts = Array.isArray(q.options) && q.options.length > 0;
+          if (digits.length !== 6 && (rawWriteIn || !hasOpts)) {
+            S.showToast(
+              hasOpts
+                ? 'Enter all 6 digits from Authenticator (or choose an option below)'
+                : 'Enter all 6 digits from Authenticator'
+            );
+            return;
+          }
+        }
+      }
+
       questions.forEach((q, qIdx) => {
         const opts = Array.isArray(q.options) ? q.options : [];
         const selSet = draft.selectedByQ[qIdx] || new Set();
-        const writeIn = String(draft.writeInByQ[qIdx] || '').trim();
+        const rawWriteIn = String(draft.writeInByQ[qIdx] || '').trim();
+        const isTotpQ = isColdGateTotpQuestion(q);
+        const totpDigits = isTotpQ ? extractCleanTotpDigits(rawWriteIn) : '';
+        const isValidTotpAnswer = Boolean(isTotpQ && selSet.size === 0 && /^\d{6}$/.test(totpDigits));
+        const writeIn = isValidTotpAnswer ? totpDigits : rawWriteIn;
+        if (isValidTotpAnswer) hasSecretTotp = true;
         const qSelIds = [];
         const qSelTexts = [];
         const qCleanTexts = [];
@@ -6485,12 +6896,13 @@
         const answerPieces = [...qCleanTexts];
         if (writeIn) answerPieces.push(writeIn);
         const answerText = answerPieces.join('; ');
+        const displayAnswerText = isValidTotpAnswer ? '•••••• (6-digit code sent)' : answerText;
         if (q.question && answerText) {
           answersMap[q.question] = answerText;
         }
-        if (answerText) {
+        if (displayAnswerText) {
           summaryParts.push(
-            questions.length > 1 ? `${q.question}: ${answerText}` : answerText
+            questions.length > 1 ? `${q.question}: ${displayAnswerText}` : displayAnswerText
           );
         }
 
@@ -6523,7 +6935,9 @@
 
     const humanSummary = skipped
       ? 'Skipped question'
-      : summaryParts.join('\n') || writeIns.join('; ') || allSelectedTexts.join('; ') || 'Submitted answer';
+      : hasSecretTotp && summaryParts.length === 0
+        ? '•••••• (6-digit code sent)'
+        : summaryParts.join('\n') || writeIns.join('; ') || allSelectedTexts.join('; ') || 'Submitted answer';
 
     draft.submitted = true;
     draft.submittedSkipped = Boolean(skipped);
@@ -6534,22 +6948,24 @@
       questions,
       meta.stepIndex ?? row?.pendingQuestion?.stepIndex ?? row?.stepCount ?? null
     );
-    // What a dialog answer changes here, so a refusal from the PC can put it back.
-    const dialogUndo = isDialogCard
-      ? {
-          approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
-          row: row
-            ? {
-                pendingQuestion: row.pendingQuestion,
-                status: row.status,
-                statusLabel: row.statusLabel,
-                dot: row.dot
-              }
-            : null,
-          asstMsg: null,
-          asstQuestions: null
-        }
-      : null;
+    // What a dialog or live-only cold-gate answer changes here, so a refusal or dead link can put it back.
+    const answerUndo =
+      isDialogCard || hasSecretTotp
+        ? {
+            approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
+            row: row
+              ? {
+                  pendingQuestion: row.pendingQuestion,
+                  status: row.status,
+                  statusLabel: row.statusLabel,
+                  dot: row.dot
+                }
+              : null,
+            asstMsg: null,
+            asstQuestions: null,
+            optMsgId: ''
+          }
+        : null;
 
     if (sessId) {
       recordQuestionAnswered({
@@ -6592,9 +7008,9 @@
         .reverse()
         .find((m) => m && m.role === 'assistant');
       if (lastAsstMsg) {
-        if (dialogUndo) {
-          dialogUndo.asstMsg = lastAsstMsg;
-          dialogUndo.asstQuestions = lastAsstMsg.questions;
+        if (answerUndo) {
+          answerUndo.asstMsg = lastAsstMsg;
+          answerUndo.asstQuestions = lastAsstMsg.questions;
         }
         const stampedQs = questions.map((q) => ({
           ...q,
@@ -6620,8 +7036,10 @@
         S.threadsCache[sessId].messages = [];
       }
       const baseCountBeforePush = S.threadsCache[sessId].messages.filter((m) => !m?.optimistic).length;
+      const optMsgId = `opt-ans-${Date.now()}`;
+      if (answerUndo) answerUndo.optMsgId = optMsgId;
       S.threadsCache[sessId].messages.push({
-        id: `opt-ans-${Date.now()}`,
+        id: optMsgId,
         role: 'user',
         text: humanSummary,
         createdAt: new Date().toISOString(),
@@ -6642,6 +7060,7 @@
       skipped,
       isToolPermission: Boolean(questions.some((q) => q.isToolPermission)),
       ...(isDialogCard ? { isDialog: true } : {}),
+      ...(hasSecretTotp ? { liveOnly: true } : {}),
       approvalId: meta.approvalId || sessId,
       sessionId: sessId,
       threadId: sessId,
@@ -6656,25 +7075,50 @@
       plainQuestionFallback: Boolean(meta.plainQuestionFallback)
     });
 
-    if (dialogUndo) {
+    if (answerUndo) {
       const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
-      if (info?.answered && info.reply?.resolved === false) {
-        // The PC refused it (the question changed, or it was answered there): the card opens again.
+      const refusedByPc = Boolean(
+        info?.answered &&
+          (info.reply?.resolved === false ||
+            info.reply?.ok === false ||
+            info.reply?.accepted === false ||
+            info.reply?.skipped === 'live_only' ||
+            (hasSecretTotp && info.reply?.result === null))
+      );
+      const liveCodeDropped = Boolean(
+        hasSecretTotp &&
+          (!answerRes ||
+            answerRes.ok === false ||
+            answerRes.mode === 'no_live_link' ||
+            answerRes.mode === 'ws_timeout')
+      );
+      if (refusedByPc || liveCodeDropped) {
+        // Refused by PC or live link dropped before reaching PC: roll back so the card reopens without persisting expired TOTP.
         forgetQuestionAnswered({
           sessionId: sessId,
           approvalId: meta.approvalId || '',
+          turnId: meta.turnId || '',
           stepIndex: resolvedStepIdx,
           questions
         });
         draft.submitted = false;
         draft.submittedSkipped = false;
         draft.submittedSummary = '';
-        if (dialogUndo.approvals && S.appState) S.appState.approvals = dialogUndo.approvals;
-        if (row && dialogUndo.row) Object.assign(row, dialogUndo.row);
-        if (dialogUndo.asstMsg) dialogUndo.asstMsg.questions = dialogUndo.asstQuestions;
+        if (answerUndo.approvals && S.appState) S.appState.approvals = answerUndo.approvals;
+        if (row && answerUndo.row) Object.assign(row, answerUndo.row);
+        if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
+        if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
+          S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
+            (m) => m && m.id !== answerUndo.optMsgId
+          );
+        }
         S.persistCache();
         S.renderAll();
-        S.showToast(String(info.reply.error || 'The PC did not take that answer. Answer it on the PC.'));
+        S.showToast(
+          liveCodeDropped
+            ? String(answerRes?.error || 'Live link unavailable. Reconnect and enter a fresh Authenticator code.')
+            : String(info?.reply?.error || answerRes?.error || 'The PC did not take that answer. Answer it on the PC.')
+        );
         setTimeout(() => S.syncData?.(), 300);
         return;
       }
@@ -12032,7 +12476,16 @@
     submitInteractiveQuestionCard,
     isDialogQuestionList,
     isAnswerOnPcQuestionList,
+    isColdGateTotpQuestion,
+    formatTotpDisplayValue,
+    extractCleanTotpDigits,
+    draftHasColdGateTotpCode,
+    formatBrowserToolFallbackClient,
+    renderToolCallCardHtml,
     questionSubmitLabel,
+    handleQuestionWriteInInput,
+    handleQuestionTotpPaste,
+    handleQuestionOptToggle,
     forgetQuestionAnswered,
     syncChatJumpToBottomUi,
     syncComposerDraftBinding,

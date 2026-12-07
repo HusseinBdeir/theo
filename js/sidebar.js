@@ -3911,6 +3911,7 @@
               });
               const draft = S.getQuestionDraft(meta.cardKey);
               const selectedCount = S.countDraftSelections(draft, meta.questions.length);
+              const hasTotpCode = S.draftHasColdGateTotpCode?.(draft, meta.questions) || false;
               const anyToolPerm = meta.questions.some((q) => q.isToolPermission);
               // A Claude Code dialog: its own choices only (no typed answer, no Skip); none at all on the phone
               // when it is answered on the PC.
@@ -3919,11 +3920,21 @@
               const qBlocks = meta.questions
                 .map((qItem, qIdx) => {
                   const selSet = draft.selectedByQ[qIdx] || new Set();
-                  const writeVal = String(draft.writeInByQ[qIdx] || '');
+                  const isTotpQ = Boolean(S.isColdGateTotpQuestion?.(qItem));
+                  const rawWriteVal = String(draft.writeInByQ[qIdx] || '');
+                  const writeVal = isTotpQ && S.formatTotpDisplayValue ? S.formatTotpDisplayValue(rawWriteVal) : rawWriteVal;
                   const opts = Array.isArray(qItem.options) ? qItem.options : [];
                   return `
                     <div data-q-block="${qIdx}" style="display:flex;flex-direction:column;gap:4px">
                       <div class="sb-q-text">${meta.questions.length > 1 ? `<span class="tabular" style="color:var(--amber);font-weight:700">Q${qIdx + 1}.</span> ` : ''}${S.esc(qItem.question || 'Question')}</div>
+                      ${
+                        isTotpQ
+                          ? `<div class="vs-q-totp-row" dir="ltr">
+                              <input type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" class="sb-q-other is-totp-code tabular" data-q-writein-input="1" data-q-totp-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="000 000" value="${S.esc(writeVal)}" aria-label="6-digit Authenticator code">
+                              <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}">Paste</button>
+                            </div>`
+                          : ''
+                      }
                       ${
                         opts.length > 0
                           ? `<div class="sb-q-opts">${opts
@@ -3935,7 +3946,7 @@
                           : ''
                       }
                       ${qItem.isDialog && qItem.description ? `<div class="vs-q-opt-desc">${S.esc(qItem.description)}</div>` : ''}
-                      ${qItem.isDialog ? '' : `<input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
+                      ${qItem.isDialog || isTotpQ ? '' : `<input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
                     </div>
                   `;
                 })
@@ -3955,7 +3966,7 @@
                       ? ''
                       : `<div class="sb-q-actions">
                     ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(meta.cardKey)}">${anyToolPerm ? 'Deny' : 'Skip'}</button>`}
-                    <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(meta.cardKey)}">${S.questionSubmitLabel(meta.questions, selectedCount)}</button>
+                    <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(meta.cardKey)}">${S.questionSubmitLabel(meta.questions, selectedCount, false, hasTotpCode)}</button>
                   </div>`
                   }
                 </div>

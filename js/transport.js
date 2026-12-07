@@ -2089,10 +2089,29 @@
         thinkWrap.hidden = true;
       }
     }
+    const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
+    const nextToolsSig = liveTools
+      .map((ts) => `${ts?.name || ''}:${ts?.label || ''}:${ts?.summary || ''}:${ts?.state || ''}`)
+      .join('|');
+    if (nextToolsSig && turnEl.dataset.streamToolsSig !== nextToolsSig) {
+      const activeInStream =
+        document.activeElement &&
+        streamEl.contains(document.activeElement) &&
+        document.activeElement.matches('input, textarea, select');
+      if (!activeInStream) {
+        S.renderChatView(false);
+        const refreshedTurn = S.$('chat-stream')?.querySelector?.('[data-streaming-turn="1"]');
+        if (refreshedTurn) refreshedTurn.dataset.streamToolsSig = nextToolsSig;
+        return;
+      }
+    }
     if (toolSlot) {
       if (live.activeTool && live.status === 'working') {
+        const bAct = S.formatBrowserToolFallbackClient
+          ? S.formatBrowserToolFallbackClient(String(live.activeTool), '')
+          : { isBrowser: false, label: String(live.activeTool) };
         toolSlot.hidden = false;
-        toolSlot.textContent = `⚡ ${live.activeTool}`;
+        toolSlot.textContent = `⚡ ${bAct.isBrowser ? bAct.label : live.activeTool}`;
       } else {
         toolSlot.hidden = true;
       }
@@ -5013,21 +5032,30 @@
 
     const unwrapTerminalHostFailure = (raw, modeName) => {
       const payload = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
-      if (!payload || payload.ok !== false) return null;
-      const errStr = String(payload.error || raw?.error || '').trim();
+      const isFail = Boolean((payload && payload.ok === false) || raw?.ok === false);
+      if (!isFail) return null;
+      const errStr = String(payload?.error || raw?.error || '').trim();
       const isTransientRelayMiss =
-        Boolean(payload.deferCommand || payload.wrongDevice) ||
+        Boolean(payload?.deferCommand || payload?.wrongDevice || raw?.deferCommand || raw?.wrongDevice) ||
         /Peer device RPC timed out|Target device .* is offline|not reachable over a live link/i.test(errStr);
       if (!isTransientRelayMiss) {
+        const effectiveOut =
+          raw?.ok === false && payload?.ok !== false
+            ? raw
+            : {
+                ...payload,
+                ...(payload?.error ? {} : raw?.error ? { error: raw.error } : {}),
+                ...(payload?.noRetry !== undefined ? {} : raw?.noRetry !== undefined ? { noRetry: raw.noRetry } : {})
+              };
         return {
           ok: false,
           mode: modeName,
           id: cmd.id,
           error: errStr || 'Command rejected by host',
-          out: payload,
-          ...(payload.noRetry ? { noRetry: true } : {}),
-          ...(payload.blocked ? { blocked: payload.blocked } : {}),
-          ...(payload.busy ? { busy: true, reason: payload.reason } : {})
+          out: effectiveOut,
+          ...(effectiveOut?.noRetry ? { noRetry: true } : {}),
+          ...(effectiveOut?.blocked ? { blocked: effectiveOut.blocked } : {}),
+          ...(effectiveOut?.busy ? { busy: true, reason: effectiveOut.reason } : {})
         };
       }
       return null;
