@@ -11788,24 +11788,6 @@ html[data-theme="light"] .sb-q-btn.primary {
   box-sizing: border-box;
 }
 
-.claude-mode-bar.is-sidebar,
-.claude-mode-bar.is-quota {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-hairline);
-}
-
-.claude-mode-bar.is-sidebar {
-  margin-top: 4px;
-  padding-top: 5px;
-  gap: 5px;
-}
-
 .claude-mode-bar.is-modal {
   padding: 8px 10px;
   border-radius: var(--r-md);
@@ -11832,10 +11814,6 @@ html[data-theme="light"] .sb-q-btn.primary {
   flex-shrink: 0;
 }
 
-.claude-mode-bar.is-sidebar .claude-mode-kicker {
-  font-size: var(--fs-2xs);
-}
-
 .claude-mode-seg {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -11846,18 +11824,6 @@ html[data-theme="light"] .sb-q-btn.primary {
   border: 1px solid var(--border-subtle);
   min-width: 0;
   box-sizing: border-box;
-}
-
-.claude-mode-bar.is-quota .claude-mode-seg {
-  flex: 1 1 168px;
-  max-width: 240px;
-}
-
-.claude-mode-bar.is-sidebar .claude-mode-seg {
-  flex: 1 1 140px;
-  padding: 1.5px;
-  gap: 2px;
-  border-radius: var(--r-md);
 }
 
 .claude-mode-seg-btn {
@@ -11880,13 +11846,6 @@ html[data-theme="light"] .sb-q-btn.primary {
 .claude-mode-bar.is-settings .claude-mode-seg-btn {
   height: 30px;
   font-size: var(--fs-sm);
-}
-
-.claude-mode-bar.is-sidebar .claude-mode-seg-btn {
-  height: 21px;
-  padding: 0 5px;
-  font-size: var(--fs-2xs);
-  border-radius: var(--r-sm);
 }
 
 .claude-mode-seg-btn:hover {
@@ -11943,15 +11902,6 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 @media (max-width: 380px) {
-  .claude-mode-bar.is-quota {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .claude-mode-bar.is-quota .claude-mode-seg {
-    flex: none;
-    max-width: 100%;
-    width: 100%;
-  }
   .claude-mode-seg-btn {
     padding: 0 4px;
     font-size: var(--fs-xs);
@@ -14300,47 +14250,6 @@ html[data-theme="dark"] .btn-approve {
   .ide-qmeta strong {
     color: var(--text-heading);
     font-weight: 600;
-  }
-
-  /* Compact single-line Claude mode bar inside sidebar card */
-  .claude-mode-bar.is-sidebar {
-    margin-top: 3px;
-    padding-top: 4px;
-    border-top: 1px solid var(--border-hairline);
-    gap: 6px;
-    flex-wrap: nowrap;
-  }
-
-  .claude-mode-bar.is-sidebar .claude-mode-kicker {
-    font-size: var(--fs-2xs);
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-
-  .claude-mode-bar.is-sidebar .claude-mode-seg {
-    flex: 0 1 auto;
-    background: color-mix(in srgb, var(--tint) 4%, transparent);
-    border: none;
-    padding: 1px;
-    gap: 1px;
-    border-radius: var(--r-sm);
-  }
-
-  .claude-mode-bar.is-sidebar .claude-mode-seg-btn {
-    height: 19px;
-    padding: 0 6px;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    border: none;
-    color: var(--text-muted);
-  }
-
-  html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso"]) .claude-mode-bar.is-sidebar .claude-mode-seg-btn.is-active {
-    background: var(--tint-2);
-    color: var(--text-heading);
-    border-color: transparent;
   }
 
   .ide-acct-role,

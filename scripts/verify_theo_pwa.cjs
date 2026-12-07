@@ -3480,7 +3480,8 @@ async function main() {
       };
 
       try {
-        // 1) Verify selector renders in Settings (#settings-claude-mode-card), Pulse (.quota-card), Desktop IDE Sidebar (.ide-acct-card), and #conn-modal
+        // 1) Verify selector renders in Settings (#settings-claude-mode-card) and #conn-modal, and that the Account & Usage cards
+        //    (Pulse .quota-card, Desktop IDE Sidebar .ide-acct-card) carry no mode row: the composer's mode pill shows it in the chat
         document.querySelector('[data-tab="analytics"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
         const settingsBtns = document.querySelectorAll('#settings-claude-mode-card [data-set-claude-mode]').length;
@@ -3492,6 +3493,8 @@ async function main() {
         document.querySelector('[data-tab="chat"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
         const sidebarBtns = document.querySelectorAll('#ide-sidebar-accounts [data-set-claude-mode]').length;
+        const sidebarAcctCards = document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card').length;
+        const composerModePill = Boolean(document.getElementById('composer-claude-mode-btn'));
 
         document.getElementById('rail-conn-btn')?.click();
         await new Promise((r) => setTimeout(r, 30));
@@ -3509,7 +3512,10 @@ async function main() {
         await new Promise((r) => setTimeout(r, 90));
 
         const activeInSettingsAfterRace = document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
-        const activeInSidebarAfterRace = document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
+        document.getElementById('rail-conn-btn')?.click();
+        await new Promise((r) => setTimeout(r, 30));
+        const activeInModalAfterRace = document.querySelector('#conn-modal [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
+        document.getElementById('conn-modal-close')?.click();
         const storedPrefsAfterRace = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
         // 3) Slash command /mode-bypass switches back to bypassPermissions
@@ -3524,15 +3530,18 @@ async function main() {
         const slashHasModeBypass = Boolean(document.querySelector('#composer-slash-popover [data-slash-pick="0"]'));
         document.querySelector('#composer-slash-popover [data-slash-pick="0"]')?.click();
         await new Promise((r) => setTimeout(r, 70));
-        const activeAfterSlash = document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
+        // The account cards carry no mode row (v155.9.2): the rest of this check drives and reads the Settings card.
+        document.querySelector('[data-tab="analytics"]')?.click();
+        await new Promise((r) => setTimeout(r, 30));
+        const activeAfterSlash = document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
 
         // 3b) Stale-expectedRev CAS conflict rejection: Store returns rev=25 ('bypassPermissions') when tapping 'plan' -> UI reconciles immediately to 'bypassPermissions' and never broadcasts 'plan'
         localApiCalls.length = 0;
         window.__SIMULATE_CAS_CONFLICT = true;
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="plan"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="plan"]')?.click();
         await new Promise((r) => setTimeout(r, 75));
         window.__SIMULATE_CAS_CONFLICT = false;
-        const activeAfterConflict = document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
+        const activeAfterConflict = document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
         const localCallsDuringConflict = localApiCalls.length;
         const revAfterConflict = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')?.claudePermissionMode?.rev || 0;
 
@@ -3548,7 +3557,7 @@ async function main() {
         document.getElementById('conn-modal-close')?.click();
         const patchesBeforeDual = storePatches.length;
         localApiCalls.length = 0;
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="auto"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="auto"]')?.click();
         await new Promise((r) => setTimeout(r, 85));
         const dualStoreDelta = storePatches.length - patchesBeforeDual;
         const dualLocalAlreadyStored = localApiCalls.length === 0 ? true : Boolean(localApiCalls[0]?.alreadyStored);
@@ -3560,16 +3569,16 @@ async function main() {
           if (shouldFailNetwork) throw new Error('simulated_offline');
           return origFetch(url, init);
         };
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="auto"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="auto"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="plan"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="plan"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         const outboxWhileOffline = JSON.parse(localStorage.getItem('theo_remote_outbox_v1') || '[]');
         shouldFailNetwork = false;
         window.fetch = origFetch;
 
         // 4b) Foreground tap while offline outbox holds an older entry purges outbox immediately, and stale createdAt outbox item never overwrites newer state on online flush
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="bypassPermissions"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="bypassPermissions"]')?.click();
         const outboxAfterForegroundPurge = JSON.parse(localStorage.getItem('theo_remote_outbox_v1') || '[]');
         await new Promise((r) => setTimeout(r, 75));
         const patchesBeforeStaleFlush = storePatches.length;
@@ -3588,13 +3597,13 @@ async function main() {
         window.dispatchEvent(new Event('online'));
         await new Promise((r) => setTimeout(r, 60));
         const activeAfterStaleOutbox =
-          document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset
+          document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset
             ?.setClaudeMode || '';
         const staleFlushPatches = storePatches.length - patchesBeforeStaleFlush;
         localStorage.removeItem('theo_remote_outbox_v1');
 
         // 4c) Unversioned rev=0 host snapshot with newer updatedAt must NEVER overwrite or poison versioned Store rev (Finding 2)
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="plan"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="plan"]')?.click();
         await new Promise((r) => setTimeout(r, 80));
         const revAtPlan = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')?.claudePermissionMode?.rev || 0;
         const origStateFetch = window.fetch;
@@ -3628,33 +3637,37 @@ async function main() {
         document.getElementById('conn-modal-close')?.click();
         window.fetch = origStateFetch;
         const activeAfterRev0HostSnap =
-          document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset
+          document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset
             ?.setClaudeMode || '';
         const revAfterRev0HostSnap =
           JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')?.claudePermissionMode?.rev || 0;
 
         // Restore bypassPermissions before PIN-lock check
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="bypassPermissions"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="bypassPermissions"]')?.click();
         await new Promise((r) => setTimeout(r, 75));
 
         // 5) PIN-lock block: clicking [data-set-claude-mode="plan"] while PIN-locked must NOT change mode
         const pinOverlay = document.getElementById('pin-overlay');
         if (pinOverlay) pinOverlay.hidden = false;
         document.documentElement.classList.add('pin-locked-boot');
-        document.querySelector('#ide-sidebar-accounts [data-set-claude-mode="plan"]')?.click();
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode="plan"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
-        const activeWhilePinLocked = document.querySelector('#ide-sidebar-accounts [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
+        const activeWhilePinLocked = document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="true"]')?.dataset?.setClaudeMode || '';
         if (pinOverlay) pinOverlay.hidden = true;
         document.documentElement.classList.remove('pin-locked-boot');
+        document.querySelector('[data-tab="chat"]')?.click();
+        await new Promise((r) => setTimeout(r, 30));
 
         return {
           settingsBtns,
           pulseBtns,
           sidebarBtns,
+          sidebarAcctCards,
+          composerModePill,
           modalBtns,
           storePatches,
           activeInSettingsAfterRace,
-          activeInSidebarAfterRace,
+          activeInModalAfterRace,
           storedRev: storedPrefsAfterRace.claudePermissionMode?.rev || 0,
           slashHasModeBypass,
           activeAfterSlash,
@@ -3684,11 +3697,13 @@ async function main() {
     })()`);
 
     assert.strictEqual(v66Run.settingsBtns, 3, 'Settings #settings-claude-mode-card must render 3 mode pills');
-    assert.strictEqual(v66Run.pulseBtns, 3, 'Pulse active Claude quota card must render 3 mode pills');
-    assert.strictEqual(v66Run.sidebarBtns, 3, 'Desktop IDE sidebar active Claude card must render 3 mode pills');
+    assert.strictEqual(v66Run.pulseBtns, 0, 'Pulse Account & Usage cards must not render a Claude mode row');
+    assert.strictEqual(v66Run.sidebarBtns, 0, 'Desktop IDE sidebar Account & Usage cards must not render a Claude mode row');
+    assert.ok(v66Run.sidebarAcctCards > 0, 'Desktop IDE sidebar must still render its account cards');
+    assert.strictEqual(v66Run.composerModePill, true, 'Composer must keep #composer-claude-mode-btn as the in-chat mode pill');
     assert.strictEqual(v66Run.modalBtns, 3, '#conn-modal must render 3 mode pills');
     assert.strictEqual(v66Run.activeInSettingsAfterRace, 'plan', 'Rapid Auto->Plan double-tap must settle on Plan in Settings');
-    assert.strictEqual(v66Run.activeInSidebarAfterRace, 'plan', 'Rapid Auto->Plan double-tap must settle on Plan in IDE Sidebar');
+    assert.strictEqual(v66Run.activeInModalAfterRace, 'plan', 'Rapid Auto->Plan double-tap must settle on Plan in #conn-modal');
     assert.ok(v66Run.storedRev >= 11, `Expected monotonic Store rev >= 11 persisted in prefs, got ${v66Run.storedRev}`);
     assert.strictEqual(v66Run.slashHasModeBypass, true, '/mode-bypass must appear in composer slash popover');
     assert.strictEqual(v66Run.activeAfterSlash, 'bypassPermissions', '/mode-bypass slash action must switch fleet mode to bypassPermissions');

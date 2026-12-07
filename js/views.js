@@ -1871,7 +1871,7 @@
                 S.activeInlineAcctEdit && S.activeInlineAcctEdit.accountId === acctId && S.activeInlineAcctEdit.surface === 'pulse'
                   ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${key}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(S.activeInlineAcctEdit.value ?? nick)}" placeholder="Nickname (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
                   : ''
-              }<div class="quota-sub-line">${email ? `<span class="meta-timestamp">${S.esc(email)}</span>` : '<span></span>'}<span class="plan-pill">${S.esc(shortPlan)}</span></div><div class="quota-bars-stack">${barsHtml}</div>${key === 'claude' && isActive ? S.renderClaudeModeSelectorHtml('quota') : ''}`
+              }<div class="quota-sub-line">${email ? `<span class="meta-timestamp">${S.esc(email)}</span>` : '<span></span>'}<span class="plan-pill">${S.esc(shortPlan)}</span></div><div class="quota-bars-stack">${barsHtml}</div>`
         }
       </div>
     `;

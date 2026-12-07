@@ -3758,7 +3758,7 @@
                 ${
                   isCollapsed
                     ? editRowHtml
-                    : `${editRowHtml}${subRowHtml}${barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}${provKey === 'claude' && isActive ? S.renderClaudeModeSelectorHtml('sidebar') : ''}`
+                    : `${editRowHtml}${subRowHtml}${barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}`
                 }
               </div>
             `;

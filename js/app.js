@@ -1123,24 +1123,7 @@
       ? `<span class="claude-mode-extra-pill" aria-label="Externally configured Claude permission mode">${esc(extraLabel)}</span>`
       : '';
 
-    if (variant === 'sidebar') {
-      return `
-        <div class="claude-mode-bar is-sidebar" role="group" aria-label="Fleet Claude permission mode">
-          <span class="claude-mode-kicker">Mode</span>
-          <div class="claude-mode-seg">${buttonsHtml}</div>
-          ${extraPillHtml}
-        </div>
-      `;
-    }
-    if (variant === 'quota') {
-      return `
-        <div class="claude-mode-bar is-quota" role="group" aria-label="Fleet Claude permission mode">
-          <span class="claude-mode-kicker">Fleet Mode</span>
-          <div class="claude-mode-seg">${buttonsHtml}</div>
-          ${extraPillHtml}
-        </div>
-      `;
-    }
+    // Account & Usage cards (desktop sidebar, Pulse) carry no mode row: the composer's mode pill shows it in the chat.
     if (variant === 'modal') {
       return `
         <div class="claude-mode-bar is-modal" role="group" aria-label="Fleet Claude permission mode">
