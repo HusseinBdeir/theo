@@ -6,6 +6,8 @@ scripts/*
 !scripts/verify_design_tokens.cjs
 !scripts/verify_vscode_parity.cjs
 !scripts/verify_experience.cjs
+!scripts/_gate_browser.cjs
+!scripts/verify_deploy_gate_sharing.cjs
 node_modules/
 .cf-dist/
 .wrangler/

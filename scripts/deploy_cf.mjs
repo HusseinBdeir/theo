@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -6,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '..');
 
 function parseArgValue(flag) {
@@ -233,18 +235,39 @@ const copied = buildDist();
 const parity = verifyAtomicShellParity(REPO_ROOT, DIST_DIR);
 // Design-token gate: no raw font sizes, radii or colours reach live (exits non-zero on a failure).
 execFileSync(process.execPath, [path.join(__dirname, 'verify_design_tokens.cjs'), '--root', REPO_ROOT], { stdio: 'inherit' });
-// VS Code Hub parity gate: extension sidebar and PWA sidebar render without geometric, colour or control-icon drift.
-if (!process.argv.includes('--skip-vscode-parity')) {
-  const parityScript = path.join(__dirname, 'verify_vscode_parity.cjs');
-  if (fs.existsSync(parityScript)) {
-    execFileSync(process.execPath, [parityScript], { stdio: 'inherit' });
+const parityScript = path.join(__dirname, 'verify_vscode_parity.cjs');
+const expScript = path.join(__dirname, 'verify_experience.cjs');
+const wantVscodeParity = !process.argv.includes('--skip-vscode-parity') && fs.existsSync(parityScript);
+const wantExperienceGate = !process.argv.includes('--skip-experience-gate') && fs.existsSync(expScript);
+if (wantVscodeParity || wantExperienceGate) {
+  const { openGateBrowserSession } = require('./_gate_browser.cjs');
+  const parityMod = wantVscodeParity ? require(parityScript) : null;
+  const expMod = wantExperienceGate ? require(expScript) : null;
+  if (parityMod) {
+    parityMod.assertParityPreconditions({ rootDir: REPO_ROOT });
   }
-}
-// Workbench experience gate: 13-row scorecard across 1707x930@1.5 and 1366x768@1, dark and light.
-if (!process.argv.includes('--skip-experience-gate')) {
-  const expScript = path.join(__dirname, 'verify_experience.cjs');
-  if (fs.existsSync(expScript)) {
-    execFileSync(process.execPath, [expScript, '--root', REPO_ROOT], { stdio: 'inherit' });
+  const sharedGateBrowser = await openGateBrowserSession({
+    label: 'theo-deploy-gates',
+    rootDir: REPO_ROOT,
+    userDataPrefix: 'theo-deploy-edge-'
+  });
+  try {
+    if (parityMod) {
+      await parityMod.runParity({
+        rootDir: REPO_ROOT,
+        cdp: sharedGateBrowser.cdp,
+        skipBrowserSlot: true
+      });
+    }
+    if (expMod) {
+      await expMod.runExperienceGate({
+        rootDir: REPO_ROOT,
+        cdp: sharedGateBrowser.cdp,
+        skipBrowserSlot: true
+      });
+    }
+  } finally {
+    await sharedGateBrowser.close();
   }
 }
 console.log(

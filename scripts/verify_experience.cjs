@@ -10,12 +10,14 @@
  */
 
 const assert = require('assert');
-const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
-const os = require('os');
 const path = require('path');
+const {
+  closeHttpServer,
+  openGateBrowserSession,
+  openIsolatedPageTarget
+} = require('./_gate_browser.cjs');
 
 function parseArg(flag) {
   const idx = process.argv.indexOf(flag);
@@ -24,11 +26,6 @@ function parseArg(flag) {
   }
   return '';
 }
-
-const rawRoot = parseArg('--root');
-const REPO_ROOT = rawRoot ? path.resolve(rawRoot) : path.resolve(__dirname, '..');
-const SCREENSHOT_WORKBENCH = parseArg('--screenshot') ? path.resolve(parseArg('--screenshot')) : '';
-const SCREENSHOT_HOME = parseArg('--screenshot-home') ? path.resolve(parseArg('--screenshot-home')) : '';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -40,94 +37,8 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function findEdgeBinary() {
-  const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Could not find msedge.exe or chrome.exe for experience verification');
-}
-
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, Math.max(100, ms)));
-}
-
-async function waitForJson(url, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return await res.json();
-    } catch {}
-    await sleep(120);
-  }
-  throw new Error(`Timed out waiting for CDP endpoint: ${url}`);
-}
-
-class CdpSession {
-  constructor(wsUrl) {
-    this.ws = new WebSocket(wsUrl);
-    this.seq = 0;
-    this.pending = new Map();
-    this.closed = false;
-  }
-
-  async connect() {
-    await new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', reject, { once: true });
-    });
-    this.ws.addEventListener('close', () => {
-      this.closed = true;
-      for (const p of this.pending.values()) p.reject(new Error('CDP WebSocket closed'));
-      this.pending.clear();
-    });
-    this.ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && this.pending.has(msg.id)) {
-        const p = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-        else p.resolve(msg.result);
-      }
-    });
-  }
-
-  send(method, params = {}, sessionId = undefined) {
-    if (this.closed || this.ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error(`CDP WebSocket closed before ${method}`));
-    }
-    const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP timeout on ${method}`));
-      }, 20000);
-      this.pending.set(id, {
-        resolve: (v) => {
-          clearTimeout(timer);
-          resolve(v);
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          reject(e);
-        }
-      });
-      const payload = { id, method, params };
-      if (sessionId) payload.sessionId = sessionId;
-      this.ws.send(JSON.stringify(payload));
-    });
-  }
-
-  close() {
-    try {
-      this.ws.close();
-    } catch {}
-  }
 }
 
 function buildWorkbenchFixture(now = Date.now()) {
@@ -770,64 +681,41 @@ async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs })
   await sleep(200);
 }
 
-async function runExperienceGate() {
+async function runExperienceGate(opts = {}) {
+  const cliRoot = opts.fromCli ? parseArg('--root') : '';
+  const repoRoot = opts.rootDir
+    ? path.resolve(opts.rootDir)
+    : (cliRoot ? path.resolve(cliRoot) : path.resolve(__dirname, '..'));
+  const cliSsWb = opts.fromCli ? parseArg('--screenshot') : '';
+  const cliSsHome = opts.fromCli ? parseArg('--screenshot-home') : '';
+  const screenshotWorkbench = opts.screenshotWorkbench
+    ? path.resolve(opts.screenshotWorkbench)
+    : (cliSsWb ? path.resolve(cliSsWb) : '');
+  const screenshotHome = opts.screenshotHome
+    ? path.resolve(opts.screenshotHome)
+    : (cliSsHome ? path.resolve(cliSsHome) : '');
+  const browserWsUrl = opts.browserWsUrl || (opts.fromCli ? parseArg('--cdp-ws') : '');
+  const skipBrowserSlot = Boolean(opts.skipBrowserSlot || (opts.fromCli && process.argv.includes('--skip-browser-slot')));
+
   const fixture = buildWorkbenchFixture();
-  const staticMetrics = measureStaticCodeMetrics(REPO_ROOT);
-  const { srv, port } = await startStaticServer(REPO_ROOT, fixture);
+  const staticMetrics = measureStaticCodeMetrics(repoRoot);
+  const { srv, port } = await startStaticServer(repoRoot, fixture);
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const lightSeat = await (async () => {
-    try {
-      const { pathToFileURL } = require('node:url');
-      const candidates = [
-        process.env.ISABI_APP_SRC ? path.join(process.env.ISABI_APP_SRC, 'build', '_browser_slot.mjs') : '',
-        path.join(__dirname, '..', '..', 'isabi-app', 'build', '_browser_slot.mjs'),
-        path.join(os.homedir(), 'bhfirms', 'isabi-app', 'build', '_browser_slot.mjs')
-      ].filter(Boolean);
-      const slotPath = candidates.find((p) => fs.existsSync(p));
-      if (!slotPath) return { entered: false, leaveSync() {} };
-      const mod = await import(pathToFileURL(slotPath).href);
-      return typeof mod.enterLightSuiteSync === 'function'
-        ? mod.enterLightSuiteSync({ label: 'theo-experience', priority: false })
-        : { entered: false, leaveSync() {} };
-    } catch {
-      return { entered: false, leaveSync() {} };
-    }
-  })();
-
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-exp-edge-'));
-  const reservedPort = await new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
-      s.close(() => resolve(p));
-    });
-    s.on('error', reject);
-  });
-
-  const edgeProc = spawn(
-    findEdgeBinary(),
-    [
-      '--headless=new',
-      `--remote-debugging-port=${reservedPort}`,
-      `--user-data-dir=${userDataDir}`,
-      '--enable-automation',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-gpu',
-      '--mute-audio',
-      'about:blank'
-    ],
-    { stdio: 'ignore', windowsHide: true }
-  );
-
-  let cdp = null;
+  let gateBrowser = null;
+  let pageTarget = null;
   try {
-    const verInfo = await waitForJson(`http://127.0.0.1:${reservedPort}/json/version`);
-    cdp = new CdpSession(verInfo.webSocketDebuggerUrl);
-    await cdp.connect();
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    gateBrowser = await openGateBrowserSession({
+      label: 'theo-experience',
+      rootDir: repoRoot,
+      cdp: opts.cdp || null,
+      browserWsUrl,
+      skipBrowserSlot,
+      userDataPrefix: 'theo-exp-edge-'
+    });
+    const cdp = gateBrowser.cdp;
+    pageTarget = await openIsolatedPageTarget(cdp);
+    const { sessionId } = pageTarget;
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
     await cdp.send(
@@ -899,10 +787,10 @@ async function runExperienceGate() {
       assert.ok(m.b9Footers <= 4, `${cell.label} B9 turn footers ${m.b9Footers} > 4`);
       assert.ok(m.b11FooterBtns <= 6, `${cell.label} B11 footer buttons ${m.b11FooterBtns} > 6`);
 
-      if (SCREENSHOT_WORKBENCH && cell.width === 1707 && cell.theme === 'dark') {
-        fs.mkdirSync(path.dirname(SCREENSHOT_WORKBENCH), { recursive: true });
+      if (screenshotWorkbench && cell.width === 1707 && cell.theme === 'dark') {
+        fs.mkdirSync(path.dirname(screenshotWorkbench), { recursive: true });
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-        fs.writeFileSync(SCREENSHOT_WORKBENCH, Buffer.from(shot.data, 'base64'));
+        fs.writeFileSync(screenshotWorkbench, Buffer.from(shot.data, 'base64'));
       }
     }
 
@@ -1041,10 +929,10 @@ async function runExperienceGate() {
     assert.ok(b10Pop.tabs.length >= 5, `Populated Home view must show Home + 4 session tabs, got: ${b10Pop.tabs.length}`);
     assert.strictEqual(b10Pop.headerTitle, 'Home', `Populated Home header title must read "Home", got "${b10Pop.headerTitle}"`);
 
-    if (SCREENSHOT_HOME) {
-      fs.mkdirSync(path.dirname(SCREENSHOT_HOME), { recursive: true });
+    if (screenshotHome) {
+      fs.mkdirSync(path.dirname(screenshotHome), { recursive: true });
       const shotHome = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-      fs.writeFileSync(SCREENSHOT_HOME, Buffer.from(shotHome.data, 'base64'));
+      fs.writeFileSync(screenshotHome, Buffer.from(shotHome.data, 'base64'));
     }
 
     // Red-team regression check (Finding #1): cold boot with empty rows[] must NOT wipe persisted selectedThreadId
@@ -1320,15 +1208,17 @@ async function runExperienceGate() {
     }
     console.log('[PASS] Experience gate: 4/4 viewport-theme cells, B5/B6/B10 Phase 1 pass marks, and planted self-check verified.');
   } finally {
-    if (cdp) cdp.close();
-    try { edgeProc.kill(); } catch {}
-    try { srv.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-    lightSeat.leaveSync();
+    if (pageTarget) await pageTarget.close();
+    await closeHttpServer(srv);
+    if (gateBrowser) await gateBrowser.close();
   }
 }
 
-runExperienceGate().catch((err) => {
-  console.error('[FAIL] Experience gate:', err && err.stack ? err.stack : err);
-  process.exit(1);
-});
+module.exports = { runExperienceGate };
+
+if (require.main === module) {
+  runExperienceGate({ fromCli: true }).catch((err) => {
+    console.error('[FAIL] Experience gate:', err && err.stack ? err.stack : err);
+    process.exit(1);
+  });
+}

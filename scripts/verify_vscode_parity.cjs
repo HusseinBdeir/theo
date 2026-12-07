@@ -13,18 +13,55 @@
  */
 
 const assert = require('assert');
-const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
+const {
+  closeHttpServer,
+  openGateBrowserSession,
+  openIsolatedPageTarget
+} = require('./_gate_browser.cjs');
 
-const THEO_ROOT = path.resolve(__dirname, '..');
-const HUB_RESOURCES = process.env.THEO_HUB_ROOT
-  ? path.resolve(process.env.THEO_HUB_ROOT, 'resources')
-  : [
-      path.resolve(THEO_ROOT, '..', 'theo-hub', 'resources'),
-      path.join(require('os').homedir(), 'bhfirms', 'theo-hub', 'resources')
-    ].find((p) => fs.existsSync(p)) || path.resolve(THEO_ROOT, '..', 'theo-hub', 'resources');
+function parseArg(flag) {
+  const idx = process.argv.indexOf(flag);
+  if (idx >= 0 && idx + 1 < process.argv.length) {
+    return String(process.argv[idx + 1] || '').trim();
+  }
+  return '';
+}
+
+function resolveTheoRoot(opts = {}) {
+  const cliRoot = opts.fromCli ? parseArg('--root') : '';
+  const raw = opts.rootDir || cliRoot || '';
+  return raw ? path.resolve(raw) : path.resolve(__dirname, '..');
+}
+
+function resolveHubResources(theoRoot, opts = {}) {
+  if (opts.hubResourcesDir) {
+    return path.resolve(opts.hubResourcesDir);
+  }
+  const explicitHubRoot =
+    opts.hubRoot || (opts.fromCli ? parseArg('--hub-root') : '') || process.env.THEO_HUB_ROOT || '';
+  if (explicitHubRoot) {
+    return path.resolve(explicitHubRoot, 'resources');
+  }
+  const candidates = [
+    path.resolve(theoRoot, '..', 'theo-hub', 'resources'),
+    path.resolve(__dirname, '..', '..', 'theo-hub', 'resources'),
+    path.join(os.homedir(), 'bhfirms', 'theo-hub', 'resources')
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || path.resolve(theoRoot, '..', 'theo-hub', 'resources');
+}
+
+function assertParityPreconditions(opts = {}) {
+  const theoRoot = resolveTheoRoot(opts);
+  const hubResources = resolveHubResources(theoRoot, opts);
+  if (!fs.existsSync(path.join(hubResources, 'hub.html'))) {
+    throw new Error(`Extension resources missing at ${hubResources}`);
+  }
+  return { theoRoot, hubResources };
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,83 +72,6 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon'
 };
-
-function findEdgeBinary() {
-  const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Could not find msedge.exe or chrome.exe for VS Code parity verification');
-}
-
-async function waitForJson(url, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return await res.json();
-    } catch {}
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  throw new Error(`Timed out waiting for CDP endpoint: ${url}`);
-}
-
-class CdpSession {
-  constructor(wsUrl) {
-    this.ws = new WebSocket(wsUrl);
-    this.seq = 0;
-    this.pending = new Map();
-  }
-
-  async connect() {
-    await new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', reject, { once: true });
-    });
-    this.ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && this.pending.has(msg.id)) {
-        const p = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-        else p.resolve(msg.result);
-      }
-    });
-  }
-
-  send(method, params = {}, sessionId = undefined) {
-    const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP timeout on ${method}`));
-      }, 12000);
-      this.pending.set(id, {
-        resolve: (v) => {
-          clearTimeout(timer);
-          resolve(v);
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          reject(e);
-        }
-      });
-      const payload = { id, method, params };
-      if (sessionId) payload.sessionId = sessionId;
-      this.ws.send(JSON.stringify(payload));
-    });
-  }
-
-  close() {
-    try {
-      this.ws.close();
-    } catch {}
-  }
-}
 
 function buildParityFixture(now = Date.now()) {
   const mkLimitsAgy = (p1, p2) => [
@@ -404,8 +364,8 @@ function buildParityFixture(now = Date.now()) {
   return { statePayload, threadMessages };
 }
 
-function buildHubHtmlShim() {
-  const rawHtml = fs.readFileSync(path.join(HUB_RESOURCES, 'hub.html'), 'utf8');
+function buildHubHtmlShim(hubResources) {
+  const rawHtml = fs.readFileSync(path.join(hubResources, 'hub.html'), 'utf8');
   const cssVars = `<style>
     :root {
       --vscode-foreground: #CCCCCC;
@@ -474,9 +434,9 @@ function buildCompareHtml() {
 </html>`;
 }
 
-function startParityServer() {
+function startParityServer(theoRoot, hubResources) {
   const fixture = buildParityFixture();
-  const hubHtml = buildHubHtmlShim();
+  const hubHtml = buildHubHtmlShim(hubResources);
   const compareHtml = buildCompareHtml();
 
   return new Promise((resolve, reject) => {
@@ -494,7 +454,7 @@ function startParityServer() {
           return;
         }
         if (u.pathname === '/hub.css' || u.pathname === '/hub.js') {
-          const fp = path.join(HUB_RESOURCES, u.pathname.slice(1));
+          const fp = path.join(hubResources, u.pathname.slice(1));
           const ext = path.extname(fp);
           res.writeHead(200, { 'Content-Type': MIME_TYPES[ext], 'Cache-Control': 'no-store' });
           fs.createReadStream(fp).pipe(res);
@@ -528,8 +488,8 @@ function startParityServer() {
         }
         let rel = decodeURIComponent(u.pathname);
         if (rel === '/' || rel === '') rel = '/index.html';
-        const fp = path.resolve(THEO_ROOT, '.' + rel);
-        if (!fp.startsWith(THEO_ROOT) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        const fp = path.resolve(theoRoot, '.' + rel);
+        if (!fp.startsWith(theoRoot) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
           res.writeHead(404);
           res.end('Not found');
           return;
@@ -547,76 +507,35 @@ function startParityServer() {
   });
 }
 
-async function runParity() {
-  if (!fs.existsSync(path.join(HUB_RESOURCES, 'hub.html'))) {
-    throw new Error(`Extension resources missing at ${HUB_RESOURCES}`);
-  }
-  const args = process.argv.slice(2);
-  const ssIdx = args.indexOf('--screenshot');
-  const screenshotPath = ssIdx >= 0 && args[ssIdx + 1] ? path.resolve(args[ssIdx + 1]) : '';
+async function runParity(opts = {}) {
+  const { theoRoot, hubResources } = assertParityPreconditions(opts);
+  const cliScreenshot = opts.fromCli ? parseArg('--screenshot') : '';
+  const screenshotPath = opts.screenshotPath
+    ? path.resolve(opts.screenshotPath)
+    : (cliScreenshot ? path.resolve(cliScreenshot) : '');
+  const browserWsUrl = opts.browserWsUrl || (opts.fromCli ? parseArg('--cdp-ws') : '');
+  const skipBrowserSlot = Boolean(opts.skipBrowserSlot || (opts.fromCli && process.argv.includes('--skip-browser-slot')));
 
-  const { srv, port, fixture } = await startParityServer();
+  const { srv, port, fixture } = await startParityServer(theoRoot, hubResources);
   const baseUrl = `http://127.0.0.1:${port}`;
-  const os = require('os');
-  const lightSeat = await (async () => {
-    try {
-      const { pathToFileURL } = require('node:url');
-      const candidates = [
-        process.env.ISABI_APP_SRC ? path.join(process.env.ISABI_APP_SRC, 'build', '_browser_slot.mjs') : '',
-        path.join(__dirname, '..', '..', 'isabi-app', 'build', '_browser_slot.mjs'),
-        path.join(os.homedir(), 'bhfirms', 'isabi-app', 'build', '_browser_slot.mjs')
-      ].filter(Boolean);
-      const slotPath = candidates.find((p) => fs.existsSync(p));
-      if (!slotPath) return { entered: false, leaveSync() {} };
-      const mod = await import(pathToFileURL(slotPath).href);
-      return typeof mod.enterLightSuiteSync === 'function'
-        ? mod.enterLightSuiteSync({ label: 'theo-vscode-parity', priority: false })
-        : { entered: false, leaveSync() {} };
-    } catch {
-      return { entered: false, leaveSync() {} };
-    }
-  })();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-parity-edge-'));
-
-  const { srv: cdpProbeSrv, port: reservedPort } = await new Promise((resolve, reject) => {
-    const net = require('net');
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
-      s.close(() => resolve({ srv: null, port: p }));
-    });
-    s.on('error', reject);
-  });
-  void cdpProbeSrv;
-
-  const edgeProc = spawn(
-    findEdgeBinary(),
-    [
-      '--headless=new',
-      `--remote-debugging-port=${reservedPort}`,
-      `--user-data-dir=${userDataDir}`,
-      '--enable-automation',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-gpu',
-      '--mute-audio',
-      'about:blank'
-    ],
-    { stdio: 'ignore', windowsHide: true }
-  );
-
-  let cdp = null;
+  let gateBrowser = null;
+  let pageTarget = null;
+  let offMsg = () => {};
   try {
-    const versionInfo = await waitForJson(`http://127.0.0.1:${reservedPort}/json/version`);
-    cdp = new CdpSession(versionInfo.webSocketDebuggerUrl);
-    await cdp.connect();
-
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    gateBrowser = await openGateBrowserSession({
+      label: 'theo-vscode-parity',
+      rootDir: theoRoot,
+      cdp: opts.cdp || null,
+      browserWsUrl,
+      skipBrowserSlot,
+      userDataPrefix: 'theo-parity-edge-'
+    });
+    const cdp = gateBrowser.cdp;
+    pageTarget = await openIsolatedPageTarget(cdp);
+    const { sessionId } = pageTarget;
     const pageErrors = [];
-    cdp.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.method === 'Runtime.exceptionThrown') {
+    offMsg = cdp.onMessage((m) => {
+      if (m.sessionId === sessionId && m.method === 'Runtime.exceptionThrown') {
         pageErrors.push(m.params?.exceptionDetails?.exception?.description || m.params?.exceptionDetails?.text || 'err');
       }
     });
@@ -1675,21 +1594,23 @@ async function runParity() {
       `[PASS] VS Code Extension vs PWA Parity Gate: 300px #191A1B sidebar, 28px rows, 26px groups/tasks, flush counts, 24px provider bar, 1-row filters, 6 labeled footer icons, 1.3px SVGs (0 raw glyphs), default-collapsed idle accounts (1-click expand), Graphite 1px tab + typography/tables; ${caughtCount}/${caughtCount} planted regressions caught`
     );
   } finally {
-    if (cdp) cdp.close();
-    try {
-      edgeProc.kill();
-    } catch {}
-    await new Promise((r) => srv.close(r));
-    try { lightSeat.leaveSync(); } catch {}
-    setTimeout(() => {
-      try {
-        fs.rmSync(userDataDir, { recursive: true, force: true });
-      } catch {}
-    }, 300);
+    offMsg();
+    if (pageTarget) await pageTarget.close();
+    await closeHttpServer(srv);
+    if (gateBrowser) await gateBrowser.close();
   }
 }
 
-runParity().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+module.exports = {
+  runParity,
+  assertParityPreconditions,
+  resolveTheoRoot,
+  resolveHubResources
+};
+
+if (require.main === module) {
+  runParity({ fromCli: true }).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -10193,6 +10193,80 @@ async function main() {
         }
       }
 
+      // Shared gate helper tracking, borrowed-CDP reuse contract, and fail-fast precondition guards
+      if (fs.existsSync(path.join(REPO_ROOT, '.git'))) {
+        const lsRes = await new Promise((resolve) => {
+          execFile(
+            'git',
+            ['ls-files', '--error-unmatch', 'scripts/_gate_browser.cjs', 'scripts/verify_deploy_gate_sharing.cjs'],
+            { cwd: REPO_ROOT, timeout: 10000, windowsHide: true },
+            (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') })
+          );
+        });
+        assert.strictEqual(lsRes.code, 0, `Shared gate scripts must be tracked in git: ${lsRes.stderr}`);
+      }
+      {
+        const { openGateBrowserSession } = require('./_gate_browser.cjs');
+        let fakeClosed = false;
+        const fakeCdp = {
+          wsUrl: 'ws://127.0.0.1:1/devtools/browser/mock',
+          get closed() {
+            return fakeClosed;
+          },
+          isHealthy() {
+            return !fakeClosed;
+          },
+          close() {
+            fakeClosed = true;
+          }
+        };
+        const reusedGate = await openGateBrowserSession({ label: 'test-reuse', cdp: fakeCdp });
+        assert.deepStrictEqual(reusedGate.stats, { slotAcquires: 0, browserSpawns: 0 }, 'Borrowed CDP session must not acquire a second slot or spawn a browser');
+        assert.strictEqual(reusedGate.ownsSeat, false, 'Borrowed CDP session must not own a seat');
+        assert.strictEqual(reusedGate.ownsBrowser, false, 'Borrowed CDP session must not own a browser');
+        await reusedGate.close();
+        assert.strictEqual(fakeCdp.isHealthy(), true, 'Closing borrowed gate session must leave shared CDP open');
+      }
+      {
+        const realTokensJson = [
+          path.resolve(REPO_ROOT, '..', 'theo-hub', 'tokens.json'),
+          path.resolve(__dirname, '..', '..', 'theo-hub', 'tokens.json'),
+          path.join(os.homedir(), 'bhfirms', 'theo-hub', 'tokens.json')
+        ].find((p) => fs.existsSync(p));
+        if (realTokensJson) {
+          const tmpEmptyHub = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-p5-nohub-'));
+          const tmpNoHubDist = path.join(tmpEmptyHub, '.cf-dist');
+          const tmpDirBefore = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('theo-deploy-edge-')));
+          try {
+            fs.copyFileSync(realTokensJson, path.join(tmpEmptyHub, 'tokens.json'));
+            const realGenScript = path.join(path.dirname(realTokensJson), 'scripts', 'generate_design_tokens.cjs');
+            if (fs.existsSync(realGenScript)) {
+              fs.mkdirSync(path.join(tmpEmptyHub, 'scripts'), { recursive: true });
+              fs.copyFileSync(realGenScript, path.join(tmpEmptyHub, 'scripts', 'generate_design_tokens.cjs'));
+            }
+            const failHubRes = await new Promise((resolve) => {
+              execFile(
+                process.execPath,
+                [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-experience-gate', '--dist', tmpNoHubDist],
+                { cwd: REPO_ROOT, env: { ...process.env, THEO_HUB_ROOT: tmpEmptyHub }, timeout: 30000, windowsHide: true },
+                (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') })
+              );
+            });
+            assert.notStrictEqual(failHubRes.code, 0, 'deploy_cf.mjs --dry must fail when hub.html is missing');
+            assert.ok(
+              (failHubRes.stderr + failHubRes.stdout).includes('Extension resources missing'),
+              `Expected Extension resources missing error, got: ${failHubRes.stderr}`
+            );
+            const leftoverDirs = fs
+              .readdirSync(os.tmpdir())
+              .filter((n) => n.startsWith('theo-deploy-edge-') && !tmpDirBefore.has(n));
+            assert.deepStrictEqual(leftoverDirs, [], `Missing hub.html must fail before spawning headless browser: ${leftoverDirs.join(', ')}`);
+          } finally {
+            fs.rmSync(tmpEmptyHub, { recursive: true, force: true });
+          }
+        }
+      }
+
       // Runtime CDP check: zero global module bootstrap leaks + Desktop & 390x844 iOS standalone Phase 5 parity
       const nowP5 = Date.now();
       const p5Snap = {
