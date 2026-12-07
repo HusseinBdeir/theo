@@ -1825,8 +1825,26 @@
       }
     } else if (intent.kind === 'large_context') {
       intentBadge = 'Large Context';
-      const usedK = Math.max(450, Math.round(Math.max(intent.activeUsedTokens || 0, intent.minContextTokens || 0) / 1000));
-      fitPhrase = `${usedK}k+ context fits ${winner.contextLimit >= 950000 ? '1M Claude' : '840k 3P'} window`;
+      const basisTokens =
+        intent.activeUsedTokens > 0 ? intent.activeUsedTokens : intent.minContextTokens || 520000;
+      const usedK = Math.max(450, Math.round(basisTokens / 1000));
+      const winLim = Number(winner.contextLimit || 0);
+      const winWindowLabel =
+        winLim >= 1900000
+          ? '2M'
+          : winLim >= 950000
+            ? winner.provider === 'claude'
+              ? '1M Claude'
+              : '1M'
+            : winLim >= 800000
+              ? '840k 3P'
+              : `${Math.max(128, Math.round((winLim || 512000) / 1000))}k`;
+      const overWin = winLim > 0 && basisTokens > winLim;
+      fitPhrase = winner.contextTooSmall
+        ? overWin
+          ? `best available pool (${usedK}k+ context exceeds ${winWindowLabel} window)`
+          : `best available pool (${usedK}k+ context nears ${winWindowLabel} window)`
+        : `${usedK}k+ context fits ${winWindowLabel} window`;
     } else if (intent.kind === 'quick_lookup') {
       intentBadge = 'Quick';
       fitPhrase = 'quick lookup conserves frontier weekly quota';
@@ -3341,6 +3359,9 @@
       !isNewDraft &&
         crossAccountRecommendation &&
         inPlaceRecommendation &&
+        !crossAccountRecommendation.atFailoverLimit &&
+        !crossAccountRecommendation.exhausted &&
+        !crossAccountRecommendation.unprobedStandby &&
         crossAccountRecommendation.provider !== inPlaceRecommendation.provider &&
         (inPlaceRecommendation.exhausted ||
           inPlaceRecommendation.contextTooSmall ||

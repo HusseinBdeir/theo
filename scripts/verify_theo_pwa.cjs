@@ -26593,6 +26593,583 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #71: Model Picker Plan Phase 5 (E2E Classification, >512k Context Floor, 390x844 & 320x568 Probe now Layout, PIN-Lock Blocking) ----
+    {
+      const prevState71 = srv.mockStatePayload;
+      const now71 = Date.now();
+      const mkSnap71 = () => ({
+        generatedAt: now71,
+        bridge: { active: true, attachFailed: false, reload: false, message: '' },
+        device: { id: 'host-71', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-71', name: 'Workstation', online: true, lastSeenAt: now71 }],
+        antigravityModelCatalog: {
+          updatedAt: now71,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M667',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, isFirstPartyGemini: true, supportsThinking: false, maxContextTokens: 512000, quotaRemainingFraction: 0.84, inClientPicker: true, sortOrder: 0 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.84, inClientPicker: true, sortOrder: 1 },
+            { modelId: 'MODEL_PLACEHOLDER_M318', label: 'Gemini 3.8 Flash (High)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.84, inClientPicker: true, sortOrder: 2 },
+            { modelId: 'MODEL_PLACEHOLDER_M320', label: 'Gemini 3.8 Flash (Low)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', maxContextTokens: 512000, quotaRemainingFraction: 0.84, inClientPicker: true, sortOrder: 3 },
+            { modelId: 'MODEL_PLACEHOLDER_M402', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 840000, quotaRemainingFraction: 0.78, inClientPicker: true, sortOrder: 4 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now71,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high'], defaultEffort: 'high', contextLimit: 1000000, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            active: true,
+            available: true,
+            account: { email: 'work71@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+            usage: {
+              allLimits: [
+                { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 82, reset: now71 + 42 * 60000 },
+                { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 18, reset: now71 + 5 * 86400000 },
+                { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 22, reset: now71 + 5 * 86400000 }
+              ]
+            },
+            accounts: [
+              {
+                id: 'antigravity:work71@example.com',
+                active: true,
+                available: true,
+                nickname: 'Work',
+                account: { email: 'work71@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 82, reset: now71 + 42 * 60000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 18, reset: now71 + 5 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 22, reset: now71 + 5 * 86400000 }
+                  ]
+                }
+              },
+              {
+                id: 'antigravity:agy-unprobed71@example.com',
+                active: false,
+                available: true,
+                nickname: 'StandbyUnprobedLongName',
+                account: { email: 'agy-unprobed71@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: { allLimits: [] }
+              }
+            ]
+          },
+          claude: {
+            active: true,
+            available: true,
+            account: { email: 'hb16_71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+            usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 28, reset: now71 + 5 * 86400000 }] },
+            accounts: [
+              {
+                id: 'claude:hb16_71@example.com',
+                active: true,
+                available: true,
+                nickname: 'hb16',
+                account: { email: 'hb16_71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 28, reset: now71 + 5 * 86400000 }] }
+              },
+              {
+                id: 'claude:hb22_71@example.com',
+                active: false,
+                available: true,
+                nickname: 'hb22',
+                account: { email: 'hb22_71@example.com', available: true, plan: 'Claude Max (5x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 14, reset: now71 + 6 * 86400000 }] }
+              }
+            ]
+          }
+        },
+        workspaces: [
+          { id: 'isabi-app', name: 'isabi-app', dirtyCount: 0 },
+          { id: 'isabi', name: 'isabi', dirtyCount: 0 }
+        ],
+        rows: [
+          {
+            id: 'p71-ctx-620k',
+            provider: 'antigravity',
+            title: 'Large Context 620k Session',
+            model: 'Gemini 4 Carbon (High)',
+            usedTokens: 620000,
+            limitTokens: 512000,
+            status: 'completed',
+            deviceId: 'host-71',
+            open: true,
+            at: now71 - 3000
+          },
+          {
+            id: 'p71-ctx-860k',
+            provider: 'antigravity',
+            title: 'Massive Context 860k Session',
+            model: 'Claude Opus 5.5 (High)',
+            usedTokens: 860000,
+            limitTokens: 840000,
+            status: 'completed',
+            deviceId: 'host-71',
+            open: true,
+            at: now71 - 2000
+          }
+        ]
+      });
+
+      const snap71 = mkSnap71();
+      try {
+        srv.mockStatePayload = snap71;
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            theme: 'dark',
+            themeUserSet: true,
+            activeTab: 'chat',
+            desktopWorkbenchBootV92: true,
+            selectedThreadId: '__new__',
+            composerMode: 'new-antigravity',
+            selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
+            selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
+            edgeAccessKey: '9'.repeat(64)
+          }));
+        })(${JSON.stringify(JSON.stringify(snap71))})`);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 550));
+
+        // 1 & 2. 3-way classification, overpowered quick-lookup hint, and >512k active-session context floor + fallback honesty
+        const logic71 = await evalJs(`(() => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const st = window.__theoTestWs.getState();
+
+          // Give Work healthy 88% Gemini 5h during 3-way prompt classification, then restore 18% (· 42m) for UI layout check
+          const workAcct = st.providers.antigravity.accounts[0];
+          const gem5h = workAcct.usage.allLimits.find((b) => b.key === 'gemini-5h');
+          const prevGem5hPct = gem5h.pct;
+          gem5h.pct = 12;
+          const recOrch = api.recommendAccountAndModel({
+            promptText: 'Build, verify, and deploy Phase 5 across isabi-app and isabi',
+            isNewDraft: true,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-3.8-flash', effort: 'low' }
+          });
+          gem5h.pct = prevGem5hPct;
+
+          const tpBar = workAcct.usage.allLimits.find((b) => b.key === '3p-weekly');
+          const prevTpPct = tpBar.pct;
+          tpBar.pct = 75;
+          const recOpus = api.recommendAccountAndModel({
+            promptText: '/plan VAT FIFO ledger schema and 3-leg AP reconciliation audit',
+            isNewDraft: true,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-3.8-flash', effort: 'low' }
+          });
+          tpBar.pct = prevTpPct;
+
+          // Quick lookup with Opus XHigh at 28% left -> recommends Flash Low & raises overpowered_quick_lookup hint
+          gem5h.pct = 12;
+          const origCl = st.providers.claude.accounts;
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:hb16_71@example.com',
+              active: true,
+              available: true,
+              nickname: 'hb16',
+              account: { email: 'hb16_71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 72, reset: Date.now() + 5 * 86400000 }] }
+            }
+          ];
+          const recQuick = api.recommendAccountAndModel({
+            promptText: 'what local port does theo-hub bind by default?',
+            isNewDraft: true,
+            currentProvider: 'claude',
+            currentConfig: { modelId: 'claude-opus-5-5', effort: 'xhigh' }
+          });
+          const fmtQuick = api.formatModelRecommendationText(recQuick);
+          st.providers.claude.accounts = origCl;
+          gem5h.pct = prevGem5hPct;
+
+          // >512k context floor: 620k active Antigravity session -> marks 512k models contextTooSmall, picks 840k 3P in place
+          const row620 = st.rows.find((r) => r.id === 'p71-ctx-620k');
+          const rec620 = api.recommendAccountAndModel({
+            promptText: 'continue reviewing the diff',
+            activeRow: row620,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          const fmt620 = api.formatModelRecommendationText(rec620);
+          const carbonCand620 = rec620.candidates.find((c) => c.provider === 'antigravity' && c.modelId === 'gemini-4-carbon');
+          const orchCand620 = rec620.candidates.find((c) => c.provider === 'antigravity' && c.modelId === 'orchestrator-carbon');
+
+          // 860k active session -> 840k 3P also contextTooSmall, suggests 1M Claude New Chat
+          const row860 = st.rows.find((r) => r.id === 'p71-ctx-860k');
+          const rec860 = api.recommendAccountAndModel({
+            promptText: 'continue reviewing the diff',
+            activeRow: row860,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'claude-opus-5.5', effort: 'high' }
+          });
+          const fmt860 = api.formatModelRecommendationText(rec860);
+          const agy3pCand860 = rec860.candidates.find((c) => c.provider === 'antigravity' && c.subPoolKey === 'thirdParty');
+
+          // Fallback honesty when Claude is at failover limit and AGY catalog only has 512k models
+          const origAgyCat = st.antigravityModelCatalog;
+          const origClAccts2 = st.providers.claude.accounts;
+          api.ingestLiveAntigravityCatalog({
+            updatedAt: Date.now() + 2000,
+            activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
+            models: [
+              { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.84, inClientPicker: true, sortOrder: 0 }
+            ]
+          });
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:limit71@example.com',
+              active: true,
+              available: true,
+              nickname: 'Limit71',
+              account: { email: 'limit71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 99, reset: Date.now() + 86400000 }] }
+            }
+          ];
+          const recFallback512 = api.recommendAccountAndModel({
+            promptText: 'continue audit',
+            activeRow: row620,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          const fmtFallback512 = api.formatModelRecommendationText(recFallback512);
+
+          // Exhausted cross-provider (pct: 98 -> remainingPct: 2, below 99% failover limit) must keep suggestNewSession: false
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:exhausted71@example.com',
+              active: true,
+              available: true,
+              nickname: 'Exh71',
+              account: { email: 'exhausted71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 98, reset: Date.now() + 86400000 }] }
+            }
+          ];
+          const recExhausted512 = api.recommendAccountAndModel({
+            promptText: 'continue audit',
+            activeRow: row620,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+
+          // Unprobed standby cross-provider when AGY 512k is exhausted -> suggestNewSession: false
+          api.ingestLiveAntigravityCatalog({
+            updatedAt: Date.now() + 2500,
+            activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
+            models: [
+              { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.01, inClientPicker: true, sortOrder: 0 }
+            ]
+          });
+          st.providers.claude.accounts = [
+            {
+              id: 'claude:unprobed71@example.com',
+              active: false,
+              available: true,
+              nickname: 'UnprobedCl71',
+              account: { email: 'unprobed71@example.com', available: true, plan: 'Claude Ultra (10x)' },
+              usage: { allLimits: [] }
+            }
+          ];
+          const recUnprobed512 = api.recommendAccountAndModel({
+            promptText: 'continue audit',
+            activeRow: row620,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+
+          // 460k near-ceiling active session -> "460k+ context nears 512k window" instead of false "exceeds"
+          const recNear512 = api.recommendAccountAndModel({
+            promptText: 'continue audit',
+            activeRow: { ...row620, usedTokens: 460000 },
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          const fmtNear512 = api.formatModelRecommendationText(recNear512);
+
+          st.providers.claude.accounts = origClAccts2;
+          api.ingestLiveAntigravityCatalog({ ...origAgyCat, updatedAt: Date.now() + 3000 });
+
+          return {
+            recOrchKind: recOrch.intent.kind,
+            recOrchModel: recOrch.recommended?.modelId,
+            recOpusKind: recOpus.intent.kind,
+            recOpusModel: recOpus.recommended?.modelId,
+            recQuickKind: recQuick.intent.kind,
+            recQuickEffort: recQuick.intent.targetEffort,
+            recQuickModel: recQuick.recommended?.modelId,
+            recQuickEffortPicked: recQuick.recommended?.effort,
+            recQuickHint: recQuick.shouldHintInComposer,
+            recQuickHintReason: recQuick.hintReason,
+            fmtQuickBadge: fmtQuick.intentBadge,
+            fmtQuickCompact: fmtQuick.compactHintText,
+            fmtQuickText: fmtQuick.text,
+            carbonTooSmall620: carbonCand620?.contextTooSmall,
+            carbonPenalty620: carbonCand620?.breakdown?.contextPenalty,
+            orchTooSmall620: orchCand620?.contextTooSmall,
+            rec620Model: rec620.recommended?.modelId,
+            rec620CtxLim: rec620.recommended?.contextLimit,
+            rec620Hint: rec620.shouldHintInComposer,
+            rec620HintReason: rec620.hintReason,
+            fmt620Fit: fmt620.fitPhrase,
+            agy3pTooSmall860: agy3pCand860?.contextTooSmall,
+            rec860SuggestNew: rec860.suggestNewSession,
+            rec860WinProv: rec860.crossAccountRecommendation?.provider,
+            rec860WinCtx: rec860.crossAccountRecommendation?.contextLimit,
+            fmt860Fit: fmt860.fitPhrase,
+            suggestNewFallback512: recFallback512.suggestNewSession,
+            fmtFallback512Fit: fmtFallback512.fitPhrase,
+            suggestNewExhausted512: recExhausted512.suggestNewSession,
+            suggestNewUnprobed512: recUnprobed512.suggestNewSession,
+            fmtNear512Fit: fmtNear512.fitPhrase
+          };
+        })()`);
+
+        assert.strictEqual(logic71.recOrchKind, 'orchestrator');
+        assert.strictEqual(logic71.recOrchModel, 'orchestrator-carbon');
+        assert.strictEqual(logic71.recOpusKind, 'deep_reasoning');
+        assert.strictEqual(logic71.recOpusModel, 'claude-opus-5-5');
+        assert.strictEqual(logic71.recQuickKind, 'quick_lookup');
+        assert.strictEqual(logic71.recQuickEffort, 'low');
+        assert.strictEqual(logic71.recQuickModel, 'gemini-3.8-flash');
+        assert.strictEqual(logic71.recQuickEffortPicked, 'low');
+        assert.strictEqual(logic71.recQuickHint, true);
+        assert.strictEqual(logic71.recQuickHintReason, 'overpowered_quick_lookup');
+        assert.strictEqual(logic71.fmtQuickBadge, 'Quick');
+        assert.ok(logic71.fmtQuickCompact.startsWith('Save weekly pool:'), logic71.fmtQuickCompact);
+        assert.ok(logic71.fmtQuickText.includes('quick lookup conserves frontier weekly quota'), logic71.fmtQuickText);
+
+        assert.strictEqual(logic71.carbonTooSmall620, true);
+        assert.strictEqual(logic71.carbonPenalty620, -80);
+        assert.strictEqual(logic71.orchTooSmall620, true);
+        assert.strictEqual(logic71.rec620Model, 'claude-opus-5.5');
+        assert.strictEqual(logic71.rec620CtxLim, 840000);
+        assert.strictEqual(logic71.rec620Hint, true);
+        assert.strictEqual(logic71.rec620HintReason, 'context_headroom');
+        assert.strictEqual(logic71.fmt620Fit, '620k+ context fits 840k 3P window');
+
+        assert.strictEqual(logic71.agy3pTooSmall860, true);
+        assert.strictEqual(logic71.rec860SuggestNew, true);
+        assert.strictEqual(logic71.rec860WinProv, 'claude');
+        assert.strictEqual(logic71.rec860WinCtx, 1000000);
+        assert.strictEqual(logic71.fmt860Fit, '860k+ context fits 1M Claude window');
+        assert.strictEqual(logic71.suggestNewFallback512, false, 'Must not suggest New Chat on failover-limit Claude account');
+        assert.ok(
+          logic71.fmtFallback512Fit.includes('exceeds 512k window') && !logic71.fmtFallback512Fit.includes('840k 3P'),
+          `512k fallback must report exceeds 512k window, got "${logic71.fmtFallback512Fit}"`
+        );
+        assert.strictEqual(logic71.suggestNewExhausted512, false, 'Must not suggest New Chat on exhausted Claude account');
+        assert.strictEqual(logic71.suggestNewUnprobed512, false, 'Must not suggest New Chat on unprobed standby Claude account');
+        assert.ok(
+          logic71.fmtNear512Fit.includes('460k+ context nears 512k window'),
+          `460k near-ceiling must report nears 512k window, got "${logic71.fmtNear512Fit}"`
+        );
+
+        // 3. 390x844 (.ios-standalone) & 320x568 phone layout gate with Unprobed + Probe now + · 42m reset micro-tag
+        for (const vp of [
+          { width: 390, height: 844, iosStandalone: true },
+          { width: 320, height: 568, iosStandalone: false }
+        ]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 2, mobile: true }, sessionId);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+          await new Promise((r) => setTimeout(r, 450));
+          const phoneGate = await evalJs(`(async (iosStand) => {
+            if (iosStand) document.documentElement.classList.add('ios-standalone');
+            else document.documentElement.classList.remove('ios-standalone');
+            document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+
+            const inp = document.getElementById('composer-input');
+            inp.value = '/recommend /plan VAT FIFO ledger architecture audit';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await new Promise((r) => setTimeout(r, 50));
+
+            const cardEl = document.getElementById('composer-recommend-card');
+            const cardRect = cardEl?.getBoundingClientRect();
+            const cardOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+            const probeItems = Array.from(cardEl?.querySelectorAll('.rec-card-acct-item') || []).filter((it) =>
+              it.querySelector('.rec-acct-probe-btn')
+            );
+            const probeGeometryOk = probeItems.length > 0 && probeItems.every((it) => {
+              const rowEl = it.querySelector('.rec-card-acct-row');
+              const btnEl = it.querySelector('.rec-acct-probe-btn');
+              const nameEl = rowEl?.querySelector('.rec-acct-name');
+              const statusEl = rowEl?.querySelector('.rec-acct-status');
+              if (!rowEl || !btnEl || !cardRect) return false;
+              const rr = rowEl.getBoundingClientRect();
+              const br = btnEl.getBoundingClientRect();
+              return (
+                rr.right <= br.left + 0.5 &&
+                br.right <= cardRect.right + 0.5 &&
+                (nameEl?.offsetWidth || 0) > 20 &&
+                (statusEl?.offsetWidth || 0) > 20
+              );
+            });
+            const cardText = cardEl?.textContent || '';
+            const cardNestedBtns = cardEl ? cardEl.querySelectorAll('button button').length : -1;
+            cardEl?.querySelector('[data-rec-card-dismiss]')?.click();
+            await new Promise((r) => setTimeout(r, 25));
+
+            document.getElementById('composer-model-btn')?.click();
+            await new Promise((r) => setTimeout(r, 45));
+            const pop = document.getElementById('model-picker-popover');
+            const popRect = pop?.getBoundingClientRect();
+            const popClamped = Boolean(
+              pop &&
+                !pop.hidden &&
+                popRect &&
+                popRect.left >= 4 &&
+                popRect.right <= window.innerWidth - 4 &&
+                popRect.bottom <= window.innerHeight - 4
+            );
+            const popOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+            const popText = pop?.textContent || '';
+            const hasResetTag = popText.includes('Work · AGY 18% · 42m') || popText.includes('Work · AGY 18% · 41m');
+            const popNestedBtns = pop ? pop.querySelectorAll('button button').length : -1;
+            const titleCount = document.querySelectorAll('[title]').length;
+            const hasBadGlyphs = /[—→]/.test(cardText + ' ' + popText);
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            document.documentElement.classList.remove('ios-standalone');
+            return {
+              cardOverflow,
+              probeGeometryOk,
+              cardNestedBtns,
+              popClamped,
+              popOverflow,
+              hasResetTag,
+              popNestedBtns,
+              titleCount,
+              hasBadGlyphs
+            };
+          })(${JSON.stringify(vp.iosStandalone)})`);
+
+          assert.strictEqual(phoneGate.cardOverflow, 0, `${vp.width}x${vp.height} #composer-recommend-card must have 0px overflow`);
+          assert.strictEqual(phoneGate.probeGeometryOk, true, `${vp.width}x${vp.height} Probe now row geometry must not clip or overlap`);
+          assert.strictEqual(phoneGate.cardNestedBtns, 0);
+          assert.strictEqual(phoneGate.popClamped, true, `${vp.width}x${vp.height} #model-picker-popover must clamp cleanly`);
+          assert.strictEqual(phoneGate.popOverflow, 0, `${vp.width}x${vp.height} #model-picker-popover must have 0px overflow`);
+          assert.strictEqual(phoneGate.hasResetTag, true, `${vp.width}x${vp.height} must render · 42m reset micro-tag`);
+          assert.strictEqual(phoneGate.popNestedBtns, 0);
+          assert.strictEqual(phoneGate.titleCount, 0, `${vp.width}x${vp.height} must have 0 native [title] attributes`);
+          assert.strictEqual(phoneGate.hasBadGlyphs, false, `${vp.width}x${vp.height} copy must contain zero em-dashes or arrows`);
+        }
+
+        // 4. PIN-lock end-to-end blocking across #composer-recommend-card, #model-picker-popover, and #composer-mismatch-strip
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 450));
+        const pinLock71 = await evalJs(`(async () => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          document.querySelector('.ide-tree-row[data-ide-open-session="p71-ctx-620k"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+
+          const inp = document.getElementById('composer-input');
+          inp.value = 'which model should I use for this 620k audit?';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 320));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 40));
+
+          const beforePrefs = JSON.stringify({
+            tid: api.getPrefs().selectedThreadId,
+            tcfg: api.getPrefs().threadModelConfig,
+            mode: api.getPrefs().composerMode
+          });
+
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          window.__theoLastQuarantinedCmd = null;
+
+          // Surface A: #composer-recommend-card
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          document.querySelector('#composer-recommend-card [data-rec-card-pick-acct]')?.click();
+          document.querySelector('#composer-recommend-card [data-probe-standby-account]')?.click();
+          document.querySelector('#composer-recommend-card [data-rec-card-send-anyway="1"]')?.click();
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const cardStillOpenWhenPin = document.getElementById('composer-recommend-card')?.hidden === false;
+
+          // Surface B: #model-picker-popover (force open while PIN overlay hidden=false to test click handlers)
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const modPop = document.getElementById('model-picker-popover');
+          if (modPop && modPop.hidden) {
+            if (pinOverlay) pinOverlay.hidden = true;
+            document.getElementById('composer-model-btn')?.click();
+            await new Promise((r) => setTimeout(r, 25));
+            if (pinOverlay) pinOverlay.hidden = false;
+          }
+          document.querySelector('#model-picker-rec [data-apply-model-rec]')?.click();
+          document.querySelector('#model-picker-accounts [data-picker-select-account]')?.click();
+          document.querySelector('#model-picker-accounts [data-probe-standby-account]')?.click();
+          document.querySelector('#model-picker-body .vs-model-eff-chip')?.click();
+
+          // Surface C: #composer-mismatch-strip
+          if (cardStillOpenWhenPin && document.getElementById('composer-recommend-card')) {
+            if (pinOverlay) pinOverlay.hidden = true;
+            document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            if (pinOverlay) pinOverlay.hidden = false;
+          }
+          const stripVisibleBeforePin = document.getElementById('composer-mismatch-strip')?.hidden === false;
+          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
+          document.querySelector('#composer-mismatch-strip [data-mismatch-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const stripStillVisibleAfterPin = document.getElementById('composer-mismatch-strip')?.hidden === false;
+
+          const cmdWhilePin = window.__theoLastQuarantinedCmd;
+          const afterPrefs = JSON.stringify({
+            tid: api.getPrefs().selectedThreadId,
+            tcfg: api.getPrefs().threadModelConfig,
+            mode: api.getPrefs().composerMode
+          });
+          if (pinOverlay) pinOverlay.hidden = true;
+          return {
+            cardStillOpenWhenPin,
+            stripVisibleBeforePin,
+            stripStillVisibleAfterPin,
+            cmdWhilePin,
+            prefsUnchanged: beforePrefs === afterPrefs
+          };
+        })()`);
+
+        assert.strictEqual(pinLock71.cardStillOpenWhenPin, true, 'PIN lock must block #composer-recommend-card actions & dismiss');
+        assert.strictEqual(pinLock71.stripVisibleBeforePin, true, '#composer-mismatch-strip must be visible before PIN test');
+        assert.strictEqual(pinLock71.stripStillVisibleAfterPin, true, 'PIN lock must block #composer-mismatch-strip apply & dismiss');
+        assert.strictEqual(pinLock71.cmdWhilePin, null, 'PIN lock must dispatch 0 commands across all recommendation surfaces');
+        assert.strictEqual(pinLock71.prefsUnchanged, true, 'PIN lock must mutate 0 thread/model prefs');
+
+        console.log('[PASS] Adversarial #71: Model Picker Plan Phase 5 (Orchestrator/Opus/Flash classification, >512k context floor & fallback honesty, 390x844/320x568 Probe now layout, and PIN-lock blocking) verified');
+      } finally {
+        srv.mockStatePayload = prevState71;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          document.documentElement.classList.remove('ios-standalone');
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

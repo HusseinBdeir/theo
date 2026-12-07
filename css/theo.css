@@ -19091,6 +19091,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   gap: 7px;
   width: 100%;
   min-width: 0;
+  overflow: hidden;
   padding: 4px 7px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
@@ -19121,6 +19122,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .rec-acct-name {
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 600;
   color: var(--text-heading);
   white-space: nowrap;
@@ -19564,6 +19567,21 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   border-color: var(--brass-line);
   color: var(--on-accent-ink);
   font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  .rec-card-acct-row {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+
+  .rec-acct-name {
+    max-width: 96px;
+  }
+
+  .rec-card-acct-item:has(.rec-acct-probe-btn) .rec-acct-pct {
+    display: none;
+  }
 }
 
 @media (max-width: 359px) {
