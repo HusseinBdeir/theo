@@ -27748,6 +27748,269 @@ async function main() {
       }
     }
 
+    // 29. Adversarial #73: silent-task cue (owner 2026-12-08). The host marks a running command whose log has said
+    //     nothing for far longer than its own rhythm (row.bgTasks[].silentSince / silentGapSec, theo-hub store.js).
+    //     Desktop: the row pill and the editor-tab pill turn amber and read "silent 25m" ("2 · silent 12m" with two
+    //     tasks), the tip says why, a hovered row folds the word and keeps the minutes, the Side agents row reads
+    //     "silent 25m", an unmarked task stays green, and the minutes count up in place. Phone: the Sessions card pill
+    //     and the Pulse task badge say it too, inside 12..378 px with no sideways overflow.
+    {
+      const prevState73 = srv.mockStatePayload;
+      const prevThreadHandler73 = srv.mockThreadHandler;
+      const now73 = Date.now();
+      const task73 = (id, over) => ({
+        id,
+        fullId: id,
+        kind: 'task',
+        state: 'running',
+        isDaemon: false,
+        startedAt: now73 - 45 * 60000,
+        completedAt: 0,
+        stepIndex: 3,
+        summary: 'Run the browser gate',
+        command: 'node build/verify_gate.mjs',
+        ...over
+      });
+      const rows73 = [
+        {
+          id: 's73-silent',
+          title: 'Release gate run',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 4.6',
+          status: 'working',
+          dot: 'running',
+          open: true,
+          at: now73 - 60000,
+          bgRunningCount: 1,
+          bgTotalCount: 1,
+          bgTasks: [task73('b73a', { silentSince: now73 - 25 * 60000 - 5000, silentGapSec: 180 })]
+        },
+        {
+          id: 's73-multi',
+          title: 'Two side tasks',
+          provider: 'antigravity',
+          folder: 'bhfirms/theo',
+          model: 'Gemini 3.1 Pro (High)',
+          status: 'working',
+          dot: 'running',
+          open: false,
+          at: now73 - 120000,
+          bgRunningCount: 2,
+          bgTotalCount: 2,
+          bgTasks: [
+            task73('b73b', { summary: 'Watch the deploy', silentSince: now73 - 12 * 60000 - 5000, silentGapSec: 0 }),
+            task73('b73c', { summary: 'Tail the build log', startedAt: now73 - 5 * 60000 })
+          ]
+        },
+        {
+          id: 's73-plain',
+          title: 'Chatty test suite',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 4.6',
+          status: 'working',
+          dot: 'running',
+          open: false,
+          at: now73 - 180000,
+          bgRunningCount: 1,
+          bgTotalCount: 1,
+          bgTasks: [task73('b73d', { summary: 'Run the smoke suite', startedAt: now73 - 8 * 60000 })]
+        }
+      ];
+      const thr73 = (id, title, prov) => ({
+        id,
+        provider: prov,
+        title,
+        model: 'Claude Opus 4.6',
+        messages: [{ id: `u-${id}`, role: 'user', text: title, toolCalls: [] }]
+      });
+      const thrMap73 = {
+        's73-silent': thr73('s73-silent', 'Release gate run', 'claude'),
+        's73-multi': thr73('s73-multi', 'Two side tasks', 'antigravity'),
+        's73-plain': thr73('s73-plain', 'Chatty test suite', 'claude')
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: rows73,
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap73[sp.get('id')] || null;
+      const waitCond73 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`(document.querySelector('.ide-tree')?.innerText || '').slice(0, 300)`).catch(() => '');
+        throw new Error(`Adversarial #73 timeout: ${label} ${diag}`);
+      };
+      const rowPill73 = (id) => `.ide-tree-row[data-ide-open-session="${id}"] .bg-pill`;
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 's73-plain',
+            openEditorTabs: ['s73-plain', 's73-silent'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap73)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond73(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. Tree rows, editor tab and Side agents rows.
+        await waitCond73(`Boolean(document.querySelector('${rowPill73('s73-silent')}.is-silent'))`, 'silent pill on the row');
+        const desk73 = await evalJs(`(() => {
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--amber)';
+          document.body.appendChild(probe);
+          const amber = getComputedStyle(probe).color;
+          probe.style.color = 'var(--emerald)';
+          const emerald = getComputedStyle(probe).color;
+          probe.remove();
+          const pill = (id) => document.querySelector('${rowPill73('__ID__')}'.replace('__ID__', id));
+          const silent = pill('s73-silent');
+          const multi = pill('s73-multi');
+          const plain = pill('s73-plain');
+          const tab = document.querySelector('.ide-tab-badges .bg-pill[data-pin-bg-session="s73-silent"]');
+          const bgRow = document.querySelector('.ide-bg-row[data-insp-open-agent="b73a"]');
+          const plainBgRow = document.querySelector('.ide-bg-row[data-insp-open-agent="b73d"]');
+          const rect = silent ? silent.getBoundingClientRect() : null;
+          const rowRect = silent ? silent.closest('.ide-tree-row').getBoundingClientRect() : null;
+          return {
+            amber,
+            emerald,
+            silentText: (silent?.textContent || '').trim(),
+            silentColor: silent ? getComputedStyle(silent).color : '',
+            silentTip: silent?.getAttribute('data-micro-tip') || '',
+            multiText: (multi?.textContent || '').trim(),
+            multiSilent: Boolean(multi?.classList.contains('is-silent')),
+            plainText: (plain?.textContent || '').trim(),
+            plainSilent: Boolean(plain?.classList.contains('is-silent')),
+            plainColor: plain ? getComputedStyle(plain).color : '',
+            tabSilent: Boolean(tab?.classList.contains('is-silent')),
+            tabText: (tab?.textContent || '').trim(),
+            bgAge: (bgRow?.querySelector('.ide-bg-age')?.textContent || '').trim(),
+            bgAgeSilent: Boolean(bgRow?.querySelector('.ide-bg-age.is-silent')),
+            plainBgAge: (plainBgRow?.querySelector('.ide-bg-age')?.textContent || '').trim(),
+            plainBgAgeSilent: Boolean(plainBgRow?.querySelector('.ide-bg-age.is-silent')),
+            hoverPt: rowRect ? { x: Math.round(rowRect.left + 40), y: Math.round(rowRect.top + rowRect.height / 2) } : null,
+            pillInRow: Boolean(rect && rowRect && rect.right <= rowRect.right + 0.5)
+          };
+        })()`);
+        assert.strictEqual(desk73.silentText, 'silent 25m', JSON.stringify(desk73));
+        assert.strictEqual(desk73.silentColor, desk73.amber, `silent pill must be amber: ${JSON.stringify(desk73)}`);
+        assert.ok(/silent/.test(desk73.silentTip) && /longest gap before 3m/.test(desk73.silentTip), `tip says why: ${desk73.silentTip}`);
+        assert.ok(!/\d+m\b/.test(desk73.silentTip.replace('3m', '')), 'the tip carries no minutes count that could go stale');
+        assert.ok(desk73.multiSilent && desk73.multiText === '2 · silent 12m', `two tasks: ${JSON.stringify(desk73)}`);
+        assert.ok(!desk73.plainSilent && desk73.plainText === '1' && desk73.plainColor === desk73.emerald, `unmarked task stays green: ${JSON.stringify(desk73)}`);
+        assert.ok(desk73.tabSilent && desk73.tabText === 'silent 25m', `editor tab pill: ${JSON.stringify(desk73)}`);
+        assert.ok(desk73.bgAgeSilent && desk73.bgAge === 'silent 25m', `Side agents row: ${JSON.stringify(desk73)}`);
+        assert.ok(!desk73.plainBgAgeSilent && desk73.plainBgAge && !/silent/.test(desk73.plainBgAge), `Side agents plain row: ${JSON.stringify(desk73)}`);
+        assert.ok(desk73.pillInRow, 'the pill stays inside its row');
+        if (process.env.THEO_SILENT_CUE_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_SILENT_CUE_SHOT_DIR, { recursive: true });
+          const shotDesk = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_SILENT_CUE_SHOT_DIR, 'silent-cue-desktop.png'), Buffer.from(shotDesk.data, 'base64'));
+        }
+
+        // 2. A hovered row folds the word and keeps the minutes; the session name keeps its room.
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk73.hoverPt.x, y: desk73.hoverPt.y }, sessionId);
+        await new Promise((r) => setTimeout(r, 150));
+        const hover73 = await evalJs(`(() => {
+          const pill = document.querySelector('${rowPill73('s73-silent')}');
+          const word = pill?.querySelector('.bg-silent-word');
+          const name = pill?.closest('.ide-tree-row')?.querySelector('.ide-tree-name, .ide-tree-label, .ide-tree-title');
+          return {
+            wordDisplay: word ? getComputedStyle(word).display : '',
+            visibleText: (pill?.innerText || '').trim(),
+            nameWidth: name ? Math.round(name.getBoundingClientRect().width) : -1
+          };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        assert.strictEqual(hover73.wordDisplay, 'none', `hovered row folds the word: ${JSON.stringify(hover73)}`);
+        assert.strictEqual(hover73.visibleText, '25m', `hovered row keeps the minutes: ${JSON.stringify(hover73)}`);
+
+        // 3. The minutes count up in place, without a new frame from the host.
+        const tick73 = await evalJs(`(() => {
+          const el = document.querySelector('${rowPill73('s73-silent')} [data-silent-since]');
+          if (!el) return { ok: false };
+          el.dataset.silentSince = String(Date.now() - 41 * 60000);
+          window.__theoTestWs.refreshSilentTaskAges();
+          return { ok: true, text: (document.querySelector('${rowPill73('s73-silent')}')?.textContent || '').trim() };
+        })()`);
+        assert.ok(tick73.ok && tick73.text === 'silent 41m', `ticker: ${JSON.stringify(tick73)}`);
+
+        // 4. Phone: Sessions card pill and the Pulse task badge.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond73(`Boolean(document.querySelector('.session-card[data-session-id="s73-silent"] .sess-bgtask-pill.is-silent'))`, 'phone card pill');
+        const mob73 = await evalJs(`(() => {
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--amber)';
+          document.body.appendChild(probe);
+          const amber = getComputedStyle(probe).color;
+          probe.remove();
+          const pill = document.querySelector('.session-card[data-session-id="s73-silent"] .sess-bgtask-pill');
+          const plain = document.querySelector('.session-card[data-session-id="s73-plain"] .sess-bgtask-pill');
+          const r = pill ? pill.getBoundingClientRect() : null;
+          return {
+            amber,
+            text: (pill?.textContent || '').trim(),
+            color: pill ? getComputedStyle(pill).color : '',
+            plainSilent: Boolean(plain?.classList.contains('is-silent')),
+            left: r ? r.left : -1,
+            right: r ? r.right : -1,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mob73.text.startsWith('1 live · silent 25m'), JSON.stringify(mob73));
+        assert.strictEqual(mob73.color, mob73.amber, `phone pill amber: ${JSON.stringify(mob73)}`);
+        assert.ok(!mob73.plainSilent, 'an unmarked task card stays plain');
+        assert.ok(mob73.left >= 12 && mob73.right <= 378 && !mob73.overflow, `phone pill bounds: ${JSON.stringify(mob73)}`);
+        if (process.env.THEO_SILENT_CUE_SHOT_DIR) {
+          const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_SILENT_CUE_SHOT_DIR, 'silent-cue-phone.png'), Buffer.from(shotMob.data, 'base64'));
+        }
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond73(`Boolean(document.querySelector('#pulse-bgtasks-list .bg-kind-badge.is-silent'))`, 'Pulse silent badge');
+        const pulse73 = await evalJs(`(() => {
+          const badges = [...document.querySelectorAll('#pulse-bgtasks-list .bg-kind-badge')].map((b) => ({
+            text: (b.textContent || '').replace(/\\s+/g, ' ').trim(),
+            silent: b.classList.contains('is-silent')
+          }));
+          return { badges, overflow: document.documentElement.scrollWidth > window.innerWidth };
+        })()`);
+        assert.ok(pulse73.badges.some((b) => b.silent && b.text === 'Task · Silent 25m'), JSON.stringify(pulse73));
+        assert.ok(pulse73.badges.some((b) => !b.silent && b.text === 'Task · Running'), JSON.stringify(pulse73));
+        assert.ok(!pulse73.overflow, 'Pulse: no sideways overflow');
+        console.log('[PASS] Adversarial #73: Silent-task cue (amber "silent 25m" row/tab/Side agents pill, "2 · silent 12m", tip says why, hovered row keeps the minutes, minutes tick in place, phone card + Pulse badge in bounds) verified');
+      } finally {
+        srv.mockStatePayload = prevState73;
+        srv.mockThreadHandler = prevThreadHandler73;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

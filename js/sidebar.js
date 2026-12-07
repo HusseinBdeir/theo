@@ -436,7 +436,7 @@
 
       let badgesEl = tabEl.querySelector(':scope > .ide-tab-badges');
       const closeBtn = tabEl.querySelector(':scope > .ide-tab-close');
-      const badgeSig = `${spec.qCnt}|${spec.bgInfo ? `${spec.bgInfo.isAgent ? 'a' : 't'}:${spec.bgInfo.count}` : ''}`;
+      const badgeSig = `${spec.qCnt}|${bgInfoSig(spec.bgInfo)}`;
       if (badgeSig === '0|') {
         if (badgesEl) badgesEl.remove();
       } else {
@@ -447,14 +447,9 @@
         }
         if (badgesEl.dataset.slotSig !== badgeSig) {
           badgesEl.dataset.slotSig = badgeSig;
-          const bgTip = spec.bgInfo
-            ? spec.bgInfo.count === 1
-              ? '1 live background task · Click to inspect'
-              : `${spec.bgInfo.count} live background tasks · Click to inspect`
-            : '';
           badgesEl.innerHTML =
             (spec.qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${spec.qCnt}</span></span>` : '') +
-            (spec.bgInfo ? `<span class="ide-row-pill bg-pill tabular" data-pin-bg-session="${S.esc(spec.id)}" data-micro-tip="${S.esc(bgTip)}">${spec.bgInfo.isAgent ? S.UI_ICONS.subagent : S.UI_ICONS.terminal}<span>${spec.bgInfo.count}</span></span>` : '');
+            (spec.bgInfo ? renderBgRowPillHtml(spec.id, spec.bgInfo) : '');
         }
       }
       if (closeBtn) {
@@ -597,14 +592,34 @@
     const { runningTasks, runningCount } = S.getSessionBackgroundTasks(r, S.threadsCache[r.id]);
     if (runningCount > 0) {
       const isAgent = runningTasks.some((t) => t.kind === 'subagent');
-      return { count: runningCount, isAgent };
+      return { count: runningCount, isAgent, silence: S.getLongestBgSilence(runningTasks) };
     }
     const noArray = !Array.isArray(r.bgTasks) || r.bgTasks.length === 0;
     const fallbackCnt = noArray ? Math.max(0, Number(r.bgRunningCount || 0)) : 0;
     if (fallbackCnt > 0) {
-      return { count: fallbackCnt, isAgent: false };
+      return { count: fallbackCnt, isAgent: false, silence: null };
     }
     return null;
+  }
+
+  // The live-task pill of a session row or editor tab. A live command gone silent (S.getLongestBgSilence) turns it
+  // amber: "silent 25m", or "2 · silent 25m" with several tasks; on a hovered desktop row the word folds and the
+  // minutes stay. The tip says why it counts as silent; the minutes stay on the pill, where the ticker keeps them.
+  function bgInfoSig(info) {
+    return info ? `${info.isAgent ? 'a' : 't'}:${info.count}:${info.silence ? info.silence.since : ''}` : '';
+  }
+
+  function renderBgRowPillHtml(sessionId, info) {
+    const sil = info.silence;
+    const base = info.count === 1 ? '1 live background task' : `${info.count} live background tasks`;
+    const tip = sil
+      ? `${base} · its output has gone silent${sil.why ? ` (${sil.why})` : ''} · Click to inspect`
+      : `${base} · Click to inspect`;
+    const icon = info.isAgent ? S.UI_ICONS.subagent : S.UI_ICONS.terminal;
+    const body = sil
+      ? `<span>${info.count > 1 ? `${info.count} · ` : ''}<i class="bg-silent-word">silent </i>${S.silentAgeHtml(sil)}</span>`
+      : `<span>${info.count}</span>`;
+    return `<span class="ide-row-pill bg-pill${sil ? ' is-silent' : ''} tabular" data-pin-bg-session="${S.esc(sessionId)}" data-micro-tip="${S.esc(tip)}">${icon}${body}</span>`;
   }
 
   // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
@@ -3001,11 +3016,7 @@
           : ''
       }
       ${qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${qCnt}</span></span>` : ''}
-      ${
-        bgInfo
-          ? `<span class="ide-row-pill bg-pill tabular" data-pin-bg-session="${S.esc(r.id)}" data-micro-tip="${S.esc(bgInfo.count === 1 ? '1 live background task · Click to inspect' : `${bgInfo.count} live background tasks · Click to inspect`)}">${bgInfo.isAgent ? S.UI_ICONS.subagent : S.UI_ICONS.terminal}<span>${bgInfo.count}</span></span>`
-          : ''
-      }
+      ${bgInfo ? renderBgRowPillHtml(r.id, bgInfo) : ''}
       <span class="ide-tree-age tabular">${S.esc(age)}</span>
       <span class="ide-tree-acts">
         ${
@@ -3055,7 +3066,7 @@
     const dotCls = ideRowDotClass(r, qCnt, isOpenTab);
     const age = shortSidebarAge(getRowLastWorkedMs(r));
     const bgInfo = getSessionRunningBgInfo(r);
-    const bgSig = bgInfo ? `${bgInfo.count}:${bgInfo.isAgent ? 1 : 0}` : '';
+    const bgSig = bgInfoSig(bgInfo);
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}`;
@@ -4089,8 +4100,12 @@
               const titleTxt = task.subagentRole || task.summary || task.command || task.id || 'Side Agent';
               const subTxt = `${S.getBgKindLabel(task.kind)} · ${row.title || 'Session'}`;
               const ageStr = task.startedAt ? shortSidebarAge(task.startedAt) : isRun ? 'live' : 'done';
+              const silence = S.getBgTaskSilence(task);
+              const ageHtml = silence
+                ? `<span class="ide-bg-age is-silent">silent ${S.silentAgeHtml(silence)}</span>`
+                : `<span class="ide-bg-age">${S.esc(ageStr)}</span>`;
               return `
-                <div class="ide-bg-row${isRun ? ' is-running' : ''}" role="button" tabindex="0" data-insp-open-agent="${S.esc(task.id)}" data-sess-id="${S.esc(row.id)}" data-session-prov="${provKey}">
+                <div class="ide-bg-row${isRun ? ' is-running' : ''}${silence ? ' is-silent' : ''}" role="button" tabindex="0" data-insp-open-agent="${S.esc(task.id)}" data-sess-id="${S.esc(row.id)}" data-session-prov="${provKey}">
                   <span class="ide-bg-ico${isRun ? ' is-running' : ''}">${bgIcon}</span>
                   <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
                   <span class="ide-bg-copy">
@@ -4098,7 +4113,7 @@
                     <span class="ide-bg-sub">${S.esc(subTxt)}</span>
                   </span>
                   <span class="ide-bg-right tabular">
-                    <span class="ide-bg-age">${S.esc(ageStr)}</span>
+                    ${ageHtml}
                     ${
                       isRun
                         ? `<button type="button" class="ide-bg-stop" data-bg-act="stop-task" data-sess-id="${S.esc(row.id)}" data-task-id="${S.esc(task.fullId || task.id)}" data-prov="${provKey}" aria-label="Stop ${S.esc(titleTxt)}">${S.UI_ICONS.stop}</button>`

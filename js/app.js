@@ -8801,9 +8801,12 @@
           }
         }, 1100);
       }
-      // Quiet Host pills count down their 2 h and turn off at the end even when no host frame arrives.
+      // Quiet Host pills count down their 2 h and turn off at the end even when no host frame arrives. A silent
+      // background task's minutes ("silent 25m") count up the same way.
       setInterval(() => {
-        if (!document.hidden) S.refreshQuietHostPills?.();
+        if (document.hidden) return;
+        S.refreshQuietHostPills?.();
+        S.refreshSilentTaskAges?.();
       }, 20000);
       registerServiceWorker();
     }
@@ -8836,6 +8839,7 @@
           renderAll: () => renderAll(),
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
+          refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),
           getEffectiveQuietHostInfo: (dev) => S.getEffectiveQuietHostInfo?.(dev),
           syncData: (opts) => S.syncData?.(opts),
           clearPairingForTest: () => {

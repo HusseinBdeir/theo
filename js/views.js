@@ -727,14 +727,76 @@
     return 'Task';
   }
 
-  function getBgStateBadgeInfo(state) {
+  // Silent-task cue (owner 2026-12-08, theo-hub store.js SILENT_TASK_FLOOR_SEC): the host marks a running command
+  // whose log has said nothing for far longer than its own rhythm. silentSince is a fixed time (ms), so rows do not
+  // change at every frame; the minutes are counted here and kept current by refreshSilentTaskAges, so a quiet frame
+  // stream never leaves a stale count. Same steps as the VS Code sidebar: 25m, 2h, 1d.
+  function formatSilentAge(sinceMs, nowMs = Date.now()) {
+    const minutes = Math.floor(Math.max(0, nowMs - Number(sinceMs || 0)) / 60000);
+    if (minutes < 1) return '';
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    return days ? `${days}d` : hours ? `${hours}h` : `${minutes}m`;
+  }
+
+  function formatSilentGap(sec) {
+    const mins = Math.floor(Math.max(0, Number(sec) || 0) / 60);
+    const hours = Math.floor(mins / 60);
+    return hours ? `${hours}h ${mins % 60}m` : `${mins}m`;
+  }
+
+  // { since, age, why } for a running task the host marked silent, else null.
+  function getBgTaskSilence(task, nowMs = Date.now()) {
+    if (!task || String(task.state || '').toLowerCase() !== 'running') return null;
+    const since = Number(task.silentSince || 0);
+    if (!(since > 0)) return null;
+    const age = formatSilentAge(since, nowMs);
+    if (!age) return null;
+    const gapSec = Number(task.silentGapSec || 0);
+    return { since, age, why: gapSec >= 60 ? `longest gap before ${formatSilentGap(gapSec)}` : '' };
+  }
+
+  // Of a session's live tasks, the silence of the one silent the longest, with that task (null when none is).
+  function getLongestBgSilence(tasks, nowMs = Date.now()) {
+    let best = null;
+    for (const t of Array.isArray(tasks) ? tasks : []) {
+      const sil = getBgTaskSilence(t, nowMs);
+      if (sil && (!best || sil.since < best.since)) best = { ...sil, task: t };
+    }
+    return best;
+  }
+
+  // The minutes of a silence, as a span the ticker keeps current.
+  function silentAgeHtml(sil) {
+    return sil
+      ? `<span class="bg-silent-age tabular" data-silent-since="${Math.floor(sil.since)}">${S.esc(sil.age)}</span>`
+      : '';
+  }
+
+  function refreshSilentTaskAges() {
+    if (typeof document === 'undefined') return;
+    const now = Date.now();
+    document.querySelectorAll('[data-silent-since]').forEach((el) => {
+      const age = formatSilentAge(Number(el.dataset.silentSince || 0), now);
+      if (age && el.textContent !== age) el.textContent = age;
+    });
+  }
+
+  // `labelHtml` is ready to place (a silent task's minutes tick); `label` is plain text.
+  function getBgStateBadgeInfo(state, task = null) {
     const s = String(state || 'completed').toLowerCase();
-    if (s === 'running') return { label: 'Running', cls: 'is-running' };
-    if (s === 'stalled') return { label: 'Stalled', cls: 'is-stalled' };
-    if (s === 'interrupted') return { label: 'Interrupted', cls: 'is-interrupted' };
-    if (s === 'failed') return { label: 'Failed', cls: 'is-failed' };
-    if (s === 'cancelled') return { label: 'Stopped', cls: '' };
-    return { label: 'Done', cls: '' };
+    const plain = (label, cls) => ({ label, cls, labelHtml: S.esc(label) });
+    if (s === 'running') {
+      const sil = getBgTaskSilence(task);
+      return sil
+        ? { label: `Silent ${sil.age}`, cls: 'is-silent', labelHtml: `Silent ${silentAgeHtml(sil)}`, silence: sil }
+        : plain('Running', 'is-running');
+    }
+    if (s === 'stalled') return plain('Stalled', 'is-stalled');
+    if (s === 'interrupted') return plain('Interrupted', 'is-interrupted');
+    if (s === 'failed') return plain('Failed', 'is-failed');
+    if (s === 'cancelled') return plain('Stopped', '');
+    return plain('Done', '');
   }
 
   function isRowHostOffline(row) {
@@ -1097,7 +1159,7 @@
       .slice(0, 10)
       .map(({ row, task }) => {
         const provKey = row.provider === 'claude' ? 'claude' : 'antigravity';
-        const stInfo = getBgStateBadgeInfo(task.state);
+        const stInfo = getBgStateBadgeInfo(task.state, task);
         const expl = task.summary || task.command || task.id || 'Background task';
         const timeStr = task.startedAt ? S.timeAgo(task.startedAt) : 'Active';
         return `
@@ -1109,7 +1171,7 @@
               </span>
               <span class="bg-kind-badge ${stInfo.cls}">
                 ${getBgKindSvg(task.kind)}
-                <span>${S.esc(getBgKindLabel(task.kind))} · ${S.esc(stInfo.label)}</span>
+                <span>${S.esc(getBgKindLabel(task.kind))} · ${stInfo.labelHtml}</span>
               </span>
             </div>
             <div class="pulse-bgtask-summary">${S.esc(expl)}</div>
@@ -1159,16 +1221,21 @@
         pillBtn.hidden = true;
         if (popEl) popEl.hidden = true;
       } else {
+        const chatSilence = runningCount > 0 ? getLongestBgSilence(runningTasks) : null;
         pillBtn.hidden = false;
         pillBtn.classList.toggle('has-running', runningCount > 0);
+        pillBtn.classList.toggle('is-silent', Boolean(chatSilence));
         pillBtn.classList.toggle('active', Boolean(popEl && !popEl.hidden));
         pillBtn.setAttribute('aria-expanded', String(Boolean(popEl && !popEl.hidden)));
         if (pillDot) pillDot.hidden = runningCount === 0;
         if (pillLbl) {
-          pillLbl.textContent =
-            runningCount > 0
-              ? `${runningCount} Live`
-              : `${allTasks.length || totalCount}`;
+          const lblHtml = chatSilence
+            ? `${runningCount} Live · silent ${silentAgeHtml(chatSilence)}`
+            : S.esc(runningCount > 0 ? `${runningCount} Live` : `${allTasks.length || totalCount}`);
+          if (pillLbl.dataset.lblHtml !== lblHtml) {
+            pillLbl.dataset.lblHtml = lblHtml;
+            pillLbl.innerHTML = lblHtml;
+          }
         }
       }
     }
@@ -1214,7 +1281,7 @@
       .map((t) => {
         const cacheKey = `${sid}:${t.id}`;
         const isOpen = S.openBgTaskDetails.has(cacheKey);
-        const stInfo = getBgStateBadgeInfo(t.state);
+        const stInfo = getBgStateBadgeInfo(t.state, t);
         const expl = t.summary || t.command || t.id || 'Background task';
         const liveOut =
           S.bgTaskLogsCache.get(cacheKey) ||
@@ -1237,7 +1304,7 @@
                 </span>
               </span>
               <span class="bg-task-right">
-                <span class="bg-kind-badge ${stInfo.cls}">${S.esc(stInfo.label)}</span>
+                <span class="bg-kind-badge ${stInfo.cls}">${stInfo.labelHtml}</span>
                 ${
                   t.state === 'running'
                     ? `<button type="button" class="bg-stop-task-btn" data-bg-act="stop-task" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.fullId || t.id)}" data-prov="${provKey}" aria-label="Stop this background task">■ Stop</button>`
@@ -1924,9 +1991,12 @@
               : '';
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
       getSessionBackgroundTasks(r, td);
+    // A live command gone silent turns the pill amber and names that command (getLongestBgSilence).
+    const sessBgSilence = sessBgRunning > 0 ? getLongestBgSilence(sessBgRunningTasks) : null;
+    const sessBgLead = sessBgSilence?.task || sessBgRunningTasks[0];
     const bgPillHtml =
       sessBgRunning > 0
-        ? `<button type="button" class="sess-bgtask-pill tabular is-running" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="Inspect running background tasks">${getBgKindSvg(sessBgRunningTasks[0]?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgRunningTasks[0]?.summary ? ` · ${S.esc(sessBgRunningTasks[0].summary)}` : ''}</span></button>`
+        ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
         : '';
     const devEntry = r.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null;
     const devLabel = r.deviceName || devEntry?.name || '';
@@ -3544,8 +3614,12 @@
     formatGitDiffHtml,
     getBgKindLabel,
     getBgStateBadgeInfo,
+    getBgTaskSilence,
+    getLongestBgSilence,
     getOrderedPulseQuotaCards,
     getSessionBackgroundTasks,
+    refreshSilentTaskAges,
+    silentAgeHtml,
     handleMfgTopupAction,
     handleSessionsToolbarClick,
     hasSignedInProviderRemote,
