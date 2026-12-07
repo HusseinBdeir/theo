@@ -8462,7 +8462,8 @@
                 : '';
           const remTxt = ac.remainingPct !== null ? `${ac.remainingPct}%` : '--';
           const expTxt = ac.expiringSoonHours !== null ? ` · ${ac.resetInLabel}` : '';
-          return `
+          const isProbing = Boolean(S.isAccountQuotaProbing?.(ac.accountId));
+          const rowBtnHtml = `
             <button type="button" class="rec-card-acct-row${ac.isWinner ? ' is-winner' : ''}${ac.isBusyBlocked ? ' is-busy' : ''}" data-rec-card-pick-acct="${S.esc(ac.accountId)}" data-rec-acct-prov="${S.esc(ac.provider)}" data-rec-acct-model="${S.esc(ac.modelId)}" data-rec-acct-effort="${S.esc(ac.effort)}">
               <span class="prov-glyph">${S.PROVIDER_ICONS?.[ac.provider] || ''}</span>
               <span class="rec-acct-name">${S.esc(ac.targetLabel)}</span>
@@ -8471,12 +8472,21 @@
               <span class="rec-acct-pct tabular">${S.esc(`${remTxt}${expTxt}`)}</span>
             </button>
           `;
+          if (!ac.unprobedStandby) {
+            return `<div class="rec-card-acct-item">${rowBtnHtml}</div>`;
+          }
+          return `
+            <div class="rec-card-acct-item">
+              ${rowBtnHtml}
+              <button type="button" class="rec-acct-probe-btn" data-probe-standby-account="${S.esc(ac.accountId)}" data-probe-acct-prov="${S.esc(ac.provider)}"${isProbing ? ' disabled aria-busy="true"' : ''} aria-label="${S.esc(`Probe ${ac.targetLabel} quota now`)}">${isProbing ? 'Probing...' : 'Probe now'}</button>
+            </div>
+          `;
         })
         .join('');
 
       const canUseHere = Boolean(rec.suggestNewSession && rec.inPlaceRecommendation);
       const canSendAnyway = Boolean(activeRecommendCardState.fromMetaPrompt && trimmed);
-      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}:${a.isBusyBlocked ? 1 : 0}${a.atFailoverLimit ? 1 : 0}${a.isActiveAccount ? 1 : 0}`).join(',')}`;
+      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}:${a.isBusyBlocked ? 1 : 0}${a.atFailoverLimit ? 1 : 0}${a.isActiveAccount ? 1 : 0}:${a.unprobedStandby ? 1 : 0}:${S.isAccountQuotaProbing?.(a.accountId) ? 1 : 0}`).join(',')}`;
       if (sig !== lastRenderedRecommendCardSig) {
         const primaryActionLabel = fmt.actionLabel === 'Use' ? 'Apply' : fmt.actionLabel;
         cardEl.innerHTML = `
@@ -9957,6 +9967,8 @@
     const prevNewSessionGroupId = S.prefs.newSessionGroupId;
     const prevNewSessionParentId = S.prefs.newSessionParentId;
     const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
+    const prevNewDraftModelOverride = S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null;
+    const prevActiveOpusRouteWorkload = S.activeOpusRouteWorkload || '';
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     composerAttachments = [];
@@ -9996,6 +10008,10 @@
         : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
+    const stagedAccountId =
+      isNew && prevNewDraftModelOverride && prevNewDraftModelOverride.provider === provider
+        ? String(prevNewDraftModelOverride.accountId || '').trim()
+        : '';
     const isRunningReply = Boolean(
       !submitOpts?.forceSend &&
         !isNew &&
@@ -10133,6 +10149,7 @@
         modelId: modelCfg.modelId,
         effort: modelCfg.effort,
         provider,
+        ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
         updatedAt: Date.now()
       };
       const knownIds = new Set((S.appState?.rows || []).map((r) => r && r.id).filter(Boolean));
@@ -10298,6 +10315,7 @@
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
+      ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
       prompt: text,
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
@@ -10326,6 +10344,8 @@
         S.prefs.newSessionParentId = prevNewSessionParentId;
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
+        S.newDraftModelOverride = prevNewDraftModelOverride;
+        S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       } else if (targetId) {
         if (!hadCacheBefore) {
@@ -10353,6 +10373,9 @@
       updateComposerModePills();
       renderChatView(true);
       S.renderIdeSidebar();
+      if ((res?.busy || res?.out?.busy) && !S.isHeadlessBrowser) {
+        S.syncData?.({ toast: false })?.catch?.(() => {});
+      }
       S.showToast(res.error || res.out?.error || 'Failed to send message');
       return;
     }
@@ -10394,6 +10417,7 @@
               model: modelCfg.cliModel,
               effort: modelCfg.effort,
               displayModel: modelCfg.displayLabel,
+              ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
               prompt: text,
               group: targetGroupId || undefined,
               groupName: targetGroupName || undefined,
@@ -11502,6 +11526,16 @@
           }
           const toastMsg = S.formatModelApplyToast?.(applied, recNow, { forceInPlace: mode === 'inplace' });
           if (toastMsg) S.showToast?.(toastMsg);
+          return;
+        }
+        const probeBtn = ev.target.closest('[data-probe-standby-account]');
+        if (probeBtn) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void S.probeStandbyAccountQuota?.(
+            probeBtn.getAttribute('data-probe-standby-account') || '',
+            probeBtn.getAttribute('data-probe-acct-prov') || ''
+          );
           return;
         }
         const pickAcctBtn = ev.target.closest('[data-rec-card-pick-acct]');

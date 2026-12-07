@@ -1987,6 +1987,26 @@
     }
   }
 
+  function applyProbedProvidersSnapshot(providersObj, targetDeviceId = '') {
+    if (!providersObj || typeof providersObj !== 'object') return false;
+    if (S.appState && typeof S.appState === 'object') {
+      S.appState.providers = providersObj;
+    }
+    const cleanDevId = String(targetDeviceId || '').trim();
+    if (cleanDevId && hostSnapshotsByDevice.has(cleanDevId)) {
+      const ent = hostSnapshotsByDevice.get(cleanDevId);
+      if (ent && typeof ent === 'object') ent.providers = providersObj;
+    } else if (localWsDevice?.id && hostSnapshotsByDevice.has(localWsDevice.id)) {
+      const ent = hostSnapshotsByDevice.get(localWsDevice.id);
+      if (ent && typeof ent === 'object') ent.providers = providersObj;
+    } else {
+      const firstEntry = hostSnapshotsByDevice.values().next().value;
+      if (firstEntry && typeof firstEntry === 'object') firstEntry.providers = providersObj;
+    }
+    persistCache();
+    return true;
+  }
+
   function ingestIncomingThreadDetailFrame(msg) {
     const tObj = msg?.thread?.thread || msg?.thread || msg?.detail || null;
     const tid = String(msg?.threadId || msg?.id || tObj?.id || '').trim();
@@ -5014,7 +5034,7 @@
     };
 
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
-    const wsTimeoutMs = subActionName === 'editUserMessage' ? 30000 : 10000;
+    const wsTimeoutMs = subActionName === 'editUserMessage' ? 30000 : subActionName === 'accountRefresh' ? 20000 : 10000;
     let wsTimedOut = false;
 
     // 1. Direct Local WebSocket RPC (<5ms local + automatic peer forwarding)
@@ -7447,6 +7467,7 @@
     requestTranscriptSearch,
     resetTransportsForFreshPairing,
     revokeFleetAuthenticator,
+    applyProbedProvidersSnapshot,
     sanitizeFleetPcSetup,
     sanitizeFleetUnsavedWork,
     saveEdgeRelayConfig,

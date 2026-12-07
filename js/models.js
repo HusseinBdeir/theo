@@ -1407,10 +1407,11 @@
     const resolveAccountPillMeta = (acct) => {
       const pools = extractAccountPoolSnapshot(acct, nowMs);
       const failover = inspectAccountFailoverLimits(acct, nowMs);
-      const pct =
+      const primaryPool =
         acct.provider === 'claude'
-          ? pools.claudeOpus?.remainingPct ?? pools.claudeSonnet?.remainingPct ?? null
-          : pools.carbonHydrogen?.remainingPct ?? pools.argon?.remainingPct ?? pools.thirdParty?.remainingPct ?? null;
+          ? pools.claudeOpus ?? pools.claudeSonnet ?? null
+          : pools.carbonHydrogen ?? pools.argon ?? pools.thirdParty ?? null;
+      const pct = primaryPool?.remainingPct ?? null;
       const provShort = acct.provider === 'claude' ? 'Claude' : 'AGY';
       const provFull = acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
       const isBusy = Boolean(
@@ -1418,12 +1419,49 @@
           ((acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
             (acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
       );
+      const isUnprobedStandby = Boolean(!acct.active && (acct.unprobed || !failover.known));
+      const rawLimits = Array.isArray(acct?.limits)
+        ? acct.limits
+        : Array.isArray(acct?.usage?.allLimits) && acct.usage.allLimits.length
+          ? acct.usage.allLimits
+          : Array.isArray(acct?.usage?.limits)
+            ? acct.usage.limits
+            : [];
+      let hasLowLongerBar = false;
+      for (const b of rawLimits) {
+        if (!b || typeof b !== 'object' || b.known === false) continue;
+        const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
+        if (b.pool === '3p' || /^3p-/i.test(String(b.key || b.bucketId || '')) || S.isThirdPartyQuotaBar?.(b)) continue;
+        if (/\b(fable|argon)\b|extra\s+usage/i.test(kl)) continue;
+        const resetRaw = Number(b.reset || 0);
+        const resetAtSec = Number(b.resetAt || 0);
+        const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
+        const expired = Boolean(b.expired || b.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+        if (expired || !(resetMs > nowMs + 90 * 60 * 1000)) continue;
+        const rawPct = b.pct !== undefined ? b.pct : b.usedPercent;
+        if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) continue;
+        if (Math.max(0, Math.min(100, Math.round(100 - rawPct))) <= 25) {
+          hasLowLongerBar = true;
+          break;
+        }
+      }
+      const resetInMs = Number(primaryPool?.resetInMs || 0);
+      const resetMins =
+        !failover.overFailoverThreshold &&
+        !isUnprobedStandby &&
+        pct !== null &&
+        pct <= 25 &&
+        resetInMs > 0 &&
+        resetInMs <= 90 * 60 * 1000 &&
+        !hasLowLongerBar
+          ? Math.max(1, Math.round(resetInMs / 60000))
+          : 0;
       const statusSuffix = failover.overFailoverThreshold
         ? ' Limit'
-        : !acct.active && acct.unprobed
+        : isUnprobedStandby
           ? ' Unprobed'
           : pct !== null
-            ? ` ${pct}%`
+            ? ` ${pct}%${resetMins > 0 ? ` · ${resetMins}m` : ''}`
             : '';
       const pillText = `${acct.displayName} · ${provShort}${statusSuffix}`;
       const toneCls =
@@ -1434,18 +1472,21 @@
             : '';
       const tipText = failover.overFailoverThreshold
         ? `${acct.displayName} (${provFull}): at failover limit`
-        : !acct.active && acct.unprobed
+        : isUnprobedStandby
           ? `${acct.displayName} (${provFull}): standby quota unprobed`
           : isBusy
             ? `${acct.displayName} (${provFull}): busy chat running on host`
-            : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''})`;
-      return { pct, provShort, isBusy, pillText, toneCls, tipText };
+            : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
+      return { pct, provShort, isBusy, isUnprobedStandby, resetMins, pillText, toneCls, tipText };
     };
 
     const renderAccountPillHtml = (acct, selectedId) => {
       const meta = resolveAccountPillMeta(acct);
       const isSel = Boolean(selectedId && acct.id === selectedId);
-      return `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></button>`;
+      const pillBtnHtml = `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></button>`;
+      if (!meta.isUnprobedStandby) return pillBtnHtml;
+      const probing = isAccountQuotaProbing(acct.id);
+      return `<span class="vs-model-acct-pill-wrap">${pillBtnHtml}<button type="button" class="vs-model-acct-probe-btn" data-probe-standby-account="${S.esc(acct.id)}" data-probe-acct-prov="${acct.provider}"${probing ? ' disabled aria-busy="true"' : ''} data-micro-tip="Probe standby account quota now" aria-label="${S.esc(`Probe ${acct.displayName} quota now`)}">${probing ? 'Probing...' : 'Probe now'}</button></span>`;
     };
 
     if (isNewDraft) {
@@ -2018,7 +2059,113 @@
     return rec;
   }
 
+  const probingAccountIds = new Set();
+
+  function isAccountQuotaProbing(accountId = '') {
+    const cleanId = String(accountId || '').trim();
+    return Boolean(cleanId && probingAccountIds.has(cleanId));
+  }
+
+  function refreshOpenPickerAndRecommendUi() {
+    const modPop = S.$('model-picker-popover');
+    if (modPop && !modPop.hidden) {
+      const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+      const activeRow = !isNewDraft
+        ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
+        : null;
+      const provKey = isNewDraft
+        ? S.prefs?.composerMode === 'new-claude'
+          ? 'claude'
+          : 'antigravity'
+        : activeRow?.provider || lastPickerRenderMeta?.provKey || 'antigravity';
+      const modelCfg = getEffectiveSessionModelConfig(activeRow, provKey, isNewDraft);
+      renderModelPickerPopover(provKey, modelCfg);
+      positionModelPickerPopover(S.$('composer-model-btn'));
+    }
+    S.syncComposerRecommendationUi?.();
+  }
+
+  async function probeStandbyAccountQuota(accountId, provider = '') {
+    if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
+    const acctId = String(accountId || '').trim();
+    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    if (!acctId || probingAccountIds.has(acctId)) return null;
+    const acctBefore = getSignedInProviderAccounts(cleanProv).find((a) => a.id === acctId) || null;
+    const acctLabel = acctBefore?.displayName || acctId;
+    probingAccountIds.add(acctId);
+    refreshOpenPickerAndRecommendUi();
+    try {
+      const targetDeviceId =
+        resolveAccountHostDeviceId() || S.resolveLiveAccountHostForAdd?.()?.id || '';
+      const res = await S.dispatchRemoteCommand?.({
+        type: 'sessionAction',
+        action: 'accountRefresh',
+        subAction: 'accountRefresh',
+        accountId: acctId,
+        provider: cleanProv,
+        liveOnly: true,
+        ...(targetDeviceId ? { targetDeviceId } : {})
+      });
+      if (res?.ok && res?.out?.providers && typeof res.out.providers === 'object') {
+        S.applyProbedProvidersSnapshot?.(res.out.providers, targetDeviceId);
+      } else if (res?.ok) {
+        await Promise.resolve(S.syncData?.({ toast: false })).catch(() => {});
+      }
+      const acctAfter = getSignedInProviderAccounts(cleanProv).find((a) => a.id === acctId) || null;
+      const failoverAfter = acctAfter ? inspectAccountFailoverLimits(acctAfter) : null;
+      if (!res?.ok) {
+        S.showToast?.(
+          res?.mode === 'no_live_link'
+            ? 'Connect a live host to probe standby account quota'
+            : res?.error || `Could not probe ${acctLabel} quota`
+        );
+      } else if (acctAfter && !acctAfter.unprobed && failoverAfter?.known) {
+        const poolsAfter = extractAccountPoolSnapshot(acctAfter);
+        const remPct =
+          cleanProv === 'claude'
+            ? poolsAfter.claudeOpus?.remainingPct ?? poolsAfter.claudeSonnet?.remainingPct ?? null
+            : poolsAfter.carbonHydrogen?.remainingPct ??
+              poolsAfter.argon?.remainingPct ??
+              poolsAfter.thirdParty?.remainingPct ??
+              null;
+        S.showToast?.(
+          `Probed ${acctAfter.displayName}: ${remPct !== null ? `${remPct}% remaining` : 'quota updated'}`
+        );
+      } else {
+        S.showToast?.(`Could not probe ${acctLabel} quota (check sign-in on host)`);
+      }
+      return res || null;
+    } catch {
+      S.showToast?.(`Could not probe ${acctLabel} quota`);
+      return null;
+    } finally {
+      probingAccountIds.delete(acctId);
+      S.renderPulseView?.();
+      S.renderIdeSidebar?.();
+      refreshOpenPickerAndRecommendUi();
+    }
+  }
+
   function handleModelRecGlobalClick(e, modPop) {
+    const probeBtn = e?.target?.closest?.('[data-probe-standby-account]');
+    if (probeBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const wasInPicker = Boolean(modPop && !modPop.hidden);
+      void probeStandbyAccountQuota(
+        probeBtn.dataset.probeStandbyAccount || '',
+        probeBtn.dataset.probeAcctProv || ''
+      );
+      if (wasInPicker && modPop) {
+        modPop.hidden = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+        positionModelPickerPopover(S.$('composer-model-btn'));
+      }
+      return true;
+    }
     const pickerAcctBtn = e?.target?.closest?.('[data-picker-select-account]');
     if (pickerAcctBtn) {
       if (S.isPinLocked?.()) return true;
@@ -2043,7 +2190,7 @@
           return true;
         }
         if (acct.unprobed || !failover.known) {
-          S.showToast?.('Cannot switch: standby quota unprobed (refresh in Pulse first)');
+          S.showToast?.('Cannot switch: standby quota unprobed (tap Probe now first)');
           return true;
         }
         if (
@@ -2442,9 +2589,19 @@
         longestResetIn = ev.resetInMs;
       }
     }
-    const firstDated = valid.find((v) => v.resetAtMs !== null && v.resetInMs !== null) || null;
-    const effResetAt = bottleneck.resetAtMs ?? firstDated?.resetAtMs ?? null;
-    const effResetIn = bottleneck.resetInMs ?? longestResetIn ?? firstDated?.resetInMs ?? null;
+    let datedBottleneck = null;
+    for (const v of valid) {
+      if (v.resetAtMs === null || v.resetInMs === null) continue;
+      if (
+        !datedBottleneck ||
+        v.remainingPct < datedBottleneck.remainingPct ||
+        (v.remainingPct === datedBottleneck.remainingPct && v.resetInMs < datedBottleneck.resetInMs)
+      ) {
+        datedBottleneck = v;
+      }
+    }
+    const effResetAt = bottleneck.resetAtMs ?? datedBottleneck?.resetAtMs ?? null;
+    const effResetIn = bottleneck.resetInMs ?? datedBottleneck?.resetInMs ?? longestResetIn ?? null;
     const hasLongerWindow = longestResetIn !== null && longestResetIn > 12 * 3600 * 1000;
     const expiringSoonHours =
       minRem >= 15 && effResetIn !== null && effResetIn > 0 && effResetIn <= 12 * 3600 * 1000 && !hasLongerWindow
@@ -3349,6 +3506,7 @@
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return false;
     const provList = S.appState?.providers?.[cleanProv]?.accounts;
+    const prevActiveId = Array.isArray(provList) ? (provList.find((item) => item && item.active)?.id || '') : '';
     if (Array.isArray(provList) && provList.some((item) => item && item.id === cleanAcctId)) {
       markAccountSwitchOptimistic(cleanProv, cleanAcctId);
       for (const item of provList) {
@@ -3367,7 +3525,23 @@
       accountId: cleanAcctId,
       provider: cleanProv,
       ...(resolvedDev ? { targetDeviceId: resolvedDev } : {})
-    })?.catch?.(() => {});
+    })
+      ?.then?.((swRes) => {
+        if (swRes && (swRes.ok === false || swRes.out?.ok === false) && Array.isArray(provList) && prevActiveId) {
+          if (cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
+            optimisticSwitchedAgyAcctId = '';
+          }
+          for (const item of provList) {
+            if (!item) continue;
+            item.active = item.id === prevActiveId;
+          }
+          S.persistCache?.();
+          S.renderPulseView?.();
+          S.renderIdeSidebar?.();
+          refreshOpenPickerAndRecommendUi();
+        }
+      })
+      ?.catch?.(() => {});
     return true;
   }
 
@@ -3497,7 +3671,7 @@
     if (!applied.applied) {
       const r = applied.accountSwitchBlockedReason;
       if (r === 'limit') return 'Cannot switch: standby account is at failover limit';
-      if (r === 'unprobed') return 'Cannot switch: standby quota unprobed (refresh in Pulse first)';
+      if (r === 'unprobed') return 'Cannot switch: standby quota unprobed (tap Probe now first)';
       if (r === 'busy') return 'Cannot switch standby account while another chat is running';
       return '';
     }
@@ -3760,9 +3934,11 @@
     ingestLiveClaudeCatalog,
     inspectAccountFailoverLimits,
     inspectHostBusySessions,
+    isAccountQuotaProbing,
     markAccountSwitchOptimistic,
     normalizeDisplayModel,
     positionModelPickerPopover,
+    probeStandbyAccountQuota,
     recommendAccountAndModel,
     renderModelPickerPopover,
     renderModelPickerRecommendation,

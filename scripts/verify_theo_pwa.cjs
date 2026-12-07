@@ -26191,6 +26191,408 @@ async function main() {
       }
     }
 
+    // ---- Adversarial #70: Model Picker Plan Phase 4 (Atomic send accountId + rollback, Inline Probe now & #2 Reset Micro-Tag) ----
+    {
+      const prevState70 = srv.mockStatePayload;
+      const now70 = Date.now();
+      const mkSnap70 = (opts = {}) => ({
+        generatedAt: now70,
+        bridge: { active: true, attachFailed: false, reload: false, message: '' },
+        device: { id: 'host-70', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-70', name: 'Workstation', online: true, lastSeenAt: now70 }],
+        antigravityModelCatalog: {
+          updatedAt: now70,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M667',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, isFirstPartyGemini: true, supportsThinking: false, quotaRemainingFraction: 0.18, inClientPicker: true, sortOrder: 0 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', quotaRemainingFraction: 0.18, inClientPicker: true, sortOrder: 1 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now70,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high'], defaultEffort: 'high', contextLimit: 1000000, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            active: true,
+            available: true,
+            account: { email: 'work70@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+            usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 82, reset: now70 + 42 * 60000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 28, reset: now70 + 5 * 86400000 }] },
+            accounts: [
+              {
+                id: 'antigravity:work70@example.com',
+                active: true,
+                available: true,
+                nickname: 'Work',
+                account: { email: 'work70@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 82, reset: now70 + 42 * 60000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 28, reset: now70 + 5 * 86400000 }] }
+              },
+              {
+                id: 'antigravity:duallow70@example.com',
+                active: false,
+                available: true,
+                nickname: 'DualLow',
+                account: { email: 'duallow70@example.com', available: true, plan: 'Google AI Pro' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 86, reset: now70 + 42 * 60000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 85, reset: now70 + 4 * 86400000 }] }
+              },
+              {
+                id: 'antigravity:healthy30@example.com',
+                active: false,
+                available: true,
+                nickname: 'Healthy30',
+                account: { email: 'healthy30@example.com', available: true, plan: 'Google AI Pro' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 70, reset: now70 + 42 * 60000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 20, reset: now70 + 5 * 86400000 }] }
+              },
+              {
+                id: 'antigravity:later18@example.com',
+                active: false,
+                available: true,
+                nickname: 'Later18',
+                account: { email: 'later18@example.com', available: true, plan: 'Google AI Pro' },
+                usage: { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 82, reset: now70 + 120 * 60000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 20, reset: now70 + 5 * 86400000 }] }
+              },
+              {
+                id: 'antigravity:agy-unprobed70@example.com',
+                active: false,
+                available: true,
+                nickname: 'AgyStandby',
+                account: { email: 'agy-unprobed70@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: opts.agyProbed
+                  ? { allLimits: [{ key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 12, reset: now70 + 3 * 3600000 }, { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 12, reset: now70 + 5 * 86400000 }] }
+                  : { allLimits: [] }
+              }
+            ]
+          },
+          claude: {
+            active: true,
+            available: true,
+            account: { email: 'hb16@example.com', available: true, plan: 'Claude Max (5x)' },
+            usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now70 + 4 * 86400000 }] },
+            accounts: [
+              {
+                id: 'claude:hb16@example.com',
+                active: true,
+                available: true,
+                nickname: 'hb16',
+                account: { email: 'hb16@example.com', available: true, plan: 'Claude Max (5x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now70 + 4 * 86400000 }] }
+              },
+              {
+                id: 'claude:standby70@example.com',
+                active: false,
+                available: true,
+                nickname: 'Standby20x',
+                account: { email: 'standby70@example.com', available: true, plan: 'Claude Ultra (20x)' },
+                usage: opts.clProbed
+                  ? { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 6, reset: now70 + 6 * 86400000 }] }
+                  : { allLimits: [] }
+              }
+            ]
+          }
+        },
+        rows: []
+      });
+
+      const snap70 = mkSnap70();
+      const snap70ClProbed = mkSnap70({ clProbed: true });
+      const snap70BothProbed = mkSnap70({ clProbed: true, agyProbed: true });
+
+      try {
+        srv.mockStatePayload = snap70;
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            theme: 'dark',
+            themeUserSet: true,
+            activeTab: 'chat',
+            desktopWorkbenchBootV92: true,
+            selectedThreadId: '__new__',
+            composerMode: 'new-antigravity',
+            selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
+            selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
+            edgeAccessKey: '9'.repeat(64)
+          }));
+        })(${JSON.stringify(JSON.stringify(snap70))})`);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 600));
+
+        const p70 = await evalJs(`(async (probedClProvidersJson, probedBothProvidersJson) => {
+          const probedClProviders = JSON.parse(probedClProvidersJson);
+          const probedBothProviders = JSON.parse(probedBothProvidersJson);
+
+          // 1. #2 Reset-Countdown Micro-Tag assertions in #model-picker-accounts
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const workPill = document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:work70@example.com"]')?.textContent?.trim() || '';
+          const dualLowPill = document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:duallow70@example.com"]')?.textContent?.trim() || '';
+          const healthy30Pill = document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:healthy30@example.com"]')?.textContent?.trim() || '';
+          const later18Pill = document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:later18@example.com"]')?.textContent?.trim() || '';
+          const pickerNestedBtns = document.querySelectorAll('#model-picker-accounts button button').length;
+          const agyProbeBtnTextBefore = document.querySelector('#model-picker-accounts [data-probe-standby-account="antigravity:agy-unprobed70@example.com"]')?.textContent?.trim() || '';
+
+          // 2. PIN lock blocks Probe now in picker
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#model-picker-accounts [data-probe-standby-account="antigravity:agy-unprobed70@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const probeBlockedByPin = window.__theoLastQuarantinedCmd === null;
+          if (pinOverlay) pinOverlay.hidden = true;
+          document.getElementById('btn-close-model-picker')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
+          // 3. Inline Probe now inside #composer-recommend-card
+          const inp = document.getElementById('composer-input');
+          inp.value = '/recommend /plan VAT FIFO ledger migration audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 45));
+
+          const cardEl = document.getElementById('composer-recommend-card');
+          const recNestedBtns = cardEl ? cardEl.querySelectorAll('button button').length : -1;
+          const cardProbeBtnBefore = cardEl?.querySelector('[data-probe-standby-account="claude:standby70@example.com"]')?.textContent?.trim() || '';
+          const winnerBeforeProbe = cardEl?.querySelector('.rec-card-acct-row.is-winner')?.getAttribute('data-rec-card-pick-acct') || '';
+
+          let resolveClProbe = null;
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = (cmd) => new Promise((resolve) => {
+            resolveClProbe = () => resolve({ ok: true, out: { ok: true, subAction: 'accountRefresh', providers: probedClProviders } });
+          });
+          cardEl?.querySelector('[data-probe-standby-account="claude:standby70@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const probeCmd = window.__theoLastQuarantinedCmd;
+          const cardProbeBtnDuring = cardEl?.querySelector('[data-probe-standby-account="claude:standby70@example.com"]')?.textContent?.trim() || '';
+          const cardProbeDisabledDuring = Boolean(cardEl?.querySelector('[data-probe-standby-account="claude:standby70@example.com"]')?.disabled);
+          const cardOpenDuring = Boolean(cardEl && !cardEl.hidden);
+
+          resolveClProbe();
+          await new Promise((r) => setTimeout(r, 45));
+          window.__THEO_TEST_QUARANTINE_RES = null;
+
+          const cardProbeBtnAfter = cardEl?.querySelector('[data-probe-standby-account="claude:standby70@example.com"]');
+          const winnerAfterProbe = cardEl?.querySelector('.rec-card-acct-row.is-winner')?.getAttribute('data-rec-card-pick-acct') || '';
+          const probedRowPctText = cardEl?.querySelector('.rec-card-acct-row[data-rec-card-pick-acct="claude:standby70@example.com"] .rec-acct-pct')?.textContent?.trim() || '';
+          cardEl?.querySelector('[data-rec-card-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
+          // 4. Inline Probe now inside #model-picker-accounts (AGY standby)
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          let resolveAgyProbe = null;
+          window.__THEO_TEST_QUARANTINE_RES = () => new Promise((resolve) => {
+            resolveAgyProbe = () => resolve({ ok: true, out: { ok: true, subAction: 'accountRefresh', providers: probedBothProviders } });
+          });
+          document.querySelector('#model-picker-accounts [data-probe-standby-account="antigravity:agy-unprobed70@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          const pickerOpenDuringProbe = document.getElementById('model-picker-popover')?.hidden === false;
+          resolveAgyProbe();
+          await new Promise((r) => setTimeout(r, 45));
+          window.__THEO_TEST_QUARANTINE_RES = null;
+
+          const pickerOpenAfterProbe = document.getElementById('model-picker-popover')?.hidden === false;
+          const agyProbedPillText = document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:agy-unprobed70@example.com"]')?.textContent?.trim() || '';
+          const agyProbeBtnAfter = document.querySelector('#model-picker-accounts [data-probe-standby-account="antigravity:agy-unprobed70@example.com"]');
+
+          // 5. Atomic accountId on type: 'send' & claude_busy rollback
+          document.querySelector('#model-picker-accounts [data-picker-select-account="claude:standby70@example.com"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('#model-picker-body [data-select-model-combo="claude-opus-5-5:high"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const stagedBeforeSend = window.__theoTestWs.getModelRecommenderApi().getNewDraftModelOverride()?.accountId || '';
+
+          window.__theoLastQuarantinedCmd = null;
+          inp.value = 'Run Phase 4 atomic pre-switch';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 50));
+          const sendCmdOk = window.__theoLastQuarantinedCmd;
+
+          // Simulate claude_busy refusal on new-session send -> full rollback of draft tab, text, & staged accountId
+          const apip70 = window.__theoTestWs.getModelRecommenderApi();
+          apip70.getPrefs().openEditorTabs = [];
+          document.getElementById('rail-new-claude')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          api.setSessionModelConfig({ provider: 'claude', modelId: 'claude-opus-5-5', effort: 'high', persistProviderDefault: false, accountId: 'claude:hb16@example.com' });
+          api.getPrefs().composerMode = 'new-claude';
+          const dt70 = new DataTransfer();
+          dt70.items.add(new File(['phase 4 attachment'], 'busy-rollback.txt', { type: 'text/plain' }));
+          const inpFile70 = document.getElementById('composer-file-input');
+          inpFile70.files = dt70.files;
+          inpFile70.dispatchEvent(new Event('change', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 45));
+          window.__THEO_TEST_QUARANTINE_RES = {
+            ok: false,
+            noRetry: true,
+            busy: true,
+            reason: 'claude_busy',
+            error: 'Cannot switch Claude Code account while a Claude session is running.'
+          };
+          inp.value = 'Should rollback on claude_busy';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 65));
+          window.__THEO_TEST_QUARANTINE_RES = null;
+
+          const threadAfterBusyFail = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const draftAfterBusyFail = document.getElementById('composer-input')?.value || '';
+          const stagedAfterBusyFail = api.getNewDraftModelOverride()?.accountId || '';
+          const attachPillsAfterBusyFail = document.querySelectorAll('#composer-attachments .composer-attach-pill').length;
+          const draftTabsAfterBusyFail = (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').openEditorTabs || []).filter((t) => String(t).startsWith('draft-new-'));
+          const toastAfterBusyFail = Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent?.trim() || '';
+          document.querySelector('#composer-attachments [data-remove-attach]')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
+          // Simulate antigravity_busy refusal -> full rollback too
+          api.getPrefs().openEditorTabs = [];
+          document.getElementById('rail-new-agy')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          api.setSessionModelConfig({ provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high', persistProviderDefault: false, accountId: 'antigravity:later18@example.com' });
+          api.getPrefs().composerMode = 'new-antigravity';
+          window.__THEO_TEST_QUARANTINE_RES = {
+            ok: false,
+            noRetry: true,
+            busy: true,
+            reason: 'antigravity_busy',
+            error: 'Cannot switch Antigravity account while another Antigravity session is running.'
+          };
+          inp.value = 'Should rollback on antigravity_busy';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 65));
+          window.__THEO_TEST_QUARANTINE_RES = null;
+
+          const agyThreadAfterBusy = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const agyDraftAfterBusy = document.getElementById('composer-input')?.value || '';
+          const agyStagedAfterBusy = api.getNewDraftModelOverride()?.accountId || '';
+          const agyDraftTabsAfterBusy = (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').openEditorTabs || []).filter((t) => String(t).startsWith('draft-new-'));
+          const agyToastAfterBusy = Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent?.trim() || '';
+
+          return {
+            workPill,
+            dualLowPill,
+            healthy30Pill,
+            later18Pill,
+            pickerNestedBtns,
+            agyProbeBtnTextBefore,
+            probeBlockedByPin,
+            recNestedBtns,
+            cardProbeBtnBefore,
+            winnerBeforeProbe,
+            probeCmd,
+            cardProbeBtnDuring,
+            cardProbeDisabledDuring,
+            cardOpenDuring,
+            cardProbeBtnAfterExists: Boolean(cardProbeBtnAfter),
+            winnerAfterProbe,
+            probedRowPctText,
+            pickerOpenDuringProbe,
+            pickerOpenAfterProbe,
+            agyProbedPillText,
+            agyProbeBtnAfterExists: Boolean(agyProbeBtnAfter),
+            stagedBeforeSend,
+            sendCmdOk,
+            threadAfterBusyFail,
+            draftAfterBusyFail,
+            stagedAfterBusyFail,
+            attachPillsAfterBusyFail,
+            draftTabsAfterBusyFail,
+            toastAfterBusyFail,
+            agyThreadAfterBusy,
+            agyDraftAfterBusy,
+            agyStagedAfterBusy,
+            agyDraftTabsAfterBusy,
+            agyToastAfterBusy
+          };
+        })(${JSON.stringify(JSON.stringify(snap70ClProbed.providers))}, ${JSON.stringify(JSON.stringify(snap70BothProbed.providers))})`);
+
+        assert.strictEqual(p70.workPill, 'Work · AGY 18% · 42m', `#2 micro-tag must show on <=25% & <=90m pill (got "${p70.workPill}")`);
+        assert.strictEqual(p70.dualLowPill, 'DualLow · AGY 14%', `#2 micro-tag must suppress when weekly bar is also <=25% (got "${p70.dualLowPill}")`);
+        assert.strictEqual(p70.healthy30Pill, 'Healthy30 · AGY 30%', `#2 micro-tag must omit when >25% (got "${p70.healthy30Pill}")`);
+        assert.strictEqual(p70.later18Pill, 'Later18 · AGY 18%', `#2 micro-tag must omit when >90m (got "${p70.later18Pill}")`);
+        assert.strictEqual(p70.pickerNestedBtns, 0, 'Must never nest <button> inside <button> in #model-picker-accounts');
+        assert.strictEqual(p70.agyProbeBtnTextBefore, 'Probe now');
+        assert.strictEqual(p70.probeBlockedByPin, true, 'PIN lock must block Probe now');
+        assert.strictEqual(p70.recNestedBtns, 0, 'Must never nest <button> inside <button> in #composer-recommend-card');
+        assert.strictEqual(p70.cardProbeBtnBefore, 'Probe now');
+        assert.notStrictEqual(p70.winnerBeforeProbe, 'claude:standby70@example.com');
+        assert.strictEqual(p70.probeCmd?.subAction, 'accountRefresh');
+        assert.strictEqual(p70.probeCmd?.accountId, 'claude:standby70@example.com');
+        assert.strictEqual(p70.probeCmd?.provider, 'claude');
+        assert.strictEqual(p70.probeCmd?.liveOnly, true);
+        assert.strictEqual(p70.cardProbeBtnDuring, 'Probing...');
+        assert.strictEqual(p70.cardProbeDisabledDuring, true);
+        assert.strictEqual(p70.cardOpenDuring, true);
+        assert.strictEqual(p70.cardProbeBtnAfterExists, false);
+        assert.strictEqual(p70.winnerAfterProbe, 'claude:standby70@example.com', 'Newly probed 94% 20x standby must live-re-score to Best');
+        assert.strictEqual(p70.probedRowPctText, '94%');
+        assert.strictEqual(p70.pickerOpenDuringProbe, true);
+        assert.strictEqual(p70.pickerOpenAfterProbe, true);
+        assert.strictEqual(p70.agyProbedPillText, 'AgyStandby · AGY 88%');
+        assert.strictEqual(p70.agyProbeBtnAfterExists, false);
+        assert.strictEqual(p70.stagedBeforeSend, 'claude:standby70@example.com');
+        assert.strictEqual(p70.sendCmdOk?.type, 'send');
+        assert.strictEqual(p70.sendCmdOk?.newSession, true);
+        assert.strictEqual(p70.sendCmdOk?.accountId, 'claude:standby70@example.com');
+        assert.strictEqual(p70.threadAfterBusyFail, '__new__');
+        assert.strictEqual(p70.draftAfterBusyFail, 'Should rollback on claude_busy');
+        assert.strictEqual(p70.stagedAfterBusyFail, 'claude:hb16@example.com');
+        assert.strictEqual(p70.attachPillsAfterBusyFail, 1, 'claude_busy rollback must restore composer attachment pills');
+        assert.deepStrictEqual(p70.draftTabsAfterBusyFail, []);
+        assert.ok(p70.toastAfterBusyFail.includes('Claude session is running'), p70.toastAfterBusyFail);
+        assert.strictEqual(p70.agyThreadAfterBusy, '__new__');
+        assert.strictEqual(p70.agyDraftAfterBusy, 'Should rollback on antigravity_busy');
+        assert.strictEqual(p70.agyStagedAfterBusy, 'antigravity:later18@example.com');
+        assert.deepStrictEqual(p70.agyDraftTabsAfterBusy, []);
+        assert.ok(p70.agyToastAfterBusy.includes('Antigravity session'), p70.agyToastAfterBusy);
+
+        // 6. 320x568 & 390x844 overflow + [title] check with reset tag & Probe now visible
+        srv.mockStatePayload = snap70;
+        for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { ...vp, deviceScaleFactor: 2, mobile: true }, sessionId);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+          await new Promise((r) => setTimeout(r, 450));
+          const mobileOut = await evalJs(`(async () => {
+            document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            document.getElementById('composer-model-btn')?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            const pop = document.getElementById('model-picker-popover');
+            const r = pop?.getBoundingClientRect();
+            const clamped = Boolean(pop && !pop.hidden && r && r.left >= 4 && r.right <= window.innerWidth - 4 && r.bottom <= window.innerHeight - 4);
+            const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+            const titleCount = document.querySelectorAll('[title]').length;
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            return { clamped, overflow, titleCount };
+          })()`);
+          assert.strictEqual(mobileOut.clamped, true, `${vp.width}x${vp.height} #model-picker-popover must clamp cleanly`);
+          assert.strictEqual(mobileOut.overflow, 0, `${vp.width}x${vp.height} must have 0px overflow`);
+          assert.strictEqual(mobileOut.titleCount, 0, `${vp.width}x${vp.height} must have 0 [title] attributes`);
+        }
+        console.log('[PASS] Adversarial #70: Model Picker Plan Phase 4 (atomic send accountId + busy rollback, inline Probe now across recommend card & picker, and #2 reset micro-tag) verified');
+      } finally {
+        srv.mockStatePayload = prevState70;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

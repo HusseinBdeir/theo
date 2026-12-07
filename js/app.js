@@ -8927,7 +8927,7 @@
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,
             setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog,
-            getNewDraftModelOverride: () => S.newDraftModelOverride || null,
+            getNewDraftModelOverride: () => S.newDraftModelOverride || null, probeStandbyAccountQuota: S.probeStandbyAccountQuota, isAccountQuotaProbing: S.isAccountQuotaProbing,
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),

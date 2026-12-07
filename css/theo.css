@@ -19336,6 +19336,64 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   min-width: 0;
 }
 
+.vs-model-acct-pill-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.vs-model-acct-probe-btn,
+.rec-acct-probe-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--brass-line);
+  background: var(--brass-glow);
+  color: var(--brass);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.vs-model-acct-probe-btn:hover:not(:disabled),
+.vs-model-acct-probe-btn:focus-visible:not(:disabled),
+.rec-acct-probe-btn:hover:not(:disabled),
+.rec-acct-probe-btn:focus-visible:not(:disabled) {
+  background: var(--brass);
+  color: var(--on-accent-ink);
+  outline: none;
+}
+
+.vs-model-acct-probe-btn:disabled,
+.rec-acct-probe-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.rec-card-acct-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+.rec-card-acct-item > .rec-card-acct-row {
+  flex: 1 1 auto;
+  width: auto;
+}
+
 .vs-model-session-acct-status {
   display: flex;
   align-items: center;
