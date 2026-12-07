@@ -2256,7 +2256,7 @@
                 <div class="insp-agent-card${t.state === 'running' ? ' is-running' : ''}" ${isFocused ? 'style="border-color:var(--brass)"' : ''}>
                   <div class="insp-agent-head">
                     <span class="insp-agent-title">${S.esc(titleTxt)}</span>
-                    <span class="bg-kind-badge ${stInfo.cls}">${S.esc(S.getBgKindLabel(t.kind))} · ${stInfo.labelHtml}</span>
+                    <span class="bg-kind-badge ${stInfo.cls}">${S.esc(S.getBgKindLabel(t.kind))} · ${stInfo.labelHtml ?? S.esc(stInfo.label)}</span>
                   </div>
                   ${t.command ? `<div class="meta-timestamp mono" style="white-space:pre-wrap;word-break:break-word">${S.esc(String(t.command).slice(0, 260))}</div>` : ''}
                   <pre class="insp-agent-log mono" data-bg-log-key="${S.esc(cacheKey)}">${S.esc(liveOut)}</pre>

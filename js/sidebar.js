@@ -592,7 +592,8 @@
     const { runningTasks, runningCount } = S.getSessionBackgroundTasks(r, S.threadsCache[r.id]);
     if (runningCount > 0) {
       const isAgent = runningTasks.some((t) => t.kind === 'subagent');
-      return { count: runningCount, isAgent, silence: S.getLongestBgSilence(runningTasks) };
+      // `?.`: a page that paired this file with an older cached views.js shows the plain pill.
+      return { count: runningCount, isAgent, silence: S.getLongestBgSilence?.(runningTasks) || null };
     }
     const noArray = !Array.isArray(r.bgTasks) || r.bgTasks.length === 0;
     const fallbackCnt = noArray ? Math.max(0, Number(r.bgRunningCount || 0)) : 0;
@@ -610,7 +611,7 @@
   }
 
   function renderBgRowPillHtml(sessionId, info) {
-    const sil = info.silence;
+    const sil = info.silence && typeof S.silentAgeHtml === 'function' ? info.silence : null;
     const base = info.count === 1 ? '1 live background task' : `${info.count} live background tasks`;
     const tip = sil
       ? `${base} · its output has gone silent${sil.why ? ` (${sil.why})` : ''} · Click to inspect`
@@ -4100,7 +4101,7 @@
               const titleTxt = task.subagentRole || task.summary || task.command || task.id || 'Side Agent';
               const subTxt = `${S.getBgKindLabel(task.kind)} · ${row.title || 'Session'}`;
               const ageStr = task.startedAt ? shortSidebarAge(task.startedAt) : isRun ? 'live' : 'done';
-              const silence = S.getBgTaskSilence(task);
+              const silence = typeof S.silentAgeHtml === 'function' ? S.getBgTaskSilence?.(task) || null : null;
               const ageHtml = silence
                 ? `<span class="ide-bg-age is-silent">silent ${S.silentAgeHtml(silence)}</span>`
                 : `<span class="ide-bg-age">${S.esc(ageStr)}</span>`;
