@@ -113,6 +113,7 @@
 
   let liveAntigravityCatalog = {
     updatedAt: 0,
+    serverUpdatedAt: 0,
     source: '',
     activeDefaultModelId: '',
     activeDefaultLabel: '',
@@ -172,7 +173,7 @@
       acctEntry?.active &&
         (!optimisticSwitchedAgyAcctId ||
           acctEntry.id !== optimisticSwitchedAgyAcctId ||
-          Number(liveAntigravityCatalog.updatedAt || 0) > optimisticSwitchedAgyAtCatalogTs)
+          Number(liveAntigravityCatalog.serverUpdatedAt || 0) > optimisticSwitchedAgyAtCatalogTs)
     );
   }
 
@@ -187,7 +188,7 @@
     ) {
       return;
     }
-    if ((nextAt || Date.now()) > optimisticSwitchedAgyAtCatalogTs) {
+    if (nextAt > optimisticSwitchedAgyAtCatalogTs) {
       optimisticSwitchedAgyAcctId = '';
     }
     const cleanModels = [];
@@ -263,6 +264,7 @@
     }
     liveAntigravityCatalog = {
       updatedAt: nextAt || Date.now(),
+      serverUpdatedAt: nextAt > 0 ? nextAt : 0,
       source: String(catObj.source || ''),
       activeDefaultModelId: String(catObj.activeDefaultModelId || '').trim(),
       activeDefaultLabel: String(catObj.activeDefaultLabel || '').trim(),
@@ -1356,15 +1358,15 @@
   function resolveModelPickerQuotaPct(provKey, modelEntry, selectedAcct, acctPools) {
     if (!modelEntry) return null;
     if (provKey === 'antigravity') {
+      if (modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
+        return null;
+      }
       if (
         typeof modelEntry.quotaRemainingFraction === 'number' &&
         Number.isFinite(modelEntry.quotaRemainingFraction) &&
         (!selectedAcct || doesLiveAgyCatalogMatchAccount(selectedAcct))
       ) {
         return Math.max(0, Math.min(100, Math.round(modelEntry.quotaRemainingFraction * 100)));
-      }
-      if (modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
-        return null;
       }
       return acctPools?.[resolveModelSubPoolKey('antigravity', modelEntry)]?.remainingPct ?? null;
     }
@@ -1722,7 +1724,7 @@
     const winner =
       opts.forceInPlace && rec.inPlaceRecommendation
         ? rec.inPlaceRecommendation
-        : rec.suggestNewSession && rec.crossAccountRecommendation
+        : (opts.preferNewSession || rec.suggestNewSession) && rec.crossAccountRecommendation
           ? rec.crossAccountRecommendation
           : rec.recommended;
 
@@ -2093,7 +2095,7 @@
       if (modPop) modPop.hidden = true;
       S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       S.syncComposerRecommendationUi?.();
-      const toastMsg = formatModelApplyToast(applied, recNow);
+      const toastMsg = formatModelApplyToast(applied, recNow, { preferNewSession: true });
       if (toastMsg) S.showToast?.(toastMsg);
       return true;
     }
@@ -2154,7 +2156,7 @@
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
-        const toastMsg = formatModelApplyToast(applied, recNow);
+        const toastMsg = formatModelApplyToast(applied, recNow, { preferNewSession: true });
         if (toastMsg) S.showToast?.(toastMsg);
       }
       return true;
@@ -3332,19 +3334,23 @@
     };
   }
 
+  function markAccountSwitchOptimistic(provider, accountId) {
+    if (provider !== 'antigravity') return;
+    const provList = S.appState?.providers?.antigravity?.accounts;
+    const prevActive = Array.isArray(provList) ? provList.find((x) => x && x.active) : null;
+    if (prevActive && prevActive.id !== accountId) {
+      optimisticSwitchedAgyAcctId = String(accountId || '').trim();
+      optimisticSwitchedAgyAtCatalogTs = Number(liveAntigravityCatalog.serverUpdatedAt || 0);
+    }
+  }
+
   function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
     const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return false;
     const provList = S.appState?.providers?.[cleanProv]?.accounts;
     if (Array.isArray(provList) && provList.some((item) => item && item.id === cleanAcctId)) {
-      if (cleanProv === 'antigravity') {
-        const prevActive = provList.find((x) => x && x.active);
-        if (prevActive && prevActive.id !== cleanAcctId) {
-          optimisticSwitchedAgyAcctId = cleanAcctId;
-          optimisticSwitchedAgyAtCatalogTs = Number(liveAntigravityCatalog.updatedAt || 0);
-        }
-      }
+      markAccountSwitchOptimistic(cleanProv, cleanAcctId);
       for (const item of provList) {
         if (!item) continue;
         item.active = item.id === cleanAcctId;
@@ -3497,7 +3503,10 @@
     }
     const fmt =
       recOrCand && Array.isArray(recOrCand.candidates)
-        ? formatModelRecommendationText(recOrCand, { forceInPlace: Boolean(opts.forceInPlace) })
+        ? formatModelRecommendationText(recOrCand, {
+            forceInPlace: Boolean(opts.forceInPlace),
+            preferNewSession: Boolean(opts.preferNewSession)
+          })
         : null;
     const modelLabel = applied.config?.displayLabel || applied.target?.modelLabel || 'model';
     if (applied.accountSwitchBlockedReason) {
@@ -3751,6 +3760,7 @@
     ingestLiveClaudeCatalog,
     inspectAccountFailoverLimits,
     inspectHostBusySessions,
+    markAccountSwitchOptimistic,
     normalizeDisplayModel,
     positionModelPickerPopover,
     recommendAccountAndModel,

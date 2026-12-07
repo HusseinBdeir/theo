@@ -25947,6 +25947,24 @@ async function main() {
           // Launchpad .lp-opus-prov-ico presence
           const lpOpusProvIcons = document.querySelectorAll('.lp-opus-route-row .lp-opus-prov-ico svg').length;
 
+          // Ingesting an un-timestamped catalog after optimistic AGY switch must not reset isolation, and Neon never renders a quota bar even if fraction present
+          window.__theoTestWs.getModelRecommenderApi().ingestLiveAntigravityCatalog?.({
+            models: [
+              { modelId: 'MODEL_PLACEHOLDER_M37', label: 'Gemini 4 Carbon (High)', supportsThinking: true, quotaRemainingFraction: 0.86 },
+              { modelId: 'MODEL_GOOGLE_GEMINI_4_NEON', label: 'Gemini 4 Neon', isNeon: true, quotaRemainingFraction: 0.99 }
+            ]
+          });
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const carbonQuotaAfterUntsCatalog = document.querySelector('#model-picker-body [data-select-ai-model="gemini-4-carbon"] .vs-model-quota-pct')?.textContent?.trim() || '';
+          const neonHasQuotaBar = Boolean(document.querySelector('#model-picker-body [data-select-ai-model="gemini-4-neon"] .vs-model-quota'));
+          window.__theoTestWs.getModelRecommenderApi().ingestLiveAntigravityCatalog?.({
+            ...window.__theoTestWs.getState().antigravityModelCatalog,
+            updatedAt: Date.now() + 5000
+          });
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+
           return {
             popTitle,
             acctStripOutsideBody,
@@ -25969,6 +25987,8 @@ async function main() {
             pillAfterChip,
             stagedAcctAfterChip,
             carbonQuotaAfterPersonalSwitch,
+            carbonQuotaAfterUntsCatalog,
+            neonHasQuotaBar,
             popClosedAfterFamilyBtn,
             pillAfterFamilyBtn,
             lpOpusProvIcons
@@ -26001,6 +26021,8 @@ async function main() {
         assert.strictEqual(p69NewSession.pillAfterChip, 'Claude Opus 5.5 (High)');
         assert.strictEqual(p69NewSession.stagedAcctAfterChip, 'claude:hb22@example.com', 'Effort chip pick must retain staged accountId');
         assert.strictEqual(p69NewSession.carbonQuotaAfterPersonalSwitch, '18%', 'Optimistic Antigravity account switch must not leak Work 86% quota');
+        assert.strictEqual(p69NewSession.carbonQuotaAfterUntsCatalog, '18%', 'Untimestamped catalog must not clear optimistic Antigravity isolation');
+        assert.strictEqual(p69NewSession.neonHasQuotaBar, false, 'Neon must never render a quota mini-bar even with quotaRemainingFraction');
         assert.strictEqual(p69NewSession.popClosedAfterFamilyBtn, true);
         assert.ok(p69NewSession.pillAfterFamilyBtn.startsWith('Gemini 4 Hydrogen'), p69NewSession.pillAfterFamilyBtn);
         assert.ok(p69NewSession.lpOpusProvIcons >= 3, 'Launchpad Opus chips must show provider icon');

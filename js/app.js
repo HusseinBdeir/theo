@@ -5800,9 +5800,8 @@
         const provider = acctSwitchBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
         const provList = appState?.providers?.[provider]?.accounts;
         if (Array.isArray(provList)) {
-          for (const item of provList) {
-            item.active = item.id === accountId;
-          }
+          S.markAccountSwitchOptimistic?.(provider, accountId);
+          for (const item of provList) item.active = item.id === accountId;
           S.persistCache();
           S.renderPulseView();
           S.renderIdeSidebar();
@@ -5886,6 +5885,7 @@
         if (act === 'switch' && accountId) {
           const provList = appState?.providers?.[provider]?.accounts;
           if (Array.isArray(provList)) {
+            S.markAccountSwitchOptimistic?.(provider, accountId);
             for (const item of provList) item.active = item.id === accountId;
             S.persistCache();
             S.renderPulseView();
@@ -8528,7 +8528,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.7.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.8.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8926,7 +8926,7 @@
             resolveBestOpusPoolRoute: S.resolveBestOpusPoolRoute,
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,
-            setSessionModelConfig: S.setSessionModelConfig,
+            setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog,
             getNewDraftModelOverride: () => S.newDraftModelOverride || null,
             getPrefs: () => S.prefs
           }),
