@@ -240,6 +240,13 @@ if (!process.argv.includes('--skip-vscode-parity')) {
     execFileSync(process.execPath, [parityScript], { stdio: 'inherit' });
   }
 }
+// Workbench experience gate: 13-row scorecard across 1707x930@1.5 and 1366x768@1, dark and light.
+if (!process.argv.includes('--skip-experience-gate')) {
+  const expScript = path.join(__dirname, 'verify_experience.cjs');
+  if (fs.existsSync(expScript)) {
+    execFileSync(process.execPath, [expScript, '--root', REPO_ROOT], { stdio: 'inherit' });
+  }
+}
 console.log(
   `[deploy_cf:theo] Staged ${copied.length} allowlisted public files into ${path.relative(REPO_ROOT, DIST_DIR) || '.cf-dist'} (atomic parity PASS: v${parity.expectedVer}, ${parity.jsCount} JS modules):`
 );

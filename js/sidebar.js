@@ -16,7 +16,7 @@
     if (arr) {
       for (const item of arr) {
         const clean = typeof item === 'string' || typeof item === 'number' ? String(item).trim() : '';
-        if (clean && clean !== '__new__') closedEditorTabIds.add(clean);
+        if (clean && clean !== '__new__' && clean !== '__home__') closedEditorTabIds.add(clean);
       }
     }
     lastSyncedClosedPrefRef = arr;
@@ -109,7 +109,7 @@
 
   function ensureEditorTabOpen(tid) {
     const clean = String(tid || '').trim();
-    if (!clean || clean === '__new__') return;
+    if (!clean || clean === '__new__' || clean === '__home__') return;
     syncClosedEditorTabIds();
     const wasClosed = closedEditorTabIds.delete(clean);
     if (wasClosed) persistClosedEditorTabIds();
@@ -185,7 +185,7 @@
 
   function closeEditorTab(tid) {
     const clean = String(tid || '').trim();
-    if (!clean) return;
+    if (!clean || clean === '__home__') return;
     if (clean === '__new__') {
       exitNewSessionModeToReply('', { allowResurrectClosed: false });
       renderIdeSidebar();
@@ -196,6 +196,13 @@
     S.renderChatView(true);
     renderIdeSidebar();
     S.renderSessionsView();
+  }
+
+  function isRealCachedThread(td) {
+    if (!td || typeof td !== 'object') return false;
+    if (Array.isArray(td.messages) && td.messages.length > 0) return true;
+    const t = String(td.title || '').trim();
+    return Boolean(t && t !== 'Session');
   }
 
   function syncAndRenderEditorTabs() {
@@ -215,7 +222,7 @@
           new Set(
             S.prefs.openEditorTabs
               .map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : ''))
-              .filter((x) => x && x !== '__new__')
+              .filter((x) => x && x !== '__new__' && x !== '__home__')
           )
         )
       : [];
@@ -225,7 +232,7 @@
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
         if (r) return !r.archived;
-        return Boolean(id === S.prefs.selectedThreadId && S.threadsCache[id]);
+        return Boolean(id === S.prefs.selectedThreadId && isRealCachedThread(S.threadsCache[id]));
       });
     }
 
@@ -248,9 +255,10 @@
     }
 
     const curTid = String(S.prefs.selectedThreadId || '').trim();
-    if (!isNewDraft && curTid && curTid !== '__new__') {
+    if (!isNewDraft && curTid && curTid !== '__new__' && curTid !== '__home__') {
       const curRow = rowById.get(curTid);
-      if (!curRow?.archived && !list.includes(curTid)) {
+      const hasRealCur = Boolean((curRow && !curRow.archived) || isRealCachedThread(S.threadsCache[curTid]));
+      if (hasRealCur && !list.includes(curTid)) {
         list.push(curTid);
       }
     }
@@ -267,9 +275,16 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
 
+    const renderList = list.filter((id) => {
+      if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
+      const r = rowById.get(id);
+      if (r) return !r.archived;
+      return isRealCachedThread(S.threadsCache[id]);
+    });
+
     const newDraftProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
-    const tabSpecs = list.map((id) => {
-      const r = rowById.get(id) || S.threadsCache[id] || { id, title: 'Session', provider: 'antigravity' };
+    const tabSpecs = renderList.map((id) => {
+      const r = rowById.get(id) || S.threadsCache[id] || { id, title: 'Untitled Session', provider: 'antigravity' };
       const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
       const isActive = !isNewDraft && id === curTid;
       const isRunningNow = S.isSessionActivelyRunning(id);
@@ -281,11 +296,13 @@
           : r.unread
             ? 'unread'
             : '';
-      const rawTitle = String(r.title || S.threadsCache[id]?.title || 'Untitled Session').trim();
+      const rawCandidateTitle = String(r.title || S.threadsCache[id]?.title || '').trim();
+      const rawTitle = !rawCandidateTitle || rawCandidateTitle === 'Session' ? 'Untitled Session' : rawCandidateTitle;
       const folder = String(r.folder || S.threadsCache[id]?.folder || '').trim();
       const bgInfo = getSessionRunningBgInfo(r);
       return {
         id,
+        isHome: false,
         isDraft: false,
         isActive,
         unread: Boolean(r.unread),
@@ -298,9 +315,26 @@
         closeLabel: `Close ${rawTitle}`
       };
     });
+    if (!isNewDraft && (curTid === '__home__' || !curTid || !tabSpecs.some((s) => s.isActive))) {
+      tabSpecs.unshift({
+        id: '__home__',
+        isHome: true,
+        isDraft: true,
+        isActive: true,
+        unread: false,
+        provKey: 'home',
+        stCls: '',
+        rawTitle: 'Home',
+        folder: '',
+        qCnt: 0,
+        bgInfo: null,
+        closeLabel: ''
+      });
+    }
     if (isNewDraft) {
       tabSpecs.push({
         id: '__new__',
+        isHome: false,
         isDraft: true,
         isActive: true,
         unread: false,
@@ -356,7 +390,7 @@
         tabEl.append(provEl, titleEl, closeBtn);
       }
 
-      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}`;
+      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}`;
       if (tabEl.className !== nextCls) tabEl.className = nextCls;
       const nextAriaSel = spec.isActive ? 'true' : 'false';
       if (tabEl.getAttribute('aria-selected') !== nextAriaSel) tabEl.setAttribute('aria-selected', nextAriaSel);
@@ -379,12 +413,12 @@
       const provEl = tabEl.querySelector(':scope > .prov-glyph');
       if (provEl && provEl.dataset.provKey !== spec.provKey) {
         provEl.dataset.provKey = spec.provKey;
-        provEl.innerHTML = S.PROVIDER_ICONS[spec.provKey];
+        provEl.innerHTML = spec.provKey === 'home' ? S.UI_ICONS.home : S.PROVIDER_ICONS[spec.provKey];
       }
 
       const titleEl = tabEl.querySelector(':scope > .ide-tab-title');
       let draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
-      if (hasSessionDraft(spec.id)) {
+      if (!spec.isHome && hasSessionDraft(spec.id)) {
         if (!draftMarkEl) {
           tabEl.insertAdjacentHTML('afterbegin', renderDraftMarkHtml());
           draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
@@ -1780,7 +1814,7 @@
   }
 
   function openEditorTabContextMenu(tabId, clientX, clientY) {
-    if (S.isPinLocked() || !tabId || tabId === '__new__') return;
+    if (S.isPinLocked() || !tabId || tabId === '__new__' || tabId === '__home__') return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
     S.hideIdeMicroTip();
@@ -1826,7 +1860,7 @@
 
   function closeOtherEditorTabs(keepId) {
     const cleanKeep = String(keepId || '').trim();
-    if (!cleanKeep || cleanKeep === '__new__') return;
+    if (!cleanKeep || cleanKeep === '__new__' || cleanKeep === '__home__') return;
     const curTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
     const victims = curTabs.filter((id) => id && id !== cleanKeep && id !== '__new__');
     if (!victims.length) {
@@ -3803,7 +3837,7 @@
                 <div class="ide-appr-item">
                   <button type="button" class="ide-appr-open" data-ide-open-session="${S.esc(a.sessionId || '')}" data-session-prov="${aProv}">
                     <span class="ide-dot waiting"></span>
-                    <span class="ide-appr-title">${S.esc(a.title || a.toolName || 'Pending Action')}</span>
+                    <span class="ide-appr-title">${S.formatTurnMarkdown(a.title || a.toolName || 'Pending Action', { inline: true })}</span>
                   </button>
                   ${
                     !isQ && a.approvalId
@@ -3926,7 +3960,7 @@
                   const opts = Array.isArray(qItem.options) ? qItem.options : [];
                   return `
                     <div data-q-block="${qIdx}" style="display:flex;flex-direction:column;gap:4px">
-                      <div class="sb-q-text">${meta.questions.length > 1 ? `<span class="tabular" style="color:var(--amber);font-weight:700">Q${qIdx + 1}.</span> ` : ''}${S.esc(qItem.question || 'Question')}</div>
+                      <div class="sb-q-text">${meta.questions.length > 1 ? `<span class="tabular" style="color:var(--amber);font-weight:700">Q${qIdx + 1}.</span> ` : ''}${S.formatTurnMarkdown(qItem.question || 'Question')}</div>
                       ${
                         isTotpQ
                           ? `<div class="vs-q-totp-row" dir="ltr">
@@ -3940,12 +3974,12 @@
                           ? `<div class="sb-q-opts">${opts
                               .map((opt, oIdx) => {
                                 const isSel = selSet.has(String(oIdx));
-                                return `<button type="button" class="sb-q-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}"><span class="sb-q-num">${oIdx + 1}</span><span>${S.esc(opt.cleanText || opt.text)}</span>${opt.isRecommended && !qItem.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}</button>`;
+                                return `<button type="button" class="sb-q-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}"><span class="sb-q-num">${oIdx + 1}</span><span>${S.formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>${opt.isRecommended && !qItem.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}</button>`;
                               })
                               .join('')}</div>`
                           : ''
                       }
-                      ${qItem.isDialog && qItem.description ? `<div class="vs-q-opt-desc">${S.esc(qItem.description)}</div>` : ''}
+                      ${qItem.isDialog && qItem.description ? `<div class="vs-q-opt-desc">${S.formatTurnMarkdown(qItem.description)}</div>` : ''}
                       ${qItem.isDialog || isTotpQ ? '' : `<input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
                     </div>
                   `;
@@ -4514,6 +4548,7 @@
     if (
       S.prefs.selectedThreadId &&
       S.prefs.selectedThreadId !== '__new__' &&
+      S.prefs.selectedThreadId !== '__home__' &&
       !String(S.prefs.selectedThreadId).startsWith('draft-new-')
     ) {
       S.prefs.lastReplyThreadId = S.prefs.selectedThreadId;
@@ -4676,7 +4711,8 @@
     if (
       !S.prefs.selectedThreadId ||
       S.prefs.selectedThreadId === draftId ||
-      S.prefs.selectedThreadId === '__new__'
+      S.prefs.selectedThreadId === '__new__' ||
+      S.prefs.selectedThreadId === '__home__'
     ) {
       S.prefs.selectedThreadId = cleanReal;
       S.prefs.lastReplyThreadId = cleanReal;
@@ -4819,6 +4855,9 @@
       }
       return;
     }
+    if (S.prefs.selectedThreadId === '__home__') {
+      return;
+    }
     if (String(S.prefs.selectedThreadId || '').startsWith('draft-new-')) {
       return;
     }
@@ -4835,7 +4874,9 @@
       Date.now() < S.pinnedNavUntil &&
       !curRowObj?.archived;
     const hasCachedThread = Boolean(
-      S.prefs.selectedThreadId && S.threadsCache[S.prefs.selectedThreadId] && !curRowObj?.archived
+      S.prefs.selectedThreadId &&
+        (Boolean(curRowObj) || isRealCachedThread(S.threadsCache[S.prefs.selectedThreadId])) &&
+        !curRowObj?.archived
     );
     if (hasPinned || hasCachedThread) {
       return;

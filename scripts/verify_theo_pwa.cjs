@@ -529,7 +529,10 @@ function buildSeedCachePayload() {
           questions: [
             {
               question: 'Which mode should we use?',
-              options: ['(Recommended) Hybrid Smart Routing', 'IDE Only']
+              options: [
+                '(Recommended) **Hybrid** `Smart` Routing <img src=x onerror="window.__XSS=4">',
+                'IDE Only [bad](javascript:window.__XSS=5)'
+              ]
             }
           ]
         }
@@ -629,7 +632,8 @@ function buildSeedCachePayload() {
               '- [JS Link](javascript:window.__XSS=1)',
               '- [Quote Breakout](https://example.com/`"onclick="window.__XSS=2)',
               '- Raw HTML tag: <img src="x" onerror="window.__XSS=3">',
-              '- Safe link: [THEO Live](https://husseinbdeir.github.io/theo/)'
+              '- Safe link: [THEO Live](https://husseinbdeir.github.io/theo/)',
+              '> **Note:** Quoted check <svg onload="window.__XSS=6"> and [JS](javascript:window.__XSS=7)'
             ].join('\n'),
             toolCalls: [
               {
@@ -953,6 +957,41 @@ async function main() {
     assert.ok(!jsHtmlOut.includes('md-file-chip') && !jsHtmlOut.includes('javascript:'), 'javascript: link must never emit a chip or href');
     const relImgOut = chatVm.__fmtApi.formatTurnMarkdown('![shot](rel/img.png)');
     assert.ok(!relImgOut.includes('!<span class="md-file-chip'), `Relative image markdown must not emit stray ! before chip, got: ${relImgOut}`);
+
+    // Phase 1 markdown & XSS extensions: blockquotes, inline option mode, and linear-time regexes
+    const bqOut = chatVm.__fmtApi.formatTurnMarkdown('> **Note:** check `sw.js`');
+    assert.ok(
+      bqOut.includes('<blockquote class="md-blockquote">') &&
+        bqOut.includes('<strong>Note:</strong>') &&
+        bqOut.includes('<code class="md-inline-code">sw.js</code>') &&
+        !bqOut.includes('&gt; '),
+      `Blockquote must render without literal "> ", got: ${bqOut}`
+    );
+    const bqXssOut = chatVm.__fmtApi.formatTurnMarkdown('> <img src=x onerror="window.__XSS=1"> [bad](javascript:alert(1))');
+    assert.ok(
+      !bqXssOut.includes('<img') &&
+        bqXssOut.includes('&lt;img') &&
+        !/<[^>]*onerror\s*=/i.test(bqXssOut) &&
+        !bqXssOut.includes('javascript:'),
+      `Blockquote XSS payload must be neutralized, got: ${bqXssOut}`
+    );
+    const inlineOptOut = chatVm.__fmtApi.formatTurnMarkdown(
+      '**Bold** `code` [Docs](https://example.com) index.html <script>window.__XSS=1</script>',
+      { inline: true }
+    );
+    assert.ok(
+      inlineOptOut.includes('<strong>Bold</strong>') &&
+        inlineOptOut.includes('<code class="md-inline-code">code</code>') &&
+        !inlineOptOut.includes('<button') &&
+        !inlineOptOut.includes('<a ') &&
+        !inlineOptOut.includes('<p') &&
+        !inlineOptOut.includes('<script'),
+      `Inline option markdown must render bold/code with zero button/a/p/script tags, got: ${inlineOptOut}`
+    );
+    const tLin0 = Date.now();
+    chatVm.__fmtApi.formatTurnMarkdown('>'.repeat(5000) + ' quote');
+    chatVm.__fmtApi.formatTurnMarkdown('*'.repeat(5000) + ' text');
+    assert.ok(Date.now() - tLin0 < 80, `Markdown formatting must stay linear-time on 5000-char inputs (took ${Date.now() - tLin0}ms)`);
 
     // Verify js/chat.js source emits .turn-cs-chip without data-preview-mode="diff" for deliverables and keeps diff mode for non-deliverables
     assert.ok(
@@ -10081,7 +10120,7 @@ async function main() {
         new Promise((resolve) => {
           execFile(
             process.execPath,
-            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-vscode-parity', ...args],
+            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-vscode-parity', '--skip-experience-gate', ...args],
             { cwd: REPO_ROOT, timeout: 45000, windowsHide: true },
             (err, stdout, stderr) => {
               resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });

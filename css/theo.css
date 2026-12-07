@@ -19569,6 +19569,51 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   display: none;
 }
 
+/* BEGIN UPGRADE PLAN PHASE 1 (B5 blockquotes & option markdown, B6 dynamic editor tabs, B10 Home tab) */
+.md-blockquote {
+  margin: 8px 0;
+  padding-block: 2px;
+  padding-inline-start: 12px;
+  padding-inline-end: 0;
+  border-inline-start: 2px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
+  color: var(--text-secondary);
+}
+
+.md-blockquote > :first-child {
+  margin-top: 0;
+}
+
+.md-blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.vs-q-prompt .md-p,
+.q-dock-prompt .md-p,
+.sb-q-text .md-p,
+.vs-q-opt-desc .md-p {
+  margin: 0;
+}
+
+.vs-q-prompt .md-p + .md-p,
+.q-dock-prompt .md-p + .md-p,
+.sb-q-text .md-p + .md-p,
+.vs-q-opt-desc .md-p + .md-p {
+  margin-top: 4px;
+}
+
+.ide-editor-tab.is-home .ide-tab-close {
+  display: none;
+}
+
+@media (min-width: 1025px) {
+  .ide-editor-tab {
+    flex: 0 1 auto;
+    min-width: 96px;
+    max-width: 320px;
+  }
+}
+/* END UPGRADE PLAN PHASE 1 */
+
 @media (display-mode: window-controls-overlay) {
   :root {
     --titlebar-h: env(titlebar-area-height, 33px);

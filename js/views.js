@@ -1438,6 +1438,8 @@
               const provKey = a.provider === 'claude' ? 'claude' : 'antigravity';
               const isQuestionApproval =
                 a.kind === 'question' ||
+                Boolean(a.isToolPermission) ||
+                Boolean(a.isDialog) ||
                 /question/i.test(String(a.toolName || '')) ||
                 (Array.isArray(a.questions) && a.questions.length > 0) ||
                 (Array.isArray(a.options) && a.options.length > 0);
@@ -1452,7 +1454,7 @@
                     approvalId: a.approvalId || a.sessionId,
                     selector: a.selector || '',
                     previewImagePath: a.previewImagePath || '',
-                    sessionTitle: a.title || 'Session',
+                    sessionTitle: a.title || 'Untitled Session',
                     showInspectBtn: true,
                     questions: qList
                   });
@@ -1467,7 +1469,7 @@
                     </span>
                     <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
                   </div>
-                  <div class="approval-title">${S.esc(a.title || 'Session')}</div>
+                  <div class="approval-title">${S.formatTurnMarkdown(a.title || 'Untitled Session', { inline: true })}</div>
                   <div class="approval-detail mono">${S.esc(a.detail || '')}</div>
                   <div class="approval-actions">
                     ${

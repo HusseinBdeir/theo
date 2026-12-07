@@ -4860,7 +4860,7 @@
 
   function cleanTargetThreadId(val) {
     const s = String(val || '').trim();
-    if (!s || s === '__new__' || s.startsWith('cmd-') || s.startsWith('draft-new-')) {
+    if (!s || s === '__new__' || s === '__home__' || s.startsWith('cmd-') || s.startsWith('draft-new-')) {
       return '';
     }
     return s;

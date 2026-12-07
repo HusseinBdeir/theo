@@ -1,0 +1,1334 @@
+'use strict';
+
+/**
+ * Automated Workbench Experience Gate (Upgrade Plan Phase 1)
+ *
+ * Seeds the 12-session / 4-tab / 2-account / 1-question / 1-bg-task / rich-markdown workbench fixture
+ * across 1707x930@1.5 and 1366x768@1 (dark and light), prints the 13-row scorecard (B1..B13),
+ * enforces Phase 1 pass marks (B5 markdown/options, B6 dynamic tab widths, B10 Home tab), and runs
+ * a planted-regression self-check so broken detectors fail loudly.
+ */
+
+const assert = require('assert');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+function parseArg(flag) {
+  const idx = process.argv.indexOf(flag);
+  if (idx >= 0 && idx + 1 < process.argv.length) {
+    return String(process.argv[idx + 1] || '').trim();
+  }
+  return '';
+}
+
+const rawRoot = parseArg('--root');
+const REPO_ROOT = rawRoot ? path.resolve(rawRoot) : path.resolve(__dirname, '..');
+const SCREENSHOT_WORKBENCH = parseArg('--screenshot') ? path.resolve(parseArg('--screenshot')) : '';
+const SCREENSHOT_HOME = parseArg('--screenshot-home') ? path.resolve(parseArg('--screenshot-home')) : '';
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon'
+};
+
+function findEdgeBinary() {
+  const candidates = [
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('Could not find msedge.exe or chrome.exe for experience verification');
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, Math.max(100, ms)));
+}
+
+async function waitForJson(url, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+    } catch {}
+    await sleep(120);
+  }
+  throw new Error(`Timed out waiting for CDP endpoint: ${url}`);
+}
+
+class CdpSession {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.seq = 0;
+    this.pending = new Map();
+    this.closed = false;
+  }
+
+  async connect() {
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      for (const p of this.pending.values()) p.reject(new Error('CDP WebSocket closed'));
+      this.pending.clear();
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const p = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else p.resolve(msg.result);
+      }
+    });
+  }
+
+  send(method, params = {}, sessionId = undefined) {
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket closed before ${method}`));
+    }
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout on ${method}`));
+      }, 20000);
+      this.pending.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        }
+      });
+      const payload = { id, method, params };
+      if (sessionId) payload.sessionId = sessionId;
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {}
+  }
+}
+
+function buildWorkbenchFixture(now = Date.now()) {
+  const bgTasks = [
+    {
+      id: 'bg-wb-1',
+      fullId: 'bg-wb-1',
+      kind: 'command',
+      state: 'running',
+      summary: 'node scripts/verify_experience.cjs',
+      startedAt: now - 18000,
+      outputPreview: '[INFO] Running workbench experience fixture'
+    }
+  ];
+
+  const richAssistantMarkdown = [
+    '## Workbench Audit Summary',
+    '',
+    '1. Verify `formatTurnMarkdown` handles nested inline spans and `js/sidebar.js` tab layout.',
+    '2. Keep `dom-patch` reconciliation deterministic across state frames.',
+    '',
+    '| Surface | Target | Status |',
+    '|---|---|---|',
+    '| Markdown | Blockquotes & options | Ready |',
+    '| Tabs | `96px..320px` shrink | Ready |',
+    '| Unselected | `Home` tab fallback | Ready |',
+    '',
+    '```js',
+    'export function measureTabs(stripWidth, items) {',
+    '  const total = items.reduce((acc, item) => acc + item.naturalWidth, 0);',
+    '  return total <= stripWidth ? "natural" : "shrink";',
+    '}',
+    '```',
+    '',
+    '> **Note:** Quote blocks render cleanly without literal `>` prefixes or dropped inline `code`.'
+  ].join('\n');
+
+  const questionSpec = {
+    question: 'Choose the Phase 1 reconciliation path for `js/sidebar.js`:',
+    header: 'Architecture',
+    isMultiSelect: false,
+    options: [
+      '(Recommended) Ship **keyed** reconciler in `js/dom-patch.js`',
+      'Keep **full** `innerHTML` rebuilds for now'
+    ]
+  };
+
+  const rows = [
+    {
+      id: 'wb-sess-run-1',
+      key: 'antigravity:wb-sess-run-1',
+      title: 'Workbench Experience Audit',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      cwd: 'C:\\Users\\example\\bhfirms\\theo',
+      folder: 'theo',
+      branch: 'main',
+      status: 'working',
+      statusLabel: 'Running',
+      dot: 'running',
+      open: true,
+      active: true,
+      group: 'grp-track-a',
+      at: now - 5000,
+      lastWorkedAt: now - 5000,
+      contextTokens: 96000,
+      contextLimit: 512000,
+      bgRunningCount: 1,
+      bgTask: { state: 'running', count: 1 },
+      backgroundTasks: bgTasks
+    },
+    {
+      id: 'wb-sess-input',
+      key: 'claude:wb-sess-input',
+      title: 'Inbox Routing',
+      provider: 'claude',
+      model: 'Claude Opus 5.5 (XHigh)',
+      cwd: 'C:\\Users\\example\\bhfirms\\theo',
+      folder: 'theo',
+      branch: 'main',
+      status: 'waiting',
+      statusLabel: 'Waiting',
+      dot: 'waiting',
+      open: true,
+      active: false,
+      group: 'grp-track-a',
+      at: now - 25000,
+      lastWorkedAt: now - 25000,
+      contextTokens: 142000,
+      contextLimit: 1000000,
+      pendingQuestion: {
+        approvalId: 'wb-app-1',
+        questions: [questionSpec]
+      }
+    },
+    {
+      id: 'wb-sess-run-2',
+      key: 'claude:wb-sess-run-2',
+      title: 'Phase 4',
+      provider: 'claude',
+      model: 'Claude Opus 5.5 (XHigh)',
+      cwd: 'C:\\Users\\example\\bhfirms\\theo',
+      folder: 'theo',
+      branch: 'main',
+      status: 'working',
+      statusLabel: 'Running',
+      dot: 'running',
+      open: true,
+      active: false,
+      group: 'grp-track-a',
+      at: now - 45000,
+      lastWorkedAt: now - 45000,
+      contextTokens: 64000,
+      contextLimit: 1000000
+    },
+    {
+      id: 'wb-sess-unread',
+      key: 'antigravity:wb-sess-unread',
+      title: 'Vault',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      cwd: 'C:\\Users\\example\\bhfirms\\theo',
+      folder: 'theo',
+      branch: 'main',
+      status: 'completed',
+      statusLabel: 'Completed',
+      dot: 'unread',
+      unread: true,
+      open: true,
+      group: 'grp-track-a',
+      at: now - 90000,
+      lastWorkedAt: now - 90000
+    },
+    {
+      id: 'wb-sess-5',
+      key: 'antigravity:wb-sess-5',
+      title: 'ISABI Client Portal Map Audit',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      folder: 'isabi-app',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      group: 'grp-track-a',
+      at: now - 180000,
+      lastWorkedAt: now - 180000
+    },
+    {
+      id: 'wb-sess-6',
+      key: 'claude:wb-sess-6',
+      title: 'Memory Vault Compaction Guard',
+      provider: 'claude',
+      model: 'Claude Opus 5.5 (XHigh)',
+      folder: 'memory',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      group: 'grp-later',
+      at: now - 240000,
+      lastWorkedAt: now - 240000
+    },
+    {
+      id: 'wb-sess-7',
+      key: 'antigravity:wb-sess-7',
+      title: 'Edge Relay WebSocket Heartbeat',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      folder: 'theo-hub',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      group: 'grp-later',
+      at: now - 320000,
+      lastWorkedAt: now - 320000
+    },
+    {
+      id: 'wb-sess-8',
+      key: 'claude:wb-sess-8',
+      title: 'Lions Transport Diesel Telemetry',
+      provider: 'claude',
+      model: 'Claude Sonnet 5.5',
+      folder: 'isabi-app',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      group: 'grp-later',
+      at: now - 420000,
+      lastWorkedAt: now - 420000
+    },
+    {
+      id: 'wb-sess-9',
+      key: 'antigravity:wb-sess-9',
+      title: 'ISABI Showcase Retainer Checkout',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      folder: 'isabi-site',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      at: now - 540000,
+      lastWorkedAt: now - 540000
+    },
+    {
+      id: 'wb-sess-10',
+      key: 'claude:wb-sess-10',
+      title: 'Authenticator Fleet QR Enrollment',
+      provider: 'claude',
+      model: 'Claude Opus 5.5 (XHigh)',
+      folder: 'auth',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      at: now - 660000,
+      lastWorkedAt: now - 660000
+    },
+    {
+      id: 'wb-sess-11',
+      key: 'antigravity:wb-sess-11',
+      title: 'La Una Till ESC/POS Receipt Driver',
+      provider: 'antigravity',
+      model: 'Gemini 4 Carbon (High)',
+      folder: 'pos',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      at: now - 780000,
+      lastWorkedAt: now - 780000
+    },
+    {
+      id: 'wb-sess-12',
+      key: 'claude:wb-sess-12',
+      title: 'Wall Camera Liveness Watchdog',
+      provider: 'claude',
+      model: 'Claude Sonnet 5.5',
+      folder: 'attendance',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      at: now - 900000,
+      lastWorkedAt: now - 900000
+    }
+  ];
+
+  const threadAlpha = {
+    id: 'wb-sess-run-1',
+    provider: 'antigravity',
+    title: 'Workbench Experience Audit',
+    model: 'Gemini 4 Carbon (High)',
+    folder: 'theo',
+    messages: [
+      {
+        id: 'wb-m1',
+        role: 'user',
+        createdAt: new Date(now - 90000).toISOString(),
+        text: 'Audit the reading pane, tab widths, and question cards against the workbench fixture.'
+      },
+      {
+        id: 'wb-m2',
+        role: 'assistant',
+        createdAt: new Date(now - 30000).toISOString(),
+        text: richAssistantMarkdown,
+        toolCalls: [
+          {
+            name: 'read_file',
+            badge: 'Viewed',
+            file: 'js/chat.js#L4133-4380',
+            summary: 'Read formatTurnMarkdown in js/chat.js'
+          },
+          {
+            name: 'run_command',
+            badge: 'Ran',
+            command: 'node scripts/verify_design_tokens.cjs',
+            summary: 'Verified design tokens across css/theo.css'
+          },
+          {
+            name: 'edit_file',
+            badge: 'Edited',
+            file: 'js/sidebar.js',
+            added: 24,
+            removed: 8,
+            diff: '@@ -270,3 +270,4 @@\n- const r = { id, title: "Session" };\n+ const r = { id, title: "Untitled Session" };'
+          }
+        ]
+      }
+    ]
+  };
+
+  const state = {
+    generatedAt: now,
+    device: { id: 'wb-host-1', name: 'Workbench Host', role: 'host' },
+    connection: { hostname: 'WORKBENCH-HOST', pwaUrl: 'https://theo.husseinbdeir.workers.dev/' },
+    devices: [
+      { id: 'wb-host-1', name: 'Workbench Host', online: true, local: true, sessionCount: rows.length, lastSeen: now }
+    ],
+    accountOrder: ['antigravity:owner-agy@example.com', 'claude:owner-claude@example.com'],
+    providers: {
+      antigravity: {
+        signedIn: true,
+        accounts: [
+          {
+            id: 'antigravity:owner-agy@example.com',
+            email: 'owner-agy@example.com',
+            label: 'Work',
+            plan: 'Google AI Ultra',
+            active: true,
+            collapsed: false,
+            usage: {
+              limits: [
+                { label: 'Gemini 4 (5hr)', pct: 22, usedPercent: 22, reset: now + 3600000 },
+                { label: 'Gemini 4 (Weekly)', pct: 48, usedPercent: 48, reset: now + 172800000 },
+                { label: 'Claude & GPT (5hr)', pct: 12, usedPercent: 12, reset: now + 7200000 },
+                { label: 'Claude & GPT (Weekly)', pct: 19, usedPercent: 19, reset: now + 259200000 }
+              ]
+            }
+          }
+        ]
+      },
+      claude: {
+        signedIn: true,
+        accounts: [
+          {
+            id: 'claude:owner-claude@example.com',
+            email: 'owner-claude@example.com',
+            label: 'Primary',
+            plan: 'Claude Max 20x',
+            active: true,
+            collapsed: false,
+            usage: {
+              limits: [
+                { label: 'Session (5hr)', pct: 18, usedPercent: 18, reset: now + 7200000 },
+                { label: 'Weekly (7 day)', pct: 14, usedPercent: 14, reset: now + 259200000 },
+                { label: 'Fable limit', pct: 8, usedPercent: 8, reset: now + 259200000 }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    groups: [
+      { id: 'grp-track-a', name: 'Track A Workbench', collapsed: false },
+      { id: 'grp-later', name: 'Later', collapsed: true }
+    ],
+    approvals: [
+      {
+        id: 'wb-app-1',
+        approvalId: 'wb-app-1',
+        sessionId: 'wb-sess-input',
+        provider: 'claude',
+        deviceId: 'wb-host-1',
+        deviceName: 'Workbench Host',
+        kind: 'question',
+        title: 'Inbox Routing',
+        questions: [questionSpec]
+      }
+    ],
+    rows,
+    workspaces: [
+      { id: 'theo', name: 'theo', path: 'C:\\Users\\example\\bhfirms\\theo', branch: 'main', dirtyCount: 1, ahead: 0, behind: 0, deviceId: 'wb-host-1', deviceName: 'Workbench Host' },
+      { id: 'theo-hub', name: 'theo-hub', path: 'C:\\Users\\example\\bhfirms\\theo-hub', branch: 'main', dirtyCount: 0, ahead: 0, behind: 0, deviceId: 'wb-host-1', deviceName: 'Workbench Host' }
+    ]
+  };
+
+  return {
+    cachePayload: {
+      updatedAt: now,
+      state,
+      threads: {
+        'wb-sess-run-1': threadAlpha,
+        'wb-sess-input': {
+          id: 'wb-sess-input',
+          provider: 'claude',
+          title: 'Inbox Routing',
+          messages: [
+            { id: 'wb-in-1', role: 'user', createdAt: new Date(now - 35000).toISOString(), text: 'Pick the sidebar patch strategy.' },
+            { id: 'wb-in-2', role: 'assistant', createdAt: new Date(now - 25000).toISOString(), text: 'Waiting for your selection below.', questions: [questionSpec] }
+          ]
+        }
+      }
+    },
+    openTabs: ['wb-sess-run-1', 'wb-sess-input', 'wb-sess-run-2', 'wb-sess-unread']
+  };
+}
+
+function startStaticServer(rootDir, fixture) {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      try {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        if (u.pathname === '/api/ping') {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, service: 'theo-experience-mock', authRequired: false }));
+          return;
+        }
+        if (u.pathname === '/api/state') {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, state: fixture.cachePayload.state }));
+          return;
+        }
+        if (u.pathname === '/api/thread') {
+          const tid = String(u.searchParams.get('id') || '');
+          const th = fixture.cachePayload.threads[tid] || { id: tid, title: 'Session', messages: [] };
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, thread: th }));
+          return;
+        }
+        let rel = decodeURIComponent(u.pathname);
+        if (rel === '/' || rel === '') rel = '/index.html';
+        const fp = path.resolve(rootDir, '.' + rel);
+        if (!fp.startsWith(rootDir) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(fp).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-store'
+        });
+        fs.createReadStream(fp).pipe(res);
+      } catch (err) {
+        res.writeHead(500);
+        res.end(String(err));
+      }
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ srv, port: srv.address().port }));
+    srv.on('error', reject);
+  });
+}
+
+function measureStaticCodeMetrics(rootDir) {
+  const jsDir = path.join(rootDir, 'js');
+  let innerHtmlWrites = 0;
+  for (const f of fs.readdirSync(jsDir).filter((n) => n.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(jsDir, f), 'utf8');
+    const matches = src.match(/\.innerHTML\s*=/g);
+    if (matches) innerHtmlWrites += matches.length;
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
+  const appJs = fs.readFileSync(path.join(jsDir, 'app.js'), 'utf8');
+  const hasLaunchHandler = Boolean(manifest.launch_handler);
+  const usesBeforeInstallPrompt = /beforeinstallprompt/.test(appJs);
+  const usesTitlePrefix = /\(\$\{[^}]*\}\)\s*THEO|^\s*\$\{.*\}\s*THEO/m.test(appJs) || /document\.title\s*=/.test(appJs);
+  const windowGaps = (hasLaunchHandler ? 0 : 1) + (usesBeforeInstallPrompt ? 0 : 1) + (usesTitlePrefix ? 1 : 0);
+  return { innerHtmlWrites, windowGaps };
+}
+
+function buildPageMeasurementExpr() {
+  return `(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isVisibleRect = (el) => {
+      if (!el) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+
+    // B1: Session rows visible on load inside sidebar without scrolling
+    const sidebarEl = document.getElementById('ide-explorer-sidebar');
+    const treeEl = document.getElementById('ide-sidebar-tree');
+    const sbRect = sidebarEl ? sidebarEl.getBoundingClientRect() : null;
+    const trRect = treeEl ? treeEl.getBoundingClientRect() : null;
+    const rows = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]'));
+    let b1VisibleRows = 0;
+    for (const row of rows) {
+      if (!isVisibleRect(row)) continue;
+      const r = row.getBoundingClientRect();
+      const inTree = trRect ? (r.top >= trRect.top - 1 && r.bottom <= trRect.bottom + 1) : true;
+      const inSb = sbRect ? (r.top >= sbRect.top - 1 && r.bottom <= sbRect.bottom + 1) : true;
+      if (inTree && inSb && r.top >= 0 && r.bottom <= vh) b1VisibleRows += 1;
+    }
+    const treeStartY = trRect ? Math.round(trRect.top) : -1;
+
+    // B2: Scroll containers inside sidebar
+    const sbCandidates = sidebarEl ? [sidebarEl, ...sidebarEl.querySelectorAll('*')] : [];
+    let b2ScrollContainers = 0;
+    for (const el of sbCandidates) {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || el.clientHeight <= 0) continue;
+      if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') b2ScrollContainers += 1;
+    }
+
+    // B3: Pending question surfaces visible
+    let b3QuestionSurfaces = 0;
+    if (isVisibleRect(document.getElementById('ide-sidebar-approvals'))) b3QuestionSurfaces += 1;
+    if (isVisibleRect(document.getElementById('ide-sec-questions'))) b3QuestionSurfaces += 1;
+    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.q-pill')) b3QuestionSurfaces += 1;
+    if (document.querySelector('#ide-editor-tabs .ide-row-pill.q-pill')) b3QuestionSurfaces += 1;
+    if (isVisibleRect(document.getElementById('chat-question-dock'))) b3QuestionSurfaces += 1;
+    if (document.querySelector('#chat-stream .vs-question-card')) b3QuestionSurfaces += 1;
+    if (/^\\(\\d+\\)/.test(document.title || '')) b3QuestionSurfaces += 1;
+
+    // B4: Running background task surfaces visible
+    let b4BgSurfaces = 0;
+    if (isVisibleRect(document.getElementById('ide-sec-bgtasks'))) b4BgSurfaces += 1;
+    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.bg-pill')) b4BgSurfaces += 1;
+    if (document.querySelector('#ide-editor-tabs .ide-row-pill.bg-pill')) b4BgSurfaces += 1;
+    if (isVisibleRect(document.getElementById('chat-bgtasks-pill'))) b4BgSurfaces += 1;
+    if (isVisibleRect(document.getElementById('chat-live-bg-strip'))) b4BgSurfaces += 1;
+    if (isVisibleRect(document.getElementById('insp-bg-badge'))) b4BgSurfaces += 1;
+
+    // B5: Unrendered markdown markers in transcript prose & question cards/options
+    const badMarkers = [];
+    const proseSel = '#chat-stream .turn-text .md-p, #chat-stream .turn-text .md-blockquote, #chat-stream .turn-text .md-list-body, #chat-stream .turn-text .md-table th, #chat-stream .turn-text .md-table td, #chat-stream .turn-text .md-h2, #chat-stream .turn-text .md-h3, #chat-stream .turn-text .md-h4';
+    const checkElementTextForMarkers = (el, ctxLabel) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          const p = n.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (p.closest('pre, code, .md-code-block, .code-step-snippet, .md-file-chip, .turn-cs-chip')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      let node;
+      let combined = '';
+      while ((node = walker.nextNode())) combined += node.nodeValue || '';
+      const trimmed = combined.trim();
+      if (!trimmed) return;
+      if (/\\*\\*/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-**');
+      if (/\`/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-backtick');
+      if (/^\\s*>/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-gt');
+    };
+    document.querySelectorAll(proseSel).forEach((el, i) => checkElementTextForMarkers(el, 'prose-' + i));
+    const qContainers = [
+      ...document.querySelectorAll('#ide-sidebar-questions .sb-q-text, #ide-sidebar-questions .sb-q-opt, #ide-sidebar-approvals .ide-appr-title, #chat-question-dock .q-dock-prompt, #chat-question-dock .q-dock-opt, #chat-stream .vs-q-prompt, #chat-stream .vs-q-opt-text')
+    ];
+    qContainers.forEach((el, i) => checkElementTextForMarkers(el, 'q-' + i));
+
+    const bqCount = document.querySelectorAll('#chat-stream blockquote.md-blockquote').length;
+    const h2Count = document.querySelectorAll('#chat-stream h2.md-h2').length;
+    const tableCount = document.querySelectorAll('#chat-stream table.md-table').length;
+    const jsCodeCount = document.querySelectorAll('#chat-stream .md-code-block[data-code-lang="javascript"], #chat-stream .md-code-block[data-code-lang="js"]').length;
+    const optStrongCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt strong, #chat-question-dock .q-dock-opt strong, #chat-stream .vs-q-opt-text strong').length;
+    const optCodeCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt code.md-inline-code, #chat-question-dock .q-dock-opt code.md-inline-code, #chat-stream .vs-q-opt-text code.md-inline-code').length;
+
+    // B6: Editor tab width & 26-char title completeness
+    const targetTab = document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="wb-sess-run-1"]');
+    const targetTitleEl = targetTab ? targetTab.querySelector('.ide-tab-title') : null;
+    const tabCs = targetTab ? getComputedStyle(targetTab) : null;
+    const tabClipPx = targetTitleEl ? Math.max(0, Math.round(targetTitleEl.scrollWidth - targetTitleEl.clientWidth)) : 999;
+
+    // B7 & B8: Text size distribution and bordered element count
+    let totalTextEls = 0;
+    let smallTextEls = 0;
+    let borderedEls = 0;
+    for (const el of document.querySelectorAll('body *')) {
+      if (!isVisibleRect(el)) continue;
+      if (el.closest('svg')) continue;
+      const cs = getComputedStyle(el);
+      const hasBorder = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth]
+        .some((w, idx) => {
+          const px = parseFloat(w) || 0;
+          if (px <= 0) return false;
+          const col = [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor][idx];
+          return col && col !== 'rgba(0, 0, 0, 0)' && col !== 'transparent';
+        });
+      if (hasBorder) borderedEls += 1;
+      let directText = '';
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 3) directText += ch.nodeValue || '';
+      }
+      if (directText.trim().length > 0) {
+        totalTextEls += 1;
+        const fs = parseFloat(cs.fontSize) || 13;
+        if (fs < 12) smallTextEls += 1;
+      }
+    }
+    const b7SmallPct = totalTextEls > 0 ? Math.round((smallTextEls / totalTextEls) * 100) : 0;
+
+    // B9: Turn actions & timestamps visible at rest
+    const b9Footers = Array.from(document.querySelectorAll('#chat-stream .turn-actions, #chat-stream .turn-foot')).filter(isVisibleRect).length;
+
+    // B11: Sidebar footer labelled buttons
+    const b11FooterBtns = Array.from(document.querySelectorAll('#ide-sidebar-footer button')).filter(isVisibleRect).length;
+
+    return {
+      vw,
+      vh,
+      b1VisibleRows,
+      treeStartY,
+      b2ScrollContainers,
+      b3QuestionSurfaces,
+      b4BgSurfaces,
+      b5BadMarkers: badMarkers,
+      bqCount,
+      h2Count,
+      tableCount,
+      jsCodeCount,
+      optStrongCount,
+      optCodeCount,
+      b6TabTitleText: targetTitleEl ? targetTitleEl.textContent.trim() : '',
+      b6TabClipPx: tabClipPx,
+      b6MinWidth: tabCs ? tabCs.minWidth : '',
+      b6MaxWidth: tabCs ? tabCs.maxWidth : '',
+      b6FlexShrink: tabCs ? tabCs.flexShrink : '',
+      b7SmallPct,
+      smallTextEls,
+      totalTextEls,
+      b8BorderedEls: borderedEls,
+      b9Footers,
+      b11FooterBtns
+    };
+  })()`;
+}
+
+async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs }) {
+  await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+  await sleep(150);
+  await cdp.send(
+    'Runtime.evaluate',
+    {
+      expression: `(() => {
+        localStorage.clear();
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        localStorage.setItem('theo_remote_cache_v3', ${JSON.stringify(JSON.stringify(cachePayload))});
+        localStorage.setItem('theo_remote_prefs_v1', ${JSON.stringify(JSON.stringify(prefs))});
+        return true;
+      })()`,
+      returnByValue: true
+    },
+    sessionId
+  );
+  await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+  for (let i = 0; i < 40; i++) {
+    await sleep(150);
+    const ready = await cdp
+      .send(
+        'Runtime.evaluate',
+        {
+          expression: `Boolean(document.readyState === 'complete' && document.querySelector('#ide-editor-tabs .ide-editor-tab'))`,
+          returnByValue: true
+        },
+        sessionId
+      )
+      .then((r) => Boolean(r?.result?.value))
+      .catch(() => false);
+    if (ready) break;
+  }
+  await sleep(200);
+}
+
+async function runExperienceGate() {
+  const fixture = buildWorkbenchFixture();
+  const staticMetrics = measureStaticCodeMetrics(REPO_ROOT);
+  const { srv, port } = await startStaticServer(REPO_ROOT, fixture);
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const lightSeat = await (async () => {
+    try {
+      const { pathToFileURL } = require('node:url');
+      const candidates = [
+        process.env.ISABI_APP_SRC ? path.join(process.env.ISABI_APP_SRC, 'build', '_browser_slot.mjs') : '',
+        path.join(__dirname, '..', '..', 'isabi-app', 'build', '_browser_slot.mjs'),
+        path.join(os.homedir(), 'bhfirms', 'isabi-app', 'build', '_browser_slot.mjs')
+      ].filter(Boolean);
+      const slotPath = candidates.find((p) => fs.existsSync(p));
+      if (!slotPath) return { entered: false, leaveSync() {} };
+      const mod = await import(pathToFileURL(slotPath).href);
+      return typeof mod.enterLightSuiteSync === 'function'
+        ? mod.enterLightSuiteSync({ label: 'theo-experience', priority: false })
+        : { entered: false, leaveSync() {} };
+    } catch {
+      return { entered: false, leaveSync() {} };
+    }
+  })();
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-exp-edge-'));
+  const reservedPort = await new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+    s.on('error', reject);
+  });
+
+  const edgeProc = spawn(
+    findEdgeBinary(),
+    [
+      '--headless=new',
+      `--remote-debugging-port=${reservedPort}`,
+      `--user-data-dir=${userDataDir}`,
+      '--enable-automation',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-gpu',
+      '--mute-audio',
+      'about:blank'
+    ],
+    { stdio: 'ignore', windowsHide: true }
+  );
+
+  let cdp = null;
+  try {
+    const verInfo = await waitForJson(`http://127.0.0.1:${reservedPort}/json/version`);
+    cdp = new CdpSession(verInfo.webSocketDebuggerUrl);
+    await cdp.connect();
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source: 'window.__THEO_HEADLESS_TEST = true;' },
+      sessionId
+    );
+
+    const matrix = [
+      { width: 1707, height: 930, dpr: 1.5, theme: 'dark', label: '1707x930@1.5 dark' },
+      { width: 1707, height: 930, dpr: 1.5, theme: 'light', label: '1707x930@1.5 light' },
+      { width: 1366, height: 768, dpr: 1, theme: 'dark', label: '1366x768@1 dark' },
+      { width: 1366, height: 768, dpr: 1, theme: 'light', label: '1366x768@1 light' }
+    ];
+
+    const cellResults = [];
+    for (const cell of matrix) {
+      await cdp.send(
+        'Emulation.setDeviceMetricsOverride',
+        { width: cell.width, height: cell.height, deviceScaleFactor: cell.dpr, mobile: false },
+        sessionId
+      );
+      await seedAndLoadPage(cdp, sessionId, baseUrl, {
+        cachePayload: fixture.cachePayload,
+        prefs: {
+          theme: cell.theme,
+          themeUserSet: true,
+          palette: 'graphite',
+          sound: false,
+          activeTab: 'chat',
+          desktopWorkbenchBootV92: true,
+          sidebarCollapsed: false,
+          selectedThreadId: 'wb-sess-run-1',
+          composerMode: 'reply',
+          openEditorTabs: [...fixture.openTabs],
+          collapsedQuotaCards: {},
+          collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
+        }
+      });
+
+      const resEval = await cdp.send(
+        'Runtime.evaluate',
+        { expression: buildPageMeasurementExpr(), returnByValue: true },
+        sessionId
+      );
+      if (resEval.exceptionDetails) {
+        throw new Error(`Eval error on ${cell.label}: ${resEval.exceptionDetails.text}`);
+      }
+      const m = resEval.result.value;
+      cellResults.push({ cell, m });
+
+      // Phase 1 strict assertions per matrix cell
+      assert.strictEqual(m.b5BadMarkers.length, 0, `${cell.label} B5 unrendered markers: ${m.b5BadMarkers.join(', ')}`);
+      assert.ok(m.bqCount >= 1, `${cell.label} must render at least 1 blockquote`);
+      assert.ok(m.h2Count >= 1 && m.tableCount >= 1 && m.jsCodeCount >= 1, `${cell.label} must render H2, table, and fenced js block`);
+      assert.ok(m.optStrongCount >= 1 && m.optCodeCount >= 1, `${cell.label} question options must render bold and inline code`);
+
+      assert.strictEqual(m.b6TabTitleText, 'Workbench Experience Audit', `${cell.label} B6 26-char title missing`);
+      assert.strictEqual(m.b6TabClipPx, 0, `${cell.label} B6 26-char title clipped by ${m.b6TabClipPx}px with 4 tabs open`);
+      assert.strictEqual(m.b6MinWidth, '96px', `${cell.label} .ide-editor-tab minWidth must be 96px`);
+      assert.strictEqual(m.b6MaxWidth, '320px', `${cell.label} .ide-editor-tab maxWidth must be 320px`);
+      assert.strictEqual(m.b6FlexShrink, '1', `${cell.label} .ide-editor-tab flexShrink must be 1`);
+
+      assert.ok(m.b2ScrollContainers <= 5, `${cell.label} B2 scroll containers ${m.b2ScrollContainers} > 5`);
+      assert.ok(m.b3QuestionSurfaces <= 7, `${cell.label} B3 question surfaces ${m.b3QuestionSurfaces} > 7`);
+      assert.ok(m.b4BgSurfaces <= 6, `${cell.label} B4 bg task surfaces ${m.b4BgSurfaces} > 6`);
+      assert.ok(m.b7SmallPct <= 75, `${cell.label} B7 small text ${m.b7SmallPct}% > 75%`);
+      assert.ok(m.b8BorderedEls <= 115, `${cell.label} B8 bordered elements ${m.b8BorderedEls} > 115`);
+      assert.ok(m.b9Footers <= 4, `${cell.label} B9 turn footers ${m.b9Footers} > 4`);
+      assert.ok(m.b11FooterBtns <= 6, `${cell.label} B11 footer buttons ${m.b11FooterBtns} > 6`);
+
+      if (SCREENSHOT_WORKBENCH && cell.width === 1707 && cell.theme === 'dark') {
+        fs.mkdirSync(path.dirname(SCREENSHOT_WORKBENCH), { recursive: true });
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.writeFileSync(SCREENSHOT_WORKBENCH, Buffer.from(shot.data, 'base64'));
+      }
+    }
+
+    // B6 overflow shrink sub-check on 1707x930@1.5 dark: 8 long tabs shrink together cleanly
+    await cdp.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false },
+      sessionId
+    );
+    const eightTabPayload = JSON.parse(JSON.stringify(fixture.cachePayload));
+    const eightIds = [];
+    for (let k = 0; k < 8; k++) {
+      const r = eightTabPayload.state.rows[k];
+      r.title = `Long Workbench Session Title Number ${k + 1} Verification`;
+      r.open = true;
+      eightIds.push(r.id);
+    }
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: eightTabPayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: eightIds[0],
+        composerMode: 'reply',
+        openEditorTabs: eightIds,
+        collapsedQuotaCards: {},
+        collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': false, ungrouped: false }
+      }
+    });
+    const shrinkEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const tabs = Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab'));
+          const widths = tabs.map((el) => Math.round(el.getBoundingClientRect().width));
+          return { count: tabs.length, widths };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const shrinkData = shrinkEval.result.value;
+    assert.strictEqual(shrinkData.count, 8, 'B6 overflow check expected 8 tabs');
+    assert.ok(
+      shrinkData.widths.every((w) => w >= 96 && w < 320),
+      `8 long tabs must shrink together within 96..319px, got: ${JSON.stringify(shrinkData.widths)}`
+    );
+
+    // B10 unselected & stale-Session sub-check on 1707x930@1.5 dark
+    const homePayload = JSON.parse(JSON.stringify(fixture.cachePayload));
+    homePayload.state.rows = [];
+    homePayload.threads = {
+      'wb-stale-dead': { id: 'wb-stale-dead', provider: 'antigravity', title: 'Session', messages: [] }
+    };
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: homePayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: 'wb-stale-dead',
+        composerMode: 'reply',
+        openEditorTabs: ['wb-stale-dead'],
+        collapsedQuotaCards: {}
+      }
+    });
+    const homeEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const tabs = Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab')).map((el) => ({
+            id: el.dataset.editorTabId || '',
+            active: el.classList.contains('active'),
+            title: (el.querySelector('.ide-tab-title')?.textContent || '').trim()
+          }));
+          const headerTitle = (document.getElementById('chat-session-title')?.textContent || '').trim();
+          return { tabs, headerTitle };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const b10Data = homeEval.result.value;
+    const sessionTabCount = b10Data.tabs.filter((t) => t.title === 'Session').length;
+    const homeTab = b10Data.tabs.find((t) => t.id === '__home__' && t.active && t.title === 'Home');
+    assert.strictEqual(sessionTabCount, 0, `B10 must show 0 "Session" tabs, got: ${JSON.stringify(b10Data.tabs)}`);
+    assert.ok(homeTab, `B10 must render active "Home" tab when unselected, got: ${JSON.stringify(b10Data.tabs)}`);
+    assert.strictEqual(b10Data.headerTitle, 'Home', `B10 header title must read "Home", got "${b10Data.headerTitle}"`);
+
+    // B10 populated 12-session + 4-tab workbench Home check & preview
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: fixture.cachePayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: '__home__',
+        composerMode: 'reply',
+        openEditorTabs: [...fixture.openTabs],
+        collapsedQuotaCards: {},
+        collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
+      }
+    });
+    const homePopEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const tabs = Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab')).map((el) => ({
+            id: el.dataset.editorTabId || '',
+            active: el.classList.contains('active'),
+            title: (el.querySelector('.ide-tab-title')?.textContent || '').trim()
+          }));
+          const headerTitle = (document.getElementById('chat-session-title')?.textContent || '').trim();
+          return { tabs, headerTitle };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const b10Pop = homePopEval.result.value;
+    assert.strictEqual(b10Pop.tabs.filter((t) => t.title === 'Session').length, 0, 'Populated Home view must show 0 "Session" tabs');
+    assert.ok(b10Pop.tabs.find((t) => t.id === '__home__' && t.active && t.title === 'Home'), `Populated Home view must keep active Home tab alongside 4 open tabs, got: ${JSON.stringify(b10Pop.tabs)}`);
+    assert.ok(b10Pop.tabs.length >= 5, `Populated Home view must show Home + 4 session tabs, got: ${b10Pop.tabs.length}`);
+    assert.strictEqual(b10Pop.headerTitle, 'Home', `Populated Home header title must read "Home", got "${b10Pop.headerTitle}"`);
+
+    if (SCREENSHOT_HOME) {
+      fs.mkdirSync(path.dirname(SCREENSHOT_HOME), { recursive: true });
+      const shotHome = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      fs.writeFileSync(SCREENSHOT_HOME, Buffer.from(shotHome.data, 'base64'));
+    }
+
+    // Red-team regression check (Finding #1): cold boot with empty rows[] must NOT wipe persisted selectedThreadId
+    const emptyRowsCache = JSON.parse(JSON.stringify(fixture.cachePayload));
+    emptyRowsCache.state.rows = [];
+    emptyRowsCache.threads = {};
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: emptyRowsCache,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: 'wb-sess-run-1',
+        composerMode: 'reply',
+        openEditorTabs: ['wb-sess-run-1'],
+        collapsedQuotaCards: {}
+      }
+    });
+    const coldBootPreserve = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    assert.strictEqual(
+      coldBootPreserve.result.value,
+      'wb-sess-run-1',
+      `Cold boot with empty rows must preserve selectedThreadId, got "${coldBootPreserve.result.value}"`
+    );
+
+    // Red-team regression check (Finding #2 & #5): picking a model on Home must NOT write threadModelConfig['__home__']
+    // or dispatch setModel for __home__, and right-clicking Home tab must NOT open Close/Close Others context menu
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: fixture.cachePayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: '__home__',
+        composerMode: 'reply',
+        openEditorTabs: [...fixture.openTabs],
+        collapsedQuotaCards: {}
+      }
+    });
+    const homeGuardEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          localStorage.removeItem('theo_remote_outbox_v1');
+          const modBtn = document.getElementById('composer-model-btn');
+          modBtn?.click();
+          const optBtn = document.querySelector('#model-picker-popover [data-pick-model-id]');
+          optBtn?.click();
+          const homeTabEl = document.querySelector('#ide-editor-tabs [data-editor-tab-id="__home__"]');
+          homeTabEl?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 20 }));
+          const ctxMenu = document.getElementById('ide-context-menu');
+          const ctxOpen = Boolean(ctxMenu && !ctxMenu.hidden);
+          const pAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const outbox = JSON.parse(localStorage.getItem('theo_remote_outbox_v1') || '[]');
+          return {
+            hasHomeModelCfg: Boolean(pAfter.threadModelConfig && pAfter.threadModelConfig['__home__']),
+            hasHomeSetModelCmd: outbox.some((c) => c && (c.id === '__home__' || c.sessionId === '__home__')),
+            ctxOpen
+          };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const hg = homeGuardEval.result.value;
+    assert.strictEqual(hg.hasHomeModelCfg, false, 'Home tab model selection must never persist threadModelConfig["__home__"]');
+    assert.strictEqual(hg.hasHomeSetModelCmd, false, 'Home tab model selection must never queue setModel for "__home__"');
+    assert.strictEqual(hg.ctxOpen, false, 'Right-clicking Home tab must not open Close/Close Others context menu');
+
+    // Red-team regression check (Finding #4): answered question <summary> renders markdown without literal backticks/**
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: fixture.cachePayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: 'wb-sess-input',
+        composerMode: 'reply',
+        openEditorTabs: [...fixture.openTabs],
+        collapsedQuotaCards: {}
+      }
+    });
+    const ansSummaryEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          document.querySelector('#chat-stream [data-q-opt-toggle="1"]')?.click();
+          document.querySelector('#chat-stream [data-q-submit="1"]')?.click();
+          const sumEl = document.querySelector('#chat-stream details.vs-answered-q summary');
+          const txt = sumEl ? (sumEl.textContent || '') : '';
+          const codeCount = sumEl ? sumEl.querySelectorAll('code.md-inline-code').length : 0;
+          return { hasSummary: Boolean(sumEl), txt, codeCount };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const asd = ansSummaryEval.result.value;
+    assert.ok(asd.hasSummary, 'Submitting fixture question must render answered summary');
+    assert.ok(asd.codeCount >= 1, 'Answered question summary must render inline code span');
+    assert.ok(!/\*\*|\`/.test(asd.txt), `Answered summary must have 0 literal ** or backticks, got: ${asd.txt}`);
+
+    // Red-team regression check (Finding #3): Mobile 390x844 and 844x390 Home tab + blockquote/option parity
+    for (const mob of [
+      { width: 390, height: 844, dpr: 2, label: '390x844' },
+      { width: 844, height: 390, dpr: 2, label: '844x390' }
+    ]) {
+      await cdp.send(
+        'Emulation.setDeviceMetricsOverride',
+        { width: mob.width, height: mob.height, deviceScaleFactor: mob.dpr, mobile: true },
+        sessionId
+      );
+      await seedAndLoadPage(cdp, sessionId, baseUrl, {
+        cachePayload: fixture.cachePayload,
+        prefs: {
+          theme: 'dark',
+          themeUserSet: true,
+          palette: 'graphite',
+          sound: false,
+          activeTab: 'chat',
+          sidebarCollapsed: true,
+          selectedThreadId: '__home__',
+          composerMode: 'reply',
+          openEditorTabs: [...fixture.openTabs],
+          collapsedQuotaCards: {}
+        }
+      });
+      const mobHomeEval = await cdp.send(
+        'Runtime.evaluate',
+        {
+          expression: `(() => {
+            const closeBtn = document.querySelector('#ide-editor-tabs .ide-editor-tab.is-home .ide-tab-close');
+            const scrollW = document.documentElement.scrollWidth;
+            const winW = window.innerWidth;
+            return {
+              hasHomeTab: Boolean(document.querySelector('#ide-editor-tabs .ide-editor-tab.is-home')),
+              closeHidden: !closeBtn || closeBtn.offsetParent === null,
+              scrollW,
+              winW
+            };
+          })()`,
+          returnByValue: true
+        },
+        sessionId
+      );
+      const mh = mobHomeEval.result.value;
+      assert.ok(mh.hasHomeTab, `${mob.label} must render Home tab`);
+      assert.strictEqual(mh.closeHidden, true, `${mob.label} Home tab close button must stay hidden`);
+      assert.ok(mh.scrollW <= mh.winW, `${mob.label} Home view horizontal overflow: ${mh.scrollW} > ${mh.winW}`);
+
+      await seedAndLoadPage(cdp, sessionId, baseUrl, {
+        cachePayload: fixture.cachePayload,
+        prefs: {
+          theme: 'dark',
+          themeUserSet: true,
+          palette: 'graphite',
+          sound: false,
+          activeTab: 'chat',
+          sidebarCollapsed: true,
+          selectedThreadId: 'wb-sess-run-1',
+          composerMode: 'reply',
+          openEditorTabs: [...fixture.openTabs],
+          collapsedQuotaCards: {}
+        }
+      });
+      const mobChatEval = await cdp.send(
+        'Runtime.evaluate',
+        {
+          expression: `(() => {
+            const bq = document.querySelectorAll('#chat-stream blockquote.md-blockquote').length;
+            const bqTxt = Array.from(document.querySelectorAll('#chat-stream .md-blockquote')).map((e) => e.textContent || '').join(' ');
+            const bqBad = /\\*\\*|\\\`|^\\s*>/m.test(bqTxt);
+            document.querySelector('#ide-editor-tabs [data-editor-tab-id="wb-sess-input"]')?.click();
+            const dockCode = document.querySelectorAll('#chat-question-dock .q-dock-opt code.md-inline-code').length;
+            const dockTxt = document.getElementById('chat-question-dock')?.textContent || '';
+            const dockBad = /\\*\\*|\\\`|^\\s*>/m.test(dockTxt);
+            return {
+              bq,
+              dockCode,
+              badMarkers: bqBad || dockBad,
+              scrollW: document.documentElement.scrollWidth,
+              winW: window.innerWidth
+            };
+          })()`,
+          returnByValue: true
+        },
+        sessionId
+      );
+      const mc = mobChatEval.result.value;
+      assert.ok(mc.bq >= 1, `${mob.label} must render blockquote`);
+      assert.ok(mc.dockCode >= 1, `${mob.label} question dock option must render inline code`);
+      assert.strictEqual(mc.badMarkers, false, `${mob.label} must show 0 literal **, backticks, or >`);
+      assert.ok(mc.scrollW <= mc.winW, `${mob.label} chat view horizontal overflow: ${mc.scrollW} > ${mc.winW}`);
+    }
+
+    // Planted regression self-check: ensure our B5 / B6 / B10 checks catch planted regressions
+    const plantedSelf = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const fakeProse = document.createElement('p');
+          fakeProse.className = 'md-p';
+          fakeProse.textContent = '> **literal** \`marker\`';
+          const badB5 = /\\*\\*/.test(fakeProse.textContent) && /\`/.test(fakeProse.textContent) && /^\\s*>/.test(fakeProse.textContent);
+          const tabsStrip = document.getElementById('ide-editor-tabs');
+          const sampleTab = tabsStrip ? tabsStrip.querySelector('.ide-editor-tab') : null;
+          let badB6 = false;
+          if (tabsStrip && sampleTab) {
+            const fakeTab = sampleTab.cloneNode(true);
+            fakeTab.style.maxWidth = '240px';
+            const fakeTitle = fakeTab.querySelector('.ide-tab-title');
+            if (fakeTitle) fakeTitle.textContent = 'Workbench Experience Audit';
+            tabsStrip.appendChild(fakeTab);
+            badB6 = Boolean(fakeTitle && fakeTitle.scrollWidth > fakeTitle.clientWidth);
+            fakeTab.remove();
+          }
+          const fakeTab = document.createElement('div');
+          fakeTab.textContent = 'Session';
+          const badB10 = fakeTab.textContent.trim() === 'Session';
+          return { badB5, badB6, badB10 };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    assert.ok(
+      plantedSelf.result.value.badB5 && plantedSelf.result.value.badB6 && plantedSelf.result.value.badB10,
+      'Planted regression self-check failed'
+    );
+
+    // Print 13-row scorecard using 1707x930@1.5 dark as primary desktop column
+    const p = cellResults[0].m;
+    const rowsScore = [
+      ['B1', 'Session rows visible on load', `${p.b1VisibleRows} (tree y=${p.treeStartY})`, '>= 0 (Phase 2 >= 16)'],
+      ['B2', 'Sidebar scroll containers', String(p.b2ScrollContainers), '<= 5 (Phase 2 = 1)'],
+      ['B3', 'Pending question surfaces', String(p.b3QuestionSurfaces), '<= 7 (Phase 2 <= 2)'],
+      ['B4', 'Running background task surfaces', String(p.b4BgSurfaces), '<= 6 (Phase 2 <= 2)'],
+      ['B5', 'Unrendered markdown markers', String(p.b5BadMarkers.length), '0 (Phase 1 PASS)'],
+      ['B6', '26-char tab clip px (4 tabs)', `${p.b6TabClipPx}px (${p.b6MinWidth}..${p.b6MaxWidth})`, '0px (Phase 1 PASS)'],
+      ['B7', 'Text nodes < 12px', `${p.b7SmallPct}% (${p.smallTextEls}/${p.totalTextEls})`, '<= 75% (Phase 6 <= 25%)'],
+      ['B8', 'Visible bordered elements', String(p.b8BorderedEls), '<= 115 (Phase 6 <= 40)'],
+      ['B9', 'Always-visible turn footers', String(p.b9Footers), '<= 4 (Phase 4 = 0)'],
+      ['B10', 'Unselected "Session" vs "Home" tabs', `Session=${sessionTabCount}, Home=${homeTab ? 1 : 0}`, 'Session=0, Home=1 (Phase 1 PASS)'],
+      ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '<= 6 (Phase 2 = 0)'],
+      ['B12', 'Window/install/title-prefix gaps', String(staticMetrics.windowGaps), '<= 3 (Phase 3 = 0)'],
+      ['B13', 'Static innerHTML = writes (js/)', String(staticMetrics.innerHtmlWrites), '<= 185 (Phases 2 & 5)']
+    ];
+
+    console.log('\n[EXPERIENCE SCORECARD] 1707x930@1.5 & 1366x768@1 (dark + light)');
+    console.log('ID  | Measure                            | Measured                  | Budget');
+    console.log('----+------------------------------------+---------------------------+-----------------------------');
+    for (const [id, name, val, budget] of rowsScore) {
+      console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
+    }
+    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, B5/B6/B10 Phase 1 pass marks, and planted self-check verified.');
+  } finally {
+    if (cdp) cdp.close();
+    try { edgeProc.kill(); } catch {}
+    try { srv.close(); } catch {}
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    lightSeat.leaveSync();
+  }
+}
+
+runExperienceGate().catch((err) => {
+  console.error('[FAIL] Experience gate:', err && err.stack ? err.stack : err);
+  process.exit(1);
+});

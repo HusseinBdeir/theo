@@ -986,12 +986,14 @@
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
     const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
     const catalog = getEffectiveModelCatalog(cleanProv);
-    const tid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
+    const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
+    const isEffectiveDraft = Boolean(isNewDraft || !rawTid || rawTid === '__new__' || rawTid === '__home__');
+    const tid = isEffectiveDraft ? '' : rawTid;
     const rawSavedThreadCfg =
-      tid && tid !== '__new__' && S.prefs.threadModelConfig && typeof S.prefs.threadModelConfig === 'object'
+      tid && S.prefs.threadModelConfig && typeof S.prefs.threadModelConfig === 'object'
         ? S.prefs.threadModelConfig[tid] || null
         : null;
-    const serverModelAt = !isNewDraft ? Number(activeRow?.modelUpdatedAt || 0) : 0;
+    const serverModelAt = !isEffectiveDraft ? Number(activeRow?.modelUpdatedAt || 0) : 0;
     const savedAt = Number(rawSavedThreadCfg?.updatedAt || 0);
     const savedThreadCfg =
       rawSavedThreadCfg && !(serverModelAt > 0 && serverModelAt > savedAt) ? rawSavedThreadCfg : null;
@@ -1005,7 +1007,7 @@
     const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, activeRow?.effort || '');
 
     const isNonCatalogSessionModel =
-      !isNewDraft &&
+      !isEffectiveDraft &&
       !savedCatalogMatch &&
       (Boolean(savedCustomModel) ||
         (!inferredRowModelId &&
@@ -1022,7 +1024,7 @@
       defaultModelObj.id;
 
     const draftOv =
-      isNewDraft &&
+      isEffectiveDraft &&
       S.newDraftModelOverride &&
       S.newDraftModelOverride.provider === cleanProv &&
       catalog.some((m) => m.id === S.newDraftModelOverride.modelId)
@@ -1035,7 +1037,7 @@
     } else if (draftOv) {
       modelId = draftOv.modelId;
     } else if (
-      isNewDraft ||
+      isEffectiveDraft ||
       !rawRowModel ||
       /gemini\s*3\.1|antigravity|^gemini$/i.test(rawRowModel)
     ) {
@@ -1116,9 +1118,11 @@
   }
 
   function setSessionModelConfig({ modelId, effort, provider, threadId, persistProviderDefault = true, accountId = '' } = {}) {
-    const targetTidArg = String(threadId || '').trim();
-    const isNewDraft = !targetTidArg && S.isNewSessionMode();
-    const lookupTid = targetTidArg || S.prefs.selectedThreadId;
+    const rawTidArg = String(threadId || '').trim();
+    const targetTidArg = rawTidArg === '__new__' || rawTidArg === '__home__' ? '' : rawTidArg;
+    const rawLookupTid = targetTidArg || String(S.prefs.selectedThreadId || '').trim();
+    const isNewDraft = !targetTidArg && (S.isNewSessionMode() || !rawLookupTid || rawLookupTid === '__new__' || rawLookupTid === '__home__');
+    const lookupTid = isNewDraft ? '' : rawLookupTid;
     const activeRow = !isNewDraft
       ? (S.appState?.rows || []).find((r) => r && r.id === lookupTid)
       : null;
@@ -1206,8 +1210,9 @@
     }
 
     const nowAt = Date.now();
-    const targetTid = !isNewDraft ? String(targetTidArg || S.prefs.selectedThreadId || '').trim() : '';
-    if (targetTid && targetTid !== '__new__') {
+    const rawTargetTid = !isNewDraft ? String(targetTidArg || S.prefs.selectedThreadId || '').trim() : '';
+    const targetTid = rawTargetTid && rawTargetTid !== '__new__' && rawTargetTid !== '__home__' ? rawTargetTid : '';
+    if (targetTid) {
       const prevThreadAcctId =
         S.prefs.threadModelConfig[targetTid]?.provider === cleanProv
           ? String(S.prefs.threadModelConfig[targetTid]?.accountId || '').trim()
@@ -1281,7 +1286,7 @@
     S.renderSessionsView();
     S.renderPulseView();
 
-    if (targetTid && targetTid !== '__new__' && !targetTid.startsWith('draft-new-')) {
+    if (targetTid && targetTid !== '__new__' && targetTid !== '__home__' && !targetTid.startsWith('draft-new-')) {
       S.dispatchRemoteCommand({
         type: 'sessionAction',
         action: 'setModel',

@@ -547,8 +547,8 @@
     if (!fullText) {
       return { isRecommended: false, cleanText: '', fullText: '' };
     }
-    const prefixRe = /^\(\s*Recommended\s*\)\s*/i;
-    const suffixRe = /\s*\(\s*Recommended\s*\)\s*$/i;
+    const prefixRe = /^(?:\*\*\(\s*Recommended\s*\)\*\*|\(\s*\*\*Recommended\*\*\s*\)|\(\s*Recommended\s*\))\s*/i;
+    const suffixRe = /\s*(?:\*\*\(\s*Recommended\s*\)\*\*|\(\s*\*\*Recommended\*\*\s*\)|\(\s*Recommended\s*\))\s*$/i;
     if (prefixRe.test(fullText)) {
       return {
         isRecommended: true,
@@ -901,7 +901,7 @@
           return `
             <div class="vs-q-answered-item">
               ${questions.length > 1 ? `<span class="vs-q-answered-num tabular">Q${idx + 1}</span>` : ''}
-              <span class="vs-q-answered-qtext">${S.esc(qTitle)}</span>
+              <span class="vs-q-answered-qtext">${formatTurnMarkdown(qTitle, { inline: true })}</span>
             </div>
           `;
         })
@@ -916,14 +916,14 @@
         <details class="vs-answered-q vs-question-card is-answered" data-q-card="${S.esc(cardKey)}" data-chat-detail-key="${S.esc(ansDetailKey)}" data-rendered-open="${isAnsOpen ? '1' : '0'}"${isAnsOpen ? ' open' : ''}>
           <summary>
             <span class="vs-answered-badge">${isSkipped ? 'Skipped' : anyToolPerm ? '✓ Resolved' : '✓ Answered'}</span>
-            <span style="font-weight:500;color:var(--text-heading);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${S.esc(questions.length > 1 ? `${questions.length} Questions · ${firstPrompt}` : firstPrompt)}</span>
-            ${summaryText ? `<span style="color:var(--text-muted);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%">${S.esc(summaryText)}</span>` : ''}
+            <span style="font-weight:500;color:var(--text-heading);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${formatTurnMarkdown(questions.length > 1 ? `${questions.length} Questions · ${firstPrompt}` : firstPrompt, { inline: true })}</span>
+            ${summaryText ? `<span style="color:var(--text-muted);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%">${formatTurnMarkdown(summaryText, { inline: true })}</span>` : ''}
             <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
           </summary>
           <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border-hairline)">
             ${sessionTitle ? `<div class="approval-title">${S.esc(sessionTitle)}</div>` : ''}
             ${promptsListHtml ? `<div class="vs-q-answered-prompts">${promptsListHtml}</div>` : ''}
-            ${showSummaryLine || summaryText ? `<div class="vs-q-answered-summary">${S.esc(summaryText)}</div>` : ''}
+            ${showSummaryLine || summaryText ? `<div class="vs-q-answered-summary">${formatTurnMarkdown(summaryText, { inline: true })}</div>` : ''}
           </div>
         </details>
       `;
@@ -986,10 +986,10 @@
                 <span class="vs-q-num tabular">${oIdx + 1}</span>
                 <span class="vs-q-opt-body">
                   <span class="vs-q-opt-title-row">
-                    <span class="vs-q-opt-text">${S.esc(opt.cleanText || opt.text)}</span>
+                    <span class="vs-q-opt-text">${formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>
                     ${opt.isRecommended && !q.isToolPermission ? `<span class="vs-q-rec-badge">★ Recommended</span>` : ''}
                   </span>
-                  ${opt.description ? `<span class="vs-q-opt-desc">${S.esc(opt.description)}</span>` : ''}
+                  ${opt.description ? `<span class="vs-q-opt-desc">${formatTurnMarkdown(opt.description, { inline: true })}</span>` : ''}
                 </span>
               </button>
             `;
@@ -999,11 +999,11 @@
         return `
           <div class="vs-q-block" data-q-block="${qIdx}">
             <div class="vs-q-prompt-row">
-              <div class="vs-q-prompt">${S.esc(q.question || 'Question')}</div>
+              <div class="vs-q-prompt">${formatTurnMarkdown(q.question || 'Question')}</div>
               ${optionsList.length > 0 ? `<span class="vs-q-mode-pill">${S.esc(modeHint)}</span>` : ''}
             </div>
             ${q.codePreview ? `<pre class="code-step-snippet mono" style="margin:6px 0 4px;padding:8px 10px;border-radius:var(--r-md);white-space:pre-wrap;word-break:break-all">${S.esc(q.codePreview)}</pre>` : ''}
-            ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${S.esc(q.description)}</div>` : ''}
+            ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${formatTurnMarkdown(q.description)}</div>` : ''}
             ${totpEntryHtml}
             ${optionsList.length > 0 ? `<div class="vs-q-options-list">${optionsHtml}</div>` : ''}
             ${
@@ -2002,7 +2002,7 @@
         return `
           <button type="button" class="q-dock-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}">
             <span class="q-dock-kbd">${oIdx + 1}</span>
-            <span style="min-width:0;flex:1">${S.esc(opt.cleanText || opt.text)}</span>
+            <span style="min-width:0;flex:1">${formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>
             ${opt.isRecommended && !curQ.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}
           </button>
         `;
@@ -2021,8 +2021,8 @@
         </div>
         <div data-q-block="${stepIdx}" style="display:flex;flex-direction:column;gap:6px">
           ${dockPreviewPath ? `<div class="vs-q-gate-preview q-dock-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', dockPreviewPath, true, sid)}</div>` : ''}
-          <div class="q-dock-prompt">${S.esc(curQ?.question || 'Select an option')}</div>
-          ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${S.esc(curQ.description)}</div>` : ''}
+          <div class="q-dock-prompt">${formatTurnMarkdown(curQ?.question || 'Select an option')}</div>
+          ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${formatTurnMarkdown(curQ.description)}</div>` : ''}
           ${
             isCurTotpQ
               ? `<div class="vs-q-totp-row" dir="ltr">
@@ -2952,9 +2952,18 @@
     const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft);
     const isNewDraft = S.isNewSessionMode();
     const newProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
-    const historicalWindow = !isNewDraft ? S.historicalThreadWindowById?.get?.(S.prefs.selectedThreadId) || null : null;
-    const threadDetail = isNewDraft ? null : historicalWindow || S.threadsCache[S.prefs.selectedThreadId] || null;
-    const matchedRow = isNewDraft ? null : rows.find((r) => r.id === S.prefs.selectedThreadId);
+    const isHomeSelected = !isNewDraft && (!S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__home__');
+    const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(S.prefs.selectedThreadId) || null : null;
+    const threadDetail = isNewDraft || isHomeSelected ? null : historicalWindow || S.threadsCache[S.prefs.selectedThreadId] || null;
+    const matchedRow = isNewDraft || isHomeSelected ? null : rows.find((r) => r.id === S.prefs.selectedThreadId);
+    const hasRealSelectedThread =
+      !isHomeSelected &&
+      Boolean(
+        matchedRow ||
+          (threadDetail &&
+            ((Array.isArray(threadDetail.messages) && threadDetail.messages.length > 0) ||
+              (threadDetail.title && threadDetail.title !== 'Session')))
+      );
     syncComposerRoutingSelectors(matchedRow, isNewDraft);
     const initialDraftModelCfg = S.getEffectiveSessionModelConfig(null, newProv, true);
     const activeRow = isNewDraft
@@ -2970,25 +2979,27 @@
           status: 'idle',
           at: Date.now()
         }
-      : matchedRow ||
-        (S.prefs.selectedThreadId
-          ? {
-              id: S.prefs.selectedThreadId,
-              title:
-                threadDetail?.title ||
-                S.pinnedNavTitle ||
-                'Task Session',
-              provider:
-                threadDetail?.provider ||
-                S.pinnedNavProvider ||
-                'antigravity',
-              folder: threadDetail?.folder || '',
-              model: threadDetail?.model || '',
-              modelUpdatedAt: Number(threadDetail?.modelUpdatedAt || 0),
-              status: 'done',
-              at: Date.now()
-            }
-          : rows[0]);
+      : isHomeSelected || (!hasRealSelectedThread && !S.pinnedNavThreadId)
+        ? null
+        : matchedRow ||
+          (S.prefs.selectedThreadId
+            ? {
+                id: S.prefs.selectedThreadId,
+                title:
+                  (threadDetail?.title && threadDetail.title !== 'Session' ? threadDetail.title : '') ||
+                  (S.pinnedNavTitle && S.pinnedNavTitle !== 'Session' ? S.pinnedNavTitle : '') ||
+                  'Task Session',
+                provider:
+                  threadDetail?.provider ||
+                  S.pinnedNavProvider ||
+                  'antigravity',
+                folder: threadDetail?.folder || '',
+                model: threadDetail?.model || '',
+                modelUpdatedAt: Number(threadDetail?.modelUpdatedAt || 0),
+                status: 'done',
+                at: Date.now()
+              }
+            : null);
 
     const titleEl = S.$('chat-session-title');
     const editingHeaderTitle = Boolean(
@@ -2998,7 +3009,11 @@
         S.activeIdeRename.id === activeRow.id
     );
     if (titleEl && !editingHeaderTitle) {
-      titleEl.textContent = String(activeRow?.title || 'New Session');
+      titleEl.textContent = isNewDraft
+        ? String(activeRow?.title || 'New Session')
+        : activeRow
+          ? String(activeRow.title || 'Untitled Session')
+          : 'Home';
     }
     const renameBtn = S.$('btn-chat-rename-title');
     if (renameBtn) {
@@ -3062,15 +3077,16 @@
       ctxCompactBtn.innerHTML = isCompacting ? 'Compacting…' : 'Run <code>/compact</code>';
     }
 
+    const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
     const rawCtx = threadDetail?.contextWindow || {};
     const effectiveRowForModel =
-      !isNewDraft &&
+      !isEffectiveDraftModel &&
       activeRow &&
       (!activeRow.model || /^gemini$/i.test(String(activeRow.model).trim())) &&
       (rawCtx.modelLabel || threadDetail?.model)
         ? { ...activeRow, model: rawCtx.modelLabel || threadDetail.model }
         : activeRow;
-    const modelCfg = S.getEffectiveSessionModelConfig(effectiveRowForModel, provKey, isNewDraft);
+    const modelCfg = S.getEffectiveSessionModelConfig(effectiveRowForModel, provKey, isEffectiveDraftModel);
     const resolvedModelLabel = modelCfg.displayLabel;
     const compModelEl = S.$('composer-model-label');
     if (compModelEl) {
@@ -3079,7 +3095,7 @@
     const chatNeonPill = S.$('chat-neon-pill');
     if (chatNeonPill) {
       const showChatNeon = Boolean(
-        !isNewDraft &&
+        !isEffectiveDraftModel &&
           activeRow?.id &&
           !activeRow?.archived &&
           provKey === 'antigravity' &&
@@ -3091,16 +3107,16 @@
     S.renderModelPickerPopover(provKey, modelCfg);
 
     // Context Window Pill & Popover (512k / 840k on Antigravity, 1M / 200k on Claude Code)
-    const activeTidForOv = activeRow?.id || S.prefs.selectedThreadId || '';
-    const savedHeaderOv = !isNewDraft && activeTidForOv ? S.prefs.threadModelConfig?.[activeTidForOv] : null;
+    const activeTidForOv = !isEffectiveDraftModel ? activeRow?.id || S.prefs.selectedThreadId || '' : '';
+    const savedHeaderOv = !isEffectiveDraftModel && activeTidForOv ? S.prefs.threadModelConfig?.[activeTidForOv] : null;
     const hasThreadModelOverride = Boolean(
       savedHeaderOv && !(Number(activeRow?.modelUpdatedAt || 0) > Number(savedHeaderOv.updatedAt || 0))
     );
     const modelForLimit =
-      !isNewDraft && !hasThreadModelOverride
+      !isEffectiveDraftModel && !hasThreadModelOverride
         ? rawCtx.modelLabel || rawCtx.modelName || threadDetail?.model || activeRow?.model || resolvedModelLabel
         : resolvedModelLabel;
-    const rawUsed = isNewDraft
+    const rawUsed = isEffectiveDraftModel
       ? 0
       : reconcileCompactionContextTokens(activeTidForCompact, activeRow, threadDetail);
     const rawLimit = hasThreadModelOverride
@@ -3108,7 +3124,7 @@
       : Number(
           rawCtx.limitTokens ||
             rawCtx.maxContextTokens ||
-            (!isNewDraft ? activeRow?.limitTokens || activeRow?.contextLimit : 0) ||
+            (!isEffectiveDraftModel ? activeRow?.limitTokens || activeRow?.contextLimit : 0) ||
             0
         );
     const rawHardMax = hasThreadModelOverride ? 0 : Number(rawCtx.hardMaxTokens || activeRow?.hardMaxTokens || 0);
@@ -3121,9 +3137,9 @@
       overrunTokens,
       isSoftOverrun,
       overrunArcPct
-    } = S.resolveDisplayContextMetrics(provKey, modelForLimit, rawUsed, rawLimit, isNewDraft, rawHardMax);
+    } = S.resolveDisplayContextMetrics(provKey, modelForLimit, rawUsed, rawLimit, isEffectiveDraftModel, rawHardMax);
     const breakdownArr =
-      isNewDraft || usedTokens <= 0
+      isEffectiveDraftModel || usedTokens <= 0
         ? [
             { label: 'System Prompt & Rules', tokens: 0, color: '#D9A54A' },
             { label: 'Tool I/O & Files', tokens: 0, color: '#10B981' },
@@ -3159,7 +3175,7 @@
     const circle = S.$('ctx-ring-circle');
     if (circle) {
       const circum = 56.5;
-      const offset = circum - (Math.min(100, Math.max(isNewDraft ? 0 : 2, ctx.pct)) / 100) * circum;
+      const offset = circum - (Math.min(100, Math.max(isEffectiveDraftModel ? 0 : 2, ctx.pct)) / 100) * circum;
       circle.setAttribute('stroke-dashoffset', String(offset));
     }
     const overrunCircle = S.$('ctx-ring-overrun-circle');
@@ -3191,14 +3207,14 @@
       console.warn('[THEO] Context popover render error:', err?.message || err);
     }
     try {
-      S.renderChatBgTasks(activeRow, threadDetail, provKey, isNewDraft);
+      S.renderChatBgTasks(activeRow, threadDetail, provKey, isEffectiveDraftModel);
     } catch (err) {
       console.warn('[THEO] Chat bg tasks render error:', err?.message || err);
     }
-    syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isNewDraft);
+    syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isEffectiveDraftModel);
 
-    const messages = isNewDraft ? [] : coalesceThreadMessages(threadDetail?.messages || []);
-    const sessionApprovals = isNewDraft
+    const messages = isEffectiveDraftModel ? [] : coalesceThreadMessages(threadDetail?.messages || []);
+    const sessionApprovals = isEffectiveDraftModel
       ? []
       : (S.appState?.approvals || []).filter((a) => a && a.sessionId === S.prefs.selectedThreadId);
     const matchingQuestionApproval = sessionApprovals.find(
@@ -3211,12 +3227,12 @@
     );
 
     try {
-      renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft);
+      renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isEffectiveDraftModel);
     } catch (err) {
       console.warn('[THEO] Question dock render error:', err?.message || err);
     }
     S.renderSplitWatchPane();
-    S.renderSplitInspector(activeRow, threadDetail, messages, provKey, isNewDraft);
+    S.renderSplitInspector(activeRow, threadDetail, messages, provKey, isEffectiveDraftModel);
 
     // Conversation Stream
     syncComposerPlaceholder(isNewDraft);
@@ -3317,7 +3333,7 @@
                 </span>
                 <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
               </div>
-              <div class="approval-title">${S.esc(a.title || activeRow?.title || 'Session')}</div>
+              <div class="approval-title">${formatTurnMarkdown(a.title || activeRow?.title || 'Untitled Session', { inline: true })}</div>
               <div class="approval-detail mono">${S.esc(a.detail || '')}</div>
               ${
                 a.kind === 'waiting_session'
@@ -4505,46 +4521,51 @@
   function renderCodeBlockHtml(rawInfo, rawCode) {
     const cleanLang = normalizeCodeFenceLang(rawInfo);
     const trimmedCode = String(rawCode || '').replace(/\n$/, '');
-    const codeKey = `${S.prefs.selectedThreadId || 'doc'}:${cleanLang}:${trimmedCode.slice(0, 48)}`;
+    const codeKey = `${S.prefs?.selectedThreadId || 'doc'}:${cleanLang}:${trimmedCode.slice(0, 48)}`;
     if (cleanLang === 'mermaid') {
       const mmdSvg = renderMermaidDiagramSvg(trimmedCode);
       if (mmdSvg) {
-        const showSource = mermaidSourceViewKeys.has(codeKey);
+        const showSource = typeof mermaidSourceViewKeys !== 'undefined' && mermaidSourceViewKeys.has(codeKey);
         return `<div class="md-code-block md-mermaid-block${showSource ? ' is-source' : ''}" data-code-lang="mermaid" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">mermaid</span><div class="md-code-actions"><button type="button" class="md-mermaid-mode-btn${!showSource ? ' active' : ''}" data-mermaid-view="diagram" aria-pressed="${!showSource ? 'true' : 'false'}">Diagram</button><button type="button" class="md-mermaid-mode-btn${showSource ? ' active' : ''}" data-mermaid-view="source" aria-pressed="${showSource ? 'true' : 'false'}">Source</button><button type="button" class="md-mermaid-expand-btn" data-expand-mermaid-btn="1" data-micro-tip="Expand diagram" aria-label="Expand diagram">${EXPAND_MERMAID_SVG}</button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><div class="md-mermaid-stage" data-expand-mermaid="1" role="button" tabindex="0" aria-label="Expand diagram">${mmdSvg}</div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
       }
     }
-    const isWrapped = wrappedCodeBlockKeys.has(codeKey);
+    const isWrapped = typeof wrappedCodeBlockKeys !== 'undefined' && wrappedCodeBlockKeys.has(codeKey);
     return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
   }
 
-  function formatTurnMarkdown(rawText) {
+  function formatTurnMarkdown(rawText, opts = {}) {
     if (!rawText) return '';
+    const isInlineMode = Boolean(opts && opts.inline);
     let src = String(rawText)
       .replace(/\r\n/g, '\n')
       .replace(/<truncated\s+\d+\s+bytes>/gi, '…');
 
     const codeBlocks = [];
-    src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
-      return `\n\x00CODEBLOCK_${idx}\x00\n`;
-    });
-    src = src.replace(/(^|\n)```([^\n`]*)\n([\s\S]+)$/, (_, lead, langInfo, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push(renderCodeBlockHtml(langInfo, code));
-      return `${lead}\n\x00CODEBLOCK_${idx}\x00\n`;
-    });
+    if (!isInlineMode) {
+      src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(renderCodeBlockHtml(langInfo, code));
+        return `\n\x00CODEBLOCK_${idx}\x00\n`;
+      });
+      src = src.replace(/(^|\n)```([^\n`]*)\n([\s\S]+)$/, (_, lead, langInfo, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(renderCodeBlockHtml(langInfo, code));
+        return `${lead}\n\x00CODEBLOCK_${idx}\x00\n`;
+      });
+    }
 
     const inlineImages = [];
-    src = src.replace(
-      /(`[^`\n]+`)|!\[([^\]\n]*)\]\(((?:file:\/\/\/?[^\s)]+|[A-Za-z]:[\\/][^\s)]+)\.(?:png|jpe?g|webp|gif)(?:[?#][^\s)]*)?)\)/gi,
-      (full, backtickSpan, alt, targetUrl) => {
-        if (backtickSpan) return backtickSpan;
-        const idx = inlineImages.length;
-        inlineImages.push({ alt, targetUrl });
-        return `\x00INLINEIMG_${idx}\x00`;
-      }
-    );
+    if (!isInlineMode) {
+      src = src.replace(
+        /(`[^`\n]+`)|!\[([^\]\n]*)\]\(((?:file:\/\/\/?[^\s)]+|[A-Za-z]:[\\/][^\s)]+)\.(?:png|jpe?g|webp|gif)(?:[?#][^\s)]*)?)\)/gi,
+        (full, backtickSpan, alt, targetUrl) => {
+          if (backtickSpan) return backtickSpan;
+          const idx = inlineImages.length;
+          inlineImages.push({ alt, targetUrl });
+          return `\x00INLINEIMG_${idx}\x00`;
+        }
+      );
+    }
 
     const chips = [];
     const pushChip = (label, targetHref = '') => {
@@ -4553,32 +4574,35 @@
       return `\x00CHIP_${idx}\x00`;
     };
 
-    // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips, while skipping backtick spans
-    src = src.replace(
-      /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
-      (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
-    );
-    // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
-    src = src.replace(
-      /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
-      (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
-    );
-    // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
-    src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
-      if (backtickSpan) return backtickSpan;
-      let base = rawPath;
-      try {
-        base = decodeURIComponent(rawPath).split(/[\\/]/).pop() || rawPath;
-      } catch {
-        base = rawPath.split(/[\\/]/).pop() || rawPath;
-      }
-      return `${prefix}${pushChip(base, `file:///${rawPath}`)}`;
-    });
+    if (!isInlineMode) {
+      // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips, while skipping backtick spans
+      src = src.replace(
+        /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
+        (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
+      );
+      // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
+      src = src.replace(
+        /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+        (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
+      );
+      // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
+      src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
+        if (backtickSpan) return backtickSpan;
+        let base = rawPath;
+        try {
+          base = decodeURIComponent(rawPath).split(/[\\/]/).pop() || rawPath;
+        } catch {
+          base = rawPath.split(/[\\/]/).pop() || rawPath;
+        }
+        return `${prefix}${pushChip(base, `file:///${rawPath}`)}`;
+      });
+    }
 
     const inlineCodes = [];
     src = src.replace(/`([^`\n]+)`/g, (_, code) => {
       const trimmedCode = String(code || '').trim();
       if (
+        !isInlineMode &&
         !/[\s"'`<>|;&$]/.test(trimmedCode) &&
         /\.(html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?$/i.test(
           trimmedCode
@@ -4599,8 +4623,10 @@
       mathDisplays.push(`<div class="md-math-display">${renderLatexToHtml(expr)}</div>`);
       return `\n\x00MATHDISP_${idx}\x00\n`;
     };
-    src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMathDisp(expr));
-    src = src.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => pushMathDisp(expr));
+    if (!isInlineMode) {
+      src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMathDisp(expr));
+      src = src.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => pushMathDisp(expr));
+    }
 
     const mathInlines = [];
     const pushMathInline = (expr) => {
@@ -4617,11 +4643,13 @@
       return pushMathInline(trimmedExpr);
     });
 
-    // Convert bare deliverable filenames (e.g. "open aeg_clerk_assistant_prototype.html.") into clickable chips
-    src = src.replace(
-      /(^|[\s(])(?!https?:\/\/|file:\/\/\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg))(?=$|[\s.,;:!?)\n])/gi,
-      (_, prefix, fileName) => `${prefix}${pushChip(fileName, fileName)}`
-    );
+    if (!isInlineMode) {
+      // Convert bare deliverable filenames (e.g. "open aeg_clerk_assistant_prototype.html.") into clickable chips
+      src = src.replace(
+        /(^|[\s(])(?!https?:\/\/|file:\/\/\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg))(?=$|[\s.,;:!?)\n])/gi,
+        (_, prefix, fileName) => `${prefix}${pushChip(fileName, fileName)}`
+      );
+    }
 
     const formatInline = (lineStr) => {
       let s = S.esc(lineStr);
@@ -4632,7 +4660,7 @@
           .replace(/\x00(?:INLINECODE|CHIP)_\d+\x00/g, '')
           .replace(/&amp;/g, '&')
           .trim();
-        if (!/^(https?:|mailto:)/i.test(cleanHref)) {
+        if (isInlineMode || !/^(https?:|mailto:)/i.test(cleanHref)) {
           return labelHtml;
         }
         return `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
@@ -4648,14 +4676,23 @@
       return s;
     };
 
-    const lines = src.split('\n');
-    const out = [];
-    let paraBuf = [];
-    const flushPara = () => {
-      if (!paraBuf.length) return;
-      out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
-      paraBuf = [];
-    };
+    if (isInlineMode) {
+      const stripLeadingQuotes = (line) => {
+        let s = String(line || '').trim();
+        while (s.charCodeAt(0) === 62) {
+          s = s.slice(1);
+          if (s.startsWith(' ')) s = s.slice(1);
+          s = s.trimStart();
+        }
+        return s;
+      };
+      return src
+        .split('\n')
+        .map((line) => stripLeadingQuotes(line))
+        .filter(Boolean)
+        .map((line) => formatInline(line))
+        .join('<br>');
+    }
 
     const splitTableRow = (rowLine) =>
       rowLine
@@ -4664,106 +4701,143 @@
         .split('|')
         .map((c) => formatInline(c.trim()));
 
-    for (let i = 0; i < lines.length; i++) {
-      const rawLine = lines[i];
-      const trimmed = rawLine.trim();
+    const renderBlocks = (blockLines, depth = 0) => {
+      const out = [];
+      let paraBuf = [];
+      const flushPara = () => {
+        if (!paraBuf.length) return;
+        out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
+        paraBuf = [];
+      };
 
-      if (!trimmed) {
-        flushPara();
-        continue;
-      }
+      for (let i = 0; i < blockLines.length; i++) {
+        const rawLine = blockLines[i];
+        const trimmed = rawLine.trim();
 
-      const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
-      if (cbMatch) {
-        flushPara();
-        out.push(codeBlocks[Number(cbMatch[1])] || '');
-        continue;
-      }
-
-      const mdDispMatch = trimmed.match(/^\x00MATHDISP_(\d+)\x00$/);
-      if (mdDispMatch) {
-        flushPara();
-        out.push(mathDisplays[Number(mdDispMatch[1])] || '');
-        continue;
-      }
-
-      const imgBlockMatch = trimmed.match(/^\x00INLINEIMG_(\d+)\x00$/);
-      if (imgBlockMatch) {
-        flushPara();
-        const item = inlineImages[Number(imgBlockMatch[1])];
-        if (item) {
-          out.push(renderInlineImageCardHtml(item.alt, item.targetUrl, true));
+        if (!trimmed) {
+          flushPara();
+          continue;
         }
-        continue;
-      }
 
-      if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
-        flushPara();
-        out.push('<hr class="md-hr">');
-        continue;
-      }
-
-      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
-      if (hMatch) {
-        flushPara();
-        const lvl = hMatch[1].length;
-        const cls = lvl <= 2 ? 'md-h2' : lvl === 3 ? 'md-h3' : 'md-h4';
-        const tag = lvl <= 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
-        out.push(`<${tag} class="${cls}">${formatInline(hMatch[2])}</${tag}>`);
-        continue;
-      }
-
-      // Markdown table detection
-      if (
-        trimmed.includes('|') &&
-        i + 1 < lines.length &&
-        /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1]) &&
-        lines[i + 1].includes('-')
-      ) {
-        flushPara();
-        const headers = splitTableRow(trimmed);
-        i += 2; // skip header + separator
-        const bodyRows = [];
-        while (i < lines.length && lines[i].trim().includes('|')) {
-          bodyRows.push(splitTableRow(lines[i]));
-          i++;
+        const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
+        if (cbMatch) {
+          flushPara();
+          out.push(codeBlocks[Number(cbMatch[1])] || '');
+          continue;
         }
-        i--; // step back so outer loop increments properly
-        const thHtml = headers.map((h) => `<th>${h}</th>`).join('');
-        const tbHtml = bodyRows
-          .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)
-          .join('');
-        out.push(
-          `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`
-        );
-        continue;
+
+        const mdDispMatch = trimmed.match(/^\x00MATHDISP_(\d+)\x00$/);
+        if (mdDispMatch) {
+          flushPara();
+          out.push(mathDisplays[Number(mdDispMatch[1])] || '');
+          continue;
+        }
+
+        const imgBlockMatch = trimmed.match(/^\x00INLINEIMG_(\d+)\x00$/);
+        if (imgBlockMatch) {
+          flushPara();
+          const item = inlineImages[Number(imgBlockMatch[1])];
+          if (item) {
+            out.push(renderInlineImageCardHtml(item.alt, item.targetUrl, true));
+          }
+          continue;
+        }
+
+        if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+          flushPara();
+          out.push('<hr class="md-hr">');
+          continue;
+        }
+
+        if (trimmed.charCodeAt(0) === 62) {
+          flushPara();
+          const innerLines = [];
+          while (i < blockLines.length && blockLines[i].trim().charCodeAt(0) === 62) {
+            const afterGt = blockLines[i].trim().slice(1);
+            innerLines.push(afterGt.startsWith(' ') ? afterGt.slice(1) : afterGt);
+            i++;
+          }
+          i--;
+          if (depth < 4) {
+            out.push(`<blockquote class="md-blockquote">${renderBlocks(innerLines, depth + 1)}</blockquote>`);
+          } else {
+            const flat = innerLines
+              .map((l) => {
+                let t = String(l || '').trim();
+                while (t.charCodeAt(0) === 62) {
+                  t = t.slice(1).trimStart();
+                }
+                return t ? formatInline(t) : '';
+              })
+              .filter(Boolean);
+            if (flat.length) out.push(`<p class="md-p">${flat.join('<br>')}</p>`);
+          }
+          continue;
+        }
+
+        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+          flushPara();
+          const lvl = hMatch[1].length;
+          const cls = lvl <= 2 ? 'md-h2' : lvl === 3 ? 'md-h3' : 'md-h4';
+          const tag = lvl <= 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+          out.push(`<${tag} class="${cls}">${formatInline(hMatch[2])}</${tag}>`);
+          continue;
+        }
+
+        // Markdown table detection
+        if (
+          trimmed.includes('|') &&
+          i + 1 < blockLines.length &&
+          /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(blockLines[i + 1]) &&
+          blockLines[i + 1].includes('-')
+        ) {
+          flushPara();
+          const headers = splitTableRow(trimmed);
+          i += 2; // skip header + separator
+          const bodyRows = [];
+          while (i < blockLines.length && blockLines[i].trim().includes('|')) {
+            bodyRows.push(splitTableRow(blockLines[i]));
+            i++;
+          }
+          i--; // step back so outer loop increments properly
+          const thHtml = headers.map((h) => `<th>${h}</th>`).join('');
+          const tbHtml = bodyRows
+            .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+            .join('');
+          out.push(
+            `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`
+          );
+          continue;
+        }
+
+        const ulMatch = rawLine.match(/^(\s*)[-*•]\s+(.+)$/);
+        if (ulMatch) {
+          flushPara();
+          const isNested = (ulMatch[1] || '').length >= 2;
+          out.push(
+            `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet">•</span><div class="md-list-body">${formatInline(ulMatch[2])}</div></div>`
+          );
+          continue;
+        }
+
+        const olMatch = rawLine.match(/^(\s*)(\d+\.)\s+(.+)$/);
+        if (olMatch) {
+          flushPara();
+          const isNested = (olMatch[1] || '').length >= 2;
+          out.push(
+            `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet tabular">${S.esc(olMatch[2])}</span><div class="md-list-body">${formatInline(olMatch[3])}</div></div>`
+          );
+          continue;
+        }
+
+        paraBuf.push(formatInline(trimmed));
       }
+      flushPara();
+      return out.join('');
+    };
 
-      const ulMatch = rawLine.match(/^(\s*)[-*•]\s+(.+)$/);
-      if (ulMatch) {
-        flushPara();
-        const isNested = (ulMatch[1] || '').length >= 2;
-        out.push(
-          `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet">•</span><div class="md-list-body">${formatInline(ulMatch[2])}</div></div>`
-        );
-        continue;
-      }
-
-      const olMatch = rawLine.match(/^(\s*)(\d+\.)\s+(.+)$/);
-      if (olMatch) {
-        flushPara();
-        const isNested = (olMatch[1] || '').length >= 2;
-        out.push(
-          `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet tabular">${S.esc(olMatch[2])}</span><div class="md-list-body">${formatInline(olMatch[3])}</div></div>`
-        );
-        continue;
-      }
-
-      paraBuf.push(formatInline(trimmed));
-    }
-    flushPara();
-
-    return out.join('');
+    return renderBlocks(src.split('\n'), 0);
   }
 
   function formatUserTurnMarkdown(rawText) {
@@ -4878,32 +4952,59 @@
       return s;
     };
 
-    const lines = src.split('\n');
-    const out = [];
-    let paraBuf = [];
-    const flushPara = () => {
-      if (!paraBuf.length) return;
-      out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
-      paraBuf = [];
+    const renderUserBlocks = (blockLines, depth = 0) => {
+      const out = [];
+      let paraBuf = [];
+      const flushPara = () => {
+        if (!paraBuf.length) return;
+        out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
+        paraBuf = [];
+      };
+
+      for (let i = 0; i < blockLines.length; i++) {
+        const trimmed = blockLines[i].trim();
+        if (!trimmed) {
+          flushPara();
+          continue;
+        }
+        const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
+        if (cbMatch) {
+          flushPara();
+          out.push(codeBlocks[Number(cbMatch[1])] || '');
+          continue;
+        }
+        if (trimmed.charCodeAt(0) === 62) {
+          flushPara();
+          const innerLines = [];
+          while (i < blockLines.length && blockLines[i].trim().charCodeAt(0) === 62) {
+            const afterGt = blockLines[i].trim().slice(1);
+            innerLines.push(afterGt.startsWith(' ') ? afterGt.slice(1) : afterGt);
+            i++;
+          }
+          i--;
+          if (depth < 4) {
+            out.push(`<blockquote class="md-blockquote">${renderUserBlocks(innerLines, depth + 1)}</blockquote>`);
+          } else {
+            const flat = innerLines
+              .map((l) => {
+                let t = String(l || '').trim();
+                while (t.charCodeAt(0) === 62) {
+                  t = t.slice(1).trimStart();
+                }
+                return t ? formatUserInline(t) : '';
+              })
+              .filter(Boolean);
+            if (flat.length) out.push(`<p class="md-p">${flat.join('<br>')}</p>`);
+          }
+          continue;
+        }
+        paraBuf.push(formatUserInline(trimmed));
+      }
+      flushPara();
+      return out.join('');
     };
 
-    for (let i = 0; i < lines.length; i++) {
-      const trimmed = lines[i].trim();
-      if (!trimmed) {
-        flushPara();
-        continue;
-      }
-      const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
-      if (cbMatch) {
-        flushPara();
-        out.push(codeBlocks[Number(cbMatch[1])] || '');
-        continue;
-      }
-      paraBuf.push(formatUserInline(trimmed));
-    }
-    flushPara();
-
-    return out.join('');
+    return renderUserBlocks(src.split('\n'), 0);
   }
 
   function closeInlineImageLightbox() {
@@ -5813,7 +5914,7 @@
 
   function composerDraftKeyFor(threadId) {
     const id = String(threadId || '').trim();
-    return !id || id === COMPOSER_DRAFT_NEW_KEY ? COMPOSER_DRAFT_NEW_KEY : id;
+    return !id || id === COMPOSER_DRAFT_NEW_KEY || id === '__home__' ? COMPOSER_DRAFT_NEW_KEY : id;
   }
 
   // A draft-new-* session that has since received its real id answers to that id.
@@ -6708,7 +6809,7 @@
     const files = Array.from(fileList || []);
     if (!files.length) return;
     let addedCount = 0;
-    const isNewFileCtx = Boolean(S.isNewSessionMode() || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__');
+    const isNewFileCtx = Boolean(S.isNewSessionMode() || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__');
     const activeFileRow = !isNewFileCtx ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs.selectedThreadId) || null : null;
     const targetFileDev = isNewFileCtx
       ? (S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto' ? S.prefs.composerTargetDevice : '')
@@ -10125,7 +10226,7 @@
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
     const shouldShowStop = isReplyMode && !hasDraft && running;
     const curSelId = String(S.prefs.selectedThreadId || '').trim();
-    const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && !curSelId.startsWith('draft-'));
+    const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && curSelId !== '__home__' && !curSelId.startsWith('draft-'));
     const shouldShowQueue = isReplyMode && canQueueSession && hasDraft && running;
     const routeExpanded = Boolean(S.prefs.composerRouteExpanded);
 
@@ -10337,7 +10438,8 @@
       S.prefs.composerMode === 'new-antigravity' ||
         S.prefs.composerMode === 'new-claude' ||
         !S.prefs.selectedThreadId ||
-        S.prefs.selectedThreadId === '__new__'
+        S.prefs.selectedThreadId === '__new__' ||
+        S.prefs.selectedThreadId === '__home__'
     );
 
     // Phase 2: intercept /recommend [prompt] and meta recommendation questions locally (0 tokens burned)
@@ -10440,10 +10542,10 @@
     const activeRow = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId);
     const isNewAgy =
       S.prefs.composerMode === 'new-antigravity' ||
-      (S.prefs.selectedThreadId === '__new__' && S.prefs.composerMode !== 'new-claude');
+      ((S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__') && S.prefs.composerMode !== 'new-claude');
     const isNewClaude = S.prefs.composerMode === 'new-claude';
     const isNew = Boolean(
-      isNewAgy || isNewClaude || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__'
+      isNewAgy || isNewClaude || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__'
     );
     const provider = isNewClaude
       ? 'claude'
@@ -11622,7 +11724,7 @@
         const waitDeadline = Date.now() + 2000;
         while (Date.now() < waitDeadline) {
           const curSel = String(S.prefs.selectedThreadId || '').trim();
-          if (curSel && !curSel.startsWith('draft-new-') && curSel !== '__new__') {
+          if (curSel && !curSel.startsWith('draft-new-') && curSel !== '__new__' && curSel !== '__home__') {
             tid = curSel;
             activeUserTurnEdit.threadId = tid;
             break;
@@ -11634,7 +11736,7 @@
         if (activeUserTurnEdit) activeUserTurnEdit.submitting = false;
       }
     }
-    if (!tid || tid === '__new__' || tid.startsWith('draft-new-')) {
+    if (!tid || tid === '__new__' || tid === '__home__' || tid.startsWith('draft-new-')) {
       S.showToast?.('Session is still starting on the PC; try again in a second');
       return false;
     }

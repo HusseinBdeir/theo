@@ -260,7 +260,8 @@
     // Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live" while the live build is still
     // to be timed or being timed, amber when it came out slow or could not be timed. Same path as theo-hub hub.js.
     relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>'),
-    quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>')
+    quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
+    home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>')
   };
 
   function isQuotaCardCollapsed(collapseKey, acctId, multi, isActive) {
@@ -457,7 +458,7 @@
     const cleanThreadModelCfg = {};
     const validEntries = Object.entries(prefs.threadModelConfig)
       .filter(([tid, cfg]) => {
-        if (!tid || tid === '__new__' || String(tid).startsWith('draft-new-')) return false;
+        if (!tid || tid === '__new__' || tid === '__home__' || String(tid).startsWith('draft-new-')) return false;
         if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
         const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
         const cat = S.getEffectiveModelCatalog(prov);
@@ -478,7 +479,7 @@
     }
     prefs.threadModelConfig = cleanThreadModelCfg;
   }
-  const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))) : [];
+  const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
   prefs.openEditorTabs = rawOpenEditorTabs.length > 64 ? rawOpenEditorTabs.filter((id, idx) => idx >= rawOpenEditorTabs.length - 64 || id === bootSelTid).slice(-64) : rawOpenEditorTabs;
@@ -4040,6 +4041,7 @@
       if (
         prefs.selectedThreadId &&
         prefs.selectedThreadId !== '__new__' &&
+        prefs.selectedThreadId !== '__home__' &&
         !String(prefs.selectedThreadId).startsWith('draft-new-') &&
         jumpSid !== prefs.selectedThreadId &&
         !S.historicalThreadWindowById?.has?.(prefs.selectedThreadId)
@@ -4067,6 +4069,18 @@
     }
     S.renderIdeSidebar();
     updateAppBadgeCount(false);
+  }
+  function assignSelectedThreadPrefs(tid) {
+    Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+  }
+  function openHomeTab() {
+    recentResumeUntil = 0;
+    clearPinnedNav();
+    Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    saveJson(STORAGE_KEYS.PREFS, prefs);
+    if (prefs.activeTab !== 'chat') switchTab('chat');
+    else S.renderChatView(true);
+    S.renderIdeSidebar();
   }
 
   function renderAll() {
@@ -5256,8 +5270,8 @@
               const pCls = sp.isActive ? ' active' : '';
               const checkSvg = sp.isActive ? `<span class="ctx-menu-tab-check">${S.UI_ICONS.check}</span>` : '';
               const subFolder = sp.folder ? `<span class="ctx-menu-tab-sub">${esc(sp.folder)}</span>` : '';
-              return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${esc(sp.id)}" data-session-prov="${esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${esc(sp.rawTitle)}</span>${subFolder}</span></button>${
-                !sp.isDraft
+              return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${esc(sp.id)}" data-session-prov="${esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${sp.provKey === 'home' ? S.UI_ICONS.home : S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${esc(sp.rawTitle)}</span>${subFolder}</span></button>${
+                !sp.isDraft && !sp.isHome
                   ? `<button type="button" class="ide-tab-close ctx-menu-tab-close" data-ctx-tab-close="${esc(sp.id)}" aria-label="Close ${esc(sp.rawTitle)}">${S.UI_ICONS.close}</button>`
                   : ''
               }</div>`;
@@ -5287,16 +5301,14 @@
         const tid = ctxTabJumpBtn.dataset.ctxTabJump || '';
         const prov = ctxTabJumpBtn.dataset.sessionProv || '';
         S.closeIdeContextMenu();
-        if (tid && tid !== '__new__') {
+        if (tid === '__home__') {
+          openHomeTab();
+        } else if (tid && tid !== '__new__') {
           recentResumeUntil = 0;
           S.ensureEditorTabOpen(tid);
           recordFreqUsage('threads', tid);
           setPinnedNav({ threadId: tid, provider: prov, durationMs: 45000 });
-          prefs.selectedThreadId = tid;
-          prefs.lastReplyThreadId = tid;
-          prefs.composerMode = 'reply';
-          prefs.newSessionGroupId = '';
-          prefs.newSessionParentId = '';
+          assignSelectedThreadPrefs(tid);
           saveJson(STORAGE_KEYS.PREFS, prefs);
           markNotificationsCheckedForSession(tid);
           switchTab('chat');
@@ -5318,16 +5330,8 @@
             if (prefs.selectedThreadId !== sid || S.isNewSessionMode()) {
               recentResumeUntil = 0;
               S.ensureEditorTabOpen(sid);
-              setPinnedNav({
-                threadId: sid,
-                provider: targetRow?.provider || '',
-                durationMs: 45000
-              });
-              prefs.selectedThreadId = sid;
-              prefs.lastReplyThreadId = sid;
-              prefs.composerMode = 'reply';
-              prefs.newSessionGroupId = '';
-              prefs.newSessionParentId = '';
+              setPinnedNav({ threadId: sid, provider: targetRow?.provider || '', durationMs: 45000 });
+              assignSelectedThreadPrefs(sid);
               saveJson(STORAGE_KEYS.PREFS, prefs);
               markNotificationsCheckedForSession(sid);
             } else {
@@ -5367,6 +5371,10 @@
         if (e.target.isContentEditable) return;
         const tid = editorTabEl.dataset.editorTabId;
         if (tid === '__new__') return;
+        if (tid === '__home__') {
+          if (S.isNewSessionMode() || prefs.selectedThreadId !== '__home__' || prefs.activeTab !== 'chat') openHomeTab();
+          return;
+        }
         if (!S.isNewSessionMode() && prefs.selectedThreadId === tid && prefs.activeTab === 'chat') {
           markNotificationsCheckedForSession(tid);
           return;
@@ -5374,16 +5382,8 @@
         recentResumeUntil = 0;
         S.ensureEditorTabOpen(tid);
         recordFreqUsage('threads', tid);
-        setPinnedNav({
-          threadId: tid,
-          provider: editorTabEl.dataset.sessionProv || '',
-          durationMs: 45000
-        });
-        prefs.selectedThreadId = tid;
-        prefs.lastReplyThreadId = tid;
-        prefs.composerMode = 'reply';
-        prefs.newSessionGroupId = '';
-        prefs.newSessionParentId = '';
+        setPinnedNav({ threadId: tid, provider: editorTabEl.dataset.sessionProv || '', durationMs: 45000 });
+        assignSelectedThreadPrefs(tid);
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(tid);
         S.renderChatView(true);
@@ -7984,13 +7984,14 @@
           const idxNum = Number(e.key);
           const targetIdx = idxNum === 9 ? specs.length - 1 : Math.min(specs.length - 1, idxNum - 1);
           const pick = specs[targetIdx];
-          if (pick && pick.id && pick.id !== '__new__') {
+          if (pick && pick.id === '__home__') {
+            e.preventDefault();
+            openHomeTab();
+          } else if (pick && pick.id && pick.id !== '__new__') {
             e.preventDefault();
             recentResumeUntil = 0;
             S.ensureEditorTabOpen(pick.id);
-            prefs.selectedThreadId = pick.id;
-            prefs.lastReplyThreadId = pick.id;
-            prefs.composerMode = 'reply';
+            assignSelectedThreadPrefs(pick.id);
             saveJson(STORAGE_KEYS.PREFS, prefs);
             markNotificationsCheckedForSession(pick.id);
             if (prefs.activeTab !== 'chat') switchTab('chat');
