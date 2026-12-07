@@ -250,7 +250,30 @@ html, body {
   font-size: var(--fs-md);
   line-height: 1.48;
   overflow: hidden;
+  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
+}
+
+.approval-detail,
+.md-table-wrap,
+.turn-text pre,
+.code-step-snippet,
+.composer-suggest-strip,
+.diff-viewer,
+.repo-selector-list,
+.ledger-table-wrap,
+.ide-filter-strip,
+.ide-editor-tabs-scroll,
+.ide-inspector-tabs,
+.insp-diff-pre,
+.canvas-data-grid-wrap,
+.insp-thumb-strip,
+.insp-sheet-tabs,
+.md-code-block > pre,
+#view-chat .lp-recent-row,
+.md-mermaid-stage,
+.md-math-display {
+  overscroll-behavior-x: contain;
 }
 
 @media not all and (display-mode: standalone) {

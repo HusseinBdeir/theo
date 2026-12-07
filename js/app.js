@@ -8528,7 +8528,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.7.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.7.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

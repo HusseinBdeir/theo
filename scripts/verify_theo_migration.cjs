@@ -117,6 +117,7 @@ async function main() {
   assert.ok(swVerMatch && Number(swVerMatch[1].split('.')[0]) >= 88, 'sw.js must be >= v88');
   const swVer = swVerMatch[1];
   assert.ok(html.includes(`css/theo.css?v=${swVer}`) && html.includes(`js/app.js?v=${swVer}`), 'index.html must match sw.js version');
+  assert.match(fs.readFileSync(path.join(ROOT, 'css', 'theo.css'), 'utf8'), /html,\s*body\s*\{[^}]*\boverscroll-behavior:\s*none\s*;/s, 'css/theo.css must set overscroll-behavior: none on html, body');
   for (const f of jsFiles) {
     assert.ok(html.includes(`js/${f}?v=${swVer}`), `index.html must include js/${f}?v=${swVer}`);
     assert.ok(sw.includes(`./js/${f}?v=${swVer}`), `sw.js CORE_SHELL must include ./js/${f}?v=${swVer}`);
@@ -338,6 +339,8 @@ async function main() {
       assert.ok(!String(prefs.cloudUrl || '').includes('insecure.evil.example'), 'unsafe http:// cloud URL rejected');
       const scrollW = await ev('document.documentElement.scrollWidth');
       assert.ok(scrollW <= 390, `horizontal overflow on 390px: ${scrollW}`);
+      const ovX = await ev('getComputedStyle(document.documentElement).overscrollBehaviorX === "none" && getComputedStyle(document.body).overscrollBehaviorX === "none"');
+      assert.ok(ovX, 'html and body must resolve overscroll-behavior-x: none');
       const patch = relayCalls.find((c) => c.op === 'patch' && c.body?.patch?.push_registry);
       assert.ok(patch, 'push_registry patch sent');
       const ids = patch.body.patch.push_registry.items.map((x) => x.id);
