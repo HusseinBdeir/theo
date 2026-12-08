@@ -1076,7 +1076,8 @@ async function main() {
           .replace(/&amp;/g, '&');
       // No real tag outside the renderer's own vocabulary, no handler attribute, no script URL in href/src.
       const assertInert = (html, label) => {
-        const allowed = /^<\/?(?:p|br|strong|em|del|code|pre|div|span|ul|ol|li|h[1-6]|hr|table|thead|tbody|tr|th|td|blockquote|a|button|i|svg|path)\b/i;
+        // The renderer's own vocabulary (img only as the inline image card, which carries no src until hydrated).
+        const allowed = /^<\/?(?:p|br|strong|em|del|code|pre|div|span|ul|ol|li|h[1-6]|hr|table|thead|tbody|tr|th|td|blockquote|a|button|i|svg|path|img)\b/i;
         for (const tag of String(html).match(/<\/?[a-z][^>]*>/gi) || []) {
           assert.ok(allowed.test(tag), `${label}: unexpected tag ${tag}`);
           assert.ok(!/\son[a-z]+\s*=/i.test(tag.replace(/"[^"]*"/g, '""')), `${label}: event handler in ${tag}`);
@@ -1210,6 +1211,14 @@ async function main() {
       const mathUrl = F('[x](https://e.com/$y$) [u](https://e.com/a\\_b)');
       assert.ok(!/href="[^"]*</.test(mathUrl) && mathUrl.includes('href="https://e.com/a_b"'), `Phase 4 link targets with placeholders, got: ${mathUrl}`);
       assert.ok(X('use `**` to bold').includes('<code class="md-inline-code">**</code>'), 'Phase 4 excerpt keeps ** inside a code span');
+      // Red-team round 2: a pipe inside an excerpt's code span stays; a one-line item that is a heading or a quote is
+      // drawn as one; a chip target never takes a placeholder.
+      assert.ok(X('Run `git log | head` first').includes('<code class="md-inline-code">git log | head</code>'), 'Phase 4 excerpt keeps a pipe in a code span');
+      const leadItems = F('- # Title\n- > quoted');
+      assert.ok(/<li><h1 class="md-h1">Title<\/h1><\/li>/.test(leadItems) && /<li><blockquote class="md-blockquote">/.test(leadItems), `Phase 4 one-line block items, got: ${leadItems}`);
+      const chipPh = F('[a](file:///C:/![b](file:///C:/x.png)');
+      assertInert(chipPh, 'Phase 4 chip with image placeholder');
+      assert.ok(!/data-preview-file="[^"]*</.test(chipPh), `Phase 4 chip target must not hold markup, got: ${chipPh}`);
       console.log(`[PASS] Static: Phase 4 markdown path (H1..H6, nested / task lists, aligned tables, strikethrough, emphasis, escapes, excerpts) + 9-family syntax colours, XSS-inert and linear (${tLin1Ms}ms)`);
     }
 

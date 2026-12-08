@@ -17,6 +17,8 @@
   window.__theoRegisterModule('highlight', (S) => {
     const MAX_LINES = 400;
     const MAX_CHARS = 64000;
+    // A block that would need more coloured runs than this (pathological long lines) stays plain.
+    const MAX_SPANS = 6000;
     const CACHE_CHAR_BUDGET = 1500000;
     const MAX_EMBED_DEPTH = 2;
 
@@ -49,8 +51,12 @@
       let plain = '';
       let spanCls = '';
       let spanText = '';
+      let spanCount = 0;
       const flushSpan = () => {
-        if (spanCls) parts.push(`<span class="tk-${spanCls}">${esc(spanText)}</span>`);
+        if (spanCls) {
+          parts.push(`<span class="tk-${spanCls}">${esc(spanText)}</span>`);
+          spanCount++;
+        }
         spanCls = '';
         spanText = '';
       };
@@ -84,7 +90,7 @@
             parts.push(esc(plain));
             plain = '';
           }
-          return parts.join('');
+          return spanCount > MAX_SPANS ? '' : parts.join('');
         }
       };
     }
@@ -1083,12 +1089,16 @@
     // them), at most RECENT_MAX. Colours of the others stay cached; a block scrolled back into view is painted from
     // the cache in idle time. This keeps a redraw's cost to what is on screen, not to how much of a long thread
     // was ever read.
+    // RECENT_MAX is a floor: each idle pass raises the window to the number of blocks near the screen plus a margin,
+    // so a view holding more than RECENT_MAX blocks never pushes an on-screen one out (which would flash it plain on
+    // every redraw).
     const RECENT_MAX = 24;
+    let recentCap = RECENT_MAX;
     const recent = new Map();
     function touchRecent(key) {
       recent.delete(key);
       recent.set(key, 1);
-      while (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value);
+      while (recent.size > recentCap) recent.delete(recent.keys().next().value);
     }
 
     // What a fenced block shows right now: colours at once when this exact block was coloured and seen lately (a
@@ -1104,6 +1114,8 @@
       }
       if (opts.open) return { html: esc(src), family: '', pending: false };
       const key = cacheKey(family, src);
+      // A block found too dense to colour is remembered as plain (cached as ''), never queued again.
+      if (cache.get(key) === '') return { html: esc(src), family: '', pending: false };
       if (recent.has(key)) {
         const hit = cacheGet(key);
         if (hit !== undefined) {
@@ -1164,6 +1176,8 @@
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('scroll', scheduleNearCheck, { capture: true, passive: true });
+      // A <details> opened (a thinking card) reveals blocks that had no box: check them too.
+      document.addEventListener('toggle', scheduleNearCheck, true);
       window.addEventListener('resize', scheduleNearCheck, { passive: true });
     }
 
@@ -1175,7 +1189,7 @@
       let html = cacheGet(key);
       if (html === undefined) {
         html = toHtml(family, code);
-        if (html) cachePut(key, html);
+        cachePut(key, html || '');
       }
       if (!html) {
         el.removeAttribute('data-hl');
@@ -1197,6 +1211,9 @@
       return true;
     }
 
+    // A block held busy (selection, press, find mark) is retried on its own timer, so a new block drawn meanwhile
+    // is not kept waiting behind it.
+    let busyTimer = 0;
     const PASS_BUDGET_MS = 12;
     function runIdlePass(deadline) {
       const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -1204,11 +1221,14 @@
       let deferred = false;
       let outOfView = 0;
       let did = 0;
-      // Blocks already coloured and on screen stay among the recent ones, so a redraw keeps them coloured.
-      for (const el of document.querySelectorAll('code.is-hl[data-hl-fam]')) {
-        if (isNearViewport(el)) touchRecent(cacheKey(el.getAttribute('data-hl-fam') || '', el.textContent || ''));
-      }
-      for (const el of document.querySelectorAll('code[data-hl]')) {
+      const pendingEls = document.querySelectorAll('code[data-hl]');
+      const nearColoured = Array.from(document.querySelectorAll('code.is-hl[data-hl-fam]')).filter(isNearViewport);
+      let nearPending = 0;
+      for (const el of pendingEls) if (isNearViewport(el)) nearPending++;
+      recentCap = Math.max(RECENT_MAX, nearColoured.length + nearPending + 8);
+      // Blocks already coloured and near the screen stay among the recent ones, so a redraw keeps them coloured.
+      for (const el of nearColoured) touchRecent(cacheKey(el.getAttribute('data-hl-fam') || '', el.textContent || ''));
+      for (const el of pendingEls) {
         // Yield between blocks: to the idle deadline, or after PASS_BUDGET_MS where there is no idle callback.
         if (did > 0 && ((deadline && !deadline.didTimeout && deadline.timeRemaining() < 4) || now() - started > PASS_BUDGET_MS)) {
           scheduleIdle(deadline ? 0 : 16);
@@ -1223,7 +1243,12 @@
         did++;
       }
       pendingOutOfView = outOfView;
-      if (deferred) scheduleIdle(900);
+      if (deferred && !busyTimer) {
+        busyTimer = setTimeout(() => {
+          busyTimer = 0;
+          scheduleIdle();
+        }, 900);
+      }
     }
 
     // Colour every pending block under `root` now, whatever its position (gates; a print or export view).

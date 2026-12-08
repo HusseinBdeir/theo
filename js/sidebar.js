@@ -4747,11 +4747,23 @@
     waiting: 'Waiting for reply'
   };
 
+  // A one-line cut of text that must not be reformatted (a command, a path).
+  function clipVerbatim(text, max) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+  }
+
   function inboxItemHtml(it, isSelected) {
     const pc = inboxPcName(it.deviceId);
     const age = shortSidebarAge(it.at);
-    // One excerpt path (js/chat.js formatMarkdownExcerpt): never half a code span or bold run (B5).
-    const excerpt = it.kind === 'waiting' ? S.esc(it.prompt) : S.formatMarkdownExcerpt(it.prompt, { max: 220 });
+    // One excerpt path for model text (js/chat.js formatMarkdownExcerpt): never half a code span or bold run (B5).
+    // An approval's line is the command it runs, shown verbatim.
+    const excerpt =
+      it.kind === 'waiting'
+        ? S.esc(it.prompt)
+        : it.kind === 'approval'
+          ? `<span class="mono">${S.esc(clipVerbatim(it.prompt, 220))}</span>`
+          : S.formatMarkdownExcerpt(it.prompt, { max: 220 });
     return `
       <div class="ide-inbox-item${isSelected ? ' is-selected' : ''}${it.answered ? ' is-answered' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-inbox-select="${S.esc(it.key)}">
         <span class="ide-dot ${it.answered ? 'open' : 'waiting'}"></span>
@@ -4777,7 +4789,13 @@
           <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span><span>${prov === 'claude' ? 'Claude Code' : 'Antigravity'} · Approval</span></span>
           <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Action')}</span>
         </div>
-        <div class="vs-q-prompt">${S.formatTurnMarkdown(String(a.detail || a.title || a.toolName || 'Pending action'))}</div>
+        ${
+          // The command or path being approved is shown exactly as it will run (no markdown: a backslash, "*" or
+          // "__" in it must never change), as in the chat and Pulse approval cards; only the title is prose.
+          a.detail
+            ? `${a.title ? `<div class="vs-q-prompt">${S.formatTurnMarkdown(String(a.title), { inline: true })}</div>` : ''}<div class="approval-detail mono">${S.esc(String(a.detail))}</div>`
+            : `<div class="vs-q-prompt">${S.formatTurnMarkdown(String(a.title || a.toolName || 'Pending action'), { inline: true })}</div>`
+        }
         <div class="vs-q-actions">
           <button type="button" class="btn-approve${pick === 'approve' ? ' is-picked' : ''}" data-approve-act="approve" ${attrs} data-lbl="${S.esc(a.toolName || 'Accept')}"><span class="vs-q-num tabular">1</span> Approve</button>
           <button type="button" class="btn-reject${pick === 'reject' ? ' is-picked' : ''}" data-approve-act="reject" ${attrs}><span class="vs-q-num tabular">2</span> Deny</button>

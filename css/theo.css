@@ -21383,19 +21383,23 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
 #view-chat .md-list {
   margin: 0;
   padding: 0 0 0 22px;
+}
+
+/* Marker types carry no ID so nothing outranks them; nesting is counted by .md-list ancestors only. */
+ul.md-list {
   list-style: disc outside;
 }
 
-:is(ul, ol) ul.md-list {
+.md-list ul.md-list {
   list-style-type: circle;
 }
 
-:is(ul, ol) :is(ul, ol) ul.md-list {
+.md-list .md-list ul.md-list {
   list-style-type: square;
 }
 
 ol.md-list {
-  list-style-type: decimal;
+  list-style: decimal outside;
 }
 
 .md-list > li {

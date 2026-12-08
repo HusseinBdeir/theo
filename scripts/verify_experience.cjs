@@ -722,6 +722,10 @@ function buildPageMeasurementExpr() {
       out.tdFs = num(css(turnText.querySelector('.md-table td'))?.fontSize);
       out.tdAlign = Array.from(turnText.querySelectorAll('.md-table tbody tr:first-child td')).map((c) => getComputedStyle(c).textAlign);
       out.nestedLists = turnText.querySelectorAll('.md-list .md-list').length;
+      // Markers as drawn (computed), not as written: an ordered list counts, a bullet list inside it is a circle.
+      out.olMarker = css(turnText.querySelector('ol.md-list'))?.listStyleType || '';
+      out.nestedUlMarker = css(turnText.querySelector('ol.md-list ul.md-list'))?.listStyleType || '';
+      out.olFirstLi = turnText.querySelector('ol.md-list > li') ? getComputedStyle(turnText.querySelector('ol.md-list > li')).display : '';
       out.taskItems = turnText.querySelectorAll('.md-task-item').length;
       out.strike = turnText.querySelectorAll('del').length;
       out.rules = turnText.querySelectorAll('hr.md-hr').length;
@@ -824,6 +828,10 @@ function assertReadingPane(label, rp) {
   assert.ok(['start', 'left'].includes(rp.tdAlign[0]) && rp.tdAlign[1] === 'center' && rp.tdAlign[2] === 'right', `${label} Phase 4 table alignment ${rp.tdAlign.join(',')} must be left,center,right`);
   assert.ok(rp.codeHighlighted && rp.codeColors >= 5, `${label} Phase 4 js block must show >= 5 token colours (got ${rp.codeColors}, coloured=${rp.codeHighlighted})`);
   assert.ok(rp.nestedLists >= 1 && rp.taskItems >= 2 && rp.strike >= 1 && rp.rules >= 1, `${label} Phase 4 constructs (nested ${rp.nestedLists}, tasks ${rp.taskItems}, strike ${rp.strike}, rules ${rp.rules})`);
+  assert.ok(
+    rp.olMarker === 'decimal' && rp.nestedUlMarker === 'circle' && rp.olFirstLi === 'list-item',
+    `${label} Phase 4 list markers as drawn: ordered ${rp.olMarker} (decimal), nested bullets ${rp.nestedUlMarker} (circle), item display ${rp.olFirstLi} (list-item)`
+  );
 }
 
 const P4_PREFS = {
@@ -999,6 +1007,125 @@ async function checkIdleGuard({ cdp, sessionId, baseUrl, fixture }) {
     return { ok, same: c.textContent === before, pending: c.hasAttribute('data-hl'), spans: c.querySelectorAll('span').length };
   })()`);
   return out;
+}
+
+// More blocks on screen than the recent window's floor (24): every redraw keeps the on-screen ones coloured.
+async function checkManyBlocksStayColoured({ cdp, sessionId, baseUrl, fixture }) {
+  const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
+  const md = Array.from({ length: 30 }, (_, k) => '```js\nconst block' + k + ' = ' + k + ';\n```').join('\n');
+  payload.threads['wb-sess-run-1'].messages[1].text = md;
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 2600, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: payload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  const r = await cdp.send(
+    'Runtime.evaluate',
+    {
+      expression: `(async () => {
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const inView = () => Array.from(document.querySelectorAll('#chat-stream pre code')).filter((c) => { const b = c.getBoundingClientRect(); return b.height > 0 && b.bottom > 0 && b.top < innerHeight; });
+        await wait(1500);
+        const counts = [];
+        for (let k = 0; k < 3; k++) {
+          window.__theoTestWs.renderChatView(false);
+          const v = inView();
+          counts.push({ inView: v.length, plainRightAfterRedraw: v.filter((c) => !c.classList.contains('is-hl')).length });
+          await wait(900);
+        }
+        return counts;
+      })()`,
+      returnByValue: true,
+      awaitPromise: true
+    },
+    sessionId
+  );
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result.value;
+}
+
+// Find in thread reaches text inside a coloured code block (colour spans split it), and the block is coloured again
+// once the find bar closes.
+async function checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture }) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  const coloured = await waitForHighlight(cdp, sessionId);
+  const ev = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const blockSel = '#chat-stream .md-code-block[data-code-lang="javascript"] code';
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 2, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70 }, sessionId);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 2, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70 }, sessionId);
+  await sleep(150);
+  await ev(`(() => {
+    const inp = document.getElementById('chat-find-input');
+    if (!inp) return false;
+    inp.value = 'measureTabs(stripWidth';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(300);
+  const during = await ev(`(() => ({
+    barOpen: Boolean(document.getElementById('chat-find-input')),
+    marksInBlock: document.querySelectorAll('${blockSel} mark.chat-search-mark').length,
+    text: (document.querySelector('${blockSel} mark.chat-search-mark')?.textContent || '')
+  }))()`);
+  await ev(`(() => { document.getElementById('chat-find-input')?.focus(); return true; })()`);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
+  let after = null;
+  for (let k = 0; k < 20; k++) {
+    await sleep(125);
+    after = await ev(`(() => { const c = document.querySelector('${blockSel}'); return { marks: document.querySelectorAll('#chat-stream mark.chat-search-mark').length, coloured: Boolean(c && c.classList.contains('is-hl') && c.querySelector('span')) }; })()`);
+    if (after.marks === 0 && after.coloured) break;
+  }
+  return { coloured, during, after };
+}
+
+// Phase 4 red-team round 2: an approval's command is shown exactly as it will run, in the Inbox card and its list row
+// (markdown escapes and _ / __ emphasis must never touch a backslash, "*" or "__" in a command or path).
+const APPROVAL_DETAIL = 'Remove-Item .\\dist\\* -Recurse -Force; del C:\\logs\\*.log; rm -rf __pycache__ C:\\Users\\me\\_archive';
+async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
+  const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
+  payload.state.approvals.push({
+    id: 'wb-app-verbatim',
+    approvalId: 'wb-app-verbatim',
+    sessionId: 'wb-sess-run-2',
+    provider: 'claude',
+    deviceId: 'wb-host-1',
+    deviceName: 'Workbench Host',
+    kind: 'tool',
+    toolName: 'Bash',
+    title: 'Phase 4',
+    detail: APPROVAL_DETAIL
+  });
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: payload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  const ev = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await ev(`(() => { document.getElementById('ide-needs-you-row')?.click(); return true; })()`);
+  await sleep(200);
+  await ev(`(() => { document.querySelector('#ide-inbox-list [data-inbox-select="a:wb-app-verbatim"]')?.click(); return true; })()`);
+  await sleep(200);
+  return ev(`(() => ({
+    row: (document.querySelector('#ide-inbox-list [data-inbox-select="a:wb-app-verbatim"] .ide-inbox-item-prompt')?.textContent || '').trim(),
+    card: (document.querySelector('#ide-inbox-detail .ide-inbox-approval .approval-detail')?.textContent || '').trim(),
+    styled: document.querySelectorAll('#ide-inbox-detail .ide-inbox-approval strong, #ide-inbox-detail .ide-inbox-approval em').length
+  }))()`);
 }
 
 // Upgrade Plan Phase 4 pass mark: a 200-message thread renders no slower than the baseline plus 10%. The render is
@@ -1341,7 +1468,23 @@ async function runExperienceGate(opts = {}) {
       guard.unpaint && guard.unpaint.ok && guard.unpaint.same && guard.unpaint.pending && guard.unpaint.spans === 0,
       `Phase 4 unpaint must give back the exact plain text, pending (got ${JSON.stringify(guard.unpaint)})`
     );
-    // (c) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
+    // (b2) More than 24 blocks on screen: redraws after the first pass draw every on-screen block coloured.
+    const many = await checkManyBlocksStayColoured({ cdp, sessionId, baseUrl, fixture });
+    assert.ok(
+      many.length === 3 && many[0].inView > 24 && many.slice(1).every((c) => c.plainRightAfterRedraw === 0),
+      `Phase 4: with more than 24 blocks on screen a redraw must keep them coloured: ${JSON.stringify(many)}`
+    );
+    // (c) Find in thread marks text inside a coloured block; closing the bar colours it again.
+    const find = await checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture });
+    assert.ok(find.coloured && find.during.marksInBlock >= 1 && /measureTabs\(stripWidth/.test(find.during.text), `Phase 4 find must mark text inside a coloured code block: ${JSON.stringify(find)}`);
+    assert.ok(find.after && find.after.marks === 0 && find.after.coloured, `Phase 4 a block found in must be coloured again once the find bar closes: ${JSON.stringify(find)}`);
+    // (d) An approval's command reads exactly as it will run (Inbox card and list row).
+    const verbatim = await checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture });
+    assert.ok(
+      verbatim.card === APPROVAL_DETAIL && verbatim.row === APPROVAL_DETAIL && verbatim.styled === 0,
+      `Phase 4: an approval's command must be shown verbatim (card "${verbatim.card}", row "${verbatim.row}", styled ${verbatim.styled})`
+    );
+    // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
     // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.
     let r200 = await measureRender200({ cdp, sessionId, baseUrl, fixture });
     if (!r200.error && r200.ratio > RENDER_200_RATIO_BUDGET) {

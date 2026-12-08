@@ -51,7 +51,7 @@
               <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${S.esc(it.id || it.tag)}">
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
-                  ${it.body ? `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 160 })}</div>` : ''}
+                  ${it.body ? `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>` : ''}
                   <div class="notif-item-meta tabular">${S.timeAgo(it.ts)} · ${it.checked ? '✓ Checked' : '● Unchecked (on Home Screen badge)'}</div>
                 </div>
                 ${
@@ -3518,9 +3518,12 @@
           create: () => document.createElement('button'),
           update: (el, it) => {
             const age = it.at ? S.timeAgo(it.at) : '';
+            // Model text through the excerpt path; an approval's line is its command, shown verbatim.
             const excerpt = it.kind === 'waiting'
               ? S.esc(it.prompt || 'Waiting for your reply')
-              : S.formatMarkdownExcerpt(it.prompt, { max: 140 });
+              : it.kind === 'approval'
+                ? `<span class="mono">${S.esc((() => { const t = String(it.prompt || '').replace(/\s+/g, ' ').trim(); return t.length > 140 ? `${t.slice(0, 139).trimEnd()}…` : t; })())}</span>`
+                : S.formatMarkdownExcerpt(it.prompt, { max: 140 });
             return DP.setOuterHtml(
               el,
               `<button type="button" class="wb-home-row" data-home-inbox-key="${S.esc(it.key)}" data-session-id="${S.esc(it.sessionId)}" data-session-prov="${S.esc(it.provider)}">

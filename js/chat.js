@@ -4763,12 +4763,12 @@
       // A label stops at the next bracket of either kind and a target at the next "[", so a run of "[" or of
       // "[a](x" is scanned once (linear time).
       src = src.replace(
-        /(`[^`\n]+`)|\[`?([^`[\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s[]*)\)?/gi,
+        /(`[^`\n]+`)|\[`?([^`[\]\n\x00]+)`?\]\(((?:file|conversation):\/\/[^)\s[\x00]*)\)?/gi,
         (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
       );
       // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
       src = src.replace(
-        /(`[^`\n]+`)|(^|[^!])\[`?([^`[\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s[]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+        /(`[^`\n]+`)|(^|[^!])\[`?([^`[\]\n\x00]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s[\x00]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
         (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
       );
       // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
@@ -5064,7 +5064,10 @@
             while (body.length > 1 && !body[body.length - 1].trim()) body.pop();
             // A body of more than one line is a sub-document (paragraphs, code, quotes, deeper lists); past
             // MAX_LIST_DEPTH its item lines read as paragraphs, so the recursion stops but code still renders.
-            const bodyHtml = body.length === 1 ? formatInline(body[0]) : renderBlocks(body, depth, listDepth + 1);
+            // A one-line item that starts with a heading or quote mark (`- # Title`, `- > note`) is a block too.
+            const blockLead = body.length === 1 && (body[0].charCodeAt(0) === 62 || HEADING_RE.test(body[0]));
+            const bodyHtml =
+              body.length === 1 && !blockLead ? formatInline(body[0]) : renderBlocks(body, depth, listDepth + 1);
             if (task) {
               const done = task[1] !== ' ';
               return `<li class="md-task-item${done ? ' is-done' : ''}"><span class="md-task-box" role="img" aria-label="${done ? 'Done' : 'Not done'}"></span>${bodyHtml}</li>`;
@@ -5221,7 +5224,8 @@
       if (lead) line = line.slice(lead[0].length);
       const box = /^\[[ xX]\][ \t]+/.exec(line);
       if (box) line = line.slice(box[0].length);
-      if (line.includes('|')) {
+      // A table row (starts with a pipe) reads as its cells; a pipe elsewhere (`git log | head`) is text.
+      if (line.charCodeAt(0) === 124) {
         const cells = line.split('|').map((c) => c.trim()).filter(Boolean);
         if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
         line = cells.join(' · ');
