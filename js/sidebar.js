@@ -1141,7 +1141,7 @@
   const drawnReleaseMarks = new WeakMap();
   function getRawSessionReleaseMark(r) {
     if (!r?.id || r.archived) return null;
-    const q = S.appState?.releaseQueue || null;
+    const q = releaseQueueWithShipNext(S.appState?.releaseQueue) || null;
     if (q && typeof q === 'object') {
       lastKnownReleaseQueue = q;
     }
@@ -1295,6 +1295,108 @@
     renderIdeSidebar();
     S.renderSessionsView();
     S.showToast(String(reply?.error || res?.error || 'Could not reach that PC to resume the session'));
+  }
+
+  // Ship Next (owner 2026-12-08, the owner's priority jump): on a change that waits in the ISABI release line, one tap
+  // puts it first, in a batch of its own (`release_batch.py prioritize` on a PC). A change already put first reads
+  // "First" and offers Undo. Shown only when there is someone to go ahead of. One place for the sidebar and Pulse.
+  function renderReleaseShipNextHtml(e, deviceId, waitingTotal) {
+    if (!e || !e.id) return '';
+    const dev = S.esc(String(deviceId || ''));
+    // A change with no entry ticket, or held after a failed check, is not led until that is settled: first in line
+    // does not waive either, and the words must not promise otherwise.
+    const when = releaseShipNextWhen(e);
+    if (e.priority) {
+      return (
+        `<span class="ide-rl-wake-pill is-wait" data-micro-tip="You put this change first: ${S.esc(when)}">First</span>` +
+        `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-shipnext-off="1" data-rl-device="${dev}" data-micro-tip="Take it off the front: it goes back to where it joined the line">Undo</button>`
+      );
+    }
+    if (Number(waitingTotal) < 2) return '';
+    return `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-device="${dev}" data-micro-tip="Put this change first in line: ${S.esc(when)}">Ship next</button>`;
+  }
+  function releaseShipNextWhen(e) {
+    if (e && e.noTicket) return 'it leads a batch of its own once its session has its entry ticket';
+    if (e && Number(e.heldUntil) > Date.now()) return 'it leads a batch of its own once its hold ends';
+    return 'it leads the next batch, alone';
+  }
+
+  // A tap is shown at once and must stay shown: the app's state is rebuilt from every snapshot the PCs send, and a PC's
+  // own copy of the line is up to a poll old. So the tap is kept as a short-lived override (entry id -> marked or
+  // not) laid over whatever line the snapshots give, until a snapshot agrees, the entry leaves the waiting list, or
+  // SHIP_NEXT_OVERRIDE_MS passes. Every reader of the line for display goes through releaseQueueWithShipNext.
+  const SHIP_NEXT_OVERRIDE_MS = 90000;
+  const shipNextOverrides = new Map();
+  function releaseQueueWithShipNext(q) {
+    if (!q || !shipNextOverrides.size || !Array.isArray(q.waiting)) return q;
+    const now = Date.now();
+    const want = new Map();
+    for (const [id, o] of [...shipNextOverrides]) {
+      const cur = q.waiting.find((w) => w && w.id === id);
+      if (!cur || now > o.until || Boolean(cur.priority) === o.priority) shipNextOverrides.delete(id);
+      else want.set(id, o.priority);
+    }
+    if (!want.size) return q;
+    const marked = [];
+    const added = [];
+    const rest = [];
+    for (const w of q.waiting) {
+      if (!w) continue;
+      if (!want.has(w.id)) (w.priority ? marked : rest).push(w);
+      else if (want.get(w.id)) added.push({ ...w, priority: true });
+      else {
+        const copy = { ...w };
+        delete copy.priority;
+        rest.push(copy);
+      }
+    }
+    // A change with no mark stands where it joined: by its id (a UTC timestamp).
+    rest.sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
+    return { ...q, waiting: [...marked, ...added, ...rest].map((w, i) => ({ ...w, pos: i + 1 })) };
+  }
+
+  // The tap itself. The line is redrawn at once as it will read (the change first, marked), then put back if the PC
+  // or the line says no; the line's own words are shown. Live link only: a tap is never queued for later.
+  let shipNextBusy = false;
+  async function shipReleaseEntryNext(entryId, deviceId, off) {
+    const id = String(entryId || '').trim();
+    if (!id || shipNextBusy) return;
+    const shown = releaseQueueWithShipNext(S.appState?.releaseQueue);
+    const cur = shown && Array.isArray(shown.waiting) ? shown.waiting.find((w) => w && w.id === id) : null;
+    if (!cur) return;
+    shipNextBusy = true;
+    const redraw = () => {
+      renderIdeSidebar();
+      S.renderPulseView();
+      S.renderSessionsView();
+    };
+    const mine = { priority: !off, until: Date.now() + SHIP_NEXT_OVERRIDE_MS };
+    try {
+      shipNextOverrides.set(id, mine);
+      redraw();
+      const res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'releaseShipNext',
+        subAction: 'releaseShipNext',
+        entryId: id,
+        ...(off ? { off: true } : {}),
+        liveOnly: true,
+        ...(deviceId ? { targetDeviceId: String(deviceId) } : {})
+      }).catch(() => null);
+      const reply = S.readDirectPcReply ? S.readDirectPcReply(res)?.reply : res?.out;
+      const ok = Boolean(
+        res && res.ok !== false && reply && reply.ok !== false && reply.changed === true && reply.skipped !== 'live_only'
+      );
+      if (ok) {
+        S.showToast(off ? 'Back in its place in the release line' : `First in the release line: ${releaseShipNextWhen(cur)}`);
+        return;
+      }
+      if (shipNextOverrides.get(id) === mine) shipNextOverrides.delete(id);
+      redraw();
+      S.showToast(String(reply?.error || res?.error || 'Could not reach a PC to change the release line'));
+    } finally {
+      shipNextBusy = false;
+    }
   }
 
   // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.
@@ -4160,7 +4262,7 @@
     const countEl = S.$('ide-release-count');
     const statusBtn = S.$('ide-status-release');
     if (!secEl || !bodyEl) return;
-    const q = S.appState?.releaseQueue;
+    const q = releaseQueueWithShipNext(S.appState?.releaseQueue);
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
     const releasing = list('releasing');
     const waiting = list('waiting');
@@ -4204,7 +4306,7 @@
         ) || null
       );
     };
-    const rowHtml = (e, cls, badge, right, extraTip, glyph = '') => {
+    const rowHtml = (e, cls, badge, right, extraTip, glyph = '', waitingRow = false) => {
       const linked = findRow(e.session);
       const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatReleaseWakeBadge(e.wakeState) : null;
@@ -4220,7 +4322,9 @@
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
         : waitInfo
           ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
-          : '';
+          : waitingRow
+            ? renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
+            : '';
       return `
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
@@ -4283,7 +4387,8 @@
               [hold.tip, `${pos} of ${waitingTotal} in line, place kept`, e.drivenBy ? `kept in line by ${e.drivenBy}` : '']
                 .filter(Boolean)
                 .join(' · '),
-              'relPaused'
+              'relPaused',
+              true
             )
           );
           return;
@@ -4294,7 +4399,11 @@
             pos <= cap ? 'is-next' : '',
             `#${pos}`,
             shortSidebarAge(e.queuedAt),
-            [soloTip, cliTip, e.drivenBy ? `kept in line by ${e.drivenBy}` : ''].filter(Boolean).join(' · ')
+            [e.priority ? 'put first by you: leads the next batch, alone' : '', soloTip, cliTip, e.drivenBy ? `kept in line by ${e.drivenBy}` : '']
+              .filter(Boolean)
+              .join(' · '),
+            '',
+            true
           )
         );
       });
@@ -7322,6 +7431,9 @@
     toggleSidebarDraftsFilter,
     renderReleasePillHtml,
     renderReleaseBadgeHtml,
+    renderReleaseShipNextHtml,
+    shipReleaseEntryNext,
+    releaseQueueWithShipNext,
     countCollapsedGroupNeedsInput,
     countCollapsedGroupUnread,
     countCollapsedGroupWorking,

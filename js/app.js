@@ -5464,6 +5464,9 @@
         return;
       }
 
+      const shipNextBtn = e.target.closest('[data-rl-shipnext]'); // Ship Next: first in the ISABI release line (sidebar.js)
+      if (shipNextBtn) { e.preventDefault(); e.stopPropagation(); await S.shipReleaseEntryNext(shipNextBtn.dataset.rlShipnext, shipNextBtn.dataset.rlDevice, shipNextBtn.dataset.rlShipnextOff === '1'); return; }
+
       const mfgTopupBtn = e.target.closest('[data-mfg-topup-act]');
       if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
         e.preventDefault();
@@ -5490,7 +5493,7 @@
       if (
         ideOpenRow &&
         ideOpenRow.dataset.ideOpenSession &&
-        !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-limit-resume-now], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
+        !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-rl-shipnext], [data-limit-resume-now], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';

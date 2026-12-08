@@ -165,7 +165,7 @@
   }
 
   function renderPulseReleaseLineCardHtml() {
-    const q = S.appState?.releaseQueue;
+    const q = typeof S.releaseQueueWithShipNext === 'function' ? S.releaseQueueWithShipNext(S.appState?.releaseQueue) : S.appState?.releaseQueue;
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
     const releasing = list('releasing');
     const waiting = list('waiting');
@@ -203,7 +203,7 @@
       );
     };
     const parts = [];
-    const pushRow = (e, cls, badge, rightText, glyph = '') => {
+    const pushRow = (e, cls, badge, rightText, glyph = '', waitingRow = false) => {
       const linked = findRow(e?.session);
       const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
       const wb = cls === 'is-left' ? formatBadge(e?.wakeState) : null;
@@ -219,7 +219,9 @@
           `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
         : waitInfo
           ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
-          : '';
+          : waitingRow && typeof S.renderReleaseShipNextHtml === 'function'
+            ? S.renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
+            : '';
       parts.push(`
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${S.renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
@@ -246,10 +248,10 @@
       const pos = Number(e?.pos) || i + 1;
       const hold = waitHold(e);
       if (hold) {
-        pushRow({ ...e, why: `${hold.tip} · ${pos} of ${waitingTotal} in line, place kept` }, 'is-left is-amber', hold.label, hold.label, 'relPaused');
+        pushRow({ ...e, why: `${hold.tip} · ${pos} of ${waitingTotal} in line, place kept` }, 'is-left is-amber', hold.label, hold.label, 'relPaused', true);
         return;
       }
-      pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '');
+      pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '', '', true);
     });
     for (const e of leftOut) {
       pushRow(e, 'is-left', 'Left out', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '', 'relLeft');

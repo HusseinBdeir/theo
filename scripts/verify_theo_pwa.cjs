@@ -12904,6 +12904,79 @@ async function main() {
         assert.strictEqual(v119.xss, 0, 'v119: a reason or a check name must not execute');
         assert.strictEqual(v119.rawEls, 0, 'v119: no markup from a reason or a check name reaches the DOM');
         assert.strictEqual(v119.overflow, 0, 'v119: no row overflows the sidebar');
+        // Ship Next (owner 2026-12-08, the owner's priority jump): every change that waits offers one tap that puts
+        // it first in line, in a batch of its own. The tap redraws the line as it will read, sends one live-only
+        // command naming the entry, never opens the row's session, and a refusal puts the line back with the PC's words.
+        const shipNext = await evalJs(`(async () => {
+          const body = document.getElementById('ide-sidebar-release');
+          const ids = () => Array.from(body.querySelectorAll('.ide-rl-row')).map((r) => (r.getAttribute('data-dp-key') || '').replace(/^rl:/, ''));
+          const btnTexts = () => Array.from(body.querySelectorAll('[data-rl-shipnext]')).map((b) => b.textContent.trim());
+          const firstPills = () => Array.from(body.querySelectorAll('.ide-rl-wake-pill')).map((p) => p.textContent.trim());
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const selBefore = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const sent = [];
+          // A headless page never sends a command anywhere; the stand-in below is the PC's answer over a live link,
+          // 300 ms after it is asked.
+          let answer = { ok: true, changed: true, subAction: 'releaseShipNext', priority: true };
+          const prevHook = window.__THEO_TEST_QUARANTINE_RES;
+          window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+            sent.push(cmd);
+            await wait(300);
+            return { ok: true, mode: 'edge_ws', out: answer };
+          };
+          const out = { before: { ids: ids(), btns: btnTexts(), pills: firstPills() } };
+          try {
+            // The redraw waits for a free pointer and a frame, and the PC's answer takes 300 ms here: each state is
+            // read as soon as it shows (while the command is still out), never on a fixed delay.
+            const until = async (fn, ms = 250) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await wait(10); } return fn(); };
+            const settled = () => wait(450);
+            const tap = (id) => body.querySelector('[data-rl-shipnext="' + id + '"]').click();
+            tap('w119-4');
+            out.optimisticInTime = await until(() => ids()[0] === 'w119-4');   // the PC answers 300 ms after it is asked
+            out.optimistic = { ids: ids(), btns: btnTexts(), pills: firstPills() };
+            await settled();
+            out.done = { ids: ids(), btns: btnTexts(), undoOff: body.querySelector('[data-rl-shipnext="w119-4"]')?.getAttribute('data-rl-shipnext-off') || '' };
+            answer = { ok: true, changed: true, subAction: 'releaseShipNext', priority: false };
+            tap('w119-4');
+            await settled();
+            out.undone = { ids: ids(), btns: btnTexts(), pills: firstPills() };
+            answer = { ok: true, changed: false, subAction: 'releaseShipNext', error: '3 changes are first in line already <img src=x onerror="window.__XSS119=3">' };
+            tap('w119-2');
+            await until(() => ids()[0] === 'w119-2');
+            out.refusedOptimistic = ids();
+            await settled();
+            out.refused = { ids: ids(), btns: btnTexts(), toast: (document.querySelector('.toast, #toast, [class*="toast"]')?.textContent || '').trim() };
+          } finally {
+            window.__THEO_TEST_QUARANTINE_RES = prevHook;
+          }
+          out.sent = sent;
+          out.selAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          out.selBefore = selBefore;
+          out.overflow = Array.from(body.querySelectorAll('.ide-rl-row')).filter((r) => r.scrollWidth > r.clientWidth + 1).length;
+          out.xss = window.__XSS119 || 0;
+          return out;
+        })()`);
+        const line119 = ['w119-1', 'w119-2', 'w119-3', 'w119-4'];
+        assert.deepStrictEqual([shipNext.before.ids, shipNext.before.btns, shipNext.before.pills],
+          [line119, ['Ship next', 'Ship next', 'Ship next', 'Ship next'], []],
+          'Ship Next: every waiting change offers it (a paused one too: its place is kept), and nothing reads First yet');
+        assert.strictEqual(shipNext.optimisticInTime, true, `Ship Next: the line is redrawn while the command is still out (got ${JSON.stringify(shipNext.optimistic)})`);
+        assert.deepStrictEqual([shipNext.optimistic.ids, shipNext.optimistic.pills, shipNext.optimistic.btns[0]],
+          [['w119-4', 'w119-1', 'w119-2', 'w119-3'], ['First'], 'Undo'],
+          'Ship Next: the tap redraws the line at once with the change first, marked First, offering Undo');
+        assert.deepStrictEqual([shipNext.done.ids, shipNext.done.undoOff], [['w119-4', 'w119-1', 'w119-2', 'w119-3'], '1'], 'Ship Next: it stays that way once the PC says yes');
+        assert.deepStrictEqual(
+          shipNext.sent.map((c) => [c.type, c.subAction, c.entryId, c.liveOnly, c.off === true]),
+          [['sessionAction', 'releaseShipNext', 'w119-4', true, false], ['sessionAction', 'releaseShipNext', 'w119-4', true, true],
+           ['sessionAction', 'releaseShipNext', 'w119-2', true, false]],
+          'Ship Next: one live-only command per tap, naming the entry; Undo says off');
+        assert.deepStrictEqual([shipNext.undone.ids, shipNext.undone.pills, shipNext.undone.btns[0]], [line119, [], 'Ship next'],
+          'Ship Next: Undo puts the change back where it joined the line');
+        assert.deepStrictEqual(shipNext.refusedOptimistic, ['w119-2', 'w119-1', 'w119-3', 'w119-4']);
+        assert.deepStrictEqual([shipNext.refused.ids, shipNext.refused.btns.length], [line119, 4], 'Ship Next: a refusal puts the line back as it was');
+        assert.strictEqual(shipNext.selAfter, shipNext.selBefore, 'Ship Next: a tap never opens the row\'s session');
+        assert.strictEqual(shipNext.overflow, 0, 'Ship Next: no row overflows with the button or the First pill');
+        assert.strictEqual(shipNext.xss, 0, 'Ship Next: a refusal\'s words must not execute');
         // Holds are each PC's own, so they are gathered over the fleet: the newest "main fails a check" among the
         // hosts online now, each gate set aside once, nothing whose time is up, and nothing from a host that is offline
         // (its last snapshot stays in the app and must not read as current).
