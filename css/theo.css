@@ -20888,6 +20888,24 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
   white-space: nowrap;
 }
 
+.turn-grouping-model {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  background: var(--tint-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .turn-grouping-btn:focus-visible {
   outline: 2px solid var(--steel);
   outline-offset: 1px;
@@ -20899,11 +20917,21 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
     border-color: color-mix(in srgb, var(--brass) 55%, transparent);
     color: var(--text-heading);
   }
+
+  .turn-grouping-btn:hover .turn-grouping-model {
+    background: var(--tint-2);
+    color: var(--text-primary);
+  }
 }
 
 @media (pointer: coarse) {
   .turn-grouping-btn {
     height: 30px;
+  }
+
+  .turn-grouping-model {
+    height: 18px;
+    padding: 0 6px;
   }
 }
 

@@ -29656,6 +29656,16 @@ async function main() {
                   const a = p?.sessions?.[0];
                   return a ? { model: a.model, note: a.note } : null;
                 })(),
+                shortLabels: [
+                  'Carbon High',
+                  'Opus 5.5 Extra High',
+                  'Fable 5.2 High',
+                  'Gemini 3.8 Flash High',
+                  'Claude Opus 4.7 (1M) High',
+                  'Sonnet 4.6 Low',
+                  'Argon Medium',
+                  'Hydrogen XHigh'
+                ].map((c) => G.parseModel(c)?.shortLabel || ''),
                 conflicts: [
                   modBrief('Session A = #1 (Carbon High, Opus 5.5 Extra High).'),
                   modBrief('Session A = #1 (Carbon High or Opus 5.5 Extra High).'),
@@ -29772,6 +29782,11 @@ async function main() {
         assert.strictEqual(rules77.modelParse.prosePlusChip, 'A:antigravity/gemini-4-carbon/high', 'prose + trailing model chip selects the trailing chip');
         assert.deepStrictEqual(rules77.modelParse.parkedSkip, { model: null, note: '' }, 'parked clause bracket model must not leak onto kept session');
         assert.deepStrictEqual(
+          rules77.modelParse.shortLabels,
+          ['Carbon', 'Opus 5.5', 'Fable 5.2', '3.8 Flash', 'Opus 4.7', 'Sonnet 4.6', 'Argon', 'Hydrogen'],
+          `compact model badge shortLabels: ${JSON.stringify(rules77.modelParse.shortLabels)}`
+        );
+        assert.deepStrictEqual(
           rules77.modelParse.conflicts,
           ['A:none', 'A:none', 'A:none', 'A:none', 'A:none', 'A:none', 'A:none'],
           `conflicting/conditional/orchestrator/neon models must fail closed: ${JSON.stringify(rules77.modelParse.conflicts)}`
@@ -29787,6 +29802,7 @@ async function main() {
             bars: bars.length,
             turn: bars[0]?.getAttribute('data-grouping-turn') || '',
             labels: btns.map((b) => (b.textContent || '').trim()),
+            badges: btns.filter((b) => b.querySelector('.turn-grouping-model')).length,
             aria: btns[0]?.getAttribute('aria-label') || '',
             title: btns.some((b) => b.hasAttribute('title')),
             xss: Boolean(window.__XSS77)
@@ -29798,6 +29814,7 @@ async function main() {
             bars: 1,
             turn: 'a77-1',
             labels: ['Session A · #2 + #3', 'Session B · #1'],
+            badges: 0,
             aria: 'Open a new linked session to build #2 and #3, with the text typed in',
             title: false,
             xss: false
@@ -29945,17 +29962,99 @@ async function main() {
         const modBar77 = await evalJs(`(() => {
           const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn'));
           return {
-            labels: btns.map((b) => (b.textContent || '').trim()),
+            lbls: btns.map((b) => (b.querySelector('.turn-grouping-lbl')?.textContent || '').trim()),
+            badges: btns.map((b) => (b.querySelector('.turn-grouping-model')?.textContent || '').trim()),
+            texts: btns.map((b) => (b.textContent || '').replace(/\\s+/g, ' ').trim()),
+            ariaHidden: btns.map((b) => b.querySelector('.turn-grouping-model')?.getAttribute('aria-hidden') || ''),
+            badgeRects: btns.map((b) => {
+              const r = b.querySelector('.turn-grouping-model')?.getBoundingClientRect();
+              return r ? { w: r.width, h: r.height } : null;
+            }),
             tips: btns.map((b) => b.getAttribute('data-micro-tip') || ''),
             arias: btns.map((b) => b.getAttribute('aria-label') || '')
           };
         })()`);
-        assert.deepStrictEqual(modBar77.labels, ['Session A · #1', 'Session B · #2 + #3', 'Session C · #4']);
+        assert.deepStrictEqual(modBar77.lbls, ['Session A · #1', 'Session B · #2 + #3', 'Session C · #4']);
+        assert.deepStrictEqual(modBar77.badges, ['Carbon', 'Opus 5.5', 'Fable 5.2']);
+        assert.deepStrictEqual(modBar77.texts, ['Session A · #1 Carbon', 'Session B · #2 + #3 Opus 5.5', 'Session C · #4 Fable 5.2']);
+        assert.deepStrictEqual(modBar77.ariaHidden, ['true', 'true', 'true']);
+        assert.ok(modBar77.badgeRects.every((r) => r && r.w > 20 && r.h >= 16), `model badge geometry: ${JSON.stringify(modBar77.badgeRects)}`);
         assert.ok(modBar77.tips[0].includes('Carbon High') && modBar77.tips[1].includes('Opus 5.5 Extra High') && modBar77.tips[2].includes('Fable 5.2 High'), JSON.stringify(modBar77));
         assert.ok(modBar77.arias[0].includes('on Carbon High') && modBar77.arias[1].includes('on Opus 5.5 Extra High') && modBar77.arias[2].includes('on Fable 5.2 High'), JSON.stringify(modBar77));
 
-        // Tap Session A (Carbon High) -> opens new-antigravity on Gemini 4 Carbon (High) without touching global defaults
-        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        if (process.env.THEO_GROUPING_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotDeskBadges = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-badges-desktop.png'), Buffer.from(shotDeskBadges.data, 'base64'));
+        }
+
+        // Phone geometry with model badges inside unstarted grouping buttons (12..378 px column, no overflow)
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await waitCond77(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).filter((b) => b.getClientRects().length > 0).length === 3`, 'phone badged buttons');
+        const mobBadge77 = await evalJs(`(() => {
+          const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).filter((b) => b.getClientRects().length > 0);
+          const rects = btns.map((b) => b.getBoundingClientRect());
+          const badgeFits = btns.every((b) => {
+            const br = b.getBoundingClientRect();
+            const mr = b.querySelector('.turn-grouping-model')?.getBoundingClientRect();
+            return mr && mr.width > 0 && mr.left >= br.left && mr.right <= br.right + 0.5;
+          });
+          return {
+            n: rects.length,
+            left: Math.min(...rects.map((r) => r.left)),
+            right: Math.max(...rects.map((r) => r.right)),
+            badgeFits,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mobBadge77.n === 3 && mobBadge77.left >= 12 && mobBadge77.right <= 378 && mobBadge77.badgeFits && !mobBadge77.overflow, `phone badged grouping bar bounds: ${JSON.stringify(mobBadge77)}`);
+        if (process.env.THEO_GROUPING_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotMobBadges = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-badges-phone.png'), Buffer.from(shotMobBadges.data, 'base64'));
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 3`, 'desktop badged buttons restored');
+
+        // Sent and started states omit .turn-grouping-model; returning to unstarted restores it in place
+        await evalJs(`(() => {
+          const k0 = window.__theoGrouping.startKeyOf(document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-grouping-key'));
+          localStorage.setItem('theo_grouping_held_v1', JSON.stringify([{ draftId: 'draft-new-77m', cmdId: 'cmd-77m', mode: 'cloud', keys: [{ key: k0, provider: 'antigravity' }], at: Date.now() }]));
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-grouping-state') === 'sent'`, 'sent state omits model badge');
+        const sentBadge77 = await evalJs(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).map((b) => ({ state: b.getAttribute('data-grouping-state'), badge: b.querySelector('.turn-grouping-model')?.textContent?.trim() || null }))`);
+        assert.deepStrictEqual(sentBadge77, [
+          { state: 'sent', badge: null },
+          { state: 'new', badge: 'Opus 5.5' },
+          { state: 'new', badge: 'Fable 5.2' }
+        ], JSON.stringify(sentBadge77));
+
+        await evalJs(`(() => {
+          const k0 = window.__theoGrouping.startKeyOf(document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-grouping-key'));
+          localStorage.removeItem('theo_grouping_held_v1');
+          localStorage.setItem('theo_grouping_starts_v1', JSON.stringify({ v: 1, items: { [k0]: { threadId: 'g77-root', provider: 'antigravity', at: Date.now() } } }));
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-grouping-state') === 'started'`, 'started state omits model badge');
+        const startedBadge77 = await evalJs(`document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.querySelector('.turn-grouping-model')`);
+        assert.strictEqual(startedBadge77, null, 'started grouping button must not render model badge');
+
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_grouping_starts_v1');
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-grouping-state') === 'new' && document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.querySelector('.turn-grouping-model')?.textContent?.trim() === 'Carbon'`, 'restored unstarted state shows Carbon badge');
+
+        // Tap Session A directly on .turn-grouping-model -> opens new-antigravity on Gemini 4 Carbon (High) without touching global defaults
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.querySelector('.turn-grouping-model')?.click(); return true; })()`);
         await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'Session A Carbon High pill');
         const modA77 = await evalJs(`(() => {
           const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');

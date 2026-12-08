@@ -10553,7 +10553,7 @@
       spec = { provider: 'antigravity', family: 'hydrogen', modelId: 'gemini-4-hydrogen', customModel: 'Gemini 4 Hydrogen', effort: eff || 'high', famName: 'Hydrogen' };
     } else if (/^(?:flash|3\.8 flash|flash 3\.8|gemini flash|gemini 3\.8 flash|gemini flash 3\.8)$/.test(core)) {
       const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
-      spec = { provider: 'antigravity', family: 'flash', modelId: 'gemini-3.8-flash', customModel: 'Gemini 3.8 Flash', effort: finEff, famName: 'Gemini 3.8 Flash' };
+      spec = { provider: 'antigravity', family: 'flash', modelId: 'gemini-3.8-flash', customModel: 'Gemini 3.8 Flash', effort: finEff, famName: 'Gemini 3.8 Flash', badgeName: '3.8 Flash' };
     } else if (/^(?:opus|opus 5\.5)$/.test(core)) {
       spec = { provider: 'claude', family: 'opus-5-5', modelId: 'claude-opus-5-5', customModel: 'Claude Opus 5.5', effort: eff || 'xhigh', famName: 'Opus 5.5' };
     } else if (core === 'opus 4.7') {
@@ -10584,6 +10584,7 @@
       modelId: spec.modelId,
       customModel: spec.customModel,
       effort: spec.effort,
+      shortLabel: spec.badgeName || spec.famName,
       label: `${spec.famName} ${effLabel}`
     };
   }
@@ -11801,12 +11802,14 @@
       return `<button type="button" class="turn-grouping-btn is-started" data-grouping-key="${S.esc(key)}" data-grouping-state="started" data-ide-open-session="${S.esc(started.threadId)}" data-session-prov="${S.esc(started.provider)}" data-micro-tip="Already started: open that session" aria-label="${S.esc(aria)}">${GROUPING_CHECK_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
     }
     const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
+    const modBadge = sess.model?.shortLabel || '';
+    const modHtml = modBadge ? ` <span class="turn-grouping-model" aria-hidden="true">${S.esc(modBadge)}</span>` : '';
     const modClause = sess.model?.label ? ` on ${sess.model.label}` : '';
     const tip = sess.model?.label
       ? `New linked session on ${sess.model.label} with this text typed in`
       : 'New linked session with this text typed in';
     const aria = `Open a new linked session${modClause} to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(names)}, with the text typed in`;
-    return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="${S.esc(tip)}" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+    return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="${S.esc(tip)}" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span>${modHtml}</button>`;
   }
 
   // The row of buttons under a finished reply that ends with a grouping line, or ''.
