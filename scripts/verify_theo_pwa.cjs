@@ -31734,6 +31734,245 @@ async function main() {
       }
     }
 
+    // Adversarial #82: Phase 2 standby account notice (hidden on 1/1, 2/2, and 2/0; visible on 2/1 and 1/2 across
+    // desktop sidebar + mobile Pulse with + Add pre-selecting missing provider) + Idea #2 parityDue cards
+    // (deduplicated across 2 online hosts, blocking overdue styling, zero overflow on mobile Pulse).
+    {
+      const now79 = Date.now();
+      const parityDueSample79 = {
+        dueCount: 1,
+        overdueCount: 0,
+        gapCount: 1,
+        reviewCount: 0,
+        minDays: 6,
+        blocking: false,
+        headline: '1 gap due in 6 days',
+        digestLine: 'Parity: 1 gap due in 6 days',
+        items: [
+          {
+            key: 'release_mark_in_chat',
+            provider: 'antigravity',
+            kind: 'gap',
+            date: '2026-12-14',
+            days: 6,
+            label: 'release_mark_in_chat (Antigravity) · due in 6 days (2026-12-14)'
+          }
+        ]
+      };
+      const mkAcct79 = (prov, email, active = false) => ({
+        id: `${prov}:${email}`,
+        provider: prov,
+        active,
+        nickname: email.split('@')[0],
+        account: { available: true, email, plan: prov === 'claude' ? 'Claude Max' : 'Google AI Ultra' },
+        usage: {
+          limits: [
+            { label: 'Session (5hr)', pct: 18, usedPercent: 18, reset: now79 + 3600000 },
+            { label: 'Weekly (7 day)', pct: 32, usedPercent: 32, reset: now79 + 86400000 }
+          ]
+        }
+      });
+      const buildState79 = ({ agyList, claudeList, includeParity = true }) => ({
+        generatedAt: now79,
+        device: { id: 'pc79-a', name: 'HostA', role: 'host' },
+        devices: [
+          {
+            id: 'pc79-a',
+            name: 'HostA',
+            online: true,
+            local: true,
+            sessionCount: 1,
+            lastSeen: now79,
+            ...(includeParity ? { hostHealth: { parityDue: parityDueSample79 } } : {})
+          },
+          {
+            id: 'pc79-b',
+            name: 'HostB',
+            online: true,
+            local: false,
+            sessionCount: 0,
+            lastSeen: now79,
+            ...(includeParity ? { hostHealth: { parityDue: parityDueSample79 } } : {})
+          }
+        ],
+        ...(includeParity ? { parityDue: parityDueSample79 } : {}),
+        providers: {
+          antigravity: { signedIn: agyList.length > 0, accounts: agyList },
+          claude: { signedIn: claudeList.length > 0, accounts: claudeList }
+        },
+        groups: [],
+        workspaces: [{ id: 'ws-theo', name: 'theo', path: 'c:\\bhfirms\\theo', branch: 'main', dirtyCount: 0 }],
+        approvals: [],
+        rows: [
+          {
+            id: '7900aaaa-0000-4000-8000-000000000001',
+            title: 'Standby Notice Check',
+            provider: 'antigravity',
+            status: 'completed',
+            updatedAt: Math.floor(now79 / 1000) - 60,
+            lastWorkedAt: now79 - 60000
+          }
+        ]
+      });
+      const seed79 = async ({ snap, tab = 'chat', width = 1440, height = 900 }) => {
+        await cdp.send(
+          'Emulation.setDeviceMetricsOverride',
+          { width, height, deviceScaleFactor: 1, mobile: width <= 640 },
+          sessionId
+        );
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: ${JSON.stringify(tab)},
+            composerMode: 'reply',
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false,
+            edgeAccessKey: 'a'.repeat(64),
+            edgeRelayUrl: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws'
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 550));
+      };
+      try {
+        // 1/1 -> hidden everywhere, parityDue deduplicated to 1 card on desktop
+        await seed79({
+          snap: buildState79({
+            agyList: [mkAcct79('antigravity', 'agy1@example.com', true)],
+            claudeList: [mkAcct79('claude', 'cl1@example.com', true)]
+          }),
+          tab: 'chat',
+          width: 1440,
+          height: 900
+        });
+        const res11 = await evalJs(`(() => ({
+          sideHidden: document.getElementById('ide-acct-standby-note')?.hidden,
+          parityCards: document.querySelectorAll('#ide-host-health-stack [data-health-kind="parity-due"]').length,
+          parityHead: document.querySelector('#ide-host-health-stack [data-health-kind="parity-due"] .ide-health-head')?.textContent?.trim() || ''
+        }))()`);
+        assert.strictEqual(res11.sideHidden, true, '1/1 accounts must hide sidebar standby notice');
+        assert.strictEqual(res11.parityCards, 1, 'parityDue must render once even with 2 online hosts');
+        assert.ok(/1 gap due in 6 days/.test(res11.parityHead), res11.parityHead);
+
+        // 2 Antigravity / 1 Claude -> "Claude has no standby account" + "+ Add" opens Claude tray
+        await seed79({
+          snap: buildState79({
+            agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
+            claudeList: [mkAcct79('claude', 'cl1@example.com', true)]
+          }),
+          tab: 'chat',
+          width: 1440,
+          height: 900
+        });
+        const res21 = await evalJs(`(() => {
+          const el = document.getElementById('ide-acct-standby-note');
+          const btn = el?.querySelector('[data-account-add-remote]');
+          if (btn) btn.click();
+          const clBtn = document.querySelector('#ide-add-account-tray [data-add-tray-prov="claude"]');
+          const clSelected = Boolean(clBtn?.classList?.contains('active'));
+          document.querySelector('#ide-add-account-tray [data-add-tray-cancel]')?.click();
+          return {
+            hidden: el?.hidden,
+            text: el?.textContent?.trim() || '',
+            addProv: btn?.getAttribute('data-account-add-remote') || '',
+            claudeSelected: clSelected
+          };
+        })()`);
+        assert.strictEqual(res21.hidden, false, '2/1 accounts must show standby notice');
+        assert.ok(/Claude has no standby account/.test(res21.text), res21.text);
+        assert.strictEqual(res21.addProv, 'claude');
+        assert.strictEqual(res21.claudeSelected, true, '+ Add on standby notice must pre-select Claude');
+
+        // 2/2 and 2/0 must hide standby notice on desktop sidebar
+        await seed79({
+          snap: buildState79({
+            agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
+            claudeList: [mkAcct79('claude', 'cl1@example.com', true), mkAcct79('claude', 'cl2@example.com', false)]
+          }),
+          tab: 'chat',
+          width: 1440,
+          height: 900
+        });
+        assert.strictEqual(await evalJs(`document.getElementById('ide-acct-standby-note')?.hidden`), true, '2/2 accounts must hide standby notice');
+        await seed79({
+          snap: buildState79({
+            agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
+            claudeList: []
+          }),
+          tab: 'chat',
+          width: 1440,
+          height: 900
+        });
+        assert.strictEqual(await evalJs(`document.getElementById('ide-acct-standby-note')?.hidden`), true, '2/0 accounts must hide standby notice');
+
+        // 1 Antigravity / 2 Claude on mobile Pulse + blocking overdue parityDue styling -> 0px overflow
+        const blockingSnap = buildState79({
+          agyList: [mkAcct79('antigravity', 'agy1@example.com', true)],
+          claudeList: [mkAcct79('claude', 'cl1@example.com', true), mkAcct79('claude', 'cl2@example.com', false)],
+          includeParity: false
+        });
+        blockingSnap.parityDue = {
+          dueCount: 1,
+          overdueCount: 1,
+          gapCount: 1,
+          reviewCount: 0,
+          minDays: -2,
+          blocking: true,
+          headline: '1 gap overdue by 2 days',
+          digestLine: 'Parity: 1 gap overdue by 2 days (blocking releases)',
+          items: [
+            {
+              key: 'release_mark_in_chat',
+              provider: 'antigravity',
+              kind: 'gap',
+              date: '2026-12-06',
+              days: -2,
+              label: 'release_mark_in_chat (Antigravity) · overdue by 2 days (2026-12-06)'
+            }
+          ]
+        };
+        await seed79({
+          snap: blockingSnap,
+          tab: 'pulse',
+          width: 390,
+          height: 844
+        });
+        const resMobile12 = await evalJs(`(() => ({
+          standbyHidden: document.getElementById('pulse-standby-note')?.hidden,
+          standbyText: document.getElementById('pulse-standby-note')?.textContent?.trim() || '',
+          parityText: document.getElementById('pulse-parity-due-card')?.textContent?.trim() || '',
+          parityCrit: document.getElementById('pulse-parity-due-card')?.classList?.contains('is-off') || false,
+          overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+        }))()`);
+        assert.strictEqual(resMobile12.standbyHidden, false, '1/2 accounts must show Pulse standby notice');
+        assert.ok(/Antigravity has no standby account/.test(resMobile12.standbyText), resMobile12.standbyText);
+        assert.ok(/1 gap overdue by 2 days/.test(resMobile12.parityText), resMobile12.parityText);
+        assert.strictEqual(resMobile12.parityCrit, true, 'Overdue parityDue must render is-off alert styling on Pulse');
+        assert.strictEqual(resMobile12.overflowPx, 0, 'Mobile Pulse with standby + parity card must have 0px horizontal overflow');
+
+        console.log('[PASS] Adversarial #82: Phase 2 standby account notice (1/1, 2/2 & 2/0 hidden, 2/1 & 1/2 across sidebar + Pulse + Add pre-select) & Idea #2 parityDue cards verified!');
+      } finally {
+        await cdp.send(
+          'Emulation.setDeviceMetricsOverride',
+          { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
+          sessionId
+        ).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

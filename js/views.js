@@ -669,6 +669,83 @@
     }
   }
 
+  function computeProviderStandbyNotice(counts) {
+    const agyCount = Number(counts?.antigravity || 0);
+    const claudeCount = Number(counts?.claude || 0);
+    if (!(agyCount >= 1 && claudeCount >= 1)) return null;
+    if (agyCount >= 2 && claudeCount === 1) {
+      return {
+        missingProvider: /*parity:provider_standby_notice*/ 'claude',
+        missingLabel: 'Claude Code',
+        shortLabel: 'Claude',
+        otherLabel: 'Antigravity',
+        headline: 'Claude has no standby account',
+        detail: 'Limits wait for reset while Antigravity can switch.'
+      };
+    }
+    if (claudeCount >= 2 && agyCount === 1) {
+      return {
+        missingProvider: /*parity:provider_standby_notice*/ 'antigravity',
+        missingLabel: 'Antigravity',
+        shortLabel: 'Antigravity',
+        otherLabel: 'Claude Code',
+        headline: 'Antigravity has no standby account',
+        detail: 'Limits wait for reset while Claude Code can switch.'
+      };
+    }
+    return null;
+  }
+
+  function resolveFleetParityDue() {
+    const candidates = [];
+    if (S.appState?.parityDue && Number(S.appState.parityDue.dueCount || 0) > 0) {
+      candidates.push(S.appState.parityDue);
+    }
+    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
+    for (const d of fleet) {
+      if (!d || (!d.online && !d.local)) continue;
+      const pd = d.hostHealth?.parityDue;
+      if (pd && Number(pd.dueCount || 0) > 0) candidates.push(pd);
+    }
+    if (!candidates.length) return null;
+    candidates.sort(
+      (a, b) =>
+        Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) ||
+        Number(a.minDays ?? 999) - Number(b.minDays ?? 999) ||
+        Number(b.dueCount || 0) - Number(a.dueCount || 0)
+    );
+    return candidates[0];
+  }
+
+  function renderPulseParityDueCardHtml() {
+    const pd = resolveFleetParityDue();
+    if (!pd || !Number(pd.dueCount || 0)) return '';
+    const items = Array.isArray(pd.items) ? pd.items : [];
+    const tone = pd.blocking ? 'is-off' : 'is-partial';
+    const itemsHtml = items
+      .slice(0, 4)
+      .map(
+        (it) =>
+          `<div class="ide-bg-row ide-rl-row ${it.days < 0 ? 'is-left' : 'is-amber'}">`
+          + `<span class="ide-bg-copy"><span class="ide-bg-title">${S.esc(it.key || 'Parity item')}</span>`
+          + `<span class="ide-bg-sub">${S.esc(it.label || it.date || '')}</span></span>`
+          + `<span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(it.date || '')}</span></span>`
+          + `</div>`
+      )
+      .join('');
+    return `
+      <div class="pwa-ready-card pulse-release-card pulse-parity-due-card ${tone}" id="pulse-parity-due-card">
+        <div class="pwa-ready-head">
+          <span class="pwa-ready-head-main">
+            <span class="pwa-ready-title">Parity · ${S.esc(pd.headline)}</span>
+            <span class="meta-timestamp">Releases block once a due date passes.</span>
+          </span>
+        </div>
+        ${itemsHtml ? `<div class="pwa-ready-body">${itemsHtml}</div>` : ''}
+      </div>
+    `;
+  }
+
   function renderPulseNotifBannerHtml() {
     const migHtml = S.renderTheoMigrationBannerHtml();
     if (
@@ -679,7 +756,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -1852,15 +1929,35 @@
         : 'Live telemetry';
     }
     if (quotaGrid && !(S.activeInlineAcctEdit && document.activeElement && quotaGrid.contains(document.activeElement) && document.activeElement.matches('.ide-acct-inline-edit'))) {
-      const { ordered, sameProvCounts } = getOrderedPulseQuotaCards();
-      quotaGrid.innerHTML = ordered
-        .map(({ acct, provKey }, index) =>
-          renderQuotaCardHtml(acct, provKey, sameProvCounts[provKey] || 1, {
-            index,
-            totalCards: ordered.length
-          })
-        )
-        .join('');
+      const { ordered } = getOrderedPulseQuotaCards();
+      const signedInCounts = { antigravity: 0, claude: 0 };
+      const htmlCards = ordered.map(({ acct, provKey }, index) => {
+        if (isSignedInQuotaCard(acct)) {
+          if (/*parity:provider_standby_notice*/ provKey === 'claude') signedInCounts.claude += 1;
+          else signedInCounts.antigravity += 1;
+        }
+        const sameCnt = ordered.filter((x) => x.provKey === provKey).length;
+        return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
+          index,
+          totalCards: ordered.length
+        });
+      });
+      quotaGrid.innerHTML = htmlCards.join('');
+      const standbyEl = S.$('pulse-standby-note');
+      if (standbyEl) {
+        const notice = computeProviderStandbyNotice(signedInCounts);
+        if (!notice) {
+          standbyEl.hidden = true;
+          S.domPatch.setHtml(standbyEl, '');
+        } else {
+          standbyEl.hidden = false;
+          S.domPatch.setHtml(
+            standbyEl,
+            `<span class="pulse-standby-copy"><strong>${S.esc(notice.headline)}</strong> <span class="meta-timestamp">${S.esc(notice.detail)}</span></span>`
+            + `<button type="button" class="quota-add-btn" data-account-add-remote="${notice.missingProvider}">+ Add ${S.esc(notice.shortLabel)}</button>`
+          );
+        }
+      }
     }
 
     // Repo Quick Launchers
@@ -4427,6 +4524,8 @@
     cancelSingleBgTask,
     closeCommandPalette,
     closeNotifModal,
+    computeProviderStandbyNotice,
+    resolveFleetParityDue,
     fetchBgTaskLiveLog,
     getBgTaskPeek,
     formatGitDiffHtml,

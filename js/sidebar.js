@@ -2012,6 +2012,24 @@
       }
     }
 
+    const parityDue = S.resolveFleetParityDue?.();
+    if (parityDue && Number(parityDue.dueCount || 0) > 0) {
+      const itemsText = (Array.isArray(parityDue.items) ? parityDue.items : [])
+        .slice(0, 2)
+        .map((it) => it.label || it.key)
+        .filter(Boolean)
+        .join(' · ');
+      const toneCls = parityDue.blocking ? 'is-crit' : Number(parityDue.minDays) <= 3 ? '' : 'is-info';
+      cards.push(`
+        <div class="ide-health-card ${toneCls}" data-health-kind="parity-due">
+          <div class="ide-health-head">
+            <span>Parity · ${S.esc(parityDue.headline)}</span>
+          </div>
+          <div class="ide-health-sub">${S.esc(itemsText ? `${itemsText} · Releases block once a due date passes.` : 'Releases block once a due date passes.')}</div>
+        </div>
+      `);
+    }
+
     if (cards.length === 0) {
       stackEl.hidden = true;
       stackEl.innerHTML = '';
@@ -2019,6 +2037,33 @@
       stackEl.hidden = false;
       stackEl.innerHTML = cards.join('');
     }
+  }
+
+  function syncAccountStandbyNotice(signedInCards) {
+    const el = S.$('ide-acct-standby-note');
+    if (!el) return;
+    const counts = { antigravity: 0, claude: 0 };
+    for (const entry of Array.isArray(signedInCards) ? signedInCards : []) {
+      if (/*parity:provider_standby_notice*/ entry?.provKey === 'claude') counts.claude += 1;
+      else if (entry?.provKey) counts.antigravity += 1;
+    }
+    const notice = S.computeProviderStandbyNotice?.(counts) || null;
+    if (!notice) {
+      el.hidden = true;
+      el.dataset.sig = '';
+      S.domPatch.setHtml(el, '');
+      return;
+    }
+    const sig = `${notice.missingProvider}:${notice.headline}`;
+    el.hidden = false;
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    const tip = `${notice.detail} Use + Add to pair a backup.`;
+    S.domPatch.setHtml(
+      el,
+      `<span class="ide-acct-standby-copy" data-micro-tip="${S.esc(tip)}">${S.esc(notice.headline)}</span>`
+      + `<button type="button" class="ide-link-pill ide-acct-standby-btn" data-account-add-remote="${notice.missingProvider}" data-micro-tip="Add a standby ${S.esc(notice.missingLabel)} account">+ Add</button>`
+    );
   }
 
   function finishIdeInlineRename(commit = true) {
@@ -5547,6 +5592,7 @@
         create: () => document.createElement('div'),
         update: (el, entry) => S.domPatch.setOuterHtml(el, cardHtmlFor(entry, ordered.indexOf(entry)).trim())
       });
+      syncAccountStandbyNotice(signedInCards);
     } else if (side3pPill) {
       side3pPill.hidden = !(has3pSide || hide3pSide);
       side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
@@ -7363,6 +7409,7 @@
     renderCollapsedGroupWorkingBadgeHtml,
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,
+    syncAccountStandbyNotice,
     renderIdeSidebar,
     renderLinkParentModalList,
     reorderSessionGroup,

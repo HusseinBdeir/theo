@@ -20218,6 +20218,68 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
 }
 
+/* Provider standby notice (Phase 2) & parity due card (Idea #2) */
+.ide-acct-standby-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 6px 1px;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.ide-acct-standby-note[hidden],
+.pulse-standby-note[hidden] {
+  display: none;
+}
+
+.ide-acct-standby-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-acct-standby-btn {
+  flex-shrink: 0;
+}
+
+.pulse-standby-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.pulse-standby-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pulse-standby-copy strong {
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+.pulse-parity-due-card .pwa-ready-head {
+  cursor: default;
+}
+
 /* 3. Needs you: one 26 px row, the door to the Inbox. */
 .ide-needs-you-row {
   display: flex;

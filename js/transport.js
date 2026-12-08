@@ -700,6 +700,36 @@
     }
     const skipMsg = clip(raw.skipMessage || raw.bridge?.skipMessage || raw.bridge?.patchSkipNotice, 360);
     if (skipMsg) out.skipMessage = skipMsg;
+    if (raw.parityDue && typeof raw.parityDue === 'object' && !Array.isArray(raw.parityDue)) {
+      const pd = raw.parityDue;
+      const dueCount = Math.max(0, Math.floor(Number(pd.dueCount || 0) || 0));
+      const headline = clip(pd.headline, 120);
+      if (dueCount > 0 && headline) {
+        out.parityDue = {
+          dueCount,
+          overdueCount: Math.max(0, Math.floor(Number(pd.overdueCount || 0) || 0)),
+          gapCount: Math.max(0, Math.floor(Number(pd.gapCount || 0) || 0)),
+          reviewCount: Math.max(0, Math.floor(Number(pd.reviewCount || 0) || 0)),
+          minDays: Number.isFinite(Number(pd.minDays)) ? Math.trunc(Number(pd.minDays)) : 0,
+          blocking: Boolean(pd.blocking),
+          headline,
+          digestLine: clip(pd.digestLine || `Parity: ${headline}`, 160),
+          items: Array.isArray(pd.items)
+            ? pd.items
+                .filter((it) => it && typeof it === 'object' && it.key)
+                .slice(0, 6)
+                .map((it) => ({
+                  key: clip(it.key, 64),
+                  provider: it.provider === 'claude' ? 'claude' : 'antigravity',
+                  kind: it.kind === 'review' ? 'review' : 'gap',
+                  date: clip(it.date, 16),
+                  days: Math.trunc(Number(it.days || 0) || 0),
+                  label: clip(it.label, 160)
+                }))
+            : []
+        };
+      }
+    }
     if (raw.attachFailed || raw.bridge?.attachFailed) {
       out.attachFailed = true;
       out.bridgeMessage = clip(raw.bridgeMessage || raw.bridge?.message, 280);
