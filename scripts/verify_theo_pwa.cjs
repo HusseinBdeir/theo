@@ -29527,18 +29527,18 @@ async function main() {
             return { r: brief(r), ms: performance.now() - t0 };
           };
           const hostileText = [
-            '1. a\\n\\nRecommended grouping: ideas ' + '1 and '.repeat(190) + '1x',
+            '1. a\\n\\nRecommended grouping: Session A = ideas ' + '1 and '.repeat(185) + '1x',
             '## Phase 1a: x\\n\\nRecommended grouping: Session A = Phase ' + '1a and '.repeat(160) + 'x',
-            '1. a\\n2. b\\n\\nRecommended grouping: #1 alone. ' + 'give to a '.repeat(110),
+            '1. a\\n2. b\\n\\nRecommended grouping: Session A = #1 alone, ' + 'give to a '.repeat(110),
             '| a | b |\\n|---|---|\\n' + '| 1 | y |\\n'.repeat(400) + '\\nRecommended grouping: Session A = Phase 1.',
             '1. x\\n'.repeat(390) + '\\nRecommended grouping: Session A = ' + '#1 + '.repeat(230) + '#2'
           ];
           const hostile = hostileText.map(timed);
           const hostileLineMax = Math.max(...hostileText.map((t) => Math.max(...t.split('\\n').map((l) => l.length))));
           const twins = [
-            timed('1. a\\n\\nRecommended grouping: ideas 1 and 1').r,
+            timed('1. a\\n\\nRecommended grouping: Session A = ideas 1 and 1').r,
             timed('## Phase 1a: x\\n\\nRecommended grouping: Session A = Phase 1a').r,
-            timed('1. a\\n2. b\\n\\nRecommended grouping: #1 alone. Give #2 to the a session.').r,
+            timed('1. a\\n2. b\\n\\nRecommended grouping: Session A = #1 alone, give #2 to the a session.').r,
             timed('| # | Phase |\\n|---|---|\\n| 1 | y |\\n\\nRecommended grouping: Session A = Phase 1.').r
           ];
           return {
@@ -29589,6 +29589,19 @@ async function main() {
               'Session A = #2 + #3, #1 in Session B. Session B = #1.',
               'Session A = #2 + #3 on Carbon High. Session B = #1 alone on Opus 5.5 Extra High.'
             ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
+            // Red-team round 4: "and #1 in its own session" and a parked or deferred session get no button.
+            r4: [
+              'Session A = #2 + #3 and #1 in its own session.',
+              'Session A = #2 + #3 and #1 in another session.',
+              'Session A = #2 + #3 and #1 in Session B.',
+              'Session A = #2 + #3. Session C = #4, which we park.',
+              "Session A = #2 + #3. Session C = #4 which waits for the owner's call.",
+              'Session A = #2 + #3. Session C = #4 as it can wait.',
+              'Session A = #2 + #3, put #4 on the side.',
+              'Session B = #1 alone, #4 for another week.',
+              'Session A = #2 + #3 side by side. Session B = #1 alone.',
+              '#2 + #3 together; #4 when there is time.'
+            ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
             hostileLineMax,
             hostile: hostile.map((h) => h.r),
             hostileMs: hostile.map((h) => Math.round(h.ms)),
@@ -29605,8 +29618,9 @@ async function main() {
             prose: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping is a new line.'))
           };
         })()`);
-        assert.strictEqual(rules77.freeForm, '(A)=#1+#2 | (B)=#3', JSON.stringify(rules77));
-        assert.strictEqual(rules77.separately, '(A)=#1 | (B)=#2', JSON.stringify(rules77));
+        // Round 4: buttons come only from labelled sessions (the form Hard Rule 18 writes); free prose gets none.
+        assert.strictEqual(rules77.freeForm, null, JSON.stringify(rules77));
+        assert.strictEqual(rules77.separately, null, JSON.stringify(rules77));
         assert.strictEqual(rules77.phases, 'A=Phase 0 | B=Phase 1', JSON.stringify(rules77));
         assert.strictEqual(rules77.nextLines, 'A=#1 | B=#2', JSON.stringify(rules77));
         assert.strictEqual(rules77.missing, 'B=#2', 'a session naming an idea the reply does not hold gets no button');
@@ -29625,12 +29639,12 @@ async function main() {
         assert.deepStrictEqual(rules77.unitsText, ['Billing\nDo billing.', 'Reports\nDo reports.'], 'a phase heading wins over a status line; a section ends at a title');
         assert.strictEqual(rules77.commaPark, 'A=#2+#3 | B=#1', 'park #4 after a comma stays out');
         assert.strictEqual(rules77.notSep, 'A=#1+#2', '"but not #3" stays out');
-        assert.strictEqual(rules77.later, 'A=#1+#2', '"#3 next week" stays out');
+        assert.strictEqual(rules77.later, null, '"#3 next week" inside the session makes it unclear');
         assert.strictEqual(rules77.except, null, '"everything except #4" names nothing to build');
         assert.strictEqual(rules77.parkWhole, 'A=#2+#3', '"otherwise park" keeps that session out');
         assert.strictEqual(rules77.range, null, 'a range is not read');
         assert.strictEqual(rules77.allOnes, null, '"1. 1. 1." numbers nothing for sure');
-        assert.strictEqual(rules77.togetherAlone, '(A)=#2+#3 | (B)=#1', '"together, ... alone" is two sessions');
+        assert.strictEqual(rules77.togetherAlone, null, 'free prose gets no buttons');
         assert.strictEqual(rules77.parenLabels, 'A=#2+#3 | B=#1', JSON.stringify(rules77));
         assert.strictEqual(rules77.unreadable, null, 'session labels the rule cannot read show no buttons');
         assert.strictEqual(rules77.inSession, null, '"in the Phase 6 session" hands the work to that session');
@@ -29640,18 +29654,24 @@ async function main() {
         assert.strictEqual(rules77.canWait, 'A=#2+#3', '"#1 can wait" stays out');
         assert.strictEqual(rules77.onlyIf, 'A=#2+#3', '"#4 only if time allows" stays out');
         assert.strictEqual(rules77.noteParks, 'B=#1', 'a note parking one of its own ideas makes the session unclear');
-        assert.strictEqual(rules77.freeNowNext, '(A)=#2+#3 | (B)=#1', '"now, ... next" is two sessions');
-        assert.strictEqual(rules77.freeThen, '(A)=#2+#3 | (B)=#1', '", then" is two sessions');
-        assert.strictEqual(rules77.listComma, '(A)=#1 | (B)=#2+#3+#4', 'a list comma joins a plain list');
+        assert.strictEqual(rules77.freeNowNext, null, 'free prose gets no buttons');
+        assert.strictEqual(rules77.freeThen, null, 'free prose gets no buttons');
+        assert.strictEqual(rules77.listComma, null, 'free prose gets no buttons');
         assert.strictEqual(rules77.ideasNoIntro, null, 'two lists hold the ideas and the nearest is not introduced as ideas');
         assert.deepStrictEqual(
           rules77.r3,
-          ['B=#1', null, null, null, 'A=#2+#3', null, null, null, '(A)=#2+#3', '(A)=#1+#2', null, 'A=#2+#3 | B=#1', 'A=#2+#3 | B=#1'],
+          ['B=#1', null, null, null, null, null, null, null, null, null, null, 'A=#2+#3 | B=#1', 'A=#2+#3 | B=#1'],
           `round-3 wording: ${JSON.stringify(rules77.r3)}`
         );
         assert.ok(rules77.hostileLineMax < 1200, `hostile payloads must stay inside the 1,200-character line limit: ${rules77.hostileLineMax}`);
-        assert.deepStrictEqual(rules77.twins, ['(A)=#1', 'A=Phase 1a', '(A)=#1', 'A=Phase 1'], 'the hostile shapes parse when short');
-        assert.strictEqual(rules77.hostile[2], '(A)=#1', 'the long give-to payload is read (its first clause parses)');
+        // The give-to twin proves the hand-off rule ran: the same shape naming a session is refused.
+        assert.deepStrictEqual(rules77.twins, ['A=#1', 'A=Phase 1a', null, 'A=Phase 1'], 'the hostile shapes parse when short');
+        assert.strictEqual(rules77.hostile[2], 'A=#1', 'the long give-to payload is read inside its session');
+        assert.deepStrictEqual(
+          rules77.r4,
+          [null, null, null, 'A=#2+#3', 'A=#2+#3', 'A=#2+#3', null, null, 'A=#2+#3 | B=#1', null],
+          `round-4 wording: ${JSON.stringify(rules77.r4)}`
+        );
         assert.ok(rules77.hostileMs.every((ms) => ms < 100) && rules77.ms < 250, `hostile grouping text must stay linear: ${JSON.stringify(rules77.hostileMs)}`);
 
         // 2. The reply shows one bar with two buttons; the quoted example and the user's own text show none.
