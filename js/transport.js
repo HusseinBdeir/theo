@@ -1432,6 +1432,41 @@
     return best;
   }
 
+  // Release pills are decided by the hosts (owner 2026-12-08, theo-hub compat/release-marks.cjs): each row a host
+  // sends carries its `releaseMark`, and the merged row's own copy may come from any host. A PC knows the auto-wake
+  // state of its own sessions only, so a row shows the pill decided by the PC the session lives on while that PC is
+  // online and reaches the release room; otherwise the pill of the host whose release line is shown (`bestDevId`);
+  // otherwise its own PC's, if online; otherwise none (an offline host's last snapshot is not current). A host on
+  // older code (no `rowReleaseMarks`) decides nothing. `entries` = [deviceId, snapshot] pairs. Returns
+  // (row) -> row with the chosen `releaseMark`, or without one.
+  function pickFleetReleaseMarkSource(entries, isOnline, bestDevId) {
+    const byDev = new Map();
+    for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
+      if (!devId || !snap || typeof snap !== 'object' || !(Number(snap.rowReleaseMarks) >= 1) || !isOnline(devId)) continue;
+      const rq = snap.releaseQueue;
+      const marks = new Map();
+      for (const r of Array.isArray(snap.rows) ? snap.rows : []) {
+        if (r && r.id) marks.set(String(r.id), r.releaseMark && typeof r.releaseMark === 'object' ? r.releaseMark : null);
+      }
+      byDev.set(String(devId), { marks, reachesRoom: Boolean(rq && typeof rq === 'object' && !rq.offline) });
+    }
+    const best = bestDevId ? byDev.get(String(bestDevId)) || null : null;
+    return (row) => {
+      if (!row || typeof row !== 'object' || !row.id) return row;
+      const id = String(row.id);
+      const own = row.deviceId ? byDev.get(String(row.deviceId)) || null : null;
+      const ownKnows = Boolean(own && own.marks.has(id));
+      let mark = null;
+      if (ownKnows && (own.reachesRoom || !best || !best.reachesRoom)) mark = own.marks.get(id);
+      else if (best && best.marks.has(id)) mark = best.marks.get(id);
+      else if (ownKnows) mark = own.marks.get(id);
+      if (mark) return row.releaseMark === mark ? row : { ...row, releaseMark: mark };
+      if (!Object.prototype.hasOwnProperty.call(row, 'releaseMark')) return row;
+      const { releaseMark: _dropped, ...rest } = row;
+      return rest;
+    };
+  }
+
   function rebuildUnifiedAppState(preferredDeviceId = '') {
     if (hostSnapshotsByDevice.size === 0) return S.appState;
     const entries = Array.from(hostSnapshotsByDevice.entries()).sort((a, b) => {
@@ -1774,10 +1809,16 @@
         }
       : null;
 
+    const withFleetReleaseMark = pickFleetReleaseMarkSource(
+      entries,
+      (devId) => fleetDevicesMap.get(devId)?.online !== false,
+      bestReleaseQueueDevId
+    );
+
     return {
       ...primarySnap,
       generatedAt: maxGeneratedAt || Date.now(),
-      rows: Array.from(rowMap.values()).sort(S.compareRowsPinnedFirst),
+      rows: Array.from(rowMap.values()).map(withFleetReleaseMark).sort(S.compareRowsPinnedFirst),
       approvals: Array.from(appMap.values()),
       workspaces: Array.from(wsMap.values()),
       groups: S.sortGroupsByOrder
@@ -7675,6 +7716,7 @@
     try {
       window.__theoDescribePcSetupReply = describePcSetupReply;
       window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
+      window.__theoPickFleetReleaseMarkSource = pickFleetReleaseMarkSource;
       window.__theoIngestHostState = ingestIncomingHostState;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
       // A stream frame as a PC link delivers it (grouping starts, v155.19.0).

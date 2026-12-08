@@ -1038,12 +1038,9 @@
     return `<span class="ide-row-pill bg-pill${sil ? ' is-silent' : ''} tabular" data-pin-bg-session="${S.esc(sessionId)}" aria-label="${S.esc(label)}">${icon}${body}</span>`;
   }
 
-  // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
-  // VS Code sidebar does: "#2" waiting, "Releasing", "Live", "Left out" or "Stale". Each stage has its own glyph
-  // (mark.icon, UI_ICONS.rel*) and its own hue (user, 2026-11-30: they looked alike): grey waits (brighter inside
-  // the next batch), sky blue releases, green is live, red was left out, amber is paused for the owner.
-  // Keyed by provider + the 8-hex id prefix the entry carries; a session with several entries shows the one furthest
-  // along. Rebuilt only when appState.releaseQueue changes.
+  // The release line's own wording for its section rows and the Pulse card: a left-out change's wake state, the
+  // batch it waits for, and why a waiting change is not led. A session row's pill is not built from these: the host
+  // decides it (getSessionReleaseMark).
   function formatReleaseWakeBadge(wakeState) {
     if (wakeState === 'paused_policy') {
       return { label: 'Needs decision', tone: 'amber', icon: 'relPaused', tip: 'Auto-wake paused: needs an owner policy decision' };
@@ -1121,131 +1118,63 @@
     return parts.join('');
   }
 
-  let releaseMarksFor;
-  let releaseMarks = new Map();
+  // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
+  // VS Code sidebar does: "#2" waiting, "Releasing", "Live", "Left out" or "Stale". Each stage has its own glyph and
+  // its own hue (user, 2026-11-30: they looked alike): grey waits (brighter inside the next batch), sky blue
+  // releases, green is live, red was left out, amber is paused for the owner. The host decides the pill (owner,
+  // 2026-12-08: "the host decides the pill once for every surface"): theo-hub compat/release-marks.cjs stamps it on
+  // each row as `row.releaseMark` { cls, glyph, text, tip, cardText?, speed?, speedText? }, transport.js picks which
+  // host's pill a row shows, and this only draws it. Host text is escaped where it is drawn; the class keeps only the
+  // stage classes css/theo.css styles, and the glyph is one of UI_ICONS. One drawn mark per host mark (WeakMap), so
+  // an unchanged pill is the same object on every render.
+  const RELEASE_GLYPH_ICONS = {
+    queue: 'relQueue',
+    ship: 'relShip',
+    live: 'relLive',
+    left: 'relLeft',
+    paused: 'relPaused',
+    alert: 'relAlert',
+    stale: 'relStale'
+  };
+  const RELEASE_PILL_CLASSES = new Set(['rel-now', 'rel-next', 'rel-later', 'rel-left', 'rel-stale', 'rel-live', 'is-amber', 'is-crimson']);
+  const RELEASE_SPEEDS = new Set(['waiting', 'running', 'slower', 'untimed']);
+  const drawnReleaseMarks = new WeakMap();
   function getRawSessionReleaseMark(r) {
     if (!r?.id || r.archived) return null;
     const q = S.appState?.releaseQueue || null;
     if (q && typeof q === 'object') {
       lastKnownReleaseQueue = q;
     }
-    if (q !== releaseMarksFor) {
-      releaseMarksFor = q;
-      const m = new Map();
-      if (q) {
-        const cap = Math.max(1, Number(q.nextBatchSize) || 3);
-        const total = Math.max(Array.isArray(q.waiting) ? q.waiting.length : 0, Number(q.waitingTotal) || 0);
-        const keyOf = (e) => {
-          const s = e?.session;
-          if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return '';
-          return `${s.provider === 'claude' ? 'claude' : 'antigravity'}:${s.idPrefix}`;
+    const m = r.releaseMark;
+    if (!m || typeof m !== 'object') return null;
+    if (drawnReleaseMarks.has(m)) return drawnReleaseMarks.get(m);
+    let drawn = null;
+    if (typeof m.text === 'string' && m.text) {
+      const cls = String(m.cls || '')
+        .split(/\s+/)
+        .filter((c) => RELEASE_PILL_CLASSES.has(c))
+        .join(' ');
+      if (/^rel-/.test(cls)) {
+        drawn = {
+          cls,
+          icon: RELEASE_GLYPH_ICONS[m.glyph] || 'relQueue',
+          text: m.text,
+          tip: typeof m.tip === 'string' ? m.tip : '',
+          ...(typeof m.cardText === 'string' && m.cardText ? { cardText: m.cardText } : {}),
+          ...(RELEASE_SPEEDS.has(m.speed)
+            ? { speed: m.speed, speedText: typeof m.speedText === 'string' ? m.speedText : '' }
+            : {})
         };
-        const put = (e, mark) => {
-          const k = keyOf(e);
-          if (!k) return;
-          const prev = m.get(k);
-          const tip = [mark.tip, e.label, e.summary].filter(Boolean).join(' · ');
-          const at = Number(e.leftOutAt || e.queuedAt) || 0;
-          if (!prev || mark.rank < prev.rank || (mark.rank === prev.rank && mark.pos < prev.pos)) m.set(k, { ...mark, tip, at });
-        };
-        const ver = q.lock?.version ? ` as v${q.lock.version}` : '';
-        for (const e of Array.isArray(q.releasing) ? q.releasing : []) {
-          put(e, { rank: 0, pos: 0, cls: 'is-releasing', icon: 'relShip', text: 'Releasing', tip: `In the batch releasing${ver}` });
-        }
-        (Array.isArray(q.waiting) ? q.waiting : []).forEach((e, i) => {
-          const pos = Number(e.pos) || i + 1;
-          const hold = formatReleaseWaitHold(e);
-          if (hold) {
-            put(e, {
-              rank: 1,
-              pos,
-              cls: 'is-left is-amber',
-              icon: 'relPaused',
-              text: hold.label,
-              tip: `${hold.tip} · ${pos} of ${total} in the release line, place kept`
-            });
-            return;
-          }
-          put(e, {
-            rank: 1,
-            pos,
-            cls: pos <= cap ? 'is-next' : 'is-later',
-            icon: 'relQueue',
-            text: `#${pos}`,
-            tip: `${pos} of ${total} waiting in the release line${pos <= cap ? ', in the next batch' : `, after the next batch of ${cap}`}`
-          });
-        });
-        for (const e of Array.isArray(q.leftOut) ? q.leftOut : []) {
-          const wb = formatReleaseWakeBadge(e.wakeState);
-          const waitInfo = !wb ? formatReleaseLeftOutWait(e) : null;
-          put(e, {
-            rank: 2,
-            pos: 0,
-            cls: wb?.tone === 'amber' ? 'is-left is-amber' : 'is-left',
-            icon: wb ? wb.icon : 'relLeft',
-            text: wb ? wb.label : 'Left out',
-            ...(waitInfo ? { cardText: waitInfo.cardText } : {}),
-            tip: `${wb ? `${wb.tip} · ` : waitInfo ? `${waitInfo.tip} · ` : ''}Left out of the batch: ${e.why || 'no reason given'}`
-          });
-        }
-        for (const e of Array.isArray(q.stale) ? q.stale : []) {
-          put(e, { rank: 3, pos: 0, cls: 'is-stale', icon: 'relStale', text: 'Stale', tip: 'Skipped: no sign of this session for 3h or more' });
-        }
-        // Shipped (user, 2026-11-30: "I want to see live on the chats that are live"): "Live" unless the session has
-        // a change still releasing or waiting, or one left out / stale AFTER this ship (an older one is history).
-        for (const e of Array.isArray(q.shipped) ? q.shipped : []) {
-          const k = keyOf(e);
-          if (!k) continue;
-          const prev = m.get(k);
-          const shippedAt = Number(e.shippedAt) || 0;
-          if (
-            prev &&
-            (prev.rank < 2 ||
-              (prev.rank !== 4 && (prev.at || 0) > shippedAt) ||
-              (prev.rank === 4 && prev.shippedAt >= shippedAt))
-          ) {
-            continue;
-          }
-          // The stopwatch half of the ISABI speed gate runs after the release (owner 2026-12-01): a live change still
-          // to be timed, being timed, found slow, or that could not be timed carries a stopwatch after "Live". One
-          // that passed shows "Live" alone.
-          const speed =
-            e.speed === 'waiting' || e.speed === 'running' || e.speed === 'slower' || e.speed === 'untimed' ? e.speed : '';
-          const speedText =
-            speed === 'running'
-              ? 'Speed check running now'
-              : speed === 'waiting'
-                ? 'Speed check waiting for a quiet release line'
-                : speed === 'slower'
-                  ? `Speed check found slow screens${e.speedNote ? `: ${e.speedNote}` : ''}`
-                  : speed === 'untimed'
-                    ? `Speed check could not run${e.speedNote ? `: ${e.speedNote}` : ''}`
-                    : '';
-          const tip = [`Live${e.version ? ` in v${e.version}` : ''}`, speedText, e.label, e.summary].filter(Boolean).join(' · ');
-          m.set(k, {
-            rank: 4,
-            pos: 0,
-            cls: 'is-live',
-            icon: 'relLive',
-            text: 'Live',
-            tip,
-            at: shippedAt,
-            shippedAt,
-            ...(speed ? { speed, speedText } : {})
-          });
-        }
       }
-      releaseMarks = m;
     }
-    if (!releaseMarks.size) return null;
-    const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
-    return releaseMarks.get(`${provKey}:${String(r.id).slice(0, 8).toLowerCase()}`) || null;
+    drawnReleaseMarks.set(m, drawn);
+    return drawn;
   }
 
   function getSessionReleaseMark(r) {
     const mark = getRawSessionReleaseMark(r);
     // Shipped ("Live") shows only while the session is open; unfinished stages stay visible on closed rows too.
-    if (mark && mark.cls === 'is-live' && !isSessionOpenTab(r)) return null;
+    if (mark && mark.cls === 'rel-live' && !isSessionOpenTab(r)) return null;
     return mark;
   }
 
@@ -5817,7 +5746,7 @@
       if (!r || r.archived || r.draft) return false;
       const rawRel = getRawSessionReleaseMark(r);
       const inUnfinishedReleaseLine = Boolean(
-        rawRel && rawRel.cls !== 'is-live' && rawRel.cls !== 'is-stale'
+        rawRel && rawRel.cls !== 'rel-live' && rawRel.cls !== 'rel-stale'
       );
       return Boolean(
         isRowActivelyWorkedOn(r) ||

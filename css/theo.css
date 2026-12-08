@@ -13688,37 +13688,37 @@ html[data-theme="light"] .sb-q-btn.primary {
   stroke-width: 1.7;
 }
 
-.ide-row-pill.rel-pill.is-next {
+.ide-row-pill.rel-pill.rel-next {
   color: var(--text-primary);
   background: color-mix(in srgb, var(--text-muted) 22%, transparent);
   border-color: color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 
-.ide-row-pill.rel-pill.is-releasing {
+.ide-row-pill.rel-pill.rel-now {
   color: var(--sky);
   background: var(--sky-soft);
   border-color: var(--sky-line);
 }
 
-.ide-row-pill.rel-pill.is-live {
+.ide-row-pill.rel-pill.rel-live {
   color: var(--emerald);
   background: var(--emerald-soft);
   border-color: var(--emerald-line);
 }
 
-.ide-row-pill.rel-pill.is-stale {
+.ide-row-pill.rel-pill.rel-stale {
   color: var(--amber);
   background: var(--amber-soft);
   border-color: var(--amber-line);
 }
 
-.ide-row-pill.rel-pill.is-left {
+.ide-row-pill.rel-pill.rel-left {
   color: var(--crimson);
   background: var(--crimson-soft);
   border-color: var(--crimson-line);
 }
 
-.ide-row-pill.rel-pill.is-left.is-amber {
+.ide-row-pill.rel-pill.rel-left.is-amber {
   color: var(--amber);
   background: var(--amber-soft);
   border-color: var(--amber-line);

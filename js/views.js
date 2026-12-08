@@ -2613,8 +2613,8 @@
     const isLiveReleaseHold = (r) => {
       const mark = S.getRawSessionReleaseMark?.(r);
       if (!mark) return false;
-      if (mark.cls === 'is-live') return false;
-      return mark.cls !== 'is-stale';
+      if (mark.cls === 'rel-live') return false;
+      return mark.cls !== 'rel-stale';
     };
     const isActiveSessRow = (r) =>
       Boolean(

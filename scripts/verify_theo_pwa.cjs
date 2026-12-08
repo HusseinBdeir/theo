@@ -10,6 +10,42 @@ const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+// The host decides every release pill (owner 2026-12-08: "the host decides the pill once for every surface"):
+// theo-hub compat/release-marks.cjs stamps `row.releaseMark` on each row it sends and the app only draws it. A
+// fixture state is stamped the same way, by that very module, so these checks draw exactly what a host sends.
+// Found the way deploy_cf.mjs finds theo-hub; a missing checkout stops the run rather than testing no pills.
+function resolveHubReleaseMarksPath() {
+  const rel = path.join('compat', 'release-marks.cjs');
+  const cands = [
+    process.env.THEO_HUB_ROOT ? path.resolve(process.env.THEO_HUB_ROOT) : '',
+    path.resolve(REPO_ROOT, '..', 'theo-hub'),
+    path.join(os.homedir(), 'bhfirms', 'theo-hub')
+  ].filter(Boolean);
+  for (const c of cands) {
+    if (fs.existsSync(path.join(c, rel))) return path.join(c, rel);
+  }
+  throw new Error(`theo-hub ${rel} not found under ${cands.join(', ')} (release pills come from the host). Set THEO_HUB_ROOT.`);
+}
+const HUB_RELEASE_MARKS_PATH = resolveHubReleaseMarksPath();
+const hubReleaseMarks = require(HUB_RELEASE_MARKS_PATH);
+if (typeof hubReleaseMarks.withReleaseMarks !== 'function') {
+  throw new Error(`${HUB_RELEASE_MARKS_PATH} has no withReleaseMarks: update the theo-hub checkout`);
+}
+function withHostReleaseMarks(state, nowMs = Date.now()) {
+  if (!state || typeof state !== 'object') return state;
+  return { ...state, rowReleaseMarks: 1, rows: hubReleaseMarks.withReleaseMarks(state.rows, state.releaseQueue, nowMs) };
+}
+// The same stamp inside the page, for checks that build a host state there: defines window.__theoStampHostReleaseMarks.
+const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
+  const module = { exports: {} };
+  const require = (name) => (name === 'path' ? { join: (...parts) => parts.join('/') } : name === 'os' ? { homedir: () => '' } : { promises: {} });
+  ${fs.readFileSync(HUB_RELEASE_MARKS_PATH, 'utf8')}
+  const marks = module.exports;
+  window.__theoStampHostReleaseMarks = (st, nowMs) =>
+    st && typeof st === 'object' ? { ...st, rowReleaseMarks: 1, rows: marks.withReleaseMarks(st.rows, st.releaseQueue, nowMs || Date.now()) } : st;
+  return true;
+})()`;
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -12061,7 +12097,7 @@ async function main() {
         leftOut: [{ id: 'l35-1', holder: 'agy-9940735c (shift-policy)', label: 'shift-policy', summary: 'Effective-dated cutover', branch: 'wt/shift-policy', queuedAt: now35 - 20000000, seenAt: now35 - 14000000, why: 'does not merge cleanly with main', leftOutAt: now35 - 13000000 }],
         changedAt: now35 - 30000
       };
-      const p35Payload = {
+      const p35Payload = withHostReleaseMarks({
         generatedAt: now35,
         device: { id: 'host-35', name: 'Workstation', role: 'host' },
         devices: [{ id: 'host-35', name: 'Workstation', online: true, lastSeenAt: now35 }],
@@ -12071,7 +12107,7 @@ async function main() {
           { id: 's35-other', provider: 'antigravity', title: 'Unrelated Session', status: 'idle', open: false, unread: false, at: now35 - 9000, deviceId: 'host-35' }
         ],
         releaseQueue: rq35
-      };
+      });
       try {
         srv.mockStatePayload = p35Payload;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
@@ -12174,7 +12210,7 @@ async function main() {
           const title = row?.querySelector('.ide-tree-title');
           return {
             text: (pill?.textContent || '').trim(),
-            next: Boolean(pill?.classList.contains('is-next')),
+            next: Boolean(pill?.classList.contains('rel-next')),
             tip: pill?.getAttribute('data-micro-tip') || '',
             afterTitle: Boolean(pill && title && (title.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)),
             otherPills: other ? other.querySelectorAll('.rel-pill').length : -1,
@@ -12215,7 +12251,7 @@ async function main() {
         assert.deepStrictEqual(closed35, { afterOpen: true, reopened: true, afterEscape: true, statusShown: true }, `Release-line popover open/close (got ${JSON.stringify(closed35)})`);
 
         // Solo idle release (lock: null, 1 waiting): caption reads "Ready · starting solo release", never "next batch takes up to 3".
-        const solo35Payload = {
+        const solo35Payload = withHostReleaseMarks({
           ...p35Payload,
           releaseQueue: {
             v: 1,
@@ -12237,7 +12273,7 @@ async function main() {
             leftOut: [],
             shipped: []
           }
-        };
+        });
         srv.mockStatePayload = solo35Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -12257,13 +12293,13 @@ async function main() {
         assert.ok(!soloCaps.some((c) => /next batch takes up to/.test(c)), 'solo idle caption must not claim next batch takes up to 3');
 
         // driverBlocked XSS + caption rendering when lock is free and host driver is paused.
-        const blocked35Payload = {
+        const blocked35Payload = withHostReleaseMarks({
           ...solo35Payload,
           releaseQueue: {
             ...solo35Payload.releaseQueue,
             driverBlocked: '<img src=x onerror="window.__XSS35=3">'
           }
-        };
+        });
         srv.mockStatePayload = blocked35Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -12294,7 +12330,7 @@ async function main() {
         assert.strictEqual(blkInfo.rawImg, 0, 'driverBlocked must not inject HTML elements');
 
         // v109: passive wakeState badges + 1-tap Retry across Desktop sidebar, Pulse #pulse-release-line-card (mobile), and Sessions cards
-        const v109Payload = {
+        const v109Payload = withHostReleaseMarks({
           ...p35Payload,
           rows: [
             ...(p35Payload.rows || []),
@@ -12325,7 +12361,7 @@ async function main() {
               { id: 'sh-old', label: 'shipped-before-left', summary: 'Earlier ship', version: '19.6.480', shippedAt: now35 - 900000, session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
             ]
           }
-        };
+        });
         srv.mockStatePayload = v109Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -12378,8 +12414,8 @@ async function main() {
           ['Releasing', '#1', 'Live', 'Left out', 'Needs decision'],
           'v110: each stage is named on its session row'
         );
-        assert.ok(/is-live/.test(v110Pills.live.cls) && /Live in v19\.6\.499/.test(v110Pills.live.tip), `v110: Live pill names its version (got ${v110Pills.live.tip})`);
-        assert.ok(/is-left/.test(v110Pills.left.cls), 'v110: a left-out entry newer than an older ship keeps the session Left out');
+        assert.ok(/rel-live/.test(v110Pills.live.cls) && /Live in v19\.6\.499/.test(v110Pills.live.tip), `v110: Live pill names its version (got ${v110Pills.live.tip})`);
+        assert.ok(/rel-left/.test(v110Pills.left.cls), 'v110: a left-out entry newer than an older ship keeps the session Left out');
         assert.strictEqual(new Set(stages110.map((k) => v110Pills[k].glyph)).size, 5, 'v110: five stages draw five different glyphs');
         assert.ok(stages110.every((k) => v110Pills[k].glyph && v110Pills[k].iconW === 10), 'v110: every release pill draws a 10px glyph');
         assert.strictEqual(
@@ -12411,7 +12447,7 @@ async function main() {
             differs: Boolean(svg && first && svg.innerHTML !== first.innerHTML),
             animated: svg ? getComputedStyle(svg).animationName : '',
             tip: pill ? pill.getAttribute('data-micro-tip') || '' : '',
-            others: document.querySelectorAll('.ide-tree-row .rel-pill:not(.is-live) .rel-watch').length
+            others: document.querySelectorAll('.ide-tree-row .rel-pill:not(.rel-live) .rel-watch').length
           };
         })()`);
         assert.ok(
@@ -12425,7 +12461,7 @@ async function main() {
           const S = window.THEO_PWA || window.S || null;
           const render = (speed, note) => {
             const host = document.createElement('div');
-            host.innerHTML = '<span class="ide-row-pill rel-pill is-live rel-word"><span>Live</span><i class="rel-watch is-' + speed + '"><svg class="ui-icon" viewBox="0 0 16 16"></svg></i></span>';
+            host.innerHTML = '<span class="ide-row-pill rel-pill rel-live rel-word"><span>Live</span><i class="rel-watch is-' + speed + '"><svg class="ui-icon" viewBox="0 0 16 16"></svg></i></span>';
             document.body.appendChild(host);
             const i = host.querySelector('.rel-watch');
             const out = { color: getComputedStyle(i).color, opacity: getComputedStyle(i.querySelector('svg')).opacity };
@@ -12470,7 +12506,7 @@ async function main() {
           { label: 'offline_host_working', speed: 'waiting', unread: false, offlineHost: true, status: 'working', expectLiveInWorking: false, expectWatchCls: 'is-waiting' }
         ];
         for (const stCase of v137States) {
-          const casePayload = {
+          const casePayload = withHostReleaseMarks({
             ...v109Payload,
             ...(stCase.offlineHost
               ? {
@@ -12497,7 +12533,7 @@ async function main() {
                 e.id === 'sh-1' ? { ...e, ...(stCase.speed ? { speed: stCase.speed } : { speed: undefined }) } : e
               )
             }
-          };
+          });
           srv.mockStatePayload = casePayload;
           await evalJs(`((snapJson) => {
             const snap = JSON.parse(snapJson);
@@ -12572,7 +12608,7 @@ async function main() {
         // (b) closing an open shipped session (even while host reports r.open=true) persists closedEditorTabIds
         //     across page reloads so Live stays hidden until reopened.
         const v123IdleIds = Array.from({ length: 14 }, (_, idx) => `1111${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
-        const v123EvictPayload = {
+        const v123EvictPayload = withHostReleaseMarks({
           ...v109Payload,
           rows: [
             ...v109Payload.rows.map((r) =>
@@ -12590,7 +12626,7 @@ async function main() {
               deviceId: 'host-35'
             }))
           ]
-        };
+        });
         const savedBeforeV123Prefs = await evalJs(`localStorage.getItem('theo_remote_prefs_v1')`);
         srv.mockStatePayload = v123EvictPayload;
         await evalJs(`((snapJson, idleIds) => {
@@ -12779,7 +12815,7 @@ async function main() {
         // fails a check, or when a check is set aside"): a change the line passes over or holds back reads amber
         // "paused" in place of its number, on its row in the line and beside its session name; main failing a check and
         // checks set aside are captions at the top of the line and in the Pulse card. All of it escaped.
-        const v119Payload = {
+        const v119Payload = withHostReleaseMarks({
           ...p35Payload,
           rows: [
             ...(p35Payload.rows || []),
@@ -12807,7 +12843,7 @@ async function main() {
               { gate: 'isabi-app/build/verify_ended.mjs', name: 'verify_ended', since: now35 - 7200000, until: now35 - 1000 }
             ]
           }
-        };
+        });
         srv.mockStatePayload = v119Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -12863,7 +12899,7 @@ async function main() {
         assert.strictEqual(v119.holdText, '1 check set aside: verify_table_craft', 'v119: checks set aside are named; one whose time is up is not');
         assert.ok(v119.alertColor !== v119.holdColor && v119.alertColor !== v119.mutedColor && v119.holdColor !== v119.mutedColor, 'v119: red for main, amber for set aside, neither in the muted caption colour');
         assert.deepStrictEqual([v119.noTicketPill?.text, v119.heldPill?.text], ['No ticket', 'Held'], 'v119: the session row carries the same words');
-        assert.ok(/is-left/.test(v119.noTicketPill.cls) && /is-amber/.test(v119.noTicketPill.cls) && v119.noTicketPill.glyph, 'v119: amber paused pill beside the session name');
+        assert.ok(/rel-left/.test(v119.noTicketPill.cls) && /is-amber/.test(v119.noTicketPill.cls) && v119.noTicketPill.glyph, 'v119: amber paused pill beside the session name');
         assert.ok(/2 of 4 in the release line, place kept/.test(v119.noTicketPill.tip));
         assert.strictEqual(v119.xss, 0, 'v119: a reason or a check name must not execute');
         assert.strictEqual(v119.rawEls, 0, 'v119: no markup from a reason or a check name reaches the DOM');
@@ -12905,6 +12941,54 @@ async function main() {
         assert.deepStrictEqual(fleet119.gates, ['verify_table_craft'], 'v119: each gate once, not from an offline host, not past its time');
         assert.deepStrictEqual(fleet119.none, [null, 0], 'v119: only an offline host and an ended record: nothing is held');
         assert.ok(/^verify_perk_values/.test(fleet119.merged), 'v119: the unified state carries the hold of the host that sent it (the merge runs through the pick)');
+        // Host-decided pills across the fleet (owner 2026-12-08): a row shows the pill of the PC it lives on while that
+        // PC is online and reaches the release room (only it knows the session's wake state), else the pill of the
+        // host whose line is shown, else its own PC's; an offline PC and a PC on older code decide nothing, and a pill
+        // a copy of the row carried from elsewhere is dropped.
+        const marks119 = await evalJs(`(() => {
+          const pickSrc = window.__theoPickFleetReleaseMarkSource;
+          if (typeof pickSrc !== 'function') return { fn: typeof pickSrc };
+          const mk = (text) => ({ cls: 'rel-left', glyph: 'left', text, tip: text });
+          const row = (id, deviceId, extra = {}) => ({ id, deviceId, provider: 'claude', ...extra });
+          const snap = (rows, extra = {}) => ({ rowReleaseMarks: 1, releaseQueue: { v: 1 }, rows, ...extra });
+          const entries = [
+            ['pc-a', snap([row('s-a', 'pc-a', { releaseMark: mk('Wake failed') }), row('s-b', 'pc-b', { releaseMark: mk('B as A saw it') }), row('s-c', 'pc-c', { releaseMark: mk('C as A saw it') }), row('s-d', 'pc-d', { releaseMark: mk('D as A saw it') })])],
+            ['pc-b', snap([row('s-b', 'pc-b', { releaseMark: mk('B own') }), row('s-a', 'pc-a', { releaseMark: mk('A as B saw it') })], { releaseQueue: { v: 1, offline: true } })],
+            ['pc-c', snap([row('s-c', 'pc-c', { releaseMark: mk('C own, offline PC') })])],
+            ['pc-d', { releaseQueue: { v: 1 }, rows: [row('s-d', 'pc-d', { releaseMark: mk('D on older code') })] }],
+            ['pc-e', snap([row('s-e', 'pc-e')])]
+          ];
+          const online = (id) => id !== 'pc-c';
+          const pick = pickSrc(entries, online, 'pc-a');
+          const textOf = (r) => (r && r.releaseMark ? r.releaseMark.text : null);
+          const kept = row('s-x', 'pc-a');
+          return {
+            fn: 'function',
+            own: textOf(pick(row('s-a', 'pc-a', { releaseMark: mk('stale copy') }))),
+            ownRoomOffline: textOf(pick(row('s-b', 'pc-b'))),
+            ownPcOffline: textOf(pick(row('s-c', 'pc-c', { releaseMark: mk('stale copy') }))),
+            olderCode: textOf(pick(row('s-d', 'pc-d', { releaseMark: mk('stale copy') }))),
+            ownSaysNone: 'releaseMark' in pick(row('s-e', 'pc-e', { releaseMark: mk('stale copy') })),
+            unknownToAll: 'releaseMark' in pick(row('s-z', 'pc-z', { releaseMark: mk('stale copy') })),
+            sameRow: pick(kept) === kept,
+            noBest: textOf(pickSrc(entries, online, '')(row('s-b', 'pc-b')))
+          };
+        })()`);
+        assert.deepStrictEqual(
+          marks119,
+          {
+            fn: 'function',
+            own: 'Wake failed',
+            ownRoomOffline: 'B as A saw it',
+            ownPcOffline: 'C as A saw it',
+            olderCode: 'D as A saw it',
+            ownSaysNone: false,
+            unknownToAll: false,
+            sameRow: true,
+            noBest: 'B own'
+          },
+          `host-decided pills: which PC's pill a merged row shows (got ${JSON.stringify(marks119)})`
+        );
         const transportSrc119 = fs.readFileSync(path.join(__dirname, '..', 'js', 'transport.js'), 'utf8');
         const rebuild119 = transportSrc119.slice(transportSrc119.indexOf('function rebuildUnifiedAppState'), transportSrc119.indexOf('releaseQueue: mergedReleaseQueue'));
         assert.ok(/pickFleetReleaseHolds\(entries, \(devId\) => fleetDevicesMap\.get\(devId\)\?\.online !== false, Date\.now\(\)\)/.test(rebuild119)
@@ -13028,7 +13112,7 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
         // v123: leftOut entry waiting on an active blocking batch (waitBatchVer + waitBatchKind) renders calmly without Retry or attention tone
-        const v123Payload = {
+        const v123Payload = withHostReleaseMarks({
           ...p35Payload,
           rows: [
             ...(p35Payload.rows || []),
@@ -13047,7 +13131,7 @@ async function main() {
             ],
             shipped: []
           }
-        };
+        });
         srv.mockStatePayload = v123Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -13080,7 +13164,7 @@ async function main() {
         assert.strictEqual(v123Desk.waitText, 'Rebases after v19.6.507');
         assert.strictEqual(v123Desk.retryCount, 0, 'v123: calm wait state renders zero Retry buttons');
         assert.strictEqual(v123Desk.sessPillText, 'Left out', 'v123: narrow desktop tree row keeps compact Left out pill');
-        assert.ok(/is-left/.test(v123Desk.sessPillCls) && !/is-amber/.test(v123Desk.sessPillCls));
+        assert.ok(/rel-left/.test(v123Desk.sessPillCls) && !/is-amber/.test(v123Desk.sessPillCls));
         assert.ok(v123Desk.sessPillTip.includes('Waiting for v19.6.507 to push main before auto-rebase'), `v123: desktop tip includes wait reason (got ${v123Desk.sessPillTip})`);
         assert.strictEqual(v123Desk.rowOverflow, 0);
         assert.strictEqual(v123Desk.xss, 0);
@@ -13144,8 +13228,9 @@ async function main() {
         // Multi-host wakeState override + waitBatchKind: 'wake' + multi-row/mixed-version Pulse subtitles + malformed waitBatchVer guard
         const v123Extra = await evalJs(`(() => {
           document.querySelector('[data-tab="pulse"]')?.click();
+          ${HUB_RELEASE_MARKS_PAGE_JS};
           const ingestRq = (devId, genAt, changedAt, leftOut) => {
-            window.__theoIngestHostState({
+            window.__theoIngestHostState(window.__theoStampHostReleaseMarks({
               device: { id: devId, name: devId, online: true },
               deviceId: devId,
               deviceName: devId,
@@ -13158,7 +13243,7 @@ async function main() {
                 v: 1, changedAt, lock: { version: '19.6.507', acquiredAt: genAt }, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [],
                 leftOut
               }
-            }, devId);
+            }, genAt), devId);
           };
           const t0 = Date.now();
           // 1) Malformed waitBatchVer ('v' / '   ') must not render a wait pill
@@ -17838,6 +17923,8 @@ async function main() {
               }
             }
           };
+          ${HUB_RELEASE_MARKS_PAGE_JS};
+          cache.state = window.__theoStampHostReleaseMarks(cache.state, ${now48});
           cache.snapshot = cache.state;
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify(cache));
           localStorage.setItem('theo_remote_notif_log_v1', JSON.stringify([{ id: 'n48-1', tag: 'wait:p48-wait-2', title: 'Input Needed', body: 'Approve', ts: ${now48} - 3000, unread: true }]));
@@ -28507,7 +28594,7 @@ async function main() {
       const prevState73 = srv.mockStatePayload;
       const now73 = Date.now();
       const tStart73 = now73 - 3600 * 1000;
-      const buildState73 = (stopwatch = null, releaseExtra = {}) => ({
+      const buildState73 = (stopwatch = null, releaseExtra = {}) => withHostReleaseMarks({
         generatedAt: new Date(now73).toISOString(),
         device: { id: 'host-73', name: 'Theo', online: true },
         devices: [{ id: 'host-73', name: 'Theo', online: true, lastSeenAt: now73 }],
@@ -28666,7 +28753,7 @@ async function main() {
         const canaryProbe = await evalJs(`(() => {
           const lineEl = document.getElementById('pulse-stopwatch-status-line');
           const ideActive = document.getElementById('ide-active-count')?.textContent?.trim() || '';
-          const liveWatchCount = document.querySelectorAll('#ide-sidebar-tree .rel-pill.is-live .rel-watch').length;
+          const liveWatchCount = document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live .rel-watch').length;
           return {
             lineText: (lineEl?.textContent || '').replace(/\\s+/g, ' ').trim(),
             hasPartial: Boolean(lineEl?.classList.contains('is-partial')),
