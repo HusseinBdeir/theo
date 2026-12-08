@@ -112,8 +112,37 @@ function assertOnlyRecord(dir, expected, label) {
   assert.deepStrictEqual(readPassRecord(dir, expected.name), expected, `${label}: Test 4's record must be unchanged`);
 }
 
-// The experience gate's render-200 check is a live timing ratio: under peer load it can trip on any build.
+// The experience gate's render-200 check is a live timing ratio: under peer load it can trip on any build. Tests 4
+// and 8 retry only that trip, each retry after the CPU settles (peer suites often hold this PC at 50 to 70%).
 const RENDER_TIMING_RE = /render-200 ratio [\d.]+x .* exceeds/;
+const FULL_GATE_ATTEMPTS = 4;
+
+function cpuBusyPercent(sampleMs = 2000) {
+  const snap = () => os.cpus().reduce(
+    (acc, c) => {
+      const t = c.times;
+      acc.idle += t.idle;
+      acc.total += t.user + t.nice + t.sys + t.idle + t.irq;
+      return acc;
+    },
+    { idle: 0, total: 0 }
+  );
+  const a = snap();
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      const b = snap();
+      const total = b.total - a.total;
+      resolve(total > 0 ? Math.round((1 - (b.idle - a.idle) / total) * 100) : 0);
+    }, sampleMs)
+  );
+}
+
+async function waitForQuietCpu({ thresholdPct = 50, maxWaitMs = 120000 } = {}) {
+  const deadline = Date.now() + maxWaitMs;
+  let busy = await cpuBusyPercent();
+  while (busy >= thresholdPct && Date.now() < deadline) busy = await cpuBusyPercent();
+  return busy;
+}
 
 function copyDirSync(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
@@ -438,14 +467,16 @@ async function runTests() {
         return { deployRes, p2Res };
       };
       // Tests 5 to 8 build on this run's record, so a render-200 timing trip under peer load (and only that) is
-      // retried, at most 3 attempts.
+      // retried after the CPU settles, at most FULL_GATE_ATTEMPTS attempts.
       let deployRes = null;
       let p2Res = null;
-      for (let n = 1; n <= 3; n += 1) {
+      for (let n = 1; n <= FULL_GATE_ATTEMPTS; n += 1) {
         ({ deployRes, p2Res } = await attemptOnce());
         if (!(deployRes.code !== 0 && RENDER_TIMING_RE.test(`${deployRes.stdout}\n${deployRes.stderr}`))) break;
         assert.strictEqual(listPassRecords(tmpPassDir).length, 0, 'A failed timing run records nothing');
-        console.log(`[INFO] 4/8 attempt ${n}: the experience gate's render-200 timing tripped under load; retrying`);
+        if (n === FULL_GATE_ATTEMPTS) break;
+        const busy = await waitForQuietCpu();
+        console.log(`[INFO] 4/8 attempt ${n}: the experience gate's render-200 timing tripped under load; retrying at ${busy}% CPU`);
       }
       assert.strictEqual(deployRes.code, 0, `deploy_cf.mjs --dry failed:\n${deployRes.stdout}\n${deployRes.stderr}`);
       assert.ok(deployRes.stdout.includes('[PASS] VS Code Extension vs PWA Parity Gate:'), 'Parity gate PASS missing');
@@ -523,6 +554,20 @@ async function runTests() {
         path.join(brokenHelperScripts, '_gate_pass_cache.cjs'),
         "throw new Error('broken pass helper planted by verify_deploy_gate_sharing');\n"
       );
+      // deploy_cf.mjs edited after the deploy started: a stand-in provider parity guard (run after start, before the
+      // keying) appends to the deploy's own copy, as a peer saving the file mid-run would.
+      const selfEditScripts = path.join(tmpRoot, 'self-edit', 'scripts');
+      fs.mkdirSync(selfEditScripts, { recursive: true });
+      for (const f of ['deploy_cf.mjs', '_gate_browser.cjs', '_gate_pass_cache.cjs', 'verify_vscode_parity.cjs', 'verify_experience.cjs', 'verify_design_tokens.cjs']) {
+        fs.copyFileSync(path.join(__dirname, f), path.join(selfEditScripts, f));
+      }
+      const selfEditHub = makeHubCopy(path.join(tmpRoot, 'self-edit-hub'), realHubResources, emptyHub);
+      fs.mkdirSync(path.join(selfEditHub, 'test'), { recursive: true });
+      fs.writeFileSync(
+        path.join(selfEditHub, 'test', 'provider-parity-guard.cjs'),
+        "require('fs').appendFileSync(process.env.THEO_TEST_TOUCH_FILE, '\\n// edited after this deploy started (verify_deploy_gate_sharing)\\n');\n" +
+          "console.log('[stub] provider parity guard: deploy_cf.mjs edited after start');\n"
+      );
       fs.appendFileSync(path.join(changedHub, 'resources', 'hub.js'), '\n// sidebar changed since the recorded pass\n');
       const cases = [
         { label: 'no --redeploy', args: ['--dry', '--dist', tmpDist], env: {}, says: '' },
@@ -562,6 +607,13 @@ async function runTests() {
           args: ['--dry', '--redeploy', '--skip-experience-gate', '--dist', tmpDist],
           env: {},
           says: 'no pass reused or recorded (one gate is skipped).'
+        },
+        {
+          label: 'deploy_cf.mjs edited after start',
+          script: path.join(selfEditScripts, 'deploy_cf.mjs'),
+          args: ['--dry', '--redeploy', '--root', REPO_ROOT, '--dist', tmpDist],
+          env: { THEO_HUB_ROOT: selfEditHub, THEO_TEST_TOUCH_FILE: path.join(selfEditScripts, 'deploy_cf.mjs') },
+          says: 'Browser gates run: deploy_cf.mjs changed after this deploy started; no pass reused or recorded.'
         },
         // A broken pass helper never blocks a deploy: the gates just run.
         {
@@ -636,8 +688,20 @@ async function runTests() {
       assert.ok(next.stdout.includes('Browser gates run: no pass for these inputs'), `Redeploy must run the gates, got:\n${next.stdout}`);
       assert.ok(!nextOut.includes('Browser gates skipped'), 'A failed gate is never skipped next time');
       assert.ok(!nextOut.includes('Browser gate pass recorded'), 'A failed gate records nothing');
+
+      // A run that may not record (one gate skipped) still forgets the pass of the inputs its gate failed on.
+      passCache.recordGatePass(brokenInputs, { pwaVersion: 'seeded again by Test 7' }, { dir: tmpPassDir });
+      const blocked = await runNodeScript([deployScript, '--dry', '--redeploy', '--skip-experience-gate', '--dist', tmpDist], brokenEnv(3));
+      const blockedOut = `${blocked.stdout}\n${blocked.stderr}`;
+      assert.notStrictEqual(blocked.code, 0, 'The broken sidebar fails the parity-only run');
+      assert.ok(blocked.stdout.includes('no pass reused or recorded (one gate is skipped)'), blocked.stdout);
+      assert.ok(blockedOut.includes('Both Hub and PWA iframes must finish rendering'), `Must fail in the parity gate, got:\n${blockedOut}`);
+      assert.ok(blocked.stderr.includes(`Browser gate pass ${brokenInputs.key.slice(0, 12)} forgotten: a gate failed on these inputs.`), blocked.stderr);
+      assert.strictEqual(fs.existsSync(seeded), false, 'A parity-only failure forgets the pass too');
       assertOnlyRecord(tmpPassDir, test4Record, 'Test 7');
-      console.log('[PASS] 7/8 A failing parity gate forgot the earlier pass for its inputs, recorded nothing, and the --redeploy after it ran the gates again');
+      console.log(
+        '[PASS] 7/8 A failing parity gate forgot the earlier pass for its inputs (forced and parity-only runs alike), recorded nothing, and the --redeploy after it ran the gates again'
+      );
     }
 
     // Test 8: PWA and sidebar edits made while the deploy waits for the seat are never recorded as passed. The deploy
@@ -652,7 +716,7 @@ async function runTests() {
         }
       };
       // A render-200 timing trip under peer load says nothing about the pass record, so only that exact failure is
-      // retried (fresh copies each time), at most 3 attempts.
+      // retried (fresh copies each time) after the CPU settles, at most FULL_GATE_ATTEMPTS attempts.
       const attemptOnce = async (n) => {
         const movingHub = makeHubCopy(path.join(tmpRoot, `moving-hub-${n}`), realHubResources, emptyHub);
         const movingRepo = path.join(tmpRoot, `moving-repo-${n}`);
@@ -678,12 +742,14 @@ async function runTests() {
         }
       };
       let res = null;
-      for (let n = 1; n <= 3; n += 1) {
+      for (let n = 1; n <= FULL_GATE_ATTEMPTS; n += 1) {
         res = await attemptOnce(n);
         const timingOnly = res.code !== 0 && RENDER_TIMING_RE.test(`${res.stdout}\n${res.stderr}`);
         if (!timingOnly) break;
         assert.ok(!res.stdout.includes('Browser gate pass recorded'), 'A failed timing run records nothing');
-        console.log(`[INFO] 8/8 attempt ${n}: the experience gate's render-200 timing tripped under load; retrying with fresh copies`);
+        if (n === FULL_GATE_ATTEMPTS) break;
+        const busy = await waitForQuietCpu();
+        console.log(`[INFO] 8/8 attempt ${n}: the experience gate's render-200 timing tripped under load; retrying with fresh copies at ${busy}% CPU`);
       }
       {
         assert.strictEqual(res.code, 0, `Both gates pass on the edited (harmless) files:\n${res.stdout}\n${res.stderr}`);

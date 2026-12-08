@@ -483,17 +483,29 @@ function recordGatePass(inputs, meta = {}, opts = {}) {
 
 /**
  * A gate failed on these inputs: drop any pass recorded for them, so the latest result is what a --redeploy sees.
- * Never throws. Returns true when a record was removed.
+ * Never throws. { removed, error }: error is set only when a record is there and could not be deleted (a busy or
+ * locked file is retried first), so the deploy can say the next --redeploy must force the gates.
  */
 function forgetGatePass(inputs, opts = {}) {
+  if (!inputs || !KEY_RE.test(String(inputs.key || ''))) return { removed: false, error: '' };
+  let fp = '';
   try {
-    if (!inputs || !KEY_RE.test(String(inputs.key || ''))) return false;
-    const fp = path.join(passDir(opts), `theo-${inputs.key}.json`);
-    if (!fs.existsSync(fp)) return false;
-    fs.unlinkSync(fp);
-    return true;
-  } catch {
-    return false;
+    fp = path.join(passDir(opts), `theo-${inputs.key}.json`);
+  } catch (err) {
+    return { removed: false, error: (err && err.message) || String(err) };
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      fs.unlinkSync(fp);
+      return { removed: true, error: '' };
+    } catch (err) {
+      const code = err && err.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { removed: false, error: '' };
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
+        return { removed: false, error: (err && err.message) || String(err) };
+      }
+      sleepSync(40 * (attempt + 1));
+    }
   }
 }
 

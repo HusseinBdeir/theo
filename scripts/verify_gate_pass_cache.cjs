@@ -291,13 +291,20 @@ function main() {
       const other = inputsOf(fx, { system: { ...FIXED_SYSTEM, release: '10.0.1' } });
       cache.recordGatePass(cur, {}, { dir: forgetDir, now: now0 });
       cache.recordGatePass(other, {}, { dir: forgetDir, now: now0 });
-      assert.strictEqual(cache.forgetGatePass(cur, { dir: forgetDir }), true);
+      const none = { removed: false, error: '' };
+      assert.deepStrictEqual(cache.forgetGatePass(cur, { dir: forgetDir }), { removed: true, error: '' });
       assert.strictEqual(cache.findGatePass(cur, { dir: forgetDir, now: now0 }).pass, null, 'the failed inputs no longer skip');
       assert.ok(cache.findGatePass(other, { dir: forgetDir, now: now0 }).pass, 'other inputs keep their pass');
-      assert.strictEqual(cache.forgetGatePass(cur, { dir: forgetDir }), false, 'nothing left to forget');
-      assert.strictEqual(cache.forgetGatePass({ key: '../../x' }, { dir: forgetDir }), false);
-      assert.strictEqual(cache.forgetGatePass(null, { dir: forgetDir }), false);
-      assert.strictEqual(cache.forgetGatePass(cur, { dir: path.join(root, 'a-file-or-nothing', 'x') }), false);
+      assert.deepStrictEqual(cache.forgetGatePass(cur, { dir: forgetDir }), none, 'nothing left to forget');
+      assert.deepStrictEqual(cache.forgetGatePass({ key: '../../x' }, { dir: forgetDir }), none);
+      assert.deepStrictEqual(cache.forgetGatePass(null, { dir: forgetDir }), none);
+      assert.deepStrictEqual(cache.forgetGatePass(cur, { dir: path.join(root, 'a-file-or-nothing', 'x') }), none);
+      // A record that cannot be deleted (here a folder in its place) is reported, never thrown.
+      fs.mkdirSync(path.join(forgetDir, `theo-${cur.key}.json`));
+      const stuck = cache.forgetGatePass(cur, { dir: forgetDir });
+      assert.strictEqual(stuck.removed, false);
+      assert.ok(stuck.error.length > 0, 'a failed delete carries its error');
+      fs.rmdirSync(path.join(forgetDir, `theo-${cur.key}.json`));
     });
 
     check('an expired or future-dated pass is never used', () => {

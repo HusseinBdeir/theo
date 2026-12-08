@@ -274,7 +274,8 @@ const wantVscodeParity = !process.argv.includes('--skip-vscode-parity') && fs.ex
 const wantExperienceGate = !process.argv.includes('--skip-experience-gate') && fs.existsSync(expScript);
 
 // Whether this run may reuse, or later record, a pass of both browser gates (scripts/_gate_pass_cache.cjs). Only a
-// run of both gates on inputs this file can key is remembered; only a --redeploy reuses one. A missing helper never
+// run of both gates on inputs this file can key is remembered; only a --redeploy reuses one. A run that may not
+// record still keys its inputs (forgetInputs), so a gate failing on them forgets their pass. A missing helper never
 // stops a deploy: the gates just run.
 function planBrowserGates({ hubResources, findEdgeBinary }) {
   const say = (text) => `[deploy_cf:theo] Browser gates run: ${text}.`;
@@ -282,70 +283,91 @@ function planBrowserGates({ hubResources, findEdgeBinary }) {
   try {
     passCache = require('./_gate_pass_cache.cjs');
   } catch (err) {
-    return { skip: false, inputs: null, passCache: null, message: IS_REDEPLOY ? say(`no pass helper (${err.message})`) : '' };
+    return { skip: false, inputs: null, forgetInputs: null, passCache: null, keyOf: null, message: IS_REDEPLOY ? say(`no pass helper (${err.message})`) : '' };
   }
-  const blockers = [];
-  if (!wantVscodeParity || !wantExperienceGate) blockers.push('one gate is skipped');
-  if (process.env.THEO_EXPERIENCE_BASELINE_ROOT) blockers.push('THEO_EXPERIENCE_BASELINE_ROOT picks another baseline');
-  if (process.env.THEO_SHARED_CDP_WS) blockers.push('THEO_SHARED_CDP_WS borrows a browser of unknown version');
-  if (blockers.length) {
-    return { skip: false, inputs: null, passCache, message: IS_REDEPLOY ? say(`no pass reused or recorded (${blockers.join('; ')})`) : '' };
-  }
-  let inputs = null;
-  try {
-    // Keyed on the staged copy, the bytes this deploy uploads.
-    inputs = passCache.computeGateInputs({
-      distDir: DIST_DIR,
+  const keyOf = (distDir) =>
+    passCache.computeGateInputs({
+      distDir,
       stagedFiles: copied,
       hubResourcesDir: hubResources,
       scriptsDir: __dirname,
       browserExe: findEdgeBinary()
     });
-  } catch (err) {
-    return { skip: false, inputs: null, passCache, message: IS_REDEPLOY ? say(`their inputs could not be read (${err.message})`) : '' };
-  }
-  if ((inputs.files.gates || {})['deploy_cf.mjs'] !== SELF_SHA256) {
-    return { skip: false, inputs: null, passCache, message: IS_REDEPLOY ? say('deploy_cf.mjs changed after this deploy started; no pass reused or recorded') : '' };
-  }
-  if (!IS_REDEPLOY) return { skip: false, inputs, passCache, message: '' };
-  if (FORCE_BROWSER_GATES) return { skip: false, inputs, passCache, message: say('--force-browser-gates') };
+  // Keyed on the staged copy, the bytes this deploy uploads.
+  let staged = null;
+  let keyError = '';
   try {
-    const found = passCache.findGatePass(inputs);
-    if (found.pass) {
-      return {
-        skip: true,
-        inputs,
-        passCache,
-        message: `[deploy_cf:theo] Browser gates skipped: ${passCache.describePass(found.pass)}. --force-browser-gates runs them anyway.`
-      };
-    }
-    return { skip: false, inputs, passCache, message: say(found.reason) };
+    staged = keyOf(DIST_DIR);
   } catch (err) {
-    return { skip: false, inputs, passCache, message: say(`the recorded passes could not be read (${err.message})`) };
+    keyError = err.message;
+  }
+  const plan = (fields) => ({ skip: false, inputs: null, forgetInputs: staged, passCache, keyOf, message: '', ...fields });
+  const blockers = [];
+  if (!wantVscodeParity || !wantExperienceGate) blockers.push('one gate is skipped');
+  if (process.env.THEO_EXPERIENCE_BASELINE_ROOT) blockers.push('THEO_EXPERIENCE_BASELINE_ROOT picks another baseline');
+  if (process.env.THEO_SHARED_CDP_WS) blockers.push('THEO_SHARED_CDP_WS borrows a browser of unknown version');
+  if (blockers.length) return plan({ message: IS_REDEPLOY ? say(`no pass reused or recorded (${blockers.join('; ')})`) : '' });
+  if (!staged) return plan({ message: IS_REDEPLOY ? say(`their inputs could not be read (${keyError})`) : '' });
+  if ((staged.files.gates || {})['deploy_cf.mjs'] !== SELF_SHA256) {
+    return plan({ message: IS_REDEPLOY ? say('deploy_cf.mjs changed after this deploy started; no pass reused or recorded') : '' });
+  }
+  if (!IS_REDEPLOY) return plan({ inputs: staged });
+  if (FORCE_BROWSER_GATES) return plan({ inputs: staged, message: say('--force-browser-gates') });
+  try {
+    const found = passCache.findGatePass(staged);
+    if (found.pass) {
+      return plan({
+        skip: true,
+        inputs: staged,
+        message: `[deploy_cf:theo] Browser gates skipped: ${passCache.describePass(found.pass)}. --force-browser-gates runs them anyway.`
+      });
+    }
+    return plan({ inputs: staged, message: say(found.reason) });
+  } catch (err) {
+    return plan({ inputs: staged, message: say(`the recorded passes could not be read (${err.message})`) });
   }
 }
 
 // After both gates passed: key again what they were served (the repo files, not the staged copy, plus the live
 // sidebar folder and browser), and record only when that matches the key taken before the seat wait.
-function recordBrowserGatePass(gatePlan, { hubResources, findEdgeBinary, gateRunMs }) {
+function recordBrowserGatePass(gatePlan, { gateRunMs }) {
   let res;
   try {
     res = gatePlan.passCache.recordIfUnchanged({
       before: gatePlan.inputs,
-      recompute: () =>
-        gatePlan.passCache.computeGateInputs({
-          distDir: REPO_ROOT,
-          stagedFiles: copied,
-          hubResourcesDir: hubResources,
-          scriptsDir: __dirname,
-          browserExe: findEdgeBinary()
-        }),
+      recompute: () => gatePlan.keyOf(REPO_ROOT),
       meta: { pwaVersion: parity.expectedVer, redeploy: IS_REDEPLOY, gateRunMs }
     });
   } catch (err) {
     res = { warn: true, line: `Browser gate pass not recorded (${err.message}); the next --redeploy runs the gates again.` };
   }
   (res.warn ? console.warn : console.log)(`[deploy_cf:theo] ${res.line}`);
+}
+
+// A gate failed: forget the pass for the staged inputs and for what the gates were served (the repo), so the latest
+// result is what a --redeploy sees. Forgetting too much only costs a rerun. Never throws.
+function forgetBrowserGatePasses(gatePlan) {
+  if (!gatePlan.passCache) return;
+  const targets = [gatePlan.forgetInputs];
+  try {
+    if (gatePlan.keyOf) targets.push(gatePlan.keyOf(REPO_ROOT));
+  } catch {}
+  const seen = new Set();
+  for (const t of targets) {
+    if (!t || !t.key || seen.has(t.key)) continue;
+    seen.add(t.key);
+    let res;
+    try {
+      res = gatePlan.passCache.forgetGatePass(t);
+    } catch (err) {
+      res = { removed: false, error: err.message };
+    }
+    const k = t.key.slice(0, 12);
+    if (res && res.removed) console.warn(`[deploy_cf:theo] Browser gate pass ${k} forgotten: a gate failed on these inputs.`);
+    else if (res && res.error) {
+      console.warn(`[deploy_cf:theo] Browser gate pass ${k} could not be forgotten (${res.error}): run the next --redeploy with --force-browser-gates.`);
+    }
+  }
 }
 
 if (wantVscodeParity || wantExperienceGate) {
@@ -355,6 +377,11 @@ if (wantVscodeParity || wantExperienceGate) {
   let hubResources = '';
   if (parityMod) {
     hubResources = parityMod.assertParityPreconditions({ rootDir: REPO_ROOT }).hubResources;
+  } else {
+    // Parity skipped: the sidebar folder still keys the pass a failing experience gate must forget.
+    try {
+      hubResources = require(parityScript).resolveHubResources(REPO_ROOT);
+    } catch {}
   }
   const gatePlan = planBrowserGates({ hubResources, findEdgeBinary });
   if (gatePlan.message) console.log(gatePlan.message);
@@ -388,19 +415,15 @@ if (wantVscodeParity || wantExperienceGate) {
       }
     } catch (err) {
       // The latest run on these inputs failed: a pass recorded for them earlier must not let a --redeploy skip.
-      if (gatePlan.inputs && gatePlan.passCache) {
-        try {
-          if (gatePlan.passCache.forgetGatePass(gatePlan.inputs)) {
-            console.warn(`[deploy_cf:theo] Browser gate pass ${gatePlan.inputs.key.slice(0, 12)} forgotten: a gate failed on these inputs.`);
-          }
-        } catch {}
-      }
+      try {
+        forgetBrowserGatePasses(gatePlan);
+      } catch {}
       throw err;
     }
     // Both gates threw nothing (a failed gate throws, so this line is never reached on a failure): remember what
     // they were shown, so a bundle --redeploy of the same PWA can skip them.
     if (gatePlan.inputs) {
-      recordBrowserGatePass(gatePlan, { hubResources, findEdgeBinary, gateRunMs: Date.now() - gatesStartedAt });
+      recordBrowserGatePass(gatePlan, { gateRunMs: Date.now() - gatesStartedAt });
     }
   }
 }

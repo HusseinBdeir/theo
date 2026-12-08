@@ -387,6 +387,9 @@ async function openGateBrowserSession({
           '--no-default-browser-check',
           '--disable-gpu',
           '--mute-audio',
+          // The page's default locale (dates, numbers) follows this, not the Windows display language, so a gate
+          // and a remembered gate pass (scripts/_gate_pass_cache.cjs) mean the same thing on every PC.
+          '--lang=en-US',
           'about:blank'
         ],
         { stdio: 'ignore', windowsHide: true }
