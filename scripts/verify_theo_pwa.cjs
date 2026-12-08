@@ -988,7 +988,7 @@ async function main() {
     const chatChipStart = chatJsSrc.indexOf('  function renderFileChipHtml(');
     const chatChipEnd = chatJsSrc.indexOf('\n  function closeInlineImageLightbox(');
     assert.ok(chatChipStart > 0 && chatChipEnd > chatChipStart, 'renderFileChipHtml/formatTurnMarkdown slice must locate inside js/chat.js');
-    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt, questionTextHtml };';
+    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt, questionTextHtml, renderFileChipHtml };';
     const chatVm = {
       S: {
         esc: (s) =>
@@ -1252,7 +1252,8 @@ async function main() {
         '![a](https://e/`)![x onmouseover=alert(1) y](C:/z.png).pdf`',
         '![`](x)![y onmouseover=alert(1) z](C:/z.png).html`',
         '![a](x`conversation://q)![y onmouseover=alert(1) z](C:/z.png).html`',
-        // A chip label may hold one backtick, so the pairing still shifts: the chip target's NUL strip is the guard.
+        // A chip label may hold one backtick, so the pairing still shifts: inline code holding a placeholder never
+        // becomes a chip.
         '[a`](file:///C:/x.pdf)`![y onmouseover=alert(1) z](C:/z.png).pdf`'
       ]) {
         const brkOut = F(brk);
@@ -1260,9 +1261,20 @@ async function main() {
         assert.ok(!brkOut.includes('\x00'), `Phase 4 output must not hold a placeholder NUL, got: ${JSON.stringify(brkOut)}`);
         assertInert(brkOut, 'Phase 4 chip placeholder breakout');
       }
-      // One test per guard (each fails when only its own line is reverted): image stops at a backtick, chip label,
-      // image name, bare file URL.
-      assert.ok(!F('![a](https://e/`)![y](C:/z.png).pdf`').includes('INLINEIMG'), 'Phase 4 a remote image must not swallow half of a code span');
+      // One test per guard (each fails when only its own line is reverted): image target and image alt stop at a lone
+      // backtick (the code span wins, as in CommonMark), inline code holding a placeholder stays code, chip label and
+      // target carry no NUL, image name, bare file URL.
+      const imgCards = (html) => (String(html).match(/md-inline-img-card/g) || []).length;
+      assert.strictEqual(imgCards(F('![a](https://e/`)![y](C:/z.png).pdf`')), 0, 'Phase 4 an image target must not swallow half of a code span');
+      assert.strictEqual(imgCards(F('![`](x)![y](C:/z.png).html`')), 0, 'Phase 4 an image alt with one backtick must not swallow half of a code span');
+      assert.strictEqual(imgCards(F('Here ![The `home` tab](C:/shots/home.png) now')), 1, 'Phase 4 an image caption may hold whole code spans');
+      {
+        const tickOut = F('[a`](file:///C:/x.pdf)`![y](C:/z.png).pdf`');
+        assert.ok(imgCards(tickOut) === 1 && !tickOut.includes('INLINEIMG'), `Phase 4 inline code holding a placeholder must stay code, got: ${tickOut}`);
+        const chipFn = chatVm.__fmtApi.renderFileChipHtml;
+        const chipOuts = [chipFn('a', 'C:/x\x00INLINEIMG0\x00.pdf'), chipFn('a', 'conversation://q\x00z')];
+        assert.ok(chipOuts.every((h) => !h.includes('\x00')), `Phase 4 chip target must carry no NUL, got: ${JSON.stringify(chipOuts)}`);
+      }
       assert.strictEqual((F('![y](C:/z.png) file:///C:/a%00INLINEIMG0%00').match(/md-inline-img-card/g) || []).length, 1, 'Phase 4 chip label must not expand an image placeholder');
       assert.ok(!F('![](C:/q%00x.png)').includes('\x00') && !F('Text ![](C:/q%00x.png) here').includes('\x00'), 'Phase 4 inline image name must not keep a decoded NUL');
       {
@@ -1272,6 +1284,13 @@ async function main() {
       assert.strictEqual(textOf(X('Done ![Home tab](file:///C:/x.png)')), 'Done Home tab', 'Phase 4 excerpt reads an image as its alt text');
       assert.strictEqual(textOf(X('Shot ![](file:///C:/shots/home.png) done')), 'Shot home.png done', 'Phase 4 excerpt reads an image without alt text as its file name');
       assert.strictEqual(textOf(X('Call arr[]() here')), 'Call arr[]() here', 'Phase 4 excerpt keeps an empty non-image bracket pair as written');
+      assert.deepStrictEqual(
+        ['![](https://e.com/shots/a.png?x=1)', '![](file:///C:/shots/a%20b.png)', '![ ](C:/a.png)'].map((s) => textOf(X(s))),
+        ['a.png', 'a b.png', 'a.png'],
+        'Phase 4 excerpt names an image without alt text as its card does'
+      );
+      assert.ok(/<code[^>]*>c\) \[x\]\(y\) <\/code>/.test(X('see [a](b`c) [x](y) `z`')), 'Phase 4 excerpt must not reduce link syntax the transcript draws as code');
+      assert.strictEqual(textOf(X('Read [`chat.js`](file:///C:/a/chat.js) now')), 'Read chat.js now', 'Phase 4 excerpt keeps a code-span link label');
       {
         const tStart = chatJsSrc.indexOf('  function extractThoughtStepTitle(');
         const tEnd = chatJsSrc.indexOf('\n  // Plain one-line label', tStart);

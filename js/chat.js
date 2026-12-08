@@ -4761,11 +4761,12 @@
     if (!isInlineMode) {
       // The alt text and the target each stop at the next bracket, so a failed attempt never rescans the line (a run
       // of "![" was quadratic); whether the target is a local image file is checked on the one candidate. Neither holds
-      // a backtick: an image left as it is (remote target) must not swallow half of a code span, or the other half
-      // pairs with a later backtick around this pass's placeholders.
+      // a lone backtick (the alt text may hold whole code spans, the target none): an image left as it is (remote
+      // target) must not swallow half of a code span, or the other half pairs with a later backtick around this pass's
+      // placeholders. The two alt branches start on different characters, so the scan stays linear.
       const LOCAL_IMAGE_TARGET_RE = /^(?:file:\/\/\/?|[A-Za-z]:[\\/])[^?#]*\.(?:png|jpe?g|webp|gif)(?:[?#].*)?$/i;
       src = src.replace(
-        /(`[^`\n]+`)|!\[([^[\]\n`]*)\]\(([^\s)[`]+)\)/g,
+        /(`[^`\n]+`)|!\[((?:[^[\]\n`]|`[^`[\]\n]+`)*)\]\(([^\s)[`]+)\)/g,
         (full, backtickSpan, alt, targetUrl) => {
           if (backtickSpan) return backtickSpan;
           if (!LOCAL_IMAGE_TARGET_RE.test(targetUrl)) return full;
@@ -4814,7 +4815,7 @@
       const trimmedCode = String(code || '').trim();
       if (
         !isInlineMode &&
-        !/[\s"'`<>|;&$]/.test(trimmedCode) &&
+        !/[\s"'`<>|;&$\x00]/.test(trimmedCode) &&
         /\.(html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|svg)(#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?$/i.test(
           trimmedCode
         )
@@ -5291,14 +5292,14 @@
     // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
     src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
     // A link or an image reads as its label (alt text), so a cut never leaves "[label](https://..." or a stray "!"
-    // behind; an image without alt text reads as its file name; "[]()" that is not an image stays as written
-    // (`arr[]()`). A code span is skipped whole (`handlers[type](payload)` stays code). Classes stop at their own
-    // delimiters: linear.
-    src = src.replace(/(`[^`\n]+`)|(!?)\[([^[\]\n]*)\]\(([^)\s[]*)\)/g, (m, code, bang, label, target) => {
+    // behind; an image without alt text reads as its file name (as its card names it); "[]()" that is not an image
+    // stays as written (`arr[]()`). A code span is skipped whole (`handlers[type](payload)` stays code); the label may
+    // hold whole code spans and the target no backtick, as in formatTurnMarkdown. Classes stop at their own
+    // delimiters and the label's two branches start on different characters: linear.
+    src = src.replace(/(`[^`\n]+`)|(!?)\[((?:[^[\]\n`]|`[^`[\]\n]+`)*)\]\(([^)\s[`]*)\)/g, (m, code, bang, label, target) => {
       if (code) return code;
-      if (label) return label;
-      if (!bang) return m;
-      return String(target || '').split(/[\\/]/).pop();
+      if (bang) return label.trim() || (target ? extractInlineImageBaseName(target) : '');
+      return label || m;
     });
     const parts = [];
     let total = 0;
