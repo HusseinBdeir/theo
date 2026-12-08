@@ -4632,6 +4632,47 @@ async function main() {
         link: body().querySelector('a')?.getAttribute('href') || '',
         continueBtn: body().querySelectorAll('[data-acct-signin-act="verified"]').length
       };
+      // Antigravity through the engine's code sign-in (the PC says needsCode): any device, Google's page, a code.
+      const agyCodeUrl = 'https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=x';
+      draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, authUrl: agyCodeUrl, message: 'Paste <b>it</b>' } } });
+      out.agyCode = {
+        link: body().querySelector('a.btn-brass-sm')?.getAttribute('href') || '',
+        hasCode: Boolean(body().querySelector('#acct-signin-code')),
+        openOnPc: body().querySelectorAll('[data-acct-signin-act="open-on-pc"]').length,
+        copy: body().querySelectorAll('[data-acct-signin-act="copy-link"]').length,
+        google: /Open the Google sign-in page/.test(body().textContent),
+        injected: body().querySelectorAll('img, b, script').length
+      };
+      window.__theoLastQuarantinedCmd = null;
+      body().querySelector('#acct-signin-code').value = '4/0AbC-xyz_1';
+      body().querySelector('[data-acct-signin-act="submit-code"]').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const agyCodeCmd = window.__theoLastQuarantinedCmd || {};
+      out.agyCodeCmd = { subAction: agyCodeCmd.subAction, code: agyCodeCmd.code, liveOnly: agyCodeCmd.liveOnly, targetDeviceId: agyCodeCmd.targetDeviceId };
+      // While the PC checks a code the field and button are locked, a redraw (a status poll) keeps them so,
+      // and they unlock with the answer.
+      draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, authUrl: agyCodeUrl } } });
+      window.__THEO_TEST_QUARANTINE_RES = () => new Promise((r) => setTimeout(() => r({ ok: true, mode: 'quarantined' }), 150));
+      body().querySelector('#acct-signin-code').value = '4/0AbC-xyz_2';
+      body().querySelector('[data-acct-signin-act="submit-code"]').click();
+      await new Promise((r) => setTimeout(r, 30));
+      api.render();
+      out.agyChecking = {
+        sending: api.get()?.codeSending === true,
+        buttonLocked: body().querySelector('[data-acct-signin-act="submit-code"]')?.disabled === true,
+        fieldLocked: body().querySelector('#acct-signin-code')?.disabled === true,
+        kept: body().querySelector('#acct-signin-code')?.value || ''
+      };
+      await new Promise((r) => setTimeout(r, 220));
+      delete window.__THEO_TEST_QUARANTINE_RES;
+      out.agyUnlocked = body().querySelector('[data-acct-signin-act="submit-code"]')?.disabled === false;
+      // Google's verification wins over a code: the code of the attempt it interrupted is spent.
+      draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, codeSubmitted: true, awaitingVerification: true, verificationUrl: 'https://accounts.google.com/verify', authUrl: agyCodeUrl } } });
+      out.agyVerify = {
+        link: body().querySelector('a')?.getAttribute('href') || '',
+        continueBtn: body().querySelectorAll('[data-acct-signin-act="verified"]').length,
+        code: body().querySelectorAll('#acct-signin-code').length
+      };
       draw({ phase: 'failed', error: "Couldn't log in: <i>that code</i> wasn't accepted." });
       out.failed = {
         text: body().querySelector('.acct-signin-error')?.textContent || '',
@@ -4667,6 +4708,27 @@ async function main() {
       'Antigravity sign-in: opened on the PC, no code field'
     );
     assert.deepStrictEqual([readyB.verify.link, readyB.verify.continueBtn], ['https://accounts.google.com/verify', 1]);
+    assert.deepStrictEqual(
+      [readyB.agyCode.link, readyB.agyCode.hasCode, readyB.agyCode.openOnPc, readyB.agyCode.copy, readyB.agyCode.google, readyB.agyCode.injected],
+      ['https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=x', true, 0, 1, true, 0],
+      'Antigravity code sign-in: Google page on any device, a code field, a link to copy, nothing injected'
+    );
+    assert.deepStrictEqual(
+      readyB.agyCodeCmd,
+      { subAction: 'accountSignInCode', code: '4/0AbC-xyz_1', liveOnly: true, targetDeviceId: 'host-gamma' },
+      "Google's code goes to that PC, over a live link only"
+    );
+    assert.deepStrictEqual(
+      readyB.agyChecking,
+      { sending: true, buttonLocked: true, fieldLocked: true, kept: '4/0AbC-xyz_2' },
+      'one code out at a time: locked while the PC checks it, kept on a redraw'
+    );
+    assert.strictEqual(readyB.agyUnlocked, true, 'the answer unlocks the field');
+    assert.deepStrictEqual(
+      [readyB.agyVerify.link, readyB.agyVerify.continueBtn, readyB.agyVerify.code],
+      ['https://accounts.google.com/verify', 1, 0],
+      "Google's verification comes before the code field"
+    );
     assert.ok(readyB.failed.text.includes("wasn't accepted") && readyB.failed.retry === 1 && readyB.failed.injected === 0);
     assert.strictEqual(readyB.acctXss, 0, 'no script from a PC name or a sign-in message runs');
     assert.strictEqual(readyB.sheetOverflow, 0, '0px horizontal overflow with the sign-in sheet open');

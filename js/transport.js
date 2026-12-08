@@ -5303,10 +5303,17 @@
 
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
     // The release line's Ship next and Check now (v155.28.0) run the PC's release tools against the release room before
-    // answering: a 10 s wait read a slow but done change as "could not reach a PC".
-    const wsTimeoutMs = subActionName === 'editUserMessage' || subActionName === 'releaseShipNext' || subActionName === 'releaseEntryTicket'
-      ? 30000
-      : subActionName === 'accountRefresh' ? 20000 : 10000;
+    // answering: a 10 s wait read a slow but done change as "could not reach a PC". A sign-in code is answered once
+    // the PC has it checked (Antigravity's waits on Google, up to 25 s on the PC).
+    const wsTimeoutMs =
+      subActionName === 'editUserMessage' ||
+      subActionName === 'releaseShipNext' ||
+      subActionName === 'releaseEntryTicket' ||
+      subActionName === 'accountSignInCode'
+        ? 30000
+        : subActionName === 'accountRefresh'
+          ? 20000
+          : 10000;
     let wsTimedOut = false;
 
     // 1. Direct Local WebSocket RPC (<5ms local + automatic peer forwarding)
@@ -7298,8 +7305,10 @@
   // ---- Add an account from THEO, with no VS Code window on the PC ----
   // The PC's background service runs the sign-in; this sheet shows its link and takes its code. Every step
   // goes over a live link only (`liveOnly`): a sign-in link or code is never queued in the cloud store.
-  //   Claude:       open the link on any device, sign in, type the code the page shows.
-  //   Antigravity:  Google returns to the PC itself to finish, so the link is opened in a browser on that PC.
+  //   A sign-in that takes a code (the PC says `needsCode`): open the link on any device, sign in, type the code
+  //   the page shows. Claude always; Antigravity through the engine's code sign-in.
+  //   Otherwise (an Antigravity engine without the code sign-in): Google returns to the PC itself to finish, so
+  //   the link is opened in a browser on that PC.
   let acctSignIn = null;
 
   function isSafeHttpsLink(url) {
@@ -7505,35 +7514,7 @@
         : `<div class="acct-signin-wait">Preparing the sign-in link on ${host}…</div>${statusLine}${cancelRow}`;
       return;
     }
-    if (/*parity:account_signin_from_phone*/ s.provider === 'claude') {
-      const keptCode = String(S.$('acct-signin-code')?.value || '');
-      body.innerHTML = `
-        <div class="acct-signin-step">
-          <span class="acct-signin-n">1</span>
-          <div class="acct-signin-copy">
-            <div>Open the Anthropic sign-in page and sign in. Any device works.</div>
-            <div class="acct-signin-actions">
-              <a class="btn-brass-sm" href="${S.esc(authUrl)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
-              <button type="button" class="btn-ghost-sm" data-acct-signin-act="open-on-pc">Open on ${host}</button>
-            </div>
-          </div>
-        </div>
-        <div class="acct-signin-step">
-          <span class="acct-signin-n">2</span>
-          <div class="acct-signin-copy">
-            <div>Enter the code the page shows when you finish. If it was opened on ${host} and shows no code, it finishes by itself.</div>
-            <div class="acct-signin-code-row">
-              <input type="text" id="acct-signin-code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the code" ${pending.codeSubmitted ? 'disabled' : ''}>
-              <button type="button" class="btn-brass-sm" data-acct-signin-act="submit-code" ${pending.codeSubmitted ? 'disabled' : ''}>${pending.codeSubmitted ? 'Checking…' : 'Finish'}</button>
-            </div>
-          </div>
-        </div>
-        ${statusLine}${cancelRow}
-      `;
-      const codeInput = S.$('acct-signin-code');
-      if (codeInput && keptCode && !pending.codeSubmitted) codeInput.value = keptCode;
-      return;
-    }
+    // Google's one-time verification comes first: the code of the attempt it interrupted is spent.
     if (pending.awaitingVerification && verifyUrl) {
       body.innerHTML = `
         <div class="acct-signin-step">
@@ -7548,6 +7529,49 @@
         </div>
         ${statusLine}${cancelRow}
       `;
+      return;
+    }
+    // The PC decides whether this sign-in takes a code: Claude's always does, Antigravity's when its engine
+    // switched to the code sign-in. Any device then opens the page, and the code comes back here.
+    if (pending.needsCode) {
+      const keptCode = String(S.$('acct-signin-code')?.value || '');
+      const checking = Boolean(pending.codeSubmitted || s.codeSending);
+      const pageName = s.provider === 'claude' ? 'Anthropic' : 'Google';
+      // Claude's sign-in command also finishes by itself when its page is opened on that PC; Google's code page
+      // only shows the code, so Antigravity offers its link to copy (another browser, another profile) instead.
+      const finishesOnPc = /*parity:account_signin_from_phone*/ s.provider === 'claude';
+      const secondAction = finishesOnPc
+        ? `<button type="button" class="btn-ghost-sm" data-acct-signin-act="open-on-pc">Open on ${host}</button>`
+        : '<button type="button" class="btn-ghost-sm" data-acct-signin-act="copy-link">Copy link</button>';
+      const pcNote = finishesOnPc
+        ? ` If it was opened on ${host} and shows no code, it finishes by itself.`
+        : ' The page has a button that copies it.';
+      body.innerHTML = `
+        <div class="acct-signin-step">
+          <span class="acct-signin-n">1</span>
+          <div class="acct-signin-copy">
+            <div>Open the ${pageName} sign-in page and sign in. Any device works.</div>
+            <div class="acct-signin-actions">
+              <a class="btn-brass-sm" href="${S.esc(authUrl)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+              ${secondAction}
+            </div>
+          </div>
+        </div>
+        <div class="acct-signin-step">
+          <span class="acct-signin-n">2</span>
+          <div class="acct-signin-copy">
+            <div>Enter the code the page shows when you finish.${pcNote}</div>
+            <div class="acct-signin-code-row">
+              <input type="text" id="acct-signin-code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the code" ${checking ? 'disabled' : ''}>
+              <button type="button" class="btn-brass-sm" data-acct-signin-act="submit-code" ${checking ? 'disabled' : ''}>${checking ? 'Checking…' : 'Finish'}</button>
+            </div>
+          </div>
+        </div>
+        ${statusLine}${cancelRow}
+      `;
+      // A redraw while the code is checked keeps it on screen (greyed), so a refused code can be corrected.
+      const codeInput = S.$('acct-signin-code');
+      if (codeInput && keptCode) codeInput.value = keptCode;
       return;
     }
     body.innerHTML = `
@@ -7619,21 +7643,33 @@
       return;
     }
     if (act === 'submit-code') {
+      if (s.codeSending) return;
       const input = S.$('acct-signin-code');
       const code = String(input?.value || '').trim();
       if (!code) {
         S.showToast('Paste the code from the sign-in page first');
         return;
       }
-      const reply = await sendAccountSignInStep('accountSignInCode', { code });
+      // The PC answers once the code is checked (Google's check takes a few seconds): one code out at a time.
+      s.codeSending = true;
+      renderAccountSignInModal();
+      let reply = null;
+      try {
+        reply = await sendAccountSignInStep('accountSignInCode', { code });
+      } finally {
+        s.codeSending = false;
+      }
       if (acctSignIn !== s) return;
       if (!reply) {
         S.showToast(`Lost the live link to ${s.hostName}. The code was not sent.`);
+        renderAccountSignInModal();
         return;
       }
       applyAccountSignInReply(reply);
       if (reply.accepted) {
-        if (input) input.value = '';
+        // The sheet was redrawn while the code was out: clear the field that is on screen now.
+        const shown = S.$('acct-signin-code');
+        if (shown) shown.value = '';
       } else {
         S.showToast(String(reply.error || 'That code was not accepted.'));
       }
