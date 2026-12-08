@@ -306,9 +306,7 @@
   Object.defineProperties(S, {
     localBootInfo: { get: () => localBootInfo, set: (v) => { localBootInfo = v; }, enumerable: true, configurable: true }
   });
-  factories.models(S);
-  factories.domPatch(S);
-  factories.highlight(S);
+  for (const name of ['models', 'domPatch', 'highlight']) factories[name](S);
 
   const rawCachedStore = loadJson(STORAGE_KEYS.CACHE, null);
   const cachedStore =
