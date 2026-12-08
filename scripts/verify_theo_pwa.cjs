@@ -10660,12 +10660,33 @@ async function main() {
         const lsRes = await new Promise((resolve) => {
           execFile(
             'git',
-            ['ls-files', '--error-unmatch', 'scripts/_gate_browser.cjs', 'scripts/verify_deploy_gate_sharing.cjs'],
+            [
+              'ls-files',
+              '--error-unmatch',
+              'scripts/_gate_browser.cjs',
+              'scripts/verify_deploy_gate_sharing.cjs',
+              // deploy_cf.mjs loads the pass helper in every bundle release's clean worktree
+              'scripts/_gate_pass_cache.cjs',
+              'scripts/verify_gate_pass_cache.cjs'
+            ],
             { cwd: REPO_ROOT, timeout: 10000, windowsHide: true },
             (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') })
           );
         });
         assert.strictEqual(lsRes.code, 0, `Shared gate scripts must be tracked in git: ${lsRes.stderr}`);
+      }
+      // Remembered browser-gate passes (deploy_cf.mjs --redeploy): the helper's unit checks, no browser needed.
+      {
+        const passRes = await new Promise((resolve) => {
+          execFile(
+            process.execPath,
+            [path.join(REPO_ROOT, 'scripts', 'verify_gate_pass_cache.cjs')],
+            { cwd: REPO_ROOT, timeout: 60000, windowsHide: true },
+            (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') })
+          );
+        });
+        assert.strictEqual(passRes.code, 0, `verify_gate_pass_cache.cjs must pass:\n${passRes.stdout}\n${passRes.stderr}`);
+        assert.ok(/\[PASS\] verify_gate_pass_cache: (\d+)\/\1/.test(passRes.stdout), 'verify_gate_pass_cache.cjs must report all checks passed');
       }
       {
         const { openGateBrowserSession } = require('./_gate_browser.cjs');

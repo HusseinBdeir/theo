@@ -7,7 +7,9 @@ scripts/*
 !scripts/verify_vscode_parity.cjs
 !scripts/verify_experience.cjs
 !scripts/_gate_browser.cjs
+!scripts/_gate_pass_cache.cjs
 !scripts/verify_deploy_gate_sharing.cjs
+!scripts/verify_gate_pass_cache.cjs
 node_modules/
 .cf-dist/
 .wrangler/
