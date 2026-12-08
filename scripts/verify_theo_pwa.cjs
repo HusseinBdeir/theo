@@ -12943,8 +12943,9 @@ async function main() {
         assert.ok(/^verify_perk_values/.test(fleet119.merged), 'v119: the unified state carries the hold of the host that sent it (the merge runs through the pick)');
         // Host-decided pills across the fleet (owner 2026-12-08): a row shows the pill of the PC it lives on while that
         // PC is online and reaches the release room (only it knows the session's wake state), else the pill of the
-        // host whose line is shown, else its own PC's; an offline PC and a PC on older code decide nothing, and a pill
-        // a copy of the row carried from elsewhere is dropped.
+        // host whose line is shown or of another deciding host that reaches the room, else its own PC's; an offline
+        // PC, a PC on older code and a PC whose last word is rowReleaseMarks 0 decide nothing, a PC heard only through
+        // compact snapshots counts, and a pill a copy of the row carried from elsewhere is dropped.
         const marks119 = await evalJs(`(() => {
           const pickSrc = window.__theoPickFleetReleaseMarkSource;
           if (typeof pickSrc !== 'function') return { fn: typeof pickSrc };
@@ -12956,7 +12957,12 @@ async function main() {
             ['pc-b', snap([row('s-b', 'pc-b', { releaseMark: mk('B own') }), row('s-a', 'pc-a', { releaseMark: mk('A as B saw it') })], { releaseQueue: { v: 1, offline: true } })],
             ['pc-c', snap([row('s-c', 'pc-c', { releaseMark: mk('C own, offline PC') })])],
             ['pc-d', { releaseQueue: { v: 1 }, rows: [row('s-d', 'pc-d', { releaseMark: mk('D on older code') })] }],
-            ['pc-e', snap([row('s-e', 'pc-e')])]
+            ['pc-e', snap([row('s-e', 'pc-e')])],
+            // A PC heard only through compact snapshots (Edge host_state, cloud device_states): no line, its word on
+            // whether it reaches the room.
+            ['pc-f', { rowReleaseMarks: 1, releaseRoomReached: true, rows: [row('s-f', 'pc-f', { releaseMark: mk('F own') })] }],
+            // A PC whose last word says it no longer decides pills: its earlier marks are not used.
+            ['pc-g', { rowReleaseMarks: 0, releaseRoomReached: false, releaseQueue: { v: 1 }, rows: [row('s-g', 'pc-g', { releaseMark: mk('G stale') })] }]
           ];
           const online = (id) => id !== 'pc-c';
           const pick = pickSrc(entries, online, 'pc-a');
@@ -12971,7 +12977,48 @@ async function main() {
             ownSaysNone: 'releaseMark' in pick(row('s-e', 'pc-e', { releaseMark: mk('stale copy') })),
             unknownToAll: 'releaseMark' in pick(row('s-z', 'pc-z', { releaseMark: mk('stale copy') })),
             sameRow: pick(kept) === kept,
-            noBest: textOf(pickSrc(entries, online, '')(row('s-b', 'pc-b')))
+            noBest: textOf(pickSrc(entries, online, '')(row('s-b', 'pc-b'))),
+            compactOwn: textOf(pick(row('s-f', 'pc-f'))),
+            notDeciding: 'releaseMark' in pick(row('s-g', 'pc-g', { releaseMark: mk('stale copy') })),
+            // The shown line comes from a PC on older code: a deciding PC that lists the row speaks for it.
+            oldBest: textOf(pickSrc([
+              ['pc-o', { releaseQueue: { v: 1, changedAt: 9 }, rows: [row('s-o', 'pc-o')] }],
+              ['pc-n', snap([row('s-o', 'pc-o', { releaseMark: mk('O as N saw it') })])]
+            ], online, 'pc-o')(row('s-o', 'pc-o'))),
+            // Off the home network (red-team round 2): the coordinator's full cloud snapshot stamps a sleeping PC's
+            // session, then its compact device_states entry lists its own sessions only. The full view is kept aside.
+            ...(() => {
+              const note = window.__theoNoteFleetReleaseMarkView;
+              if (typeof note !== 'function') return { viewFn: typeof note };
+              const fullC = snap([row('s-c1', 'pc-c', { releaseMark: mk('C own') }), row('s-b1', 'pc-b', { releaseMark: mk('Left out') })]);
+              const views = note('pc-c', fullC);
+              const compactC = { rowReleaseMarks: 1, releaseRoomReached: true, rows: [row('s-c1', 'pc-c', { releaseMark: mk('C own') })] };
+              const asleep = (id) => id !== 'pc-b';
+              const fleetOf = (bSnap) => [['pc-c', { ...fullC, ...compactC }], ...(bSnap ? [['pc-b', bSnap]] : [])];
+              return {
+                viewFn: 'function',
+                viewKept: views.has('pc-c') && views.get('pc-c').marks.get('s-b1')?.text,
+                ownOnlyView: note('pc-c', compactC).size,
+                droppedByZero: note('pc-c', { rowReleaseMarks: 0, rows: fullC.rows }).size,
+                sleepingPc: textOf(pickSrc(fleetOf(snap([row('s-b1', 'pc-b', { releaseMark: mk('B own') })])), asleep, 'pc-c', views)(row('s-b1', 'pc-b'))),
+                oldCodePc: textOf(pickSrc(fleetOf({ releaseQueue: { v: 1 }, rows: [row('s-b1', 'pc-b')] }), () => true, 'pc-c', views)(row('s-b1', 'pc-b'))),
+                awakePcWins: textOf(pickSrc(fleetOf(snap([row('s-b1', 'pc-b', { releaseMark: mk('B own') })])), () => true, 'pc-c', views)(row('s-b1', 'pc-b'))),
+                viewOfOfflineHost: 'releaseMark' in pickSrc(fleetOf(null), (id) => id !== 'pc-c', 'pc-c', views)(row('s-b1', 'pc-b')),
+                // A view from a host that stopped sending full states (a coordinator handoff) ages out: the newer view
+                // speaks, and one far older than the newest is not used at all.
+                ...(() => {
+                  const now = Date.now();
+                  const viewAt = (text, at) => ({ marks: new Map([['s-b1', mk(text)]]), reachesRoom: true, at });
+                  const two = (oldAt) => new Map([['pc-old', viewAt('Left out (old)', oldAt)], ['pc-new', viewAt('Live (new)', now)]]);
+                  const bOnly = [['pc-old', snap([])], ['pc-new', snap([])]];
+                  return {
+                    newerViewFirst: textOf(pickSrc(bOnly, asleep, '', two(now - 60000))(row('s-b1', 'pc-b'))),
+                    staleViewUnused: textOf(pickSrc(bOnly, asleep, 'pc-old', two(now - 10 * 60000))(row('s-b1', 'pc-b'))),
+                    shownLineViewFirst: textOf(pickSrc(bOnly, asleep, 'pc-old', two(now - 60000))(row('s-b1', 'pc-b')))
+                  };
+                })()
+              };
+            })()
           };
         })()`);
         assert.deepStrictEqual(
@@ -12985,7 +13032,21 @@ async function main() {
             ownSaysNone: false,
             unknownToAll: false,
             sameRow: true,
-            noBest: 'B own'
+            noBest: 'B as A saw it',
+            compactOwn: 'F own',
+            notDeciding: false,
+            oldBest: 'O as N saw it',
+            viewFn: 'function',
+            viewKept: 'Left out',
+            ownOnlyView: 0,
+            droppedByZero: 0,
+            sleepingPc: 'Left out',
+            oldCodePc: 'Left out',
+            awakePcWins: 'B own',
+            viewOfOfflineHost: false,
+            newerViewFirst: 'Live (new)',
+            staleViewUnused: 'Live (new)',
+            shownLineViewFirst: 'Left out (old)'
           },
           `host-decided pills: which PC's pill a merged row shows (got ${JSON.stringify(marks119)})`
         );

@@ -234,6 +234,11 @@
   let wsRenderSeq = 0;
   let hasProvidersHydrated = Boolean(S.appState?.providers);
   const hostSnapshotsByDevice = new Map();
+  // Each host's kept fleet-wide view of the release pills (noteFleetReleaseMarkView). A view this much older than the
+  // newest one is not used: a host that stopped sending full states (a coordinator handoff) must not speak for the
+  // fleet with what it saw then.
+  const fleetReleaseMarkViews = new Map();
+  const FLEET_RELEASE_MARK_VIEW_STALE_MS = 5 * 60 * 1000;
   const wsPendingRpcs = new Map();
   const fleetDevicesMap = new Map();
   const liveStreamsByThreadId = new Map();
@@ -1348,6 +1353,8 @@
       ], { authoritative: true });
     }
 
+    noteFleetReleaseMarkView(devId, snap, normalizedRows);
+
     const prevSnap = hostSnapshotsByDevice.get(devId) || {};
     hostSnapshotsByDevice.set(devId, {
       ...prevSnap,
@@ -1435,31 +1442,83 @@
   // Release pills are decided by the hosts (owner 2026-12-08, theo-hub compat/release-marks.cjs): each row a host
   // sends carries its `releaseMark`, and the merged row's own copy may come from any host. A PC knows the auto-wake
   // state of its own sessions only, so a row shows the pill decided by the PC the session lives on while that PC is
-  // online and reaches the release room; otherwise the pill of the host whose release line is shown (`bestDevId`);
-  // otherwise its own PC's, if online; otherwise none (an offline host's last snapshot is not current). A host on
-  // older code (no `rowReleaseMarks`) decides nothing. `entries` = [deviceId, snapshot] pairs. Returns
-  // (row) -> row with the chosen `releaseMark`, or without one.
-  function pickFleetReleaseMarkSource(entries, isOnline, bestDevId) {
+  // online and reaches the release room; otherwise that of the host whose release line is shown (`bestDevId`), then
+  // of any other online host that decides pills, reaches the room and lists the row; failing all of those, the
+  // owner's, the shown line's host's, then any deciding host's that lists the row; otherwise none (an offline host's
+  // last snapshot is not current). A host decides pills when its last word says `rowReleaseMarks` (older code says
+  // nothing); whether it reaches the room is `releaseRoomReached` (compact snapshots carry no line), else its line's
+  // `offline`. `entries` = [deviceId, snapshot] pairs. Returns (row) -> row with the chosen `releaseMark`, or without.
+  // Whether a host's word says its line is current: `releaseRoomReached`, else the line's own `offline` flag.
+  function releaseMarkHostReachesRoom(snap) {
+    if (typeof snap?.releaseRoomReached === 'boolean') return snap.releaseRoomReached;
+    const rq = snap?.releaseQueue;
+    return Boolean(rq && typeof rq === 'object' && !rq.offline);
+  }
+
+  function releaseMarksOfRows(rows) {
+    const marks = new Map();
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (r && r.id) marks.set(String(r.id), r.releaseMark && typeof r.releaseMark === 'object' ? r.releaseMark : null);
+    }
+    return marks;
+  }
+
+  // A host's fleet-wide view of the pills (red-team 2026-12-08): a full state (the coordinator's cloud
+  // `state.snapshot`, a PC's full WS state) lists other PCs' sessions with the pills this host decided for them, but
+  // the compact snapshot of the same host that follows (cloud device_states, Edge host_state) lists its own sessions
+  // only and replaces those rows. The view is kept aside, so a sleeping PC or one on older code keeps its sessions'
+  // pills; a word that this host no longer decides pills drops it. fleetReleaseMarkViews: deviceId -> { marks,
+  // reachesRoom }.
+  function noteFleetReleaseMarkView(devId, snap, rows) {
+    if (!devId || !snap || typeof snap !== 'object' || !Object.prototype.hasOwnProperty.call(snap, 'rowReleaseMarks')) return;
+    if (!(Number(snap.rowReleaseMarks) >= 1)) {
+      fleetReleaseMarkViews.delete(devId);
+      return;
+    }
+    if (!(Array.isArray(rows) ? rows : []).some((r) => r && r.deviceId && r.deviceId !== devId)) return;
+    fleetReleaseMarkViews.set(devId, {
+      marks: releaseMarksOfRows(rows),
+      reachesRoom: releaseMarkHostReachesRoom(snap),
+      at: Number(snap.generatedAt ? new Date(snap.generatedAt).getTime() : 0) || Date.now()
+    });
+  }
+
+  function pickFleetReleaseMarkSource(entries, isOnline, bestDevId, fleetViews = null) {
     const byDev = new Map();
     for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
       if (!devId || !snap || typeof snap !== 'object' || !(Number(snap.rowReleaseMarks) >= 1) || !isOnline(devId)) continue;
-      const rq = snap.releaseQueue;
-      const marks = new Map();
-      for (const r of Array.isArray(snap.rows) ? snap.rows : []) {
-        if (r && r.id) marks.set(String(r.id), r.releaseMark && typeof r.releaseMark === 'object' ? r.releaseMark : null);
-      }
-      byDev.set(String(devId), { marks, reachesRoom: Boolean(rq && typeof rq === 'object' && !rq.offline) });
+      byDev.set(String(devId), { marks: releaseMarksOfRows(snap.rows), reachesRoom: releaseMarkHostReachesRoom(snap) });
     }
     const best = bestDevId ? byDev.get(String(bestDevId)) || null : null;
+    const hosts = Array.from(byDev.values());
+    // Kept fleet views of hosts online now: the shown line's host first, then newest first; none far older than the
+    // newest.
+    const online = [];
+    for (const [devId, view] of fleetViews instanceof Map ? fleetViews : []) {
+      if (!devId || !view || !(view.marks instanceof Map) || !isOnline(devId)) continue;
+      online.push({ devId: String(devId), view, at: Number(view.at) || 0 });
+    }
+    const newestAt = online.reduce((m, v) => Math.max(m, v.at), 0);
+    const views = online
+      .filter((v) => newestAt - v.at <= FLEET_RELEASE_MARK_VIEW_STALE_MS)
+      .sort((a, b) => Number(b.devId === String(bestDevId || '')) - Number(a.devId === String(bestDevId || '')) || b.at - a.at)
+      .map((v) => v.view);
     return (row) => {
       if (!row || typeof row !== 'object' || !row.id) return row;
       const id = String(row.id);
       const own = row.deviceId ? byDev.get(String(row.deviceId)) || null : null;
-      const ownKnows = Boolean(own && own.marks.has(id));
-      let mark = null;
-      if (ownKnows && (own.reachesRoom || !best || !best.reachesRoom)) mark = own.marks.get(id);
-      else if (best && best.marks.has(id)) mark = best.marks.get(id);
-      else if (ownKnows) mark = own.marks.get(id);
+      const knows = (h) => Boolean(h && h.marks.has(id));
+      const source =
+        (knows(own) && own.reachesRoom ? own : null) ||
+        (knows(best) && best.reachesRoom ? best : null) ||
+        hosts.find((h) => h.reachesRoom && knows(h)) ||
+        views.find((v) => v.reachesRoom && knows(v)) ||
+        (knows(own) ? own : null) ||
+        (knows(best) ? best : null) ||
+        hosts.find(knows) ||
+        views.find(knows) ||
+        null;
+      const mark = source ? source.marks.get(id) : null;
       if (mark) return row.releaseMark === mark ? row : { ...row, releaseMark: mark };
       if (!Object.prototype.hasOwnProperty.call(row, 'releaseMark')) return row;
       const { releaseMark: _dropped, ...rest } = row;
@@ -1812,7 +1871,8 @@
     const withFleetReleaseMark = pickFleetReleaseMarkSource(
       entries,
       (devId) => fleetDevicesMap.get(devId)?.online !== false,
-      bestReleaseQueueDevId
+      bestReleaseQueueDevId,
+      fleetReleaseMarkViews
     );
 
     return {
@@ -7717,6 +7777,19 @@
       window.__theoDescribePcSetupReply = describePcSetupReply;
       window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
       window.__theoPickFleetReleaseMarkSource = pickFleetReleaseMarkSource;
+      window.__theoNoteFleetReleaseMarkView = (devId, snap) => {
+        const views = new Map();
+        const saved = new Map(fleetReleaseMarkViews);
+        fleetReleaseMarkViews.clear();
+        try {
+          noteFleetReleaseMarkView(devId, snap, Array.isArray(snap?.rows) ? snap.rows : []);
+          for (const [k, v] of fleetReleaseMarkViews) views.set(k, v);
+        } finally {
+          fleetReleaseMarkViews.clear();
+          for (const [k, v] of saved) fleetReleaseMarkViews.set(k, v);
+        }
+        return views;
+      };
       window.__theoIngestHostState = ingestIncomingHostState;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
       // A stream frame as a PC link delivers it (grouping starts, v155.19.0).
