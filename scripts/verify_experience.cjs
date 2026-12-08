@@ -12,13 +12,16 @@
  */
 
 const assert = require('assert');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const {
   closeHttpServer,
   openGateBrowserSession,
-  openIsolatedPageTarget
+  openIsolatedPageTarget,
+  rmDirWithRetrySync
 } = require('./_gate_browser.cjs');
 
 function parseArg(flag) {
@@ -43,12 +46,27 @@ const MIME_TYPES = {
 // status-bar lists through js/dom-patch.js; the budget only goes down from here (Phase 5 moves #chat-stream).
 const STATIC_INNER_HTML_BUDGET = 154;
 
-// Upgrade Plan Phase 4 pass mark (render-200): measured with measureRender200 on 035817f (v155.18.0, before Phase 4),
-// 2026-12-08: median of 18 runs in 3 sessions, each interleaved with the Phase 4 build on one browser (2.845..3.295).
-// Phase 4 in its worst case (every block's colours cached, as after reading the whole thread): median 3.203 against
-// that session's 3.113 (+3%), range 3.024..3.292. The budget is the baseline plus 10%.
-const RENDER_200_BASELINE_RATIO = 3.105;
-const RENDER_200_RATIO_BUDGET = Math.round(RENDER_200_BASELINE_RATIO * 1.1 * 1000) / 1000;
+// Upgrade Plan Phase 4 pass mark (render-200): the gate unpacks commit 035817f (v155.18.0, Phase 3) into a temp
+// folder beside the candidate build, serves both on separate loopback origins, and interleaves ABBA measurements in
+// one Chromium target so each PC measures its own live baseline in the same run. Budget: <= 1.1x baseline (+10%).
+const RENDER_200_BASELINE_COMMIT = '035817f4a5a89994240dc7fb5a0bcfd53ca65405';
+const RENDER_200_BASELINE_LABEL = '035817f (v155.18.0)';
+const RENDER_200_BASELINE_PATHS = [
+  'index.html',
+  'manifest.json',
+  'sw.js',
+  'reset.html',
+  'favicon.ico',
+  'icon.svg',
+  'icon-180.png',
+  'icon-192.png',
+  'icon-512.png',
+  'icon-512-maskable.png',
+  'brand',
+  'css',
+  'js'
+];
+const RENDER_200_RATIO_BUDGET = 1.1;
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, Math.max(100, ms)));
@@ -497,6 +515,7 @@ function buildWorkbenchFixture(now = Date.now()) {
 }
 
 function startStaticServer(rootDir, fixture) {
+  const resolvedRoot = path.resolve(rootDir);
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
       try {
@@ -520,8 +539,8 @@ function startStaticServer(rootDir, fixture) {
         }
         let rel = decodeURIComponent(u.pathname);
         if (rel === '/' || rel === '') rel = '/index.html';
-        const fp = path.resolve(rootDir, '.' + rel);
-        if (!fp.startsWith(rootDir) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        const fp = path.resolve(resolvedRoot, '.' + rel);
+        if ((fp !== resolvedRoot && !fp.startsWith(resolvedRoot + path.sep)) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
           res.writeHead(404);
           res.end('Not found');
           return;
@@ -1265,79 +1284,575 @@ function buildRender200Payload(fixture) {
   return payload;
 }
 
-async function measureRender200({ cdp, sessionId, baseUrl, fixture, runs = 21 }) {
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
-  await seedAndLoadPage(cdp, sessionId, baseUrl, {
-    cachePayload: buildRender200Payload(fixture),
-    prefs: { ...P4_PREFS, selectedThreadId: 'wb-r200', openEditorTabs: ['wb-r200'] }
-  });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
-  await sleep(1200);
-  const res = await cdp.send(
-    'Runtime.evaluate',
-    {
-      expression: `(async () => {
-        const T = window.__theoTestWs;
-        const stream = document.getElementById('chat-stream');
-        if (!T || typeof T.renderChatView !== 'function' || !stream) return { error: 'no render hook' };
-        // Worst case: the reader has scrolled through the whole thread, so every block's colours are cached (the
-        // redraw paints the ones seen lately). A build without js/highlight.js paints none.
-        const painted = window.__theoHighlight && typeof window.__theoHighlight.paintAll === 'function' ? window.__theoHighlight.paintAll(stream) : 0;
-        const cached = window.__theoHighlight ? window.__theoHighlight._cacheSize() : 0;
-        T.renderChatView(false);
-        await new Promise((r) => setTimeout(r, 300));
-        let cal = '';
-        for (let i = 0; i < 400; i++) {
-          cal += '<div class="cal"><p>Paragraph <b>' + i + '</b> with <code>code</code> and text text text text text.</p>' +
-            '<ul><li>a</li><li>b</li></ul><pre><code>' + 'line of code\\n'.repeat(6) + '</code></pre>' +
-            '<table><tr><td>a</td><td>b</td><td>c</td></tr></table></div>';
+function readShellVersion(dir) {
+  try {
+    const swPath = path.join(path.resolve(dir), 'sw.js');
+    if (!fs.existsSync(swPath)) return '';
+    const m = fs.readFileSync(swPath, 'utf8').match(/CACHE_NAME\s*=\s*['"]theo-remote-v([^'"]+)['"]/);
+    return m ? String(m[1] || '').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function readTarCString(buf, start, end) {
+  let zero = start;
+  while (zero < end && buf[zero] !== 0) zero += 1;
+  return buf.subarray(start, zero).toString('utf8');
+}
+
+function parsePaxRecords(data) {
+  const out = {};
+  let p = 0;
+  while (p < data.length) {
+    const sp = data.indexOf(0x20, p);
+    if (sp <= p) break;
+    const recLen = parseInt(data.subarray(p, sp).toString('ascii'), 10);
+    if (!Number.isFinite(recLen) || recLen <= 0 || p + recLen > data.length) {
+      throw new Error('Invalid PAX header record length');
+    }
+    const rec = data.subarray(sp + 1, p + recLen).toString('utf8').replace(/\n$/, '');
+    const eq = rec.indexOf('=');
+    if (eq > 0) {
+      const key = rec.slice(0, eq);
+      const val = rec.slice(eq + 1);
+      if (key === 'path') out.path = val;
+      else if (key === 'size') {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid PAX size "${val}"`);
+        out.size = n;
+      }
+    }
+    p += recLen;
+  }
+  return out;
+}
+
+function unpackTarToDir(tarBuf, destDir) {
+  if (!Buffer.isBuffer(tarBuf)) throw new Error('tarBuf must be a Buffer');
+  const root = path.resolve(destDir);
+  let off = 0;
+  let fileCount = 0;
+  let paxOverrides = null;
+
+  while (off < tarBuf.length) {
+    if (off + 512 > tarBuf.length) {
+      throw new Error('Truncated tar header');
+    }
+    const hdr = tarBuf.subarray(off, off + 512);
+    off += 512;
+    if (hdr.every((b) => b === 0)) break;
+
+    const rawName = readTarCString(hdr, 0, 100);
+    const octalSize = readTarCString(hdr, 124, 136).trim();
+    const typeByte = hdr[156];
+    const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte);
+    const prefix = readTarCString(hdr, 345, 500);
+
+    let size;
+    if (paxOverrides && Number.isFinite(paxOverrides.size)) {
+      size = paxOverrides.size;
+    } else {
+      if (!/^[0-7]*$/.test(octalSize)) {
+        throw new Error(`Invalid octal tar size "${octalSize}"`);
+      }
+      size = parseInt(octalSize || '0', 8);
+    }
+    const padded = Math.ceil(size / 512) * 512;
+    if (!Number.isFinite(size) || size < 0 || off + size > tarBuf.length || off + padded > tarBuf.length) {
+      throw new Error(`Truncated tar entry data (size=${size})`);
+    }
+    const data = tarBuf.subarray(off, off + size);
+    off += padded;
+
+    if (typeFlag === 'g') {
+      continue;
+    }
+    if (typeFlag === 'x') {
+      paxOverrides = parsePaxRecords(data);
+      continue;
+    }
+
+    const activePax = paxOverrides;
+    paxOverrides = null;
+
+    if (typeFlag === '5') {
+      continue;
+    }
+    if (typeFlag !== '0') {
+      throw new Error(`Unsupported tar entry type "${typeFlag}"`);
+    }
+
+    const relPath = activePax && typeof activePax.path === 'string'
+      ? activePax.path
+      : (prefix ? `${prefix}/${rawName}` : rawName);
+    if (
+      !relPath ||
+      relPath.includes('\0') ||
+      relPath.startsWith('/') ||
+      relPath.startsWith('\\') ||
+      /^[A-Za-z]:/.test(relPath) ||
+      relPath.split(/[\\/]+/).includes('..')
+    ) {
+      throw new Error(`Unsafe tar entry path "${relPath}"`);
+    }
+    const dst = path.resolve(root, relPath);
+    if (!dst.startsWith(root + path.sep)) {
+      throw new Error(`Tar entry escapes target directory: "${relPath}"`);
+    }
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, data);
+    fileCount += 1;
+  }
+
+  return fileCount;
+}
+
+function execFileBufferAsync(bin, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      args,
+      {
+        encoding: 'buffer',
+        maxBuffer: 24 * 1024 * 1024,
+        timeout: 15000,
+        windowsHide: true,
+        ...opts
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const stderrText = Buffer.isBuffer(stderr) ? stderr.toString('utf8').trim() : String(stderr || '').trim();
+          err.message = stderrText ? `${err.message}: ${stderrText}` : err.message;
+          reject(err);
+          return;
         }
-        const host = document.createElement('div');
-        host.style.cssText = 'position:absolute;left:0;top:0;width:760px;visibility:hidden';
-        document.body.appendChild(host);
-        const renders = [];
-        const calib = [];
-        for (let i = 0; i < ${runs + 2}; i++) {
-          await new Promise((r) => setTimeout(r, 110));
-          let t0 = performance.now();
-          host.innerHTML = cal;
-          void host.offsetHeight;
-          calib.push(performance.now() - t0);
-          host.textContent = '';
-          await new Promise((r) => setTimeout(r, 110));
-          t0 = performance.now();
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout || ''));
+      }
+    );
+  });
+}
+
+function assertShellDirComplete(dir, label) {
+  for (const rel of ['index.html', 'sw.js', path.join('css', 'theo.css'), path.join('js', 'app.js')]) {
+    const fp = path.join(dir, rel);
+    if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+      throw new Error(`Baseline shell (${label}) missing required file: ${rel}`);
+    }
+  }
+}
+
+async function materializeBaselineShell({ repoRoot = '', baselineRootDir = '' } = {}) {
+  const overrideRaw = String(baselineRootDir || process.env.THEO_EXPERIENCE_BASELINE_ROOT || '').trim();
+  if (overrideRaw) {
+    const dir = path.resolve(overrideRaw);
+    assertShellDirComplete(dir, dir);
+    return {
+      dir,
+      ownsDir: false,
+      isDefaultCommit: false,
+      source: dir,
+      shellVer: readShellVersion(dir),
+      cleanup() {}
+    };
+  }
+
+  const gitBins = [
+    'git',
+    path.join(os.homedir(), '.local', 'mingit', 'cmd', 'git.exe'),
+    'C:\\Program Files\\Git\\cmd\\git.exe'
+  ].filter((b, idx, arr) => b && arr.indexOf(b) === idx && (b === 'git' || fs.existsSync(b)));
+
+  const repoCands = [
+    repoRoot,
+    path.resolve(__dirname, '..'),
+    path.join(os.homedir(), 'bhfirms', 'theo')
+  ]
+    .filter(Boolean)
+    .map((p) => path.resolve(p))
+    .filter((p, idx, arr) => arr.indexOf(p) === idx && fs.existsSync(p));
+
+  let chosenGit = '';
+  let chosenRepo = '';
+  let lastErr = null;
+  outer: for (const candDir of repoCands) {
+    for (const gitBin of gitBins) {
+      try {
+        const topRaw = await execFileBufferAsync(gitBin, ['-C', candDir, 'rev-parse', '--show-toplevel']);
+        const topDir = path.resolve(topRaw.toString('utf8').trim());
+        await execFileBufferAsync(gitBin, ['-C', topDir, 'cat-file', '-e', `${RENDER_200_BASELINE_COMMIT}^{commit}`]);
+        chosenGit = gitBin;
+        chosenRepo = topDir;
+        break outer;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+  }
+
+  if (!chosenGit || !chosenRepo) {
+    throw new Error(
+      `Cannot materialize render-200 baseline commit ${RENDER_200_BASELINE_COMMIT} from [${repoCands.join(', ')}]: ${lastErr ? lastErr.message : 'git or commit unavailable'}`
+    );
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-exp-base-'));
+  let cleaned = false;
+  const sigHandlers = [];
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const [evName, fn] of sigHandlers.splice(0)) {
+      process.removeListener(evName, fn);
+    }
+    rmDirWithRetrySync(tmpDir);
+  };
+  const onExit = () => cleanup();
+  sigHandlers.push(['exit', onExit]);
+  process.once('exit', onExit);
+  for (const [sig, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    const onSig = () => {
+      cleanup();
+      if (process.listenerCount(sig) === 0) process.exit(exitCode);
+    };
+    sigHandlers.push([sig, onSig]);
+    process.once(sig, onSig);
+  }
+
+  try {
+    const tarBuf = await execFileBufferAsync(chosenGit, [
+      '-C',
+      chosenRepo,
+      'archive',
+      '--format=tar',
+      RENDER_200_BASELINE_COMMIT,
+      '--',
+      ...RENDER_200_BASELINE_PATHS
+    ]);
+    const extracted = unpackTarToDir(tarBuf, tmpDir);
+    if (extracted < 10) {
+      throw new Error(`Expected >= 10 files in baseline tar for ${RENDER_200_BASELINE_COMMIT}, got ${extracted}`);
+    }
+    assertShellDirComplete(tmpDir, RENDER_200_BASELINE_LABEL);
+    return {
+      dir: tmpDir,
+      ownsDir: true,
+      isDefaultCommit: true,
+      source: RENDER_200_BASELINE_LABEL,
+      shellVer: readShellVersion(tmpDir),
+      cleanup
+    };
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+function exactMedian(nums) {
+  const s = nums.slice().sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+async function measureRender200({
+  cdp,
+  sessionId,
+  baseUrl,
+  baselineBaseUrl = '',
+  repoRoot = '',
+  baselineRootDir = '',
+  expectedBaselineVer = '',
+  expectedCandidateVer = '',
+  expectDefaultBaseline = true,
+  verifyPlantedRegression = false,
+  fixture,
+  runs = 16,
+  reps = 2
+}) {
+  let ownedShell = null;
+  let ownedSrv = null;
+  let offContextListener = null;
+  try {
+    let effectiveBaselineUrl = baselineBaseUrl;
+    if (!effectiveBaselineUrl) {
+      ownedShell = await materializeBaselineShell({
+        repoRoot: repoRoot || path.resolve(__dirname, '..'),
+        baselineRootDir
+      });
+      ownedSrv = await startStaticServer(ownedShell.dir, fixture);
+      effectiveBaselineUrl = `http://127.0.0.1:${ownedSrv.port}`;
+      if (!expectedBaselineVer) expectedBaselineVer = ownedShell.shellVer;
+    }
+
+    const baseOrigin = new URL(effectiveBaselineUrl).origin;
+    const candOrigin = new URL(baseUrl).origin;
+    if (baseOrigin === candOrigin) {
+      throw new Error(`Render-200 baseline and candidate origins must be distinct (got ${candOrigin})`);
+    }
+
+    const ev = async (expression, contextId = undefined) => {
+      const params = { expression, returnByValue: true, awaitPromise: true };
+      if (contextId) params.contextId = contextId;
+      const r = await cdp.send('Runtime.evaluate', params, sessionId);
+      if (r.exceptionDetails) {
+        throw new Error(`Render-200 eval: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+      }
+      return r.result.value;
+    };
+
+    const frameContexts = new Map();
+    offContextListener = cdp.onMessage((msg) => {
+      if (msg.sessionId !== sessionId) return;
+      if (msg.method === 'Runtime.executionContextCreated') {
+        const ctx = msg.params?.context;
+        if (ctx?.auxData?.isDefault && ctx?.auxData?.frameId) {
+          frameContexts.set(ctx.auxData.frameId, ctx.id);
+        }
+      } else if (msg.method === 'Runtime.executionContextDestroyed') {
+        const destroyedId = msg.params?.executionContextId;
+        for (const [fid, cid] of frameContexts.entries()) {
+          if (cid === destroyedId) frameContexts.delete(fid);
+        }
+      }
+    });
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+
+    const payload = buildRender200Payload(fixture);
+    const prefs = { ...P4_PREFS, selectedThreadId: 'wb-r200', openEditorTabs: ['wb-r200'] };
+    const payloadJson = JSON.stringify(JSON.stringify(payload));
+    const prefsJson = JSON.stringify(JSON.stringify(prefs));
+    for (const origin of [baseOrigin, candOrigin]) {
+      await cdp.send('Page.navigate', { url: `${origin}/manifest.json` }, sessionId);
+      await sleep(150);
+      await ev(`(() => {
+        localStorage.clear();
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        localStorage.setItem('theo_remote_cache_v3', ${payloadJson});
+        localStorage.setItem('theo_remote_prefs_v1', ${prefsJson});
+        return true;
+      })()`);
+    }
+
+    await cdp.send('Page.navigate', { url: `${candOrigin}/manifest.json` }, sessionId);
+    await sleep(150);
+    await ev(`(async () => {
+      document.documentElement.style.cssText = 'margin:0;padding:0;overflow:hidden;background:#121314';
+      document.body.textContent = '';
+      document.body.style.cssText = 'margin:0;padding:0;overflow:hidden';
+      const mk = (id, url) => new Promise((res, rej) => {
+        const f = document.createElement('iframe');
+        f.id = id;
+        f.style.cssText = 'position:fixed;left:0;top:0;width:1707px;height:930px;border:0;margin:0;padding:0';
+        f.onload = () => res(true);
+        f.onerror = () => rej(new Error('Failed to load render-200 frame ' + url));
+        f.src = url;
+        document.body.appendChild(f);
+      });
+      await Promise.all([
+        mk('f-base', ${JSON.stringify(`${baseOrigin}/?nosse=1`)}),
+        mk('f-cand', ${JSON.stringify(`${candOrigin}/?nosse=1`)})
+      ]);
+      return true;
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+
+    let ctxBase = 0;
+    let ctxCand = 0;
+    for (let i = 0; i < 20; i++) {
+      const tree = await cdp.send('Page.getFrameTree', {}, sessionId);
+      const childFrames = tree.frameTree?.childFrames || [];
+      const fBase = childFrames.find((f) => String(f.frame?.url || '').startsWith(baseOrigin));
+      const fCand = childFrames.find((f) => String(f.frame?.url || '').startsWith(candOrigin));
+      ctxBase = fBase ? frameContexts.get(fBase.frame.id) || 0 : 0;
+      ctxCand = fCand ? frameContexts.get(fCand.frame.id) || 0 : 0;
+      if (ctxBase && ctxCand) break;
+      await sleep(150);
+    }
+    if (!ctxBase || !ctxCand) {
+      throw new Error(`Render-200 failed to resolve iframe execution contexts (base=${ctxBase}, cand=${ctxCand})`);
+    }
+
+    for (const [label, ctxId] of [['baseline', ctxBase], ['candidate', ctxCand]]) {
+      let ready = false;
+      for (let i = 0; i < 40; i++) {
+        ready = await ev(
+          `Boolean(document.readyState === 'complete' && document.querySelector('#ide-editor-tabs .ide-editor-tab') && document.querySelectorAll('#chat-stream .turn-bubble').length >= 200 && window.__theoTestWs && typeof window.__theoTestWs.renderChatView === 'function')`,
+          ctxId
+        ).catch(() => false);
+        if (ready) break;
+        await sleep(150);
+      }
+      if (!ready) {
+        throw new Error(`Render-200 ${label} frame did not finish booting 200 turns`);
+      }
+    }
+    await sleep(300);
+
+    const setupFn = function () {
+      const T = window.__theoTestWs;
+      const stream = document.getElementById('chat-stream');
+      if (!T || typeof T.renderChatView !== 'function' || !stream) return { error: 'no render hook' };
+      // Worst case: the reader has scrolled through the whole thread, so every block's colours are cached (the
+      // redraw paints the ones seen lately). A build without js/highlight.js paints none.
+      const painted = window.__theoHighlight && typeof window.__theoHighlight.paintAll === 'function' ? window.__theoHighlight.paintAll(stream) : 0;
+      const cached = window.__theoHighlight ? window.__theoHighlight._cacheSize() : 0;
+      const cssHref = document.querySelector('link[rel="stylesheet"][href*="css/theo.css"]')?.getAttribute('href') || '';
+      const verMatch = cssHref.match(/\?v=([^&"']+)/);
+      T.renderChatView(false);
+      void stream.offsetHeight;
+      window.__r200Step = (stepReps = 2) => {
+        let total = 0;
+        for (let r = 0; r < stepReps; r++) {
+          // Untimed clear prevents a future keyed dom-patch reconciler from turning unchanged turns into a 0-diff skip.
+          stream.textContent = '';
+          stream.__dpHtml = '';
+          void stream.offsetHeight;
+          const t0 = performance.now();
           T.renderChatView(false);
           void stream.offsetHeight;
-          renders.push(performance.now() - t0);
+          total += performance.now() - t0;
         }
-        host.remove();
-        const med = (a) => {
-          const s = a.slice(2).sort((x, y) => x - y);
-          return s[Math.floor(s.length / 2)];
-        };
-        const renderMs = med(renders);
-        const calibMs = med(calib);
-        // Each render is paired with the calibration timed just before it (same moment, same load); the median of
-        // those pair ratios is what the budget reads.
-        const pairs = renders.map((r, k) => r / Math.max(0.1, calib[k]));
         return {
+          renMs: total / stepReps,
           turns: stream.querySelectorAll('.turn-bubble').length,
           nodes: stream.querySelectorAll('*').length,
-          painted,
-          cached,
-          colouredAfter: stream.querySelectorAll('code.is-hl').length,
-          renderMs: Math.round(renderMs * 10) / 10,
-          calibMs: Math.round(calibMs * 10) / 10,
-          ratio: Math.round(med(pairs) * 1000) / 1000
+          colouredAfter: stream.querySelectorAll('code.is-hl').length
         };
-      })()`,
-      returnByValue: true,
-      awaitPromise: true
-    },
-    sessionId
-  );
-  if (res.exceptionDetails) throw new Error(`Render-200 eval: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
-  return res.result.value;
+      };
+      return {
+        origin: location.origin,
+        shellVer: verMatch ? verMatch[1] : '',
+        hasHighlight: Boolean(window.__theoHighlight),
+        painted,
+        cached,
+        vw: window.innerWidth,
+        vh: window.innerHeight
+      };
+    };
+    const setupExpr = `(${setupFn.toString()})()`;
+    const sBase = await ev(setupExpr, ctxBase);
+    const sCand = await ev(setupExpr, ctxCand);
+    if (sBase.error || sCand.error) {
+      throw new Error(`Render-200 setup failed: ${JSON.stringify({ sBase, sCand })}`);
+    }
+    assert.strictEqual(sBase.origin, baseOrigin, `Baseline frame origin mismatch: ${sBase.origin} !== ${baseOrigin}`);
+    assert.strictEqual(sCand.origin, candOrigin, `Candidate frame origin mismatch: ${sCand.origin} !== ${candOrigin}`);
+    assert.ok(sBase.vw === 1707 && sBase.vh === 930 && sCand.vw === 1707 && sCand.vh === 930, `Render-200 frame viewport mismatch: ${JSON.stringify({ sBase, sCand })}`);
+    if (expectedBaselineVer) {
+      assert.strictEqual(sBase.shellVer, expectedBaselineVer, `Baseline shell version mismatch: ${sBase.shellVer} !== ${expectedBaselineVer}`);
+    }
+    if (expectedCandidateVer) {
+      assert.strictEqual(sCand.shellVer, expectedCandidateVer, `Candidate shell version mismatch: ${sCand.shellVer} !== ${expectedCandidateVer}`);
+    }
+    if (expectDefaultBaseline) {
+      assert.ok(
+        sBase.shellVer === '155.18.0' && !sBase.hasHighlight && sBase.cached === 0,
+        `Default baseline frame must be 035817f (v155.18.0, no highlight), got ${JSON.stringify(sBase)}`
+      );
+    }
+
+    await sleep(200);
+    const warmupPairs = 2;
+    const totalPairs = warmupPairs + Math.max(4, runs);
+    const pairs = [];
+    for (let i = 0; i < totalPairs; i++) {
+      await sleep(100);
+      let b;
+      let c;
+      if (i % 2 === 0) {
+        await ev(`document.getElementById('f-base').style.zIndex='2';document.getElementById('f-cand').style.zIndex='1';void document.body.offsetHeight;true`);
+        b = await ev(`window.__r200Step(${reps})`, ctxBase);
+        await ev(`document.getElementById('f-cand').style.zIndex='2';document.getElementById('f-base').style.zIndex='1';void document.body.offsetHeight;true`);
+        c = await ev(`window.__r200Step(${reps})`, ctxCand);
+      } else {
+        await ev(`document.getElementById('f-cand').style.zIndex='2';document.getElementById('f-base').style.zIndex='1';void document.body.offsetHeight;true`);
+        c = await ev(`window.__r200Step(${reps})`, ctxCand);
+        await ev(`document.getElementById('f-base').style.zIndex='2';document.getElementById('f-cand').style.zIndex='1';void document.body.offsetHeight;true`);
+        b = await ev(`window.__r200Step(${reps})`, ctxBase);
+      }
+      pairs.push({
+        baseMs: b.renMs,
+        candMs: c.renMs,
+        ratio: c.renMs / Math.max(0.1, b.renMs),
+        b,
+        c
+      });
+    }
+
+    const measured = pairs.slice(warmupPairs);
+    const lastPair = measured[measured.length - 1];
+    const candTimes = measured.map((p) => p.candMs);
+    const baseTimes = measured.map((p) => p.baseMs);
+    const pairRatios = measured.map((p) => p.ratio);
+    const renderMs = Math.round(exactMedian(candTimes) * 10) / 10;
+    const baselineMs = Math.round(exactMedian(baseTimes) * 10) / 10;
+    const ratio = Math.round(exactMedian(pairRatios) * 1000) / 1000;
+
+    let plantedSlowRatio = null;
+    let plantedMultiplier = null;
+    if (verifyPlantedRegression) {
+      await ev(
+        `(() => { const orig = window.__theoTestWs.renderChatView; window.__r200OrigRender = orig; window.__theoTestWs.renderChatView = (s) => { orig(s); const st = document.getElementById('chat-stream'); if (st) { st.textContent = ''; st.__dpHtml = ''; void st.offsetHeight; } orig(s); }; return true; })()`,
+        ctxCand
+      );
+      try {
+        const plantedRatios = [];
+        for (let i = 0; i < 4; i++) {
+          await sleep(100);
+          let b;
+          let c;
+          if (i % 2 === 0) {
+            await ev(`document.getElementById('f-base').style.zIndex='2';document.getElementById('f-cand').style.zIndex='1';void document.body.offsetHeight;true`);
+            b = await ev('window.__r200Step(1)', ctxBase);
+            await ev(`document.getElementById('f-cand').style.zIndex='2';document.getElementById('f-base').style.zIndex='1';void document.body.offsetHeight;true`);
+            c = await ev('window.__r200Step(1)', ctxCand);
+          } else {
+            await ev(`document.getElementById('f-cand').style.zIndex='2';document.getElementById('f-base').style.zIndex='1';void document.body.offsetHeight;true`);
+            c = await ev('window.__r200Step(1)', ctxCand);
+            await ev(`document.getElementById('f-base').style.zIndex='2';document.getElementById('f-cand').style.zIndex='1';void document.body.offsetHeight;true`);
+            b = await ev('window.__r200Step(1)', ctxBase);
+          }
+          plantedRatios.push(c.renMs / Math.max(0.1, b.renMs));
+        }
+        plantedSlowRatio = Math.round(exactMedian(plantedRatios) * 1000) / 1000;
+        plantedMultiplier = Math.round((plantedSlowRatio / Math.max(0.05, ratio)) * 1000) / 1000;
+      } finally {
+        await ev(
+          `(() => { if (window.__r200OrigRender && window.__theoTestWs) { window.__theoTestWs.renderChatView = window.__r200OrigRender; delete window.__r200OrigRender; } return true; })()`,
+          ctxCand
+        ).catch(() => {});
+      }
+    }
+
+    return {
+      turns: lastPair.c.turns,
+      nodes: lastPair.c.nodes,
+      painted: sCand.painted,
+      cached: sCand.cached,
+      colouredAfter: lastPair.c.colouredAfter,
+      baselineTurns: lastPair.b.turns,
+      baselineNodes: lastPair.b.nodes,
+      baselineColouredAfter: lastPair.b.colouredAfter,
+      baselineShellVer: sBase.shellVer,
+      candidateShellVer: sCand.shellVer,
+      candTimes,
+      baseTimes,
+      pairRatios,
+      renderMs,
+      baselineMs,
+      ratio,
+      plantedSlowRatio,
+      plantedMultiplier
+    };
+  } finally {
+    if (typeof offContextListener === 'function') offContextListener();
+    await cdp
+      .send('Runtime.evaluate', { expression: `document.body && (document.body.textContent = ''); true`, returnByValue: true }, sessionId)
+      .catch(() => {});
+    if (ownedSrv) await closeHttpServer(ownedSrv.srv);
+    if (ownedShell) ownedShell.cleanup();
+  }
 }
 
 async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs }) {
@@ -1389,6 +1904,8 @@ async function runExperienceGate(opts = {}) {
   const screenshotHome = opts.screenshotHome
     ? path.resolve(opts.screenshotHome)
     : (cliSsHome ? path.resolve(cliSsHome) : '');
+  const cliBaseRoot = opts.fromCli ? parseArg('--baseline-root') : '';
+  const baselineRootDir = opts.baselineRootDir || cliBaseRoot;
   const browserWsUrl = opts.browserWsUrl || (opts.fromCli ? parseArg('--cdp-ws') : '');
   const skipBrowserSlot = Boolean(opts.skipBrowserSlot || (opts.fromCli && process.argv.includes('--skip-browser-slot')));
 
@@ -1602,21 +2119,85 @@ async function runExperienceGate(opts = {}) {
         verbatim.plainAlert === PLAIN_ALERT_BODY,
       `Phase 4: a tool permission's file and rule, and a host alert body, must be shown verbatim: ${JSON.stringify({ perm: verbatim.perm, permAlert: verbatim.permAlert, plainAlert: verbatim.plainAlert })}`
     );
-    // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
-    // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.
-    let r200 = await measureRender200({ cdp, sessionId, baseUrl, fixture });
-    if (!r200.error && r200.ratio > RENDER_200_RATIO_BUDGET) {
-      const again = await measureRender200({ cdp, sessionId, baseUrl, fixture });
-      if (!again.error && again.ratio < r200.ratio) r200 = { ...again, retried: true };
+    // (e) 200-message thread render against commit 035817f (v155.18.0) measured side-by-side on this PC, every
+    // block's colours cached (worst case). If the 16-pair median sits above budget, add 16 more pairs and take the
+    // combined 32-pair median so neither build gets a second-try cherry-pick.
+    let r200 = null;
+    let baseShellSource = RENDER_200_BASELINE_LABEL;
+    let baseShell = null;
+    let baseSrv = null;
+    try {
+      baseShell = await materializeBaselineShell({ repoRoot, baselineRootDir });
+      baseShellSource = baseShell.source;
+      baseSrv = await startStaticServer(baseShell.dir, fixture);
+      const baselineBaseUrl = `http://127.0.0.1:${baseSrv.port}`;
+      const expectedCandidateVer = readShellVersion(repoRoot);
+      r200 = await measureRender200({
+        cdp,
+        sessionId,
+        baseUrl,
+        baselineBaseUrl,
+        repoRoot,
+        expectedBaselineVer: baseShell.shellVer,
+        expectedCandidateVer,
+        expectDefaultBaseline: true,
+        verifyPlantedRegression: true,
+        fixture
+      });
+      if (!r200.error && r200.ratio > RENDER_200_RATIO_BUDGET) {
+        const again = await measureRender200({
+          cdp,
+          sessionId,
+          baseUrl,
+          baselineBaseUrl,
+          repoRoot,
+          expectedBaselineVer: baseShell.shellVer,
+          expectedCandidateVer,
+          expectDefaultBaseline: true,
+          verifyPlantedRegression: false,
+          fixture
+        });
+        if (!again.error && Array.isArray(again.pairRatios) && again.pairRatios.length > 0) {
+          const candTimes = [...r200.candTimes, ...again.candTimes];
+          const baseTimes = [...r200.baseTimes, ...again.baseTimes];
+          const pairRatios = [...r200.pairRatios, ...again.pairRatios];
+          const combinedRatio = Math.round(exactMedian(pairRatios) * 1000) / 1000;
+          r200 = {
+            ...again,
+            candTimes,
+            baseTimes,
+            pairRatios,
+            renderMs: Math.round(exactMedian(candTimes) * 10) / 10,
+            baselineMs: Math.round(exactMedian(baseTimes) * 10) / 10,
+            ratio: combinedRatio,
+            plantedSlowRatio: r200.plantedSlowRatio,
+            plantedMultiplier:
+              r200.plantedSlowRatio !== null
+                ? Math.round((r200.plantedSlowRatio / Math.max(0.05, combinedRatio)) * 1000) / 1000
+                : null,
+            combined: true
+          };
+        }
+      }
+    } finally {
+      if (baseSrv) await closeHttpServer(baseSrv.srv);
+      if (baseShell) baseShell.cleanup();
     }
-    assert.ok(!r200.error && r200.turns >= 200, `Phase 4 render-200 must render the 200-message thread: ${JSON.stringify(r200)}`);
     assert.ok(
-      r200.cached >= 100 && r200.colouredAfter >= 1 && r200.colouredAfter <= 30,
+      !r200.error && r200.turns >= 200 && r200.baselineTurns >= 200,
+      `Phase 4 render-200 must render 200 turns in both builds: ${JSON.stringify(r200)}`
+    );
+    assert.ok(
+      r200.cached >= 100 && r200.colouredAfter >= 1 && r200.colouredAfter <= 30 && r200.baselineColouredAfter === 0,
       `Phase 4 render-200 must time the scrolled-through case (all 100 blocks coloured and cached, a redraw paints the recent ones): ${JSON.stringify(r200)}`
     );
     assert.ok(
       r200.ratio <= RENDER_200_RATIO_BUDGET,
-      `Phase 4 render-200 ratio ${r200.ratio} (render ${r200.renderMs}ms / calibration ${r200.calibMs}ms) exceeds ${RENDER_200_RATIO_BUDGET} (baseline ${RENDER_200_BASELINE_RATIO} + 10%); rerun when the machine is idle before treating it as a regression`
+      `Phase 4 render-200 ratio ${r200.ratio}x (candidate ${r200.renderMs}ms / baseline ${r200.baselineMs}ms on ${baseShellSource}) exceeds ${RENDER_200_RATIO_BUDGET}x (baseline + 10%); rerun when the machine is idle before treating it as a regression`
+    );
+    assert.ok(
+      Number.isFinite(r200.plantedMultiplier) && r200.plantedMultiplier >= 1.35,
+      `Phase 4 render-200 planted 2x regression check must exceed 1.35x normal (got ${r200.plantedSlowRatio}x / ${r200.ratio}x = ${r200.plantedMultiplier}x)`
     );
 
     // ---------- Phase 2 sub-checks (1707x930@1.5 dark) ----------
@@ -2413,6 +2994,77 @@ async function runExperienceGate(opts = {}) {
       );
     }
 
+    // Pure-Node unpackTarToDir PAX + path-traversal negative self-check
+    {
+      const mkTarEntry = (name, typeFlag, content = Buffer.alloc(0)) => {
+        const hdr = Buffer.alloc(512, 0);
+        Buffer.from(name, 'utf8').copy(hdr, 0, 0, 100);
+        Buffer.from('0000644\0', 'ascii').copy(hdr, 100);
+        Buffer.from('0000000\0', 'ascii').copy(hdr, 108);
+        Buffer.from('0000000\0', 'ascii').copy(hdr, 116);
+        Buffer.from(content.length.toString(8).padStart(11, '0') + '\0', 'ascii').copy(hdr, 124);
+        Buffer.from('00000000000\0', 'ascii').copy(hdr, 136);
+        hdr.fill(0x20, 148, 156);
+        hdr[156] = typeFlag.charCodeAt(0);
+        Buffer.from('ustar\0', 'ascii').copy(hdr, 257);
+        Buffer.from('00', 'ascii').copy(hdr, 263);
+        let sum = 0;
+        for (let i = 0; i < 512; i++) sum += hdr[i];
+        Buffer.from(sum.toString(8).padStart(6, '0') + '\0 ', 'ascii').copy(hdr, 148);
+        const pad = (512 - (content.length % 512)) % 512;
+        return Buffer.concat([hdr, content, Buffer.alloc(pad, 0)]);
+      };
+      const mkPaxRec = (k, v) => {
+        const tail = ` ${k}=${v}\n`;
+        let len = Buffer.byteLength(tail, 'utf8') + 1;
+        while (Buffer.byteLength(`${len}${tail}`, 'utf8') !== len) len = Buffer.byteLength(`${len}${tail}`, 'utf8');
+        return Buffer.from(`${len}${tail}`, 'utf8');
+      };
+      const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-exp-tar-'));
+      try {
+        const okDir = path.join(tmpParent, 'ok');
+        fs.mkdirSync(okDir, { recursive: true });
+        const paxGlobal = mkTarEntry('pax_global_header', 'g', mkPaxRec('comment', '035817f'));
+        const paxLong = mkTarEntry('PaxHeaders/file', 'x', mkPaxRec('path', 'js/nested/pax-ok.js'));
+        const okTar = Buffer.concat([
+          paxGlobal,
+          mkTarEntry('index.html', '0', Buffer.from('ok-index')),
+          paxLong,
+          mkTarEntry('ignored', '0', Buffer.from('ok-pax')),
+          Buffer.alloc(1024, 0)
+        ]);
+        const cnt = unpackTarToDir(okTar, okDir);
+        assert.strictEqual(cnt, 2, `unpackTarToDir must extract 2 entries, got ${cnt}`);
+        assert.strictEqual(fs.readFileSync(path.join(okDir, 'index.html'), 'utf8'), 'ok-index');
+        assert.strictEqual(fs.readFileSync(path.join(okDir, 'js', 'nested', 'pax-ok.js'), 'utf8'), 'ok-pax');
+
+        const badCases = [
+          ['traversal', Buffer.concat([mkTarEntry('../escape.txt', '0', Buffer.from('x')), Buffer.alloc(1024, 0)])],
+          ['absolute', Buffer.concat([mkTarEntry('/abs.txt', '0', Buffer.from('x')), Buffer.alloc(1024, 0)])],
+          ['symlink', Buffer.concat([mkTarEntry('js/link.js', '2', Buffer.from('')), Buffer.alloc(1024, 0)])],
+          ['truncated', mkTarEntry('index.html', '0', Buffer.from('abcd')).subarray(0, 600)]
+        ];
+        for (const [label, buf] of badCases) {
+          const badDir = path.join(tmpParent, `bad-${label}`);
+          fs.mkdirSync(badDir, { recursive: true });
+          assert.throws(() => unpackTarToDir(buf, badDir), `unpackTarToDir must reject ${label}`);
+        }
+        assert.strictEqual(fs.existsSync(path.join(tmpParent, 'escape.txt')), false, 'Traversal tar entry must write 0 files outside target');
+      } finally {
+        rmDirWithRetrySync(tmpParent);
+      }
+
+      // Same-origin and self-baseline negative guards
+      await assert.rejects(
+        () => measureRender200({ cdp, sessionId, baseUrl, baselineBaseUrl: baseUrl, fixture }),
+        /origins must be distinct/
+      );
+      await assert.rejects(
+        () => measureRender200({ cdp, sessionId, baseUrl, baselineRootDir: repoRoot, fixture }),
+        /Default baseline frame must be 035817f/
+      );
+    }
+
     // Print 13-row scorecard using 1707x930@1.5 dark as primary desktop column
     const p = cellResults[0].m;
     const rowsScore = [
@@ -2442,7 +3094,7 @@ async function runExperienceGate(opts = {}) {
     console.log(`prose ${rpp.proseFs}/${rpp.proseLh}px (13/20.15) | gap ${rpp.paraGap}px (8) | column ${rpp.columnW}px (760)`);
     console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
     console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
-    console.log(`render-200: ${r200.renderMs}ms / calibration ${r200.calibMs}ms = ${r200.ratio} (budget ${RENDER_200_RATIO_BUDGET} = baseline ${RENDER_200_BASELINE_RATIO} + 10%), ${r200.turns} turns, ${r200.nodes} nodes`);
+    console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (budget <= ${RENDER_200_RATIO_BUDGET}x = baseline + 10%; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
     assert.strictEqual(staticMetrics.windowGaps, 0, `B12 window/install/title-prefix gaps must be 0, got ${staticMetrics.windowGaps}`);
     assert.ok(
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
@@ -2464,7 +3116,11 @@ module.exports = {
   buildPageMeasurementExpr,
   buildRender200Payload,
   measureRender200,
-  checkFooterReveal
+  checkFooterReveal,
+  unpackTarToDir,
+  materializeBaselineShell,
+  RENDER_200_BASELINE_COMMIT,
+  RENDER_200_RATIO_BUDGET
 };
 
 if (require.main === module) {
