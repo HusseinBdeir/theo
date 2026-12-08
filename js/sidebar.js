@@ -1418,7 +1418,12 @@
   const releaseTicketStarts = new Map();   // entry id -> { until, why, end }: the row's outcome when the tap was made
   function noteReleaseTicketStart(e) {
     if (e && e.id) {
-      releaseTicketStarts.set(e.id, { until: Date.now() + RELEASE_TICKET_START_MS, why: String(e.ticketWhy || ''), end: String(e.ticketEnd || '') });
+      releaseTicketStarts.set(e.id, {
+        until: Date.now() + RELEASE_TICKET_START_MS,
+        why: String(e.ticketWhy || ''),
+        end: String(e.ticketEnd || ''),
+        endAt: Number(e.ticketEndAt) || 0
+      });
     }
   }
   // Starting ends once the host's line says Checking, the change has its ticket, its check ended another way than it
@@ -1431,7 +1436,8 @@
       !e.noTicket ||
       getReleaseEntryMark(e, 'hold')?.checking ||
       String(e.ticketWhy || '') !== s.why ||
-      String(e.ticketEnd || '') !== s.end
+      String(e.ticketEnd || '') !== s.end ||
+      (Number(e.ticketEndAt) || 0) !== s.endAt
     ) {
       releaseTicketStarts.delete(e.id);
       return false;

@@ -13139,7 +13139,7 @@ async function main() {
             releasing: [],
             waiting: [
               { id: 'w119-1', label: 'plain-change', summary: 'Plain waiting change', branch: 'wt/plain', queuedAt: now35 - 50000, pos: 1 },
-              { id: 'w119-2', label: 'no-ticket-change', summary: 'Waits without a ticket', branch: 'wt/nt', queuedAt: now35 - 40000, pos: 2, noTicket: true, ticketWhy: 'main:boot failed <img src=x onerror="window.__XSS119=1">', session: { provider: 'claude', idPrefix: 'c51115ed' } },
+              { id: 'w119-2', label: 'no-ticket-change', summary: 'Waits without a ticket', branch: 'wt/nt', queuedAt: now35 - 40000, pos: 2, noTicket: true, canCheck: true, ticketWhy: 'main:boot failed <img src=x onerror="window.__XSS119=1">', session: { provider: 'claude', idPrefix: 'c51115ed' } },
               { id: 'w119-3', label: 'held-change', summary: 'Held back', branch: 'wt/held', queuedAt: now35 - 30000, pos: 3, heldUntil: now35 + 40 * 60000, heldWhy: 'main:desktop', session: { provider: 'claude', idPrefix: '0e1d0e1d' } },
               { id: 'w119-4', label: 'hold-over', summary: 'Its hold ran out', branch: 'wt/over', queuedAt: now35 - 20000, pos: 4, heldUntil: now35 - 60000 }
             ],
@@ -13298,7 +13298,9 @@ async function main() {
         const firstOf = (w) => ({ ...q119, waiting: [w, ...q119.waiting.filter((x) => x.id !== w.id)].map((x, i) => ({ ...x, pos: i + 1 })) });
         const qChecking = hubReleaseMarks.withReleaseEntryMarks(firstOf({ ...w119NoTicket, priority: true, ticketRun: { at: now35, pc: 'Theo' } }), Date.now());
         const qFirstNoTicket = hubReleaseMarks.withReleaseEntryMarks(firstOf({ ...w119NoTicket, priority: true }), Date.now());
-        const ticketBtn = await evalJs(`(async (qFirstJson, qCheckingJson) => {
+        const { canCheck: _cc, ...w119OldHost } = w119NoTicket;   // a host whose release tools cannot run the check
+        const qFirstOldHost = hubReleaseMarks.withReleaseEntryMarks(firstOf({ ...w119OldHost, priority: true }), Date.now());
+        const ticketBtn = await evalJs(`(async (qFirstJson, qCheckingJson, qOldHostJson) => {
           const body = document.getElementById('ide-sidebar-release');
           const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           const until = async (fn, ms = 1500) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await wait(10); } return fn(); };
@@ -13346,6 +13348,10 @@ async function main() {
             await wait(450);
             out.started = ctl('w119-2');
             out.startedToast = toast();
+            st.releaseQueue = JSON.parse(qOldHostJson);
+            window.__theoTestWs.renderSidebar();
+            await until(() => !(ctl('w119-2')?.btns || []).includes('Check again') && !(ctl('w119-2')?.pills || []).includes('Starting'));
+            out.oldHost = ctl('w119-2');
           } finally {
             window.__THEO_TEST_QUARANTINE_RES = prevHook;
           }
@@ -13353,7 +13359,7 @@ async function main() {
           out.overflow = Array.from(body.querySelectorAll('.ide-rl-row')).filter((r) => r.scrollWidth > r.clientWidth + 1).length;
           out.xss = window.__XSS119 || 0;
           return out;
-        })(${JSON.stringify(JSON.stringify(qFirstNoTicket))}, ${JSON.stringify(JSON.stringify(qChecking))})`);
+        })(${JSON.stringify(JSON.stringify(qFirstNoTicket))}, ${JSON.stringify(JSON.stringify(qChecking))}, ${JSON.stringify(JSON.stringify(qFirstOldHost))})`);
         assert.strictEqual(ticketBtn.startingInTime, true, `v155.28.0: Ship next on a change with no ticket reads Starting while the command is out (got ${JSON.stringify(ticketBtn.starting)})`);
         assert.deepStrictEqual([ticketBtn.starting.pills, ticketBtn.starting.btns], [['Starting'], ['Undo']], 'v155.28.0: its check starts with the tap: no other button meanwhile');
         assert.ok(/First in the release line\. Its entry check is running on the PC now/.test(ticketBtn.shipToast), `v155.28.0: the toast says the check runs (got "${ticketBtn.shipToast}")`);
@@ -13365,6 +13371,8 @@ async function main() {
         assert.deepStrictEqual(ticketBtn.refused.btns, ['Check again', 'Undo'], 'v155.28.0: a refusal puts the button back');
         assert.ok(/its branch moved/.test(ticketBtn.refusedToast), `v155.28.0: with the PC's words (got "${ticketBtn.refusedToast}")`);
         assert.deepStrictEqual([ticketBtn.started.pills, ticketBtn.started.btns], [['Starting'], ['Undo']], 'v155.28.0: a started check stays Starting until the host says Checking');
+        assert.deepStrictEqual([ticketBtn.oldHost.pills, ticketBtn.oldHost.btns], [['First'], ['Undo']],
+          'v155.28.0: a host whose release tools cannot run the check offers no Check button');
         assert.deepStrictEqual(ticketBtn.sent, [
           ['sessionAction', 'releaseShipNext', 'w119-2', true, false],
           ['sessionAction', 'releaseEntryTicket', 'w119-2', true, false],
