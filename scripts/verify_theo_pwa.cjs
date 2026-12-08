@@ -11787,23 +11787,33 @@ async function main() {
           const agyRouteLbl = (document.getElementById('composer-route-pill-label')?.textContent || '').trim();
 
           const overflowBtn = document.getElementById('btn-editor-tabs-overflow');
-          const overflowVisible = Boolean(overflowBtn && !overflowBtn.hidden);
-          overflowBtn?.click();
-          await new Promise((r) => setTimeout(r, 40));
-          const ctxMenuOpen = document.getElementById('ide-context-menu')?.hidden === false;
-          const ctxTabRows = document.querySelectorAll('#ide-context-menu .ctx-menu-tab-row').length;
-          document.body.click();
-          await new Promise((r) => setTimeout(r, 40));
+          const overflowHiddenUnshrunk = Boolean(overflowBtn && overflowBtn.hidden);
 
           const tabsScrollEl = document.getElementById('ide-editor-tabs');
           let wheelScrolled = false;
+          let overflowVisibleWhenClipped = false;
+          let ctxMenuOpen = false;
+          let ctxTabRows = 0;
+          let overflowHiddenAfterRestore = false;
           if (tabsScrollEl) {
             const prevMaxW = [...tabsScrollEl.querySelectorAll('.ide-editor-tab')].map((t) => t.style.minWidth);
             tabsScrollEl.querySelectorAll('.ide-editor-tab').forEach((t) => { t.style.minWidth = '600px'; });
+            window.dispatchEvent(new Event('resize'));
+            await new Promise((r) => setTimeout(r, 40));
+            overflowVisibleWhenClipped = Boolean(overflowBtn && !overflowBtn.hidden);
+            overflowBtn?.click();
+            await new Promise((r) => setTimeout(r, 40));
+            ctxMenuOpen = document.getElementById('ide-context-menu')?.hidden === false;
+            ctxTabRows = document.querySelectorAll('#ide-context-menu .ctx-menu-tab-row').length;
+            document.body.click();
+            await new Promise((r) => setTimeout(r, 40));
             tabsScrollEl.scrollLeft = 0;
             tabsScrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, deltaX: 0, bubbles: true, cancelable: true }));
             wheelScrolled = tabsScrollEl.scrollLeft > 0;
             tabsScrollEl.querySelectorAll('.ide-editor-tab').forEach((t, idx) => { t.style.minWidth = prevMaxW[idx] || ''; });
+            window.dispatchEvent(new Event('resize'));
+            await new Promise((r) => setTimeout(r, 40));
+            overflowHiddenAfterRestore = Boolean(overflowBtn && overflowBtn.hidden);
           }
 
           strip.querySelector('[data-side-filter="working"]').innerHTML = '<span>Running</span><span class="ide-fchip-cnt tabular">99</span>';
@@ -11839,7 +11849,8 @@ async function main() {
             chipRects, stripScrollX, runningChipCnt, inputChipCnt, unreadChipCnt,
             routeLbl, gitStripShown, gitStripTxt, inspOpenGit,
             claudeModeShown, claudeModeBefore, claudeModeAfter, agyModeHidden, agyRouteLbl,
-            overflowVisible, ctxMenuOpen, ctxTabRows, wheelScrolled, fit99OneRow,
+            overflowHiddenUnshrunk, overflowVisibleWhenClipped, overflowHiddenAfterRestore,
+            ctxMenuOpen, ctxTabRows, wheelScrolled, fit99OneRow,
             activeUnreadBadgeHidden,
             qAfterTnInteractive,
             rawTnNotRunning,
@@ -11884,7 +11895,9 @@ async function main() {
         assert.strictEqual(r34.claudeModeAfter, 'Auto', 'Clicking Claude mode pill must cycle mode');
         assert.strictEqual(r34.agyModeHidden, true, 'Switching to Antigravity session must hide #composer-claude-mode-btn');
         assert.strictEqual(r34.agyRouteLbl, 'theo', 'Switching to Antigravity session must update route pill label to theo');
-        assert.strictEqual(r34.overflowVisible, true, '#btn-editor-tabs-overflow must be visible with multiple open tabs');
+        assert.strictEqual(r34.overflowHiddenUnshrunk, true, '#btn-editor-tabs-overflow must stay hidden when 2 open tabs fit unshrunk');
+        assert.strictEqual(r34.overflowVisibleWhenClipped, true, '#btn-editor-tabs-overflow must become visible when open tabs clip/overflow');
+        assert.strictEqual(r34.overflowHiddenAfterRestore, true, '#btn-editor-tabs-overflow must hide again once overflow resolves');
         assert.strictEqual(r34.ctxMenuOpen, true, 'Clicking #btn-editor-tabs-overflow must open #ide-context-menu');
         assert.strictEqual(r34.ctxTabRows, 2, 'Tab overflow menu must list all 2 open editor tabs');
         assert.strictEqual(r34.wheelScrolled, true, 'Vertical wheel over overflowing editor tabs must scroll horizontally');
@@ -30156,6 +30169,460 @@ async function main() {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_composer_drafts_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #79: Upgrade Plan Phase 3 (App shell, WCO status pills, Home tab, overflow +N / DnD / middle-click / reopen / MRU tabs, Shortcut sheet, Inbox push deep link, repeated Claude dialog request-id key)
+    {
+      const sleep77 = (ms) => new Promise((r) => setTimeout(r, ms));
+      const now77 = Date.now();
+      const dlgSpec77 = {
+        header: 'Limit reached',
+        question: 'Fable is used up. Continue with Opus?',
+        isDialog: true,
+        options: ['1. Switch to Opus', '2. Not now']
+      };
+      const dlgSpec77Newer = {
+        header: 'Model choice',
+        question: 'Pick confirmation path:',
+        isDialog: true,
+        options: ['1. Confirm', '2. Cancel']
+      };
+      const state77 = {
+        generatedAt: now77,
+        host: 'workstation-77',
+        device: { id: 'pc77', name: 'Workstation 77', online: true },
+        devices: [{ id: 'pc77', name: 'Workstation 77', online: true, local: true, sessionCount: 4, lastSeen: now77 }],
+        providers: { antigravity: { signedIn: true, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        rows: [
+          {
+            id: 's77-run',
+            key: 'claude:s77-run',
+            title: 'Phase 3 Active Build',
+            provider: 'claude',
+            folder: 'theo',
+            status: 'working',
+            dot: 'running',
+            open: true,
+            at: now77 - 5000,
+            lastWorkedAt: now77 - 5000,
+            bgRunningCount: 1,
+            bgTask: { state: 'running', count: 1 }
+          },
+          {
+            id: 's77-wait-new',
+            key: 'claude:s77-wait-new',
+            title: 'Newer Waiting Request',
+            provider: 'claude',
+            folder: 'theo',
+            status: 'waiting',
+            dot: 'waiting',
+            open: false,
+            at: now77 - 8000,
+            lastWorkedAt: now77 - 8000,
+            pendingQuestion: { approvalId: 'dlg-77-newer', isDialog: true, questions: [dlgSpec77Newer] }
+          },
+          {
+            id: 's77-wait',
+            key: 'claude:s77-wait',
+            title: 'Repeated Dialog Session',
+            provider: 'claude',
+            folder: 'theo',
+            status: 'waiting',
+            dot: 'waiting',
+            open: true,
+            at: now77 - 25000,
+            lastWorkedAt: now77 - 25000,
+            pendingQuestion: { approvalId: 'dlg-77-1', isDialog: true, questions: [dlgSpec77] }
+          },
+          {
+            id: 's77-done',
+            key: 'antigravity:s77-done',
+            title: 'Finished While Away',
+            provider: 'antigravity',
+            folder: 'isabi-app',
+            status: 'completed',
+            dot: 'unread',
+            unread: true,
+            open: true,
+            at: now77 - 12000,
+            lastWorkedAt: now77 - 12000,
+            phasePlan: {
+              label: 'Phase',
+              total: 7,
+              finished: 2,
+              current: { id: 3, title: 'App shell & Home' },
+              next: { id: 4, title: 'Reading pane, content' }
+            }
+          }
+        ],
+        approvals: [
+          { approvalId: 'dlg-77-newer', sessionId: 's77-wait-new', provider: 'claude', kind: 'question', isDialog: true, questions: [dlgSpec77Newer], at: now77 - 8000 },
+          { approvalId: 'dlg-77-1', sessionId: 's77-wait', provider: 'claude', kind: 'question', isDialog: true, questions: [dlgSpec77], at: now77 - 25000 }
+        ]
+      };
+      const threads77 = {
+        's77-run': { id: 's77-run', provider: 'claude', title: 'Phase 3 Active Build', messages: [{ role: 'assistant', text: 'Drafting Phase 3 widgets.', at: now77 - 5000 }] },
+        's77-wait-new': { id: 's77-wait-new', provider: 'claude', title: 'Newer Waiting Request', pendingQuestion: { approvalId: 'dlg-77-newer', isDialog: true, questions: [dlgSpec77Newer] }, messages: [{ role: 'assistant', text: 'Waiting on newer confirmation.', at: now77 - 8000 }] },
+        's77-wait': { id: 's77-wait', provider: 'claude', title: 'Repeated Dialog Session', pendingQuestion: { approvalId: 'dlg-77-1', isDialog: true, questions: [dlgSpec77] }, messages: [{ role: 'assistant', text: 'Ran into usage cap.', at: now77 - 25000 }] },
+        's77-done': { id: 's77-done', provider: 'antigravity', title: 'Finished While Away', messages: [{ role: 'assistant', text: 'Phase 2 complete.', at: now77 - 12000 }] }
+      };
+      const seed77 = async (prefsExtra = {}) => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep77(150);
+        await evalJs(`((snap, ths, extraJson) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
+          const prefs = Object.assign(
+            {
+              activeTab: 'chat',
+              composerMode: 'reply',
+              selectedThreadId: 's77-run',
+              openEditorTabs: ['s77-run', 's77-wait', 's77-done'],
+              homeLastAwayAt: ${now77 - 60000},
+              installCardDismissed: false,
+              theme: 'dark',
+              themeUserSet: true,
+              palette: 'graphite',
+              desktopWorkbenchBootV92: true,
+              sidebarCollapsed: false,
+              collapsedSessionGroups: { ungrouped: false }
+            },
+            JSON.parse(extraJson)
+          );
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: ths, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(state77)}, ${JSON.stringify(threads77)}, ${JSON.stringify(JSON.stringify(prefsExtra))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await sleep77(100);
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row'))`).catch(() => false);
+          if (ok) return true;
+        }
+        return false;
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await sleep77(80);
+
+        // 1. manifest.json launch_handler + Inbox shortcut + sw.js Inbox deep link target builder
+        const swManifestRes = await evalJs(`(async () => {
+          const mf = await (await fetch('./manifest.json')).json();
+          const swSrc = await (await fetch('./sw.js')).text();
+          let buildNav = null;
+          try {
+            const m = swSrc.match(/function buildNavTarget\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}/);
+            if (m) buildNav = new Function(m[0] + '; return buildNavTarget;')();
+          } catch {}
+          const appNav = buildNav ? buildNav({ id: 'app-dlg99', tag: 'theo-app-s77-a', threadId: 's77-a', provider: 'claude' }) : null;
+          const plainNav = buildNav ? buildNav({ tag: 'theo-done-s77-b', threadId: 's77-b', provider: 'claude' }) : null;
+          return { mf, appNav, plainNav };
+        })()`);
+        assert.strictEqual(swManifestRes.mf.launch_handler?.client_mode, 'focus-existing', 'manifest launch_handler must set focus-existing');
+        assert.strictEqual(swManifestRes.mf.shortcuts?.[0]?.name, 'Inbox', `First manifest shortcut must be Inbox, got ${JSON.stringify(swManifestRes.mf.shortcuts?.[0])}`);
+        assert.ok(String(swManifestRes.mf.shortcuts?.[0]?.url || '').includes('inbox=1'), 'Inbox manifest shortcut must target ./?inbox=1');
+        assert.strictEqual(swManifestRes.appNav?.inbox, true, 'sw.js buildNavTarget must mark theo-app-* as inbox');
+        assert.strictEqual(swManifestRes.appNav?.approvalId, 'dlg99', `sw.js buildNavTarget must carry approvalId (got ${JSON.stringify(swManifestRes.appNav)})`);
+        assert.ok(String(swManifestRes.appNav?.url || '').includes('inbox=dlg99'), `sw.js Inbox push URL must include ?inbox=dlg99 (got ${swManifestRes.appNav?.url})`);
+        assert.strictEqual(swManifestRes.plainNav?.inbox, false, 'Non-approval push must stay normal session target');
+
+        assert.strictEqual(await seed77(), true, 'Adversarial #77 seed must render the session tree');
+
+        // 2. WCO title bar status counts & click + no (N) title prefix
+        const wcoRes77 = await evalJs(`(() => {
+          const runBtn = document.getElementById('wco-status-running');
+          const waitBtn = document.getElementById('wco-status-waiting');
+          const runCnt = (document.getElementById('wco-running-count')?.textContent || '').trim();
+          const waitCnt = (document.getElementById('wco-waiting-count')?.textContent || '').trim();
+          const titleHasPrefix = /^\\(\\d+\\)/.test(document.title || '');
+          waitBtn?.click();
+          const inboxOpened = document.getElementById('ide-inbox-pane')?.hidden === false;
+          document.getElementById('ide-inbox-close-btn')?.click();
+          return {
+            runHidden: Boolean(runBtn?.hidden),
+            waitHidden: Boolean(waitBtn?.hidden),
+            runCnt,
+            waitCnt,
+            titleHasPrefix,
+            inboxOpened
+          };
+        })()`);
+        assert.deepStrictEqual(
+          wcoRes77,
+          { runHidden: false, waitHidden: false, runCnt: '1', waitCnt: '2', titleHasPrefix: false, inboxOpened: true },
+          `WCO titlebar status check failed: ${JSON.stringify(wcoRes77)}`
+        );
+
+        // 3. Folded Idea #1: applyNotificationNav for 2nd Inbox request opens Inbox with THAT request selected WITHOUT mutating selectedThreadId or v144 draft
+        const inboxPushRes77 = await evalJs(`(() => {
+          const comp = document.getElementById('composer-input');
+          if (comp) {
+            comp.value = 'Keep my draft on s77-run';
+            comp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          window.__theoTestWs.applyNotificationNav({
+            id: 'app-dlg-77-1',
+            tag: 'theo-app-s77-wait',
+            tab: 'chat',
+            inbox: true,
+            approvalId: 'dlg-77-1',
+            threadId: 's77-wait',
+            provider: 'claude',
+            clicked: true
+          });
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const selected = document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected')?.dataset.inboxSelect || '';
+          const totalItems = document.querySelectorAll('#ide-inbox-list .ide-inbox-item').length;
+          const selectedTitle = (document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected .ide-inbox-item-title')?.textContent || '').trim();
+          const compAfter = document.getElementById('composer-input')?.value || '';
+          document.getElementById('ide-inbox-close-btn')?.click();
+          return { selected, totalItems, selectedTitle, selectedThreadId: p.selectedThreadId, compAfter };
+        })()`);
+        assert.ok(inboxPushRes77.totalItems >= 2 && inboxPushRes77.selected.includes('s77-wait'), `Inbox deep link must select s77-wait (2nd item), got ${JSON.stringify(inboxPushRes77)}`);
+        assert.strictEqual(inboxPushRes77.selectedThreadId, 's77-run', 'Inbox push deep link must NOT clobber prefs.selectedThreadId');
+        assert.strictEqual(inboxPushRes77.compAfter, 'Keep my draft on s77-run', 'Inbox push deep link must NOT clobber active composer draft');
+
+        // 4. Folded Idea #2: Repeat identical Claude dialog text within 24h using a new request id (dlg-77-2)
+        const repeatDlgRes77 = await evalJs(`(async () => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-wait"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const optBefore = document.querySelectorAll('#chat-question-dock [data-q-opt-toggle]').length;
+          document.querySelector('#chat-question-dock [data-q-opt-toggle]')?.click();
+          document.querySelector('#chat-question-dock [data-q-submit="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const dockHiddenAfterFirst = Boolean(document.getElementById('chat-question-dock')?.hidden);
+          const ansMap1 = JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}');
+          const keyedByReqId = Boolean(ansMap1['approval:s77-wait:dlg-77-1']) && !Object.keys(ansMap1).some((k) => k.startsWith('sig:') && k.includes('s77-wait'));
+          const st = window.__theoTestWs.getState();
+          const dlgRepeat = {
+            header: 'Limit reached',
+            question: 'Fable is used up. Continue with Opus?',
+            isDialog: true,
+            options: ['1. Switch to Opus', '2. Not now']
+          };
+          const waitRow = st.rows.find((r) => r.id === 's77-wait');
+          waitRow.pendingQuestion = { approvalId: 'dlg-77-2', isDialog: true, questions: [dlgRepeat] };
+          st.approvals = (st.approvals || []).filter((a) => a.sessionId !== 's77-wait').concat([
+            { approvalId: 'dlg-77-2', sessionId: 's77-wait', provider: 'claude', kind: 'question', isDialog: true, questions: [dlgRepeat], at: Date.now() }
+          ]);
+          window.__theoTestWs.renderSidebar();
+          window.__theoTestWs.renderChatView(false);
+          await new Promise((r) => setTimeout(r, 80));
+          const optAfterRepeat = document.querySelectorAll('#chat-question-dock [data-q-opt-toggle]').length;
+          const th = window.__theoTestWs.getThreadsCache?.()?.['s77-wait'];
+          const lastAsstStamped = Boolean(th?.messages?.[th.messages.length - 1]?.questions?.some((q) => q && q.answered));
+          document.getElementById('ide-needs-you-row')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#ide-inbox-list [data-inbox-select*="s77-wait"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const inboxRepeatOpts = document.querySelectorAll('#ide-inbox-detail [data-q-opt-toggle]').length;
+          document.getElementById('ide-inbox-close-btn')?.click();
+          return { optBefore, dockHiddenAfterFirst, keyedByReqId, optAfterRepeat, lastAsstStamped, inboxRepeatOpts };
+        })()`);
+        assert.strictEqual(repeatDlgRes77.optBefore, 2, 'First Claude dialog must show 2 choices');
+        assert.strictEqual(repeatDlgRes77.dockHiddenAfterFirst, true, 'Answering first dialog hides dock');
+        assert.strictEqual(repeatDlgRes77.keyedByReqId, true, `Claude dialog answer must key by approval id only (got ${JSON.stringify(repeatDlgRes77)})`);
+        assert.strictEqual(repeatDlgRes77.optAfterRepeat, 2, `Identical dialog text with new approvalId (dlg-77-2) must stay interactive, got ${JSON.stringify(repeatDlgRes77)}`);
+        assert.strictEqual(repeatDlgRes77.lastAsstStamped, false, 'Transient dialog must not stamp answered onto lastAsstMsg.questions');
+        assert.strictEqual(repeatDlgRes77.inboxRepeatOpts, 2, 'New dialog request must stay interactive in Inbox');
+
+        // 5. Home upcoming phases (via Command Palette Open Home Tab) + editor tabs (DnD, middle-click, Alt+Shift+T, Alt+`, ? Shortcut Sheet)
+        const tabsAndShortcuts77 = await evalJs(`(async () => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+          const cmdInp = document.getElementById('cmd-input');
+          if (cmdInp) {
+            cmdInp.value = 'open home tab';
+            cmdInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          document.querySelector('#cmd-results [data-cmd-act="open-home"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const upcomingShown = Boolean(document.getElementById('home-plans-sec') && !document.getElementById('home-plans-sec').hidden);
+          document.querySelector('#home-plans-list [data-plan-dismiss-row]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const plansHiddenAfterDismiss = Boolean(document.getElementById('home-plans-sec')?.hidden);
+
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-run"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-done"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const tabA = document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-done"]');
+          const tabB = document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-run"]');
+          const dt = new DataTransfer();
+          tabA.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          const rectB = tabB.getBoundingClientRect();
+          tabB.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: rectB.left + 2, dataTransfer: dt }));
+          tabB.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: rectB.left + 2, dataTransfer: dt }));
+          tabA.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+          await new Promise((r) => setTimeout(r, 50));
+          const orderAfterDnd = Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab')).map((el) => el.dataset.editorTabId);
+
+          // Middle-click close s77-done -> MRU fallback returns to s77-run
+          const doneTabBeforeMid = document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-done"]');
+          doneTabBeforeMid.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          const closedPresent = Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-done"]'));
+          const activeAfterMidClose = document.querySelector('#ide-editor-tabs .ide-editor-tab.active')?.dataset.editorTabId || '';
+
+          // Alt+Shift+T reopens s77-done, then close again and verify context menu Reopen Closed Tab item works without data-id
+          document.activeElement?.blur?.();
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'T', code: 'KeyT', altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          const activeAfterReopen = document.querySelector('#ide-editor-tabs .ide-editor-tab.active')?.dataset.editorTabId || '';
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-done"]')?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          const activeRunTab = document.querySelector('#ide-editor-tabs [data-editor-tab-id="s77-run"]');
+          activeRunTab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 260, clientY: 60 }));
+          await new Promise((r) => setTimeout(r, 40));
+          document.querySelector('#ide-context-menu [data-ctx-menu-act="reopen-closed-tab"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const reopenedFromCtxMenu = document.querySelector('#ide-editor-tabs .ide-editor-tab.active')?.dataset.editorTabId || '';
+
+          // Alt+\` switches back to previous MRU tab (s77-run)
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '\`', code: 'Backquote', altKey: true, bubbles: true, cancelable: true }));
+          window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          const activeAfterMruSwitch = document.querySelector('#ide-editor-tabs .ide-editor-tab.active')?.dataset.editorTabId || '';
+
+          // Shortcut sheet ? open / Esc close / input focus guard
+          const comp = document.getElementById('composer-input');
+          comp?.focus();
+          comp?.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }));
+          const blockedInInput = Boolean(document.getElementById('shortcuts-modal')?.hidden);
+          comp?.blur();
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }));
+          const openedSheet = document.getElementById('shortcuts-modal')?.hidden === false;
+          const groupCount = document.querySelectorAll('#shortcuts-modal-body .shortcuts-group').length;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          const closedByEsc = Boolean(document.getElementById('shortcuts-modal')?.hidden);
+
+          return {
+            upcomingShown,
+            plansHiddenAfterDismiss,
+            dndMovedBeforeRun: orderAfterDnd.indexOf('s77-done') >= 0 && orderAfterDnd.indexOf('s77-done') < orderAfterDnd.indexOf('s77-run'),
+            closedPresent,
+            activeAfterMidClose,
+            activeAfterReopen,
+            reopenedFromCtxMenu,
+            activeAfterMruSwitch,
+            blockedInInput,
+            openedSheet,
+            groupCount,
+            closedByEsc
+          };
+        })()`);
+        assert.deepStrictEqual(
+          tabsAndShortcuts77,
+          {
+            upcomingShown: true,
+            plansHiddenAfterDismiss: true,
+            dndMovedBeforeRun: true,
+            closedPresent: false,
+            activeAfterMidClose: 's77-run',
+            activeAfterReopen: 's77-done',
+            reopenedFromCtxMenu: 's77-done',
+            activeAfterMruSwitch: 's77-run',
+            blockedInInput: true,
+            openedSheet: true,
+            groupCount: 4,
+            closedByEsc: true
+          },
+          `Editor tab mechanics + shortcut sheet failed: ${JSON.stringify(tabsAndShortcuts77)}`
+        );
+
+        // 6. Mobile < 1025px fallback: approval push opens session chat (not desktop Inbox); Inbox shortcut falls back to Pulse queue; desktop-only-btn hidden
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await sleep77(80);
+        const mobFallback77 = await evalJs(`(() => {
+          const openInboxDesktopBtn = document.querySelector('#home-needs-sec .desktop-only-btn');
+          const desktopBtnHiddenMob = !openInboxDesktopBtn || getComputedStyle(openInboxDesktopBtn).display === 'none';
+          window.__theoTestWs.applyNotificationNav({
+            id: 'app-dlg-77-2',
+            tag: 'theo-app-s77-wait',
+            tab: 'chat',
+            inbox: true,
+            approvalId: 'dlg-77-2',
+            threadId: 's77-wait',
+            provider: 'claude',
+            clicked: true
+          });
+          const pAfterApp = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const inboxStyleHidden = getComputedStyle(document.getElementById('ide-inbox-pane')).display === 'none';
+          window.__theoTestWs.applyNotificationNav({
+            tab: 'chat',
+            inbox: '1',
+            clicked: true
+          });
+          const pAfterShortcut = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            desktopBtnHiddenMob,
+            appTab: pAfterApp.activeTab,
+            appThread: pAfterApp.selectedThreadId,
+            inboxStyleHidden,
+            shortcutTab: pAfterShortcut.activeTab
+          };
+        })()`);
+        assert.deepStrictEqual(
+          mobFallback77,
+          { desktopBtnHiddenMob: true, appTab: 'chat', appThread: 's77-wait', inboxStyleHidden: true, shortcutTab: 'pulse' },
+          `Phone < 1025px Inbox deep-link fallback failed: ${JSON.stringify(mobFallback77)}`
+        );
+
+        // 7. PIN-lock & title privacy guard for Phase 3 shortcuts, Inbox deep link, and ?rem= routing
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep77(120);
+        await evalJs(`((snap) => {
+          localStorage.setItem('theo_remote_pin_v1', '1234');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 's77-run',
+            openEditorTabs: ['s77-run'],
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(state77)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&rem=rem77&tab=discipline` }, sessionId);
+        for (let i = 0; i < 40; i++) {
+          await sleep77(100);
+          if (await evalJs(`Boolean(document.getElementById('pin-overlay') && !document.getElementById('pin-overlay').hidden)`).catch(() => false)) break;
+        }
+        const pinGuard77 = await evalJs(`(() => {
+          const staysOnAppOrigin = location.origin === ${JSON.stringify(baseUrl)};
+          const titleLocked = document.title;
+          const hydratedWhileLocked = Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row'));
+          const navResult = window.__theoTestWs.applyNotificationNav({ tab: 'chat', inbox: '1', threadId: 's77-wait', clicked: true });
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }));
+          const shortcutsHidden = Boolean(document.getElementById('shortcuts-modal')?.hidden);
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { staysOnAppOrigin, titleLocked, hydratedWhileLocked, navResult, shortcutsHidden, selectedThreadId: p.selectedThreadId, activeTabLocked: p.activeTab };
+        })()`);
+        assert.deepStrictEqual(
+          pinGuard77,
+          { staysOnAppOrigin: true, titleLocked: 'THEO', hydratedWhileLocked: true, navResult: false, shortcutsHidden: true, selectedThreadId: 's77-run', activeTabLocked: 'chat' },
+          `PIN-lock Phase 3 guard failed: ${JSON.stringify(pinGuard77)}`
+        );
+
+        console.log('[PASS] Adversarial #79: Phase 3 app shell (manifest launch_handler + Inbox shortcut, WCO pills, no (N) title prefix, Home sections + upcoming phases + dismiss, overflow +N / DnD / middle-click / reopen / MRU tabs, ? shortcut sheet, Inbox push deep link, request-id Claude dialog keying, phone & PIN-lock guards) verified');
+      } finally {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_pin_v1');
+          localStorage.removeItem('theo_remote_pin_hash_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
           return true;
         })()`).catch(() => {});
       }

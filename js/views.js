@@ -1657,6 +1657,46 @@
     return { fleetDevices, allRows, rows, approvals, activeTotal, waitingCount };
   }
 
+  function buildFleetStripInnerHtml(fleetDevices, allRows) {
+    const activeTotalAll = allRows.filter((r) => r.id && !r.archived).length;
+    const transportHtml = S.localWsAuthed
+      ? `<span class="fleet-latency-badge tabular">${S.localWsRttMs || 2}ms Direct WS</span>`
+      : S.edgeWsAuthed
+        ? `<span class="fleet-latency-badge tabular">${S.edgeWsRttMs || 18}ms Edge WS</span>`
+        : `<span class="fleet-latency-badge cloud-mode tabular">Cloud Relay</span>`;
+    return `
+      <span class="fleet-strip-head">Connected Fleet</span>
+      <button type="button" class="fleet-chip ${S.prefs.selectedDeviceFilter === 'all' ? 'active' : ''}" data-fleet-filter="all">
+        <span>All Hosts</span>
+        <span class="fleet-chip-meta tabular">${activeTotalAll}</span>
+      </button>
+      ${fleetDevices
+        .map((d) => {
+          const cnt = allRows.filter((r) => !r.archived && r.deviceId === d.id).length || Number(d.sessionCount || 0);
+          const isAct = S.prefs.selectedDeviceFilter === d.id;
+          const stWtCnt = S.getFleetStalledWtCount(d);
+          const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
+          const isOnBatt = Boolean(d.hostPower?.onBattery);
+          const isQuiet = Boolean(d.hostPower?.quietHost);
+          return `
+            <span class="fleet-host-group">
+              <button type="button" class="fleet-chip ${isAct ? 'active' : ''}" data-fleet-filter="${S.esc(d.id)}" aria-label="${S.esc(d.hostname || d.name || d.id)} · ${d.online ? 'Live WebSocket / Bridge' : 'Synced via Cloud Relay'}">
+                <span class="fleet-chip-dot ${d.online ? 'online' : 'synced'}"></span>
+                <span>${S.esc(d.name || d.id)}</span>
+                ${pwrTxt ? `<span class="fleet-power-badge tabular ${isOnBatt ? 'is-battery' : 'is-ac'}">${S.esc(pwrTxt)}</span>` : ''}
+                ${d.pcSetup && d.pcSetup.pendingCount > 0 ? `<span class="fleet-chip-setup tabular">! ${d.pcSetup.okCount}/${d.pcSetup.totalCount}</span>` : ''}
+                ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
+                <span class="fleet-chip-meta tabular">${cnt}</span>
+              </button>
+              <button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}" aria-label="${S.esc(S.quietPillAria ? S.quietPillAria(d) : `${isQuiet ? 'Disable' : 'Enable'} Quiet Host for ${d.name || d.id}`)}">${S.esc(S.quietPillLabel ? S.quietPillLabel(d, 'strip') : 'Quiet')}</button>
+            </span>
+          `;
+        })
+        .join('')}
+      ${transportHtml}
+    `;
+  }
+
   // VIEW 1: Render Pulse
   function renderPulseView() {
     let pulseMeta = null;
@@ -1680,43 +1720,7 @@
         fleetEl.hidden = true;
       } else {
         fleetEl.hidden = false;
-        const activeTotalAll = allRows.filter((r) => r.id && !r.archived).length;
-        const transportHtml = S.localWsAuthed
-          ? `<span class="fleet-latency-badge tabular">${S.localWsRttMs || 2}ms Direct WS</span>`
-          : S.edgeWsAuthed
-            ? `<span class="fleet-latency-badge tabular">${S.edgeWsRttMs || 18}ms Edge WS</span>`
-            : `<span class="fleet-latency-badge cloud-mode tabular">Cloud Relay</span>`;
-        fleetEl.innerHTML = `
-          <span class="fleet-strip-head">Connected Fleet</span>
-          <button type="button" class="fleet-chip ${S.prefs.selectedDeviceFilter === 'all' ? 'active' : ''}" data-fleet-filter="all">
-            <span>All Hosts</span>
-            <span class="fleet-chip-meta tabular">${activeTotalAll}</span>
-          </button>
-          ${fleetDevices
-            .map((d) => {
-              const cnt = allRows.filter((r) => !r.archived && r.deviceId === d.id).length || Number(d.sessionCount || 0);
-              const isAct = S.prefs.selectedDeviceFilter === d.id;
-              const stWtCnt = S.getFleetStalledWtCount(d);
-              const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
-              const isOnBatt = Boolean(d.hostPower?.onBattery);
-              const isQuiet = Boolean(d.hostPower?.quietHost);
-              return `
-                <span class="fleet-host-group">
-                  <button type="button" class="fleet-chip ${isAct ? 'active' : ''}" data-fleet-filter="${S.esc(d.id)}" aria-label="${S.esc(d.hostname || d.name || d.id)} · ${d.online ? 'Live WebSocket / Bridge' : 'Synced via Cloud Relay'}">
-                    <span class="fleet-chip-dot ${d.online ? 'online' : 'synced'}"></span>
-                    <span>${S.esc(d.name || d.id)}</span>
-                    ${pwrTxt ? `<span class="fleet-power-badge tabular ${isOnBatt ? 'is-battery' : 'is-ac'}">${S.esc(pwrTxt)}</span>` : ''}
-                    ${d.pcSetup && d.pcSetup.pendingCount > 0 ? `<span class="fleet-chip-setup tabular">! ${d.pcSetup.okCount}/${d.pcSetup.totalCount}</span>` : ''}
-                    ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
-                    <span class="fleet-chip-meta tabular">${cnt}</span>
-                  </button>
-                  <button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" aria-pressed="${isQuiet ? 'true' : 'false'}" aria-label="${S.esc(S.quietPillAria ? S.quietPillAria(d) : `${isQuiet ? 'Disable' : 'Enable'} Quiet Host for ${d.name || d.id}`)}">${S.esc(S.quietPillLabel ? S.quietPillLabel(d, 'strip') : 'Quiet')}</button>
-                </span>
-              `;
-            })
-            .join('')}
-          ${transportHtml}
-        `;
+        fleetEl.innerHTML = buildFleetStripInnerHtml(fleetDevices, allRows);
       }
     }
 
@@ -3209,8 +3213,464 @@
   }
 
   // VIEW 5: Render Telemetry & Pairing
+  function isWcoActive() {
+    try {
+      return Boolean(window.matchMedia?.('(display-mode: window-controls-overlay)').matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function isInstalledAppWindow() {
+    try {
+      return Boolean(
+        (window.navigator && window.navigator.standalone) ||
+          window.matchMedia?.('(display-mode: standalone)').matches ||
+          isWcoActive() ||
+          S.appInstalledInSession
+      );
+    } catch {
+      return Boolean(S.appInstalledInSession);
+    }
+  }
+
+  function renderHomePaneIfActive() {
+    if (
+      S.prefs.activeTab === 'chat' &&
+      !S.isNewSessionMode?.() &&
+      !S.isInboxActive?.() &&
+      (!S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__home__')
+    ) {
+      S.renderChatView?.(false);
+    }
+  }
+
+  async function triggerInstallTheo() {
+    const promptEv = S.deferredInstallPrompt;
+    if (promptEv && typeof promptEv.prompt === 'function') {
+      S.deferredInstallPrompt = null;
+      try {
+        await promptEv.prompt();
+        const choice = await promptEv.userChoice?.catch?.(() => null);
+        if (choice?.outcome === 'accepted') {
+          S.appInstalledInSession = true;
+          S.prefs.installCardDismissed = true;
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+      } catch {}
+      renderHomePaneIfActive();
+      if (S.prefs.activeTab === 'analytics') renderAnalyticsView();
+      return true;
+    }
+    S.showToast?.('Use your browser menu (Apps > Install THEO) to open in its own window, then click the chevron beside the window buttons.');
+    return false;
+  }
+
+  function dismissInstallCard() {
+    S.prefs.installCardDismissed = true;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    renderHomePaneIfActive();
+  }
+
+  function syncSettingsInstallBlock() {
+    const block = S.$('settings-install-app');
+    if (!block) return;
+    const titleEl = S.$('settings-install-title');
+    const subEl = S.$('settings-install-sub');
+    const btnEl = S.$('btn-settings-install');
+    if (isWcoActive()) {
+      block.hidden = true;
+      return;
+    }
+    block.hidden = false;
+    if (isInstalledAppWindow()) {
+      if (titleEl) titleEl.textContent = 'Compact title bar';
+      if (subEl) {
+        subEl.textContent =
+          'Click the chevron beside the window buttons to merge search and live session counts into the title bar.';
+      }
+      if (btnEl) btnEl.hidden = true;
+    } else {
+      if (titleEl) titleEl.textContent = 'Install THEO';
+      if (subEl) {
+        subEl.textContent =
+          'Open THEO in its own window, then click the chevron beside the window buttons to turn on the compact title bar.';
+      }
+      if (btnEl) btnEl.hidden = false;
+    }
+  }
+
+  function clipHomeInlinePrompt(text, max = 140) {
+    let s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (s.length <= max) return s;
+    s = s.slice(0, max);
+    const sp = s.lastIndexOf(' ');
+    if (sp > max * 0.6) s = s.slice(0, sp);
+    if ((s.match(/`/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('`'));
+    if ((s.match(/\*\*/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('**'));
+    return `${s.trimEnd()}…`;
+  }
+
+  function renderHomeWorkbenchStream(streamEl, { provKey = 'antigravity', modelCfg = null } = {}) {
+    if (!streamEl) return;
+    const DP = S.domPatch;
+    if (!streamEl.querySelector(':scope > #wb-home')) {
+      DP.setHtml(
+        streamEl,
+        `
+          <div class="wb-home" id="wb-home" data-dp-key="wb-home">
+            <div class="fleet-strip wb-home-fleet" id="home-fleet-strip" data-home-section="fleet" hidden></div>
+            <div class="wb-home-install" id="home-install-card" data-home-section="install" hidden></div>
+            <div class="wb-home-grid">
+              <section class="wb-home-sec" id="home-needs-sec" data-home-section="needs-you" hidden>
+                <div class="wb-home-sec-head">
+                  <div class="wb-home-sec-title-wrap">
+                    <span class="wb-home-sec-title">Needs you</span>
+                    <span class="ide-side-count amber tabular" id="home-needs-count">0</span>
+                  </div>
+                  <button type="button" class="ide-link-pill desktop-only-btn" data-open-inbox="1">Open Inbox</button>
+                </div>
+                <div class="wb-home-list" id="home-needs-list"></div>
+              </section>
+              <section class="wb-home-sec" id="home-running-sec" data-home-section="running" hidden>
+                <div class="wb-home-sec-head">
+                  <div class="wb-home-sec-title-wrap">
+                    <span class="wb-home-sec-title">Running now</span>
+                    <span class="ide-side-count emerald tabular" id="home-running-count">0</span>
+                  </div>
+                </div>
+                <div class="wb-home-list" id="home-running-list"></div>
+              </section>
+              <section class="wb-home-sec" id="home-finished-sec" data-home-section="finished" hidden>
+                <div class="wb-home-sec-head">
+                  <div class="wb-home-sec-title-wrap">
+                    <span class="wb-home-sec-title">Finished since you were last here</span>
+                    <span class="ide-side-count tabular" id="home-finished-count">0</span>
+                  </div>
+                </div>
+                <div class="wb-home-list" id="home-finished-list"></div>
+              </section>
+              <section class="wb-home-sec" id="home-plans-sec" data-home-section="upcoming-phases" hidden>
+                <div class="wb-home-sec-head">
+                  <div class="wb-home-sec-title-wrap">
+                    <span class="wb-home-sec-title">Upcoming phases</span>
+                    <span class="ide-side-count tabular" id="home-plans-count">0</span>
+                  </div>
+                </div>
+                <div class="wb-home-list" id="home-plans-list"></div>
+              </section>
+            </div>
+            <section class="wb-home-launchpad-sec" id="home-launchpad-sec" data-home-section="launchpad">
+              <div id="home-launchpad-slot"></div>
+            </section>
+          </div>
+        `
+      );
+    }
+
+    const homeEl = streamEl.querySelector(':scope > #wb-home');
+    if (!homeEl) return;
+    DP.runWhenPointerFree(homeEl, 'wb-home', () => {
+      const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
+      const allRows = (S.appState?.rows || []).filter(
+        (r) => r && r.id && !r.archived && !r.draft && !(hideDesktop && S.isClaudeDesktopRow?.(r))
+      );
+      const fleetDevices = S.getUnifiedFleetDevices?.() || [];
+      const rowWorkedMs = (r) =>
+        typeof S.getRowLastWorkedMs === 'function'
+          ? S.getRowLastWorkedMs(r)
+          : Math.max(Number(r.at || 0), Number(r.lastWorkedAt || 0));
+
+      const fleetEl = homeEl.querySelector('#home-fleet-strip');
+      if (fleetEl) {
+        if (fleetDevices.length === 0 && !S.localWsAuthed && !S.edgeWsAuthed) {
+          fleetEl.hidden = true;
+        } else {
+          fleetEl.hidden = false;
+          DP.setHtml(fleetEl, buildFleetStripInnerHtml(fleetDevices, allRows));
+        }
+      }
+
+      const installEl = homeEl.querySelector('#home-install-card');
+      if (installEl) {
+        const showInstall = !isInstalledAppWindow() && !S.prefs.installCardDismissed;
+        installEl.hidden = !showInstall;
+        if (showInstall) {
+          DP.setHtml(
+            installEl,
+            `
+              <div class="wb-home-install-copy">
+                <strong>Install THEO</strong>
+                <span>Open THEO in its own window, then click the chevron beside the window buttons to turn on the compact title bar.</span>
+              </div>
+              <div class="wb-home-install-acts">
+                <button type="button" class="btn-brass-sm" data-install-theo="1">Install THEO</button>
+                <button type="button" class="btn-ghost-sm" data-dismiss-install-card="1">Dismiss</button>
+              </div>
+            `
+          );
+        }
+      }
+
+      const inboxItems = S.collectInboxItems?.() || [];
+      const needsSec = homeEl.querySelector('#home-needs-sec');
+      const needsList = homeEl.querySelector('#home-needs-list');
+      const needsCnt = homeEl.querySelector('#home-needs-count');
+      if (needsSec && needsList) {
+        needsSec.hidden = inboxItems.length === 0;
+        if (needsCnt && needsCnt.textContent !== String(inboxItems.length)) {
+          needsCnt.textContent = String(inboxItems.length);
+        }
+        DP.patchKeyed(needsList, inboxItems.slice(0, 3), {
+          key: (it) => it.key,
+          create: () => document.createElement('button'),
+          update: (el, it) => {
+            const age = it.at ? S.timeAgo(it.at) : '';
+            const excerpt = it.kind === 'waiting'
+              ? S.esc(it.prompt || 'Waiting for your reply')
+              : S.formatTurnMarkdown(clipHomeInlinePrompt(it.prompt), { inline: true });
+            return DP.setOuterHtml(
+              el,
+              `<button type="button" class="wb-home-row" data-home-inbox-key="${S.esc(it.key)}" data-session-id="${S.esc(it.sessionId)}" data-session-prov="${S.esc(it.provider)}">
+                <span class="ide-dot waiting" aria-hidden="true"></span>
+                <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[it.provider] || ''}</span>
+                <span class="wb-home-row-copy">
+                  <span class="wb-home-row-title">${S.esc(it.title || 'Untitled Session')}</span>
+                  <span class="wb-home-row-sub">${excerpt}</span>
+                </span>
+                <span class="wb-home-row-age tabular">${S.esc(age)}</span>
+              </button>`.trim()
+            );
+          }
+        });
+      }
+
+      const runningRows = allRows
+        .filter((r) => !isRowHostOffline(r) && (r.status === 'working' || S.isSessionActivelyRunning?.(r.id)))
+        .sort((a, b) => rowWorkedMs(b) - rowWorkedMs(a));
+      const runSec = homeEl.querySelector('#home-running-sec');
+      const runList = homeEl.querySelector('#home-running-list');
+      const runCnt = homeEl.querySelector('#home-running-count');
+      if (runSec && runList) {
+        runSec.hidden = runningRows.length === 0;
+        if (runCnt && runCnt.textContent !== String(runningRows.length)) {
+          runCnt.textContent = String(runningRows.length);
+        }
+        DP.patchKeyed(runList, runningRows.slice(0, 6), {
+          key: (r) => r.id,
+          create: () => document.createElement('button'),
+          update: (el, r) => {
+            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const folder = String(r.folder || '').trim();
+            const bgInfo = getSessionBackgroundTasks(r, S.threadsCache?.[r.id]);
+            const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : r.model || '']
+              .filter(Boolean);
+            const age = r.at ? S.timeAgo(r.at) : '';
+            return DP.setOuterHtml(
+              el,
+              `<button type="button" class="wb-home-row" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${prov}">
+                <span class="ide-dot working" aria-hidden="true"></span>
+                <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[prov] || ''}</span>
+                <span class="wb-home-row-copy">
+                  <span class="wb-home-row-title">${S.esc(r.title || 'Untitled Session')}</span>
+                  <span class="wb-home-row-sub">${S.esc(subParts.join(' · ') || 'Running')}</span>
+                </span>
+                <span class="wb-home-row-age tabular">${S.esc(age)}</span>
+              </button>`.trim()
+            );
+          }
+        });
+      }
+
+      const awayAt = Number(S.prefs.homeLastAwayAt || 0);
+      const finishedRows = allRows
+        .filter(
+          (r) =>
+            r.status !== 'working' &&
+            r.status !== 'waiting' &&
+            !S.isSessionActivelyRunning?.(r.id) &&
+            (Boolean(r.unread) || (awayAt > 0 && rowWorkedMs(r) > awayAt))
+        )
+        .sort((a, b) => Number(Boolean(b.unread)) - Number(Boolean(a.unread)) || rowWorkedMs(b) - rowWorkedMs(a));
+      const finSec = homeEl.querySelector('#home-finished-sec');
+      const finList = homeEl.querySelector('#home-finished-list');
+      const finCnt = homeEl.querySelector('#home-finished-count');
+      if (finSec && finList) {
+        finSec.hidden = finishedRows.length === 0;
+        if (finCnt && finCnt.textContent !== String(finishedRows.length)) {
+          finCnt.textContent = String(finishedRows.length);
+        }
+        DP.patchKeyed(finList, finishedRows.slice(0, 6), {
+          key: (r) => r.id,
+          create: () => document.createElement('button'),
+          update: (el, r) => {
+            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const sub = r.lastAssistantText
+              ? clipHomeInlinePrompt(r.lastAssistantText, 96)
+              : String(r.folder || 'Finished');
+            const age = r.at ? S.timeAgo(r.at) : '';
+            return DP.setOuterHtml(
+              el,
+              `<button type="button" class="wb-home-row" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${prov}">
+                <span class="ide-dot ${r.unread ? 'unread' : 'open'}" aria-hidden="true"></span>
+                <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[prov] || ''}</span>
+                <span class="wb-home-row-copy">
+                  <span class="wb-home-row-title">${S.esc(r.title || 'Untitled Session')}</span>
+                  <span class="wb-home-row-sub">${S.esc(sub)}</span>
+                </span>
+                <span class="wb-home-row-age tabular">${S.esc(age)}</span>
+              </button>`.trim()
+            );
+          }
+        });
+      }
+
+      const planRows = allRows
+        .filter(
+          (r) =>
+            !r.claudeDesktopScratch &&
+            r.phasePlan &&
+            typeof r.phasePlan === 'object' &&
+            r.phasePlan.next &&
+            r.phasePlan.next.id &&
+            !S.isPhasePlanDismissed?.(r.id, r.phasePlan)
+        )
+        .sort(
+          (a, b) =>
+            Number(!a.phasePlan.current && a.status !== 'working') -
+              Number(!b.phasePlan.current && b.status !== 'working') || rowWorkedMs(b) - rowWorkedMs(a)
+        );
+      const plansSec = homeEl.querySelector('#home-plans-sec');
+      const plansList = homeEl.querySelector('#home-plans-list');
+      const plansCnt = homeEl.querySelector('#home-plans-count');
+      if (plansSec && plansList) {
+        plansSec.hidden = planRows.length === 0;
+        if (plansCnt && plansCnt.textContent !== String(planRows.length)) {
+          plansCnt.textContent = String(planRows.length);
+        }
+        const unitName = (p, u) => `${p.label || 'Phase'} ${u.id}`;
+        DP.patchKeyed(plansList, planRows.slice(0, 6), {
+          key: (r) => r.id,
+          create: () => document.createElement('div'),
+          update: (el, r) => {
+            const p = r.phasePlan;
+            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const total = Math.max(0, Number(p.total) || 0);
+            const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
+            const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
+            const sub = p.current ? `Now ${unitName(p, p.current)} · ${nextTxt}` : nextTxt;
+            const right = r.status === 'working' ? 'Running' : r.at ? S.timeAgo(r.at) : '';
+            return DP.setOuterHtml(
+              el,
+              `<div class="wb-home-row wb-home-plan-row" role="button" tabindex="0" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${prov}">
+                <span class="plan-pill tabular" aria-hidden="true">${finished}/${total}</span>
+                <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[prov] || ''}</span>
+                <span class="wb-home-row-copy">
+                  <span class="wb-home-row-title">${S.esc(r.title || 'Untitled Session')}</span>
+                  <span class="wb-home-row-sub">${S.esc(sub)}</span>
+                </span>
+                <span class="wb-home-row-age tabular">${S.esc(right)}</span>
+                <button type="button" class="plan-row-dismiss" data-plan-dismiss-row="${S.esc(r.id)}" aria-label="${S.esc(`Hide ${unitName(p, p.next)} reminder`)}">${PLAN_ROW_DISMISS_SVG}</button>
+              </div>`.trim()
+            );
+          }
+        });
+      }
+
+      const lpSlot = homeEl.querySelector('#home-launchpad-slot');
+      if (lpSlot && typeof S.renderNewSessionLaunchpadHtml === 'function') {
+        const effModelCfg = modelCfg || S.getEffectiveSessionModelConfig(null, provKey, true);
+        DP.setHtml(lpSlot, S.renderNewSessionLaunchpadHtml(provKey, effModelCfg, null));
+      }
+    });
+  }
+
+  function openShortcutsModal() {
+    const modal = S.$('shortcuts-modal');
+    const body = S.$('shortcuts-modal-body');
+    if (!modal || !body) return;
+    const mod = S.MOD_KEY || 'Ctrl+';
+    const groups = [
+      {
+        title: 'Workbench & Tabs',
+        rows: [
+          [`${mod}K`, 'Search sessions and commands'],
+          [`${mod}B`, 'Toggle explorer sidebar'],
+          [`${mod}I`, 'Toggle Split Inspector'],
+          ['Alt+1..9', 'Switch to open tab 1..8 or last (9)'],
+          ['Ctrl+Tab / Alt+`', 'Switch to most recent tab'],
+          ['Alt+Shift+T', 'Reopen last closed tab'],
+          ['?', 'Show or hide keyboard shortcuts'],
+          ['Esc', 'Close menu, dialog, or find bar']
+        ]
+      },
+      {
+        title: 'Inbox & Requests',
+        rows: [
+          ['J / K or ↑ / ↓', 'Move between waiting requests'],
+          ['1..9', 'Pick option 1..9 (1 Approve, 2 Deny)'],
+          ['Enter', 'Submit picked answer in Inbox']
+        ]
+      },
+      {
+        title: 'Conversation & Composer',
+        rows: [
+          ['Enter / Shift+Enter', 'Send prompt / insert new line'],
+          ['Tab', 'Accept suggested follow-up or next phase'],
+          ['↑', 'Edit last sent message (empty composer)'],
+          [`${mod}F`, 'Find in active thread'],
+          ['F2', 'Rename active session'],
+          ['← / →', 'Previous or next deliverable page']
+        ]
+      },
+      {
+        title: 'Sidebar Tree',
+        rows: [
+          ['↑ / ↓', 'Move across sessions and groups'],
+          ['Enter', 'Open selected session or toggle group'],
+          ['Alt+↑ / Alt+↓', 'Move custom group up or down']
+        ]
+      }
+    ];
+    const html = `<div class="shortcuts-grid">${groups
+      .map(
+        (g) => `
+          <div class="shortcuts-group">
+            <h3 class="shortcuts-group-title">${S.esc(g.title)}</h3>
+            ${g.rows
+              .map(
+                ([keys, desc]) => `
+                  <div class="shortcuts-row">
+                    <span class="shortcuts-desc">${S.esc(desc)}</span>
+                    <kbd class="shortcuts-kbd tabular">${S.esc(keys)}</kbd>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        `
+      )
+      .join('')}</div>`;
+    S.domPatch.setHtml(body, html);
+    modal.hidden = false;
+    S.$('shortcuts-modal-close')?.focus?.();
+  }
+
+  function closeShortcutsModal() {
+    const modal = S.$('shortcuts-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  function toggleShortcutsModal() {
+    const modal = S.$('shortcuts-modal');
+    if (!modal) return;
+    if (modal.hidden) openShortcutsModal();
+    else closeShortcutsModal();
+  }
+
   function renderAnalyticsView() {
     return S.runViewBoundary('analytics', 'Analytics & Settings', { elId: 'view-analytics', mode: 'prepend' }, () => {
+    syncSettingsInstallBlock();
     const prov = S.prefs.telemetryProv || 'all';
     const summaryObj = S.appState?.summaryByProvider?.[prov] || S.appState?.summary || {
       today: { tokens: 0, turns: 0, sessions: 0, input: 0, cached: 0, output: 0 },
@@ -3669,7 +4129,15 @@
       { title: 'Inspect Background Tasks & Subagents', sub: 'Workbench Overview', act: 'bgtasks' },
       { title: 'Run /compact on Active Session', sub: 'Context Window', act: 'compact' },
       { title: 'Pin / Unpin Active Chat in Session List', sub: 'Sessions', act: 'pin-chat' },
-      { title: 'Switch Dark / Daylight Theme', sub: 'Appearance', act: 'theme' }
+      { title: 'Switch Dark / Daylight Theme', sub: 'Appearance', act: 'theme' },
+      { title: 'Keyboard Shortcuts', sub: 'Help · ?', act: 'shortcuts' },
+      { title: 'Open Home Tab', sub: 'Workbench · Overview', act: 'open-home' },
+      ...(S.getReopenableClosedTabId?.()
+        ? [{ title: 'Reopen Closed Tab', sub: 'Workbench · Alt+Shift+T', act: 'reopen-closed-tab' }]
+        : []),
+      ...(S.inboxFitsWidth?.()
+        ? [{ title: 'Open Inbox (Needs You)', sub: 'Workbench · Pending requests', act: 'open-inbox' }]
+        : [])
     ];
 
     const rowPool = q ? S.appState?.rows || [] : (S.appState?.rows || []).slice(0, 20);
@@ -3878,8 +4346,84 @@
     return false;
   }
 
+  function routeLaunchUrlParams(searchParams, opts = {}) {
+    if (!searchParams) return false;
+    if (S.isPinLocked?.()) return false;
+    const gate = S.$('auth-first-gate');
+    if (gate && !gate.hidden) return false;
+    const {
+      fromLaunchQueue = false,
+      applyNotificationNav,
+      switchTab,
+      renderAll,
+      savePrefs
+    } = opts;
+    const tabParam = searchParams.get('tab');
+    const inboxParam = searchParams.get('inbox');
+    const threadParam = searchParams.get('thread') || searchParams.get('session');
+    const provParam = searchParams.get('provider');
+    const remParam = searchParams.get('rem');
+    const newParam = searchParams.get('new');
+    if (!threadParam && (remParam || tabParam === 'discipline')) {
+      window.location.replace(
+        `https://planner.husseinbdeir.workers.dev/${remParam ? `?tab=tasks&taskId=${encodeURIComponent(remParam)}` : ''}`
+      );
+      return true;
+    }
+    if (newParam === 'antigravity' || newParam === 'claude') {
+      S.prefs.composerMode = `new-${newParam}`;
+      S.prefs.selectedThreadId = '__new__';
+      S.prefs.activeTab = 'chat';
+      savePrefs?.();
+      S.updateComposerModePills?.();
+    }
+    if (inboxParam || threadParam || remParam || tabParam || newParam) {
+      try {
+        const cleanUrl = location.pathname + (location.hash || '');
+        const defaultTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
+        history.replaceState(
+          { theoTab: tabParam || (newParam || inboxParam ? 'chat' : S.prefs.activeTab || defaultTab), overlay: '' },
+          '',
+          cleanUrl
+        );
+      } catch {}
+    }
+    if (inboxParam) {
+      applyNotificationNav?.({
+        tab: 'chat',
+        inbox: inboxParam,
+        approvalId: inboxParam !== '1' ? inboxParam : '',
+        threadId: threadParam || '',
+        provider: provParam || '',
+        clicked: true
+      });
+      return true;
+    }
+    if (threadParam) {
+      applyNotificationNav?.({
+        tab: 'chat',
+        threadId: threadParam,
+        provider: provParam || '',
+        clicked: true
+      });
+      return true;
+    }
+    if (fromLaunchQueue && (newParam === 'antigravity' || newParam === 'claude')) {
+      switchTab?.('chat');
+      renderAll?.();
+      return true;
+    }
+    if (fromLaunchQueue && tabParam) {
+      switchTab?.(tabParam === 'discipline' ? 'pulse' : tabParam);
+      renderAll?.();
+      return true;
+    }
+    return false;
+  }
+
   Object.assign(S, {
     cancelAllSessionBgTasks,
+    routeLaunchUrlParams,
     cancelSingleBgTask,
     closeCommandPalette,
     closeNotifModal,
@@ -3905,6 +4449,14 @@
     openNotifModal,
     positionSessFilterPopover,
     renderAnalyticsView,
+    renderHomeWorkbenchStream,
+    renderHomePaneIfActive,
+    triggerInstallTheo,
+    dismissInstallCard,
+    syncSettingsInstallBlock,
+    openShortcutsModal,
+    closeShortcutsModal,
+    toggleShortcutsModal,
     renderChatBgTasks,
     renderCommandPaletteResults,
     renderNotifModal,

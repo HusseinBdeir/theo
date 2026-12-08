@@ -522,7 +522,9 @@ function measureStaticCodeMetrics(rootDir) {
   const appJs = fs.readFileSync(path.join(jsDir, 'app.js'), 'utf8');
   const hasLaunchHandler = Boolean(manifest.launch_handler);
   const usesBeforeInstallPrompt = /beforeinstallprompt/.test(appJs);
-  const usesTitlePrefix = /\(\$\{[^}]*\}\)\s*THEO|^\s*\$\{.*\}\s*THEO/m.test(appJs) || /document\.title\s*=/.test(appJs);
+  const usesTitlePrefix =
+    /document\.title\s*=\s*[^;]*\(\$\{/.test(appJs) ||
+    /\(\$\{[^}]*\}\)\s*(?:THEO|\$\{baseTitle\})/m.test(appJs);
   const windowGaps = (hasLaunchHandler ? 0 : 1) + (usesBeforeInstallPrompt ? 0 : 1) + (usesTitlePrefix ? 1 : 0);
   return { innerHtmlWrites, windowGaps };
 }
@@ -695,6 +697,8 @@ function buildPageMeasurementExpr() {
       b6MinWidth: tabCs ? tabCs.minWidth : '',
       b6MaxWidth: tabCs ? tabCs.maxWidth : '',
       b6FlexShrink: tabCs ? tabCs.flexShrink : '',
+      b6OverflowHidden: Boolean(document.getElementById('btn-editor-tabs-overflow')?.hidden),
+      docTitle: String(document.title || ''),
       b7SmallPct,
       smallTextEls,
       totalTextEls,
@@ -880,6 +884,8 @@ async function runExperienceGate(opts = {}) {
       assert.strictEqual(m.b6MinWidth, '96px', `${cell.label} .ide-editor-tab minWidth must be 96px`);
       assert.strictEqual(m.b6MaxWidth, '320px', `${cell.label} .ide-editor-tab maxWidth must be 320px`);
       assert.strictEqual(m.b6FlexShrink, '1', `${cell.label} .ide-editor-tab flexShrink must be 1`);
+      assert.strictEqual(m.b6OverflowHidden, true, `${cell.label} #btn-editor-tabs-overflow must stay hidden when 4 tabs fit unshrunk`);
+      assert.strictEqual(/^\(\d+\)/.test(m.docTitle), false, `${cell.label} B12 document.title must not carry a (N) count prefix, got "${m.docTitle}"`);
 
       // Phase 2 pass marks (Upgrade Plan section 5): the sidebar is a navigator and every fact has one home
       const minRows = cell.width >= 1707 ? 16 : 10;
@@ -1149,7 +1155,15 @@ async function runExperienceGate(opts = {}) {
         expression: `(() => {
           const tabs = Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab'));
           const widths = tabs.map((el) => Math.round(el.getBoundingClientRect().width));
-          return { count: tabs.length, widths };
+          const overflowBtn = document.getElementById('btn-editor-tabs-overflow');
+          const badgeEl = document.getElementById('ide-tabs-overflow-badge');
+          return {
+            count: tabs.length,
+            widths,
+            overflowHidden: Boolean(overflowBtn?.hidden),
+            badgeHidden: Boolean(badgeEl?.hidden),
+            badgeText: (badgeEl?.textContent || '').trim()
+          };
         })()`,
         returnByValue: true
       },
@@ -1161,6 +1175,78 @@ async function runExperienceGate(opts = {}) {
       shrinkData.widths.every((w) => w >= 96 && w < 320),
       `8 long tabs must shrink together within 96..319px, got: ${JSON.stringify(shrinkData.widths)}`
     );
+    assert.strictEqual(shrinkData.overflowHidden, false, '8 shrunk tabs must reveal #btn-editor-tabs-overflow');
+
+    // Suggestion #2 clipped +N badge check when 12 max tabs exceed clientWidth at 1366x768 laptop width
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1366,
+      height: 768,
+      deviceScaleFactor: 1,
+      mobile: false
+    }, sessionId);
+    const twelveTabPayload = JSON.parse(JSON.stringify(eightTabPayload));
+    const twelveIds = [];
+    for (let k = 0; k < 12; k++) {
+      const src = fixture.cachePayload.state.rows[k % fixture.cachePayload.state.rows.length];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.id = `wb-clip-${k + 1}`;
+      clone.key = `${clone.provider || 'claude'}:${clone.id}`;
+      clone.title = `Overflow Tab ${k + 1} Audit`;
+      clone.open = true;
+      clone.active = k === 0;
+      twelveTabPayload.state.rows.push(clone);
+      twelveTabPayload.threads[clone.id] = { id: clone.id, provider: clone.provider || 'claude', title: clone.title, messages: [] };
+      twelveIds.push(clone.id);
+    }
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: twelveTabPayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: twelveIds[0],
+        composerMode: 'reply',
+        openEditorTabs: twelveIds,
+        collapsedQuotaCards: {},
+        collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': false, ungrouped: false }
+      }
+    });
+    const clipEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const tabsEl = document.getElementById('ide-editor-tabs');
+          const overflowBtn = document.getElementById('btn-editor-tabs-overflow');
+          const badgeEl = document.getElementById('ide-tabs-overflow-badge');
+          return {
+            tabCount: document.querySelectorAll('#ide-editor-tabs .ide-editor-tab').length,
+            overflowHidden: Boolean(overflowBtn?.hidden),
+            badgeHidden: Boolean(badgeEl?.hidden),
+            badgeText: (badgeEl?.textContent || '').trim(),
+            scrollOverflow: Boolean(tabsEl && tabsEl.scrollWidth > tabsEl.clientWidth + 2)
+          };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const clipData = clipEval.result.value;
+    assert.strictEqual(clipData.tabCount, 12, `Expected 12 open tabs, got ${clipData.tabCount}`);
+    assert.strictEqual(clipData.scrollOverflow, true, '12 open tabs at 1366px must overflow strip clientWidth');
+    assert.strictEqual(clipData.overflowHidden, false, '12 overflowing tabs must show #btn-editor-tabs-overflow');
+    assert.strictEqual(clipData.badgeHidden, false, '12 overflowing tabs must show #ide-tabs-overflow-badge');
+    assert.match(clipData.badgeText, /^\+\d+$/, `Expected +N clipped badge on 12 overflowing tabs, got "${clipData.badgeText}"`);
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1707,
+      height: 930,
+      deviceScaleFactor: 1.5,
+      mobile: false
+    }, sessionId);
 
     // B10 unselected & stale-Session sub-check on 1707x930@1.5 dark
     const homePayload = JSON.parse(JSON.stringify(fixture.cachePayload));
@@ -1235,7 +1321,19 @@ async function runExperienceGate(opts = {}) {
             title: (el.querySelector('.ide-tab-title')?.textContent || '').trim()
           }));
           const headerTitle = (document.getElementById('chat-session-title')?.textContent || '').trim();
-          return { tabs, headerTitle };
+          const stream = document.getElementById('chat-stream');
+          const streamText = (stream?.textContent || '').trim();
+          const visibleSections = Array.from(document.querySelectorAll('#wb-home [data-home-section]'))
+            .filter((el) => !el.hidden && el.getBoundingClientRect().height > 0)
+            .map((el) => el.dataset.homeSection);
+          const installCardVisible = Boolean(document.getElementById('home-install-card') && !document.getElementById('home-install-card').hidden);
+          return {
+            tabs,
+            headerTitle,
+            hasTheoBridgePlaceholder: /THEO\s+BRIDGE/i.test(streamText),
+            visibleSections,
+            installCardVisible
+          };
         })()`,
         returnByValue: true
       },
@@ -1246,12 +1344,57 @@ async function runExperienceGate(opts = {}) {
     assert.ok(b10Pop.tabs.find((t) => t.id === '__home__' && t.active && t.title === 'Home'), `Populated Home view must keep active Home tab alongside 4 open tabs, got: ${JSON.stringify(b10Pop.tabs)}`);
     assert.ok(b10Pop.tabs.length >= 5, `Populated Home view must show Home + 4 session tabs, got: ${b10Pop.tabs.length}`);
     assert.strictEqual(b10Pop.headerTitle, 'Home', `Populated Home header title must read "Home", got "${b10Pop.headerTitle}"`);
+    assert.strictEqual(b10Pop.hasTheoBridgePlaceholder, false, 'Home tab must replace THEO BRIDGE placeholder');
+    assert.ok(b10Pop.visibleSections.length >= 3, `B10 Home must show >= 3 populated sections, got: ${JSON.stringify(b10Pop.visibleSections)}`);
+    assert.strictEqual(b10Pop.installCardVisible, true, 'Browser mode Home must show #home-install-card before dismissal');
 
     if (screenshotHome) {
       fs.mkdirSync(path.dirname(screenshotHome), { recursive: true });
       const shotHome = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
       fs.writeFileSync(screenshotHome, Buffer.from(shotHome.data, 'base64'));
     }
+
+    // Phase 3 B10 keyed DOM preservation & install dismissal persistence
+    const homePatchEval = await cdp.send(
+      'Runtime.evaluate',
+      {
+        expression: `(() => {
+          const needsFirst = document.querySelector('#home-needs-list .wb-home-row');
+          const runFirst = document.querySelector('#home-running-list .wb-home-row');
+          let innerWrites = 0;
+          const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+          const needsList = document.getElementById('home-needs-list');
+          const runList = document.getElementById('home-running-list');
+          Object.defineProperty(Element.prototype, 'innerHTML', {
+            configurable: true,
+            get() { return desc.get.call(this); },
+            set(v) {
+              if (this === needsList || this === runList || needsList?.contains(this) || runList?.contains(this)) innerWrites += 1;
+              return desc.set.call(this, v);
+            }
+          });
+          try {
+            for (let i = 0; i < 6; i++) {
+              window.__theoTestWs.renderHomePaneIfActive?.();
+            }
+          } finally {
+            Object.defineProperty(Element.prototype, 'innerHTML', desc);
+          }
+          const preservedNeeds = Boolean(needsFirst && needsFirst === document.querySelector('#home-needs-list .wb-home-row'));
+          const preservedRun = Boolean(runFirst && runFirst === document.querySelector('#home-running-list .wb-home-row'));
+          document.querySelector('[data-dismiss-install-card]')?.click();
+          const dismissedHidden = Boolean(document.getElementById('home-install-card')?.hidden);
+          const pAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { innerWrites, preservedNeeds, preservedRun, dismissedHidden, persistedDismissed: Boolean(pAfter.installCardDismissed) };
+        })()`,
+        returnByValue: true
+      },
+      sessionId
+    );
+    const homePatch = homePatchEval.result.value;
+    assert.strictEqual(homePatch.innerWrites, 0, `Home lists must use dom-patch (0 innerHTML writes), got ${homePatch.innerWrites}`);
+    assert.ok(homePatch.preservedNeeds && homePatch.preservedRun, `Home rows must preserve DOM nodes across state frames: ${JSON.stringify(homePatch)}`);
+    assert.ok(homePatch.dismissedHidden && homePatch.persistedDismissed, `Install card dismissal must hide card and persist in prefs: ${JSON.stringify(homePatch)}`);
 
     // Red-team regression check (Finding #1): cold boot with empty rows[] must NOT wipe persisted selectedThreadId
     const emptyRowsCache = JSON.parse(JSON.stringify(fixture.cachePayload));
@@ -1517,7 +1660,7 @@ async function runExperienceGate(opts = {}) {
       ['B9', 'Always-visible turn footers', String(p.b9Footers), '<= 4 (Phase 4 = 0)'],
       ['B10', 'Unselected "Session" vs "Home" tabs', `Session=${sessionTabCount}, Home=${homeTab ? 1 : 0}`, 'Session=0, Home=1 (Phase 1 PASS)'],
       ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '0 (Phase 2 PASS)'],
-      ['B12', 'Window/install/title-prefix gaps', String(staticMetrics.windowGaps), '<= 3 (Phase 3 = 0)'],
+      ['B12', 'Window/install/title-prefix gaps', String(staticMetrics.windowGaps), '0 (Phase 3 PASS)'],
       ['B13', 'Tree/Inbox rebuilds across frames', `${b13.writes.tree + b13.writes.inbox} (static js/ writes ${staticMetrics.innerHtmlWrites})`, `0 (Phase 2 PASS); static <= ${STATIC_INNER_HTML_BUDGET}`]
     ];
 
@@ -1527,6 +1670,7 @@ async function runExperienceGate(opts = {}) {
     for (const [id, name, val, budget] of rowsScore) {
       console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
     }
+    assert.strictEqual(staticMetrics.windowGaps, 0, `B12 window/install/title-prefix gaps must be 0, got ${staticMetrics.windowGaps}`);
     assert.ok(
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`

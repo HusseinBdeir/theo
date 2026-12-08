@@ -332,25 +332,34 @@
     const cleanTurn = String(turnId || '').trim();
     const resolvedStep = extractQuestionsStepIndex(questions, stepIndex);
     const sig = buildQuestionPromptSignature(questions);
+    const isDialog = isDialogQuestionList(questions);
+    const hasDistinctApp = Boolean(cleanApp && cleanApp !== cleanSess);
     const now = Date.now();
     const entry = {
       summary: String(summary || '').trim(),
       skipped: Boolean(skipped),
       stepIndex: resolvedStep,
+      ...(isDialog ? { isDialog: true } : {}),
       at: now
     };
 
-    if (cleanTurn) {
-      answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`] = entry;
-    }
-    if (cleanApp && cleanApp !== cleanSess) {
+    if (isDialog && hasDistinctApp) {
+      // A Claude Code dialog carries no stepIndex and can repeat the exact same prompt within 24 h:
+      // key it strictly by request id (approvalId) rather than text signature, turn, or step.
       answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] = entry;
-    }
-    if (resolvedStep !== null && resolvedStep >= 0) {
-      answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`] = entry;
-    }
-    if (sig) {
-      answeredQuestionsLedger[`sig:${cleanSess}:${sig}`] = entry;
+    } else {
+      if (cleanTurn) {
+        answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`] = entry;
+      }
+      if (hasDistinctApp) {
+        answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] = entry;
+      }
+      if (resolvedStep !== null && resolvedStep >= 0) {
+        answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`] = entry;
+      }
+      if (sig) {
+        answeredQuestionsLedger[`sig:${cleanSess}:${sig}`] = entry;
+      }
     }
     const sessOverrideEntry = {
       approvalId: cleanApp,
@@ -358,6 +367,7 @@
       sig,
       summary: entry.summary,
       skipped: entry.skipped,
+      ...(isDialog ? { isDialog: true } : {}),
       at: now
     };
     answeredQuestionsLedger[`sess:${cleanSess}`] = sessOverrideEntry;
@@ -376,8 +386,18 @@
     // Also mark any matching in-memory questionDrafts entries for this session so Pulse & Workbench stay in sync
     for (const [k, meta] of renderedQuestionsByCardKey.entries()) {
       if (meta && meta.sessionId === cleanSess) {
+        const metaIsDialog = isDialogQuestionList(meta.questions);
+        if (isDialog || metaIsDialog) {
+          if (hasDistinctApp && meta.approvalId === cleanApp) {
+            const d = getQuestionDraft(k);
+            d.submitted = true;
+            d.submittedSkipped = Boolean(skipped);
+            d.submittedSummary = entry.summary;
+          }
+          continue;
+        }
         const metaSig = buildQuestionPromptSignature(meta.questions);
-        if (!sig || !metaSig || metaSig === sig || (cleanApp && meta.approvalId === cleanApp)) {
+        if (!sig || !metaSig || metaSig === sig || (hasDistinctApp && meta.approvalId === cleanApp)) {
           const d = getQuestionDraft(k);
           d.submitted = true;
           d.submittedSkipped = Boolean(skipped);
@@ -395,23 +415,46 @@
     const cleanTurn = String(turnId || '').trim();
     const resolvedStep = extractQuestionsStepIndex(questions, stepIndex);
     const sig = buildQuestionPromptSignature(questions);
-    if (cleanTurn) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
-    if (cleanApp && cleanApp !== cleanSess) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
-    if (resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
-    if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
-    const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
-    if (sessEntry && (!cleanApp || sessEntry.approvalId === cleanApp || (sig && sessEntry.sig === sig))) {
-      delete answeredQuestionsLedger[`sess:${cleanSess}`];
-    }
-    const pending = pendingAnsweredSessions.get(cleanSess);
-    if (pending && (!cleanApp || pending.approvalId === cleanApp || (sig && pending.sig === sig))) {
-      pendingAnsweredSessions.delete(cleanSess);
+    const isDialog = isDialogQuestionList(questions);
+    const hasDistinctApp = Boolean(cleanApp && cleanApp !== cleanSess);
+    if (isDialog && hasDistinctApp) {
+      delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
+      const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
+      if (sessEntry && sessEntry.approvalId === cleanApp) {
+        delete answeredQuestionsLedger[`sess:${cleanSess}`];
+      }
+      const pending = pendingAnsweredSessions.get(cleanSess);
+      if (pending && pending.approvalId === cleanApp) {
+        pendingAnsweredSessions.delete(cleanSess);
+      }
+    } else {
+      if (cleanTurn) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
+      if (hasDistinctApp) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
+      if (resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
+      if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
+      const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
+      if (sessEntry && (!cleanApp || sessEntry.approvalId === cleanApp || (sig && sessEntry.sig === sig))) {
+        delete answeredQuestionsLedger[`sess:${cleanSess}`];
+      }
+      const pending = pendingAnsweredSessions.get(cleanSess);
+      if (pending && (!cleanApp || pending.approvalId === cleanApp || (sig && pending.sig === sig))) {
+        pendingAnsweredSessions.delete(cleanSess);
+      }
     }
     S.saveJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, answeredQuestionsLedger);
     for (const [k, meta] of renderedQuestionsByCardKey.entries()) {
       if (!meta || meta.sessionId !== cleanSess) continue;
+      if (isDialog || isDialogQuestionList(meta.questions)) {
+        if (hasDistinctApp && meta.approvalId === cleanApp) {
+          const d = getQuestionDraft(k);
+          d.submitted = false;
+          d.submittedSkipped = false;
+          d.submittedSummary = '';
+        }
+        continue;
+      }
       const metaSig = buildQuestionPromptSignature(meta.questions);
-      if (!sig || !metaSig || metaSig === sig || (cleanApp && meta.approvalId === cleanApp)) {
+      if (!sig || !metaSig || metaSig === sig || (hasDistinctApp && meta.approvalId === cleanApp)) {
         const d = getQuestionDraft(k);
         d.submitted = false;
         d.submittedSkipped = false;
@@ -450,13 +493,22 @@
     if (!cleanSess) return null;
     const cleanTurn = String(turnId || '').trim();
     const cleanApp = String(approvalId || '').trim();
+    const isDialog = isDialogQuestionList(qs);
+    const hasDistinctApp = Boolean(cleanApp && cleanApp !== cleanSess);
+    if (isDialog) {
+      if (hasDistinctApp && answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`]) {
+        return { answered: true, ...answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] };
+      }
+      return null;
+    }
+
     const qStep = extractQuestionsStepIndex(qs, null);
     const sig = buildQuestionPromptSignature(qs);
 
     if (cleanTurn && answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`]) {
       return { answered: true, ...answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`] };
     }
-    if (cleanApp && cleanApp !== cleanSess && answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`]) {
+    if (hasDistinctApp && answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`]) {
       return { answered: true, ...answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] };
     }
     if (qStep !== null && qStep >= 0 && answeredQuestionsLedger[`step:${cleanSess}:${qStep}`]) {
@@ -492,6 +544,19 @@
         const beforeLen = stateObj.approvals.length;
         stateObj.approvals = stateObj.approvals.filter((a) => {
           if (!a || a.sessionId !== sessId) return true;
+          const aIsDialog = Boolean(a.isDialog || isDialogQuestionList(a.questions));
+          if (aIsDialog) {
+            return !(rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId));
+          }
+          if (rec.isDialog) {
+            if (rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId)) {
+              return false;
+            }
+            if (a.kind === 'waiting_session' && now - Number(rec.at || 0) < 15000) {
+              return false;
+            }
+            return true;
+          }
           if (rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId)) {
             return false;
           }
@@ -511,9 +576,15 @@
 
       const row = rows.find((r) => r && r.id === sessId);
       if (row && row.pendingQuestion) {
+        const pqApp = String(row.pendingQuestion.approvalId || '').trim();
+        const pqIsDialog = Boolean(
+          row.pendingQuestion.isDialog || isDialogQuestionList(row.pendingQuestion.questions)
+        );
+        const sameDialogOrUnscoped =
+          !(rec.isDialog || pqIsDialog) || !pqApp || !rec.approvalId || pqApp === rec.approvalId;
         const pqStep = Number(row.pendingQuestion.stepIndex || 0);
         const recStep = Number(rec.stepIndex || 0);
-        if (!recStep || !pqStep || pqStep <= recStep) {
+        if (sameDialogOrUnscoped && (!recStep || !pqStep || pqStep <= recStep)) {
           row.pendingQuestion = null;
           if (row.status === 'waiting' && now - Number(rec.at || 0) < 90000) {
             row.status = 'working';
@@ -1962,14 +2033,15 @@
       return false;
     }
 
+    const resolvedDockAppId = effectiveApproval?.approvalId || activeRow?.pendingQuestion?.approvalId || '';
     const answered = lookupAnsweredQuestionState({
       sessionId: sid,
-      approvalId: effectiveApproval?.approvalId || '',
+      approvalId: resolvedDockAppId,
       turnId: lastTurnId,
       questions: qList,
       isLastTurn: true
     });
-    const cardKey = `q-dock-${sid}-${effectiveApproval?.approvalId || lastTurnId || 'active'}`;
+    const cardKey = `q-dock-${sid}-${resolvedDockAppId || lastTurnId || 'active'}`;
     const draft = getQuestionDraft(cardKey);
     if (answered?.answered || draft.submitted) {
       dockEl.hidden = true;
@@ -1982,7 +2054,7 @@
       sessionId: sid,
       provider: provKey,
       // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
-      approvalId: effectiveApproval?.approvalId || activeRow?.pendingQuestion?.approvalId || sid,
+      approvalId: resolvedDockAppId || sid,
       turnId: lastTurnId,
       stepIndex: extractQuestionsStepIndex(qList, effectiveApproval?.stepIndex ?? null),
       selector: effectiveApproval?.selector || '',
@@ -3067,7 +3139,11 @@
 
     const badgeEl = S.$('chat-prov-badge');
     if (badgeEl) {
-      badgeEl.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`;
+      const iconHtml =
+        !isNewDraft && !activeRow
+          ? `<span class="prov-glyph">${S.UI_ICONS.home}</span>`
+          : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`;
+      S.domPatch.setHtml(badgeEl, iconHtml);
     }
     const folderLabel = isNewDraft
       ? S.prefs.composerRepoPrefix
@@ -3256,6 +3332,7 @@
       (a) =>
         a.kind === 'question' ||
         Boolean(a.isToolPermission) ||
+        Boolean(a.isDialog) ||
         /question/i.test(String(a.toolName || '')) ||
         (Array.isArray(a.questions) && a.questions.length > 0) ||
         (Array.isArray(a.options) && a.options.length > 0)
@@ -3339,6 +3416,7 @@
           const isQ =
             a.kind === 'question' ||
             Boolean(a.isToolPermission) ||
+            Boolean(a.isDialog) ||
             /question/i.test(String(a.toolName || '')) ||
             (Array.isArray(a.questions) && a.questions.length > 0) ||
             (Array.isArray(a.options) && a.options.length > 0);
@@ -3384,28 +3462,44 @@
         })
         .join('');
 
+    if (!isNewDraft && !activeRow) {
+      copyableTurnTextByKey.clear();
+      copyableUserPromptByKey.clear();
+      editableUserTurnByKey.clear();
+      hasUnseenOffscreenStream = false;
+      S.renderHomeWorkbenchStream?.(streamEl, { provKey, modelCfg });
+      lastRenderedThreadId = '__home__';
+      lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi();
+      updateComposerActionButton();
+      return;
+    }
+
     if (messages.length === 0) {
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
       editableUserTurnByKey.clear();
       groupingStartByKey.clear();
       hasUnseenOffscreenStream = false;
-      streamEl.innerHTML = `
+      S.domPatch.setHtml(
+        streamEl,
+        `
         <div class="turn-bubble">
           <div class="turn-head">
-            <span class="turn-role">${isSyncingThread ? 'Syncing Transcript…' : 'THEO Bridge'}</span>
+            <span class="turn-role">${isSyncingThread ? 'Syncing Transcript…' : S.esc(activeRow?.title || 'Untitled Session')}</span>
             <span>${isSyncingThread ? 'Cloud Relay' : 'Ready'}</span>
           </div>
           <div class="turn-text">
             ${
               isSyncingThread
-                ? `Requesting live transcript for <strong>${S.esc(activeRow?.title || 'Session')}</strong> from the PC…`
-                : `Select any session from the sidebar or ${S.MOD_KEY}K to view the live transcript from <strong>${S.esc(activeRow?.title || 'your PC')}</strong>.`
+                ? `Requesting live transcript for <strong>${S.esc(activeRow?.title || 'Untitled Session')}</strong> from the PC…`
+                : 'No messages in this session yet. Type a prompt below to begin.'
             }
           </div>
         </div>
         ${buildSessionApprovalHtml(false)}
-      `;
+      `
+      );
       lastRenderedThreadId = S.prefs.selectedThreadId;
       lastRenderedMsgCount = 0;
       syncChatJumpToBottomUi();
@@ -7402,7 +7496,7 @@
 
     if (Array.isArray(S.appState?.approvals)) {
       S.appState.approvals = S.appState.approvals.filter(
-        (a) => a.approvalId !== meta.approvalId && a.sessionId !== sessId
+        (a) => a.approvalId !== meta.approvalId && (isDialogCard || a.sessionId !== sessId)
       );
     }
     if (sessId) {
@@ -7421,7 +7515,7 @@
       }
     }
 
-    if (sessId && questions.length > 0 && Array.isArray(S.threadsCache[sessId]?.messages)) {
+    if (sessId && !isDialogCard && questions.length > 0 && Array.isArray(S.threadsCache[sessId]?.messages)) {
       const lastAsstMsg = [...S.threadsCache[sessId].messages]
         .reverse()
         .find((m) => m && m.role === 'assistant');
@@ -11884,7 +11978,7 @@
         const matchedApp = (S.appState?.approvals || []).find((a) => a && a.sessionId === targetId);
         recordQuestionAnswered({
           sessionId: targetId,
-          approvalId: matchedApp?.approvalId || '',
+          approvalId: matchedApp?.approvalId || activeRow?.pendingQuestion?.approvalId || '',
           turnId: String(lastExistingMsg?.id || ''),
           stepIndex: activeRow?.pendingQuestion?.stepIndex ?? activeRow?.stepCount ?? null,
           questions: lastTurnQs.length > 0 ? lastTurnQs : normalizeFrontendQuestions(activeRow?.pendingQuestion?.questions),
@@ -13668,6 +13762,7 @@
     openUserTurnEdit,
     refreshVisibleTurnTimestamps,
     renderChatView,
+    renderNewSessionLaunchpadHtml,
     renderComposerAttachments,
     renderInteractiveQuestionCardHtml,
     renderLiveFocusBannerHtml,

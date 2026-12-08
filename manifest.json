@@ -7,6 +7,9 @@
   "scope": "./",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "orientation": "any",
   "background_color": "#191A1B",
   "theme_color": "#191A1B",
@@ -44,6 +47,12 @@
     }
   ],
   "shortcuts": [
+    {
+      "name": "Inbox",
+      "short_name": "Inbox",
+      "description": "Answer pending questions, permissions, and approvals",
+      "url": "./?inbox=1"
+    },
     {
       "name": "Pulse & Approvals",
       "short_name": "Pulse",

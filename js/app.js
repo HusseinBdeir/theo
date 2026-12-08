@@ -181,6 +181,9 @@
     sidebarProvider: 'all',
     openEditorTabs: [],
     closedEditorTabIds: [],
+    mruEditorTabIds: [],
+    installCardDismissed: false,
+    homeLastAwayAt: 0,
     inspectorOpen: false,
     inspectorTab: 'files',
     inspectorViewMode: 'source',
@@ -487,6 +490,11 @@
   prefs.openEditorTabs = rawOpenEditorTabs.length > 64 ? rawOpenEditorTabs.filter((id, idx) => idx >= rawOpenEditorTabs.length - 64 || id === bootSelTid).slice(-64) : rawOpenEditorTabs;
   const openBootTabSet = new Set(prefs.openEditorTabs);
   prefs.closedEditorTabIds = cleanTabIdList(prefs.closedEditorTabIds).filter((x) => !openBootTabSet.has(x)).slice(-200);
+  prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)
+    ? Array.from(new Set(prefs.mruEditorTabIds.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))).slice(0, 32)
+    : [];
+  prefs.installCardDismissed = prefs.installCardDismissed === true;
+  prefs.homeLastAwayAt = Number.isFinite(Number(prefs.homeLastAwayAt)) && Number(prefs.homeLastAwayAt) > 0 ? Number(prefs.homeLastAwayAt) : 0;
   prefs.groupOrder = Array.isArray(prefs.groupOrder)
     ? Array.from(new Set(prefs.groupOrder.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)))
     : [];
@@ -720,6 +728,9 @@
       if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
       if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
+      if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
+      if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
+      if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
       if (pk === 'groupOrderUpdatedAt' && !Number.isFinite(Number(pv))) continue;
       out[pk] = stripProtoDeep(pv);
@@ -2245,14 +2256,21 @@
     }
 
     try {
+      const blocked = isShellNavigationBlocked();
       const curRow =
-        prefs.activeTab === 'chat' && !S.isNewSessionMode?.() && prefs.selectedThreadId
+        !blocked && prefs.activeTab === 'chat' && !S.isNewSessionMode?.() && prefs.selectedThreadId && prefs.selectedThreadId !== '__home__'
           ? (appState?.rows || []).find((r) => r && r.id === prefs.selectedThreadId) ||
             S.threadsCache?.[prefs.selectedThreadId]
           : null;
       const curTitle = String(curRow?.title || '').trim();
-      const baseTitle = curTitle ? `${curTitle} · THEO` : 'THEO';
-      document.title = count > 0 ? `(${count}) ${baseTitle}` : baseTitle;
+      const baseTitle = blocked
+        ? 'THEO'
+        : S.isInboxActive?.()
+          ? 'Inbox · THEO'
+          : curTitle && curTitle !== 'Session'
+            ? `${curTitle} · THEO`
+            : 'THEO';
+      if (document.title !== baseTitle) document.title = baseTitle;
     } catch {}
 
     try {
@@ -3169,7 +3187,7 @@
     }
 
     // If the user just launched or resumed the PWA from background after a task notification fired, jump to that task once
-    if (Date.now() < recentResumeUntil && (ln.threadId || ln.reminderId)) {
+    if (Date.now() < recentResumeUntil && (ln.threadId || ln.reminderId) && !isShellNavigationBlocked()) {
       consumeAllSeen();
       recentResumeUntil = 0;
       applyNotificationNav({
@@ -4093,6 +4111,7 @@
     S.flushComposerDraftSave?.();
     recentResumeUntil = 0;
     clearPinnedNav();
+    S.deactivateInbox?.();
     Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (prefs.activeTab !== 'chat') switchTab('chat');
@@ -5008,6 +5027,11 @@
         e.stopPropagation();
         S.closeIdeContextMenu(ctxActBtn.dataset.ctxMenuAct === 'rename');
         const cAct = ctxActBtn.dataset.ctxMenuAct;
+        if (cAct === 'reopen-closed-tab') {
+          haptic(8);
+          S.reopenClosedEditorTab?.();
+          return;
+        }
         const sid = ctxActBtn.dataset.id || '';
         const prov = ctxActBtn.dataset.prov || 'antigravity';
         if (!sid) return;
@@ -5269,78 +5293,7 @@
         return;
       }
 
-      const tabsOverflowBtn = e.target.closest('#btn-editor-tabs-overflow');
-      if (tabsOverflowBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const menuEl = $('ide-context-menu');
-        if (menuEl && !menuEl.hidden && Boolean(menuEl.querySelector('.ctx-menu-tab-row'))) {
-          S.closeIdeContextMenu();
-          return;
-        }
-        if (menuEl && !menuEl.hidden) {
-          S.closeIdeContextMenu(true);
-        }
-        const specs = typeof S.getOpenEditorTabSpecs === 'function' ? S.getOpenEditorTabSpecs() : [];
-        if (menuEl && specs.length > 0) {
-          menuEl.innerHTML = specs
-            .map((sp) => {
-              const pCls = sp.isActive ? ' active' : '';
-              const checkSvg = sp.isActive ? `<span class="ctx-menu-tab-check">${S.UI_ICONS.check}</span>` : '';
-              const subFolder = sp.folder ? `<span class="ctx-menu-tab-sub">${esc(sp.folder)}</span>` : '';
-              return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${esc(sp.id)}" data-session-prov="${esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${sp.provKey === 'home' ? S.UI_ICONS.home : sp.provKey === 'inbox' ? S.UI_ICONS.inbox : S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${esc(sp.rawTitle)}</span>${subFolder}</span></button>${
-                (!sp.isDraft && !sp.isHome) || sp.isInbox
-                  ? `<button type="button" class="ide-tab-close ctx-menu-tab-close" data-ctx-tab-close="${esc(sp.id)}" aria-label="Close ${esc(sp.rawTitle)}">${S.UI_ICONS.close}</button>`
-                  : ''
-              }</div>`;
-            })
-            .join('');
-          const rect = tabsOverflowBtn.getBoundingClientRect();
-          menuEl.hidden = false;
-          const mRect = menuEl.getBoundingClientRect();
-          const mW = mRect.width || 240;
-          menuEl.style.left = `${Math.max(8, Math.min(rect.right - mW, window.innerWidth - mW - 8))}px`;
-          menuEl.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - (mRect.height || 200) - 8)}px`;
-        }
-        return;
-      }
-      const ctxTabCloseBtn = e.target.closest('[data-ctx-tab-close]');
-      if (ctxTabCloseBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        S.closeEditorTab(ctxTabCloseBtn.dataset.ctxTabClose || '');
-        S.closeIdeContextMenu();
-        return;
-      }
-      const ctxTabJumpBtn = e.target.closest('[data-ctx-tab-jump]');
-      if (ctxTabJumpBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const tid = ctxTabJumpBtn.dataset.ctxTabJump || '';
-        const prov = ctxTabJumpBtn.dataset.sessionProv || '';
-        S.closeIdeContextMenu();
-        if (tid === '__inbox__') {
-          S.openInbox();
-        } else if (tid === '__home__') {
-          S.deactivateInbox();
-          openHomeTab();
-        } else if (tid && tid !== '__new__') {
-          S.deactivateInbox();
-          recentResumeUntil = 0;
-          S.ensureEditorTabOpen(tid);
-          recordFreqUsage('threads', tid);
-          setPinnedNav({ threadId: tid, provider: prov, durationMs: 45000 });
-          assignSelectedThreadPrefs(tid);
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          markNotificationsCheckedForSession(tid);
-          switchTab('chat');
-          S.renderIdeSidebar();
-          document.querySelector(`#ide-editor-tabs [data-editor-tab-id="${CSS.escape(tid)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-          S.fetchThreadDetail(tid, prov);
-        }
-        return;
-      }
-      // Upgrade Plan Phase 2: Needs-you row, Inbox list, status-bar counts, sidebar account rows (js/sidebar.js)
+      // Upgrade Plan Phase 2 & 3: Needs-you row, Inbox list, status-bar counts, sidebar account rows, editor-tab overflow & title-bar status (js/sidebar.js)
       if (S.handleSidebarNavigatorClick?.(e)) return;
       const pinBgPillBtn = e.target.closest('[data-pin-bg-session]');
       if (pinBgPillBtn) {
@@ -5510,6 +5463,7 @@
         e.stopPropagation();
         S.dismissPhasePlanForSession?.(planDismissRow.getAttribute('data-plan-dismiss-row') || '');
         S.renderPulseView?.();
+        S.renderHomePaneIfActive?.();
         return;
       }
 
@@ -7310,7 +7264,30 @@
           switchTab('analytics');
         } else if (act === 'theme') {
           applyTheme(prefs.theme === 'dark' ? 'light' : 'dark', true);
+        } else if (act === 'shortcuts') {
+          S.openShortcutsModal?.();
+        } else if (act === 'open-home') {
+          openHomeTab();
+        } else if (act === 'reopen-closed-tab') {
+          S.reopenClosedEditorTab?.();
+        } else if (act === 'open-inbox') {
+          S.openInbox?.();
         }
+      }
+
+      if (e.target.closest('[data-install-theo]')) {
+        e.preventDefault();
+        await S.triggerInstallTheo?.();
+        return;
+      }
+      if (e.target.closest('[data-dismiss-install-card]')) {
+        e.preventDefault();
+        S.dismissInstallCard?.();
+        return;
+      }
+      if (e.target.closest('#shortcuts-modal-close') || e.target === $('shortcuts-modal')) {
+        S.closeShortcutsModal?.();
+        return;
       }
     });
 
@@ -7479,7 +7456,7 @@
         const rowEl = activeRowOrTarget || null;
         const grpBtn = activeGrpOrTarget || null;
         if (await S.handleSidebarGroupMoveKeydown(e, sideTree, grpBtn)) return;
-        if (e.key === 'F2') {
+        if (e.key === 'F2' && !hasBlockingModalOpen()) {
           e.preventDefault();
           if (rowEl && rowEl.dataset.ideOpenSession) {
             S.beginIdeInlineRename('session', rowEl.dataset.ideOpenSession);
@@ -7521,8 +7498,10 @@
         }
       });
       document.addEventListener('keydown', (e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !isPinLocked() && !e.target.closest('button')) {
-          const rlRow = e.target.closest?.('.ide-rl-row[role="button"][data-ide-open-session]');
+        if (!e.defaultPrevented && (e.key === 'Enter' || e.key === ' ') && !isPinLocked() && !e.target.closest('button')) {
+          const rlRow = e.target.closest?.(
+            '.ide-rl-row[role="button"][data-ide-open-session], .wb-home-plan-row[role="button"][data-ide-open-session]'
+          );
           if (rlRow) {
             e.preventDefault();
             rlRow.click();
@@ -7855,46 +7834,7 @@
       S.renderIdeSidebar();
     });
 
-    // Middle-click to close open editor tab (VS Code parity); vertical wheel scrolls horizontally; double-click active tab renames
-    $('ide-editor-tabs')?.addEventListener('wheel', (e) => {
-      const el = e.currentTarget;
-      if (!el || el.scrollWidth <= el.clientWidth) return;
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        e.preventDefault();
-        el.scrollLeft += e.deltaY;
-      }
-    }, { passive: false });
-    $('ide-editor-tabs')?.addEventListener('auxclick', (e) => {
-      if (isPinLocked() || e.button !== 1) return;
-      const tab = e.target.closest('[data-editor-tab-id]');
-      if (tab?.dataset.editorTabId) {
-        e.preventDefault();
-        S.closeEditorTab(tab.dataset.editorTabId);
-      }
-    });
-    $('ide-editor-tabs')?.addEventListener('dblclick', (e) => {
-      if (isPinLocked()) return;
-      if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') return;
-      const tab = e.target.closest('.ide-editor-tab.active:not(.is-draft)[data-editor-tab-id]');
-      const tid = tab?.dataset.editorTabId || '';
-      if (!tid || tid === '__new__') return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!S.beginIdeInlineRename('chat-session', tid)) {
-        S.beginIdeInlineRename('session', tid);
-      }
-    });
-    S.bindEditorTabTouchRename?.($('ide-editor-tabs'));
-    $('ide-editor-tabs')?.addEventListener('focusout', (e) => {
-      if (S.activeIdeRename && e.target === S.activeIdeRename.el) {
-        const ownTab = e.target.closest?.('[data-editor-tab-id]');
-        if (ownTab && e.relatedTarget === ownTab) {
-          requestAnimationFrame(() => S.activeIdeRename?.el?.focus?.());
-          return;
-        }
-        S.finishIdeInlineRename(true);
-      }
-    });
+    S.bindEditorTabEnhancements?.($('ide-editor-tabs'));
 
     S.bindComposerControls?.();
 
@@ -7934,6 +7874,7 @@
     });
     window.addEventListener('keydown', (e) => {
       if (isPinLocked()) return;
+      if (e.key !== 'Escape' && !(e.key === 'Enter' && e.target?.closest?.('#auth-first-gate')) && isShellNavigationBlocked()) return;
       if (document.getElementById('md-mermaid-lightbox') || document.getElementById('md-img-lightbox')) return;
       if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
         if (e.key === 'Enter') {
@@ -7949,8 +7890,9 @@
           return;
         }
       }
-      // Upgrade Plan Phase 2: Escape closes a status-bar popover; Inbox keys (js/sidebar.js handleInboxKeydown)
+      // Upgrade Plan Phase 2 & 3: Escape closes status-bar popovers; Inbox keys; ?, Alt+Shift+T, Ctrl+Tab / Alt+`
       if (S.handleInboxKeydown?.(e)) return;
+      if (S.handleEditorTabKeydown?.(e)) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         S.openCommandPalette();
@@ -7989,14 +7931,7 @@
               ae.tagName === 'SELECT' ||
               ae.isContentEditable)
         );
-        const anyModalOpen = Boolean(
-          ($('cmd-modal') && !$('cmd-modal').hidden) ||
-            ($('conn-modal') && !$('conn-modal').hidden) ||
-            ($('notif-modal') && !$('notif-modal').hidden) ||
-            ($('acct-signin-modal') && !$('acct-signin-modal').hidden) ||
-            ($('acct-details-modal') && !$('acct-details-modal').hidden)
-        );
-        if (!inField && !anyModalOpen) {
+        if (!inField && !hasBlockingModalOpen()) {
           e.preventDefault();
           S.beginIdeInlineRename('chat-session', prefs.selectedThreadId);
         }
@@ -8016,7 +7951,7 @@
               ae.isContentEditable)
         );
         const specs = typeof S.getOpenEditorTabSpecs === 'function' ? S.getOpenEditorTabSpecs() : [];
-        if (!inField && specs.length > 0) {
+        if (!inField && !hasBlockingModalOpen() && specs.length > 0) {
           const idxNum = Number(e.key);
           const targetIdx = idxNum === 9 ? specs.length - 1 : Math.min(specs.length - 1, idxNum - 1);
           const pick = specs[targetIdx];
@@ -8056,16 +7991,9 @@
               ae.tagName === 'SELECT' ||
               ae.isContentEditable)
         );
-        const anyModalOpen = Boolean(
-          ($('cmd-modal') && !$('cmd-modal').hidden) ||
-            ($('conn-modal') && !$('conn-modal').hidden) ||
-            ($('notif-modal') && !$('notif-modal').hidden) ||
-            ($('acct-signin-modal') && !$('acct-signin-modal').hidden) ||
-            ($('acct-details-modal') && !$('acct-details-modal').hidden)
-        );
         const dock = $('chat-question-dock');
         // A dock behind the Inbox (an ancestor hides it) never takes a digit
-        if (!inField && !anyModalOpen && dock && !dock.hidden && !S.isInboxActive?.() && dock.getClientRects().length > 0) {
+        if (!inField && !hasBlockingModalOpen() && dock && !dock.hidden && !S.isInboxActive?.() && dock.getClientRects().length > 0) {
           const optBtns = dock.querySelectorAll('[data-q-opt-toggle]');
           const targetOpt = optBtns[Number(e.key) - 1];
           if (targetOpt) {
@@ -8131,6 +8059,9 @@
         if ($('acct-details-modal') && !$('acct-details-modal').hidden) {
           S.closeAccountDetailsModal();
         }
+        if ($('shortcuts-modal') && !$('shortcuts-modal').hidden) {
+          S.closeShortcutsModal?.();
+        }
         if (S.addAccountTrayState) {
           S.closeAddAccountTray();
         }
@@ -8170,6 +8101,8 @@
       }
     });
 
+    window.addEventListener('keyup', (e) => S.handleEditorTabKeyup?.(e));
+    window.addEventListener('blur', (e) => S.handleEditorTabKeyup?.(e));
     window.addEventListener('hashchange', () => { S.consumeHashAuthCodeIfPresent?.(true); ingestLocationPairHash(true); });
 
     window.addEventListener('popstate', (ev) => {
@@ -8214,6 +8147,11 @@
       const notifModal = $('notif-modal');
       if (notifModal && !notifModal.hidden) {
         S.closeNotifModal();
+        return;
+      }
+      const shortcutsModal = $('shortcuts-modal');
+      if (shortcutsModal && !shortcutsModal.hidden) {
+        S.closeShortcutsModal?.();
         return;
       }
       const bgPop = $('bg-tasks-popover');
@@ -8286,15 +8224,48 @@
     }, { passive: true });
   }
 
+  function isShellNavigationBlocked() {
+    if (isSessionCurrentlyPinLocked()) return true;
+    const gate = $('auth-first-gate');
+    return Boolean(gate && !gate.hidden);
+  }
+
+  function hasBlockingModalOpen() {
+    return Boolean(
+      ($('cmd-modal') && !$('cmd-modal').hidden) ||
+        ($('conn-modal') && !$('conn-modal').hidden) ||
+        ($('notif-modal') && !$('notif-modal').hidden) ||
+        ($('acct-signin-modal') && !$('acct-signin-modal').hidden) ||
+        ($('acct-details-modal') && !$('acct-details-modal').hidden) ||
+        ($('shortcuts-modal') && !$('shortcuts-modal').hidden) ||
+        ($('link-parent-modal') && !$('link-parent-modal').hidden)
+    );
+  }
+
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;
+    if (isShellNavigationBlocked()) return false;
     const threadId = String(nav.threadId || nav.sessionId || '').trim();
     const reminderId = String(nav.reminderId || '').trim();
     const tab = String(nav.tab || '').trim();
-    if (!threadId && !reminderId && !tab) return false;
-
     const notifId = String(nav.id || nav.checkedNotifId || '').trim();
     const notifTag = String(nav.tag || nav.checkedNotifTag || '').trim();
+    const explicitAppId = String(
+      nav.approvalId || (typeof nav.inbox === 'string' && nav.inbox !== '1' ? nav.inbox : '') || ''
+    ).trim();
+    const derivedAppId =
+      explicitAppId ||
+      (notifId.startsWith('app-') ? notifId.slice(4) : '') ||
+      (notifTag.startsWith('theo-app-') && notifTag.slice(9) !== threadId ? notifTag.slice(9) : '');
+    const isInboxNav = Boolean(
+      nav.inbox ||
+        tab === 'inbox' ||
+        notifTag.startsWith('theo-app-') ||
+        notifId.startsWith('app-') ||
+        explicitAppId
+    );
+    if (!threadId && !reminderId && !tab && !isInboxNav) return false;
+
     const notifKey = notifId || notifTag;
     if (notifId || notifTag) {
       markNotifConsumed(notifId, notifTag, nav.checkedNotifId, nav.checkedNotifTag);
@@ -8302,7 +8273,7 @@
     if (notifKey) {
       markNotificationChecked(notifKey, { navigate: false });
     }
-    if (threadId) {
+    if (threadId && !isInboxNav) {
       markNotificationsCheckedForSession(threadId);
     }
 
@@ -8322,6 +8293,20 @@
         navigator.serviceWorker.controller.postMessage({ type: 'clear-pending-nav' });
       }
     } catch {}
+
+    if (isInboxNav && S.inboxFitsWidth?.()) {
+      S.openInbox({
+        selectKey: String(nav.inboxKey || ''),
+        approvalId: derivedAppId,
+        sessionId: threadId
+      });
+      renderAll();
+      if (threadId) {
+        S.fetchThreadDetail(threadId, nav.provider || '').catch(() => {});
+      }
+      S.syncData({ force: true }).catch(() => {});
+      return true;
+    }
 
     setPinnedNav({
       threadId,
@@ -8344,7 +8329,8 @@
     } else if (reminderId || tab === 'discipline') {
       window.location.href = `https://planner.husseinbdeir.workers.dev/${reminderId ? `?tab=tasks&taskId=${encodeURIComponent(reminderId)}` : ''}`;
       return true;
-    } else if (tab) {
+    } else if (tab || isInboxNav) {
+      const targetTab = isInboxNav || tab === 'inbox' ? 'pulse' : tab;
       if (String(notifTag || '').startsWith('theo-quota-') && nav.provider) {
         if (!prefs.collapsedQuotaCards || typeof prefs.collapsedQuotaCards !== 'object') {
           prefs.collapsedQuotaCards = {};
@@ -8358,16 +8344,16 @@
           }
         }
       }
-      prefs.activeTab = tab;
+      prefs.activeTab = targetTab;
       saveJson(STORAGE_KEYS.PREFS, prefs);
-      switchTab(tab);
+      switchTab(targetTab);
       renderAll();
       if (String(notifTag || '').startsWith('theo-quota-')) {
         setTimeout(() => {
           $('pulse-quota-grid')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 80);
       }
-      if (tab === 'workspaces') {
+      if (targetTab === 'workspaces') {
         // Evening git digest / unsaved-work push: land on the per-PC unsaved list at the top of the tab.
         setTimeout(() => {
           const panel = $('unsaved-work-panel');
@@ -8381,6 +8367,7 @@
   }
 
   async function consumePendingNotificationNav(opts = {}) {
+    if (isShellNavigationBlocked()) return false;
     const allowUnseenPush = Boolean(opts && opts.allowUnseenPush);
     const inNewSessionFlow = Boolean(
       S.isNewSessionMode() ||
@@ -8525,24 +8512,33 @@
             playChime(m.payload.requireInteraction ? 'approve' : 'confirm');
             const p = m.payload;
             const navTarget =
-              p.threadId || p.reminderId || p.tab
+              p.threadId || p.reminderId || p.tab || p.inbox
                 ? {
                     id: p.id || p.tag || '',
                     tag: p.tag || '',
-                    tab: p.tab || (p.threadId ? 'chat' : 'pulse'),
+                    tab: p.tab || (p.threadId || p.inbox ? 'chat' : 'pulse'),
+                    inbox: Boolean(p.inbox),
+                    approvalId: p.approvalId || '',
                     threadId: p.threadId || '',
                     provider: p.provider || '',
                     reminderId: p.reminderId || '',
                     title: p.sessionTitle || p.title || ''
                   }
                 : null;
+            const isInboxTarget = Boolean(
+              navTarget &&
+                (navTarget.inbox ||
+                  String(navTarget.tag || '').startsWith('theo-app-') ||
+                  String(navTarget.id || '').startsWith('app-')) &&
+                S.inboxFitsWidth?.()
+            );
             const inNewSessionFlow = Boolean(
               S.isNewSessionMode() ||
                 String(prefs.selectedThreadId || '').startsWith('draft-new-') ||
                 S.pendingNewSessionBind
             );
             // If the app is backgrounded when the push arrives (and not in a new-session draft), pre-stage the session
-            if (navTarget && navTarget.threadId && document.hidden && !inNewSessionFlow) {
+            if (navTarget && navTarget.threadId && document.hidden && !inNewSessionFlow && !isInboxTarget && !isShellNavigationBlocked()) {
               setPinnedNav({
                 threadId: navTarget.threadId,
                 provider: navTarget.provider || '',
@@ -8555,7 +8551,7 @@
               saveJson(STORAGE_KEYS.PREFS, prefs);
               switchTab('chat');
               renderAll();
-            } else {
+            } else if (!isShellNavigationBlocked()) {
               showToast(
                 `${p.title}${p.body ? ': ' + String(p.body).slice(0, 95) : ''}`,
                 navTarget
@@ -8651,6 +8647,49 @@
     }
 
 
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      S.deferredInstallPrompt = e;
+      S.renderHomePaneIfActive?.();
+      if (prefs.activeTab === 'analytics') S.renderAnalyticsView?.();
+    });
+    window.addEventListener('appinstalled', () => {
+      S.appInstalledInSession = true;
+      S.deferredInstallPrompt = null;
+      S.renderHomePaneIfActive?.();
+      if (prefs.activeTab === 'analytics') S.renderAnalyticsView?.();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        const awayAt = Date.now();
+        prefs.homeLastAwayAt = awayAt;
+        const stored = loadJson(STORAGE_KEYS.PREFS, null);
+        if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+          stored.homeLastAwayAt = awayAt;
+          saveJson(STORAGE_KEYS.PREFS, stored);
+        }
+      }
+    });
+    const routeLaunchUrlParams = (searchParams, fromLaunchQueue = false) => {
+      if (isShellNavigationBlocked()) return false;
+      return Boolean(
+        S.routeLaunchUrlParams?.(searchParams, {
+          fromLaunchQueue,
+          applyNotificationNav,
+          switchTab,
+          renderAll,
+          savePrefs: () => saveJson(STORAGE_KEYS.PREFS, prefs)
+        })
+      );
+    };
+    window.launchQueue?.setConsumer?.((launchParams) => {
+      if (!launchParams?.targetURL || isShellNavigationBlocked()) return;
+      try {
+        const u = new URL(launchParams.targetURL, location.href);
+        routeLaunchUrlParams(u.searchParams, true);
+      } catch {}
+    });
+
     window.addEventListener('focus', () => {
       const hiddenDur = wasAppHiddenAt > 0 ? Date.now() - wasAppHiddenAt : 0;
       if (hiddenDur >= 1500) {
@@ -8680,17 +8719,14 @@
 
     const urlParams = new URLSearchParams(location.search);
     const tabParam = urlParams.get('tab');
+    const inboxParam = urlParams.get('inbox');
     const threadParam = urlParams.get('thread') || urlParams.get('session');
-    const provParam = urlParams.get('provider');
     const remParam = urlParams.get('rem');
     const newParam = urlParams.get('new');
-    hasExplicitBootUrlNav = Boolean(threadParam || remParam || tabParam || newParam);
+    hasExplicitBootUrlNav = Boolean(threadParam || remParam || tabParam || newParam || inboxParam);
 
     if (!threadParam && (remParam || tabParam === 'discipline')) {
-      window.location.replace(
-        `https://planner.husseinbdeir.workers.dev/${remParam ? `?tab=tasks&taskId=${encodeURIComponent(remParam)}` : ''}`
-      );
-      return;
+      if (routeLaunchUrlParams(urlParams, false)) return;
     }
 
     try {
@@ -8708,37 +8744,18 @@
         clearPinnedNav();
       }
 
-      if (newParam === 'antigravity' || newParam === 'claude') {
-        prefs.composerMode = `new-${newParam}`;
-        prefs.selectedThreadId = '__new__';
-        prefs.activeTab = 'chat';
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        S.updateComposerModePills();
-      }
-
-      if (threadParam || remParam || tabParam || newParam) {
-        try {
-          const cleanUrl = location.pathname + (location.hash || '');
-          const defaultTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
-          history.replaceState({ theoTab: tabParam || (newParam ? 'chat' : prefs.activeTab || defaultTab), overlay: '' }, '', cleanUrl);
-        } catch {}
-      }
-
-      if (threadParam) {
-        applyNotificationNav({
-          tab: 'chat',
-          threadId: threadParam,
-          provider: provParam || '',
-          clicked: true
-        });
-      } else if (newParam === 'antigravity' || newParam === 'claude') {
+      const navBlocked = isShellNavigationBlocked();
+      const handledUrlNav = !navBlocked && routeLaunchUrlParams(urlParams, false);
+      if (handledUrlNav) {
+        // Already navigated via ?inbox= or ?thread=
+      } else if (!navBlocked && (newParam === 'antigravity' || newParam === 'claude')) {
         suppressHistoryPush = true;
         try {
           switchTab('chat');
         } finally {
           suppressHistoryPush = false;
         }
-      } else if (!hasExplicitBootUrlNav && pinnedNavThreadId && Date.now() < pinnedNavUntil) {
+      } else if (!navBlocked && !hasExplicitBootUrlNav && pinnedNavThreadId && Date.now() < pinnedNavUntil) {
         prefs.selectedThreadId = pinnedNavThreadId;
         prefs.composerMode = 'reply';
         prefs.activeTab = 'chat';
@@ -8755,12 +8772,13 @@
         S.fetchThreadDetail(pinnedNavThreadId, pinnedNavProvider || '');
       } else {
         const isDesktopBoot = window.innerWidth >= 1025;
-        let startTab =
-          tabParam || (prefs.activeTab === 'discipline' ? 'pulse' : prefs.activeTab) || 'pulse';
-        if (isDesktopBoot && !prefs.desktopWorkbenchBootV92) {
+        const safeTabParam = navBlocked || tabParam === 'discipline' ? '' : tabParam;
+        const rawStartTab = safeTabParam || (prefs.activeTab === 'discipline' ? 'pulse' : prefs.activeTab) || 'pulse';
+        let startTab = ['pulse', 'sessions', 'chat', 'workspaces', 'analytics'].includes(rawStartTab) ? rawStartTab : 'pulse';
+        if (!navBlocked && isDesktopBoot && !prefs.desktopWorkbenchBootV92) {
           prefs.desktopWorkbenchBootV92 = true;
           if (
-            !tabParam &&
+            !safeTabParam &&
             (!storedPrefsSnapshot ||
               !storedPrefsSnapshot.activeTab ||
               startTab === 'pulse' ||
@@ -8773,13 +8791,23 @@
         }
         suppressHistoryPush = true;
         try {
-          switchTab(startTab);
+          if (!navBlocked) {
+            switchTab(startTab);
+          } else {
+            $('view-container')?.classList.toggle('chat-active', startTab === 'chat');
+            document.documentElement.classList.toggle('chat-tab-active', startTab === 'chat');
+            document.body?.classList.toggle('chat-tab-active', startTab === 'chat'); $('btn-sidebar-brand')?.classList.toggle('active', startTab === 'chat');
+            document.querySelectorAll('.view-pane').forEach((v) => v.classList.toggle('active', v.id === `view-${startTab}`));
+            document.querySelectorAll('.dock-btn, [data-sidebar-nav]').forEach((b) => b.classList.toggle('active', b.dataset.tab === startTab || b.dataset.sidebarNav === startTab));
+          }
         } finally {
           suppressHistoryPush = false;
         }
-        try {
-          history.replaceState({ theoTab: prefs.activeTab || startTab, overlay: '' }, '');
-        } catch {}
+        if (!navBlocked) {
+          try {
+            history.replaceState({ theoTab: prefs.activeTab || startTab, overlay: '' }, '');
+          } catch {}
+        }
       }
 
       // Clear boot nav lock after initial settle so normal user interactions work freely
@@ -8855,10 +8883,11 @@
     }
   }
 
-  Object.assign(S, { isThirdPartyQuotaBar, renderAll, switchTab });
+  Object.assign(S, { isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {
+          applyNotificationNav: (nav) => applyNotificationNav(nav),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
           getModelRecommenderApi: () => ({
@@ -8880,6 +8909,9 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          renderChatView: (scroll) => S.renderChatView?.(scroll),
+          renderHomePaneIfActive: () => S.renderHomePaneIfActive?.(),
+          getThreadsCache: () => S.threadsCache,
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),

@@ -116,7 +116,23 @@ function buildNavTarget(d, clicked = false) {
   const reminderId = String(raw.reminderId || raw.taskId || '').trim();
   const provider = String(raw.provider || '').trim();
   const rawTab = String(raw.tab || 'pulse').trim() || 'pulse';
-  const targetTab = threadId
+  const rawId = String(raw.id || '').trim();
+  const rawTag = String(raw.tag || '').trim();
+  const explicitApprovalId = String(
+    raw.approvalId || (typeof raw.inbox === 'string' && raw.inbox !== '1' ? raw.inbox : '') || ''
+  ).trim();
+  const derivedApprovalId =
+    explicitApprovalId ||
+    (rawId.startsWith('app-') ? rawId.slice(4) : '') ||
+    (rawTag.startsWith('theo-app-') && rawTag.slice(9) !== threadId ? rawTag.slice(9) : '');
+  const isInboxNotif = Boolean(
+    raw.inbox ||
+      rawTab === 'inbox' ||
+      rawTag.startsWith('theo-app-') ||
+      rawId.startsWith('app-') ||
+      explicitApprovalId
+  );
+  const targetTab = isInboxNotif || threadId
     ? 'chat'
     : rawTab === 'discipline'
       ? 'pulse'
@@ -124,11 +140,12 @@ function buildNavTarget(d, clicked = false) {
 
   const qs = new URLSearchParams();
   if (targetTab) qs.set('tab', targetTab);
+  if (isInboxNotif) qs.set('inbox', derivedApprovalId || '1');
   if (threadId) qs.set('thread', threadId);
   if (provider) qs.set('provider', provider);
   const computedUrl = `./?${qs.toString()}`;
   const targetUrl =
-    threadId
+    isInboxNotif || threadId
       ? computedUrl
       : raw.url && raw.url !== './'
         ? raw.url
@@ -139,6 +156,8 @@ function buildNavTarget(d, clicked = false) {
     id: String(raw.id || raw.tag || `theo-nav-${Date.now()}`),
     tag: String(raw.tag || 'theo-notif'),
     tab: targetTab,
+    inbox: Boolean(isInboxNotif),
+    approvalId: derivedApprovalId,
     threadId,
     provider,
     reminderId,
@@ -209,13 +228,15 @@ async function upsertSwUnreadNotif(d, nav) {
   const tag = String(nav.tag || d.tag || `theo-${Date.now()}`);
   const id = String(d.id || nav.id || tag);
   const threadId = String(nav.threadId || '');
-  const isApproval = tag.startsWith('theo-app-');
+  const isApproval = tag.startsWith('theo-app-') || Boolean(nav.inbox);
   const entry = {
     id,
     tag,
     title: String(d.title || 'THEO'),
     body: String(d.body || ''),
     tab: nav.tab || 'pulse',
+    inbox: Boolean(nav.inbox),
+    approvalId: String(nav.approvalId || ''),
     threadId,
     provider: nav.provider || '',
     reminderId: nav.reminderId || '',

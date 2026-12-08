@@ -7,6 +7,12 @@
   const closedEditorTabIds = new Set();
   let lastSyncedClosedPrefRef = null;
   let lastKnownReleaseQueue = null;
+  const closedTabHistory = [];
+  let mruCycleOrder = [];
+  let mruCycleIdx = 0;
+  let draggingEditorTabId = '';
+  let tabsResizeObserver = null;
+  let tabsScrollRaf = 0;
   const RELEASE_SHIPPED_KEEP_MS = 24 * 60 * 60 * 1000;
 
   function syncClosedEditorTabIds() {
@@ -136,6 +142,16 @@
     }
   }
 
+  function noteActiveEditorTabMru(tid) {
+    const clean = String(tid || '').trim();
+    if (!clean || clean === '__new__') return;
+    const prev = Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : [];
+    if (prev[0] === clean) return;
+    const next = [clean, ...prev.filter((x) => typeof x === 'string' && x.trim() && x !== clean && x !== '__new__')].slice(0, 32);
+    S.prefs.mruEditorTabIds = next;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+  }
+
   function removeEditorTabIds(idsToRemove, advanceIfActive = true) {
     const rmSet = new Set(
       (Array.isArray(idsToRemove) ? idsToRemove : [idsToRemove])
@@ -144,19 +160,29 @@
     );
     if (!rmSet.size) return;
     syncClosedEditorTabIds();
+    const curList = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     for (const id of rmSet) {
       closedEditorTabIds.delete(id);
       closedEditorTabIds.add(id);
       lastRenderedSmartFoldOpenIds.delete(id);
+      if (id !== '__new__' && id !== '__home__' && id !== '__inbox__' && !id.startsWith('draft-new-')) {
+        const prevIdx = curList.indexOf(id);
+        const dupIdx = closedTabHistory.findIndex((h) => h.id === id);
+        if (dupIdx >= 0) closedTabHistory.splice(dupIdx, 1);
+        closedTabHistory.push({ id, index: prevIdx >= 0 ? prevIdx : curList.length });
+        while (closedTabHistory.length > 40) closedTabHistory.shift();
+      }
     }
     persistClosedEditorTabIds();
+    if (Array.isArray(S.prefs.mruEditorTabIds)) {
+      S.prefs.mruEditorTabIds = S.prefs.mruEditorTabIds.filter((id) => id && !rmSet.has(id));
+    }
     if (S.prefs.lastReplyThreadId && rmSet.has(S.prefs.lastReplyThreadId)) {
       S.prefs.lastReplyThreadId = '';
     }
     if (S.pinnedNavThreadId && rmSet.has(S.pinnedNavThreadId)) {
       S.clearPinnedNav?.();
     }
-    const curList = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const activeWasRemoved = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
     const removedIdx = activeWasRemoved ? curList.indexOf(S.prefs.selectedThreadId) : -1;
     const nextList = curList.filter((id) => id && !rmSet.has(id));
@@ -168,10 +194,14 @@
         (r) => r && r.id && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
       );
       const openFallbackRow = nonArchived.find((r) => Boolean(r.open));
+      const mruFallback = (Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : []).find((id) =>
+        nextList.includes(id)
+      );
       const fallbackTabId =
-        nextList.length > 0
+        mruFallback ||
+        (nextList.length > 0
           ? nextList[Math.max(0, Math.min(removedIdx, nextList.length - 1))]
-          : openFallbackRow?.id || (smartFoldOn ? '' : nonArchived[0]?.id || '');
+          : openFallbackRow?.id || (smartFoldOn ? '' : nonArchived[0]?.id || ''));
       if (fallbackTabId) {
         S.prefs.selectedThreadId = fallbackTabId;
         S.prefs.lastReplyThreadId = fallbackTabId;
@@ -478,6 +508,9 @@
         }
       }
 
+      const canDragTab = !spec.isDraft && !spec.isHome && !spec.isInbox && !editingTabTitle;
+      if (tabEl.draggable !== canDragTab) tabEl.draggable = canDragTab;
+
       if (tabsEl.children[idx] !== tabEl) {
         tabsEl.insertBefore(tabEl, tabsEl.children[idx] || null);
       }
@@ -486,6 +519,10 @@
         activeTabId = spec.id;
       }
     });
+
+    if (activeTabId && activeTabId !== '__new__' && !mruCycleOrder.length) {
+      noteActiveEditorTabMru(activeTabId);
+    }
 
     if (activeTabEl && activeTabId !== lastRenderedActiveTabId) {
       lastRenderedActiveTabId = activeTabId;
@@ -515,12 +552,360 @@
         addProv === 'claude' ? 'New Claude Code session tab' : 'New Antigravity session tab';
     }
     S._lastEditorTabSpecs = tabSpecs;
-    const overflowBtn = S.$('btn-editor-tabs-overflow');
-    if (overflowBtn) {
-      const hasOverflow = tabsEl.scrollWidth > tabsEl.clientWidth + 2 || tabSpecs.length >= 2;
-      overflowBtn.hidden = !hasOverflow;
-    }
+    updateEditorTabsOverflowUi();
     reconcileBgHoverCard();
+  }
+
+  // Upgrade Plan Phase 1 Suggestion #2 (folded into Phase 3): show #btn-editor-tabs-overflow only when tabs
+  // genuinely shrink or overflow clientWidth, and display a +N badge when tabs are clipped off-strip.
+  function updateEditorTabsOverflowUi() {
+    const tabsEl = S.$('ide-editor-tabs');
+    const overflowBtn = S.$('btn-editor-tabs-overflow');
+    const badgeEl = S.$('ide-tabs-overflow-badge');
+    if (!tabsEl || !overflowBtn) return;
+    const tabNodes = Array.from(tabsEl.querySelectorAll(':scope > .ide-editor-tab'));
+    if (tabNodes.length <= 1 || tabsEl.clientWidth <= 0) {
+      if (!overflowBtn.hidden) overflowBtn.hidden = true;
+      if (badgeEl) {
+        badgeEl.hidden = true;
+        if (badgeEl.textContent) badgeEl.textContent = '';
+      }
+      overflowBtn.dataset.microTip = 'All open tabs';
+      return;
+    }
+    const wasVisible = !overflowBtn.hidden;
+    const stripWidth = tabsEl.clientWidth;
+    const hasScrollOverflow = tabsEl.scrollWidth > stripWidth + 2;
+    let hasShrunkTab = tabNodes.some((el) => {
+      const t = el.querySelector(':scope > .ide-tab-title');
+      if (!t || t.scrollWidth <= t.clientWidth + 1) return false;
+      const maxW = parseFloat(getComputedStyle(el).maxWidth) || 320;
+      return el.getBoundingClientRect().width < maxW - 1;
+    });
+    if (wasVisible && !hasScrollOverflow && hasShrunkTab && overflowBtn.offsetWidth > 0) {
+      const unshrunkTotal = tabNodes.reduce((sum, el) => {
+        const t = el.querySelector(':scope > .ide-tab-title');
+        const maxW = parseFloat(getComputedStyle(el).maxWidth) || 320;
+        const extra = t ? Math.max(0, t.scrollWidth - t.clientWidth) : 0;
+        return sum + Math.min(maxW, el.getBoundingClientRect().width + extra);
+      }, 0);
+      if (unshrunkTotal <= stripWidth + overflowBtn.offsetWidth - 2) {
+        hasShrunkTab = false;
+      }
+    }
+    if (!hasScrollOverflow && !hasShrunkTab) {
+      if (!overflowBtn.hidden) overflowBtn.hidden = true;
+      if (badgeEl) {
+        badgeEl.hidden = true;
+        if (badgeEl.textContent) badgeEl.textContent = '';
+      }
+      overflowBtn.dataset.microTip = 'All open tabs';
+      return;
+    }
+    if (overflowBtn.hidden) overflowBtn.hidden = false;
+    const stripRect = tabsEl.getBoundingClientRect();
+    const clippedCount = tabNodes.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && (r.left < stripRect.left - 2 || r.right > stripRect.right + 2);
+    }).length;
+    if (badgeEl) {
+      if (clippedCount > 0) {
+        badgeEl.hidden = false;
+        const nextTxt = `+${clippedCount}`;
+        if (badgeEl.textContent !== nextTxt) badgeEl.textContent = nextTxt;
+      } else {
+        badgeEl.hidden = true;
+        if (badgeEl.textContent) badgeEl.textContent = '';
+      }
+    }
+    overflowBtn.dataset.microTip = clippedCount > 0 ? `All open tabs (${clippedCount} clipped)` : 'All open tabs';
+  }
+
+  function getReopenableClosedTabId() {
+    syncClosedEditorTabIds();
+    const openSet = new Set(Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : []);
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const rowById = new Map(rows.filter((r) => r && r.id).map((r) => [r.id, r]));
+    const isUsable = (id) => {
+      if (!id || openSet.has(id) || id === '__new__' || id === '__home__' || id === '__inbox__') return false;
+      const r = rowById.get(id);
+      if (r) return !r.archived && !r.draft;
+      return isRealCachedThread(S.threadsCache[id]);
+    };
+    for (let i = closedTabHistory.length - 1; i >= 0; i--) {
+      if (isUsable(closedTabHistory[i]?.id)) return closedTabHistory[i].id;
+    }
+    const persisted = Array.from(closedEditorTabIds);
+    for (let i = persisted.length - 1; i >= 0; i--) {
+      if (isUsable(persisted[i])) return persisted[i];
+    }
+    return '';
+  }
+
+  function reopenClosedEditorTab() {
+    const targetId = getReopenableClosedTabId();
+    if (!targetId) {
+      S.showToast?.('No closed tab to reopen');
+      return '';
+    }
+    let restoreIdx = -1;
+    for (let i = closedTabHistory.length - 1; i >= 0; i--) {
+      if (closedTabHistory[i]?.id === targetId) {
+        restoreIdx = closedTabHistory[i].index;
+        closedTabHistory.splice(i, 1);
+        break;
+      }
+    }
+    syncClosedEditorTabIds();
+    closedEditorTabIds.delete(targetId);
+    persistClosedEditorTabIds();
+    if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
+    const cleanedList = S.prefs.openEditorTabs.filter((id) => id && id !== targetId);
+    if (restoreIdx >= 0 && restoreIdx <= cleanedList.length) {
+      cleanedList.splice(restoreIdx, 0, targetId);
+    } else {
+      cleanedList.push(targetId);
+    }
+    S.prefs.openEditorTabs = cleanedList;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === targetId) || S.threadsCache[targetId];
+    const prov = row?.provider === 'claude' ? 'claude' : 'antigravity';
+    activateEditorTabById(targetId, prov);
+    return targetId;
+  }
+
+  function activateEditorTabById(tid, provHint = '', opts = {}) {
+    const clean = String(tid || '').trim();
+    if (!clean || clean === '__new__') return false;
+    if (clean === '__inbox__') {
+      openInbox();
+      return true;
+    }
+    if (clean === '__home__') {
+      deactivateInbox();
+      S.openHomeTab?.();
+      return true;
+    }
+    const row = (S.appState?.rows || []).find((r) => r && r.id === clean) || S.threadsCache[clean];
+    const prov = provHint || (row?.provider === 'claude' ? 'claude' : 'antigravity');
+    deactivateInbox();
+    S.recentResumeUntil = 0;
+    ensureEditorTabOpen(clean);
+    S.recordFreqUsage?.('threads', clean);
+    S.setPinnedNav?.({ threadId: clean, provider: prov, durationMs: 45000 });
+    Object.assign(S.prefs, {
+      selectedThreadId: clean,
+      lastReplyThreadId: clean,
+      composerMode: 'reply',
+      newSessionGroupId: '',
+      newSessionParentId: ''
+    });
+    if (!opts.skipMru) noteActiveEditorTabMru(clean);
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.markNotificationsCheckedForSession?.(clean);
+    if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
+    else {
+      S.renderChatView?.(true);
+      renderIdeSidebar();
+    }
+    S.renderSessionsView?.();
+    document.querySelector(`#ide-editor-tabs [data-editor-tab-id="${CSS.escape(clean)}"]`)?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: 'smooth'
+    });
+    S.fetchThreadDetail?.(clean, prov)?.catch?.(() => {});
+    return true;
+  }
+
+  function switchMruEditorTab(reverse = false) {
+    const specs = (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []).filter(
+      (s) => s && s.id && s.id !== '__new__'
+    );
+    if (specs.length < 2) return false;
+    const specById = new Map(specs.map((s) => [s.id, s]));
+    if (!mruCycleOrder.length) {
+      const mruList = Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : [];
+      const activeSpec = specs.find((s) => s.isActive);
+      const ordered = [];
+      const seen = new Set();
+      if (activeSpec) {
+        ordered.push(activeSpec.id);
+        seen.add(activeSpec.id);
+      }
+      for (const id of mruList) {
+        if (specById.has(id) && !seen.has(id)) {
+          ordered.push(id);
+          seen.add(id);
+        }
+      }
+      for (const s of specs) {
+        if (!seen.has(s.id)) {
+          ordered.push(s.id);
+          seen.add(s.id);
+        }
+      }
+      mruCycleOrder = ordered;
+      mruCycleIdx = 0;
+    }
+    if (mruCycleOrder.length < 2) return false;
+    const step = reverse ? -1 : 1;
+    mruCycleIdx = (mruCycleIdx + step + mruCycleOrder.length) % mruCycleOrder.length;
+    const targetId = mruCycleOrder[mruCycleIdx];
+    const sp = specById.get(targetId);
+    if (!sp) return false;
+    return activateEditorTabById(sp.id, sp.provKey || '', { skipMru: true });
+  }
+
+  function reorderEditorTabs(dragId, targetId, insertAfter = false) {
+    const cleanDrag = String(dragId || '').trim();
+    const cleanTarget = String(targetId || '').trim();
+    if (!cleanDrag || !cleanTarget || cleanDrag === cleanTarget) return false;
+    const cur = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
+    const fromIdx = cur.indexOf(cleanDrag);
+    if (fromIdx < 0) return false;
+    cur.splice(fromIdx, 1);
+    let toIdx = cur.indexOf(cleanTarget);
+    if (toIdx < 0) return false;
+    if (insertAfter) toIdx += 1;
+    cur.splice(toIdx, 0, cleanDrag);
+    S.prefs.openEditorTabs = cur;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncAndRenderEditorTabs();
+    return true;
+  }
+
+  function bindEditorTabEnhancements(tabsEl = S.$('ide-editor-tabs')) {
+    if (!tabsEl || tabsEl.dataset.tabsBound === '1') return;
+    tabsEl.dataset.tabsBound = '1';
+    if (typeof ResizeObserver === 'function' && !tabsResizeObserver) {
+      let tabsResizeRaf = 0;
+      tabsResizeObserver = new ResizeObserver(() => {
+        if (tabsResizeRaf) return;
+        tabsResizeRaf = requestAnimationFrame(() => {
+          tabsResizeRaf = 0;
+          updateEditorTabsOverflowUi();
+        });
+      });
+      tabsResizeObserver.observe(tabsEl);
+    }
+    tabsEl.addEventListener(
+      'scroll',
+      () => {
+        if (tabsScrollRaf) return;
+        tabsScrollRaf = requestAnimationFrame(() => {
+          tabsScrollRaf = 0;
+          updateEditorTabsOverflowUi();
+        });
+      },
+      { passive: true }
+    );
+    tabsEl.addEventListener(
+      'wheel',
+      (e) => {
+        if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          tabsEl.scrollLeft += e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+    tabsEl.addEventListener('mousedown', (e) => {
+      if (S.isPinLocked?.() || e.button !== 1) return;
+      if (e.target.closest('[data-editor-tab-id]')) e.preventDefault();
+    });
+    tabsEl.addEventListener('auxclick', (e) => {
+      if (S.isPinLocked?.() || e.button !== 1) return;
+      const tab = e.target.closest('[data-editor-tab-id]');
+      if (tab?.dataset.editorTabId) {
+        e.preventDefault();
+        closeEditorTab(tab.dataset.editorTabId);
+      }
+    });
+    tabsEl.addEventListener('dblclick', (e) => {
+      if (S.isPinLocked?.()) return;
+      if (activeIdeRename && activeIdeRename.kind === 'chat-session') return;
+      const tab = e.target.closest('.ide-editor-tab.active:not(.is-draft)[data-editor-tab-id]');
+      const tid = tab?.dataset.editorTabId || '';
+      if (!tid || tid === '__new__') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!beginIdeInlineRename('chat-session', tid)) {
+        beginIdeInlineRename('session', tid);
+      }
+    });
+    S.bindEditorTabTouchRename?.(tabsEl);
+    tabsEl.addEventListener('focusout', (e) => {
+      if (activeIdeRename && e.target === activeIdeRename.el) {
+        const ownTab = e.target.closest?.('[data-editor-tab-id]');
+        if (ownTab && e.relatedTarget === ownTab) {
+          requestAnimationFrame(() => activeIdeRename?.el?.focus?.());
+          return;
+        }
+        finishIdeInlineRename(true);
+      }
+    });
+    const clearTabDragMarks = () => {
+      tabsEl
+        .querySelectorAll('.ide-editor-tab.is-dragging, .ide-editor-tab.drop-before, .ide-editor-tab.drop-after')
+        .forEach((el) => el.classList.remove('is-dragging', 'drop-before', 'drop-after'));
+    };
+    tabsEl.addEventListener('dragstart', (e) => {
+      if (S.isPinLocked?.() || activeIdeRename) return;
+      const tab = e.target.closest?.('.ide-editor-tab[draggable="true"][data-editor-tab-id]');
+      if (!tab) return;
+      if (e.target.closest?.('.ide-tab-close, [contenteditable="true"]')) {
+        e.preventDefault();
+        return;
+      }
+      const tid = tab.dataset.editorTabId || '';
+      if (!tid || tid === '__new__' || tid === '__home__' || tid === '__inbox__') return;
+      draggingEditorTabId = tid;
+      tab.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('text/plain', tid);
+        } catch {}
+      }
+    });
+    tabsEl.addEventListener('dragover', (e) => {
+      if (!draggingEditorTabId) return;
+      const target = e.target.closest?.('.ide-editor-tab[data-editor-tab-id]');
+      const targetId = target?.dataset?.editorTabId || '';
+      if (!target || !targetId || targetId === draggingEditorTabId || targetId === '__home__' || targetId === '__inbox__' || targetId === '__new__') {
+        return;
+      }
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = target.getBoundingClientRect();
+      const after = e.clientX >= rect.left + rect.width / 2;
+      tabsEl
+        .querySelectorAll('.ide-editor-tab.drop-before, .ide-editor-tab.drop-after')
+        .forEach((el) => {
+          if (el !== target) el.classList.remove('drop-before', 'drop-after');
+        });
+      target.classList.toggle('drop-before', !after);
+      target.classList.toggle('drop-after', after);
+    });
+    tabsEl.addEventListener('drop', (e) => {
+      if (!draggingEditorTabId) return;
+      const target = e.target.closest?.('.ide-editor-tab[data-editor-tab-id]');
+      const targetId = target?.dataset?.editorTabId || '';
+      const dragId = draggingEditorTabId;
+      draggingEditorTabId = '';
+      clearTabDragMarks();
+      if (!target || !targetId || targetId === dragId || targetId === '__home__' || targetId === '__inbox__' || targetId === '__new__') {
+        return;
+      }
+      e.preventDefault();
+      const rect = target.getBoundingClientRect();
+      reorderEditorTabs(dragId, targetId, e.clientX >= rect.left + rect.width / 2);
+    });
+    tabsEl.addEventListener('dragend', () => {
+      draggingEditorTabId = '';
+      clearTabDragMarks();
+    });
   }
 
   function isSessionOpenTab(r) {
@@ -567,6 +952,7 @@
         a.sessionId === sid &&
         (a.kind === 'question' ||
           Boolean(a.isToolPermission) ||
+          Boolean(a.isDialog) ||
           /question/i.test(String(a.toolName || '')) ||
           (Array.isArray(a.questions) && a.questions.length > 0) ||
           (Array.isArray(a.options) && a.options.length > 0))
@@ -584,15 +970,16 @@
       }
     }
     if (!qList.length) return null;
+    const resolvedAppId = qApproval?.approvalId || r?.pendingQuestion?.approvalId || '';
     const answered = S.lookupAnsweredQuestionState({
       sessionId: sid,
-      approvalId: qApproval?.approvalId || '',
+      approvalId: resolvedAppId,
       turnId: lastTurnId,
       questions: qList,
       isLastTurn: true
     });
     if (answered?.answered) return null;
-    const cardKey = `q-side-${sid}-${qApproval?.approvalId || lastTurnId || 'active'}`;
+    const cardKey = `q-side-${sid}-${resolvedAppId || lastTurnId || 'active'}`;
     if (S.getQuestionDraft(cardKey).submitted) return null;
     return {
       cardKey,
@@ -600,7 +987,7 @@
       sessionTitle: String(r?.title || qApproval?.title || 'Session').trim(),
       provider: provKey,
       // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
-      approvalId: qApproval?.approvalId || r?.pendingQuestion?.approvalId || sid,
+      approvalId: resolvedAppId || sid,
       turnId: lastTurnId,
       stepIndex: qApproval?.stepIndex ?? r?.pendingQuestion?.stepIndex ?? null,
       selector: qApproval?.selector || '',
@@ -1869,9 +2256,29 @@
   }
 
   function openEditorTabContextMenu(tabId, clientX, clientY) {
-    if (S.isPinLocked() || !tabId || tabId === '__new__' || tabId === '__home__' || tabId === '__inbox__') return;
+    if (S.isPinLocked() || !tabId || tabId === '__new__') return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
+    const reopenId = getReopenableClosedTabId();
+    const reopenItemHtml = reopenId
+      ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="reopen-closed-tab">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.restore}</span><span>Reopen Closed Tab</span></span><span class="meta-timestamp">Alt+Shift+T</span>
+      </button>`
+      : '';
+    if (tabId === '__home__' || tabId === '__inbox__') {
+      if (!reopenItemHtml) return;
+      S.hideIdeMicroTip();
+      const hoverCard = S.$('ide-hover-card');
+      if (hoverCard) hoverCard.hidden = true;
+      menuEl.innerHTML = reopenItemHtml;
+      menuEl.hidden = false;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const rect = menuEl.getBoundingClientRect();
+      menuEl.style.left = `${Math.max(8, Math.min(clientX, vw - (rect.width || 210) - 8))}px`;
+      menuEl.style.top = `${Math.max(8, Math.min(clientY, vh - (rect.height || 100) - 8))}px`;
+      return;
+    }
     S.hideIdeMicroTip();
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
@@ -1904,6 +2311,7 @@
       </button>`
           : ''
       }
+      ${reopenItemHtml ? `<div class="ctx-menu-sep"></div>${reopenItemHtml}` : ''}
     `;
     menuEl.hidden = false;
     const vw = window.innerWidth || 1280;
@@ -3950,7 +4358,49 @@
   const inboxAnswered = new Map(); // item key -> { item, at } (an answered card stays, locked, for a short while)
   const inboxApprovalPick = new Map(); // approval key -> 'approve' | 'reject' (keys 1 / 2, then Enter)
   let inboxSelectedKey = '';
+  let pendingInboxTarget = null; // { selectKey, approvalId, sessionId, until }
   let lastInboxItemsByKey = new Map();
+
+  function normalizeInboxTargetArg(target) {
+    if (!target) return null;
+    if (typeof target === 'string') {
+      const clean = target.trim();
+      return clean ? { selectKey: clean, approvalId: '', sessionId: '' } : null;
+    }
+    if (typeof target === 'object') {
+      const selectKey = String(target.selectKey || target.key || '').trim();
+      const approvalId = String(target.approvalId || '').trim();
+      const sessionId = String(target.sessionId || target.threadId || '').trim();
+      if (selectKey || approvalId || sessionId) {
+        return { selectKey, approvalId, sessionId };
+      }
+    }
+    return null;
+  }
+
+  function resolveInboxItemKey(items, target) {
+    if (!Array.isArray(items) || !items.length || !target) return '';
+    if (target.selectKey) {
+      const byKey = items.find((it) => it && it.key === target.selectKey);
+      if (byKey) return byKey.key;
+    }
+    if (target.approvalId && target.approvalId !== '1') {
+      const byApp = items.find(
+        (it) =>
+          it &&
+          (it.key === `a:${target.approvalId}` ||
+            it.meta?.approvalId === target.approvalId ||
+            it.approval?.approvalId === target.approvalId ||
+            it.approval?.id === target.approvalId)
+      );
+      if (byApp) return byApp.key;
+    }
+    if (target.sessionId) {
+      const bySess = items.find((it) => it && it.sessionId === target.sessionId);
+      if (bySess) return bySess.key;
+    }
+    return '';
+  }
 
   function inboxProvKey(p) {
     return p === 'claude' ? 'claude' : 'antigravity';
@@ -4189,18 +4639,29 @@
   }
 
   function openInbox(selectKey = '') {
-    if (!inboxFitsWidth()) return;
+    if (!inboxFitsWidth()) return false;
+    const normTarget = normalizeInboxTargetArg(selectKey);
     S.prefs.inboxOpen = true;
     S.prefs.inboxActive = true;
     S.prefs.inboxOverThreadId = String(S.prefs.selectedThreadId || '');
     S.prefs.inboxOverMode = String(S.prefs.composerMode || '');
-    if (selectKey) inboxSelectedKey = String(selectKey);
+    if (normTarget) {
+      const immediateMatch = resolveInboxItemKey(getInboxDisplayItems().all, normTarget);
+      if (immediateMatch) {
+        inboxSelectedKey = immediateMatch;
+        pendingInboxTarget = null;
+      } else {
+        pendingInboxTarget = { ...normTarget, until: Date.now() + 15000 };
+        if (normTarget.selectKey) inboxSelectedKey = normTarget.selectKey;
+      }
+    }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
     syncInboxView();
     syncAndRenderEditorTabs();
     renderInboxPane();
-    S.$('ide-inbox-list')?.focus({ preventScroll: true });
+    if (!S.isPinLocked?.()) S.$('ide-inbox-list')?.focus({ preventScroll: true });
+    return true;
   }
 
   function deactivateInbox() {
@@ -4353,6 +4814,17 @@
     DP.runWhenPointerFree(pane, 'inbox-pane', () => {
       if (!isInboxActive()) return;
       const { live, all } = getInboxDisplayItems();
+      if (pendingInboxTarget) {
+        if (Date.now() >= Number(pendingInboxTarget.until || 0)) {
+          pendingInboxTarget = null;
+        } else {
+          const matchedTarget = resolveInboxItemKey(all, pendingInboxTarget);
+          if (matchedTarget) {
+            inboxSelectedKey = matchedTarget;
+            pendingInboxTarget = null;
+          }
+        }
+      }
       if (!all.some((i) => i.key === inboxSelectedKey)) inboxSelectedKey = all[0]?.key || '';
       const countEl = S.$('ide-inbox-count');
       if (countEl) {
@@ -4370,6 +4842,7 @@
   }
 
   function selectInboxItem(key) {
+    pendingInboxTarget = null;
     if (!key || key === inboxSelectedKey) return;
     inboxSelectedKey = String(key);
     renderInboxPane();
@@ -4377,6 +4850,7 @@
   }
 
   function moveInboxSelection(delta) {
+    pendingInboxTarget = null;
     const { all } = getInboxDisplayItems();
     if (!all.length) return;
     const idx = Math.max(0, all.findIndex((i) => i.key === inboxSelectedKey));
@@ -4482,7 +4956,10 @@
   }
 
   // A popover is placed against the status bar when it opens; a resized window closes it rather than leave it adrift.
-  window.addEventListener('resize', () => closeStatusPopovers());
+  window.addEventListener('resize', () => {
+    closeStatusPopovers();
+    updateEditorTabsOverflowUi();
+  });
 
   function closeStatusPopovers(except = '') {
     let closed = false;
@@ -4517,16 +4994,145 @@
     return open;
   }
 
+  function getWcoRunningRows() {
+    const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
+    return (S.appState?.rows || [])
+      .filter(
+        (r) =>
+          r &&
+          r.id &&
+          !r.archived &&
+          !r.draft &&
+          !(hideDesktop && S.isClaudeDesktopRow?.(r)) &&
+          !S.isRowHostOffline?.(r) &&
+          (r.status === 'working' || S.isSessionActivelyRunning?.(r.id))
+      )
+      .sort((a, b) => getRowLastWorkedMs(b) - getRowLastWorkedMs(a));
+  }
+
+  function syncWcoTitlebarStatus(inboxItems = null) {
+    const runBtn = S.$('wco-status-running');
+    const runCntEl = S.$('wco-running-count');
+    const waitBtn = S.$('wco-status-waiting');
+    const waitCntEl = S.$('wco-waiting-count');
+    if (!runBtn && !waitBtn) return;
+    const runningRows = getWcoRunningRows();
+    const runCnt = runningRows.length;
+    if (runBtn) {
+      runBtn.hidden = runCnt === 0;
+      if (runCntEl && runCntEl.textContent !== String(runCnt)) runCntEl.textContent = String(runCnt);
+      runBtn.setAttribute('aria-label', runCnt === 1 ? '1 running session' : `${runCnt} running sessions`);
+    }
+    const items = Array.isArray(inboxItems) ? inboxItems : collectInboxItems();
+    const waitCnt = items.length;
+    if (waitBtn) {
+      waitBtn.hidden = waitCnt === 0;
+      if (waitCntEl && waitCntEl.textContent !== String(waitCnt)) waitCntEl.textContent = String(waitCnt);
+      waitBtn.setAttribute('aria-label', waitCnt === 1 ? '1 waiting session: open Inbox' : `${waitCnt} waiting sessions: open Inbox`);
+    }
+  }
+
   // Clicks of the navigator parts (called from the document click handler in js/app.js; true when handled): the
   // Needs-you row opens the Inbox tab; an Inbox list item selects that request; a status-bar count opens its list as
-  // a popover; a sidebar account row opens its full card in place (prefs.sideAcctExpanded, own keys only).
+  // a popover; a sidebar account row opens its full card in place (prefs.sideAcctExpanded, own keys only);
+  // editor-tab overflow & title-bar status pills.
   function handleSidebarNavigatorClick(e) {
+    const tabsOverflowBtn = e.target.closest('#btn-editor-tabs-overflow');
+    if (tabsOverflowBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menuEl = S.$('ide-context-menu');
+      if (menuEl && !menuEl.hidden && Boolean(menuEl.querySelector('.ctx-menu-tab-row'))) {
+        closeIdeContextMenu();
+        return true;
+      }
+      if (menuEl && !menuEl.hidden) closeIdeContextMenu(true);
+      const specs = Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : [];
+      const reopenId = getReopenableClosedTabId();
+      if (menuEl && (specs.length > 0 || reopenId)) {
+        const rowsHtml = specs
+          .map((sp) => {
+            const pCls = sp.isActive ? ' active' : '';
+            const checkSvg = sp.isActive ? `<span class="ctx-menu-tab-check">${S.UI_ICONS.check}</span>` : '';
+            const subFolder = sp.folder ? `<span class="ctx-menu-tab-sub">${S.esc(sp.folder)}</span>` : '';
+            return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${S.esc(sp.id)}" data-session-prov="${S.esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${sp.provKey === 'home' ? S.UI_ICONS.home : sp.provKey === 'inbox' ? S.UI_ICONS.inbox : S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${S.esc(sp.rawTitle)}</span>${subFolder}</span></button>${
+              (!sp.isDraft && !sp.isHome) || sp.isInbox
+                ? `<button type="button" class="ide-tab-close ctx-menu-tab-close" data-ctx-tab-close="${S.esc(sp.id)}" aria-label="Close ${S.esc(sp.rawTitle)}">${S.UI_ICONS.close}</button>`
+                : ''
+            }</div>`;
+          })
+          .join('');
+        const reopenRow = reopenId
+          ? `<div class="ctx-menu-sep"></div><button type="button" class="ctx-menu-item" data-ctx-menu-act="reopen-closed-tab"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.restore}</span><span>Reopen Closed Tab</span></span><span class="meta-timestamp">Alt+Shift+T</span></button>`
+          : '';
+        menuEl.innerHTML = rowsHtml + reopenRow;
+        const rect = tabsOverflowBtn.getBoundingClientRect();
+        menuEl.hidden = false;
+        const mRect = menuEl.getBoundingClientRect();
+        const mW = mRect.width || 240;
+        menuEl.style.left = `${Math.max(8, Math.min(rect.right - mW, window.innerWidth - mW - 8))}px`;
+        menuEl.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - (mRect.height || 200) - 8)}px`;
+      }
+      return true;
+    }
+    const ctxTabCloseBtn = e.target.closest('[data-ctx-tab-close]');
+    if (ctxTabCloseBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEditorTab(ctxTabCloseBtn.dataset.ctxTabClose || '');
+      closeIdeContextMenu();
+      return true;
+    }
+    const ctxTabJumpBtn = e.target.closest('[data-ctx-tab-jump]');
+    if (ctxTabJumpBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const tid = ctxTabJumpBtn.dataset.ctxTabJump || '';
+      const prov = ctxTabJumpBtn.dataset.sessionProv || '';
+      closeIdeContextMenu();
+      activateEditorTabById(tid, prov);
+      return true;
+    }
+    const wcoPill = e.target.closest('[data-wco-act]');
+    if (wcoPill) {
+      e.preventDefault();
+      const act = wcoPill.dataset.wcoAct || '';
+      closeStatusPopovers();
+      if (act === 'waiting') {
+        if (!openInbox()) {
+          const first = collectInboxItems()[0];
+          if (first?.sessionId) activateEditorTabById(first.sessionId, first.provider || '');
+          else S.switchTab('pulse');
+        }
+      } else if (act === 'running') {
+        const running = getWcoRunningRows();
+        if (running.length > 0) {
+          const curIdx = running.findIndex((r) => r.id === S.prefs.selectedThreadId);
+          const pick = running[(curIdx + 1) % running.length];
+          if (pick) activateEditorTabById(pick.id, pick.provider || '');
+        }
+      }
+      return true;
+    }
+    const homeInboxBtn = e.target.closest('[data-home-inbox-key]');
+    if (homeInboxBtn) {
+      e.preventDefault();
+      S.haptic?.(8);
+      closeStatusPopovers();
+      const key = homeInboxBtn.dataset.homeInboxKey || '';
+      const sid = homeInboxBtn.dataset.sessionId || '';
+      const prov = homeInboxBtn.dataset.sessionProv || '';
+      if (!openInbox(key) && sid) {
+        activateEditorTabById(sid, prov);
+      }
+      return true;
+    }
     const openInboxBtn = e.target.closest('[data-open-inbox]');
     if (openInboxBtn) {
       e.preventDefault();
       S.haptic?.(8);
       closeStatusPopovers();
-      openInbox();
+      if (!openInbox()) S.switchTab?.('pulse');
       return true;
     }
     const inboxSelectEl = e.target.closest('[data-inbox-select]');
@@ -4560,7 +5166,72 @@
     return false;
   }
 
-  const INBOX_MODAL_IDS = ['cmd-modal', 'conn-modal', 'notif-modal', 'acct-signin-modal', 'acct-details-modal'];
+  const INBOX_MODAL_IDS = [
+    'cmd-modal',
+    'conn-modal',
+    'notif-modal',
+    'acct-signin-modal',
+    'acct-details-modal',
+    'link-parent-modal',
+    'shortcuts-modal'
+  ];
+
+  function handleEditorTabKeydown(e) {
+    if (S.isPinLocked?.() || e.defaultPrevented) return false;
+    const gate = S.$('auth-first-gate');
+    if (gate && !gate.hidden) return false;
+    const ae = document.activeElement;
+    const inField = Boolean(
+      ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)
+    );
+    const anyModalOpen = INBOX_MODAL_IDS.some((id) => {
+      const el = S.$(id);
+      return Boolean(el && !el.hidden);
+    });
+    const shortcutsEl = S.$('shortcuts-modal');
+    const shortcutsOpen = Boolean(shortcutsEl && !shortcutsEl.hidden);
+    if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (inField) return false;
+      if (anyModalOpen && !shortcutsOpen) return false;
+      e.preventDefault();
+      S.toggleShortcutsModal?.();
+      return true;
+    }
+    if (anyModalOpen) return false;
+    const lowKey = String(e.key || '').toLowerCase();
+    if (
+      lowKey === 't' &&
+      e.shiftKey &&
+      ((e.altKey && !e.ctrlKey && !e.metaKey) || ((e.ctrlKey || e.metaKey) && !e.altKey))
+    ) {
+      if (inField && !ae?.closest?.('.main-stage')) return false;
+      if (reopenClosedEditorTab()) {
+        e.preventDefault();
+        return true;
+      }
+      return false;
+    }
+    const isCtrlTab = e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab';
+    const isAltBacktick =
+      e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'Backquote' || e.key === '`' || e.key === '~');
+    if (isCtrlTab || isAltBacktick) {
+      if (switchMruEditorTab(Boolean(e.shiftKey))) {
+        e.preventDefault();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function handleEditorTabKeyup(e) {
+    if (!mruCycleOrder.length) return;
+    if (e.key === 'Control' || e.key === 'Alt' || e.type === 'blur') {
+      mruCycleOrder = [];
+      mruCycleIdx = 0;
+      const activeId = isInboxActive() ? '__inbox__' : String(S.prefs.selectedThreadId || '').trim();
+      if (activeId && activeId !== '__new__') noteActiveEditorTabMru(activeId);
+    }
+  }
 
   // Keys (called from the window keydown handler in js/app.js; true when the key is taken). Escape closes a
   // status-bar popover. While the Inbox is shown, J / K (or the arrows) move between requests, 1..9 pick an option
@@ -4630,6 +5301,7 @@
       rowEl.setAttribute('aria-label', n === 1 ? 'Needs you: 1 request. Open the Inbox' : `Needs you: ${n} requests. Open the Inbox`);
       rowEl.classList.toggle('is-active', isInboxActive());
     }
+    syncWcoTitlebarStatus(live);
     if (isInboxActive()) renderInboxPane();
     return live.length;
   }
@@ -6705,8 +7377,9 @@
     toggleSessionPin,
     toggleSmartFoldGroupOverride,
     getLinkParentModalSessionId: () => linkParentModalSessionId,
-    // Upgrade Plan Phase 2: Inbox, Needs-you row and status-bar popovers
+    // Upgrade Plan Phase 2 & 3: Inbox, Needs-you row, status-bar popovers, editor tab controls & title-bar status
     collectInboxItems,
+    inboxFitsWidth,
     openInbox,
     closeInbox,
     deactivateInbox,
@@ -6721,7 +7394,15 @@
     toggleStatusPopover,
     closeStatusPopovers,
     handleSidebarNavigatorClick,
-    handleInboxKeydown
+    handleInboxKeydown,
+    updateEditorTabsOverflowUi,
+    getReopenableClosedTabId,
+    reopenClosedEditorTab,
+    activateEditorTabById,
+    switchMruEditorTab,
+    bindEditorTabEnhancements,
+    handleEditorTabKeydown,
+    handleEditorTabKeyup
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },

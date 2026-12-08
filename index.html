@@ -146,6 +146,16 @@
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
       <img src="icon.svg?v=155.17.0" alt="" class="wco-titlebar-icon">
+      <div class="wco-titlebar-status" id="wco-titlebar-status">
+        <button type="button" class="wco-status-pill is-running tabular" id="wco-status-running" data-wco-act="running" data-micro-tip="Running sessions" aria-label="Running sessions" hidden>
+          <span class="ide-dot working" aria-hidden="true"></span>
+          <span id="wco-running-count">0</span>
+        </button>
+        <button type="button" class="wco-status-pill is-waiting tabular" id="wco-status-waiting" data-wco-act="waiting" data-micro-tip="Needs you: open Inbox" aria-label="Waiting sessions: open Inbox" hidden>
+          <span class="ide-dot waiting" aria-hidden="true"></span>
+          <span id="wco-waiting-count">0</span>
+        </button>
+      </div>
       <button type="button" class="wco-titlebar-search" id="wco-titlebar-search" data-open-cmd-palette="1" aria-label="Search sessions and commands (⌘K)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Search sessions and commands</span>
@@ -540,7 +550,7 @@
               </button>
               <div class="ide-editor-tabs-scroll" id="ide-editor-tabs" role="tablist" aria-label="Open Session Tabs"></div>
               <div class="ide-editor-tabs-actions">
-                <button type="button" class="ide-tab-add-btn" id="btn-editor-tabs-overflow" data-editor-tabs-overflow="1" data-micro-tip="All open tabs" aria-label="List all open session tabs" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg></button>
+                <button type="button" class="ide-tab-add-btn" id="btn-editor-tabs-overflow" data-editor-tabs-overflow="1" data-micro-tip="All open tabs" aria-label="List all open session tabs" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg><span class="ide-tabs-overflow-badge tabular" id="ide-tabs-overflow-badge" hidden></span></button>
                 <button type="button" class="ide-tab-add-btn" id="ide-editor-tabs-add" data-quick-new="antigravity" data-micro-tip="New Antigravity session tab" aria-label="New Antigravity Session Tab"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
               </div>
             </div>
@@ -911,6 +921,16 @@
             </div>
           </div>
 
+          <div class="section-block settings-appearance-block" id="settings-install-app" hidden>
+            <div class="settings-appearance-row">
+              <span class="settings-appearance-copy">
+                <span class="settings-appearance-title" id="settings-install-title">Install THEO</span>
+                <span class="settings-appearance-sub" id="settings-install-sub">Open THEO in its own window, then click the chevron beside the window buttons to turn on the compact title bar.</span>
+              </span>
+              <button type="button" class="btn-brass-sm" id="btn-settings-install" data-install-theo="1">Install THEO</button>
+            </div>
+          </div>
+
           <!-- Token Burn Summary Cards -->
           <div class="telemetry-kpi-grid tabular" id="telemetry-kpi-grid"></div>
 
@@ -1134,6 +1154,18 @@
       </div>
       <input type="search" class="link-parent-search" id="link-parent-search" placeholder="Filter plan sessions…" autocomplete="off" spellcheck="false" />
       <div class="link-parent-list" id="link-parent-list" role="listbox" aria-label="Parent session choices"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Sheet (opened on ?) -->
+  <div class="cmd-modal" id="shortcuts-modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title" hidden>
+    <div class="cmd-dialog shortcuts-dialog">
+      <div class="cmd-input-row">
+        <strong id="shortcuts-modal-title" class="shortcuts-modal-heading">Keyboard Shortcuts</strong>
+        <button type="button" class="cmd-esc" id="shortcuts-modal-close">ESC</button>
+      </div>
+      <div class="brass-rule-single"></div>
+      <div class="conn-modal-body shortcuts-modal-body" id="shortcuts-modal-body"></div>
     </div>
   </div>
 
