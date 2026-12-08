@@ -1038,63 +1038,36 @@
     return `<span class="ide-row-pill bg-pill${sil ? ' is-silent' : ''} tabular" data-pin-bg-session="${S.esc(sessionId)}" aria-label="${S.esc(label)}">${icon}${body}</span>`;
   }
 
-  // The release line's own wording for its section rows and the Pulse card: a left-out change's wake state, the
-  // batch it waits for, and why a waiting change is not led. A session row's pill is not built from these: the host
-  // decides it (getSessionReleaseMark).
-  function formatReleaseWakeBadge(wakeState) {
-    if (wakeState === 'paused_policy') {
-      return { label: 'Needs decision', tone: 'amber', icon: 'relPaused', tip: 'Auto-wake paused: needs an owner policy decision' };
-    }
-    if (wakeState === 'wake_unconfirmed') {
-      return { label: 'Wake failed', tone: 'crimson', icon: 'relAlert', tip: 'Auto-wake unconfirmed after 3 attempts' };
-    }
-    if (wakeState === 'circuit_breaker') {
-      return { label: 'Loop paused', tone: 'amber', icon: 'relPaused', tip: 'Auto-wake paused after repeated branch wake loops' };
-    }
-    return null;
-  }
-
-  function formatReleaseLeftOutWait(e) {
-    if (e?.wakeState || !e?.waitBatchVer) return null;
-    const ver = String(e.waitBatchVer).trim();
-    const cleanVer = ver.replace(/^v/i, '').trim();
-    if (!ver || (ver !== 'batch' && !cleanVer)) return null;
-    const target = ver === 'batch' ? 'active batch' : `v${cleanVer}`;
-    const shortAfter = target === 'active batch' ? 'batch' : target;
-    const isWake = e.waitBatchKind === 'wake';
-    return {
-      label: isWake ? `Wakes after ${shortAfter}` : `Rebases after ${shortAfter}`,
-      cardText: isWake ? `Left out · wakes after ${shortAfter}` : `Left out · rebases after ${shortAfter}`,
-      tip: isWake
-        ? `Waiting for ${target} to finish before auto-wake`
-        : `Waiting for ${target} to push main before auto-rebase`
-    };
-  }
-
-  // v119 (owner 2026-12-01): why a waiting change is not led though its turn may have come (theo-hub unsaved-work.js
-  // releaseWaitingHoldView). No entry ticket: its session has to run the entry check and join again. Held: it failed a
-  // shared check alone and goes out beside another change, or when the hold runs out. Amber and the "paused" glyph,
-  // like every stage that waits for somebody; the place in line is kept either way.
+  // A time ahead, as the release line writes it: soon, in 12m, in 3h, in 2d.
   function releaseUntilText(ts) {
     const m = Math.floor((Number(ts) - Date.now()) / 60000);
     return m <= 0 ? 'soon' : m < 60 ? `in ${m}m` : m < 1440 ? `in ${Math.floor(m / 60)}h` : `in ${Math.floor(m / 1440)}d`;
   }
-  function formatReleaseWaitHold(e) {
-    if (e?.noTicket) {
-      return {
-        label: 'No ticket',
-        tip: e.ticketWhy
-          ? `No entry ticket: its entry check failed (${e.ticketWhy}). Not released until its session runs the check again and joins`
-          : 'No entry ticket: not released until its session runs the entry check and joins again'
-      };
-    }
-    if (Number(e?.heldUntil) > Date.now()) {
-      return {
-        label: 'Held',
-        tip: `Held: ${e.heldWhy || 'a shared check'} failed with nothing to compare it with. Goes out beside another change, or ${releaseUntilText(e.heldUntil)} at the latest`
-      };
-    }
-    return null;
+
+  // What a release line row says beyond its place, in the section and the Pulse card alike (v155.26.0, owner
+  // 2026-12-08: "release line section rows decided by the host too"): theo-hub compat/release-marks.cjs
+  // releaseEntryMark decides it, as it decides the session pill, and the host sends it on the entry as `e.mark`
+  // { kind, label, tone, glyph, tip, until?, cardText?, retry? }. hold: a waiting change passed over (No ticket) or held
+  // back (Held), its place kept. wake: a left-out change whose auto-wake waits for the owner (Needs decision, Wake
+  // failed, Loop paused), with Retry. wait: a left-out change that waits for the active batch (Wakes after / Rebases
+  // after). The app holds no wording of its own: it draws the mark, keeps only the tones and glyphs it styles, escapes
+  // the text where it is drawn, and writes the end of a hold (the tip's '{until}') as it writes every time.
+  // `kinds` are the marks the row's list takes (hold on a waiting row, wake or wait on a left-out row).
+  const RELEASE_ENTRY_TONES = new Set(['amber', 'crimson', 'wait']);
+  function getReleaseEntryMark(e, ...kinds) {
+    const m = e?.mark;
+    if (!m || typeof m !== 'object' || !kinds.includes(m.kind) || typeof m.label !== 'string' || !m.label) return null;
+    const tip = typeof m.tip === 'string' ? m.tip : '';
+    return {
+      kind: m.kind,
+      label: m.label,
+      tone: RELEASE_ENTRY_TONES.has(m.tone) ? m.tone : '',
+      icon: Object.prototype.hasOwnProperty.call(RELEASE_GLYPH_ICONS, m.glyph) ? RELEASE_GLYPH_ICONS[m.glyph] : '',
+      tip: tip.includes('{until}') ? tip.split('{until}').join(releaseUntilText(Number(m.until) || 0)) : tip,
+      ...(m.kind === 'wait' && typeof m.cardText === 'string' && m.cardText ? { cardText: m.cardText } : {}),
+      ...(m.kind === 'wait' && typeof m.after === 'string' && m.after ? { after: m.after } : {}),
+      retry: m.kind === 'wake' && m.retry === true
+    };
   }
   // What stops or thins the line on the PC that releases: main itself failing a check, and checks set aside because
   // they fail on unchanged main. Captions for the release line section and the Pulse card.
@@ -1315,9 +1288,12 @@
     if (Number(waitingTotal) < 2) return '';
     return `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-device="${dev}" data-micro-tip="Put this change first in line: ${S.esc(when)}">Ship next</button>`;
   }
+  // No ticket is a fact of the line (no clock in it). A hold is the host's word (v155.26.0), or, from a host on older
+  // code that sends none, a hold not yet ended by this device's clock: either way the words never promise "the next
+  // batch" to a change the line is still holding back.
   function releaseShipNextWhen(e) {
     if (e && e.noTicket) return 'it leads a batch of its own once its session has its entry ticket';
-    if (e && Number(e.heldUntil) > Date.now()) return 'it leads a batch of its own once its hold ends';
+    if (getReleaseEntryMark(e, 'hold') || (e && Number(e.heldUntil) > Date.now())) return 'it leads a batch of its own once its hold ends';
     return 'it leads the next batch, alone';
   }
 
@@ -4309,25 +4285,25 @@
     const rowHtml = (e, cls, badge, right, extraTip, glyph = '', waitingRow = false) => {
       const linked = findRow(e.session);
       const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
-      const wb = cls === 'is-left' ? formatReleaseWakeBadge(e.wakeState) : null;
-      const waitInfo = cls === 'is-left' && !wb ? formatReleaseLeftOutWait(e) : null;
-      const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
-      const tip = [e.summary, e.branch, e.holder, wb?.tip || waitInfo?.tip, extraTip].filter(Boolean).join(' · ');
+      // A left-out row draws the host's word for its auto-wake or for the batch it waits for (getReleaseEntryMark).
+      const lm = cls === 'is-left' ? getReleaseEntryMark(e, 'wake', 'wait') : null;
+      const toneCls = lm?.kind === 'wake' && lm.tone === 'amber' ? ' is-amber' : '';
+      const tip = [e.summary, e.branch, e.holder, lm?.tip, extraTip].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
         : '';
       const retryDev = e.wakeDeviceId || linked?.deviceId || q.bestReleaseQueueDeviceId || '';
-      const wakeCtrl = wb
-        ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
-          `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
-        : waitInfo
-          ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
-          : waitingRow
-            ? renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
-            : '';
+      const wakeCtrl = lm
+        ? `<span class="ide-rl-wake-pill is-${lm.tone || 'wait'}" data-micro-tip="${S.esc(lm.tip)}">${S.esc(lm.label)}</span>` +
+          (lm.retry
+            ? `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
+            : '')
+        : waitingRow
+          ? renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
+          : '';
       return `
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
-          ${renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
+          ${renderReleaseBadgeHtml(badge, lm?.icon || glyph)}
           ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e.label || e.id)}</span>
@@ -4376,18 +4352,18 @@
         const soloTip = !activeLock && q.driverBlocked
           ? `host driver paused (${q.driverBlocked})`
           : (!activeLock && waitingTotal === 1 ? 'solo release, starts without waiting for other changes' : '');
-        const hold = formatReleaseWaitHold(e);
+        const hold = getReleaseEntryMark(e, 'hold');
         if (hold) {
           parts.push(
             rowHtml(
               e,
-              'is-left is-amber',
+              `is-left${hold.tone === 'amber' ? ' is-amber' : ''}`,
               hold.label,
               hold.label,
               [hold.tip, `${pos} of ${waitingTotal} in line, place kept`, e.drivenBy ? `kept in line by ${e.drivenBy}` : '']
                 .filter(Boolean)
                 .join(' · '),
-              'relPaused',
+              hold.icon,
               true
             )
           );
@@ -7405,9 +7381,7 @@
     filterArchivableUngroupedRows,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
-    formatReleaseLeftOutWait,
-    formatReleaseWakeBadge,
-    formatReleaseWaitHold,
+    getReleaseEntryMark,
     renderReleaseHoldCaptionsHtml,
     formatSearchOfflineNote,
     formatSearchSnippetHtml,

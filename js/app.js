@@ -5425,6 +5425,7 @@
                 if (!le || le.id !== entryId) return le;
                 const copy = { ...le };
                 delete copy.wakeState;
+                if (copy.mark && copy.mark.kind === 'wake') delete copy.mark; // v155.26.0: the host's wake words go with it
                 return copy;
               })
             };
@@ -8482,7 +8483,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.25.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.26.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -174,15 +174,17 @@
     if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
       return '';
     }
-    const formatBadge = typeof S.formatReleaseWakeBadge === 'function' ? S.formatReleaseWakeBadge : () => null;
-    const formatWait = typeof S.formatReleaseLeftOutWait === 'function' ? S.formatReleaseLeftOutWait : () => null;
+    // v155.26.0: what a row says beyond its place (a hold, an auto-wake waiting for the owner, the batch a left-out
+    // change waits for) is the host's, read through the sidebar's reader (sidebar.js getReleaseEntryMark).
+    const entryMark = typeof S.getReleaseEntryMark === 'function' ? S.getReleaseEntryMark : () => null;
     // v119: a change with no entry ticket or held back, main failing a check, a check set aside (see sidebar.js).
-    const waitHold = typeof S.formatReleaseWaitHold === 'function' ? S.formatReleaseWaitHold : () => null;
     const holdCaptions = typeof S.renderReleaseHoldCaptionsHtml === 'function' ? S.renderReleaseHoldCaptionsHtml(q) : '';
-    const noTicketCount = waiting.filter((e) => Boolean(e?.noTicket)).length;
+    // Counted from the rows' own words, so the subtitle never names a hold its rows do not show.
+    const noTicketCount = waiting.filter((e) => Boolean(e?.noTicket) && Boolean(entryMark(e, 'hold'))).length;
     const mainRed = Boolean(q.mainRed && Number(q.mainRed.until) > Date.now());
     const asideCount = (Array.isArray(q.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now()).length;
-    const attentionCount = leftOut.filter((e) => Boolean(formatBadge(e?.wakeState))).length;
+    const leftOutMarks = leftOut.map((e) => entryMark(e, 'wake', 'wait'));
+    const attentionCount = leftOutMarks.filter((m) => m?.kind === 'wake').length;
     const tone = attentionCount > 0 || mainRed || noTicketCount > 0 ? 'is-partial' : releasing.length ? 'is-ready' : '';
     const open =
       S.pulseReleaseCardOpen === null
@@ -203,28 +205,26 @@
       );
     };
     const parts = [];
-    const pushRow = (e, cls, badge, rightText, glyph = '', waitingRow = false) => {
+    const pushRow = (e, cls, badge, rightText, glyph = '', waitingRow = false, lm = null) => {
       const linked = findRow(e?.session);
       const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
-      const wb = cls === 'is-left' ? formatBadge(e?.wakeState) : null;
-      const waitInfo = cls === 'is-left' && !wb ? formatWait(e) : null;
-      const toneCls = wb?.tone === 'amber' ? ' is-amber' : '';
-      const tip = [e?.summary, e?.branch, wb?.tip || waitInfo?.tip, e?.why].filter(Boolean).join(' · ');
+      const toneCls = lm?.kind === 'wake' && lm.tone === 'amber' ? ' is-amber' : '';
+      const tip = [e?.summary, e?.branch, lm?.tip, e?.why].filter(Boolean).join(' · ');
       const openAttrs = linked
         ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
         : '';
       const retryDev = e?.wakeDeviceId || linked?.deviceId || q.bestReleaseQueueDeviceId || '';
-      const wakeCtrl = wb
-        ? `<span class="ide-rl-wake-pill is-${wb.tone}" data-micro-tip="${S.esc(wb.tip)}">${S.esc(wb.label)}</span>` +
-          `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
-        : waitInfo
-          ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
-          : waitingRow && typeof S.renderReleaseShipNextHtml === 'function'
-            ? S.renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
-            : '';
+      const wakeCtrl = lm
+        ? `<span class="ide-rl-wake-pill is-${lm.tone || 'wait'}" data-micro-tip="${S.esc(lm.tip)}">${S.esc(lm.label)}</span>` +
+          (lm.retry
+            ? `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-retry="${S.esc(e.id)}" data-rl-device="${S.esc(retryDev)}" data-micro-tip="Reset auto-wake guard and retry headless wake now">Retry</button>`
+            : '')
+        : waitingRow && typeof S.renderReleaseShipNextHtml === 'function'
+          ? S.renderReleaseShipNextHtml(e, q.bestReleaseQueueDeviceId || linked?.deviceId || '', waitingTotal)
+          : '';
       parts.push(`
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
-          ${S.renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
+          ${S.renderReleaseBadgeHtml(badge, lm?.icon || glyph)}
           ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
@@ -246,16 +246,23 @@
     const cap = Math.max(1, Number(q.nextBatchSize) || 3);
     waiting.forEach((e, i) => {
       const pos = Number(e?.pos) || i + 1;
-      const hold = waitHold(e);
+      const hold = entryMark(e, 'hold');
       if (hold) {
-        pushRow({ ...e, why: `${hold.tip} · ${pos} of ${waitingTotal} in line, place kept` }, 'is-left is-amber', hold.label, hold.label, 'relPaused', true);
+        pushRow(
+          { ...e, why: `${hold.tip} · ${pos} of ${waitingTotal} in line, place kept` },
+          `is-left${hold.tone === 'amber' ? ' is-amber' : ''}`,
+          hold.label,
+          hold.label,
+          hold.icon,
+          true
+        );
         return;
       }
       pushRow(e, pos <= cap ? 'is-next' : '', `#${pos}`, e?.queuedAt ? S.timeAgo(e.queuedAt) : '', '', true);
     });
-    for (const e of leftOut) {
-      pushRow(e, 'is-left', 'Left out', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '', 'relLeft');
-    }
+    leftOut.forEach((e, i) => {
+      pushRow(e, 'is-left', 'Left out', e?.leftOutAt ? S.timeAgo(e.leftOutAt) : '', 'relLeft', false, leftOutMarks[i]);
+    });
     for (const e of stale) {
       const h = Number(e?.quietHours) || 0;
       const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
@@ -269,18 +276,14 @@
     if (asideCount) subParts.push(`${asideCount} check${asideCount > 1 ? 's' : ''} set aside`);
     if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
     else if (leftOut.length) {
-      const waits = leftOut.map((e) => formatWait(e)).filter(Boolean);
-      const vers = waits.length === leftOut.length
-        ? [...new Set(leftOut.map((e) => {
-            const v = String(e?.waitBatchVer || '').trim();
-            return v === 'batch' ? 'batch' : v.replace(/^v/i, '').trim();
-          }))]
-        : [];
+      // Every left-out change waits for a batch: say which, in the host's words ("wakes after v1"); several waiting on
+      // one batch read "after v1" (the host's `after`), whatever each does once it ends.
+      const waits = leftOutMarks.filter((m) => m?.kind === 'wait');
+      const afters = [...new Set(waits.map((m) => m.after || ''))];
       if (leftOut.length === 1 && waits.length === 1) {
         subParts.push(`1 left out (${waits[0].label.toLowerCase()})`);
-      } else if (waits.length === leftOut.length && vers.length === 1 && vers[0]) {
-        const afterTxt = vers[0] === 'batch' ? 'after batch' : `after v${vers[0]}`;
-        subParts.push(`${leftOut.length} left out (${afterTxt})`);
+      } else if (waits.length === leftOut.length && afters.length === 1 && afters[0]) {
+        subParts.push(`${leftOut.length} left out (after ${afters[0]})`);
       } else {
         subParts.push(`${leftOut.length} left out`);
       }

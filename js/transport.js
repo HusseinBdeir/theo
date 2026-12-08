@@ -1614,6 +1614,19 @@
     const fleetStopwatch = pickFleetReleaseStopwatch(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
+    // v155.26.0: a row's words beyond its place (No ticket, Held, Wakes after v...) come from its host on each entry
+    // (`mark`) and the app holds no copy of them. Between two current copies of the same line (dated within a minute of
+    // each other by the room), the one whose host decided the words (`entryMarks`) is shown, so a PC still on older code
+    // does not blank them. Never more than that: a copy kept here from an earlier full state can be far older than
+    // its `offline` flag says (red-team 2026-12-08), and a newer line always wins over words.
+    const RELEASE_MARKS_TIE_MS = 60000;
+    const releaseQueuePrefersMarks = (cand, best) =>
+      Boolean(cand && best) &&
+      !cand.offline &&
+      !best.offline &&
+      cand.entryMarks === 1 &&
+      best.entryMarks !== 1 &&
+      Math.abs(Number(cand.changedAt || 0) - Number(best.changedAt || 0)) <= RELEASE_MARKS_TIE_MS;
     for (const [devId, snap] of entries) {
       maxGeneratedAt = Math.max(maxGeneratedAt, Number(snap?.generatedAt || 0));
       if (snap && 'releaseQueue' in snap && fleetDevicesMap.get(devId)?.online !== false) {
@@ -1622,7 +1635,9 @@
             if (le?.id && le.wakeState && !leftOutWakeMeta.has(le.id)) {
               leftOutWakeMeta.set(le.id, {
                 wakeState: le.wakeState,
-                wakeDeviceId: le.wakeDeviceId || devId
+                wakeDeviceId: le.wakeDeviceId || devId,
+                // v155.26.0: the words for that wake, as decided by the host that knows it (theo-hub releaseEntryMark).
+                mark: le.mark && typeof le.mark === 'object' && le.mark.kind === 'wake' ? le.mark : null
               });
             }
           }
@@ -1636,7 +1651,10 @@
           (!snap.releaseQueue?.lock || snap.releaseQueue.lock.expired || snap.releaseQueue.lock.stuck) &&
           Boolean(snap.releaseQueue?.driverBlocked) &&
           !bestReleaseQueue.driverBlocked;
-        if (candRank > bestRank || tiePrefersBlocked) {
+        const cand = snap.releaseQueue;
+        const keepForMarks = releaseQueuePrefersMarks(bestReleaseQueue, cand);
+        const takeForMarks = releaseQueuePrefersMarks(cand, bestReleaseQueue);
+        if (takeForMarks || (!keepForMarks && (candRank > bestRank || tiePrefersBlocked))) {
           bestReleaseQueue = snap.releaseQueue;
           bestReleaseQueueDevId = devId;
         }
@@ -1852,16 +1870,16 @@
                 const meta = le?.id ? leftOutWakeMeta.get(le.id) : null;
                 if (!meta) return le;
                 const nextWakeState = le.wakeState || meta.wakeState;
-                const base = nextWakeState
-                  ? (() => {
-                      const { waitBatchVer: _wbv, waitBatchKind: _wbk, ...rest } = le;
-                      return rest;
-                    })()
-                  : le;
+                // A wake state ends the batch wait, and its words go with it: this entry's own when the state is its
+                // own, else those of the host the state came from (none from a host on older code). A batch wait's
+                // words never stay beside a wake state.
+                const { waitBatchVer: _wbv, waitBatchKind: _wbk, mark: _ownMark, ...rest } = le;
+                const mark = le.wakeState ? (le.mark && le.mark.kind === 'wake' ? le.mark : null) : meta.mark;
                 return {
-                  ...base,
+                  ...rest,
                   wakeState: nextWakeState,
-                  wakeDeviceId: le.wakeDeviceId || meta.wakeDeviceId || bestReleaseQueueDevId || ''
+                  wakeDeviceId: le.wakeDeviceId || meta.wakeDeviceId || bestReleaseQueueDevId || '',
+                  ...(mark ? { mark } : {})
                 };
               })
             : []

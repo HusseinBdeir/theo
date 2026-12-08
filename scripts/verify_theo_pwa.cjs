@@ -28,12 +28,20 @@ function resolveHubReleaseMarksPath() {
 }
 const HUB_RELEASE_MARKS_PATH = resolveHubReleaseMarksPath();
 const hubReleaseMarks = require(HUB_RELEASE_MARKS_PATH);
-if (typeof hubReleaseMarks.withReleaseMarks !== 'function') {
-  throw new Error(`${HUB_RELEASE_MARKS_PATH} has no withReleaseMarks: update the theo-hub checkout`);
+if (typeof hubReleaseMarks.withReleaseMarks !== 'function' || typeof hubReleaseMarks.withReleaseEntryMarks !== 'function') {
+  throw new Error(`${HUB_RELEASE_MARKS_PATH} has no withReleaseMarks / withReleaseEntryMarks: update the theo-hub checkout`);
 }
+// v155.26.0: the line's own rows carry the host's words too (`entry.mark`: No ticket, Held, Wakes after v...), stamped
+// by withReleaseEntryMarks as theo-hub unsaved-work.js readReleaseQueueView does, so the section and Pulse checks draw
+// exactly what a host sends.
 function withHostReleaseMarks(state, nowMs = Date.now()) {
   if (!state || typeof state !== 'object') return state;
-  return { ...state, rowReleaseMarks: 1, rows: hubReleaseMarks.withReleaseMarks(state.rows, state.releaseQueue, nowMs) };
+  return {
+    ...state,
+    rowReleaseMarks: 1,
+    rows: hubReleaseMarks.withReleaseMarks(state.rows, state.releaseQueue, nowMs),
+    ...(state.releaseQueue ? { releaseQueue: hubReleaseMarks.withReleaseEntryMarks(state.releaseQueue, nowMs) } : {})
+  };
 }
 // The same stamp inside the page, for checks that build a host state there: defines window.__theoStampHostReleaseMarks.
 const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
@@ -42,7 +50,14 @@ const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
   ${fs.readFileSync(HUB_RELEASE_MARKS_PATH, 'utf8')}
   const marks = module.exports;
   window.__theoStampHostReleaseMarks = (st, nowMs) =>
-    st && typeof st === 'object' ? { ...st, rowReleaseMarks: 1, rows: marks.withReleaseMarks(st.rows, st.releaseQueue, nowMs || Date.now()) } : st;
+    st && typeof st === 'object'
+      ? {
+          ...st,
+          rowReleaseMarks: 1,
+          rows: marks.withReleaseMarks(st.rows, st.releaseQueue, nowMs || Date.now()),
+          ...(st.releaseQueue ? { releaseQueue: marks.withReleaseEntryMarks(st.releaseQueue, nowMs || Date.now()) } : {})
+        }
+      : st;
   return true;
 })()`;
 
@@ -12800,14 +12815,34 @@ async function main() {
             if (String(url).includes('/api/cmd') && init?.body) sent.push(JSON.parse(init.body));
             return origFetch(url, init);
           };
+          // v155.26.0 (red-team): a tap takes the wake state and its host words off the row at once, and a refusal puts
+          // both back. The PC's reply is held until the row has been read mid-flight.
+          const target = btns[0]?.dataset.rlRetry || '';
+          const rowSel = '#ide-sidebar-release [data-dp-key="rl:' + target + '"]';
+          const look = () => ({
+            retry: document.querySelectorAll('#ide-sidebar-release [data-rl-retry="' + target + '"]').length,
+            pill: document.querySelector(rowSel + ' .ide-rl-wake-pill')?.textContent?.trim() || ''
+          });
+          let release = null;
+          const prevQuarantine = window.__THEO_TEST_QUARANTINE_RES;
+          window.__THEO_TEST_QUARANTINE_RES = () => new Promise((res) => { release = res; });
+          const before = look();
           btns[0].click();
+          await new Promise((r) => setTimeout(r, 40));
+          const during = look();
+          if (release) release({ ok: false, error: 'refused by the test PC' });
           await new Promise((r) => setTimeout(r, 80));
+          const refused = look();
+          window.__THEO_TEST_QUARANTINE_RES = prevQuarantine;
           window.fetch = origFetch;
           const selAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
-          return { count: btns.length, pills, sent, selBefore, selAfter, xss: window.__XSS109 || 0 };
+          return { count: btns.length, pills, sent, selBefore, selAfter, before, during, refused, xss: window.__XSS109 || 0 };
         })()`);
         assert.strictEqual(desktopRetry.count, 2, 'Two leftOut items with wakeState show Retry buttons');
         assert.deepStrictEqual(desktopRetry.pills, ['Needs decision', 'Wake failed']);
+        assert.ok(desktopRetry.before.retry === 1 && desktopRetry.before.pill, `v155.26.0: the row shows its wake words and Retry (got ${JSON.stringify(desktopRetry.before)})`);
+        assert.deepStrictEqual(desktopRetry.during, { retry: 0, pill: '' }, 'v155.26.0: a Retry tap takes the wake words and Retry off the row at once');
+        assert.deepStrictEqual(desktopRetry.refused, desktopRetry.before, 'v155.26.0: a refused Retry puts the row back as it was');
         assert.strictEqual(desktopRetry.selAfter, desktopRetry.selBefore, 'Clicking Retry must not steal focus/navigate into row session');
         assert.strictEqual(desktopRetry.xss, 0, 'v109 release summary must not execute XSS');
 
@@ -13413,7 +13448,42 @@ async function main() {
             { id: 'lo-merge-1', label: 'm', leftOutAt: t0, why: 'conflict', wakeState: 'circuit_breaker', wakeDeviceId: 'host-b' }
           ]);
           const loMerged = window.__theoTestWs.getState()?.releaseQueue?.leftOut?.[0] || null;
-          return { badPillCount, sameVerSub, wakeWaitPill, wakeCardText, mixedVerSub, loMerged };
+          // v155.26.0: the wake state's words come along from the host that knows it; the batch wait's words do not stay.
+          const mergedPills = [...document.querySelectorAll('#pulse-release-line-card .ide-rl-wake-pill')].map((p) => p.textContent.trim());
+          const mergedRetry = document.querySelectorAll('#pulse-release-line-card [data-rl-retry="lo-merge-1"]').length;
+          // 5) A PC still on older code sends a newer line with no words: the line whose host decided them is shown.
+          window.__theoIngestHostState({
+            device: { id: 'host-old', name: 'host-old', online: true }, deviceId: 'host-old', deviceName: 'host-old', online: true, generatedAt: t0 + 500, rows: [],
+            releaseQueue: { v: 1, changedAt: t0 + 9000, lock: { version: '19.6.507', acquiredAt: t0 }, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [],
+              leftOut: [{ id: 'lo-merge-1', label: 'm', leftOutAt: t0, why: 'conflict', waitBatchVer: '19.6.507', waitBatchKind: 'rebase' }] }
+          }, 'host-old');
+          const preferredRq = window.__theoTestWs.getState()?.releaseQueue || null;
+          // 6) Words never lift a line Cloudflare no longer reaches over a current one.
+          window.__theoIngestHostState(window.__theoStampHostReleaseMarks({
+            device: { id: 'host-off', name: 'host-off', online: true }, deviceId: 'host-off', deviceName: 'host-off', online: true, generatedAt: t0 + 600, rows: [],
+            releaseQueue: { v: 1, offline: true, lastOkAt: t0, changedAt: t0 + 99000, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [], leftOut: [] }
+          }, t0 + 600), 'host-off');
+          const afterOffline = window.__theoTestWs.getState()?.releaseQueue?.bestReleaseQueueDeviceId || '';
+          // 7) Nor over a line more than a minute newer (a copy kept here from an earlier full state can be far older
+          // than its flags say): the newer line wins, words or not.
+          window.__theoIngestHostState({
+            device: { id: 'host-new', name: 'host-new', online: true }, deviceId: 'host-new', deviceName: 'host-new', online: true, generatedAt: t0 + 700, rows: [],
+            releaseQueue: { v: 1, changedAt: t0 + 5000 + 120000, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [], leftOut: [] }
+          }, 'host-new');
+          const afterNewer = window.__theoTestWs.getState()?.releaseQueue?.bestReleaseQueueDeviceId || '';
+          // 8) The offline guard itself: an offline line with words, 30 s newer than a current line without, loses to it.
+          const emptyRq = (changedAt, extra = {}) => ({ v: 1, changedAt, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], shipped: [], leftOut: [], ...extra });
+          window.__theoIngestHostState({
+            device: { id: 'host-u', name: 'host-u', online: true }, deviceId: 'host-u', deviceName: 'host-u', online: true, generatedAt: t0 + 800, rows: [],
+            releaseQueue: emptyRq(t0 + 300000)
+          }, 'host-u');
+          window.__theoIngestHostState(window.__theoStampHostReleaseMarks({
+            device: { id: 'host-off2', name: 'host-off2', online: true }, deviceId: 'host-off2', deviceName: 'host-off2', online: true, generatedAt: t0 + 900, rows: [],
+            releaseQueue: emptyRq(t0 + 330000, { offline: true, lastOkAt: t0 })
+          }, t0 + 900), 'host-off2');
+          const offlineGuard = window.__theoTestWs.getState()?.releaseQueue?.bestReleaseQueueDeviceId || '';
+          return { badPillCount, sameVerSub, wakeWaitPill, wakeCardText, mixedVerSub, loMerged, mergedPills, mergedRetry,
+            preferredDev: preferredRq?.bestReleaseQueueDeviceId || '', preferredMarks: preferredRq?.entryMarks || 0, afterOffline, afterNewer, offlineGuard };
         })()`);
         assert.strictEqual(v123Extra.badPillCount, 0, 'v123: bare "v" / whitespace waitBatchVer must not render wait pills');
         assert.ok(v123Extra.sameVerSub.includes('2 left out (after v19.6.507)'), `v123: same-version multi-row Pulse subtitle (got "${v123Extra.sameVerSub}")`);
@@ -13423,6 +13493,21 @@ async function main() {
         assert.strictEqual(v123Extra.loMerged?.wakeState, 'circuit_breaker', 'v123: peer wakeState overrides bestReleaseQueue waitBatchVer');
         assert.strictEqual(v123Extra.loMerged?.waitBatchVer, undefined, 'v123: waitBatchVer stripped when peer wakeState wins');
         assert.strictEqual(v123Extra.loMerged?.waitBatchKind, undefined, 'v123: waitBatchKind stripped when peer wakeState wins');
+        assert.deepStrictEqual([v123Extra.loMerged?.mark?.kind, v123Extra.loMerged?.mark?.label], ['wake', 'Loop paused'], "v155.26.0: the peer's words for its wake state come with it");
+        assert.ok(v123Extra.mergedPills.includes('Loop paused') && !v123Extra.mergedPills.some((t) => /after/.test(t)) && v123Extra.mergedRetry === 1,
+          `v155.26.0: the merged row reads the wake state with Retry, not the batch wait (got ${JSON.stringify(v123Extra.mergedPills)})`);
+        assert.deepStrictEqual([v123Extra.preferredDev, v123Extra.preferredMarks], ['host-a', 1], 'v155.26.0: a line whose host decided its words beats a copy from older code dated within a minute');
+        assert.strictEqual(v123Extra.afterOffline, 'host-a', 'v155.26.0: an offline line with words never beats a current one');
+        assert.strictEqual(v123Extra.afterNewer, 'host-new', 'v155.26.0: a line more than a minute newer wins over words (red-team: a kept copy may be stale)');
+        assert.strictEqual(v123Extra.offlineGuard, 'host-u', 'v155.26.0: words never lift an offline line over a current one dated within the minute');
+        // v155.26.0 (owner 2026-12-08: "release line section rows decided by the host too"): the app holds none of the
+        // line's words; theo-hub compat/release-marks.cjs releaseEntryMark decides them and the app draws `entry.mark`.
+        for (const file of ['js/sidebar.js', 'js/views.js', 'js/app.js', 'js/transport.js']) {
+          const src = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+          for (const words of ['No entry ticket', 'Auto-wake paused', 'Auto-wake unconfirmed', 'before auto-', "'Needs decision'", "'Wake failed'", "'Loop paused'", "'No ticket'", "label: 'Held'", 'formatReleaseWakeBadge', 'formatReleaseLeftOutWait', 'formatReleaseWaitHold', 'waitBatchVer).trim']) {
+            assert.ok(!src.includes(words), `v155.26.0: ${file} holds no copy of the release line's words (${words})`);
+          }
+        }
 
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, stopwatch after Live while the speed check runs, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
