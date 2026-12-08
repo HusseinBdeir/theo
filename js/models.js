@@ -1238,6 +1238,13 @@
           .forEach((k) => delete S.prefs.threadModelConfig[k]);
       }
     }
+    if (isNewDraft && (provider === 'claude' || provider === 'antigravity')) {
+      const nextCompMode = cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      if (S.prefs.composerMode !== nextCompMode) {
+        S.prefs.composerMode = nextCompMode;
+        S.updateComposerModePills?.();
+      }
+    }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
 
     const updatedCfg = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);

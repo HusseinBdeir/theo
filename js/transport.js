@@ -3251,6 +3251,7 @@
       const cleanOptEditText = optEditMsg
         ? String(optEditMsg.text || '')
             .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+            .replace(/\r?\n*\[Referenced Session Context\]:[\s\S]*$/i, '')
             .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
             .trim()
         : '';
@@ -3260,6 +3261,7 @@
             if (!rm || rm.role !== 'user' || rIdx < optEditCutIdx) return false;
             const rClean = String(rm.text || '')
               .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+              .replace(/\r?\n*\[Referenced Session Context\]:[\s\S]*$/i, '')
               .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
               .trim();
             return Boolean(cleanOptEditText) && rClean === cleanOptEditText;
@@ -3296,12 +3298,14 @@
           if (now - optAt >= 45000) return false;
           const cleanOptText = String(m.text || '')
             .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+            .replace(/\r?\n*\[Referenced Session Context\]:[\s\S]*$/i, '')
             .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
             .trim();
           const matchedRemoteUser = remoteMsgs.some((rm) => {
             if (!rm || rm.role !== 'user') return false;
             const rTxt = String(rm.text || '')
               .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+              .replace(/\r?\n*\[Referenced Session Context\]:[\s\S]*$/i, '')
               .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
               .trim();
             if (!cleanOptText) return false;

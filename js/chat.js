@@ -1529,13 +1529,18 @@
     }
     if (!text) return '';
     if (/^\/compact\b/i.test(text) && text.length <= 24) return '/compact';
+    const REF_CTX_TAIL_RE = /(?:^|\r?\n)\[Referenced Session Context\]:\s*[\s\S]*?(?=\r?\n+\[Attached Files saved on workstation\]:|$)/i;
     const ctxMatch = text.match(/^\[LIVE WORKSTATION CONTEXT(?:\s*[—-]\s*([^\]]+))?\]\s*\r?\n([\s\S]*?)(?:\r?\n\s*\r?\n|$)/i);
     if (ctxMatch) {
       text = text.slice(ctxMatch[0].length).trim();
     }
-    const attachMatch = text.match(/\r?\n*\[Attached Files saved on workstation\]:\s*((?:\r?\n\s*-\s*[^\r\n]+)+)\s*$/i);
+    const refCtxMatch = text.match(REF_CTX_TAIL_RE);
+    if (refCtxMatch) {
+      text = (text.slice(0, refCtxMatch.index) + text.slice(refCtxMatch.index + refCtxMatch[0].length)).trim();
+    }
+    const attachMatch = text.match(/\r?\n*\[Attached Files saved on workstation\]:\s*([\s\S]*?)\s*$/i);
     if (attachMatch) {
-      text = text.slice(0, text.length - attachMatch[0].length).trim();
+      text = text.slice(0, attachMatch.index).trim();
     }
     return text.replace(/\s+/g, ' ').trim() || 'Workstation context prompt';
   }
@@ -1567,14 +1572,28 @@
       text = text.slice(ctxMatch[0].length).trim();
     }
 
+    let refCtxBody = '';
+    const refCtxRe = /(?:^|\r?\n)\[Referenced Session Context\]:\s*([\s\S]*?)(?=\r?\n+\[Attached Files saved on workstation\]:|$)/i;
+    const refCtxMatch = text.match(refCtxRe);
+    if (refCtxMatch) {
+      refCtxBody = String(refCtxMatch[1] || '').trim();
+      text = (text.slice(0, refCtxMatch.index) + text.slice(refCtxMatch.index + refCtxMatch[0].length)).trim();
+    }
+
     const attachedFiles = [];
     let rawAttachBlock = '';
-    const attachMatch = text.match(/\r?\n*\[Attached Files saved on workstation\]:\s*((?:\r?\n\s*-\s*[^\r\n]+)+)\s*$/i);
+    const attachMatch = text.match(/\r?\n*\[Attached Files saved on workstation\]:\s*([\s\S]*?)\s*$/i);
     if (attachMatch) {
       rawAttachBlock = attachMatch[0].trim();
       const rawList = String(attachMatch[1] || '').split(/\r?\n/);
+      let inFence = false;
       for (const line of rawList) {
-        const mFile = line.match(/^\s*-\s*([^:]+):\s*['"]?([^'"]+)['"]?\s*$/);
+        if (/^\s*```/.test(line)) {
+          inFence = !inFence;
+          continue;
+        }
+        if (inFence) continue;
+        const mFile = line.match(/^\s*-\s*([^:]+):\s*['"`]?([^'"`]+?)['"`]?\s*$/);
         if (mFile) {
           attachedFiles.push({
             name: mFile[1].trim(),
@@ -1582,7 +1601,7 @@
           });
         }
       }
-      text = text.slice(0, text.length - attachMatch[0].length).trim();
+      text = text.slice(0, attachMatch.index).trim();
     }
 
     const ctxKey = `${turnIdKey}:userctx`;
@@ -1594,6 +1613,18 @@
             <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
           </summary>
           <div class="user-ctx-body mono">${S.esc(ctxBody)}</div>
+        </details>`
+      : '';
+
+    const refCtxKey = `${turnIdKey}:refctx`;
+    const isRefCtxOpen = Boolean(savedOpenMap && savedOpenMap.get(refCtxKey) === true);
+    const refCtxHtml = refCtxBody
+      ? `<details class="user-ctx-chip" data-chat-detail-key="${S.esc(refCtxKey)}" data-rendered-open="${isRefCtxOpen ? '1' : '0'}"${isRefCtxOpen ? ' open' : ''}>
+          <summary class="user-ctx-summary">
+            <span>Referenced Session Context</span>
+            <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
+          </summary>
+          <div class="user-ctx-body mono">${S.esc(refCtxBody)}</div>
         </details>`
       : '';
 
@@ -1610,6 +1641,7 @@
       ${text ? `<div class="turn-text md-rich">${formatUserTurnMarkdown(text)}</div>` : ''}
       ${attachHtml}
       ${ctxHtml}
+      ${refCtxHtml}
     `;
     return {
       isCompactCmd: false,
@@ -1618,6 +1650,7 @@
       attachedFiles,
       attachHtml,
       ctxHtml,
+      refCtxHtml,
       tsMs,
       relTime,
       innerHtml
@@ -5914,6 +5947,7 @@
   // so a fill can only land in the draft it was started for.
   let phaseHandoffGen = 0;
   let composerDraftSaveTimer = 0;
+  let newDraftSavedLink = { parentId: '', groupId: '' };
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
   // Unsent-draft mark (v147): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
@@ -6027,12 +6061,73 @@
     if (!saved) return null;
     const entry = {
       text: String(saved.text || ''),
-      atts: Array.isArray(saved.refs) ? saved.refs.map((r) => ({ ...r })) : []
+      atts: Array.isArray(saved.refs) ? saved.refs.map((r) => ({ ...r })) : [],
+      ...(key === COMPOSER_DRAFT_NEW_KEY && saved.parentId ? { parentId: String(saved.parentId).trim() } : {}),
+      ...(key === COMPOSER_DRAFT_NEW_KEY && saved.groupId ? { groupId: String(saved.groupId).trim() } : {})
     };
+    if (key === COMPOSER_DRAFT_NEW_KEY && (entry.parentId || entry.groupId)) {
+      newDraftSavedLink = { parentId: entry.parentId || '', groupId: entry.groupId || '' };
+    }
     composerDraftMemByKey.set(key, entry);
     trimComposerDraftMemory();
     noteComposerDraftMarksChanged();
     return entry;
+  }
+
+  function setSavedNewDraftLinkMeta(parentId = '', groupId = '') {
+    const cleanPid = String(parentId || '').trim();
+    const cleanGid = String(groupId || '').trim();
+    newDraftSavedLink = { parentId: cleanPid, groupId: cleanGid };
+    const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
+    if (mem) {
+      mem.parentId = cleanPid;
+      mem.groupId = cleanGid;
+    }
+    try {
+      const store = readComposerDraftStore();
+      const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
+      if (prev && (prev.text?.trim() || (prev.refs && prev.refs.length))) {
+        if (cleanPid) prev.parentId = cleanPid;
+        else delete prev.parentId;
+        if (cleanGid) prev.groupId = cleanGid;
+        else delete prev.groupId;
+        S.saveJson(COMPOSER_DRAFTS_KEY, store);
+      }
+    } catch {}
+  }
+
+  function clearSavedNewDraftLinkMeta({ keepGroup = false } = {}) {
+    newDraftSavedLink = {
+      parentId: '',
+      groupId: keepGroup ? String(newDraftSavedLink.groupId || '').trim() : ''
+    };
+    const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
+    if (mem) {
+      mem.parentId = '';
+      if (!keepGroup) mem.groupId = '';
+    }
+    try {
+      const store = readComposerDraftStore();
+      const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
+      if (prev) {
+        delete prev.parentId;
+        if (!keepGroup) delete prev.groupId;
+        S.saveJson(COMPOSER_DRAFTS_KEY, store);
+      }
+    } catch {}
+  }
+
+  function getSavedNewDraftLinkMeta() {
+    const inp = S.$('composer-input');
+    const isLiveNew = Boolean(inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY);
+    const entry = readComposerDraftEntry(COMPOSER_DRAFT_NEW_KEY);
+    const liveHasContent = isLiveNew && Boolean(String(inp.value || '').trim() || composerAttachments.length);
+    const storedHasContent = Boolean(entry && (String(entry.text || '').trim() || (entry.atts && entry.atts.length)));
+    return {
+      hasContent: liveHasContent || storedHasContent,
+      parentId: String(entry?.parentId || newDraftSavedLink.parentId || '').trim(),
+      groupId: String(entry?.groupId || newDraftSavedLink.groupId || '').trim()
+    };
   }
 
   // Saves one session's draft in memory at full size (an empty draft is kept as an empty entry, so a stale stored
@@ -6041,8 +6136,24 @@
     if (!key) return;
     const fullText = String(text || '');
     const fullAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
+    const hasDraftBody = Boolean(fullText.trim() || fullAtts.length);
+    const isNewKey = key === COMPOSER_DRAFT_NEW_KEY;
+    const effPid = isNewKey && hasDraftBody
+      ? String((S.isNewSessionMode?.() && S.prefs?.newSessionParentId) || newDraftSavedLink.parentId || '').trim()
+      : '';
+    const effGid = isNewKey && hasDraftBody
+      ? String((S.isNewSessionMode?.() && S.prefs?.newSessionGroupId) || newDraftSavedLink.groupId || '').trim()
+      : '';
+    if (isNewKey && hasDraftBody) {
+      newDraftSavedLink = { parentId: effPid, groupId: effGid };
+    }
     composerDraftMemByKey.delete(key);
-    composerDraftMemByKey.set(key, { text: fullText, atts: fullAtts.slice() });
+    composerDraftMemByKey.set(key, {
+      text: fullText,
+      atts: fullAtts.slice(),
+      ...(effPid ? { parentId: effPid } : {}),
+      ...(effGid ? { groupId: effGid } : {})
+    });
     trimComposerDraftMemory();
     try {
       const store = readComposerDraftStore();
@@ -6050,8 +6161,22 @@
       const refs = lightComposerAttachmentRefs(fullAtts);
       const prev = store.items[key] || null;
       if (cleanText.trim() || refs.length) {
-        if (prev && prev.text === cleanText && JSON.stringify(prev.refs || []) === JSON.stringify(refs)) return;
-        store.items[key] = { text: cleanText, refs, at: Date.now() };
+        if (
+          prev &&
+          prev.text === cleanText &&
+          JSON.stringify(prev.refs || []) === JSON.stringify(refs) &&
+          String(prev.parentId || '') === effPid &&
+          String(prev.groupId || '') === effGid
+        ) {
+          return;
+        }
+        store.items[key] = {
+          text: cleanText,
+          refs,
+          ...(effPid ? { parentId: effPid } : {}),
+          ...(effGid ? { groupId: effGid } : {}),
+          at: Date.now()
+        };
       } else {
         if (!prev) return;
         delete store.items[key];
@@ -6112,6 +6237,17 @@
     const inp = S.$('composer-input');
     if (!inp) return false;
     const key = currentComposerDraftKey();
+    if (
+      key === COMPOSER_DRAFT_NEW_KEY &&
+      S.isNewSessionMode?.() &&
+      !newDraftSavedLink.parentId &&
+      S.prefs?.newSessionParentId
+    ) {
+      newDraftSavedLink = {
+        parentId: String(S.prefs.newSessionParentId || '').trim(),
+        groupId: String(S.prefs.newSessionGroupId || '').trim()
+      };
+    }
     if (composerDraftBoundKey === key) {
       if (inp.dataset.draftResizePending === '1' && inp.scrollHeight > 0) resizeComposerInput(inp);
       return false;
@@ -6157,6 +6293,9 @@
     if (!key) return;
     clearTimeout(composerDraftSaveTimer);
     composerDraftSaveTimer = 0;
+    if (key === COMPOSER_DRAFT_NEW_KEY) {
+      newDraftSavedLink = { parentId: '', groupId: '' };
+    }
     writeComposerDraftEntry(key, '', []);
     if (key === composerDraftBoundKey) composerDraftBoundSig = composerDraftSig('', []);
   }
@@ -6418,7 +6557,8 @@
     const pop = S.$('composer-slash-popover');
     if (pop) {
       pop.hidden = true;
-      pop.innerHTML = '';
+      if (S.domPatch?.clear) S.domPatch.clear(pop);
+      else pop.textContent = '';
     }
     slashPopoverItems = [];
     slashPopoverActiveIdx = 0;
@@ -6461,18 +6601,138 @@
       };
     }
 
-    // Inline @workspace or @file mention right before caret
-    const atMatch = before.match(/(?:^|\s)@([^\s@]*)$/);
-    if (atMatch) {
-      const tokenLen = atMatch[1].length + 1;
-      return {
-        mode: 'mention',
-        query: atMatch[1].toLowerCase(),
-        startIdx: caret - tokenLen,
-        endIdx: caret
-      };
+    // Inline @session, @workspace or @file mention right before caret (up to 4 words)
+    const atMatch = before.match(/(?:^|\s)@([^\n\r@]{0,48})$/);
+    if (atMatch && !atMatch[1].includes('](')) {
+      const rawQ = atMatch[1];
+      const words = rawQ.trim().split(/\s+/).filter(Boolean);
+      if (words.length <= 4) {
+        const atIdx = before.lastIndexOf('@');
+        return {
+          mode: 'mention',
+          query: rawQ.toLowerCase(),
+          rawQuery: rawQ,
+          hasSpaces: /\s/.test(rawQ),
+          startIdx: atIdx,
+          endIdx: caret
+        };
+      }
     }
     return null;
+  }
+
+  function buildComposerSessionMentionCandidates(rawQuery = '') {
+    const allRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const groupMap = new Map();
+    for (const g of Array.isArray(S.appState?.groups) ? S.appState.groups : []) {
+      if (g && g.id) groupMap.set(String(g.id), String(g.name || g.id));
+    }
+    const isNew = Boolean(S.isNewSessionMode?.());
+    const curTid = isNew ? '' : String(S.prefs?.selectedThreadId || '').trim();
+    const curRow = curTid ? allRows.find((r) => r && r.id === curTid) || null : null;
+    const rawRefPid = isNew
+      ? String(S.prefs?.newSessionParentId || '').trim()
+      : String(curRow?.parentId || curTid || '').trim();
+    const activeRootId = rawRefPid
+      ? S.getEffectiveParentIdOrSelf?.(rawRefPid, allRows) || rawRefPid
+      : '';
+    const activeGroup = isNew
+      ? String(S.prefs?.newSessionGroupId || '').trim()
+      : String(curRow?.group || '').trim();
+
+    const qClean = String(rawQuery || '').toLowerCase().trim();
+    const qTokens = qClean ? qClean.split(/\s+/).filter(Boolean) : [];
+    const seenIds = new Set();
+    const pool = [];
+    const nowMs = Date.now();
+
+    for (const r of allRows) {
+      if (!r || !r.id || r.archived || r.draft || S.isDraftSessionId?.(r.id)) continue;
+      const rid = String(r.id).trim();
+      if (!rid || seenIds.has(rid)) continue;
+      if (!isNew && curTid && rid === curTid) continue;
+      seenIds.add(rid);
+
+      const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+      const title = String(r.title || 'Session').replace(/\s+/g, ' ').trim();
+      const groupName = r.groupName || (r.group ? groupMap.get(String(r.group)) || String(r.group) : '');
+      const folder = String(r.folder || r.workspaceLabel || '').trim();
+      const provWords = /*parity:cross_session_context_reader*/ prov === 'claude' ? 'claude code opus sonnet' : 'antigravity agy gemini carbon';
+      const hay = `${title} ${rid} ${groupName} ${folder} ${r.branch || ''} ${provWords} ${r.model || ''}`.toLowerCase();
+      if (qTokens.length && !qTokens.every((t) => hay.includes(t))) continue;
+
+      pool.push({ r, rid, prov, title, groupName, folder });
+    }
+
+    const freqOrdered = S.rankByFreq(pool, 'threads', (x) => x.rid, () => 0);
+    const freqRankById = new Map();
+    freqOrdered.forEach((x, i) => freqRankById.set(x.rid, i));
+
+    const scored = pool.map((x) => {
+      const { r, rid, prov, title, groupName, folder } = x;
+      const rowRootId = S.getEffectiveParentIdOrSelf?.(rid, allRows) || rid;
+      const isLive = Boolean(
+        r.running ||
+          r.streaming ||
+          r.waitingApproval ||
+          r.pendingQuestion ||
+          r.status === 'working' ||
+          r.status === 'running' ||
+          r.status === 'waiting'
+      );
+      const rawTs = Number(r.lastWorkedAt || r.updatedAt || 0);
+      const tsMs = rawTs > 0 && rawTs < 1e11 ? rawTs * 1000 : rawTs;
+      const ageMs = tsMs > 0 ? Math.max(0, nowMs - tsMs) : Infinity;
+
+      let score = 0;
+      if (activeRootId && rowRootId === activeRootId) score += 65;
+      if (isLive) score += 38;
+      if (activeGroup && r.group && String(r.group) === activeGroup) score += 28;
+      if (r.pinned) score += 16;
+      if (ageMs < 30 * 60000) score += 32;
+      else if (ageMs < 6 * 3600000) score += 24;
+      else if (ageMs < 24 * 3600000) score += 16;
+      else if (ageMs < 7 * 86400000) score += 8;
+
+      const fIdx = freqRankById.has(rid) ? freqRankById.get(rid) : pool.length;
+      score += Math.max(0, 24 - fIdx * 2);
+
+      const titleLow = title.toLowerCase();
+      if (qClean) {
+        if (titleLow.startsWith(qClean) || rid.toLowerCase().startsWith(qClean)) score += 35;
+        else if (titleLow.includes(qClean)) score += 15;
+      }
+
+      const safeTitle = title.replace(/\[/g, '(').replace(/\]/g, ')').slice(0, 64) || 'Session';
+      const ageStr = tsMs > 0 && typeof S.timeAgo === 'function' ? S.timeAgo(tsMs) : '';
+      const desc = [
+        prov === 'claude' ? 'Claude' : 'Antigravity',
+        isLive ? 'Live' : '',
+        groupName || folder,
+        ageStr
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      return {
+        id: `sess:${rid}`,
+        sessionId: rid,
+        freqKey: rid,
+        provider: prov,
+        badge: /*parity:cross_session_context_reader*/ prov === 'claude' ? 'C' : 'A',
+        isLive,
+        label: safeTitle,
+        safeTitle,
+        desc,
+        kind: 'mention-session',
+        section: 'sessions',
+        _score: score,
+        _tsMs: tsMs
+      };
+    });
+
+    scored.sort((a, b) => b._score - a._score || b._tsMs - a._tsMs);
+    return scored;
   }
 
   function updateComposerSlashPopover() {
@@ -6500,20 +6760,23 @@
         .concat(S.rankByFreq(rest, 'commands', (c) => c.id, (c) => c.baseWeight))
         .slice(0, 8);
     } else if (trig.mode === 'mention') {
-      const q = trig.query;
-      const candidates = [];
+      const q = trig.query.trim();
+      const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const sessionCandidates = buildComposerSessionMentionCandidates(trig.rawQuery || q);
+      const wsCandidates = [];
       const seenKeys = new Set();
       for (const w of S.appState?.workspaces || []) {
         if (!w || !w.name) continue;
         const key = String(w.name);
         if (seenKeys.has(key.toLowerCase())) continue;
         seenKeys.add(key.toLowerCase());
-        candidates.push({
+        wsCandidates.push({
           id: `ws:${key}`,
           freqKey: key,
           label: `@${key}`,
           desc: `${w.group || 'Workspace'} · ⎇ ${w.branch || 'main'}${w.dirtyCount ? ` · ${w.dirtyCount} modified` : ''}`,
           kind: 'mention-repo',
+          section: 'workspaces',
           attachName: `[${key}]`,
           repoPath: w.path || key,
           repoPrefix: key,
@@ -6528,12 +6791,13 @@
             const fKey = `${key}/${fp}`;
             if (seenKeys.has(fKey.toLowerCase())) continue;
             seenKeys.add(fKey.toLowerCase());
-            candidates.push({
+            wsCandidates.push({
               id: `file:${fKey}`,
               freqKey: fKey,
               label: `@${fp}`,
               desc: `${key} · Modified file`,
               kind: 'mention-file',
+              section: 'workspaces',
               attachName: fKey,
               repoPath: fKey,
               baseWeight: 35
@@ -6548,12 +6812,13 @@
             const fp = String(tc?.relPath || String(tc?.file || '').split('#')[0] || '').trim();
             if (!fp || seenKeys.has(fp.toLowerCase())) continue;
             seenKeys.add(fp.toLowerCase());
-            candidates.push({
+            wsCandidates.push({
               id: `tfile:${fp}`,
               freqKey: fp,
               label: `@${fp}`,
               desc: 'Session touched file',
               kind: 'mention-file',
+              section: 'workspaces',
               attachName: fp,
               repoPath: fp,
               baseWeight: 42
@@ -6561,26 +6826,38 @@
           }
         }
       }
-      const matches = candidates.filter(
-        (m) =>
-          !q ||
-          m.freqKey.toLowerCase().includes(q) ||
-          m.label.toLowerCase().includes(q) ||
-          m.desc.toLowerCase().includes(q)
-      );
-      const exact = q
-        ? matches.filter(
+      const wsMatches = wsCandidates.filter((m) => {
+        if (!qTokens.length) return true;
+        const hay = `${m.freqKey} ${m.label} ${m.desc}`.toLowerCase();
+        return qTokens.every((t) => hay.includes(t));
+      });
+      const exactWs = q
+        ? wsMatches.filter(
             (m) => m.freqKey.toLowerCase() === q || m.label.slice(1).toLowerCase() === q
           )
         : [];
-      const rest = q
-        ? matches.filter(
+      const restWs = q
+        ? wsMatches.filter(
             (m) => m.freqKey.toLowerCase() !== q && m.label.slice(1).toLowerCase() !== q
           )
-        : matches;
-      items = exact
-        .concat(S.rankByFreq(rest, 'repos', (m) => m.freqKey, (m) => m.baseWeight))
-        .slice(0, 8);
+        : wsMatches;
+      const rankedWs = exactWs.concat(
+        S.rankByFreq(restWs, 'repos', (m) => m.freqKey, (m) => m.baseWeight)
+      );
+      const hasSess = sessionCandidates.length > 0;
+      const hasWs = rankedWs.length > 0;
+      const topSessions = hasSess ? sessionCandidates.slice(0, hasWs ? 5 : 8) : [];
+      const topWs = hasWs ? rankedWs.slice(0, hasSess ? 4 : 8) : [];
+      const freqMap = S.prefs?.freqUsage || {};
+      const topSessFreq = topSessions.reduce(
+        (m, x) => Math.max(m, Number(freqMap.threads?.[x.sessionId] || 0)),
+        0
+      );
+      const topWsFreq = topWs.reduce(
+        (m, x) => Math.max(m, Number(freqMap.repos?.[x.freqKey] || 0)),
+        0
+      );
+      items = topWsFreq > topSessFreq ? topWs.concat(topSessions) : topSessions.concat(topWs);
     }
 
     if (!items.length) {
@@ -6596,16 +6873,24 @@
 
     closeComposerPlusMenu();
     pop.hidden = false;
-    pop.innerHTML = items
-      .map(
-        (it, idx) => `
-          <button type="button" class="slash-pop-item${idx === slashPopoverActiveIdx ? ' active' : ''}" role="option" aria-selected="${idx === slashPopoverActiveIdx}" data-slash-pick="${idx}">
-            <span class="slash-pop-lbl mono">${S.esc(it.label)}</span>
-            <span class="slash-pop-desc">${S.esc(it.desc)}</span>
-          </button>
-        `
-      )
+    let lastSection = '';
+    const html = items
+      .map((it, idx) => {
+        let secHtml = '';
+        if (trig.mode === 'mention' && it.section && it.section !== lastSection) {
+          lastSection = it.section;
+          const secLabel = it.section === 'sessions' ? 'Sessions' : 'Workspaces & Files';
+          secHtml = `<div class="slash-pop-sec" role="presentation">${secLabel}</div>`;
+        }
+        const isAct = idx === slashPopoverActiveIdx;
+        if (it.kind === 'mention-session') {
+          return `${secHtml}<button type="button" class="slash-pop-item is-session${isAct ? ' active' : ''}" role="option" aria-selected="${isAct}" data-slash-pick="${idx}"><span class="slash-pop-prov is-${it.provider}${it.isLive ? ' is-live' : ''}">${S.esc(it.badge)}</span><span class="slash-pop-lbl">${S.esc(it.label)}</span><span class="slash-pop-desc">${S.esc(it.desc)}</span></button>`;
+        }
+        return `${secHtml}<button type="button" class="slash-pop-item${isAct ? ' active' : ''}" role="option" aria-selected="${isAct}" data-slash-pick="${idx}"><span class="slash-pop-lbl mono">${S.esc(it.label)}</span><span class="slash-pop-desc">${S.esc(it.desc)}</span></button>`;
+      })
       .join('');
+    if (S.domPatch?.setHtml) S.domPatch.setHtml(pop, html);
+    else pop.textContent = '';
     syncComposerPromptSuggestions();
   }
 
@@ -6646,16 +6931,21 @@
       } else if (item.act === 'recommend') {
         openComposerRecommendCard({ source: 'slash' });
       } else if (item.act === 'new-agy' || item.act === 'new-claude') {
-        // Text and files typed with the command are meant for the new session: they leave this session's draft
-        // and go in front of whatever the new-session box already holds.
-        const carryText = String(inp.value || '');
-        const carryAtts = composerAttachments.slice();
-        inp.value = '';
-        composerAttachments = [];
-        renderComposerAttachments();
+        const nextProv = item.act === 'new-claude' ? 'claude' : 'antigravity';
         S.activeOpusRouteWorkload = '';
-        S.enterNewSessionMode(item.act === 'new-claude' ? 'claude' : 'antigravity');
-        mergeIntoComposerDraft(currentComposerDraftKey(), carryText, carryAtts);
+        if (S.isNewSessionMode?.()) {
+          S.enterNewSessionMode(nextProv);
+        } else {
+          // Text and files typed with the command are meant for the new session: they leave this session's draft
+          // and go in front of whatever the new-session box already holds.
+          const carryText = String(inp.value || '');
+          const carryAtts = composerAttachments.slice();
+          inp.value = '';
+          composerAttachments = [];
+          renderComposerAttachments();
+          S.enterNewSessionMode(nextProv);
+          mergeIntoComposerDraft(currentComposerDraftKey(), carryText, carryAtts);
+        }
       } else if (item.act === 'opus-audit') {
         S.applyOpusWorkloadRoute('cross-check');
       } else if (item.act === 'opus-propagate') {
@@ -6693,6 +6983,21 @@
       } else if (item.act === 'theme') {
         S.applyTheme(S.prefs.theme === 'dark' ? 'light' : 'dark', true);
       }
+      return;
+    }
+
+    if (item.kind === 'mention-session') {
+      S.recordFreqUsage('threads', item.sessionId);
+      const mentionMd = `[@${item.safeTitle}](conversation://${item.sessionId}) `;
+      const cleanAfter = after.startsWith(' ') ? after.slice(1) : after;
+      const nextText = `${before}${mentionMd}${cleanAfter}`;
+      inp.value = nextText;
+      inp.focus();
+      const pos = Math.min(nextText.length, before.length + mentionMd.length);
+      inp.setSelectionRange(pos, pos);
+      resizeComposerInput(inp);
+      updateComposerActionButton();
+      scheduleComposerDraftSave();
       return;
     }
 
@@ -11665,6 +11970,9 @@
       // A draft session that got its real id while this send was in flight answers to that id now.
       const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
       if (isNew && draftId && !composerDraftAliases.has(draftId)) migrateComposerDraftKey(draftId, draftOwnerNow);
+      if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY && (prevNewSessionParentId || prevNewSessionGroupId)) {
+        setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId);
+      }
       mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
       updateComposerActionButton();
       if (isNew && draftId) {
@@ -12060,6 +12368,7 @@
       domMarkCount: 0,
       scrollPending: true
     };
+    flushComposerDraftSave();
     S.ensureEditorTabOpen?.(sid);
     S.setPinnedNav?.({ threadId: sid, provider, durationMs: 45000 });
     S.prefs.selectedThreadId = sid;
@@ -12186,6 +12495,7 @@
       S.recentResumeUntil = 0;
       S.clearChatSearchHighlight?.();
       S.clearHistoricalThreadWindow?.(sid);
+      flushComposerDraftSave();
       S.ensureEditorTabOpen?.(sid);
       S.recordFreqUsage?.('threads', sid);
       S.setPinnedNav?.({ threadId: sid, provider: prov, durationMs: 45000 });
@@ -12217,6 +12527,7 @@
       const rawTid = famUnlinkBtn.dataset.familyUnlink;
       if (rawTid === '__new__') {
         S.prefs.newSessionParentId = '';
+        clearSavedNewDraftLinkMeta({ keepGroup: true });
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         renderChatView(true);
         S.showToast?.('Detached new draft from parent plan');
@@ -12264,6 +12575,7 @@
       if (!S.isPinLocked?.()) {
         if (S.isNewSessionMode?.()) {
           S.prefs.newSessionParentId = '';
+          clearSavedNewDraftLinkMeta({ keepGroup: true });
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
           renderChatView(true);
           S.showToast?.('Detached new draft from parent plan');
@@ -13389,6 +13701,10 @@
     syncComposerDraftBinding,
     syncComposerPlaceholder,
     syncComposerQueuedStrip,
+    flushComposerDraftSave,
+    setSavedNewDraftLinkMeta,
+    clearSavedNewDraftLinkMeta,
+    getSavedNewDraftLinkMeta,
     syncComposerRecommendationUi,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,

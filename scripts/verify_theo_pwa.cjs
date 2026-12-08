@@ -29816,6 +29816,351 @@ async function main() {
       }
     }
 
+    // Adversarial #78: @session mention picker in composer (multi-word query, frequency + family/active ranking across
+    // Antigravity & Claude, zero-overflow mobile/landscape, sanitized conversation:// markdown insertion,
+    // [Referenced Session Context] user-bubble collapsing) + sticky newSessionParentId across model/provider switches.
+    {
+      const now77 = Date.now();
+      const parentId77 = '7700aaaa-0000-4000-8000-000000000001';
+      const sibId77 = '7700bbbb-0000-4000-8000-000000000002';
+      const claudeLive77 = '7700cccc-0000-4000-8000-000000000003';
+      const agyOther77 = '7700dddd-0000-4000-8000-000000000004';
+      const refTurnText77 = [
+        `Build #1 from [@Sibling (Phase 2) Compat](conversation://${sibId77})`,
+        '',
+        '[Referenced Session Context]:',
+        `- Referenced Session: ${sibId77}`,
+        '- Outcome: Completed step 1 cleanly.',
+        '',
+        '[Attached Files saved on workstation]:',
+        '- notes.txt: `C:\\tmp\\notes.txt`',
+        '```',
+        'fenced attachment preview body',
+        '```'
+      ].join('\n');
+      const state77 = {
+        generatedAt: now77,
+        device: { id: 'pc77', name: 'Desk77', role: 'host' },
+        devices: [{ id: 'pc77', name: 'Desk77', online: true, local: true, sessionCount: 4, lastSeen: now77 }],
+        providers: {
+          antigravity: { signedIn: true, accounts: [{ id: 'a1', email: 'agy1@test.local', active: true }] },
+          claude: { signedIn: true, accounts: [{ id: 'c1', email: 'cl1@test.local', active: true, pools: { weekly: { remainingPct: 80 } } }] }
+        },
+        groups: [{ id: 'theo', name: 'THEO' }],
+        workspaces: [{ id: 'ws-theo', name: 'theo', path: 'c:\\bhfirms\\theo', branch: 'main', group: 'THEO', dirtyCount: 1 }],
+        approvals: [],
+        rows: [
+          { id: parentId77, title: 'Parent Master Plan', provider: 'antigravity', group: 'theo', status: 'completed', updatedAt: Math.floor(now77 / 1000) - 900, lastWorkedAt: now77 - 900000 },
+          { id: sibId77, title: 'Sibling [Phase 2] Compat', parentId: parentId77, provider: 'claude', group: 'theo', status: 'completed', updatedAt: Math.floor(now77 / 1000) - 300, lastWorkedAt: now77 - 300000 },
+          { id: claudeLive77, title: 'Claude Live Runner Session', provider: 'claude', group: 'theo', status: 'working', running: true, updatedAt: Math.floor(now77 / 1000) - 20, lastWorkedAt: now77 - 20000 },
+          { id: agyOther77, title: 'Alphabetical Zzz Session', provider: 'antigravity', status: 'idle', updatedAt: Math.floor(now77 / 1000) - 3600, lastWorkedAt: now77 - 3600000 }
+        ]
+      };
+      const threads77 = {
+        [parentId77]: {
+          id: parentId77,
+          provider: 'antigravity',
+          title: 'Parent Master Plan',
+          messages: [
+            { id: 'u77-1', role: 'user', text: refTurnText77 },
+            { id: 'a77-1', role: 'assistant', text: 'Reviewed #1 carefully.' }
+          ]
+        }
+      };
+
+      const seed77 = async () => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await evalJs(`((snap, th) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_composer_drafts_v1');
+          const prefs = {
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: '${parentId77}',
+            lastReplyThreadId: '${parentId77}',
+            openEditorTabs: ['${parentId77}'],
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: th, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(state77)}, ${JSON.stringify(threads77)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.getElementById('composer-input'))`).catch(() => false);
+          if (ok) return true;
+        }
+        return false;
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);
+        assert.strictEqual(await seed77(), true, 'Adversarial #77 desktop seed must render');
+
+        // 1. User turn with [Referenced Session Context] + [Attached Files saved on workstation] (with fenced text)
+        //    collapses referenced context without swallowing attachments, and renders clickable conversation chip
+        const bubble77 = await evalJs(`(() => {
+          const turn = document.querySelector('#chat-stream .turn-bubble.user');
+          const det = turn?.querySelector('details.user-ctx-chip');
+          const sumText = det?.querySelector('summary')?.textContent?.trim() || '';
+          const refBody = det?.querySelector('.user-ctx-body')?.textContent || '';
+          const bodyText = turn?.querySelector('.turn-text')?.textContent || '';
+          const chip = turn?.querySelector('[data-open-conv="${sibId77}"]');
+          const attachChip = Array.from(turn?.querySelectorAll('.user-attach-chip') || []).map((el) => el.textContent.trim());
+          return {
+            hasCtxDetails: Boolean(det),
+            detailsCollapsed: Boolean(det && !det.open),
+            sumHasReferenced: sumText.includes('Referenced Session Context'),
+            refBodyNoSwallow: !refBody.includes('fenced attachment preview body') && !refBody.includes('[Attached Files saved on workstation]:'),
+            hasAttachChip: attachChip.includes('notes.txt'),
+            bodyClean: !bodyText.includes('[Referenced Session Context]:') && !bodyText.includes('Completed step 1 cleanly') && !bodyText.includes('fenced attachment preview body'),
+            hasConvChip: Boolean(chip)
+          };
+        })()`);
+        assert.deepStrictEqual(
+          bubble77,
+          { hasCtxDetails: true, detailsCollapsed: true, sumHasReferenced: true, refBodyNoSwallow: true, hasAttachChip: true, bodyClean: true, hasConvChip: true },
+          `Adversarial #77 user bubble collapse + attachment preservation: ${JSON.stringify(bubble77)}`
+        );
+
+        // 2. Typing "@" opens Sessions + Workspaces & Files sections across providers, then multi-word query filters cleanly
+        const popDesktop77 = await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.focus();
+          inp.value = 'build #1 from @';
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          const pop = document.getElementById('composer-slash-popover');
+          const secs = Array.from(pop.querySelectorAll('.slash-pop-sec')).map((el) => el.textContent.trim());
+          const sessItems = Array.from(pop.querySelectorAll('.slash-pop-item.is-session'));
+          const provs = sessItems.map((el) => el.querySelector('.slash-pop-prov')?.textContent?.trim());
+          const titles = sessItems.map((el) => el.querySelector('.slash-pop-lbl')?.textContent?.trim());
+          return {
+            open: !pop.hidden,
+            secs,
+            hasClaude: provs.includes('C'),
+            hasAgy: provs.includes('A'),
+            firstTitle: titles[0] || '',
+            overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(popDesktop77.open, true, 'Typing @ opens composer popover');
+        assert.ok(popDesktop77.secs.includes('Sessions') && popDesktop77.secs.includes('Workspaces & Files'), `Both sections shown: ${JSON.stringify(popDesktop77.secs)}`);
+        assert.ok(popDesktop77.hasClaude && popDesktop77.hasAgy, 'Both Claude and Antigravity sessions listed');
+        assert.strictEqual(popDesktop77.firstTitle, 'Sibling (Phase 2) Compat', `Same-family sibling ranked first + brackets sanitized: ${popDesktop77.firstTitle}`);
+        assert.strictEqual(popDesktop77.overflowX, 0, 'Desktop popover 0px overflow');
+
+        // Multi-word query + click selection inserts [@Title](conversation://id) and closes popover
+        const pickMulti77 = await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          inp.value = 'build #1 from @phase compat';
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          const pop = document.getElementById('composer-slash-popover');
+          const matchCount = pop.querySelectorAll('.slash-pop-item.is-session').length;
+          const firstBtn = pop.querySelector('.slash-pop-item.is-session');
+          firstBtn?.click();
+          return {
+            matchCount,
+            val: inp.value,
+            closed: pop.hidden
+          };
+        })()`);
+        assert.strictEqual(pickMulti77.matchCount, 1, 'Multi-word @phase compat narrows to matching session');
+        assert.strictEqual(
+          pickMulti77.val,
+          `build #1 from [@Sibling (Phase 2) Compat](conversation://${sibId77}) `,
+          `Sanitized markdown link inserted: ${pickMulti77.val}`
+        );
+        assert.strictEqual(pickMulti77.closed, true, 'Popover closes after pick');
+
+        // 3. Mobile 390x844 and landscape 844x390 zero-overflow checks while @session popover is open
+        for (const vp of [{ w: 390, h: 844, mob: true }, { w: 844, h: 390, mob: true }]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mob }, sessionId);
+          await new Promise((r) => setTimeout(r, 80));
+          const vpCheck = await evalJs(`(() => {
+            const inp = document.getElementById('composer-input');
+            inp.value = '@';
+            inp.setSelectionRange(1, 1);
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const pop = document.getElementById('composer-slash-popover');
+            const rect = pop.getBoundingClientRect();
+            return {
+              open: !pop.hidden,
+              overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+              popFitsWidth: rect.left >= 0 && rect.right <= window.innerWidth + 1,
+              popFitsHeight: rect.top >= 0 && rect.bottom <= window.innerHeight + 1
+            };
+          })()`);
+          assert.deepStrictEqual(
+            vpCheck,
+            { open: true, overflowX: 0, popFitsWidth: true, popFitsHeight: true },
+            `Viewport ${vp.w}x${vp.h} @session popover geometry failed: ${JSON.stringify(vpCheck)}`
+          );
+        }
+
+        // 4. Sticky newSessionParentId across [data-comp-mode], setSessionModelConfig, /opus-audit,
+        //    [data-open-conv] inspect + return to New, and explicit [data-family-unlink="__new__"]
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);
+        const stickyRes = await evalJs(`(async () => {
+          const mApi = window.__theoTestWs.getModelRecommenderApi();
+          document.querySelector('.ide-tree-row[data-ide-open-session="${parentId77}"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          // Enter linked new Claude session (e.g. + New Linked Session)
+          document.querySelector('[data-comp-mode="new-claude"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          // Link new draft to parentId77 via delegated [data-family-new-linked] click
+          const tmpLinked = document.createElement('button');
+          tmpLinked.setAttribute('data-family-new-linked', '${parentId77}');
+          tmpLinked.setAttribute('data-prov', 'claude');
+          document.body.appendChild(tmpLinked);
+          tmpLinked.click();
+          tmpLinked.remove();
+          await new Promise((r) => setTimeout(r, 80));
+          const p0 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const afterLinked = { mode: p0.composerMode, parentId: p0.newSessionParentId };
+
+          // Switch provider via pill [data-comp-mode="new-antigravity"] -> "new-claude"
+          document.querySelector('[data-comp-mode="new-antigravity"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const pAfterAgy = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
+          document.querySelector('[data-comp-mode="new-claude"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const pAfterCl = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
+
+          // Model picker switch via setSessionModelConfig
+          mApi.setSessionModelConfig({ provider: 'antigravity', modelId: 'gemini-carbon-4', effort: 'high' });
+          await new Promise((r) => setTimeout(r, 50));
+          const pAfterModel = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+
+          // Slash /opus-audit route switch
+          const inp = document.getElementById('composer-input');
+          inp.value = '/opus-audit';
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('[data-slash-pick="0"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const pAfterOpus = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
+
+          // Type draft, inspect another session via [data-open-conv], then return to New via [data-comp-mode="new-claude"]
+          inp.value = 'Draft continuing from [@Sibling](conversation://${sibId77})';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          // Inject clickable conv chip on header/stream or trigger open-conv click
+          const tmpChip = document.createElement('span');
+          tmpChip.setAttribute('data-open-conv', '${sibId77}');
+          document.body.appendChild(tmpChip);
+          tmpChip.click();
+          tmpChip.remove();
+          await new Promise((r) => setTimeout(r, 80));
+          const whileReply = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode;
+          document.getElementById('ide-editor-tabs-add')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const restoredAfterReturn = {
+            mode: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode || '',
+            parentId: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '',
+            draftText: document.getElementById('composer-input')?.value || ''
+          };
+
+          // Explicit unlink via [data-family-unlink="__new__"]
+          const tmpUnlink = document.createElement('button');
+          tmpUnlink.setAttribute('data-family-unlink', '__new__');
+          document.body.appendChild(tmpUnlink);
+          tmpUnlink.click();
+          tmpUnlink.remove();
+          await new Promise((r) => setTimeout(r, 60));
+          const afterUnlink = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
+
+          return {
+            afterLinked,
+            pAfterAgy,
+            pAfterCl,
+            pAfterModel: { mode: pAfterModel.composerMode, parentId: pAfterModel.newSessionParentId },
+            pAfterOpus,
+            whileReply,
+            restoredAfterReturn,
+            afterUnlink
+          };
+        })()`);
+
+        assert.strictEqual(stickyRes.afterLinked.parentId, parentId77, 'Linked new session sets newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterAgy, parentId77, '[data-comp-mode="new-antigravity"] preserves newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterCl, parentId77, '[data-comp-mode="new-claude"] preserves newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterModel.mode, 'new-antigravity', 'setSessionModelConfig updates composerMode');
+        assert.strictEqual(stickyRes.pAfterModel.parentId, parentId77, 'setSessionModelConfig preserves newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterOpus, parentId77, '/opus-audit preserves newSessionParentId');
+        assert.strictEqual(stickyRes.whileReply, 'reply', '[data-open-conv] enters reply mode');
+        assert.strictEqual(stickyRes.restoredAfterReturn.parentId, parentId77, 'Returning to New with unsent draft restores newSessionParentId');
+        assert.ok(stickyRes.restoredAfterReturn.draftText.includes('Draft continuing from'), 'Draft text restored alongside parentId');
+        assert.strictEqual(stickyRes.afterUnlink, '', 'Explicit [data-family-unlink="__new__"] clears newSessionParentId');
+
+        // 5. Post-reload race guard: reload directly into linked new-claude with empty box, type without waiting
+        //    for the 400ms save timer, click [data-open-conv] immediately, then return via #ide-editor-tabs-add
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_composer_drafts_v1');
+          const prefs = {
+            activeTab: 'chat',
+            composerMode: 'new-claude',
+            selectedThreadId: '__new__',
+            newSessionGroupId: 'theo',
+            newSessionParentId: '${parentId77}',
+            openEditorTabs: ['${parentId77}', '${sibId77}'],
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          return true;
+        })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.getElementById('composer-input'))`).catch(() => false);
+          if (ok) break;
+        }
+        const postReloadRace = await evalJs(`(async () => {
+          const inp = document.getElementById('composer-input');
+          inp.focus();
+          inp.value = 'Immediate draft before 400ms debounce';
+          // Do NOT wait 400ms: immediately navigate away via [data-open-conv]
+          const chip = document.createElement('span');
+          chip.setAttribute('data-open-conv', '${sibId77}');
+          document.body.appendChild(chip);
+          chip.click();
+          chip.remove();
+          await new Promise((r) => setTimeout(r, 60));
+          document.getElementById('ide-editor-tabs-add')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const prefsAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            parentId: prefsAfter.newSessionParentId || '',
+            draftText: document.getElementById('composer-input')?.value || ''
+          };
+        })()`);
+        assert.strictEqual(postReloadRace.parentId, parentId77, 'Post-reload immediate switch before 400ms timer preserves newSessionParentId');
+        assert.strictEqual(postReloadRace.draftText, 'Immediate draft before 400ms debounce', 'Post-reload draft text preserved');
+
+        console.log('[PASS] Adversarial #78: @session mention picker, frequency/family ranking, 0px desktop/mobile/landscape overflow, [Referenced Session Context] bubble collapse, post-reload race, and sticky newSessionParentId verified!');
+      } finally {
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

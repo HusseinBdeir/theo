@@ -8276,6 +8276,71 @@ details.code-step-card[open] .step-row-chev {
   text-align: right;
 }
 
+.slash-pop-sec {
+  padding: 6px 9px 2px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.slash-pop-item.is-session {
+  gap: 8px;
+}
+
+.slash-pop-prov {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.slash-pop-prov.is-claude {
+  color: var(--claude);
+  background: var(--claude-soft);
+}
+
+.slash-pop-prov.is-antigravity {
+  color: var(--agy);
+  background: var(--agy-soft);
+}
+
+.slash-pop-prov.is-live {
+  box-shadow: 0 0 0 1px var(--emerald);
+}
+
+.slash-pop-item.is-session .slash-pop-lbl {
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-pop-item.is-session .slash-pop-desc {
+  flex: 0 1 auto;
+  max-width: 44%;
+  font-size: var(--fs-xs);
+}
+
+@media (max-height: 480px) {
+  .composer-slash-popover {
+    max-height: min(200px, 48dvh);
+  }
+}
+
 #view-chat .composer-input-row textarea {
   font-size: var(--fs-lg);
   line-height: 1.45;

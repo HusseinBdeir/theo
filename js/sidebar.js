@@ -5451,8 +5451,44 @@
   }
 
   function enterNewSessionMode(provider = 'antigravity', opts = {}) {
-    // A new draft replaces the box: a phase handoff still on its way belongs to the draft it was started for (v156).
-    S.notePhaseHandoffDraftReplaced?.();
+    const wasNewMode = isNewSessionMode();
+    const explicitClearParent = Boolean(opts && opts.clearParent);
+    const hasGroups = Array.isArray(S.appState?.groups);
+    const validGroupIds = hasGroups
+      ? new Set(S.appState.groups.map((g) => g?.id).filter(Boolean))
+      : null;
+    const validateExplicitGroup = (gid) => {
+      const clean = String(gid || '').trim();
+      if (!clean || clean === 'ungrouped') return '';
+      return validGroupIds ? (validGroupIds.has(clean) ? clean : '') : clean;
+    };
+    const savedNewLink = !wasNewMode && !explicitClearParent && opts.parentId === undefined
+      ? S.getSavedNewDraftLinkMeta?.()
+      : null;
+    const restoredParentRaw =
+      savedNewLink?.hasContent && savedNewLink?.parentId
+        ? getEffectiveParentIdOrSelf(savedNewLink.parentId)
+        : '';
+    const restoredParentArchived = Boolean(
+      restoredParentRaw && (S.appState?.rows || []).some((r) => r && r.id === restoredParentRaw && r.archived)
+    );
+    const nextParentId =
+      opts.parentId !== undefined
+        ? opts.parentId
+          ? getEffectiveParentIdOrSelf(opts.parentId)
+          : ''
+        : explicitClearParent
+          ? ''
+          : wasNewMode
+            ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId)
+            : restoredParentArchived
+              ? ''
+              : restoredParentRaw;
+    const prevNewParentId = String(S.prefs.newSessionParentId || '').trim();
+    // Switching model/provider on an already-linked new draft keeps both its parent link and any in-flight handoff.
+    if (!wasNewMode || nextParentId !== prevNewParentId || Boolean(opts.prefillPrompt)) {
+      S.notePhaseHandoffDraftReplaced?.();
+    }
     if (!opts.preserveOpusRoute) {
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;
@@ -5466,25 +5502,19 @@
         .catch(() => {});
     }
     const prov = provider === 'claude' ? 'claude' : 'antigravity';
-    const hasGroups = Array.isArray(S.appState?.groups);
-    const validGroupIds = hasGroups
-      ? new Set(S.appState.groups.map((g) => g?.id).filter(Boolean))
-      : null;
-    const validateExplicitGroup = (gid) => {
-      const clean = String(gid || '').trim();
-      if (!clean || clean === 'ungrouped') return '';
-      return validGroupIds ? (validGroupIds.has(clean) ? clean : '') : clean;
-    };
-    const nextParentId = opts.parentId ? getEffectiveParentIdOrSelf(opts.parentId) : '';
     const parentRow = nextParentId
       ? (S.appState?.rows || []).find((r) => r && r.id === nextParentId) || null
       : null;
     const nextGroupId =
       opts.groupId !== undefined
         ? validateExplicitGroup(opts.groupId)
-        : nextParentId && parentRow?.group
-          ? validateExplicitGroup(parentRow.group)
-          : resolveCurrentActiveSessionGroupId();
+        : wasNewMode && !opts.clearGroup && S.prefs.newSessionGroupId
+          ? validateExplicitGroup(S.prefs.newSessionGroupId)
+          : savedNewLink?.hasContent && savedNewLink?.groupId && !restoredParentArchived
+            ? validateExplicitGroup(savedNewLink.groupId)
+            : nextParentId && parentRow?.group
+              ? validateExplicitGroup(parentRow.group)
+              : resolveCurrentActiveSessionGroupId();
     if (
       S.prefs.selectedThreadId &&
       S.prefs.selectedThreadId !== '__new__' &&
@@ -5497,6 +5527,11 @@
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
     S.prefs.newSessionParentId = nextParentId;
+    if (nextParentId || nextGroupId) {
+      S.setSavedNewDraftLinkMeta?.(nextParentId, nextGroupId);
+    } else if (explicitClearParent) {
+      S.clearSavedNewDraftLinkMeta?.();
+    }
     if (nextGroupId) {
       if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
         S.prefs.collapsedSessionGroups = {};
@@ -5563,6 +5598,7 @@
       return;
     }
 
+    S.flushComposerDraftSave?.();
     ensureEditorTabOpen(candidateId);
     S.prefs.composerMode = 'reply';
     S.prefs.selectedThreadId = candidateId;

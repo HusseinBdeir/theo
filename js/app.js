@@ -4086,9 +4086,11 @@
     updateAppBadgeCount(false);
   }
   function assignSelectedThreadPrefs(tid) {
+    S.flushComposerDraftSave?.();
     Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
   }
   function openHomeTab() {
+    S.flushComposerDraftSave?.();
     recentResumeUntil = 0;
     clearPinnedNav();
     Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
@@ -4907,9 +4909,7 @@
           recentResumeUntil = 0;
           S.ensureEditorTabOpen(convId);
           setPinnedNav({ threadId: convId, durationMs: 45000 });
-          prefs.selectedThreadId = convId;
-          prefs.lastReplyThreadId = convId;
-          prefs.composerMode = 'reply';
+          assignSelectedThreadPrefs(convId);
           saveJson(STORAGE_KEYS.PREFS, prefs);
           if (prefs.activeTab !== 'chat') switchTab('chat');
           S.renderChatView(true);
@@ -5020,11 +5020,7 @@
           S.ensureEditorTabOpen(sid);
           recordFreqUsage('threads', sid);
           setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
-          prefs.selectedThreadId = sid;
-          prefs.lastReplyThreadId = sid;
-          prefs.composerMode = 'reply';
-          prefs.newSessionGroupId = '';
-          prefs.newSessionParentId = '';
+          assignSelectedThreadPrefs(sid);
           saveJson(STORAGE_KEYS.PREFS, prefs);
           switchTab('chat');
           if (cAct === 'inspect-outline') {
@@ -5546,11 +5542,7 @@
           provider: prov,
           durationMs: 45000
         });
-        prefs.selectedThreadId = sid;
-        prefs.lastReplyThreadId = sid;
-        prefs.composerMode = 'reply';
-        prefs.newSessionGroupId = '';
-        prefs.newSessionParentId = '';
+        assignSelectedThreadPrefs(sid);
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(sid);
         switchTab('chat');
@@ -6199,6 +6191,7 @@
       if (e.target.closest('[data-clear-new-session-group]')) {
         prefs.newSessionGroupId = '';
         prefs.newSessionParentId = '';
+        S.clearSavedNewDraftLinkMeta?.();
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderChatView();
         S.renderIdeSidebar();
@@ -6226,11 +6219,7 @@
         recentResumeUntil = 0;
         S.ensureEditorTabOpen(targetSid);
         setPinnedNav({ threadId: targetSid, provider: targetProv, durationMs: 45000 });
-        prefs.selectedThreadId = targetSid;
-        prefs.lastReplyThreadId = targetSid;
-        prefs.composerMode = 'reply';
-        prefs.newSessionGroupId = '';
-        prefs.newSessionParentId = '';
+        assignSelectedThreadPrefs(targetSid);
         saveJson(STORAGE_KEYS.PREFS, prefs);
         if (focusTask) {
           S.openBgTaskDetails.add(`${targetSid}:${focusTask}`);
@@ -6311,11 +6300,7 @@
       if (openChat && openChat.dataset.openChat) {
         clearPinnedNav();
         S.ensureEditorTabOpen(openChat.dataset.openChat);
-        prefs.selectedThreadId = openChat.dataset.openChat;
-        prefs.lastReplyThreadId = openChat.dataset.openChat;
-        prefs.composerMode = 'reply';
-        prefs.newSessionGroupId = '';
-        prefs.newSessionParentId = '';
+        assignSelectedThreadPrefs(openChat.dataset.openChat);
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(prefs.selectedThreadId);
         S.emitPrewarmHint(prefs.selectedThreadId, { source: 'open-chat' });
@@ -6703,11 +6688,7 @@
           provider: sessCard.dataset.sessionProv || '',
           durationMs: 45000
         });
-        prefs.selectedThreadId = sidCard;
-        prefs.lastReplyThreadId = sidCard;
-        prefs.composerMode = 'reply';
-        prefs.newSessionGroupId = '';
-        prefs.newSessionParentId = '';
+        assignSelectedThreadPrefs(sidCard);
         saveJson(STORAGE_KEYS.PREFS, prefs);
         markNotificationsCheckedForSession(prefs.selectedThreadId);
         switchTab('chat');
@@ -7254,11 +7235,7 @@
           S.clearHistoricalThreadWindow?.(tid);
           S.ensureEditorTabOpen(tid);
           setPinnedNav({ threadId: tid, durationMs: 45000 });
-          prefs.selectedThreadId = tid;
-          prefs.lastReplyThreadId = tid;
-          prefs.composerMode = 'reply';
-          prefs.newSessionGroupId = '';
-          prefs.newSessionParentId = '';
+          assignSelectedThreadPrefs(tid);
           const effPidCmd = S.getEffectiveParentId?.(tid);
           if (effPidCmd) {
             if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
