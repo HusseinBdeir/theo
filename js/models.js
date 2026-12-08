@@ -1112,17 +1112,28 @@
         : null;
     const savedCatalogMatch = Boolean(savedThreadCfg && savedScopedEntry);
 
-    const rawRowModel = savedCustomModel || String(activeRow?.model || '').trim();
+    const draftOvRaw =
+      isEffectiveDraft && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
+        ? S.newDraftModelOverride
+        : null;
+    const draftOvModelEntry = draftOvRaw
+      ? resolveScopedModelEntry(cleanProv, draftOvRaw.modelId || draftOvRaw.customModel, catalog)
+      : null;
+    const draftCustomModel = !draftOvModelEntry ? String(draftOvRaw?.customModel || '').trim() : '';
+    const draftOv = draftOvRaw && (draftOvModelEntry || draftCustomModel) ? draftOvRaw : null;
+
+    const rawRowModel = draftCustomModel || savedCustomModel || String(activeRow?.model || '').trim();
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
-    const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, activeRow?.effort || '');
+    const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, draftOv?.effort || activeRow?.effort || '');
 
     const isNonCatalogSessionModel =
-      !isEffectiveDraft &&
-      !savedCatalogMatch &&
-      (Boolean(savedCustomModel) ||
-        (!inferredRowModelId &&
-          Boolean(rawRowModel) &&
-          !/gemini\s*3\.1|antigravity|^gemini$/i.test(rawRowModel)));
+      Boolean(draftCustomModel) ||
+      (!isEffectiveDraft &&
+        !savedCatalogMatch &&
+        (Boolean(savedCustomModel) ||
+          (!inferredRowModelId &&
+            Boolean(rawRowModel) &&
+            !/gemini\s*3\.1|antigravity|^gemini$/i.test(rawRowModel))));
 
     const defaultModelObj = catalog.find((m) => m.isDefault) || catalog[0];
     let modelId =
@@ -1133,18 +1144,10 @@
         S.prefs.selectedModelByProvider[cleanProv]) ||
       defaultModelObj.id;
 
-    const draftOvRaw = isEffectiveDraft && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
-      ? S.newDraftModelOverride
-      : null;
-    const draftOvModelEntry = draftOvRaw
-      ? resolveScopedModelEntry(cleanProv, draftOvRaw.modelId, catalog)
-      : null;
-    const draftOv = draftOvRaw && draftOvModelEntry ? draftOvRaw : null;
-
     // If the user explicitly changed their thread config (and server isn't newer), honor it over generic server defaults
     if (savedCatalogMatch) {
       modelId = savedScopedEntry.id;
-    } else if (draftOv) {
+    } else if (draftOv && draftOvModelEntry) {
       modelId = draftOvModelEntry.id;
     } else if (
       isEffectiveDraft ||
@@ -1185,6 +1188,7 @@
           : '';
       effort = isNonCatalogSessionModel
         ? (validEffs.has(savedEff) && savedEff) ||
+          (validEffs.has(draftEff) && draftEff) ||
           (validEffs.has(inferredRowEffort) && inferredRowEffort) ||
           (validEffs.has(prefEff) && prefEff) ||
           'high'
@@ -1234,6 +1238,7 @@
   function setSessionModelConfig({
     modelId,
     effort,
+    customModel = '',
     provider,
     threadId,
     persistProviderDefault = true,
@@ -1255,24 +1260,35 @@
         : 'antigravity';
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
-    const exactCatalogMatch = Boolean(modelId && catalog.some((m) => m.id === modelId));
+    const draftPrevModelId =
+      isNewDraft && !modelId && S.newDraftModelOverride?.provider === cleanProv
+        ? String(S.newDraftModelOverride.modelId || '').trim()
+        : '';
+    const effReqModelId = String(modelId || draftPrevModelId || '').trim();
+    const exactCatalogMatch = Boolean(effReqModelId && catalog.some((m) => m.id === effReqModelId));
     const scopedModelObj =
-      modelId && persistProviderDefault === false
-        ? resolveScopedModelEntry(cleanProv, modelId, catalog)
+      effReqModelId && (persistProviderDefault === false || Boolean(draftPrevModelId))
+        ? resolveScopedModelEntry(cleanProv, effReqModelId, catalog)
         : exactCatalogMatch
-          ? catalog.find((m) => m.id === modelId)
+          ? catalog.find((m) => m.id === effReqModelId)
           : null;
     const explicitCatalogModelId =
       exactCatalogMatch
-        ? modelId
+        ? effReqModelId
         : scopedModelObj && catalog.some((m) => m.id === scopedModelObj.id)
           ? scopedModelObj.id
           : '';
     const syntheticModelObj =
-      !explicitCatalogModelId && persistProviderDefault === false && scopedModelObj
+      !explicitCatalogModelId && (persistProviderDefault === false || Boolean(draftPrevModelId)) && scopedModelObj
         ? scopedModelObj
         : null;
-    const keepNonCatalog = Boolean(!explicitCatalogModelId && !syntheticModelObj && current.isNonCatalog && !isNewDraft);
+    const cleanExplicitCustom =
+      !explicitCatalogModelId && !syntheticModelObj && isNewDraft ? String(customModel || '').trim() : '';
+    const keepNonCatalog = Boolean(
+      !explicitCatalogModelId &&
+        !syntheticModelObj &&
+        (cleanExplicitCustom || (current.isNonCatalog && (!isNewDraft || !modelId)))
+    );
     const defaultMod = catalog.find((m) => m.isDefault) || catalog[0];
     const nextModelId =
       explicitCatalogModelId ||
@@ -1307,11 +1323,13 @@
           : allowedNextEfforts[allowedNextEfforts.length - 1] || 'high';
       }
     }
-    const nextCustomModel = keepNonCatalog
-      ? String(current.customModel || current.displayLabel || '').trim()
-      : syntheticModelObj && !isNewDraft
-        ? `${syntheticModelObj.label}${nextSupportsEffort && nextEffort ? ` (${formatEffortWord(nextEffort) || 'High'})` : ''}`
-        : '';
+    const nextCustomModel =
+      cleanExplicitCustom ||
+      (keepNonCatalog
+        ? String(current.customModel || current.displayLabel || '').trim()
+        : syntheticModelObj && !isNewDraft
+          ? `${syntheticModelObj.label}${nextSupportsEffort && nextEffort ? ` (${formatEffortWord(nextEffort) || 'High'})` : ''}`
+          : '');
 
     if (!S.prefs.selectedModelByProvider || typeof S.prefs.selectedModelByProvider !== 'object') {
       S.prefs.selectedModelByProvider = { antigravity: S.defaultAgyModelId, claude: S.defaultClaudeModelId };
@@ -1329,13 +1347,26 @@
         ? String(S.newDraftModelOverride.accountId || '').trim()
         : '';
     const effDraftAcctId = cleanAcctId || prevDraftAcctId;
-    if (isNewDraft && (persistProviderDefault === false || effDraftAcctId)) {
+    const preserveDraftOverride = Boolean(
+      isNewDraft && !modelId && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
+    );
+    if (isNewDraft && (persistProviderDefault === false || effDraftAcctId || preserveDraftOverride)) {
+      const effFromPhasePlan = Boolean(
+        fromPhasePlanModel || (preserveDraftOverride && S.newDraftModelOverride?.fromPhasePlanModel)
+      );
       S.newDraftModelOverride = {
         provider: cleanProv,
-        modelId: nextModelId || current.modelId || defaultMod.id,
+        modelId:
+          explicitCatalogModelId ||
+          (syntheticModelObj
+            ? syntheticModelObj.id
+            : nextCustomModel
+              ? String(modelId || S.newDraftModelOverride?.modelId || '').trim()
+              : current.modelId || defaultMod.id),
+        ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
         effort: nextEffort,
         ...(effDraftAcctId ? { accountId: effDraftAcctId } : {}),
-        ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {})
+        ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {})
       };
     } else {
       if (isNewDraft) S.newDraftModelOverride = null;
@@ -1391,6 +1422,9 @@
         S.prefs.composerMode = nextCompMode;
         S.updateComposerModePills?.();
       }
+    }
+    if (isNewDraft) {
+      S.syncSavedNewDraftModelOverride?.();
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
 
@@ -1453,7 +1487,11 @@
         displayModel: updatedCfg.displayLabel
       }).catch(() => {});
     }
-    return updatedCfg;
+    const didPersistDefault = !(
+      persistProviderDefault === false ||
+      (isNewDraft && (effDraftAcctId || preserveDraftOverride))
+    );
+    return { ...updatedCfg, didPersistDefault };
   }
 
   let lastModelAnchorEl = null;

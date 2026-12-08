@@ -29630,8 +29630,43 @@ async function main() {
               'Session A = #2 + #3 first and #1.',
               'Session A = #2 + #3 on Opus and #1 on Carbon.',
               'Session A = #1 + #2 alone.',
-              'Session B = #1 alone on Opus 5.5 Extra High.'
+              'Session B = #1 alone on Opus 5.5 Extra High.',
+              'Session A = #2 + #3 on Claude and #1 on Argon.',
+              'Session A = #1, #2 alone.',
+              'Session A = #2, #3 on Opus and #1 on Carbon.'
             ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
+            modelParse: (() => {
+              const modBrief = (g) => {
+                const p = G.parse(sugg + 'Recommended grouping: ' + g);
+                return p
+                  ? p.sessions.map((s) => s.label + ':' + (s.model ? s.model.provider + '/' + s.model.modelId + '/' + s.model.effort : 'none')).join(' | ')
+                  : null;
+              };
+              return {
+                canonA: modBrief('Session A = #1 alone (S, chat.js, Carbon High). Session B = #2 alone (L, saved state, Opus 5.5 Extra High). Session C = #3 alone (L, E2EE, Fable 5.2 High).'),
+                fullNames: modBrief('Session A = #1 (Gemini 4 Carbon (High)). Session B = #2 (Claude Opus 5.5 (XHigh)). Session C = #3 (Model: Hydrogen XHigh). Session D = #4 (Sonnet 5.5 Medium).'),
+                outsideOn: modBrief('Session A = #2 + #3 on Carbon High. Session B = #1 alone on Claude Opus 5.5 Extra High.'),
+                antigravityOn: modBrief('Session A = #1 alone on Antigravity Carbon High.'),
+                opus471m: modBrief('Session A = #1 (Claude Opus 4.7 (1M) High).'),
+                commaTail: modBrief('Session A = #1, #2 together on Carbon High.'),
+                proseSkip: modBrief('Session A = #1 (fix Opus 5.5 quota bar in models.js).'),
+                prosePlusChip: modBrief('Session A = #1 (models.js Opus 5.5 scoring, S, Carbon High).'),
+                parkedSkip: (() => {
+                  const p = G.parse(sugg + 'Recommended grouping: Session A = #2 + #3, park #4 (Fable 5.2 High).');
+                  const a = p?.sessions?.[0];
+                  return a ? { model: a.model, note: a.note } : null;
+                })(),
+                conflicts: [
+                  modBrief('Session A = #1 (Carbon High, Opus 5.5 Extra High).'),
+                  modBrief('Session A = #1 (Carbon High or Opus 5.5 Extra High).'),
+                  modBrief('Session A = #1 (Carbon High, or Opus 5.5 Extra High).'),
+                  modBrief('Session A = #1 (Carbon High, unless >400k then Opus 5.5 Extra High).'),
+                  modBrief('Session A = #1 on Carbon High (Opus 5.5 Extra High).'),
+                  modBrief('Session A = #1 (Orchestrator (Carbon)).'),
+                  modBrief('Session A = #1 (Gemini 4 Neon High).')
+                ]
+              };
+            })(),
             hostileLineMax,
             hostile: hostile.map((h) => h.r),
             hostileMs: hostile.map((h) => Math.round(h.ms)),
@@ -29702,7 +29737,45 @@ async function main() {
           [null, null, null, 'A=#2+#3', 'A=#2+#3', 'A=#2+#3', null, null, 'A=#2+#3 | B=#1', null],
           `round-4 wording: ${JSON.stringify(rules77.r4)}`
         );
-        assert.deepStrictEqual(rules77.r5, [null, null, null, null, null, 'B=#1'], `round-5 wording: ${JSON.stringify(rules77.r5)}`);
+        assert.deepStrictEqual(rules77.r5, [null, null, null, null, null, 'B=#1', null, null, null], `round-5 wording: ${JSON.stringify(rules77.r5)}`);
+        assert.strictEqual(
+          rules77.modelParse.canonA,
+          'A:antigravity/gemini-4-carbon/high | B:claude/claude-opus-5-5/xhigh | C:claude/claude-fable-5-2/high',
+          `canonical model tags: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(
+          rules77.modelParse.fullNames,
+          'A:antigravity/gemini-4-carbon/high | B:claude/claude-opus-5-5/xhigh | C:antigravity/gemini-4-hydrogen/xhigh | D:claude/claude-sonnet-5-5/medium',
+          `full model variants: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(
+          rules77.modelParse.outsideOn,
+          'A:antigravity/gemini-4-carbon/high | B:claude/claude-opus-5-5/xhigh',
+          `outside on-clause models: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(
+          rules77.modelParse.antigravityOn,
+          'A:antigravity/gemini-4-carbon/high',
+          `Antigravity on-clause must parse: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(
+          rules77.modelParse.opus471m,
+          'A:claude/claude-opus-4-7/high',
+          `Claude Opus 4.7 (1M) must parse: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(
+          rules77.modelParse.commaTail,
+          'A:antigravity/gemini-4-carbon/high',
+          `comma-joined tail with model must parse: ${JSON.stringify(rules77.modelParse)}`
+        );
+        assert.strictEqual(rules77.modelParse.proseSkip, 'A:none', 'prose naming a model as subject must not select a model');
+        assert.strictEqual(rules77.modelParse.prosePlusChip, 'A:antigravity/gemini-4-carbon/high', 'prose + trailing model chip selects the trailing chip');
+        assert.deepStrictEqual(rules77.modelParse.parkedSkip, { model: null, note: '' }, 'parked clause bracket model must not leak onto kept session');
+        assert.deepStrictEqual(
+          rules77.modelParse.conflicts,
+          ['A:none', 'A:none', 'A:none', 'A:none', 'A:none', 'A:none', 'A:none'],
+          `conflicting/conditional/orchestrator/neon models must fail closed: ${JSON.stringify(rules77.modelParse.conflicts)}`
+        );
         assert.ok(rules77.hostileMs.every((ms) => ms < 100) && rules77.ms < 250, `hostile grouping text must stay linear: ${JSON.stringify(rules77.hostileMs)}`);
 
         // 2. The reply shows one bar with two buttons; the quoted example and the user's own text show none.
@@ -29822,16 +29895,253 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-buttons-desktop.png'), Buffer.from(shotDesk77.data, 'base64'));
         }
 
-        console.log('[PASS] Adversarial #77: Grouping buttons (one per "Recommended grouping" session, examples and prose skipped, linked new session in the source repo/group/provider with the ideas typed in, never sent, button fill replaced, owner text kept, phone 12..378 px, linear on hostile text) verified');
+        // 7. Grouping buttons open on the model named for each session (without clobbering global defaults), preserve
+        //    the draft's model across inspect-and-return and reload, send on that model, and fall back when signed out.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        const modReply77 = [
+          'Ready.',
+          '',
+          '**Suggestions (not built):**',
+          '1. Grouping buttons open on the named model. Impact: Moderate. Timing: Now. Build: S (js/chat.js). Model: Carbon High',
+          '2. Saved per-reply button state. Impact: Moderate. Timing: Now. Build: L (js/chat.js). Model: Opus 5.5 Extra High',
+          '3. E2EE backup pass. Impact: Moderate. Timing: Now. Build: S (auth/app.js).',
+          '4. Key rotation. Impact: Moderate. Timing: Now. Build: L (auth/crypto.js). Model: Fable 5.2 High',
+          '',
+          'Recommended grouping: Session A = #1 alone (S, chat.js, Carbon High). Session B = #2 + #3 (S + S, Opus 5.5 Extra High). Session C = #4 alone (L, E2EE, Fable 5.2 High).'
+        ].join('\n');
+        srv.mockStatePayload = {
+          ...srv.mockStatePayload,
+          rows: [...rows77, { ...baseRow77, id: 'g77-mod', title: 'Model routed plan', open: true, parentId: 'g77-root', parentUpdatedAt: now77 - 10000, at: now77 - 10000 }]
+        };
+        thrMap77['g77-mod'] = {
+          id: 'g77-mod',
+          provider: 'claude',
+          title: 'Model routed plan',
+          model: 'Claude Sonnet 4.6',
+          messages: [{ id: 'u77-m', role: 'user', text: 'Next?', toolCalls: [] }, { id: 'a77-m', role: 'assistant', text: modReply77, toolCalls: [] }]
+        };
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 150));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'g77-mod',
+            openEditorTabs: ['g77-root', 'g77-src', 'g77-mod'],
+            composerRepoPrefix: 'isabi-app',
+            selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-sonnet-4-6' },
+            selectedThinkingEffort: { antigravity: 'medium', claude: 'medium' },
+            modelSelectionExplicit: { antigravity: true, claude: true },
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap77)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 3`, '3 model-routed grouping buttons');
+
+        const modBar77 = await evalJs(`(() => {
+          const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn'));
+          return {
+            labels: btns.map((b) => (b.textContent || '').trim()),
+            tips: btns.map((b) => b.getAttribute('data-micro-tip') || ''),
+            arias: btns.map((b) => b.getAttribute('aria-label') || '')
+          };
+        })()`);
+        assert.deepStrictEqual(modBar77.labels, ['Session A · #1', 'Session B · #2 + #3', 'Session C · #4']);
+        assert.ok(modBar77.tips[0].includes('Carbon High') && modBar77.tips[1].includes('Opus 5.5 Extra High') && modBar77.tips[2].includes('Fable 5.2 High'), JSON.stringify(modBar77));
+        assert.ok(modBar77.arias[0].includes('on Carbon High') && modBar77.arias[1].includes('on Opus 5.5 Extra High') && modBar77.arias[2].includes('on Fable 5.2 High'), JSON.stringify(modBar77));
+
+        // Tap Session A (Carbon High) -> opens new-antigravity on Gemini 4 Carbon (High) without touching global defaults
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'Session A Carbon High pill');
+        const modA77 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            mode: p.composerMode,
+            parent: p.newSessionParentId,
+            group: p.newSessionGroupId,
+            repo: p.composerRepoPrefix,
+            pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+            defAgy: p.selectedModelByProvider?.antigravity || '',
+            defCl: p.selectedModelByProvider?.claude || '',
+            savedMod: store?.items?.['__new__']?.modelOverride || null
+          };
+        })()`);
+        assert.deepStrictEqual(
+          modA77,
+          {
+            mode: 'new-antigravity',
+            parent: 'g77-root',
+            group: 'grp77',
+            repo: 'theo',
+            pill: 'Gemini 4 Carbon (High)',
+            defAgy: 'gemini-4-argon',
+            defCl: 'claude-sonnet-4-6',
+            savedMod: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' }
+          },
+          JSON.stringify(modA77)
+        );
+        if (process.env.THEO_GROUPING_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
+          const shotModA = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-opened-desktop.png'), Buffer.from(shotModA.data, 'base64'));
+        }
+
+        // Inspect g77-src and return via #rail-new-agy, then reload while on __new__
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
+        await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src'`, 'switch to inspect g77-src');
+        await evalJs(`(() => { document.getElementById('rail-new-agy')?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'return to new-antigravity keeps Carbon High');
+        await evalJs(`(() => { sessionStorage.setItem('__theo_test_keep_drafts', '1'); window.__g77PreReload = 1; return true; })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond77(`!window.__g77PreReload && document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)' && (document.getElementById('composer-input')?.value || '').includes('Build #1')`, 'reload __new__ keeps Carbon High + draft');
+        await evalJs(`(() => { sessionStorage.removeItem('__theo_test_keep_drafts'); return true; })()`);
+
+        // Clicking active Launchpad provider pill [data-comp-mode="new-antigravity"] while already in __new__ keeps Carbon High
+        await evalJs(`(() => { document.querySelector('[data-comp-mode="new-antigravity"]')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 80));
+        const samePill77 = await evalJs(`(() => ({
+          pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+          mod: JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}')?.items?.['__new__']?.modelOverride || null
+        }))()`);
+        assert.strictEqual(samePill77.pill, 'Gemini 4 Carbon (High)', JSON.stringify(samePill77));
+        assert.strictEqual(samePill77.mod?.modelId, 'gemini-4-carbon', JSON.stringify(samePill77));
+
+        // Adjusting Thinking effort on the overridden Carbon draft updates draft override in place without dropping Carbon or mutating global defaults
+        await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); return true; })()`);
+        await waitCond77(`Boolean(document.querySelector('[data-select-ai-effort="low"]'))`, 'open model picker effort bar for Carbon draft');
+        await evalJs(`(() => { document.querySelector('[data-select-ai-effort="low"]')?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (Low)'`, 'adjust Carbon draft effort to Low');
+        const effTweak77 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+            defAgyMod: p.selectedModelByProvider?.antigravity || '',
+            defAgyEff: p.selectedThinkingEffort?.antigravity || '',
+            draftMod: store?.items?.['__new__']?.modelOverride || null
+          };
+        })()`);
+        assert.deepStrictEqual(
+          effTweak77,
+          {
+            pill: 'Gemini 4 Carbon (Low)',
+            defAgyMod: 'gemini-4-argon',
+            defAgyEff: 'medium',
+            draftMod: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'low' }
+          },
+          JSON.stringify(effTweak77)
+        );
+        await evalJs(`(() => { const pop = document.getElementById('model-picker-popover'); if (pop && !pop.hidden) document.getElementById('composer-model-btn')?.click(); return true; })()`);
+
+        // Clicking a grouping button WITHOUT a model clears any prior draft modelOverride and uses the source provider default
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
+        await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src' && document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`, 'open g77-src for no-model override clear');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Claude Sonnet 4.6 (Medium)'`, 'unmodelled grouping button clears Carbon High override');
+        const noMod77 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            mode: p.composerMode,
+            pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+            hasSavedMod: Boolean(store?.items?.['__new__']?.modelOverride)
+          };
+        })()`);
+        assert.deepStrictEqual(noMod77, { mode: 'new-claude', pill: 'Claude Sonnet 4.6 (Medium)', hasSavedMod: false }, JSON.stringify(noMod77));
+
+        // Switch to g77-mod and tap Session C (Fable 5.2 High)
+        const openMod77 = async (lbl) => {
+          await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-mod"]')?.click(); return true; })()`);
+          await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-mod' && document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 3`, lbl);
+        };
+        await openMod77('open g77-mod for Session C');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[2]?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Fable 5.2 (High)'`, 'Session C Fable 5.2 High');
+        const modC77 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { mode: p.composerMode, pill: document.getElementById('composer-model-label')?.textContent?.trim() || '', defCl: p.selectedModelByProvider?.claude || '' };
+        })()`);
+        assert.deepStrictEqual(modC77, { mode: 'new-claude', pill: 'Fable 5.2 (High)', defCl: 'claude-sonnet-4-6' }, JSON.stringify(modC77));
+
+        // Open g77-mod and tap Session B (Opus 5.5 Extra High) -> send in quarantine and verify sent payload
+        await openMod77('open g77-mod for Session B');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[1]?.click(); return true; })()`);
+        await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Claude Opus 5.5 (XHigh)'`, 'Session B Opus 5.5 Extra High');
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          return true;
+        })()`);
+        await waitCond77(`Boolean(window.__theoLastQuarantinedCmd && window.__theoLastQuarantinedCmd.type === 'send')`, 'quarantined send from Session B');
+        const sentB77 = await evalJs(`window.__theoLastQuarantinedCmd`);
+        assert.strictEqual(sentB77.provider, 'claude');
+        assert.strictEqual(sentB77.model, 'claude-opus-5-5');
+        assert.strictEqual(sentB77.effort, 'xhigh');
+        assert.strictEqual(sentB77.displayModel, 'Claude Opus 5.5 (XHigh)');
+
+        // When live Antigravity catalog is ingested, resolveModel upgrades Carbon High directly to the catalog entry (customModel: '')
+        const liveRes77 = await evalJs(`(() => {
+          const api = window.__theoTestWs?.getModelRecommenderApi?.();
+          api?.ingestLiveAntigravityCatalog?.({
+            updatedAt: Date.now(),
+            models: [{ modelId: 'MODEL_PLACEHOLDER_M427', slugId: 'gemini-4-carbon', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', effortTier: 'high', supportsThinking: true }]
+          });
+          const G = window.__theoGrouping;
+          return G.resolveModel(G.parseModel('Carbon High'));
+        })()`);
+        assert.deepStrictEqual(
+          liveRes77,
+          { provider: 'antigravity', modelId: 'gemini-4-carbon', customModel: '', effort: 'high', label: 'Carbon High' },
+          `live Antigravity catalog resolution: ${JSON.stringify(liveRes77)}`
+        );
+
+        // Signed-out target provider guard: if antigravity is signed out, tapping Carbon High stays on claude safely
+        srv.mockStatePayload = {
+          ...srv.mockStatePayload,
+          providers: {
+            antigravity: { signedOut: true, account: null, accounts: [{ signedOut: true }] },
+            claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+          }
+        };
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        await evalJs(`((snap, thrs) => {
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_grouping_starts_v1');
+          localStorage.removeItem('theo_grouping_pending_v1');
+          localStorage.removeItem('theo_grouping_held_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'chat', composerMode: 'reply', selectedThreadId: 'g77-mod', openEditorTabs: ['g77-mod'], theme: 'dark', themeUserSet: true }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap77)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 3`, 'signed-out guard g77-mod');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`(document.getElementById('composer-input')?.value || '').includes('Build #1')`, 'signed-out fallback draft');
+        const signedOutA77 = await evalJs(`(() => ({
+          mode: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode || '',
+          toast: Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent?.trim() || ''
+        }))()`);
+        assert.strictEqual(signedOutA77.mode, 'new-claude', `signed-out target provider must fall back to source provider: ${JSON.stringify(signedOutA77)}`);
+        assert.ok(signedOutA77.toast.includes('needs a signed-in Antigravity account'), JSON.stringify(signedOutA77));
+
+        console.log('[PASS] Adversarial #77: Grouping buttons (one per "Recommended grouping" session, examples and prose skipped, linked new session in the source repo/group/provider/model with the ideas typed in, never sent, button fill replaced, owner text kept, model override preserved across reload/return, phone 12..378 px, linear on hostile text) verified');
       } finally {
         srv.mockStatePayload = prevState77;
         srv.mockThreadHandler = prevThreadHandler77;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
-          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); sessionStorage.removeItem('__theo_test_keep_drafts'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_grouping_starts_v1');
+          localStorage.removeItem('theo_grouping_pending_v1');
+          localStorage.removeItem('theo_grouping_held_v1');
           return true;
         })()`).catch(() => {});
       }

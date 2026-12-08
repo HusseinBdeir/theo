@@ -6041,7 +6041,7 @@
   // so a fill can only land in the draft it was started for.
   let phaseHandoffGen = 0;
   let composerDraftSaveTimer = 0;
-  let newDraftSavedLink = { parentId: '', groupId: '' };
+  let newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
   // Unsent-draft mark (v147): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
@@ -6147,20 +6147,50 @@
     }
   }
 
+  function sanitizeSavedDraftModelOverride(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const rawProv = String(raw.provider || '').trim();
+    if (rawProv !== 'claude' && rawProv !== 'antigravity') return null;
+    const prov = rawProv === 'claude' ? 'claude' : 'antigravity';
+    const rawModId = String(raw.modelId || '').trim();
+    const modelId = rawModId && /^[A-Za-z0-9._[\]-]{1,80}$/.test(rawModId) ? rawModId : '';
+    const rawCustom = String(raw.customModel || '').trim();
+    const customModel = rawCustom && /^[A-Za-z0-9.\s()-]{1,64}$/.test(rawCustom) ? rawCustom : '';
+    if (!modelId && !customModel) return null;
+    if (rawModId && !modelId) return null;
+    const effLow = String(raw.effort || '').trim().toLowerCase();
+    const effort = ['low', 'medium', 'high', 'xhigh'].includes(effLow) ? effLow : '';
+    const accountId = String(raw.accountId || '').trim().slice(0, 120);
+    return {
+      provider: prov,
+      modelId,
+      ...(customModel ? { customModel } : {}),
+      effort,
+      ...(accountId ? { accountId } : {}),
+      ...(raw.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {})
+    };
+  }
+
   // One session's draft as this page knows it: memory first, else what the last reload left in storage.
   function readComposerDraftEntry(key) {
     const mem = composerDraftMemByKey.get(key);
     if (mem) return mem;
     const saved = readComposerDraftStore().items[key] || null;
     if (!saved) return null;
+    const savedMod = key === COMPOSER_DRAFT_NEW_KEY ? sanitizeSavedDraftModelOverride(saved.modelOverride) : null;
     const entry = {
       text: String(saved.text || ''),
       atts: Array.isArray(saved.refs) ? saved.refs.map((r) => ({ ...r })) : [],
       ...(key === COMPOSER_DRAFT_NEW_KEY && saved.parentId ? { parentId: String(saved.parentId).trim() } : {}),
-      ...(key === COMPOSER_DRAFT_NEW_KEY && saved.groupId ? { groupId: String(saved.groupId).trim() } : {})
+      ...(key === COMPOSER_DRAFT_NEW_KEY && saved.groupId ? { groupId: String(saved.groupId).trim() } : {}),
+      ...(savedMod ? { modelOverride: savedMod } : {})
     };
-    if (key === COMPOSER_DRAFT_NEW_KEY && (entry.parentId || entry.groupId)) {
-      newDraftSavedLink = { parentId: entry.parentId || '', groupId: entry.groupId || '' };
+    if (key === COMPOSER_DRAFT_NEW_KEY && (entry.parentId || entry.groupId || savedMod)) {
+      newDraftSavedLink = {
+        parentId: entry.parentId || '',
+        groupId: entry.groupId || '',
+        modelOverride: savedMod ? { ...savedMod } : null
+      };
     }
     composerDraftMemByKey.set(key, entry);
     trimComposerDraftMemory();
@@ -6171,7 +6201,12 @@
   function setSavedNewDraftLinkMeta(parentId = '', groupId = '') {
     const cleanPid = String(parentId || '').trim();
     const cleanGid = String(groupId || '').trim();
-    newDraftSavedLink = { parentId: cleanPid, groupId: cleanGid };
+    const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
+    newDraftSavedLink = {
+      parentId: cleanPid,
+      groupId: cleanGid,
+      modelOverride: keptMod ? { ...keptMod } : null
+    };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
       mem.parentId = cleanPid;
@@ -6190,10 +6225,53 @@
     } catch {}
   }
 
+  function syncSavedNewDraftModelOverride() {
+    const mod = sanitizeSavedDraftModelOverride(S.newDraftModelOverride);
+    newDraftSavedLink = {
+      parentId: String(newDraftSavedLink.parentId || '').trim(),
+      groupId: String(newDraftSavedLink.groupId || '').trim(),
+      modelOverride: mod ? { ...mod } : null
+    };
+    const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
+    if (mem) {
+      if (mod) mem.modelOverride = { ...mod };
+      else delete mem.modelOverride;
+    }
+    try {
+      const store = readComposerDraftStore();
+      const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
+      if (prev && (prev.text?.trim() || (prev.refs && prev.refs.length))) {
+        if (mod) prev.modelOverride = { ...mod };
+        else delete prev.modelOverride;
+        S.saveJson(COMPOSER_DRAFTS_KEY, store);
+      }
+    } catch {}
+  }
+
+  function clearSavedNewDraftModelOverride() {
+    newDraftSavedLink = {
+      parentId: String(newDraftSavedLink.parentId || '').trim(),
+      groupId: String(newDraftSavedLink.groupId || '').trim(),
+      modelOverride: null
+    };
+    const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
+    if (mem) delete mem.modelOverride;
+    try {
+      const store = readComposerDraftStore();
+      const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
+      if (prev && prev.modelOverride) {
+        delete prev.modelOverride;
+        S.saveJson(COMPOSER_DRAFTS_KEY, store);
+      }
+    } catch {}
+  }
+
   function clearSavedNewDraftLinkMeta({ keepGroup = false } = {}) {
+    const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
     newDraftSavedLink = {
       parentId: '',
-      groupId: keepGroup ? String(newDraftSavedLink.groupId || '').trim() : ''
+      groupId: keepGroup ? String(newDraftSavedLink.groupId || '').trim() : '',
+      modelOverride: keptMod ? { ...keptMod } : null
     };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
@@ -6220,7 +6298,8 @@
     return {
       hasContent: liveHasContent || storedHasContent,
       parentId: String(entry?.parentId || newDraftSavedLink.parentId || '').trim(),
-      groupId: String(entry?.groupId || newDraftSavedLink.groupId || '').trim()
+      groupId: String(entry?.groupId || newDraftSavedLink.groupId || '').trim(),
+      modelOverride: sanitizeSavedDraftModelOverride(entry?.modelOverride || newDraftSavedLink.modelOverride)
     };
   }
 
@@ -6238,15 +6317,27 @@
     const effGid = isNewKey && hasDraftBody
       ? String((S.isNewSessionMode?.() && S.prefs?.newSessionGroupId) || newDraftSavedLink.groupId || '').trim()
       : '';
+    const effMod = isNewKey && hasDraftBody
+      ? sanitizeSavedDraftModelOverride(
+          (S.isNewSessionMode?.() ? S.newDraftModelOverride : null) || newDraftSavedLink.modelOverride
+        )
+      : null;
     if (isNewKey && hasDraftBody) {
-      newDraftSavedLink = { parentId: effPid, groupId: effGid };
+      newDraftSavedLink = {
+        parentId: effPid,
+        groupId: effGid,
+        modelOverride: effMod ? { ...effMod } : null
+      };
+    } else if (isNewKey) {
+      newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
     }
     composerDraftMemByKey.delete(key);
     composerDraftMemByKey.set(key, {
       text: fullText,
       atts: fullAtts.slice(),
       ...(effPid ? { parentId: effPid } : {}),
-      ...(effGid ? { groupId: effGid } : {})
+      ...(effGid ? { groupId: effGid } : {}),
+      ...(effMod ? { modelOverride: effMod } : {})
     });
     trimComposerDraftMemory();
     try {
@@ -6260,7 +6351,8 @@
           prev.text === cleanText &&
           JSON.stringify(prev.refs || []) === JSON.stringify(refs) &&
           String(prev.parentId || '') === effPid &&
-          String(prev.groupId || '') === effGid
+          String(prev.groupId || '') === effGid &&
+          JSON.stringify(prev.modelOverride || null) === JSON.stringify(effMod)
         ) {
           return;
         }
@@ -6269,6 +6361,7 @@
           refs,
           ...(effPid ? { parentId: effPid } : {}),
           ...(effGid ? { groupId: effGid } : {}),
+          ...(effMod ? { modelOverride: effMod } : {}),
           at: Date.now()
         };
       } else {
@@ -6316,6 +6409,16 @@
     const inp = S.$('composer-input');
     if (!inp) return;
     const entry = readComposerDraftEntry(key);
+    if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.() && !S.newDraftModelOverride && entry?.modelOverride) {
+      const curProv = S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+      if (entry.modelOverride.provider === curProv) {
+        S.newDraftModelOverride = { ...entry.modelOverride };
+        const compModelEl = S.$('composer-model-label');
+        if (compModelEl && typeof S.getEffectiveSessionModelConfig === 'function') {
+          compModelEl.textContent = S.getEffectiveSessionModelConfig(null, curProv, true).displayLabel;
+        }
+      }
+    }
     inp.value = entry ? entry.text : '';
     composerAttachments = entry ? entry.atts.slice() : [];
     composerDraftBoundSig = composerDraftSig(inp.value, composerAttachments);
@@ -6339,7 +6442,8 @@
     ) {
       newDraftSavedLink = {
         parentId: String(S.prefs.newSessionParentId || '').trim(),
-        groupId: String(S.prefs.newSessionGroupId || '').trim()
+        groupId: String(S.prefs.newSessionGroupId || '').trim(),
+        modelOverride: sanitizeSavedDraftModelOverride(S.newDraftModelOverride) || newDraftSavedLink.modelOverride || null
       };
     }
     if (composerDraftBoundKey === key) {
@@ -6388,7 +6492,7 @@
     clearTimeout(composerDraftSaveTimer);
     composerDraftSaveTimer = 0;
     if (key === COMPOSER_DRAFT_NEW_KEY) {
-      newDraftSavedLink = { parentId: '', groupId: '' };
+      newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
     }
     writeComposerDraftEntry(key, '', []);
     if (key === composerDraftBoundKey) composerDraftBoundSig = composerDraftSig('', []);
@@ -6529,6 +6633,9 @@
     for (const k of new Set([...Object.keys(oldItems), ...Object.keys(newItems)])) {
       if (k === composerDraftBoundKey) continue;
       if (JSON.stringify(oldItems[k] || null) === JSON.stringify(newItems[k] || null)) continue;
+      if (k === COMPOSER_DRAFT_NEW_KEY && !newItems[k]) {
+        newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+      }
       const mem = composerDraftMemByKey.get(k);
       if (mem && !mem.atts.some((a) => a && (a.dataUrl || a.textContent))) composerDraftMemByKey.delete(k);
     }
@@ -10246,11 +10353,12 @@
   const GROUPING_BARE_RE =
     /\b(?:build|do|ship|take|run|start|fold|ideas?|suggestions?|improvements?|recommendations?|items?|points?|numbers?|fix(?:es)?|phases?|waves?|stages?|milestones?|sprints?|and|plus|with|also|both)\b|[+,&#]|\b\d{1,2}(?:\.\d{1,2})?[a-z]?\b|\b[A-H]\b/gi;
   // Words that may close a plain list of ideas without changing what it means ("#3 and #4 together").
-  const GROUPING_LIST_TAIL_RE = /\b(?:together|now|in|one|the|same|single|release|session|bundle|all)\b/gi;
+  const GROUPING_LIST_TAIL_RE =
+    /\b(?:together|now|in|one|the|same|single|release|session|bundle|all|on|antigravity|claude|carbon|opus|fable|sonnet|haiku|argon|hydrogen|flash|gemini|extra|high|xhigh|medium|low|effort)\b/gi;
   // The allow-list: the only words a session's ideas may come with outside its brackets ("alone", "together", "in
   // one session", "side by side", a model name). Anything else makes the session unclear; prose belongs in brackets.
   const GROUPING_ALLOWED_RE =
-    /\bside by side\b|\b(?:together|alone|now|first|today|both|all|in|one|the|same|single|session|release|bundle|on|carbon|opus|fable|sonnet|haiku|gemini|extra|high|xhigh|medium|low|effort)\b|[.:!?]/gi;
+    /\bside by side\b|\b(?:together|alone|now|first|today|both|all|in|one|the|same|single|session|release|bundle|on|antigravity|claude|carbon|opus|fable|sonnet|haiku|argon|hydrogen|flash|gemini|extra|high|xhigh|medium|low|effort)\b|[.:!?]/gi;
   // "1. text", "- 2) text", "**3.** text", "**4. Title** text": the number, then its text.
   const GROUPING_ITEM_RE = /^(?:[-*+] )?(\*\*|__)?(\d{1,2})[.)](\*\*|__)? (.*)$/;
   // "#2: text", "**#2 Title.** text", "Idea 3 - text": a label, then a separator or an opening bold.
@@ -10330,26 +10438,188 @@
     let depth = 0;
     let outside = '';
     let cur = '';
-    const notes = [];
+    const noteEntries = [];
+    let openAt = 0;
     for (const c of String(seg || '')) {
       if (c === '(') {
         if (depth > 0) cur += c;
-        else cur = '';
+        else {
+          cur = '';
+          openAt = outside.length;
+        }
         depth += 1;
       } else if (c === ')' && depth > 0) {
         depth -= 1;
         if (depth === 0) {
-          if (cur.trim()) notes.push(cur.trim());
+          const clean = cur.trim();
+          if (clean) noteEntries.push({ text: clean, at: openAt });
         } else {
           cur += c;
         }
       } else if (depth > 0) {
         cur += c;
+      } else if (/\s/.test(c)) {
+        if (outside && !outside.endsWith(' ')) outside += ' ';
       } else {
         outside += c;
       }
     }
-    return { outside: outside.replace(/\s+/g, ' ').trim(), notes };
+    const trimmed = outside.trimEnd();
+    for (const entry of noteEntries) {
+      if (entry.at > trimmed.length) entry.at = trimmed.length;
+    }
+    return { outside: trimmed, notes: noteEntries.map((n) => n.text), noteEntries };
+  }
+
+  const GROUPING_MODEL_HINT_RE = /\b(?:carbon|opus|fable|sonnet|haiku|argon|hydrogen|flash|neon|orchestrator)\b/i;
+  const GROUPING_MODEL_COND_RE = /\b(?:or|vs\.?|versus|else|otherwise|if|unless|instead|fallback)\b/i;
+  const GROUPING_MODEL_TAIL_TRIM_RE =
+    /(?:\s+(?:side by side|in|one|the|same|single|session|release|bundle|together|alone|now|first|today|both|all))+$/i;
+
+  function splitTopLevelNoteChips(note) {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    const s = String(note || '');
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s[i];
+      if (c === '(') depth += 1;
+      else if (c === ')' && depth > 0) depth -= 1;
+      else if (depth === 0 && (c === ',' || c === ';' || c === '·')) {
+        const part = s.slice(start, i).trim();
+        if (part) out.push(part);
+        start = i + 1;
+      }
+    }
+    const tail = s.slice(start).trim();
+    if (tail) out.push(tail);
+    return out;
+  }
+
+  // Exact standalone model tag parser (linear time, fail closed on prose/orchestrator/neon).
+  function parseGroupingModelChip(raw) {
+    let s = String(raw || '').replace(/[.!]+$/, '').replace(/\s+/g, ' ').trim();
+    if (!s || s.length > 64 || !/^[A-Za-z0-9.\s()[\]·:-]+$/.test(s)) return null;
+    s = s.replace(/^(?:model\s*[:=-]\s*|(?:(?:run|build|open)\s+)?on\s+)/i, '').trim();
+    s = s.replace(/(?:\(\s*1m\s*\)|\[\s*1m\s*\])/gi, ' ').trim();
+    if (!s) return null;
+    let bal = 0;
+    for (const ch of s) {
+      if (ch === '(') bal += 1;
+      else if (ch === ')') {
+        bal -= 1;
+        if (bal < 0) return null;
+      }
+    }
+    if (bal !== 0) return null;
+    if (/\b(?:orchestrator|neon)\b/i.test(s)) return null;
+    s = s.replace(/\b(\d)-(\d)\b/g, '$1.$2').replace(/[()[\]·:-]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!s) return null;
+    const tokens = s.split(' ').filter(Boolean);
+    if (tokens.length && tokens[tokens.length - 1] === 'effort') tokens.pop();
+    let eff = '';
+    const lastTok = tokens[tokens.length - 1] || '';
+    const prevTok = tokens[tokens.length - 2] || '';
+    if (prevTok === 'extra' && lastTok === 'high') {
+      eff = 'xhigh';
+      tokens.splice(-2, 2);
+    } else if (lastTok === 'xhigh') {
+      eff = 'xhigh';
+      tokens.pop();
+    } else if (lastTok === 'high') {
+      eff = 'high';
+      tokens.pop();
+    } else if (lastTok === 'medium' || lastTok === 'med') {
+      eff = 'medium';
+      tokens.pop();
+    } else if (lastTok === 'low') {
+      eff = 'low';
+      tokens.pop();
+    }
+    if (!tokens.length) return null;
+    let leadProv = '';
+    if (/*parity:model_picker_catalog*/ tokens[0] === 'antigravity' || tokens[0] === 'claude') {
+      leadProv = tokens.shift();
+    }
+    const core = tokens.join(' ');
+    let spec = null;
+    if (/^(?:carbon|carbon 4|gemini carbon|gemini 4 carbon|gemini carbon 4)$/.test(core)) {
+      const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
+      spec = { provider: 'antigravity', family: 'carbon', modelId: 'gemini-4-carbon', customModel: 'Gemini 4 Carbon', effort: finEff, famName: 'Carbon' };
+    } else if (/^(?:argon|argon 4|gemini argon|gemini 4 argon|gemini argon 4)$/.test(core)) {
+      const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
+      spec = { provider: 'antigravity', family: 'argon', modelId: 'gemini-4-argon', customModel: 'Gemini 4 Argon', effort: finEff, famName: 'Argon' };
+    } else if (/^(?:hydrogen|hydrogen 4|gemini hydrogen|gemini 4 hydrogen|gemini hydrogen 4)$/.test(core)) {
+      spec = { provider: 'antigravity', family: 'hydrogen', modelId: 'gemini-4-hydrogen', customModel: 'Gemini 4 Hydrogen', effort: eff || 'high', famName: 'Hydrogen' };
+    } else if (/^(?:flash|3\.8 flash|flash 3\.8|gemini flash|gemini 3\.8 flash|gemini flash 3\.8)$/.test(core)) {
+      const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
+      spec = { provider: 'antigravity', family: 'flash', modelId: 'gemini-3.8-flash', customModel: 'Gemini 3.8 Flash', effort: finEff, famName: 'Gemini 3.8 Flash' };
+    } else if (/^(?:opus|opus 5\.5)$/.test(core)) {
+      spec = { provider: 'claude', family: 'opus-5-5', modelId: 'claude-opus-5-5', customModel: 'Claude Opus 5.5', effort: eff || 'xhigh', famName: 'Opus 5.5' };
+    } else if (core === 'opus 4.7') {
+      spec = { provider: 'claude', family: 'opus-4-7', modelId: 'claude-opus-4-7', customModel: 'Claude Opus 4.7', effort: eff || 'high', famName: 'Opus 4.7' };
+    } else if (/^(?:fable|fable 5\.2)$/.test(core)) {
+      spec = { provider: 'claude', family: 'fable-5-2', modelId: 'claude-fable-5-2', customModel: 'Fable 5.2', effort: eff || 'high', famName: 'Fable 5.2' };
+    } else if (/^(?:sonnet|sonnet 5\.5)$/.test(core)) {
+      const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
+      spec = { provider: 'claude', family: 'sonnet-5-5', modelId: 'claude-sonnet-5-5', customModel: 'Claude Sonnet 5.5', effort: finEff, famName: 'Sonnet 5.5' };
+    } else if (core === 'sonnet 4.6') {
+      const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
+      spec = { provider: 'claude', family: 'sonnet-4-6', modelId: 'claude-sonnet-4-6', customModel: 'Claude Sonnet 4.6', effort: finEff, famName: 'Sonnet 4.6' };
+    }
+    if (!spec || (leadProv && leadProv !== spec.provider)) return null;
+    const effLabel =
+      spec.effort === 'xhigh'
+        ? /*parity:model_picker_catalog*/ spec.provider === 'claude'
+          ? 'Extra High'
+          : 'XHigh'
+        : spec.effort === 'medium'
+          ? 'Medium'
+          : spec.effort === 'low'
+            ? 'Low'
+            : 'High';
+    return {
+      provider: spec.provider,
+      family: spec.family,
+      modelId: spec.modelId,
+      customModel: spec.customModel,
+      effort: spec.effort,
+      label: `${spec.famName} ${effLabel}`
+    };
+  }
+
+  function groupingExtractSessionModel(keptNotes, tailTexts) {
+    const specs = [];
+    for (const note of Array.isArray(keptNotes) ? keptNotes : []) {
+      for (const chip of splitTopLevelNoteChips(note)) {
+        if (GROUPING_MODEL_COND_RE.test(chip) && GROUPING_MODEL_HINT_RE.test(chip)) return null;
+        const parsed = parseGroupingModelChip(chip);
+        if (parsed) specs.push(parsed);
+      }
+    }
+    for (const tail of Array.isArray(tailTexts) ? tailTexts : []) {
+      const m = String(tail || '').match(/\bon\s+(.+)$/i);
+      if (!m) continue;
+      let rest = m[1].replace(/[.!?]+$/, '').trim();
+      for (let i = 0; i < 4; i += 1) {
+        const next = rest.replace(GROUPING_MODEL_TAIL_TRIM_RE, '').trim();
+        if (next === rest) break;
+        rest = next;
+      }
+      if (!rest) continue;
+      const parsed = parseGroupingModelChip(rest);
+      if (parsed) specs.push(parsed);
+      else if (GROUPING_MODEL_HINT_RE.test(rest)) return null;
+    }
+    if (!specs.length) return null;
+    const first = specs[0];
+    for (let i = 1; i < specs.length; i += 1) {
+      const s = specs[i];
+      if (s.provider !== first.provider || s.family !== first.family || s.effort !== first.effort) {
+        return null;
+      }
+    }
+    return first;
   }
 
   // The parts of a session's text with their offsets and the separator before each: split at ",", ";", spaced dashes
@@ -10430,7 +10700,7 @@
   // A note that parks one of the session's own ideas or makes it conditional ("park #4 if the fix slips") does too.
   // "Session A (#2 + #3)" reads its ideas from the brackets.
   function groupingReadSession(seg) {
-    const { outside, notes } = groupingSplitParens(seg);
+    const { outside, notes, noteEntries } = groupingSplitParens(seg);
     if (GROUPING_RANGE_RE.test(outside) || GROUPING_HANDOFF_RE.test(outside)) return null;
     const refs = groupingRefs(outside);
     const doubts = (list) =>
@@ -10444,10 +10714,26 @@
       if (!noteText || GROUPING_NEG_RE.test(noteText) || GROUPING_RANGE_RE.test(noteText)) return null;
       if (/\b(?:if|unless|when|once|in case)\b/i.test(noteText) || !groupingIsAllowed(outside)) return null;
       const inNotes = groupingRefs(noteText, true);
-      return inNotes.length ? inNotes : null;
+      if (!inNotes.length) return null;
+      return {
+        refs: inNotes,
+        notes: notes.slice(),
+        model: groupingExtractSessionModel(notes, outside ? [outside] : [])
+      };
     }
+    const splitMajorHeadTail = (major, inMajor) => {
+      const last = inMajor[inMajor.length - 1];
+      const lastLen = (outside.slice(last.at).match(/^#?(?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H])/) || [''])[0].length;
+      const headEnd = last.at + Math.max(1, lastLen);
+      return {
+        headText: outside.slice(major.start, headEnd),
+        tailText: outside.slice(headEnd, major.end)
+      };
+    };
     let group = null;
     let groupText = '';
+    const keptParts = [];
+    const keptTails = [];
     for (const major of groupingParts(outside, 0, outside.length, false)) {
       const inMajor = refs.filter((r) => r.at >= major.start && r.at < major.end);
       const neg = GROUPING_NEG_RE.test(major.text);
@@ -10456,13 +10742,13 @@
         if (!inMajor.length || neg || other) return null;
         // Up to its last idea the part holds idea names and joining words only; the allowed words come after it, so a
         // word can never set one idea of the list apart ("#2 + #3 together and #1 alone"). "Alone" fits one idea.
-        const last = inMajor[inMajor.length - 1];
-        const lastLen = (outside.slice(last.at).match(/^#?(?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H])/) || [''])[0].length;
-        const headEnd = last.at + Math.max(1, lastLen);
-        if (!groupingIsBare(outside.slice(major.start, headEnd)) || !groupingIsAllowed(outside.slice(headEnd, major.end))) return null;
+        const { headText, tailText } = splitMajorHeadTail(major, inMajor);
+        if (!groupingIsBare(headText) || !groupingIsAllowed(tailText)) return null;
         if (inMajor.length > 1 && /\balone\b/i.test(major.text)) return null;
         group = inMajor.slice();
         groupText = major.text;
+        keptParts.push(major);
+        if (tailText.trim()) keptTails.push(tailText);
         continue;
       }
       if (!inMajor.length) {
@@ -10470,14 +10756,27 @@
         continue;
       }
       if (neg || other) continue;
-      if (major.sep === ',' && groupingIsBare(groupText) && groupingIsListTail(major.text)) {
-        group.push(...inMajor);
-        groupText = `${groupText}, ${major.text}`;
-        continue;
+      if (major.sep === ',' && groupingIsBare(groupText)) {
+        const { headText, tailText } = splitMajorHeadTail(major, inMajor);
+        if (groupingIsBare(headText) && groupingIsListTail(tailText) && !/\balone\b/i.test(major.text)) {
+          group.push(...inMajor);
+          groupText = `${groupText}, ${major.text}`;
+          keptParts.push(major);
+          if (tailText.trim()) keptTails.push(tailText);
+          continue;
+        }
       }
       return null;
     }
-    return group && !doubts(group) ? group : null;
+    if (!group || doubts(group)) return null;
+    const keptNotes = noteEntries
+      .filter((ne) => keptParts.some((mp) => ne.at >= mp.start && ne.at <= mp.end))
+      .map((ne) => ne.text);
+    return {
+      refs: group,
+      notes: keptNotes,
+      model: groupingExtractSessionModel(keptNotes, keptTails)
+    };
   }
 
   // The sessions a grouping line asks for: only labelled ones ("Session A = #2 + #3 (note). Session B = #1 alone.
@@ -10500,7 +10799,7 @@
       if (!found || seenLabels.has(label)) return;
       const refs = [];
       const ids = new Set();
-      for (const r of found) {
+      for (const r of found.refs) {
         const id = `${r.kind}:${r.label}:${r.id}`;
         if (!ids.has(id)) refs.push(r);
         ids.add(id);
@@ -10509,7 +10808,7 @@
       if (!refs.length || refs.length > GROUPING_MAX_REFS || seenRefs.has(sig)) return;
       seenLabels.add(label);
       seenRefs.add(sig);
-      kept.push({ label, explicit: true, refs, note: groupingSplitParens(seg).notes.join('; ') });
+      kept.push({ label, explicit: true, refs, note: found.notes.join('; '), model: found.model || null });
     });
     return kept;
   }
@@ -10826,7 +11125,7 @@
         items.push({ kind: ref.kind, name: ref.kind === 'unit' ? `${ref.label} ${ref.id}` : `#${ref.id}`, text });
       }
       if (items.length && items.length === sess.refs.length) {
-        sessions.push({ label: sess.label, explicit: sess.explicit, note: sess.note, items });
+        sessions.push({ label: sess.label, explicit: sess.explicit, note: sess.note, model: sess.model || null, items });
       }
     }
     return sessions.length ? { at, sessions } : null;
@@ -11432,6 +11731,57 @@
   const GROUPING_SENT_SVG =
     '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>';
 
+  function resolveGroupingModelTarget(sessModel) {
+    if (!sessModel || typeof sessModel !== 'object') return null;
+    const prov = sessModel.provider === 'claude' ? 'claude' : 'antigravity';
+    const catalog = typeof S.getEffectiveModelCatalog === 'function' ? S.getEffectiveModelCatalog(prov) : [];
+    const usable = (Array.isArray(catalog) ? catalog : []).filter((m) => m && !m.isOrchestrator && !m.isNeon);
+    let hit = usable.find((m) => m.id === sessModel.modelId) || null;
+    if (!hit) {
+      const fam = String(sessModel.family || '').toLowerCase();
+      const matchRe =
+        fam === 'carbon'
+          ? /carbon/i
+          : fam === 'argon'
+            ? /argon/i
+            : fam === 'hydrogen'
+              ? /hydrogen/i
+              : fam === 'flash'
+                ? /3\.8|flash/i
+                : fam === 'opus-5-5'
+                  ? /opus[-.\s]*5[-.\s]*5/i
+                  : fam === 'opus-4-7'
+                    ? /opus[-.\s]*4[-.\s]*7/i
+                    : fam === 'fable-5-2'
+                      ? /fable/i
+                      : fam === 'sonnet-5-5'
+                        ? /sonnet[-.\s]*5[-.\s]*5/i
+                        : fam === 'sonnet-4-6'
+                          ? /sonnet[-.\s]*4[-.\s]*6/i
+                          : null;
+      if (matchRe) {
+        hit = usable.find((m) => matchRe.test(`${m.id || ''} ${m.label || ''} ${m.shortLabel || ''}`)) || null;
+      }
+      if (!hit && (fam === 'opus-5-5' || fam === 'opus-4-7')) {
+        hit = usable.find((m) => /opus/i.test(`${m.id || ''} ${m.label || ''}`)) || null;
+      } else if (!hit && (fam === 'sonnet-5-5' || fam === 'sonnet-4-6')) {
+        hit = usable.find((m) => /sonnet/i.test(`${m.id || ''} ${m.label || ''}`)) || null;
+      }
+    }
+    const scoped =
+      hit ||
+      (typeof S.resolveScopedModelEntry === 'function'
+        ? S.resolveScopedModelEntry(prov, sessModel.modelId, usable)
+        : null);
+    return {
+      provider: prov,
+      modelId: scoped?.id || sessModel.modelId,
+      customModel: scoped ? '' : String(sessModel.customModel || '').trim(),
+      effort: sessModel.effort,
+      label: sessModel.label
+    };
+  }
+
   // One button: "New session" for ideas not started yet; "Session A · started" for ideas a sent draft started, which
   // opens that session through the app's own session opener (data-ide-open-session) instead of a second draft; and
   // "Session A · sent" for a send queued in the cloud whose session is not known yet (it does nothing when tapped).
@@ -11451,8 +11801,12 @@
       return `<button type="button" class="turn-grouping-btn is-started" data-grouping-key="${S.esc(key)}" data-grouping-state="started" data-ide-open-session="${S.esc(started.threadId)}" data-session-prov="${S.esc(started.provider)}" data-micro-tip="Already started: open that session" aria-label="${S.esc(aria)}">${GROUPING_CHECK_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
     }
     const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
-    const aria = `Open a new linked session to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(names)}, with the text typed in`;
-    return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="New linked session with this text typed in" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+    const modClause = sess.model?.label ? ` on ${sess.model.label}` : '';
+    const tip = sess.model?.label
+      ? `New linked session on ${sess.model.label} with this text typed in`
+      : 'New linked session with this text typed in';
+    const aria = `Open a new linked session${modClause} to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(names)}, with the text typed in`;
+    return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="${S.esc(tip)}" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
   }
 
   // The row of buttons under a finished reply that ends with a grouping line, or ''.
@@ -11491,11 +11845,34 @@
     const srcRow = rows.find((r) => r && r.id === entry.sourceId) || null;
     const title = srcRow?.title || S.threadsCache?.[entry.sourceId]?.title || 'Session';
     const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle: title, sourceId: entry.sourceId });
-    const prov = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
+    const srcProv = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
+    let targetModel = entry.session.model ? resolveGroupingModelTarget(entry.session.model) : null;
+    if (
+      targetModel &&
+      typeof S.hasSignedInProviderRemote === 'function' &&
+      !S.hasSignedInProviderRemote(targetModel.provider) &&
+      S.hasSignedInProviderRemote(srcProv)
+    ) {
+      const needName = targetModel.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const srcName = srcProv === 'claude' ? 'Claude Code' : 'Antigravity';
+      S.showToast?.(`${targetModel.label} needs a signed-in ${needName} account; opened on ${srcName}`);
+      targetModel = null;
+    }
+    const prov = targetModel ? targetModel.provider : srcProv;
     // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
     const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
     const route = groupingRouteForRow(srcRow);
+    clearSavedNewDraftModelOverride();
     S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
+    if (targetModel && typeof S.setSessionModelConfig === 'function') {
+      S.setSessionModelConfig({
+        provider: prov,
+        modelId: targetModel.modelId,
+        customModel: targetModel.customModel || '',
+        effort: targetModel.effort,
+        persistProviderDefault: false
+      });
+    }
     const inp = S.$('composer-input');
     if (!inp) return false;
     // The new-session box may hold a draft. One a grouping button filled (and still exactly as filled, with no files
@@ -12555,7 +12932,11 @@
       const inActiveCat = S.getEffectiveModelCatalog?.(provider)?.some((m) => m.id === modelCfg.modelId);
       S.prefs.threadModelConfig[draftId] = {
         modelId: modelCfg.modelId,
-        ...(!inActiveCat && modelCfg.displayLabel ? { customModel: modelCfg.displayLabel } : {}),
+        ...(modelCfg.customModel
+          ? { customModel: modelCfg.customModel }
+          : !inActiveCat && modelCfg.displayLabel
+            ? { customModel: modelCfg.displayLabel }
+            : {}),
         effort: modelCfg.effort,
         provider,
         ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
@@ -12763,6 +13144,7 @@
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
         S.newDraftModelOverride = prevNewDraftModelOverride;
+        if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) syncSavedNewDraftModelOverride();
         S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       } else if (targetId) {
@@ -14490,6 +14872,8 @@
     syncComposerQueuedStrip,
     flushComposerDraftSave,
     setSavedNewDraftLinkMeta,
+    syncSavedNewDraftModelOverride,
+    clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,
     getSavedNewDraftLinkMeta,
     syncComposerRecommendationUi,
@@ -14557,9 +14941,11 @@
         insertBefore: insertIntoComposerDraftBefore,
         gen: () => phaseHandoffGen
       };
-      // Grouping buttons: the line rules, the draft text and the repo lookup.
+      // Grouping buttons: the line rules, the draft text, model resolution and the repo lookup.
       window.__theoGrouping = {
         parse: (text) => parseRecommendedGroupingUncached(String(text || '')),
+        parseModel: parseGroupingModelChip,
+        resolveModel: resolveGroupingModelTarget,
         prompt: buildGroupingPrompt,
         route: groupingRouteForRow,
         keys: () => Array.from(groupingStartByKey.keys()),

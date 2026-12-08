@@ -4636,8 +4636,7 @@
         const effId = selEffortBtn.dataset.selectAiEffort || '';
         if (effId) {
           const cfg = S.setSessionModelConfig({ effort: effId, provider: selEffortBtn.dataset.modelProv || '' });
-          prefs.effortSelectionExplicit = { ...(prefs.effortSelectionExplicit || {}), [cfg.provider]: true };
-          saveJson(STORAGE_KEYS.PREFS, prefs);
+          if (cfg.didPersistDefault !== false) { prefs.effortSelectionExplicit = { ...(prefs.effortSelectionExplicit || {}), [cfg.provider]: true }; saveJson(STORAGE_KEYS.PREFS, prefs); }
           showToast(`Thinking level set to ${cfg.effortLabel} (${cfg.displayLabel})`);
         }
         return;

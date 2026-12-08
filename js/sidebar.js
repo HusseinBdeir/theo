@@ -6207,9 +6207,30 @@
     if (!wasNewMode || nextParentId !== prevNewParentId || Boolean(opts.prefillPrompt)) {
       S.notePhaseHandoffDraftReplaced?.();
     }
+    const prov = provider === 'claude' ? 'claude' : 'antigravity';
     if (!opts.preserveOpusRoute) {
+      const wasOpusRoute = Boolean(S.activeOpusRouteWorkload);
       S.activeOpusRouteWorkload = '';
-      S.newDraftModelOverride = null;
+      const canPreserveDraftMod =
+        !explicitClearParent &&
+        opts.parentId === undefined &&
+        !opts.prefillPrompt &&
+        !wasOpusRoute;
+      const savedOv = savedNewLink?.hasContent ? savedNewLink.modelOverride : null;
+      const sameProvFallback = S.getSavedNewDraftLinkMeta?.()?.modelOverride;
+      const restoreSavedMod = canPreserveDraftMod
+        ? wasNewMode
+          ? S.newDraftModelOverride?.provider === prov
+            ? { ...S.newDraftModelOverride }
+            : sameProvFallback?.provider === prov
+              ? { ...sameProvFallback }
+              : null
+          : savedOv?.provider === prov
+            ? { ...savedOv }
+            : null
+        : null;
+      S.newDraftModelOverride = restoreSavedMod;
+      S.syncSavedNewDraftModelOverride?.();
     }
     S.clearPinnedNav();
     S.recentResumeUntil = 0;
@@ -6219,7 +6240,6 @@
         .then((c) => c.delete(S.LAST_PUSH_NAV_CACHE_URL))
         .catch(() => {});
     }
-    const prov = provider === 'claude' ? 'claude' : 'antigravity';
     const parentRow = nextParentId
       ? (S.appState?.rows || []).find((r) => r && r.id === nextParentId) || null
       : null;
