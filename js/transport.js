@@ -5355,6 +5355,18 @@
       }
     }
 
+    // A sign-in code that got no answer in time may still be checked by the PC: it is never sent a second time
+    // down another route (the PC would refuse it, or take it twice).
+    const singleSendCode = Boolean(cmdObj?.liveOnly && subActionName === 'accountSignInCode');
+    const codeTimedOut = () => ({
+      ok: false,
+      mode: 'ws_timeout',
+      timedOut: true,
+      id: cmd.id,
+      error: 'The PC has not answered about the code yet.'
+    });
+    if (wsTimedOut && singleSendCode) return codeTimedOut();
+
     // 2. Cloudflare Edge WebSocket RPC (<25ms worldwide to ANY online PC)
     if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
       try {
@@ -5393,6 +5405,7 @@
         if (/timeout/i.test(String(edgeErr?.message || edgeErr))) wsTimedOut = true;
       }
     }
+    if (wsTimedOut && singleSendCode) return codeTimedOut();
 
     // 3. Direct Local HTTP Bridge (not for a live-only command meant for another PC: the bridge PC would have
     // to pass it on, and it must never end up in a queue)
@@ -7331,7 +7344,10 @@
     }).catch(() => null);
     const info = readDirectPcReply(res);
     if (info.mode === 'quarantined') return { quarantined: true };
-    return info.answered ? info.reply : null;
+    if (info.answered) return info.reply;
+    // A code that went out but got no answer in time may still be checked: say so, never "not sent".
+    if (subAction === 'accountSignInCode' && res?.timedOut) return { timedOut: true };
+    return null;
   }
 
   function applyAccountSignInReply(reply) {
@@ -7371,7 +7387,9 @@
     const reply = await sendAccountSignInStep('accountAdd', {
       provider: session.provider,
       label: session.label,
-      switchOnComplete: true
+      switchOnComplete: true,
+      // This sheet takes the code a sign-in page shows: the PC may use Antigravity's code sign-in.
+      codeSignIn: true
     });
     if (acctSignIn !== session) return;
     if (!reply) {
@@ -7662,6 +7680,11 @@
       if (acctSignIn !== s) return;
       if (!reply) {
         S.showToast(`Lost the live link to ${s.hostName}. The code was not sent.`);
+        renderAccountSignInModal();
+        return;
+      }
+      if (reply.timedOut) {
+        S.showToast(`${s.hostName} has not answered about the code yet. The sheet updates when it has checked it.`);
         renderAccountSignInModal();
         return;
       }

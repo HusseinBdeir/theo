@@ -4487,7 +4487,7 @@ async function main() {
       window.prompt = origPrompt;
       out.promptCalls = promptCalls;
       const acctCmd = window.__theoLastQuarantinedCmd || {};
-      out.accountCmd = { subAction: acctCmd.subAction, targetDeviceId: acctCmd.targetDeviceId, provider: acctCmd.provider, liveOnly: acctCmd.liveOnly };
+      out.accountCmd = { subAction: acctCmd.subAction, targetDeviceId: acctCmd.targetDeviceId, provider: acctCmd.provider, liveOnly: acctCmd.liveOnly, codeSignIn: acctCmd.codeSignIn };
       const sheet = document.getElementById('acct-signin-modal');
       out.sheetOpen = Boolean(sheet && !sheet.hidden);
       out.sheetTitle = document.getElementById('acct-signin-title')?.textContent || '';
@@ -4527,8 +4527,8 @@ async function main() {
     assert.strictEqual(readyA.promptCalls, 0, 'adding an account uses the add-account form with zero window.prompt calls');
     assert.deepStrictEqual(
       readyA.accountCmd,
-      { subAction: 'accountAdd', targetDeviceId: 'host-gamma', provider: 'claude', liveOnly: true },
-      'the sign-in is started on that PC, over a live link only'
+      { subAction: 'accountAdd', targetDeviceId: 'host-gamma', provider: 'claude', liveOnly: true, codeSignIn: true },
+      'the sign-in is started on that PC, over a live link only, by a sheet that takes a code'
     );
     assert.strictEqual(readyA.sheetOpen, true, 'the sign-in sheet opens');
     assert.ok(readyA.sheetTitle.startsWith('Add a Claude Code account on Gamma'), readyA.sheetTitle);
@@ -4643,6 +4643,16 @@ async function main() {
         google: /Open the Google sign-in page/.test(body().textContent),
         injected: body().querySelectorAll('img, b, script').length
       };
+      {
+        const sheetForCode = document.getElementById('acct-signin-modal');
+        sheetForCode.hidden = false;
+        const row = sheetForCode.querySelector('.acct-signin-code-row')?.getBoundingClientRect();
+        out.agyCodeLayout = {
+          overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+          rowInside: Boolean(row && row.left >= 0 && Math.round(row.right) <= window.innerWidth)
+        };
+        sheetForCode.hidden = true;
+      }
       window.__theoLastQuarantinedCmd = null;
       body().querySelector('#acct-signin-code').value = '4/0AbC-xyz_1';
       body().querySelector('[data-acct-signin-act="submit-code"]').click();
@@ -4666,6 +4676,13 @@ async function main() {
       await new Promise((r) => setTimeout(r, 220));
       delete window.__THEO_TEST_QUARANTINE_RES;
       out.agyUnlocked = body().querySelector('[data-acct-signin-act="submit-code"]')?.disabled === false;
+      // No answer in time: the PC may still be checking the code, so the sheet never says it was not sent.
+      window.__THEO_TEST_QUARANTINE_RES = { ok: false, mode: 'ws_timeout', timedOut: true };
+      body().querySelector('#acct-signin-code').value = '4/0AbC-xyz_3';
+      body().querySelector('[data-acct-signin-act="submit-code"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+      delete window.__THEO_TEST_QUARANTINE_RES;
+      out.agyTimeoutToast = document.querySelector('.toast, #toast, .theo-toast')?.textContent || '';
       // Google's verification wins over a code: the code of the attempt it interrupted is spent.
       draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, codeSubmitted: true, awaitingVerification: true, verificationUrl: 'https://accounts.google.com/verify', authUrl: agyCodeUrl } } });
       out.agyVerify = {
@@ -4724,6 +4741,11 @@ async function main() {
       'one code out at a time: locked while the PC checks it, kept on a redraw'
     );
     assert.strictEqual(readyB.agyUnlocked, true, 'the answer unlocks the field');
+    assert.deepStrictEqual(readyB.agyCodeLayout, { overflow: 0, rowInside: true }, 'the code sheet fits the screen');
+    assert.ok(
+      /has not answered about the code yet/.test(readyB.agyTimeoutToast) && !/not sent/.test(readyB.agyTimeoutToast),
+      `a code with no answer in time is not called unsent: "${readyB.agyTimeoutToast}"`
+    );
     assert.deepStrictEqual(
       [readyB.agyVerify.link, readyB.agyVerify.continueBtn, readyB.agyVerify.code],
       ['https://accounts.google.com/verify', 1, 0],
