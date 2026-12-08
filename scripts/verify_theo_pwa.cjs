@@ -17820,7 +17820,7 @@ async function main() {
           const maxSessTbH = vp.width < 360 ? 160 : 145;
           assert.ok(vpProbe.sessTbH > 0 && vpProbe.sessTbH <= maxSessTbH, `${vp.name}: compact Sessions toolbar must be <=${maxSessTbH}px (got ${vpProbe.sessTbH})`);
           assert.strictEqual(vpProbe.sessOverflow, 0, `${vp.name}: Sessions overflow must be 0px`);
-          assert.strictEqual(vpProbe.activeCount, '3', `${vp.name}: Active count must include working + waiting + pending Live stopwatch (got ${vpProbe.activeCount})`);
+          assert.strictEqual(vpProbe.activeCount, '2', `${vp.name}: Active count must include working + waiting and exclude pending Live stopwatch (got ${vpProbe.activeCount})`);
           assert.strictEqual(vpProbe.titleCount, 0, `${vp.name}: Zero [title] attributes allowed`);
         }
 
@@ -17943,7 +17943,7 @@ async function main() {
         assert.strictEqual(interProbe.movedDidNotEdit, true, 'Sliding finger >8px during touch hold must cancel long-press rename');
         assert.strictEqual(interProbe.touchRenameStarted, true, 'Touch long-press >=500ms on active tab must start inline rename');
         assert.strictEqual(interProbe.touchRenamedTxt, 'Mobile Renamed Stream', 'Touch inline rename Enter must update active tab title');
-        assert.deepStrictEqual(interProbe.activeFilteredIds.sort(), ['a48b11ee-0000-0000-0000-000000000003', 'p48-run-1', 'p48-wait-2'], `Active · N filter mismatch: ${JSON.stringify(interProbe.activeFilteredIds)}`);
+        assert.deepStrictEqual(interProbe.activeFilteredIds.sort(), ['p48-run-1', 'p48-wait-2'], `Active · N filter mismatch: ${JSON.stringify(interProbe.activeFilteredIds)}`);
         assert.strictEqual(interProbe.filterPopOk, true, '#sess-filter-popover must open inside 390x844 bounds');
         assert.strictEqual(interProbe.filterDotOn, true, 'Non-all status filter must activate #btn-sess-filter indicator dot');
         assert.deepStrictEqual(interProbe.unreadIds, ['p48-idle-2'], `Unread filter mismatch: ${JSON.stringify(interProbe.unreadIds)}`);
@@ -28371,6 +28371,259 @@ async function main() {
         srv.mockStatePayload = prevState74;
         srv.mockBgTaskLogHandler = prevBgLog74;
         srv.mockRequestLog = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #75: Phase 2 False Active + Expired One-Shot Timer Cleanup + Pulse Stopwatch Canary / Quiet Status Line
+    {
+      const prevState73 = srv.mockStatePayload;
+      const now73 = Date.now();
+      const tStart73 = now73 - 3600 * 1000;
+      const buildState73 = (stopwatch = null, releaseExtra = {}) => ({
+        generatedAt: new Date(now73).toISOString(),
+        device: { id: 'host-73', name: 'Theo', online: true },
+        devices: [{ id: 'host-73', name: 'Theo', online: true, lastSeenAt: now73 }],
+        providers: {
+          antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+          claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+        },
+        groups: [],
+        releaseQueue: {
+          v: 1,
+          lock: null,
+          releasing: [],
+          waiting: [],
+          stale: [],
+          leftOut: [],
+          shipped: [
+            { id: 'sh73-w', version: '19.6.560', shippedAt: now73 - 10000, speed: 'waiting', session: { provider: 'claude', idPrefix: '7373aaaa' } },
+            { id: 'sh73-r', version: '19.6.561', shippedAt: now73 - 5000, speed: 'running', session: { provider: 'antigravity', idPrefix: '7373bbbb' } }
+          ],
+          ...releaseExtra,
+          ...(stopwatch ? { stopwatch } : {})
+        },
+        rows: [
+          {
+            id: '7373aaaa-0000-0000-0000-000000000001',
+            title: 'Live Waiting Stopwatch Session',
+            provider: 'claude',
+            deviceId: 'host-73',
+            status: 'completed',
+            category: 'completed',
+            open: true,
+            at: now73 - 10000
+          },
+          {
+            id: '7373bbbb-0000-0000-0000-000000000002',
+            title: 'Live Running Stopwatch Session',
+            provider: 'antigravity',
+            deviceId: 'host-73',
+            status: 'completed',
+            category: 'completed',
+            open: true,
+            at: now73 - 5000,
+            bgRunningCount: 1,
+            bgTasks: [
+              {
+                id: 'task-316',
+                fullId: '7373bbbb-0000-0000-0000-000000000002/task-316',
+                kind: 'timer',
+                summary: 'Scheduled timer (600s)',
+                command: 'Timer: 10m, Prompt: Re-check build',
+                state: 'running',
+                isDaemon: false,
+                durationSec: 600,
+                startedAt: tStart73,
+                completedAt: 0,
+                stepIndex: 3
+              }
+            ]
+          }
+        ]
+      });
+      try {
+        // 1. Mobile 390x844: Stopwatch waiting: host quiet 4m/10m + 0 Active count + settled timer Done
+        const stQuiet = buildState73({
+          statusKind: 'waiting_quiet',
+          statusLine: 'Stopwatch waiting: host quiet 4m/10m',
+          quietMin: 4,
+          quietTargetMin: 10,
+          version: '19.6.561',
+          checkedAt: now73 - 2000
+        });
+        srv.mockStatePayload = stQuiet;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'pulse',
+            desktopWorkbenchBootV92: true,
+            selectedThreadId: '7373bbbb-0000-0000-0000-000000000002',
+            edgeAccessKey: 'a'.repeat(64)
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          return true;
+        })(${JSON.stringify(JSON.stringify(stQuiet))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 40; i++) {
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-stopwatch-status-line'))`).catch(() => false);
+          if (ready) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const quietProbe = await evalJs(`(async () => {
+          const lineEl = document.getElementById('pulse-stopwatch-status-line');
+          const alertCard = document.getElementById('pulse-speed-alert-card');
+          const pulseBgSec = document.getElementById('pulse-bgtasks-section');
+          const lineText = (lineEl?.textContent || '').replace(/\\s+/g, ' ').trim();
+          const hasPartial = Boolean(lineEl?.classList.contains('is-partial'));
+          const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          document.querySelector('#mobile-bottom-dock [data-tab="sessions"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const sessActive = document.getElementById('sess-active-count')?.textContent?.trim() || '';
+          document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const bgPillHidden = document.getElementById('btn-bg-tasks')?.hidden !== false;
+          const bgPillText = (document.getElementById('bg-tasks-pill-label')?.textContent || '').trim();
+          return {
+            hasLine: Boolean(lineEl),
+            hasAlertCard: Boolean(alertCard),
+            pulseBgHidden: Boolean(pulseBgSec?.hidden),
+            lineText,
+            hasPartial,
+            overflow,
+            sessActive,
+            bgPillHidden,
+            bgPillText,
+            titleCount: document.querySelectorAll('[title]').length
+          };
+        })()`);
+        assert.strictEqual(quietProbe.hasLine, true, 'Pulse must render #pulse-stopwatch-status-line when waiting_quiet');
+        assert.strictEqual(quietProbe.hasAlertCard, false, 'Pulse must NOT render #pulse-speed-alert-card when latest build is not slower');
+        assert.strictEqual(quietProbe.hasPartial, false, '#pulse-stopwatch-status-line must be calm, never amber .is-partial');
+        assert.ok(quietProbe.lineText.includes('Stopwatch waiting: host quiet 4m/10m'), `Unexpected quiet line: ${quietProbe.lineText}`);
+        assert.ok(!/[\u2014\u2192]/.test(quietProbe.lineText), 'Stopwatch line must have zero em-dash/arrow');
+        assert.strictEqual(quietProbe.pulseBgHidden, true, 'Expired 600s one-shot timer must not appear in Pulse Background Tasks');
+        assert.strictEqual(quietProbe.overflow, 0, 'Mobile Pulse quiet status line must have 0px horizontal overflow');
+        assert.strictEqual(quietProbe.sessActive, '0', 'Sessions Active count must exclude Live waiting/running stopwatches');
+        assert.strictEqual(quietProbe.bgPillText.includes('Running'), false, 'Workbench bg pill must not label expired timer Running');
+        assert.strictEqual(quietProbe.titleCount, 0);
+
+        // 2. Desktop 1440x900: Canary ok, full sweep owed + open Live stopwatch pill excluded from #ide-active-count + slowAlert card
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        const stCanary = buildState73({
+          statusKind: 'canary_ok_owed',
+          statusLine: 'Canary ok, full sweep owed in Beirut/60m idle',
+          version: '19.6.561',
+          checkedAt: now73 - 1000
+        });
+        srv.mockStatePayload = stCanary;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'pulse',
+            desktopWorkbenchBootV92: true,
+            selectedThreadId: '7373bbbb-0000-0000-0000-000000000002',
+            edgeAccessKey: 'a'.repeat(64)
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(JSON.stringify(stCanary))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 40; i++) {
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-stopwatch-status-line') && document.getElementById('ide-sidebar-tree'))`).catch(() => false);
+          if (ready) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const canaryProbe = await evalJs(`(() => {
+          const lineEl = document.getElementById('pulse-stopwatch-status-line');
+          const ideActive = document.getElementById('ide-active-count')?.textContent?.trim() || '';
+          const liveWatchCount = document.querySelectorAll('#ide-sidebar-tree .rel-pill.is-live .rel-watch').length;
+          return {
+            lineText: (lineEl?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            hasPartial: Boolean(lineEl?.classList.contains('is-partial')),
+            ideActive,
+            liveWatchCount
+          };
+        })()`);
+        assert.ok(canaryProbe.lineText.includes('Canary ok, full sweep owed in Beirut/60m idle'), `Unexpected canary line: ${canaryProbe.lineText}`);
+        assert.strictEqual(canaryProbe.hasPartial, false);
+        assert.strictEqual(canaryProbe.ideActive, '0', 'Desktop sidebar Active count must exclude Live stopwatches');
+        assert.strictEqual(canaryProbe.liveWatchCount, 2, 'Passive stopwatch icons on open Live pills must remain visible');
+
+        // 3. Slow alert card renders .is-partial on Pulse and clears when stopwatch clears
+        const stSlow = buildState73({
+          statusKind: 'canary_ok_owed',
+          statusLine: 'Canary ok, full sweep owed in Beirut/60m idle',
+          version: '19.6.561',
+          checkedAt: now73 - 500,
+          slowAlert: {
+            sha: 'b'.repeat(40),
+            versions: ['19.6.561'],
+            note: 'manufacturing-group / pbi 407 ms, was 88 ms',
+            slower: [{ what: 'screen manufacturing-group / pbi (repeat)', thisMs: 407, baseMs: 88, verdict: 'fail-slower' }],
+            by: 'Theo',
+            atMs: now73 - 500,
+            canary: true
+          }
+        });
+        srv.mockStatePayload = stSlow;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(JSON.stringify(stSlow))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 40; i++) {
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-speed-alert-card'))`).catch(() => false);
+          if (ready) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const slowProbe = await evalJs(`(async () => {
+          const card = document.getElementById('pulse-speed-alert-card');
+          const txt = (card?.textContent || '').replace(/\\s+/g, ' ').trim();
+          const hasPartial = Boolean(card?.classList.contains('is-partial'));
+          const tog = card?.querySelector('[data-pulse-speed-toggle="1"]');
+          tog?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const collapsedAfter = document.getElementById('pulse-speed-alert-body')?.hidden === true;
+          return { exists: Boolean(card), txt, hasPartial, collapsedAfter };
+        })()`);
+        assert.strictEqual(slowProbe.exists, true);
+        assert.strictEqual(slowProbe.hasPartial, true);
+        assert.ok(slowProbe.txt.includes('ISABI Speed Check') && slowProbe.txt.includes('407 ms, was 88 ms'));
+        assert.strictEqual(slowProbe.collapsedAfter, true, 'Clicking #pulse-speed-alert-card header must toggle collapse');
+
+        // 4. Newer green commit clears slowAlert and removes #pulse-speed-alert-card
+        const stCleared = buildState73(null);
+        srv.mockStatePayload = stCleared;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(JSON.stringify(stCleared))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 30; i++) {
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-notif-banner'))`).catch(() => false);
+          if (ready) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const clearProbe = await evalJs(`({
+          alertCard: document.getElementById('pulse-speed-alert-card'),
+          statusLine: document.getElementById('pulse-stopwatch-status-line')
+        })`);
+        assert.strictEqual(clearProbe.alertCard, null, '#pulse-speed-alert-card must clear when stopwatch clears slowAlert');
+        assert.strictEqual(clearProbe.statusLine, null, '#pulse-stopwatch-status-line clears when stopwatch clears');
+
+        console.log('[PASS] Adversarial #75: Phase 2 False Active + Expired Timer Cleanup + Pulse Stopwatch Canary / Quiet Status Line verified');
+      } finally {
+        srv.mockStatePayload = prevState73;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}

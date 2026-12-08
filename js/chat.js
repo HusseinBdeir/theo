@@ -7284,12 +7284,21 @@
     if (row?.status === 'waiting' || row?.pendingQuestion) {
       return false;
     }
+    const effBgRunning = Number(
+      S.getSessionBackgroundTasks?.(row, S.threadsCache?.[cleanId])?.runningCount ??
+        row?.bgRunningCount ??
+        0
+    );
+    const legacyBgTaskRunning = Boolean(
+      row?.bgTask?.state === 'running' &&
+        !S.isExpiredOneShotBgTimer?.(row.bgTask) &&
+        (!Array.isArray(row?.bgTasks) || row.bgTasks.length === 0 || effBgRunning > 0)
+    );
     if (
       row?.status === 'working' ||
       row?.dot === 'running' ||
-      row?.bgTask?.state === 'running' ||
-      Number(row?.bgRunningCount || 0) > 0 ||
-      (Array.isArray(row?.bgTasks) && row.bgTasks.some((t) => t && t.state === 'running'))
+      legacyBgTaskRunning ||
+      effBgRunning > 0
     ) {
       return true;
     }

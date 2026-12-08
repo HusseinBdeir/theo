@@ -75,13 +75,18 @@
     }
     if (!r || r.archived) return false;
     if (getRawSessionReleaseMark(r) || isProtectedByReleaseQueueFallback(r)) return true;
+    const effBgRunning = Number(
+      S.getSessionBackgroundTasks?.(r, S.threadsCache?.[clean])?.runningCount ??
+        r.bgRunningCount ??
+        0
+    );
     if (
       r.status === 'working' ||
       r.status === 'waiting' ||
       Boolean(r.unread) ||
       Boolean(r.pinned) ||
       Boolean(r.pendingQuestion) ||
-      Number(r.bgRunningCount || 0) > 0 ||
+      effBgRunning > 0 ||
       S.isSessionActivelyRunning?.(clean)
     ) {
       return true;
@@ -2985,12 +2990,21 @@
     if (inState) {
       return Boolean(S.isSessionActivelyRunning(r.id));
     }
+    const effBgRunning = Number(
+      S.getSessionBackgroundTasks?.(r, S.threadsCache?.[r.id])?.runningCount ??
+        r.bgRunningCount ??
+        0
+    );
+    const legacyBgTaskRunning = Boolean(
+      r.bgTask?.state === 'running' &&
+        !S.isExpiredOneShotBgTimer?.(r.bgTask) &&
+        (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0 || effBgRunning > 0)
+    );
     return Boolean(
       r.status === 'working' ||
         r.dot === 'running' ||
-        r.bgTask?.state === 'running' ||
-        Number(r.bgRunningCount || 0) > 0 ||
-        (Array.isArray(r.bgTasks) && r.bgTasks.some((t) => t && t.state === 'running'))
+        legacyBgTaskRunning ||
+        effBgRunning > 0
     );
   }
 
@@ -4538,16 +4552,16 @@
     syncIdeDraftsChip(draftRowCount, provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length);
     const isSidebarRowActive = (r) => {
       if (!r || r.archived || r.draft) return false;
-      const rel = getSessionReleaseMark(r);
-      const pendingLiveStopwatch = Boolean(
-        rel && rel.cls === 'rel-live' && (rel.speed === 'waiting' || rel.speed === 'running')
+      const rawRel = getRawSessionReleaseMark(r);
+      const inUnfinishedReleaseLine = Boolean(
+        rawRel && rawRel.cls !== 'is-live' && rawRel.cls !== 'is-stale'
       );
       return Boolean(
         isRowActivelyWorkedOn(r) ||
           isRowNeedsInputInGroup(r) ||
           (r.category && r.category !== 'completed') ||
           Boolean(r.releaseHold) ||
-          pendingLiveStopwatch
+          inUnfinishedReleaseLine
       );
     };
     const activeToggleBtn = S.$('ide-active-toggle-btn');

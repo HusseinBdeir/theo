@@ -19881,6 +19881,32 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 /* END UPGRADE PLAN PHASE 1 */
 
+.pwa-ready-card.pulse-stopwatch-note {
+  border-left: 1px solid var(--border-strong);
+}
+.pulse-stopwatch-note .pwa-ready-head {
+  cursor: default;
+}
+.pulse-stopwatch-head-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pulse-stopwatch-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.pulse-stopwatch-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
 @media (display-mode: window-controls-overlay) {
   :root {
     --titlebar-h: env(titlebar-area-height, 33px);

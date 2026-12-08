@@ -284,6 +284,11 @@
       }
     }
     if (stale.length) subParts.push(`${stale.length} stale`);
+    const sw = q.stopwatch && typeof q.stopwatch === 'object' ? q.stopwatch : null;
+    if (sw && !sw.slowAlert && sw.statusLine) {
+      subParts.push(sw.statusLine);
+      parts.push(`<div class="ide-rl-caption" data-stopwatch-subline="1"><span>${S.esc(sw.statusLine)}</span></div>`);
+    }
     const sub = subParts.length ? subParts.join(' · ') : 'Release lock active';
     return `
       <div class="pwa-ready-card pulse-release-card ${tone} ${open ? 'is-open' : ''}" id="pulse-release-line-card">
@@ -295,6 +300,121 @@
           <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
         </button>
         <div class="pwa-ready-body" id="pulse-release-line-body" ${open ? '' : 'hidden'}>${parts.join('')}</div>
+      </div>
+    `;
+  }
+
+  function hasVisiblePulseReleaseLineCard(q) {
+    if (!q || typeof q !== 'object') return false;
+    const list = (k) => (Array.isArray(q[k]) ? q[k] : []);
+    return Boolean(
+      q.lock ||
+      list('releasing').length ||
+      list('waiting').length ||
+      list('stale').length ||
+      list('leftOut').length
+    );
+  }
+
+  function renderPulseSpeedStopwatchHtml() {
+    const q = S.appState?.releaseQueue;
+    const sw = q?.stopwatch && typeof q.stopwatch === 'object' ? q.stopwatch : null;
+    if (!sw) return '';
+    const slow = sw.slowAlert && typeof sw.slowAlert === 'object' ? sw.slowAlert : null;
+    if (slow) {
+      const open =
+        S.pulseSpeedCardOpen === null || S.pulseSpeedCardOpen === undefined
+          ? true
+          : Boolean(S.pulseSpeedCardOpen);
+      const items = Array.isArray(slow.slower) ? slow.slower : [];
+      const versions = Array.isArray(slow.versions) ? slow.versions.filter(Boolean) : [];
+      const verLabel = versions.length
+        ? versions.map((v) => `v${String(v).replace(/^v/i, '')}`).join(', ')
+        : sw.version
+          ? `v${String(sw.version).replace(/^v/i, '')}`
+          : '';
+      const countLabel = items.length
+        ? `${items.length} slow screen${items.length === 1 ? '' : 's'}`
+        : 'Slow screen detected';
+      const sub = [verLabel, countLabel, sw.statusLine].filter(Boolean).join(' · ');
+      const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      const shipped = Array.isArray(q?.shipped) ? q.shipped : [];
+      const matchedShipped =
+        shipped.find((e) => e && versions.length && versions.includes(String(e.version || '').replace(/^v/i, ''))) ||
+        (!versions.length ? shipped.find((e) => e && e.speed === 'slower') : null) ||
+        null;
+      const linkedRow =
+        matchedShipped?.session?.idPrefix && /^[0-9a-f]{8}$/.test(String(matchedShipped.session.idPrefix))
+          ? rows.find(
+              (r) =>
+                r &&
+                r.id &&
+                String(r.id).toLowerCase().startsWith(String(matchedShipped.session.idPrefix)) &&
+                (r.provider === 'claude' ? 'claude' : 'antigravity') ===
+                  (matchedShipped.session.provider === 'claude' ? 'claude' : 'antigravity')
+            ) || null
+          : null;
+      const openAttrs = linkedRow
+        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linkedRow.id)}" data-session-prov="${linkedRow.provider === 'claude' ? 'claude' : 'antigravity'}"`
+        : '';
+      const bodyParts = [];
+      if (sw.statusLine) {
+        bodyParts.push(`<div class="ide-rl-caption" data-stopwatch-subline="1"><span>${S.esc(sw.statusLine)}</span></div>`);
+      }
+      const rightTxt = verLabel || (slow.atMs ? S.timeAgo(slow.atMs) : '');
+      if (items.length) {
+        for (const it of items) {
+          const cleanName = String(it?.what || 'Slow screen').replace(/^(?:screen|switch)\s+/i, '');
+          const timingTxt = `${Number(it.thisMs)} ms${it.baseMs != null ? `, was ${Number(it.baseMs)} ms` : ''}`;
+          bodyParts.push(`
+            <div class="ide-bg-row ide-rl-row is-left is-amber"${openAttrs}>
+              ${S.renderReleaseBadgeHtml('Slower', 'relWatch')}
+              <span class="ide-bg-copy">
+                <span class="ide-bg-title">${S.esc(cleanName)}</span>
+                <span class="ide-bg-sub">${S.esc(timingTxt)}</span>
+              </span>
+              <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(rightTxt)}</span></span>
+            </div>
+          `);
+        }
+      } else if (slow.note) {
+        bodyParts.push(`
+          <div class="ide-bg-row ide-rl-row is-left is-amber"${openAttrs}>
+            ${S.renderReleaseBadgeHtml('Slower', 'relWatch')}
+            <span class="ide-bg-copy">
+              <span class="ide-bg-title">${S.esc(slow.note)}</span>
+              <span class="ide-bg-sub">${S.esc(slow.canary ? 'Post-deploy canary check' : 'Post-deploy speed check')}</span>
+            </span>
+            <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(rightTxt)}</span></span>
+          </div>
+        `);
+      }
+      return `
+        <div class="pwa-ready-card pulse-release-card is-partial ${open ? 'is-open' : ''}" id="pulse-speed-alert-card">
+          <button type="button" class="pwa-ready-head" data-pulse-speed-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-speed-alert-body">
+            <span class="pwa-ready-head-main">
+              <span class="pwa-ready-title">ISABI Speed Check</span>
+              <span class="meta-timestamp">${S.esc(sub)}</span>
+            </span>
+            <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
+          </button>
+          <div class="pwa-ready-body" id="pulse-speed-alert-body" ${open ? '' : 'hidden'}>${bodyParts.join('')}</div>
+        </div>
+      `;
+    }
+    if (!sw.statusLine || hasVisiblePulseReleaseLineCard(q)) return '';
+    const verSuffix = sw.version ? ` · v${String(sw.version).replace(/^v/i, '')}` : '';
+    return `
+      <div class="pwa-ready-card pulse-release-card pulse-stopwatch-note" id="pulse-stopwatch-status-line">
+        <div class="pwa-ready-head">
+          <span class="pwa-ready-head-main">
+            <span class="pulse-stopwatch-head-row">
+              <span class="pulse-stopwatch-ico" aria-hidden="true">${S.UI_ICONS.relWatch || ''}</span>
+              <span class="pwa-ready-title">ISABI Speed${S.esc(verSuffix)}</span>
+            </span>
+            <span class="meta-timestamp tabular">${S.esc(sw.statusLine)}</span>
+          </span>
+        </div>
       </div>
     `;
   }
@@ -559,7 +679,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -816,6 +936,29 @@
     return dev.online === false && !dev.local;
   }
 
+  function parseOneShotTimerSec(t) {
+    if (!t || t.kind !== 'timer' || t.isDaemon) return 0;
+    const direct = Number(t.durationSec || 0);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const txt = `${t.summary || ''} ${t.command || ''} ${t.desc || ''}`;
+    const mSum = txt.match(/Scheduled timer \((\d+)s\)/i);
+    if (mSum && Number(mSum[1]) > 0) return Number(mSum[1]);
+    const mCmd = txt.match(/(?:^|\s)Timer:\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?(?=\s|,|$)/i);
+    if (mCmd && (mCmd[1] || mCmd[2] || mCmd[3])) {
+      const tot = Number(mCmd[1] || 0) * 3600 + Number(mCmd[2] || 0) * 60 + Number(mCmd[3] || 0);
+      if (Number.isFinite(tot) && tot > 0) return tot;
+    }
+    return 0;
+  }
+
+  function isExpiredOneShotBgTimer(t, now = Date.now()) {
+    if (!t || t.state !== 'running') return false;
+    const durSec = parseOneShotTimerSec(t);
+    const rawStart = Number(t.startedAt || 0);
+    const startedMs = rawStart > 0 && rawStart < 1e12 ? rawStart * 1000 : rawStart;
+    return Boolean(durSec > 0 && startedMs > 0 && now - startedMs > (durSec + 30) * 1000);
+  }
+
   function getSessionBackgroundTasks(row, threadDetail) {
     const sid = String(row?.id || threadDetail?.id || '').trim();
     const now = Date.now();
@@ -945,15 +1088,26 @@
         }
       }
     }
+    let clientSettledLiveTimerCount = 0;
     const allTasks = Array.from(byId.values()).map((t) => {
       const cancelKey = `${sid}:${t.id}`;
       const cancelFullKey = t.fullId ? `${sid}:${t.fullId}` : '';
       const isLocCancelled =
         S.locallyCancelledBgTasks.has(cancelKey) ||
         (cancelFullKey && S.locallyCancelledBgTasks.has(cancelFullKey));
-      return isLocCancelled && t.state === 'running'
-        ? { ...t, state: 'cancelled', completedAt: now }
-        : t;
+      if (isLocCancelled && t.state === 'running') {
+        return { ...t, state: 'cancelled', completedAt: now };
+      }
+      if (isExpiredOneShotBgTimer(t, now)) {
+        const durSec = parseOneShotTimerSec(t);
+        const rawStart = Number(t.startedAt || 0);
+        const startedMs = rawStart > 0 && rawStart < 1e12 ? rawStart * 1000 : rawStart;
+        if (liveRowRunningIds.has(String(t.id))) {
+          clientSettledLiveTimerCount++;
+        }
+        return { ...t, state: 'completed', completedAt: startedMs + durSec * 1000 };
+      }
+      return t;
     });
     allTasks.sort((a, b) => {
       const aRun = a.state === 'running' ? 1 : 0;
@@ -964,7 +1118,7 @@
     const runningTasks = allTasks.filter((t) => t.state === 'running');
     const effectiveDeclaredRunning =
       !hostOffline && rowAuthoritative && typeof row?.bgRunningCount === 'number'
-        ? Math.max(0, Number(row.bgRunningCount) - localCancelledLiveRowCount)
+        ? Math.max(0, Number(row.bgRunningCount) - localCancelledLiveRowCount - clientSettledLiveTimerCount)
         : -1;
     const runningCount =
       effectiveDeclaredRunning >= 0
@@ -2185,7 +2339,12 @@
         </div>
         <div class="sess-right">
           ${
-            r.status === 'working' || r.dot === 'running' || r.bgTask?.state === 'running' || sessBgRunning > 0
+            r.status === 'working' ||
+            r.dot === 'running' ||
+            sessBgRunning > 0 ||
+            (r.bgTask?.state === 'running' &&
+              !isExpiredOneShotBgTimer(r.bgTask) &&
+              (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0))
               ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
               : ''
           }
@@ -2353,9 +2512,7 @@
     const isLiveReleaseHold = (r) => {
       const mark = S.getRawSessionReleaseMark?.(r);
       if (!mark) return false;
-      if (mark.cls === 'is-live') {
-        return mark.speed === 'waiting' || mark.speed === 'running';
-      }
+      if (mark.cls === 'is-live') return false;
       return mark.cls !== 'is-stale';
     };
     const isActiveSessRow = (r) =>
@@ -2367,7 +2524,7 @@
           r.status === 'waiting' ||
           Boolean(r.pendingQuestion) ||
           Boolean(r.releaseHold) ||
-          Number(r.bgRunningCount || 0) > 0 ||
+          getSessionBackgroundTasks(r, S.threadsCache?.[r.id]).runningCount > 0 ||
           S.isSessionActivelyRunning?.(r.id) ||
           isLiveReleaseHold(r))
       );
@@ -3740,6 +3897,7 @@
     handleMfgTopupAction,
     handleSessionsToolbarClick,
     hasSignedInProviderRemote,
+    isExpiredOneShotBgTimer,
     isRowHostOffline,
     isSessionGroupCollapsed,
     isSignedInQuotaCard,

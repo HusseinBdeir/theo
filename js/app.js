@@ -6869,6 +6869,14 @@
         return;
       }
 
+      const pulseSpeedToggle = e.target.closest('[data-pulse-speed-toggle]');
+      if (pulseSpeedToggle) {
+        e.preventDefault();
+        S.pulseSpeedCardOpen = pulseSpeedToggle.getAttribute('aria-expanded') !== 'true';
+        S.renderPulseView();
+        return;
+      }
+
       const pulsePlansToggle = e.target.closest('[data-pulse-plans-toggle]');
       if (pulsePlansToggle) {
         e.preventDefault();

@@ -1376,6 +1376,32 @@
     return { mainRed, gatesAside: Array.from(aside.values()).slice(0, 9) };
   }
 
+  function pickFleetReleaseStopwatch(entries, isOnline) {
+    const rankOf = (sw) => {
+      if (!sw || typeof sw !== 'object') return -1;
+      if (sw.slowAlert) return 3;
+      if (sw.statusKind === 'waiting_quiet') return 2;
+      if (sw.statusKind === 'canary_ok_owed') return 1;
+      return sw.statusLine ? 1 : -1;
+    };
+    let best = null;
+    let bestRank = -1;
+    for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
+      if (!isOnline(devId)) continue;
+      const sw = snap?.releaseQueue?.stopwatch;
+      const rank = rankOf(sw);
+      if (rank < 0) continue;
+      if (
+        rank > bestRank ||
+        (rank === bestRank && Number(sw.checkedAt || 0) > Number(best?.checkedAt || 0))
+      ) {
+        best = sw;
+        bestRank = rank;
+      }
+    }
+    return best;
+  }
+
   function rebuildUnifiedAppState(preferredDeviceId = '') {
     if (hostSnapshotsByDevice.size === 0) return S.appState;
     const entries = Array.from(hostSnapshotsByDevice.entries()).sort((a, b) => {
@@ -1461,6 +1487,7 @@
     // v119: what stops the line on one PC (main failing a check, checks set aside) is that PC's own fact, read from
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
     const fleetHolds = pickFleetReleaseHolds(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false, Date.now());
+    const fleetStopwatch = pickFleetReleaseStopwatch(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     for (const [devId, snap] of entries) {
@@ -1687,12 +1714,14 @@
       S.syncDefaultModelPrefsIfAuto('claude');
     }
 
-    const { mainRed: _bestMainRed, gatesAside: _bestGatesAside, ...bestQueueOnly } = bestReleaseQueue || {};
+    const { stopwatch: _bestStopwatch, ...bestQueueWithoutStopwatch } = bestReleaseQueue || {};
+    const { mainRed: _bestMainRed, gatesAside: _bestGatesAside, ...bestQueueOnly } = bestQueueWithoutStopwatch;
     const mergedReleaseQueue = bestReleaseQueue
       ? {
           ...bestQueueOnly,
           ...(fleetHolds.mainRed ? { mainRed: fleetHolds.mainRed } : {}),
           ...(fleetHolds.gatesAside.length ? { gatesAside: fleetHolds.gatesAside } : {}),
+          ...(fleetStopwatch ? { stopwatch: fleetStopwatch } : {}),
           bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
           leftOut: Array.isArray(bestReleaseQueue.leftOut)
             ? bestReleaseQueue.leftOut.map((le) => {
@@ -7396,6 +7425,7 @@
   // null = follow the state (open while something needs attention); true/false = the user's own choice.
   let pwaReadyCardOpen = null;
   let pulseReleaseCardOpen = null;
+  let pulseSpeedCardOpen = null;
 
   Object.assign(S, {
     DEFAULT_EDGE_RELAY_URL,
@@ -7536,6 +7566,7 @@
     localWsRttMs: { get: () => localWsRttMs, set: (v) => { localWsRttMs = v; }, enumerable: true, configurable: true },
     pwaReadyCardOpen: { get: () => pwaReadyCardOpen, set: (v) => { pwaReadyCardOpen = v; }, enumerable: true, configurable: true },
     pulseReleaseCardOpen: { get: () => pulseReleaseCardOpen, set: (v) => { pulseReleaseCardOpen = v; }, enumerable: true, configurable: true },
+    pulseSpeedCardOpen: { get: () => pulseSpeedCardOpen, set: (v) => { pulseSpeedCardOpen = v; }, enumerable: true, configurable: true },
     showQuickPairLinkFallback: { get: () => showQuickPairLinkFallback, set: (v) => { showQuickPairLinkFallback = v; }, enumerable: true, configurable: true },
     transcriptSearchState: { get: () => transcriptSearchState, set: (v) => { transcriptSearchState = v; }, enumerable: true, configurable: true },
     wsRenderSeq: { get: () => wsRenderSeq, set: (v) => { wsRenderSeq = v; }, enumerable: true, configurable: true }
