@@ -9718,7 +9718,7 @@
   // A part that parks, excludes, defers or waits: its ideas stay out, and such a part naming no idea of its own
   // ("otherwise park", "not now") keeps the whole session out.
   const GROUPING_NEG_RE =
-    /\b(?:not|except|excluding|without|minus|park(?:ed|s|ing)?|skip(?:ped|s)?|drop(?:ped|s)?|defer(?:red|s)?|later|next (?:week|month|sprint|release|session)|tomorrow|hold(?:s| off)?|leave|leaves|declin\w*|stays?|won['’]?t|don['’]?t|no need|depends? on|blocked|waits? (?:for|on)|needs? (?:the |your |an? )?(?:owner|decision|call|answer|go-ahead|yes|approval))\b/i;
+    /\b(?:not|except|excluding|without|minus|park(?:ed|s|ing)?|skip(?:ped|s)?|drop(?:ped|s)?|defer(?:red|s)?|later|next (?:week|month|sprint|release|session)|tomorrow|hold(?:s| off)?|leave|leaves|declin\w*|stays?|won['’]?t|don['’]?t|no need|depends? on|blocked|wait(?:s|ing)?|only if|if time|time (?:allows|permits)|if there(?:['’]s| is) time|optional(?:ly)?|maybe|nice to have|needs? (?:the |your |an? )?(?:owner|decision|call|answer|go-ahead|yes|approval))\b/i;
   // A part handing ideas to a session already running starts nothing here: "give #4 to the date-picker session",
   // "build it in the Phase 6 session" (but "in one session" / "in the same session" is a grouping).
   const GROUPING_HANDOFF_RE =
@@ -9726,6 +9726,12 @@
   const GROUPING_ALONE_RE =
     /\b(?:alone|on (?:its|their) own|by itself|separate(?:ly)?|individually|one (?:session )?each|each (?:alone|on its own|in its own)|own session|(?:a )?second session|another session)\b/i;
   const GROUPING_TOGETHER_RE = /\b(?:together|same session|single session|one bundle|combined?)\b/i;
+  // A part that comes after another ("then #1", "#1 next", "#1 after it ships") is a later step, never the same build.
+  const GROUPING_SEQ_RE = /\b(?:then|next|after(?:wards)?|subsequently|followed by|later|second)\b/i;
+  const GROUPING_BARE_RE =
+    /\b(?:build|do|ship|take|run|start|fold|ideas?|suggestions?|improvements?|recommendations?|items?|points?|numbers?|fix(?:es)?|phases?|waves?|stages?|milestones?|sprints?|and|plus|with|also|both)\b|[+,&#]|\b\d{1,2}(?:\.\d{1,2})?[a-z]?\b|\b[A-H]\b/gi;
+  // Words that may close a list of ideas without changing what it means ("#3 and #4 together in one release").
+  const GROUPING_LIST_TAIL_RE = /\b(?:together|now|in|one|a|the|same|single|release|session|bundle|all)\b/gi;
   // "1. text", "- 2) text", "**3.** text", "**4. Title** text": the number, then its text.
   const GROUPING_ITEM_RE = /^(?:[-*+] )?(\*\*|__)?(\d{1,2})[.)](\*\*|__)? (.*)$/;
   // "#2: text", "**#2 Title.** text", "Idea 3 - text": a label, then a separator or an opening bold.
@@ -9827,21 +9833,41 @@
     return { outside: outside.replace(/\s+/g, ' ').trim(), notes };
   }
 
-  // The parts of a clause with their offsets: major parts split at ",", ";", spaced dashes and "but" / "then" /
-  // "while" / "whereas"; minor parts split a major one at "and" / "plus" / "&".
+  // The parts of a clause with their offsets and the separator before each: major parts split at ",", ";", spaced
+  // dashes and "but" / "then" / "while" / "whereas"; minor parts split a major one at "and" / "plus" / "&". Two
+  // separators in a row (", then") count as the stronger one.
   function groupingParts(s, from, to, minor) {
-    const sep = minor ? /^ (?:and|plus|&) /i : /^(?:[,;]| [–—-] | (?:but|then|while|whereas) )/i;
+    const sepRe = minor ? /^ (?:and|plus|&) /i : /^(?:[,;]| [–—-] | (?:but|then|while|whereas) )/i;
     const out = [];
     let start = from;
+    let sep = 'start';
     for (let i = from; i < to; i += 1) {
-      const m = sep.exec(s.slice(i, i + 10));
+      const m = sepRe.exec(s.slice(i, i + 10));
       if (!m) continue;
-      out.push({ start, end: i, text: s.slice(start, i).trim() });
+      const text = s.slice(start, i).trim();
+      const kind = m[0].trim().toLowerCase();
+      if (text) {
+        out.push({ start, end: i, text, sep });
+        sep = kind;
+      } else if (sep === ',' || sep === 'start' || sep === 'and') {
+        sep = kind;
+      }
       start = i + m[0].length;
       i = start - 1;
     }
-    out.push({ start, end: to, text: s.slice(start, to).trim() });
-    return out.filter((p) => p.text);
+    const text = s.slice(start, to).trim();
+    if (text) out.push({ start, end: to, text, sep });
+    return out;
+  }
+
+  // A part that holds nothing but idea names and joining words ("#3", "#3 and #4", "build #1"): it continues a list.
+  function groupingIsBare(text) {
+    return !String(text || '').replace(GROUPING_BARE_RE, ' ').trim();
+  }
+
+  // The same, also allowing words that only close a list ("#3 and #4 together").
+  function groupingIsListTail(text) {
+    return !String(text || '').replace(GROUPING_BARE_RE, ' ').replace(GROUPING_LIST_TAIL_RE, ' ').trim();
   }
 
   // The ideas a text names, in the order it names them, with their offsets: "#2", "Idea 3", "Phase 0" / "Phases 1
@@ -9872,7 +9898,9 @@
   }
 
   // What one clause or labelled segment asks for. Returns null when it must start nothing (a range, a deferral that
-  // names no idea, a hand-off), else its major parts with the ideas each keeps (parked or excluded ones removed).
+  // names no idea, a hand-off), else its groups in order: each group is a part of the clause with the ideas it keeps
+  // (parked or excluded ones removed). A part holding only idea names before a comma joins the part after it ("#2, #3
+  // and #4 together"); a part after "then" or naming a later step ("#1 next") starts its own group.
   function groupingReadClause(seg) {
     const { outside, notes } = groupingSplitParens(seg);
     if (GROUPING_RANGE_RE.test(outside) || GROUPING_HANDOFF_RE.test(outside)) return null;
@@ -9881,41 +9909,78 @@
       const noteText = notes.join(' ');
       if (!noteText || GROUPING_NEG_RE.test(noteText) || GROUPING_RANGE_RE.test(noteText)) return null;
       const noteRefs = groupingRefs(noteText, true);
-      return noteRefs.length ? { outside, notes, majors: [{ text: outside, refs: noteRefs }] } : null;
+      return noteRefs.length ? { outside, notes, groups: [{ text: outside, refs: noteRefs, seq: false }] } : null;
     }
-    const majors = [];
+    const parts = [];
     for (const major of groupingParts(outside, 0, outside.length, false)) {
       const inMajor = refs.filter((r) => r.at >= major.start && r.at < major.end);
       if (GROUPING_NEG_RE.test(major.text) && !inMajor.length) return null;
-      const keep = [];
+      let cur = null;
       for (const minor of groupingParts(outside, major.start, major.end, true)) {
         const inMinor = inMajor.filter((r) => r.at >= minor.start && r.at < minor.end);
-        if (!GROUPING_NEG_RE.test(minor.text)) {
-          keep.push(...inMinor);
-        } else if (!inMinor.length) {
-          return null;
+        if (GROUPING_NEG_RE.test(minor.text)) {
+          if (!inMinor.length) return null;
+          continue;
+        }
+        const seq = GROUPING_SEQ_RE.test(minor.text);
+        if (!cur || (seq && inMinor.length && cur.refs.length)) {
+          cur = { text: minor.text, refs: inMinor.slice(), sep: cur ? 'then' : major.sep, seq: seq || major.sep === 'then' };
+          parts.push(cur);
+        } else {
+          cur.text = `${cur.text} and ${minor.text}`;
+          cur.refs.push(...inMinor);
+          cur.seq = cur.seq || seq;
         }
       }
-      majors.push({ text: major.text, refs: keep });
     }
-    return { outside, notes, majors };
+    const groups = [];
+    let carry = null;
+    parts.forEach((p, k) => {
+      if (!p.refs.length) return;
+      const next = parts.slice(k + 1).find((q) => q.refs.length);
+      const g = carry
+        ? { text: `${carry.text}, ${p.text}`, refs: carry.refs.concat(p.refs), seq: carry.seq }
+        : { text: p.text, refs: p.refs.slice(), seq: p.seq };
+      carry = null;
+      if (groupingIsBare(p.text) && next && !next.seq && next.sep === ',' && groupingIsListTail(next.text)) {
+        carry = g;
+        return;
+      }
+      groups.push(g);
+    });
+    if (carry) groups.push(carry);
+    // Ideas a bracketed note parks or makes conditional ("park #4 if the header fix slips"): a session holding one
+    // of them is unclear.
+    const doubted = new Set();
+    for (const note of notes) {
+      if (!GROUPING_NEG_RE.test(note)) continue;
+      for (const r of groupingRefs(note, true)) doubted.add(`${r.kind}:${r.id}`);
+    }
+    for (const g of groups) g.doubted = g.refs.some((r) => doubted.has(`${r.kind}:${r.id}`));
+    return { outside, notes, groups };
   }
 
-  // The sessions a grouping line asks for. Labelled form first ("Session A = #2 + #3 (note). Session B = #1"); text
-  // outside a labelled session ("Park #4.") starts nothing. A line without labels is read clause by clause ("build
-  // 1 and 2 together; do 3 alone"); a clause that sets some ideas apart ("#2 + #3 together, #1 alone") gives one
-  // session per part, any other clause one session. Those sessions are lettered in order.
+  // The sessions a grouping line asks for. Labelled form first ("Session A = #2 + #3 (note). Session B = #1"): a
+  // session is its first group of ideas; a later group that names another session is that session's business, and
+  // any other later group ("#1 after they ship", "then #1") makes the session unclear, so it gets no button. Text
+  // outside a labelled session ("Park #4.") starts nothing. A line without labels is read clause by clause: one
+  // group is one session; several groups are one session each when the clause sets them apart ("together", "alone",
+  // "then", "next"), else the clause is unclear and starts nothing. Those sessions are lettered in order.
   function groupingSessionsFromBody(body) {
     const plain = String(body || '').replace(/\*\*|__|`/g, '');
     const out = [];
+    const singles = (g) =>
+      g.refs.length > 1 && GROUPING_ALONE_RE.test(g.text) && !GROUPING_TOGETHER_RE.test(g.text);
     const labels = Array.from(plain.matchAll(GROUPING_LABEL_RE));
     if (labels.length) {
       labels.forEach((m, k) => {
         const start = m.index + m[0].length;
         const nextAt = k + 1 < labels.length ? labels[k + 1].index : plain.length;
         const read = groupingReadClause(plain.slice(start, Math.min(nextAt, groupingClauseEnd(plain, start))));
-        const refs = read ? read.majors.flatMap((mj) => mj.refs) : [];
-        if (refs.length) out.push({ label: (m[1] || m[2]).toUpperCase(), explicit: true, refs, note: read.notes.join('; ') });
+        if (!read || !read.groups.length || read.groups[0].doubted) return;
+        const later = read.groups.slice(1).filter((g) => !GROUPING_LABEL_MENTION_RE.test(g.text));
+        if (later.length) return;
+        out.push({ label: (m[1] || m[2]).toUpperCase(), explicit: true, refs: read.groups[0].refs, note: read.notes.join('; ') });
       });
     } else if (!GROUPING_LABEL_MENTION_RE.test(plain)) {
       let pos = 0;
@@ -9923,19 +9988,20 @@
         const end = groupingClauseEnd(plain, pos);
         const read = groupingReadClause(plain.slice(pos, end).trim());
         pos = end + 1;
-        if (!read) continue;
-        const parts = read.majors.filter((mj) => mj.refs.length);
-        if (!parts.length) continue;
-        if (GROUPING_ALONE_RE.test(read.outside)) {
-          for (const mj of parts) {
-            if (mj.refs.length > 1 && GROUPING_ALONE_RE.test(mj.text) && !GROUPING_TOGETHER_RE.test(mj.text)) {
-              for (const r of mj.refs) out.push({ explicit: false, refs: [r], note: '' });
-            } else {
-              out.push({ explicit: false, refs: mj.refs, note: parts.length > 1 ? mj.text : read.notes.join('; ') || read.outside });
-            }
+        if (!read || !read.groups.length) continue;
+        const setApart =
+          GROUPING_ALONE_RE.test(read.outside) ||
+          GROUPING_TOGETHER_RE.test(read.outside) ||
+          read.groups.some((g) => g.seq);
+        if (read.groups.length > 1 && !setApart) continue;
+        for (const g of read.groups) {
+          if (g.doubted) continue;
+          if (singles(g)) {
+            for (const r of g.refs) out.push({ explicit: false, refs: [r], note: '' });
+          } else {
+            const note = read.groups.length > 1 ? g.text : read.notes.join('; ') || read.outside;
+            out.push({ explicit: false, refs: g.refs, note });
           }
-        } else {
-          out.push({ explicit: false, refs: parts.flatMap((mj) => mj.refs), note: read.notes.join('; ') || read.outside });
         }
       }
     }
@@ -10007,7 +10073,13 @@
           const child = open.length > 0;
           open.push({ kind: 'list', indent: ln.indent, items: new Map([[num, i]]), expect: num + 1, ok: true, start: i, end: i, child });
         }
-      } else if (GROUPING_HEADING_RE.test(ln.text) || GROUPING_TITLE_RE.test(ln.text) || groupingHeadBody(ln.text) !== null) {
+      } else if (
+        GROUPING_HEADING_RE.test(ln.text) ||
+        GROUPING_TITLE_RE.test(ln.text) ||
+        groupingHeadBody(ln.text) !== null ||
+        // A bullet as deep as a numbered list starts another list.
+        /^[-*+] /.test(ln.text)
+      ) {
         closeAll(ln.indent - 1);
       } else if (prevBlank) {
         closeAll(ln.indent - 1);
@@ -10042,33 +10114,38 @@
     return blocks;
   }
 
-  // The block the grouping line means. A block introduced as suggestions or ideas comes first (the nearest one that
-  // holds every idea the line names, else every idea it builds, else the nearest such block); without one, the
-  // nearest block holding those ideas, else the nearest block. Sub-steps of another list's item come last. A session
-  // whose ideas the chosen block lacks gets no button: ideas never come from two places.
+  // The block the grouping line means: the one block (sub-steps of another list's item aside) that holds every idea
+  // the line names, else every idea it builds. When several hold them, the nearest must be introduced as suggestions
+  // or ideas; when an introduced block lies nearer than the one found, the line is unclear. Either way it gets no
+  // buttons. With no block holding them, the nearest introduced block, else the nearest block, and a session whose
+  // ideas it lacks gets no button: ideas never come from two places.
   function groupingPickBlock(lines, blocks, named, built) {
+    // Introduced = a title or lead-in line just above it names ideas; the items of a list above never count.
     const intro = (b) => {
       let seen = 0;
       for (let i = b.start - 1; i >= 0 && seen < 3; i -= 1) {
         const t = lines[i].text;
         if (!t) continue;
+        if (GROUPING_ITEM_RE.test(t)) return false;
         if (GROUPING_IDEA_INTRO_RE.test(t)) return true;
         seen += 1;
       }
       return false;
     };
     const ordered = blocks.slice().sort((a, b) => Number(Boolean(a.child)) - Number(Boolean(b.child)) || b.end - a.end);
-    const holds = (nums) => (b) => nums.length > 0 && nums.every((n) => b.items.has(n));
-    const introduced = ordered.filter(intro);
-    return (
-      introduced.find(holds(named)) ||
-      introduced.find(holds(built)) ||
-      introduced[0] ||
-      ordered.find(holds(named)) ||
-      ordered.find(holds(built)) ||
-      ordered[0] ||
-      null
-    );
+    const top = ordered.filter((b) => !b.child);
+    const holds = (nums) => (b) => nums.every((n) => b.items.has(n));
+    const nearestIntro = top.find(intro) || null;
+    for (const nums of [named, built]) {
+      if (!nums.length) continue;
+      const all = top.filter(holds(nums));
+      if (all.length > 1) return intro(all[0]) ? all[0] : null;
+      if (all.length === 1) {
+        const b = all[0];
+        return nearestIntro && nearestIntro !== b && nearestIntro.end > b.end ? null : b;
+      }
+    }
+    return nearestIntro || top[0] || ordered[0] || null;
   }
 
   // Cuts an entry to size and says so; a Build tag that fell outside the cut is kept, since it names the files.
@@ -10313,9 +10390,10 @@
     return `${head}${together}\n\n${body}${ctx}`;
   }
 
-  // Where the source session ran: its repo as the composer's repo picker names it (its folder label is the last part
-  // of its working folder, a workspace on the same PC first), and its PC. No repo found = the default workspace, never
-  // whatever the picker held from earlier work.
+  // The repo the source session ran in, as the composer's repo picker names it (its folder label is the last part of
+  // its working folder; a workspace on the same PC first). No repo found = the default workspace, never whatever the
+  // picker held from earlier work. The PC is left to the picker (Auto by default): every PC holds the same repos, and
+  // a saved PC choice would also steer later, unrelated sessions.
   function groupingRouteForRow(row) {
     const folder = String(row?.folder || '').trim();
     const list = (Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : []).filter(Boolean);
@@ -10330,10 +10408,7 @@
         list.find((w) => row?.deviceId && w.deviceId === row.deviceId && matches(w)) || list.find((w) => matches(w));
       repo = hit ? String(hit.name || hit.id || '').trim() : '';
     }
-    const devId = String(row?.deviceId || '').trim();
-    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() || [] : [];
-    const device = devId && fleet.some((d) => d && d.id === devId && d.online) ? devId : '';
-    return { repo, device };
+    return { repo };
   }
 
   function readGroupingFills() {
@@ -10385,8 +10460,6 @@
     // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
     const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
     const route = groupingRouteForRow(srcRow);
-    // The source's PC when it is online; otherwise the picker keeps its choice (Auto or the owner's pick).
-    if (route.device) S.prefs.composerTargetDevice = route.device;
     S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
     const inp = S.$('composer-input');
     if (!inp) return false;
