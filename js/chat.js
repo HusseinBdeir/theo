@@ -10795,8 +10795,365 @@
     } catch {}
   }
 
+  // Grouping buttons remember what they started (v155.17.0). The draft a button typed in, once sent as a new session
+  // and given its real id, is recorded against that session's ideas: from then on the button reads "Session A ·
+  // started" and opens that session instead of a second draft, on every device (THEO Store doc `grouping_starts`, the
+  // newest start wins). Only a send records it, and only a send that carries the button's own first line; a tap alone
+  // records nothing, a failed send records nothing, and a session that no longer exists frees the button again.
+  const GROUPING_STARTS_KEY = 'theo_grouping_starts_v1';
+  const GROUPING_PENDING_KEY = 'theo_grouping_pending_v1';
+  const GROUPING_STARTS_MAX = 160;
+  const GROUPING_STARTS_PER_SYNC = 24;
+  const GROUPING_PENDING_MAX = 24;
+  const GROUPING_PENDING_TTL_MS = 14 * 86400000;
+  const GROUPING_DRAFT_STARTS_MAX = 12;
+  // A start whose session row has not reached this page yet (made on another device a moment ago) still counts.
+  const GROUPING_START_GRACE_MS = 15 * 60000;
+  const GROUPING_STARTS_REFRESH_MS = 45000;
+  // The store's own rules (theo-hub cloudflare-relay/src/store.js): a start it would refuse stays on this device.
+  const GROUPING_START_KEY_RE = /^[A-Za-z0-9._:-]{1,160}\|[a-z0-9]{6,32}$/;
+  const GROUPING_START_THREAD_RE = /^(?!draft-|cmd-|__)[A-Za-z0-9._:-]{1,160}$/;
+  const GROUPING_PROVIDERS = new Set(['claude', 'antigravity']);
+  // key -> { threadId, provider, at, unsent? } (unsent: made here, not yet in the store).
+  let groupingStarts = null;
+  // Draft id -> [{ key, provider }]: sent from this page, its real session id not known yet.
+  const groupingDraftStarts = new Map();
+  let groupingStartsSyncAt = 0;
+  let groupingStartsInFlight = false;
+  let groupingStartsSyncAgain = false;
+
+  // 64 bits from two FNV-1a style passes with different seeds and multipliers: one start key must never stand for
+  // another reply's ideas.
+  function groupingHash64(str) {
+    let a = 2166136261;
+    let b = 3735928559;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, 16777619) >>> 0;
+      b = Math.imul(b ^ c, 1540483477) >>> 0;
+    }
+    return a.toString(36).padStart(7, '0') + b.toString(36).padStart(7, '0');
+  }
+
+  const groupingLineSig = (line) => String(line || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+
+  // The ideas a session builds, as one key: the reply's own session, then each idea's name and first line. The same
+  // ideas under another label are the same work; the reply's notes are not part of it.
+  function groupingSessionStartKey(sourceId, sess) {
+    const sig = (Array.isArray(sess?.items) ? sess.items : [])
+      .map((it) => `${it.kind}:${it.name}\u0001${groupingLineSig(String(it.text || '').split('\n')[0]).slice(0, 160)}`)
+      .join('\u0002');
+    return `${String(sourceId || '').trim()}|${groupingHash64(sig)}`;
+  }
+
+  function cleanGroupingStart(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const threadId = String(raw.threadId || '').trim();
+    const at = Number(raw.at || 0);
+    if (!threadId || threadId.length > 200 || /^(?:draft-|cmd-|__)/.test(threadId) || !Number.isFinite(at) || at <= 0) {
+      return null;
+    }
+    return { threadId, provider: GROUPING_PROVIDERS.has(raw.provider) ? raw.provider : '', at: Math.floor(at) };
+  }
+
+  function loadGroupingStarts() {
+    if (groupingStarts) return groupingStarts;
+    groupingStarts = new Map();
+    try {
+      const raw = JSON.parse(localStorage.getItem(GROUPING_STARTS_KEY) || 'null');
+      const items = raw && typeof raw === 'object' && raw.items && typeof raw.items === 'object' ? raw.items : {};
+      for (const [k, v] of Object.entries(items)) {
+        const e = cleanGroupingStart(v);
+        if (!e || !k.includes('|') || k.length > 400) continue;
+        if (v.unsent === true && GROUPING_START_KEY_RE.test(k) && GROUPING_START_THREAD_RE.test(e.threadId)) {
+          e.unsent = true;
+        }
+        groupingStarts.set(k, e);
+      }
+    } catch {}
+    return groupingStarts;
+  }
+
+  function saveGroupingStarts() {
+    const map = loadGroupingStarts();
+    if (map.size > GROUPING_STARTS_MAX) {
+      const keep = Array.from(map.entries())
+        .sort((x, y) => y[1].at - x[1].at)
+        .slice(0, GROUPING_STARTS_MAX);
+      map.clear();
+      for (const [k, v] of keep) map.set(k, v);
+    }
+    try {
+      localStorage.setItem(GROUPING_STARTS_KEY, JSON.stringify({ v: 1, items: Object.fromEntries(map) }));
+    } catch {}
+  }
+
+  function readGroupingPending() {
+    try {
+      const v = JSON.parse(localStorage.getItem(GROUPING_PENDING_KEY) || '[]');
+      const now = Date.now();
+      return Array.isArray(v)
+        ? v
+            .filter(
+              (p) =>
+                p &&
+                typeof p.key === 'string' &&
+                typeof p.head === 'string' &&
+                p.head &&
+                now - Number(p.at || 0) < GROUPING_PENDING_TTL_MS
+            )
+            .slice(-GROUPING_PENDING_MAX)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // One line of a draft as the pending record keeps it: a 64-bit hash of the line with its spaces collapsed (the
+  // record holds no text of its own, and stays small next to the app's cache).
+  const groupingLineHash = (line) => {
+    const sig = groupingLineSig(line);
+    return sig ? groupingHash64(sig) : '';
+  };
+
+  // A tap notes what its draft says (its first line, the ideas' first lines and its Context line, as line hashes), so
+  // the send that carries it, now or after a reload, can be told apart from any other new session.
+  function noteGroupingPendingFill(key, prompt, items, provider) {
+    const lines = String(prompt || '').split('\n');
+    const head = groupingLineHash(lines[0]);
+    if (!key || !head) return;
+    const ideaHeads = (Array.isArray(items) ? items : [])
+      .map((it) => groupingLineHash(`${it.name}: ${String(it.text || '').split('\n')[0]}`))
+      .filter(Boolean);
+    const ctx = groupingLineHash(lines.filter((ln) => ln.startsWith('Context: [')).pop() || '');
+    const next = readGroupingPending().filter((p) => p.key !== key);
+    next.push({ key, head, ideaHeads, ctx, provider, at: Date.now() });
+    try {
+      localStorage.setItem(GROUPING_PENDING_KEY, JSON.stringify(next.slice(-GROUPING_PENDING_MAX)));
+    } catch {}
+  }
+
+  // A new session is being sent with this text: the grouping fills it carries (a line equal to a fill's first line)
+  // are held against the draft until its real id arrives. Two fills can share a first line (two replies with the
+  // same title, label and note): the one whose Context line and ideas are all in the text wins, else the one tapped
+  // last.
+  function noteGroupingSessionSend(sentText, draftId, provider) {
+    const did = String(draftId || '');
+    if (!did.startsWith('draft-new-')) return [];
+    const lines = new Set(String(sentText || '').split('\n').map(groupingLineHash).filter(Boolean));
+    const hits = readGroupingPending().filter((p) => lines.has(p.head));
+    if (!hits.length) return [];
+    const byHead = new Map();
+    for (const p of hits) {
+      if (!byHead.has(p.head)) byHead.set(p.head, []);
+      byHead.get(p.head).push(p);
+    }
+    const score = (p) =>
+      (p.ctx && lines.has(p.ctx) ? 2 : 0) +
+      (Array.isArray(p.ideaHeads) && p.ideaHeads.length && p.ideaHeads.every((h) => lines.has(h)) ? 1 : 0);
+    const chosen = [];
+    for (const list of byHead.values()) {
+      const full = list.filter((p) => score(p) === 3);
+      if (full.length) {
+        chosen.push(...full);
+        continue;
+      }
+      chosen.push(
+        list.reduce((best, p) =>
+          score(p) > score(best) || (score(p) === score(best) && Number(p.at || 0) > Number(best.at || 0)) ? p : best
+        )
+      );
+    }
+    const picked = Array.from(new Map(chosen.map((p) => [p.key, p])).values()).map((p) => ({
+      key: p.key,
+      provider: GROUPING_PROVIDERS.has(p.provider) ? p.provider : GROUPING_PROVIDERS.has(provider) ? provider : ''
+    }));
+    groupingDraftStarts.delete(did);
+    groupingDraftStarts.set(did, picked);
+    while (groupingDraftStarts.size > GROUPING_DRAFT_STARTS_MAX) {
+      groupingDraftStarts.delete(groupingDraftStarts.keys().next().value);
+    }
+    return picked.map((p) => p.key);
+  }
+
+  // The send failed: the draft never became a session, so nothing was started.
+  function forgetGroupingDraftStart(draftId) {
+    if (groupingDraftStarts.delete(String(draftId || ''))) refreshGroupingBars();
+  }
+
+  // The draft got its real session id (sidebar.js bindDraftThreadToRealSession): its starts are recorded and sent.
+  function noteGroupingDraftBound(draftId, realId, provider) {
+    const did = String(draftId || '');
+    const list = did ? groupingDraftStarts.get(did) : null;
+    if (!list) return false;
+    groupingDraftStarts.delete(did);
+    const rid = String(realId || '').trim();
+    if (!rid || rid.startsWith('draft-')) {
+      refreshGroupingBars();
+      return false;
+    }
+    const map = loadGroupingStarts();
+    const at = Date.now();
+    let toSync = 0;
+    for (const s of list) {
+      const prov = s.provider || (GROUPING_PROVIDERS.has(provider) ? provider : '');
+      const entry = { threadId: rid, provider: prov, at };
+      if (GROUPING_START_KEY_RE.test(s.key) && GROUPING_START_THREAD_RE.test(rid)) {
+        entry.unsent = true;
+        toSync += 1;
+      }
+      map.set(s.key, entry);
+    }
+    saveGroupingStarts();
+    refreshGroupingBars();
+    if (toSync) syncGroupingStarts(true);
+    return true;
+  }
+
+  // Starts from the store (a `get_docs` / patch answer, or the `get_theo` sync): the newest start of each key wins,
+  // a tie going to the larger session id, as in the store.
+  function ingestGroupingStartsDoc(doc) {
+    const items =
+      doc && typeof doc === 'object' && doc.items && typeof doc.items === 'object' && !Array.isArray(doc.items)
+        ? doc.items
+        : null;
+    if (!items) return false;
+    const map = loadGroupingStarts();
+    let changed = false;
+    for (const [k, raw] of Object.entries(items)) {
+      if (!GROUPING_START_KEY_RE.test(k)) continue;
+      const e = cleanGroupingStart(raw);
+      if (!e) continue;
+      const cur = map.get(k);
+      if (!cur || e.at > cur.at || (e.at === cur.at && e.threadId > cur.threadId)) {
+        map.set(k, e);
+        changed = true;
+      } else if (cur.unsent && cur.threadId === e.threadId && cur.at === e.at) {
+        delete cur.unsent;
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveGroupingStarts();
+      refreshGroupingBars();
+    }
+    return changed;
+  }
+
+  // Sends the starts the store does not have yet and reads back the merged doc; with none to send, reads it (at most
+  // every 45 s, while a grouping bar is on screen). Never from an automated browser unless a check allows it.
+  function syncGroupingStarts(force = false) {
+    if (typeof S.callGroupingStartsStore !== 'function') return;
+    if (groupingStartsInFlight) {
+      if (force) groupingStartsSyncAgain = true;
+      return;
+    }
+    if (!force && Date.now() - groupingStartsSyncAt < GROUPING_STARTS_REFRESH_MS) return;
+    groupingStartsSyncAt = Date.now();
+    const map = loadGroupingStarts();
+    const out = {};
+    for (const [k, e] of map) {
+      if (!e.unsent) continue;
+      out[k] = { threadId: e.threadId, ...(e.provider ? { provider: e.provider } : {}), at: e.at };
+      if (Object.keys(out).length >= GROUPING_STARTS_PER_SYNC) break;
+    }
+    const sending = Object.keys(out).length ? out : null;
+    groupingStartsInFlight = true;
+    Promise.resolve()
+      .then(() => S.callGroupingStartsStore(sending))
+      .then((res) => {
+        if (!res) return;
+        const settle = (k, sent) => {
+          const e = map.get(k);
+          if (e && e.unsent && e.threadId === sent.threadId && e.at === sent.at) delete e.unsent;
+        };
+        if (sending && (res.ok || res.status === 400)) {
+          // Stored, or refused for good (a 400 is never retried in a loop).
+          for (const [k, sent] of Object.entries(sending)) settle(k, sent);
+          saveGroupingStarts();
+        }
+        if (res.ok && res.doc) ingestGroupingStartsDoc(res.doc);
+      })
+      .catch(() => {})
+      .finally(() => {
+        groupingStartsInFlight = false;
+        if (groupingStartsSyncAgain) {
+          groupingStartsSyncAgain = false;
+          syncGroupingStarts(true);
+        }
+      });
+  }
+
+  // The session these ideas started, while it still exists: { threadId, provider } or null. A draft sent from this
+  // page counts at once; a recorded start counts while its session row is listed (archived too), within its grace
+  // time, or before any row has loaded.
+  function groupingStartFor(startKey) {
+    if (!startKey) return null;
+    for (const [did, list] of groupingDraftStarts) {
+      const hit = list.find((s) => s.key === startKey);
+      if (hit && S.threadsCache?.[did]) return { threadId: did, provider: hit.provider || '' };
+    }
+    const e = loadGroupingStarts().get(startKey);
+    if (!e) return null;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const row = rows.find((r) => r && r.id === e.threadId) || null;
+    if (row || rows.length === 0 || Date.now() - e.at < GROUPING_START_GRACE_MS) {
+      const rowProv = row ? (row.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      return { threadId: e.threadId, provider: rowProv || e.provider || '' };
+    }
+    return null;
+  }
+
+  // Grouping bars on screen follow a start the moment it is known, patched in place (a press on the button waits).
+  function refreshGroupingBars() {
+    const stream = S.$?.('chat-stream');
+    if (!stream) return;
+    for (const btn of Array.from(stream.querySelectorAll('.turn-grouping-btn[data-grouping-key]'))) {
+      const key = btn.getAttribute('data-grouping-key') || '';
+      const entry = groupingStartByKey.get(key);
+      if (!entry) continue;
+      const html = renderGroupingButtonHtml(key, entry);
+      const apply = () => {
+        if (btn.isConnected) S.domPatch?.setOuterHtml(btn, html);
+      };
+      if (S.domPatch?.runWhenPointerFree) S.domPatch.runWhenPointerFree(btn, `grouping:${key}`, apply);
+      else apply();
+    }
+  }
+
+  if (typeof window !== 'undefined' && !window.__theoGroupingStartsStorageHook) {
+    window.__theoGroupingStartsStorageHook = true;
+    // Another tab of this app recorded or learned a start.
+    window.addEventListener('storage', (ev) => {
+      if (ev.key !== GROUPING_STARTS_KEY) return;
+      groupingStarts = null;
+      refreshGroupingBars();
+    });
+  }
+
   const GROUPING_PLUS_SVG =
     '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+
+  const GROUPING_CHECK_SVG =
+    '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+
+  // One button: "New session" for ideas not started yet; "Session A · started" for ideas a sent draft started, which
+  // opens that session through the app's own session opener (data-ide-open-session) instead of a second draft.
+  function renderGroupingButtonHtml(key, entry) {
+    const sess = entry.session;
+    const names = sess.items.map((it) => it.name);
+    const refs = names.join(' + ');
+    const started = groupingStartFor(entry.startKey);
+    if (started) {
+      const lbl = sess.explicit ? `Session ${sess.label} · started` : `${refs} · started`;
+      const aria = `Open the session already started for ${groupingJoinNames(names)}`;
+      return `<button type="button" class="turn-grouping-btn is-started" data-grouping-key="${S.esc(key)}" data-grouping-state="started" data-ide-open-session="${S.esc(started.threadId)}" data-session-prov="${S.esc(started.provider)}" data-micro-tip="Already started: open that session" aria-label="${S.esc(aria)}">${GROUPING_CHECK_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+    }
+    const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
+    const aria = `Open a new linked session to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(names)}, with the text typed in`;
+    return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="New linked session with this text typed in" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+  }
 
   // The row of buttons under a finished reply that ends with a grouping line, or ''.
   function renderGroupingBarHtml(text, turnKey, sourceId, provider) {
@@ -10806,18 +11163,30 @@
     if (!parsed) return '';
     const btns = parsed.sessions.map((sess) => {
       const key = `${turnKey}|${sess.label}`;
-      groupingStartByKey.set(key, { sourceId: sid, provider, session: sess });
-      const refs = sess.items.map((it) => it.name).join(' + ');
-      const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
-      const aria = `Open a new linked session to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(sess.items.map((it) => it.name))}, with the text typed in`;
-      return `<button type="button" class="turn-grouping-btn" data-grouping-start="${S.esc(key)}" data-micro-tip="New linked session with this text typed in" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+      const entry = { sourceId: sid, provider, session: sess, startKey: groupingSessionStartKey(sid, sess) };
+      groupingStartByKey.set(key, entry);
+      return renderGroupingButtonHtml(key, entry);
     });
+    // Starts made on another device show up here within the refresh time (never during the render itself).
+    setTimeout(() => syncGroupingStarts(false), 0);
     return `<div class="turn-grouping-bar" data-grouping-turn="${S.esc(turnKey)}"><span class="turn-grouping-kicker">New session</span>${btns.join('')}</div>`;
   }
 
   function startGroupingSession(key) {
     const entry = groupingStartByKey.get(String(key || ''));
     if (!entry || S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
+    // Ideas this page already knows were started open that session, never a second draft (the bar may not have been
+    // redrawn since the start was learned).
+    const started = groupingStartFor(entry.startKey);
+    if (started) {
+      refreshGroupingBars();
+      const wantKey = String(key || '');
+      const btn = Array.from(S.$('chat-stream')?.querySelectorAll('.turn-grouping-btn[data-ide-open-session]') || []).find(
+        (b) => b.getAttribute('data-grouping-key') === wantKey
+      );
+      btn?.click();
+      return false;
+    }
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const srcRow = rows.find((r) => r && r.id === entry.sourceId) || null;
     const title = srcRow?.title || S.threadsCache?.[entry.sourceId]?.title || 'Session';
@@ -10836,6 +11205,8 @@
     if (cur && !composerAttachments.length && readGroupingFills().includes(hashSuggestText(cur))) inp.value = '';
     const filled = insertComposerPrefill(prompt);
     noteGroupingFill(prompt);
+    // Remembered so the send that carries this text (and only that send) records the start.
+    noteGroupingPendingFill(entry.startKey, prompt, entry.session.items, prov);
     filled?.dispatchEvent(new Event('input', { bubbles: true }));
     // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
     flushComposerDraftSave();
@@ -11921,6 +12292,8 @@
           : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
             ? String(S.prefs.selectedDeviceFilter).trim()
             : '';
+      // A grouping button's text sent as this new session: its start is held against the draft until the real id.
+      noteGroupingSessionSend(rawText || text, draftId, provider);
       S.pendingNewSessionBind = {
         draftThreadId: draftId,
         provider,
@@ -12071,6 +12444,7 @@
       updateComposerActionButton();
       if (isNew && draftId) {
         S.pendingNewSessionBind = null;
+        forgetGroupingDraftStart(draftId);
         S.liveStreamsByThreadId?.delete?.(draftId);
         delete S.threadsCache[draftId];
         if (S.prefs.threadModelConfig) delete S.prefs.threadModelConfig[draftId];
@@ -13820,6 +14194,8 @@
     notePhaseHandoffDraftReplaced: () => {
       phaseHandoffGen += 1;
     },
+    ingestGroupingStartsDoc,
+    noteGroupingDraftBound,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,
@@ -13865,7 +14241,28 @@
         parse: (text) => parseRecommendedGroupingUncached(String(text || '')),
         prompt: buildGroupingPrompt,
         route: groupingRouteForRow,
-        keys: () => Array.from(groupingStartByKey.keys())
+        keys: () => Array.from(groupingStartByKey.keys()),
+        // v155.17.0: what a button started.
+        startKeyOf: (btnKey) => groupingStartByKey.get(String(btnKey || ''))?.startKey || '',
+        sessionStartKey: groupingSessionStartKey,
+        starts: () => Object.fromEntries(loadGroupingStarts()),
+        draftStarts: () => Object.fromEntries(groupingDraftStarts),
+        pending: readGroupingPending,
+        lineHash: groupingLineHash,
+        // The keys a new-session send of `text` would record (nothing is kept).
+        matchSend: (text) => {
+          const did = `draft-new-match-${Date.now()}`;
+          const keys = noteGroupingSessionSend(String(text || ''), did, 'claude');
+          groupingDraftStarts.delete(did);
+          return keys;
+        },
+        sync: (force) => syncGroupingStarts(Boolean(force)),
+        reload: () => {
+          groupingStarts = null;
+          groupingDraftStarts.clear();
+          groupingStartsSyncAt = 0;
+          refreshGroupingBars();
+        }
       };
     } catch {}
   }

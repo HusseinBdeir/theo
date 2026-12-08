@@ -21110,6 +21110,25 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
 }
 /* END UPGRADE PLAN PHASE 3 */
 
+/* A session these ideas already started (v155.17.0): calm, done, and a tap opens that session. */
+.turn-grouping-btn.is-started {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--emerald) 36%, transparent);
+  color: var(--text-secondary);
+}
+
+.turn-grouping-btn.is-started .turn-grouping-ico {
+  color: var(--emerald);
+}
+
+@media (hover: hover) {
+  .turn-grouping-btn.is-started:hover {
+    background: var(--chip-hover-bg);
+    border-color: color-mix(in srgb, var(--emerald) 55%, transparent);
+    color: var(--text-heading);
+  }
+}
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

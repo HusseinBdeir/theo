@@ -3356,6 +3356,41 @@
     }
   }
 
+  // Grouping starts (v155.17.0, js/chat.js): with `items`, adds this page's starts to the store doc and gets the
+  // merged doc back; without, reads that doc alone (`get_docs`). Resolves { ok, status?, doc } or null when there is
+  // no store to ask. Automated browsers never reach the store unless a check allows it.
+  async function callGroupingStartsStore(items) {
+    refreshCloudConfig();
+    if (!cloudCfg.url || !cloudCfg.key) return null;
+    if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH) return null;
+    const sending = items && typeof items === 'object' && Object.keys(items).length > 0;
+    const body = sending
+      ? { key: cloudCfg.key, op: 'patch', ackOnly: true, patch: { grouping_starts: { items } } }
+      : { key: cloudCfg.key, op: 'get_docs', keys: ['grouping_starts'] };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const res = await fetch(cloudCfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      });
+      if (res.status === 401) {
+        await maybeHandleEdgeHttpAuthError(res);
+        return { ok: false, status: 401 };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const json = await res.json().catch(() => null);
+      if (!json || json.ok === false) return { ok: false, status: res.status };
+      return { ok: true, status: res.status, doc: json.grouping_starts || json.docs?.grouping_starts || null };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function maybePollCloudClaudeModeBackstop() {
     if (!cloudCfg.url || !cloudCfg.key || edgeWsAuthed) return;
     if (S.isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH) return;
@@ -3369,6 +3404,7 @@
       .then((r) => (r.ok ? r.json() : null))
       .then((raw) => {
         const store = raw?.docs && typeof raw.docs === 'object' ? raw.docs : raw || {};
+        if (store?.grouping_starts) S.ingestGroupingStartsDoc?.(store.grouping_starts);
         if (
           (store?.claude_permission_mode &&
             S.ingestClaudePermissionModeDoc(store.claude_permission_mode, { fromStore: true })) ||
@@ -3666,6 +3702,9 @@
             }
             if (store?.quiet_hosts) {
               S.ingestQuietHostsDoc?.(store.quiet_hosts, { fromStore: true });
+            }
+            if (store?.grouping_starts) {
+              S.ingestGroupingStartsDoc?.(store.grouping_starts);
             }
             const unified = rebuildUnifiedAppState();
             if (unified) {
@@ -7506,6 +7545,7 @@
     historicalThreadWindowById,
     hostSnapshotsByDevice,
     ingestQuietHostsDoc,
+    callGroupingStartsStore,
     initialNoSse,
     lastPrewarmHintById,
     lastThreadDetailFetchAtById,

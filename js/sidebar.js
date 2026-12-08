@@ -6286,6 +6286,8 @@
   function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity') {
     const cleanReal = String(realId || '').trim();
     if (!cleanReal) return false;
+    // A grouping button's draft (v155.17.0): its start is recorded against the real session before the draft goes.
+    if (draftId && draftId !== cleanReal) S.noteGroupingDraftBound?.(draftId, cleanReal, provider);
     const draftThread = draftId ? S.threadsCache[draftId] : null;
     if (draftThread && Array.isArray(draftThread.messages)) {
       if (!S.threadsCache[cleanReal]) {

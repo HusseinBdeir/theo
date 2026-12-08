@@ -30628,6 +30628,405 @@ async function main() {
       }
     }
 
+    // Adversarial #80: grouping buttons remember what they started (owner 2026-12-08, "build #2"). A tap records
+    // nothing and a failed send records nothing. The send that carries a button's text is held against its draft while
+    // in flight, then recorded against the real session id and sent to the store as one merged `grouping_starts`
+    // patch. Back in the source, the button reads "Session A · started" and opens that session (no second draft). A
+    // start made on another device arrives through the store and flips its button in place. A start whose session is
+    // gone frees the button. Phone: 12..378 px.
+    {
+      const prevState80 = srv.mockStatePayload;
+      const prevThreadHandler80 = srv.mockThreadHandler;
+      const now80 = Date.now();
+      const reply80 = [
+        'Shipped the header fix.',
+        '',
+        '**Suggestions (not built):**',
+        '1. Buttons remember what they started. Impact: Moderate. Timing: Now. Build: L (chat.js)',
+        '2. Needs Attention gets cut off. Impact: Moderate. Timing: Now. Build: S (Daily Ops header layout)',
+        '3. Reset space in the top bar. Impact: Low. Timing: Now. Build: S (same header layout)',
+        '',
+        'Recommended grouping: Session A = #2 + #3 (same header, one release). Session B = #1 alone.'
+      ].join('\n');
+      const headA80 = 'Build #2 and #3 from "Backlog ideas" (Session A of its recommended grouping: same header, one release).';
+      const baseRow80 = { provider: 'claude', folder: 'theo', model: 'Claude Opus 4.6', status: 'completed', dot: 'idle', group: 'grp80' };
+      const rows80 = [
+        { ...baseRow80, id: 'g80-root', title: 'Grouping plan', open: true, at: now80 - 90000 },
+        { ...baseRow80, id: 'g80-src', title: 'Backlog ideas', open: true, parentId: 'g80-root', parentUpdatedAt: now80 - 20000, at: now80 - 20000 },
+        { ...baseRow80, provider: 'antigravity', model: 'Gemini 3.1 Pro (High)', id: 'g80-other', title: 'Built elsewhere', open: false, parentId: 'g80-root', parentUpdatedAt: now80 - 15000, at: now80 - 15000 }
+      ];
+      const thrMap80 = {
+        'g80-root': { id: 'g80-root', provider: 'claude', title: 'Grouping plan', model: 'Claude Opus 4.6', messages: [{ id: 'u80-r', role: 'user', text: 'Plan', toolCalls: [] }] },
+        'g80-src': {
+          id: 'g80-src',
+          provider: 'claude',
+          title: 'Backlog ideas',
+          model: 'Claude Opus 4.6',
+          messages: [
+            { id: 'u80-0', role: 'user', text: 'List the ideas', toolCalls: [] },
+            { id: 'a80-0', role: 'assistant', text: reply80, toolCalls: [] }
+          ]
+        },
+        'g80-real-a': { id: 'g80-real-a', provider: 'claude', title: 'Header session', model: 'Claude Opus 4.6', messages: [{ id: 'u80-ra', role: 'user', text: headA80, toolCalls: [] }] },
+        'g80-other': { id: 'g80-other', provider: 'antigravity', title: 'Built elsewhere', model: 'Gemini 3.1 Pro (High)', messages: [{ id: 'u80-o', role: 'user', text: 'Build #1 from "Backlog ideas"', toolCalls: [] }] }
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [{ id: 'grp80', name: 'Backlog' }],
+        groupOrder: ['grp80'],
+        rows: rows80,
+        workspaces: [{ id: 'w80-theo', name: 'theo', path: 'C:/x/bhfirms/theo', branch: 'main', dirtyCount: 0 }],
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap80[sp.get('id')] || null;
+      const waitCond80 = async (expr, label, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`JSON.stringify({ val: (document.getElementById('composer-input')?.value || '').slice(0, 80), states: Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).map((b) => b.getAttribute('data-grouping-state')), sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '', starts: window.__theoGrouping?.starts?.(), drafts: window.__theoGrouping?.draftStarts?.(), calls: (window.__theoStore80?.calls || []).map((c) => c.op) })`).catch(() => '');
+        throw new Error(`Adversarial #80 timeout: ${label} ${diag}`);
+      };
+      const openSrc80 = async (label) => {
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-tree [data-ide-open-session="g80-src"]')?.click(); return true; })()`);
+        await waitCond80(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g80-src' && document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`,
+          label
+        );
+      };
+      const states80 = `Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).map((b) => b.getAttribute('data-grouping-state')).join(',')`;
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs, storeUrl) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          sessionStorage.removeItem('theo_grouping_fills_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_grouping_starts_v1');
+          localStorage.removeItem('theo_grouping_pending_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'g80-src',
+            openEditorTabs: ['g80-root', 'g80-src'],
+            theme: 'dark',
+            themeUserSet: true,
+            cloudUrl: storeUrl,
+            cloudKey: 'mock-cloud-key-80'
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap80)}, ${JSON.stringify(`${baseUrl}/mock-store-80`)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond80(`Boolean(document.getElementById('mobile-sync-btn')) && Boolean(window.__theoGrouping)`, 'boot + grouping hook');
+        // The store: an in-page stand-in that merges like the Worker (newest start wins, a tie to the larger id).
+        await evalJs(`(() => {
+          window.__theoStore80 = { items: {}, calls: [] };
+          window.__origFetch80 = window.fetch;
+          window.fetch = async (url, init) => {
+            const u = String(url || '');
+            if (!u.includes('/mock-store-80')) return window.__origFetch80(url, init);
+            let b = {};
+            try { b = JSON.parse(String(init?.body || '{}')); } catch {}
+            const st = window.__theoStore80;
+            st.calls.push(b);
+            const doc = () => ({ items: JSON.parse(JSON.stringify(st.items)), updatedAt: Math.max(0, ...Object.values(st.items).map((e) => e.at)) });
+            const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            if (b.op === 'patch' && b.patch && b.patch.grouping_starts) {
+              for (const [k, e] of Object.entries(b.patch.grouping_starts.items || {})) {
+                const cur = st.items[k];
+                if (!cur || e.at > cur.at || (e.at === cur.at && e.threadId > cur.threadId)) st.items[k] = e;
+              }
+              return json({ ok: true, serverTime: new Date().toISOString(), grouping_starts: doc() });
+            }
+            return json({ ok: true, serverTime: new Date().toISOString(), docs: Object.keys(st.items).length ? { grouping_starts: doc() } : {} });
+          };
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoGrouping.reload();
+          document.getElementById('mobile-sync-btn')?.click();
+          return true;
+        })()`);
+        await waitCond80(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`, 'grouping buttons under the reply');
+
+        // 1. Both buttons start as "new"; a tap fills the draft and records only what it typed (no start).
+        const keys80 = await evalJs(`(() => {
+          const G = window.__theoGrouping;
+          const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn'));
+          const parsed = G.parse(${JSON.stringify(reply80)});
+          return {
+            states: btns.map((b) => b.getAttribute('data-grouping-state')),
+            labels: btns.map((b) => (b.textContent || '').trim()),
+            a: G.startKeyOf(btns[0]?.getAttribute('data-grouping-key')),
+            b: G.startKeyOf(btns[1]?.getAttribute('data-grouping-key')),
+            wantA: G.sessionStartKey('g80-src', parsed.sessions[0]),
+            wantB: G.sessionStartKey('g80-src', parsed.sessions[1]),
+            relabelled: G.sessionStartKey('g80-src', { ...parsed.sessions[0], label: 'Z', note: 'other words' })
+          };
+        })()`);
+        assert.deepStrictEqual(keys80.states, ['new', 'new'], JSON.stringify(keys80));
+        assert.deepStrictEqual(keys80.labels, ['Session A · #2 + #3', 'Session B · #1'], JSON.stringify(keys80));
+        assert.ok(/^g80-src\|[a-z0-9]{14}$/.test(keys80.a) && keys80.a !== keys80.b, `start keys: ${JSON.stringify(keys80)}`);
+        assert.strictEqual(keys80.a, keys80.wantA, 'button A carries its ideas\' start key');
+        assert.strictEqual(keys80.b, keys80.wantB, 'button B carries its ideas\' start key');
+        assert.strictEqual(keys80.relabelled, keys80.a, 'the same ideas under another label or note are the same start');
+        const keyA80 = keys80.a;
+        const keyB80 = keys80.b;
+
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond80(`(document.getElementById('composer-input')?.value || '').startsWith(${JSON.stringify(headA80)})`, 'Session A fill');
+        const tap80 = await evalJs(`(() => {
+          const G = window.__theoGrouping;
+          return {
+            pending: G.pending(),
+            want: {
+              head: G.lineHash(${JSON.stringify(headA80)}),
+              ctx: G.lineHash('Context: [Backlog ideas](conversation://g80-src)'),
+              ideas: [
+                G.lineHash('#2: Needs Attention gets cut off. Impact: Moderate. Timing: Now. Build: S (Daily Ops header layout)'),
+                G.lineHash('#3:   Reset space in the top bar. Impact: Low. Timing: Now. Build: S (same header layout)  ')
+              ]
+            },
+            raw: localStorage.getItem('theo_grouping_pending_v1') || '',
+            starts: G.starts(),
+            drafts: G.draftStarts(),
+            cmd: window.__theoLastQuarantinedCmd || null,
+            calls: window.__theoStore80.calls.filter((c) => c.op === 'patch').length
+          };
+        })()`);
+        assert.strictEqual(tap80.pending.length, 1, JSON.stringify(tap80));
+        assert.deepStrictEqual(
+          { key: tap80.pending[0].key, head: tap80.pending[0].head, ctx: tap80.pending[0].ctx, ideas: tap80.pending[0].ideaHeads },
+          { key: keyA80, ...tap80.want },
+          JSON.stringify(tap80)
+        );
+        assert.ok(/^[a-z0-9]{14}$/.test(tap80.want.head), `line hashes: ${JSON.stringify(tap80.want)}`);
+        assert.ok(!tap80.raw.includes('Needs Attention') && !tap80.raw.includes('Backlog ideas'), 'the pending record keeps hashes, not text');
+        assert.deepStrictEqual({ starts: tap80.starts, drafts: tap80.drafts, cmd: tap80.cmd, calls: tap80.calls }, { starts: {}, drafts: {}, cmd: null, calls: 0 }, 'a tap records no start');
+
+        // 2. A send that fails records nothing; the text goes back to the new-session draft.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: false, error: 'Simulated grouping send failure' };
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        await waitCond80(`window.__theoLastQuarantinedCmd?.type === 'send'`, 'failed send dispatched');
+        await waitCond80(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === '__new__' && (document.getElementById('composer-input')?.value || '').startsWith(${JSON.stringify(headA80)})`,
+          'failed send gives the text back'
+        );
+        const failed80 = await evalJs(`({ starts: window.__theoGrouping.starts(), drafts: window.__theoGrouping.draftStarts(), patches: window.__theoStore80.calls.filter((c) => c.op === 'patch').length })`);
+        assert.deepStrictEqual(failed80, { starts: {}, drafts: {}, patches: 0 }, `a failed send records nothing: ${JSON.stringify(failed80)}`);
+
+        // 3. The send that carries the text: held against the draft in flight, then recorded against the real id and
+        //    sent to the store once.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__theoRelease80 = null;
+          window.__THEO_TEST_QUARANTINE_RES = (cmd) => new Promise((resolve) => {
+            window.__theoRelease80 = () => resolve({ ok: true, mode: 'local_ws', out: { ok: true, id: 'g80-real-a' } });
+          });
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        await waitCond80(`typeof window.__theoRelease80 === 'function'`, 'send in flight');
+        const flight80 = await evalJs(`(() => {
+          const d = window.__theoGrouping.draftStarts();
+          const ids = Object.keys(d);
+          return { n: ids.length, draft: ids[0] || '', list: d[ids[0]] || null, starts: window.__theoGrouping.starts(), prompt: String(window.__theoLastQuarantinedCmd?.prompt || '').split('\\n')[0] };
+        })()`);
+        assert.ok(flight80.n === 1 && flight80.draft.startsWith('draft-new-'), JSON.stringify(flight80));
+        assert.deepStrictEqual(flight80.list, [{ key: keyA80, provider: 'claude' }], JSON.stringify(flight80));
+        assert.deepStrictEqual(flight80.starts, {}, 'nothing is recorded before the real id');
+        assert.strictEqual(flight80.prompt, headA80, 'the button text is what was sent');
+        await evalJs(`(() => { window.__theoRelease80(); window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
+        await waitCond80(
+          `window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.threadId === 'g80-real-a' && !window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.unsent && Boolean(window.__theoStore80.items[${JSON.stringify(keyA80)}])`,
+          'start recorded and stored'
+        );
+        const stored80 = await evalJs(`(() => {
+          const patches = window.__theoStore80.calls.filter((c) => c.op === 'patch');
+          const p = patches[0] || {};
+          const items = p.patch?.grouping_starts?.items || {};
+          return {
+            patches: patches.length,
+            ackOnly: p.ackOnly === true,
+            keys: Object.keys(p.patch || {}),
+            itemKeys: Object.keys(items),
+            entry: items[${JSON.stringify(keyA80)}] ? { threadId: items[${JSON.stringify(keyA80)}].threadId, provider: items[${JSON.stringify(keyA80)}].provider, atOk: Math.abs(Date.now() - items[${JSON.stringify(keyA80)}].at) < 60000 } : null,
+            drafts: window.__theoGrouping.draftStarts(),
+            local: JSON.parse(localStorage.getItem('theo_grouping_starts_v1') || '{}').items?.[${JSON.stringify(keyA80)}]?.threadId || ''
+          };
+        })()`);
+        assert.deepStrictEqual(
+          stored80,
+          { patches: 1, ackOnly: true, keys: ['grouping_starts'], itemKeys: [keyA80], entry: { threadId: 'g80-real-a', provider: 'claude', atOk: true }, drafts: {}, local: 'g80-real-a' },
+          JSON.stringify(stored80)
+        );
+
+        // 4. Back in the source: Session A reads "started" and opens that session; nothing new is drafted or sent.
+        await openSrc80('source after the start');
+        await waitCond80(`${states80} === 'started,new'`, 'Session A started');
+        const bar80 = await evalJs(`(() => {
+          const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn'));
+          const a = btns[0];
+          return {
+            labels: btns.map((b) => (b.textContent || '').trim()),
+            open: a?.getAttribute('data-ide-open-session') || '',
+            prov: a?.getAttribute('data-session-prov') || '',
+            start: a?.hasAttribute('data-grouping-start'),
+            cls: a?.classList.contains('is-started'),
+            aria: a?.getAttribute('aria-label') || '',
+            title: btns.some((b) => b.hasAttribute('title'))
+          };
+        })()`);
+        assert.deepStrictEqual(
+          bar80,
+          { labels: ['Session A · started', 'Session B · #1'], open: 'g80-real-a', prov: 'claude', start: false, cls: true, aria: 'Open the session already started for #2 and #3', title: false },
+          JSON.stringify(bar80)
+        );
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond80(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g80-real-a'`, 'started button opens its session');
+        const opened80 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { mode: p.composerMode, cmd: window.__theoLastQuarantinedCmd || null, val: document.getElementById('composer-input')?.value || '', pending: window.__theoGrouping.pending().length };
+        })()`);
+        assert.deepStrictEqual(opened80, { mode: 'reply', cmd: null, val: '', pending: 1 }, `no second draft: ${JSON.stringify(opened80)}`);
+
+        // 5. A start made on another device arrives through the store and flips Session B in place.
+        await openSrc80('source for the other device');
+        // Let the source's own redraws settle, so the mark below tests the in-place patch and not a late full render.
+        await new Promise((r) => setTimeout(r, 700));
+        await evalJs(`(() => {
+          document.querySelectorAll('#chat-stream .turn-grouping-btn')[1].__mark80 = 1;
+          window.__theoStore80.items[${JSON.stringify(keyB80)}] = { threadId: 'g80-other', provider: 'antigravity', at: Date.now() - 1000 };
+          window.__theoGrouping.sync(true);
+          return true;
+        })()`);
+        await waitCond80(`${states80} === 'started,started'`, 'Session B started from the store');
+        const peer80 = await evalJs(`(() => {
+          const b = document.querySelectorAll('#chat-stream .turn-grouping-btn')[1];
+          return {
+            same: b.__mark80 === 1,
+            open: b.getAttribute('data-ide-open-session'),
+            prov: b.getAttribute('data-session-prov'),
+            label: (b.textContent || '').trim(),
+            local: window.__theoGrouping.starts()[${JSON.stringify(keyB80)}] || null,
+            reads: window.__theoStore80.calls.filter((c) => c.op === 'get_docs' && Array.isArray(c.keys) && c.keys.join() === 'grouping_starts').length
+          };
+        })()`);
+        assert.deepStrictEqual(
+          { same: peer80.same, open: peer80.open, prov: peer80.prov, label: peer80.label, local: peer80.local && peer80.local.threadId, unsent: peer80.local && peer80.local.unsent },
+          { same: true, open: 'g80-other', prov: 'antigravity', label: 'Session B · started', local: 'g80-other', unsent: undefined },
+          JSON.stringify(peer80)
+        );
+        assert.ok(peer80.reads >= 1, `the store doc is read alone (get_docs): ${JSON.stringify(peer80)}`);
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[1]?.click(); return true; })()`);
+        await waitCond80(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g80-other'`, 'peer start opens its session');
+
+        // 6. What a new-session send records: nothing for unrelated text; for two fills sharing a first line, the one
+        //    whose Context line and ideas are all there, else the one tapped last.
+        const match80 = await evalJs(`(() => {
+          const G = window.__theoGrouping;
+          const keep = localStorage.getItem('theo_grouping_pending_v1');
+          const H = 'Build #1 from "Same title" (Session A of its recommended grouping).';
+          const h = G.lineHash;
+          const t = Date.now();
+          localStorage.setItem('theo_grouping_pending_v1', JSON.stringify([
+            { key: 's1|aaaaaa11', head: h(H), ideaHeads: [h('#1: One idea')], ctx: h('Context: [Same title](conversation://s1)'), provider: 'claude', at: t - 5000 },
+            { key: 's2|bbbbbb22', head: h(H), ideaHeads: [h('#1: One idea')], ctx: h('Context: [Same title](conversation://s2)'), provider: 'antigravity', at: t - 1000 },
+            { key: 'old|cccccc33', head: h('Build #4 from "Old" (Session A of its recommended grouping).'), ideaHeads: [], ctx: '', provider: 'claude', at: t - 15 * 86400000 }
+          ]));
+          const out = {
+            unrelated: G.matchSend('Please fix the login page.'),
+            ctxWins: G.matchSend(H + '\\n\\n#1: One idea\\n\\nContext: [Same title](conversation://s1)'),
+            lastTap: G.matchSend('My note\\n\\n' + H + '\\n\\n#1: edited idea'),
+            mid: G.matchSend('see ' + H),
+            expired: G.matchSend('Build #4 from "Old" (Session A of its recommended grouping).'),
+            drafts: Object.keys(G.draftStarts()).length
+          };
+          if (keep === null) localStorage.removeItem('theo_grouping_pending_v1');
+          else localStorage.setItem('theo_grouping_pending_v1', keep);
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          match80,
+          { unrelated: [], ctxWins: ['s1|aaaaaa11'], lastTap: ['s2|bbbbbb22'], mid: [], expired: [], drafts: 0 },
+          JSON.stringify(match80)
+        );
+
+        // 7. A start whose session is gone (no row, past its grace time) frees the button: a tap drafts again.
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_grouping_starts_v1');
+          window.__theoStore80.items[${JSON.stringify(keyA80)}] = { threadId: 'g80-gone', provider: 'claude', at: Date.now() - 20 * 60000 };
+          window.__theoGrouping.reload();
+          window.__theoGrouping.sync(true);
+          return true;
+        })()`);
+        await waitCond80(`window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.threadId === 'g80-gone'`, 'gone start read back');
+        await openSrc80('source after the session went');
+        await waitCond80(`${states80} === 'new,started'`, 'gone session frees Session A');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond80(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === '__new__' && (document.getElementById('composer-input')?.value || '').includes(${JSON.stringify(headA80)})`,
+          'freed button drafts again'
+        );
+
+        // 8. Phone: the bar with a started button fits the 12..378 px column.
+        await openSrc80('source for the phone check');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await waitCond80(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).some((b) => b.getClientRects().length > 0)`, 'phone buttons');
+        const mob80 = await evalJs(`(() => {
+          const rects = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).filter((b) => b.getClientRects().length > 0).map((b) => b.getBoundingClientRect());
+          return {
+            n: rects.length,
+            left: Math.min(...rects.map((r) => r.left)),
+            right: Math.max(...rects.map((r) => r.right)),
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            started: document.querySelectorAll('#chat-stream .turn-grouping-btn.is-started').length
+          };
+        })()`);
+        assert.ok(mob80.n === 2 && mob80.started === 1 && mob80.left >= 12 && mob80.right <= 378 && !mob80.overflow, `phone grouping bar bounds: ${JSON.stringify(mob80)}`);
+        if (process.env.THEO_GROUPING_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotMob80 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-started-phone.png'), Buffer.from(shotMob80.data, 'base64'));
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+          await waitCond80(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).some((b) => b.getClientRects().length > 0)`, 'desktop buttons for the shot');
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotDesk80 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-started-desktop.png'), Buffer.from(shotDesk80.data, 'base64'));
+        }
+
+        console.log('[PASS] Adversarial #80: Grouping buttons remember what they started (tap and failed send record nothing, held against the draft in flight, recorded on the real id and sent as one merged store patch, "Session A · started" opens that session with no second draft, a start from another device flips the button in place, first-line matching with Context/ideas tie-break, a gone session frees the button, phone 12..378 px) verified');
+      } finally {
+        srv.mockStatePayload = prevState80;
+        srv.mockThreadHandler = prevThreadHandler80;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          if (window.__origFetch80) window.fetch = window.__origFetch80;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_grouping_starts_v1');
+          localStorage.removeItem('theo_grouping_pending_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
