@@ -1119,6 +1119,7 @@ const APPROVAL_DETAIL_ONE_LINE = APPROVAL_DETAIL.replace('\n', ' \u21B5 ');
 const PERMISSION_PROMPT = 'Make this edit to _config_.yml?';
 const PERMISSION_RULE = 'Yes, allow rm -rf __pycache__ C:\\_tmp\\* for all projects';
 const PERMISSION_ALERT_BODY = 'Allow this powershell command? \u2014 Remove-Item C:\\logs\\*.log, C:\\_tmp -Force; del "*.log" "*.tmp"';
+const PLAIN_ALERT_BODY = 'ENOENT C:\\Users\\me\\_cache\\x.json **x** _y_';
 async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
   payload.state.approvals.push({
@@ -1191,6 +1192,8 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     const key = 'theo_remote_notifications_v1';
     const log = JSON.parse(localStorage.getItem(key) || '[]').filter((x) => x && x.tag !== 'theo-app-wb-app-perm-alert');
     log.unshift({ id: 'theo-app-wb-app-perm-alert', tag: 'theo-app-wb-app-perm-alert', kind: 'question', title: '❓ Question from THEO — Vault', body: ${JSON.stringify(PERMISSION_ALERT_BODY)}, ts: Date.now(), checked: false });
+    // Any other alert (quota, briefings, host status and errors) stays plain text, exactly as sent.
+    log.unshift({ id: 'theo-quota-wb-plain', tag: 'theo-quota-wb-plain', title: 'Quota', body: ${JSON.stringify(PLAIN_ALERT_BODY)}, ts: Date.now(), checked: false });
     localStorage.setItem(key, JSON.stringify(log));
     return true;
   })()`);
@@ -1209,11 +1212,13 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     const text = (row?.innerText || '').trim();
     const permRow = document.querySelector('#notif-modal-body [data-notif-open="theo-app-wb-app-perm-alert"] .notif-item-sub');
     window.__p4PermAlert = (permRow?.innerText || '').trim();
+    window.__p4PlainAlert = (document.querySelector('#notif-modal-body [data-notif-open="theo-quota-wb-plain"] .notif-item-sub')?.innerText || '').trim();
     const modal = document.getElementById('notif-modal');
     if (modal) modal.hidden = true;
     return text;
   })()`);
   inbox.permAlert = notifPerm ? await ev(`window.__p4PermAlert || ''`) : '';
+  inbox.plainAlert = await ev(`window.__p4PlainAlert || ''`);
   // The Home tab's Needs-you row.
   await seedAndLoadPage(cdp, sessionId, baseUrl, {
     cachePayload: payload,
@@ -1593,7 +1598,8 @@ async function runExperienceGate(opts = {}) {
         verbatim.perm.prompt === PERMISSION_PROMPT &&
         verbatim.perm.options.includes(PERMISSION_RULE) &&
         verbatim.perm.styled === 0 &&
-        verbatim.permAlert === PERMISSION_ALERT_BODY,
+        verbatim.permAlert === PERMISSION_ALERT_BODY &&
+        verbatim.plainAlert === PLAIN_ALERT_BODY,
       `Phase 4: a tool permission's file and rule must be shown verbatim: ${JSON.stringify(verbatim.perm)}`
     );
     // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).

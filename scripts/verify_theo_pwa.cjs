@@ -1242,6 +1242,30 @@ async function main() {
       F(' ' + 'a/'.repeat(30000));
       const tMathMs = Date.now() - tMath;
       assert.ok(tMathMs < 400, `Phase 4 math delimiters, image links and path runs must scan linearly (took ${tMathMs}ms)`);
+      // Round 8: a decoded %00 or an image inside a bare file:/// URL never puts markup into a chip attribute; an
+      // image in an excerpt reads as its alt text; long whitespace in a thought title stays linear.
+      for (const brk of [
+        'See file:///C:/a![x onmouseover=alert(1) y](file:///C:/b.png) now',
+        '![x onmouseover=alert(1) y](file:///C:/b.png) [a](file:///C:/a%00INLINEIMG0%00)'
+      ]) {
+        const brkOut = F(brk);
+        assert.ok(!/data-preview-file="[^"]*</.test(brkOut), `Phase 4 chip attribute must not hold markup, got: ${brkOut}`);
+        assertInert(brkOut, 'Phase 4 chip placeholder breakout');
+      }
+      assert.strictEqual(textOf(X('Done ![Home tab](file:///C:/x.png)')), 'Done Home tab', 'Phase 4 excerpt reads an image as its alt text');
+      {
+        const tStart = chatJsSrc.indexOf('  function extractThoughtStepTitle(');
+        const tEnd = chatJsSrc.indexOf('\n  // Plain one-line label', tStart);
+        assert.ok(tStart > 0 && tEnd > tStart, 'extractThoughtStepTitle slice must locate inside js/chat.js');
+        const tBox = {};
+        vm.runInNewContext(chatJsSrc.slice(tStart, tEnd) + '\nthis.T = extractThoughtStepTitle;', tBox, { filename: 'thought-title-extract.js' });
+        const tTitle = Date.now();
+        tBox.T('abcd' + ' '.repeat(200000) + 'x');
+        tBox.T('abcd' + ' \u2014'.repeat(100000));
+        const tTitleMs = Date.now() - tTitle;
+        assert.ok(tTitleMs < 150, `Phase 4 thought titles must stay linear on long whitespace (took ${tTitleMs}ms)`);
+        assert.strictEqual(tBox.T('Check `user_id` first. Then more.'), 'Check `user_id` first.', 'Phase 4 thought title keeps inline marks for the excerpt path');
+      }
       const imgOut = F('See ![shot](file:///C:/x.png) and ![web](https://example.com/y.png)');
       assert.ok(imgOut.includes('md-inline-img-card') && imgOut.includes('data-inline-img-src="file:///C:/x.png"') && !imgOut.includes('data-inline-img-src="https://'), `Phase 4 local images still render (remote ones stay text), got: ${imgOut}`);
       const mathOut = F('Inline \\(x^2\\) and display \\[a+b\\] stay math; \\(a) not\\) math.');

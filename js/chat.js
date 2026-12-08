@@ -4051,7 +4051,9 @@
   }
 
   function renderFileChipHtml(rawLabel, rawTargetHref = '') {
+    // NUL marks the renderer's placeholders; a label decoded from %00 never carries one (Phase 4).
     const clean = String(rawLabel || '')
+      .replace(/\x00/g, '')
       .trim()
       .replace(/^`+|`+$/g, '');
     const href = String(rawTargetHref || '').trim();
@@ -4121,6 +4123,8 @@
       } catch {
         previewTarget = stripped;
       }
+      // A decoded %00 must not become a placeholder mark inside the attribute (Phase 4).
+      previewTarget = previewTarget.replace(/\x00/g, '');
     } else if (href) {
       previewTarget = href;
     } else if (
@@ -4142,7 +4146,7 @@
     const parts = clean.split(/[\\/]/).filter(Boolean);
     const rawName = parts.pop() || clean || 'preview.png';
     try {
-      return decodeURIComponent(rawName);
+      return decodeURIComponent(rawName).replace(/\x00/g, '');
     } catch {
       return rawName;
     }
@@ -4791,7 +4795,7 @@
         (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
       );
       // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
-      src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
+      src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)\x00]+)/gi, (full, backtickSpan, prefix, rawPath) => {
         if (backtickSpan) return backtickSpan;
         let base = rawPath;
         try {
@@ -5284,9 +5288,10 @@
     if (src.length > 24000) src = src.slice(0, 24000);
     // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
     src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
-    // A link reads as its label, so a cut never leaves "[label](https://..." behind; a code span is skipped whole
-    // (`handlers[type](payload)` stays code). Classes stop at their own delimiters: linear.
-    src = src.replace(/(`[^`\n]+`)|\[([^[\]\n]+)\]\([^)\s[]*\)/g, (m, code, label) => code || label);
+    // A link or an image reads as its label (alt text), so a cut never leaves "[label](https://..." or a stray "!"
+    // behind; a code span is skipped whole (`handlers[type](payload)` stays code). Classes stop at their own
+    // delimiters: linear.
+    src = src.replace(/(`[^`\n]+`)|!?\[([^[\]\n]*)\]\([^)\s[]*\)/g, (m, code, label) => code || label || '');
     const parts = [];
     let total = 0;
     for (const raw of src.split('\n')) {
