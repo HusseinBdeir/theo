@@ -467,11 +467,17 @@
         if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
         const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
         const cat = S.getEffectiveModelCatalog(prov);
-        const catMatch = cat.find((m) => m.id === cfg.modelId);
+        const catMatch =
+          cat.find((m) => m.id === cfg.modelId) ||
+          (typeof S.resolveScopedModelEntry === 'function' ? S.resolveScopedModelEntry(prov, cfg.modelId, cat) : null);
         const mOk = Boolean(catMatch);
         const customOk = typeof cfg.customModel === 'string' && cfg.customModel.trim().length > 0;
         const effLow = String(cfg.effort || '').trim().toLowerCase();
-        const eOk = ['low', 'medium', 'high', 'xhigh'].includes(effLow) || (effLow === '' && catMatch?.supportsEffort === false);
+        const eOk =
+          ['low', 'medium', 'high', 'xhigh'].includes(effLow) ||
+          (effLow === '' &&
+            (catMatch?.supportsEffort === false ||
+              (customOk && /orchestrator|gpt[-_\s]*oss/i.test(cfg.customModel))));
         return (mOk || customOk) && eOk;
       })
       .sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
@@ -479,8 +485,20 @@
     for (const [tid, cfg] of validEntries) {
       const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
       const customModel = typeof cfg.customModel === 'string' ? cfg.customModel.trim().slice(0, 80) : '';
+      const cat = S.getEffectiveModelCatalog(prov);
+      const scopedMatch =
+        cat.find((m) => m.id === cfg.modelId) ||
+        (typeof S.resolveScopedModelEntry === 'function' ? S.resolveScopedModelEntry(prov, cfg.modelId, cat) : null);
       const stagedAccountId = typeof cfg.accountId === 'string' ? cfg.accountId.trim().slice(0, 120) : '';
-      cleanThreadModelCfg[tid] = { modelId: customModel ? '' : String(cfg.modelId), ...(customModel ? { customModel } : {}), effort: String(cfg.effort).toLowerCase(), provider: prov, ...(stagedAccountId ? { accountId: stagedAccountId } : {}), updatedAt: Number(cfg.updatedAt || Date.now()) };
+      cleanThreadModelCfg[tid] = {
+        modelId: scopedMatch ? scopedMatch.id : customModel ? '' : String(cfg.modelId),
+        ...(customModel ? { customModel } : {}),
+        effort: String(cfg.effort).toLowerCase(),
+        provider: prov,
+        ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+        ...(cfg.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {}),
+        updatedAt: Number(cfg.updatedAt || Date.now())
+      };
     }
     prefs.threadModelConfig = cleanThreadModelCfg;
   }
@@ -4105,10 +4123,12 @@
   }
   function assignSelectedThreadPrefs(tid) {
     S.flushComposerDraftSave?.();
+    S.newDraftModelOverride = null;
     Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
   }
   function openHomeTab() {
     S.flushComposerDraftSave?.();
+    S.newDraftModelOverride = null;
     recentResumeUntil = 0;
     clearPinnedNav();
     S.deactivateInbox?.();

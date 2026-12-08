@@ -25692,14 +25692,22 @@ async function main() {
           const hasSendAnywayBtn = Boolean(cardEl?.querySelector('[data-rec-card-send-anyway="1"]'));
           const cmdBeforeSendAnyway = window.__theoLastQuarantinedCmd;
 
-          // Click Launchpad Recommend chip after dismissing & clearing (already-selected shows Selected pill)
+          // Click Launchpad Recommend chip after dismissing & clearing: empty Launchpad now recommends Gemini 4 Carbon (High),
+          // applying it marks it Selected on re-open.
           document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
           inp.value = '';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           document.querySelector('[data-open-recommend-card="launchpad"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const launchpadOpenedCard = Boolean(cardEl && !cardEl.hidden);
-          const launchpadSelectedPill = Boolean(cardEl?.querySelector('.rec-card-selected-pill'));
+          const launchpadPreText = cardEl?.textContent || '';
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('[data-open-recommend-card="launchpad"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const launchpadSelectedPill = Boolean(
+            launchpadPreText.includes('Gemini 4 Carbon') && cardEl?.querySelector('.rec-card-selected-pill')
+          );
 
           // Submit /recommend /plan so recommendation shifts to Claude -> Apply becomes clickable and closes card with 0 outbound sends
           inp.value = '/recommend /plan VAT ledger migration architecture audit';
@@ -31134,6 +31142,593 @@ async function main() {
           localStorage.removeItem('theo_composer_drafts_v1');
           localStorage.removeItem('theo_grouping_starts_v1');
           localStorage.removeItem('theo_grouping_pending_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // ---- Adversarial #81: Live Model Recommender Alignment + Phase-Table Model Column 1-Tap Pre-Selection ----
+    {
+      const prevState80 = srv.mockStatePayload;
+      const now80 = Date.now();
+      const mkSnap80 = () => ({
+        generatedAt: now80,
+        bridge: { active: true, attachFailed: false, reload: false, message: '' },
+        device: { id: 'host-80', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-80', name: 'Workstation', online: true, lastSeenAt: now80 }],
+        antigravityModelCatalog: {
+          updatedAt: now80,
+          activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
+          models: [
+            { modelId: 'MODEL_PLACEHOLDER_M667', label: 'Orchestrator (Carbon)', baseLabel: 'Orchestrator (Carbon)', isOrchestrator: true, isFirstPartyGemini: true, supportsThinking: false, maxContextTokens: 512000, quotaRemainingFraction: 0.88, inClientPicker: true, sortOrder: 0 },
+            { modelId: 'MODEL_PLACEHOLDER_M427', label: 'Gemini 4 Carbon (High)', baseLabel: 'Gemini 4 Carbon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.88, inClientPicker: true, sortOrder: 1 },
+            { modelId: 'MODEL_PLACEHOLDER_M527', label: 'Gemini 4 Hydrogen (High)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.88, inClientPicker: true, sortOrder: 2 },
+            { modelId: 'MODEL_PLACEHOLDER_M528', label: 'Gemini 4 Hydrogen (XHigh)', baseLabel: 'Gemini 4 Hydrogen', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'xhigh', maxContextTokens: 512000, quotaRemainingFraction: 0.88, inClientPicker: true, sortOrder: 3 },
+            { modelId: 'MODEL_PLACEHOLDER_M417', label: 'Gemini 4 Argon (High)', baseLabel: 'Gemini 4 Argon', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 512000, quotaRemainingFraction: 0.88, inClientPicker: true, sortOrder: 4 },
+            { modelId: 'MODEL_PLACEHOLDER_M402', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', maxContextTokens: 840000, quotaRemainingFraction: 0.86, inClientPicker: true, sortOrder: 5 }
+          ]
+        },
+        claudeModelCatalog: {
+          updatedAt: now80,
+          activeDefaultModelId: 'claude-opus-5-5',
+          models: [
+            { modelId: 'claude-opus-5-5', label: 'Claude Opus 5.5', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', contextLimit: 1000000, supportsXHigh: true, inClientPicker: true },
+            { modelId: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', family: 'sonnet', efforts: ['low', 'medium', 'high'], defaultEffort: 'high', contextLimit: 1000000, inClientPicker: true },
+            { modelId: 'claude-fable-5-2', label: 'Fable 5.2', family: 'fable', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', contextLimit: 1000000, inClientPicker: true }
+          ]
+        },
+        providers: {
+          antigravity: {
+            active: true,
+            available: true,
+            account: { email: 'work80@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+            usage: {
+              allLimits: [
+                { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 14, reset: now80 + 40 * 60000 },
+                { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 26, reset: now80 + 5 * 86400000 },
+                { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 36, reset: now80 + 5 * 86400000 }
+              ]
+            },
+            accounts: [
+              {
+                id: 'antigravity:work80@example.com',
+                active: true,
+                available: true,
+                nickname: 'Work',
+                account: { email: 'work80@example.com', available: true, plan: 'Google AI Ultra (20x)' },
+                usage: {
+                  allLimits: [
+                    { key: 'gemini-5h', label: 'Session (5hr)', pool: 'gemini', pct: 14, reset: now80 + 40 * 60000 },
+                    { key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 26, reset: now80 + 5 * 86400000 },
+                    { key: '3p-weekly', label: 'Claude & GPT (7 day)', pool: '3p', pct: 36, reset: now80 + 5 * 86400000 }
+                  ]
+                }
+              }
+            ]
+          },
+          claude: {
+            active: true,
+            available: true,
+            account: { email: 'hb16_80@example.com', available: true, plan: 'Claude Ultra (10x)' },
+            usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 36, reset: now80 + 5 * 86400000 }] },
+            accounts: [
+              {
+                id: 'claude:hb16_80@example.com',
+                active: true,
+                available: true,
+                nickname: 'hb16',
+                account: { email: 'hb16_80@example.com', available: true, plan: 'Claude Ultra (10x)' },
+                usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 36, reset: now80 + 5 * 86400000 }] }
+              }
+            ]
+          }
+        },
+        workspaces: [
+          { id: 'theo', name: 'theo', dirtyCount: 0 },
+          { id: 'theo-hub', name: 'theo-hub', dirtyCount: 0 }
+        ],
+        rows: [
+          {
+            id: 'p80-plan-claude',
+            provider: 'claude',
+            title: 'Master Rollout Plan',
+            model: 'Claude Opus 5.5 (XHigh)',
+            group: 'theo',
+            status: 'completed',
+            deviceId: 'host-80',
+            open: true,
+            at: now80 - 2000,
+            phasePlan: {
+              v: 1,
+              label: 'Phase',
+              planAt: now80 - 100000,
+              at: now80 - 2000,
+              total: 4,
+              finished: 1,
+              current: { id: '1', title: 'CoA schema', model: { provider: 'claude', modelId: 'claude-opus-5-5', effort: 'xhigh' } },
+              next: { id: '2', title: 'Sidebar UI cards', model: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' } },
+              items: [
+                { id: '1', title: 'CoA schema', st: 'done', model: { provider: 'claude', modelId: 'claude-opus-5-5', effort: 'xhigh' } },
+                { id: '2', title: 'Sidebar UI cards', st: 'open', model: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' } },
+                { id: '3', title: 'Polish & small copy', st: 'open', model: { provider: 'claude', modelId: 'claude-fable-5-2', effort: 'high' } },
+                { id: '4', title: 'Red-team audit', st: 'open', model: { provider: 'claude', modelId: 'claude-opus-5-5', effort: 'xhigh' } }
+              ],
+              sig: 'p80sig1'
+            }
+          },
+          {
+            id: 'p80-idle-agy',
+            provider: 'antigravity',
+            title: 'Existing Idle Agy Session',
+            model: 'Gemini 4 Argon (High)',
+            group: 'theo',
+            status: 'completed',
+            deviceId: 'host-80',
+            open: true,
+            at: now80 - 4000,
+            phasePlan: {
+              v: 1,
+              label: 'Phase',
+              planAt: now80 - 50000,
+              at: now80 - 4000,
+              total: 2,
+              finished: 1,
+              current: { id: '1', title: 'Base', model: { provider: 'antigravity', modelId: 'gemini-4-argon', effort: 'high' } },
+              next: { id: '2', title: 'Carbon step', model: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' } },
+              items: [
+                { id: '1', title: 'Base', st: 'done', model: { provider: 'antigravity', modelId: 'gemini-4-argon', effort: 'high' } },
+                { id: '2', title: 'Carbon step', st: 'open', model: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' } }
+              ],
+              sig: 'p80sig2'
+            }
+          },
+          {
+            id: 'p80-idle-claude-fable',
+            provider: 'claude',
+            title: 'Existing Idle Claude Session',
+            model: 'Claude Opus 5.5 (XHigh)',
+            group: 'theo',
+            status: 'completed',
+            deviceId: 'host-80',
+            open: true,
+            at: now80 - 5000,
+            phasePlan: {
+              v: 1,
+              label: 'Phase',
+              planAt: now80 - 50000,
+              at: now80 - 5000,
+              total: 2,
+              finished: 1,
+              current: { id: '1', title: 'Base', model: { provider: 'claude', modelId: 'claude-opus-5-5', effort: 'xhigh' } },
+              next: { id: '2', title: 'Fable step', model: { provider: 'claude', modelId: 'claude-fable-5-2', effort: 'high' } },
+              items: [
+                { id: '1', title: 'Base', st: 'done', model: { provider: 'claude', modelId: 'claude-opus-5-5', effort: 'xhigh' } },
+                { id: '2', title: 'Fable step', st: 'open', model: { provider: 'claude', modelId: 'claude-fable-5-2', effort: 'high' } }
+              ],
+              sig: 'p80sig2b'
+            }
+          },
+          {
+            id: 'p80-evil-model',
+            provider: 'claude',
+            title: 'Malformed Model Guard',
+            model: 'Claude Opus 5.5 (XHigh)',
+            group: 'theo',
+            status: 'completed',
+            deviceId: 'host-80',
+            open: true,
+            at: now80 - 6000,
+            phasePlan: {
+              v: 1,
+              label: 'Phase',
+              planAt: now80 - 40000,
+              at: now80 - 6000,
+              total: 2,
+              finished: 1,
+              current: { id: '1', title: 'Init' },
+              next: { id: '2', title: 'Guard', model: { provider: '__proto__', modelId: '<img src=x>', effort: 'hacked' } },
+              items: [
+                { id: '1', title: 'Init', st: 'done' },
+                { id: '2', title: 'Guard', st: 'open', model: { provider: '__proto__', modelId: '<img src=x>', effort: 'hacked' } }
+              ],
+              sig: 'p80sig3'
+            }
+          }
+        ]
+      });
+
+      try {
+        const snap80 = mkSnap80();
+        srv.mockStatePayload = snap80;
+        const planText80 = `## Phase 1: CoA schema\nAuth tables.\n## Phase 2: Sidebar UI cards\nRender phase badges and cards.\n## Phase 3: Polish & small copy\nUpdate spacing.\n## Phase 4: Red-team audit\nVerify invariants.`;
+        await evalJs(`((snapJson, planText) => {
+          const snap = JSON.parse(snapJson);
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: {
+              'p80-plan-claude': {
+                id: 'p80-plan-claude',
+                provider: 'claude',
+                title: 'Master Rollout Plan',
+                messages: [{ id: 'm1', role: 'assistant', createdAt: new Date().toISOString(), text: planText }]
+              }
+            },
+            updatedAt: Date.now()
+          }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p80-plan-claude',
+            openEditorTabs: ['p80-plan-claude', 'p80-idle-agy', 'p80-idle-claude-fable', 'p80-evil-model'],
+            selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' },
+            modelSelectionExplicit: { antigravity: true, claude: true },
+            selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true
+          }));
+        })(${JSON.stringify(JSON.stringify(snap80))}, ${JSON.stringify(planText80)})`);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.querySelector('#composer-plan-strip [data-plan-start-linked]'))`).catch(() => false);
+          if (ok) break;
+        }
+
+        // Part A: Improvement #1 recommender calibration
+        const recAudit80 = await evalJs(`(() => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const clAccts = window.__theoTestWs.getState().providers.claude.accounts;
+          const agyAccts = window.__theoTestWs.getState().providers.antigravity.accounts;
+
+          // 1. Opus 5.5 keeps xhigh across all 5 intensive intents at healthy quota (64%), steps down only <25%
+          const intentsForOpus = {
+            general_coding: 'Refactor shared ledger helper across chat modules',
+            large_context: '1M context codebase audit across the whole monorepo',
+            deliverable_trilingual: 'Create trilingual executive pack board deck EN | عربي | FR .docx',
+            deep_reasoning: '/plan Double-entry VAT CoA schema migration architecture audit',
+            visual_browser_ui: 'Debug localhost:8080 mobile layout CSS overflow and screenshot alignment'
+          };
+          const opusHealthy = {};
+          for (const [k, promptText] of Object.entries(intentsForOpus)) {
+            const r = api.recommendAccountAndModel({
+              promptText,
+              isNewDraft: true,
+              currentProvider: 'claude',
+              currentConfig: { modelId: 'claude-opus-5-5', effort: 'xhigh' }
+            });
+            const clCand = (r.candidates || []).find((c) => c.provider === 'claude' && /opus/i.test(c.modelId));
+            opusHealthy[k] = clCand ? clCand.effort : '';
+          }
+
+          // pct is USED%: 82 used => 18% remaining (<25%), so xhigh steps down to high when reset >3h;
+          // when reset is <=3h (burnImminent), xhigh stays xhigh; 36 used => 64% remaining
+          clAccts[0].usage.allLimits[0].pct = 82;
+          const rStep = api.recommendAccountAndModel({
+            promptText: 'Refactor shared ledger helper across chat modules',
+            isNewDraft: true,
+            currentProvider: 'claude',
+            currentConfig: { modelId: 'claude-opus-5-5', effort: 'xhigh' }
+          });
+          const opusSteppedCand = (rStep.candidates || []).find((c) => c.provider === 'claude' && /opus/i.test(c.modelId));
+          const origReset80 = clAccts[0].usage.allLimits[0].reset;
+          clAccts[0].usage.allLimits[0].reset = Date.now() + 2 * 3600000;
+          const rBurnImm = api.recommendAccountAndModel({
+            promptText: 'Refactor shared ledger helper across chat modules',
+            isNewDraft: true,
+            currentProvider: 'claude',
+            currentConfig: { modelId: 'claude-opus-5-5', effort: 'xhigh' }
+          });
+          const opusBurnImmCand = (rBurnImm.candidates || []).find((c) => c.provider === 'claude' && /opus/i.test(c.modelId));
+          clAccts[0].usage.allLimits[0].reset = origReset80;
+          clAccts[0].usage.allLimits[0].pct = 36;
+
+          // 2. Direct Carbon High beats Hydrogen, Argon, Orchestrator on deep_reasoning, visual_browser_ui, general_coding, and 512k large_context
+          const agyDeep = api.recommendAccountAndModel({ promptText: '/plan Double-entry schema architecture audit', isNewDraft: true });
+          const agyVisual = api.recommendAccountAndModel({ promptText: 'Fix responsive CSS overflow on localhost:8080 mobile layout', isNewDraft: true });
+          const agyGeneral = api.recommendAccountAndModel({ promptText: 'Implement new billing validation helper', isNewDraft: true });
+          const agyLarge512 = api.recommendAccountAndModel({ promptText: 'Whole-monorepo audit over 1M context', isNewDraft: true });
+          const pickAgyScores = (r) => {
+            const m = {};
+            for (const c of (r.candidates || []).filter((x) => x.provider === 'antigravity')) {
+              m[c.modelId] = Math.max(m[c.modelId] ?? -999, c.breakdown?.capabilityScore ?? -999);
+            }
+            return m;
+          };
+
+          // 3. Single-phase prompts stay direct (not orchestrator), multi-repo still orchestrator
+          const cPhase2 = api.classifyPromptIntent('Commence Phase 2: Sidebar UI cards', {});
+          const cImpl3 = api.classifyPromptIntent('Implement Phase 3 and ship live', {});
+          const cBuildDeploy = api.classifyPromptIntent('Build and deploy the toolbar fix', {});
+          const rSinglePhase = api.recommendAccountAndModel({ promptText: 'Commence Phase 2: Sidebar UI cards', isNewDraft: true });
+          const cMultiRepo = api.classifyPromptIntent('Build, verify, and deploy across theo-hub and theo', {});
+          const rMultiRepo = api.recommendAccountAndModel({ promptText: 'Build, verify, and deploy across theo-hub and theo', isNewDraft: true });
+
+          return {
+            opusHealthy,
+            opusSteppedEffort: opusSteppedCand?.effort || '',
+            opusSteppedDown: Boolean(opusSteppedCand?.effortSteppedDown),
+            opusBurnImmEffort: opusBurnImmCand?.effort || '',
+            deepScores: pickAgyScores(agyDeep),
+            visualScores: pickAgyScores(agyVisual),
+            generalScores: pickAgyScores(agyGeneral),
+            largeScores: pickAgyScores(agyLarge512),
+            cPhase2: cPhase2.kind,
+            cImpl3: cImpl3.kind,
+            cBuildDeploy: cBuildDeploy.kind,
+            rSinglePhaseWinner: rSinglePhase.recommended?.modelId || '',
+            cMultiRepo: cMultiRepo.kind,
+            rMultiRepoWinner: rMultiRepo.recommended?.modelId || ''
+          };
+        })()`);
+
+        assert.deepStrictEqual(
+          recAudit80.opusHealthy,
+          {
+            general_coding: 'xhigh',
+            large_context: 'xhigh',
+            deliverable_trilingual: 'xhigh',
+            deep_reasoning: 'xhigh',
+            visual_browser_ui: 'xhigh'
+          },
+          `Opus 5.5 must stay xhigh across all 5 intensive intents at >=25% quota: ${JSON.stringify(recAudit80.opusHealthy)}`
+        );
+        assert.strictEqual(recAudit80.opusSteppedEffort, 'high');
+        assert.strictEqual(recAudit80.opusSteppedDown, true);
+        assert.strictEqual(recAudit80.opusBurnImmEffort, 'xhigh', 'Opus 5.5 <25% quota resetting within <=3h must retain xhigh');
+        assert.ok(recAudit80.deepScores['gemini-4-carbon'] > recAudit80.deepScores['gemini-4-hydrogen'], JSON.stringify(recAudit80.deepScores));
+        assert.ok(recAudit80.deepScores['gemini-4-hydrogen'] > recAudit80.deepScores['gemini-4-argon'], JSON.stringify(recAudit80.deepScores));
+        assert.ok(recAudit80.deepScores['gemini-4-carbon'] > recAudit80.deepScores['orchestrator-carbon'], JSON.stringify(recAudit80.deepScores));
+        assert.ok(recAudit80.visualScores['gemini-4-carbon'] > recAudit80.visualScores['orchestrator-carbon'], JSON.stringify(recAudit80.visualScores));
+        assert.ok(recAudit80.generalScores['gemini-4-carbon'] > recAudit80.generalScores['orchestrator-carbon'], JSON.stringify(recAudit80.generalScores));
+        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['gemini-4-hydrogen'], JSON.stringify(recAudit80.largeScores));
+        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['gemini-4-argon'], JSON.stringify(recAudit80.largeScores));
+        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['orchestrator-carbon'], JSON.stringify(recAudit80.largeScores));
+        assert.strictEqual(recAudit80.cPhase2, 'general_coding');
+        assert.strictEqual(recAudit80.cImpl3, 'general_coding');
+        assert.strictEqual(recAudit80.cBuildDeploy, 'general_coding');
+        assert.strictEqual(recAudit80.rSinglePhaseWinner, 'gemini-4-carbon');
+        assert.strictEqual(recAudit80.cMultiRepo, 'orchestrator');
+        assert.strictEqual(recAudit80.rMultiRepoWinner, 'orchestrator-carbon');
+
+        // Part B: Improvement #2 + Phase N -> Model pre-selection & UI checks
+        const stripPart = await evalJs(`(async () => {
+          window.__theoLastQuarantinedCmd = null;
+          const primaryBtn = document.querySelector('#composer-plan-strip [data-plan-start-linked]');
+          const primaryTip = primaryBtn?.getAttribute('data-micro-tip') || '';
+          const primaryHasNativeTitle = primaryBtn?.hasAttribute('title') || false;
+
+          // Expand plan strip -> verify per-item model tags and no overflow on 1440px
+          document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const listText = document.querySelector('#composer-plan-strip .plan-strip-list')?.textContent || '';
+          const desktopOverflow = document.documentElement.scrollWidth - window.innerWidth;
+
+          // Click + Phase 2 (Carbon High) from Claude parent
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const pAfterP2 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const boxAfterP2 = document.getElementById('composer-input')?.value || '';
+          const chipAfterP2 = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const cmdAfterP2 = window.__theoLastQuarantinedCmd;
+
+          // Expand inherited strip on linked draft -> click + New on Phase 3 (Fable 5.2 High)
+          document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const p3NewBtn = document.querySelector('#composer-plan-strip [data-plan-unit="3"][data-plan-start-linked]');
+          p3NewBtn?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const pAfterP3 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const chipAfterP3 = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const mismatchAfterP3Hidden = Boolean(document.getElementById('composer-mismatch-strip')?.hidden);
+
+          // Click + New on Phase 4 (Opus 5.5 Extra High)
+          document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const p4NewBtn = document.querySelector('#composer-plan-strip [data-plan-unit="4"][data-plan-start-linked]');
+          p4NewBtn?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const pAfterP4 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const chipAfterP4 = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+
+          return {
+            primaryTip,
+            primaryHasNativeTitle,
+            listText,
+            desktopOverflow,
+            p2Mode: pAfterP2.composerMode,
+            p2Parent: pAfterP2.newSessionParentId,
+            p2DefaultAgy: pAfterP2.selectedModelByProvider?.antigravity,
+            boxAfterP2,
+            chipAfterP2,
+            cmdAfterP2,
+            p3Mode: pAfterP3.composerMode,
+            p3DefaultClaude: pAfterP3.selectedModelByProvider?.claude,
+            chipAfterP3,
+            mismatchAfterP3Hidden,
+            p4Mode: pAfterP4.composerMode,
+            chipAfterP4
+          };
+        })()`);
+
+        assert.strictEqual(stripPart.primaryTip, 'New linked session · Carbon High');
+        assert.strictEqual(stripPart.primaryHasNativeTitle, false);
+        assert.ok(stripPart.listText.includes('Up next · Carbon High'), stripPart.listText);
+        assert.ok(stripPart.listText.includes('Fable 5.2 High'), stripPart.listText);
+        assert.ok(stripPart.listText.includes('Opus 5.5 XHigh'), stripPart.listText);
+        assert.strictEqual(stripPart.desktopOverflow, 0);
+        assert.strictEqual(stripPart.p2Mode, 'new-antigravity');
+        assert.strictEqual(stripPart.p2Parent, 'p80-plan-claude');
+        assert.strictEqual(stripPart.p2DefaultAgy, 'gemini-4-argon', '+ Phase 2 must NOT pollute default antigravity model');
+        assert.ok(stripPart.boxAfterP2.includes('Commence Phase 2: Sidebar UI cards'), stripPart.boxAfterP2);
+        assert.ok(stripPart.boxAfterP2.includes('Render phase badges and cards'), `Expected fillPhaseHandoff excerpt: ${stripPart.boxAfterP2}`);
+        assert.ok(/Carbon.*High/i.test(stripPart.chipAfterP2), `Expected Carbon High pill, got ${stripPart.chipAfterP2}`);
+        assert.strictEqual(stripPart.cmdAfterP2, null, '+ Phase 2 must never auto-send');
+        assert.strictEqual(stripPart.p3Mode, 'new-claude');
+        assert.strictEqual(stripPart.p3DefaultClaude, 'claude-opus-5-5', '+ New Fable 5.2 must NOT pollute default claude model');
+        assert.ok(/Fable 5\.2.*High/i.test(stripPart.chipAfterP3), `Expected Fable 5.2 High pill, got ${stripPart.chipAfterP3}`);
+        assert.strictEqual(stripPart.mismatchAfterP3Hidden, true, 'Explicit Phase-table Fable 5.2 must not trigger avoid_fable nag');
+        assert.strictEqual(stripPart.p4Mode, 'new-claude');
+        assert.ok(/Opus 5\.5.*XHigh/i.test(stripPart.chipAfterP4), `Expected Opus 5.5 XHigh pill, got ${stripPart.chipAfterP4}`);
+
+        // Check mobile 390x844 & 320x568 zero overflow + Here in-place same-provider + evil model fail-closed + PIN lock
+        const edgeRes = await evalJs(`(async () => {
+          // Open idle Agy session and click Here -> updates model in place
+          const openIdle = document.createElement('span');
+          openIdle.setAttribute('data-open-conv', 'p80-idle-agy');
+          document.body.appendChild(openIdle);
+          openIdle.click();
+          openIdle.remove();
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#composer-plan-strip [data-plan-start]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const idleChipAfterHere = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+
+          // Open idle Claude Fable session and click Here -> sets Fable 5.2 · High without avoid_fable nag
+          const openClFable = document.createElement('span');
+          openClFable.setAttribute('data-open-conv', 'p80-idle-claude-fable');
+          document.body.appendChild(openClFable);
+          openClFable.click();
+          openClFable.remove();
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#composer-plan-strip [data-plan-start]')?.click();
+          await new Promise((r) => setTimeout(r, 90));
+          const idleClFableChip = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          const idleClFableMismatchHidden = Boolean(document.getElementById('composer-mismatch-strip')?.hidden);
+
+          // Navigating to Home after clicking + Phase 2 clears abandoned newDraftModelOverride
+          const openParent = document.createElement('span');
+          openParent.setAttribute('data-open-conv', 'p80-plan-claude');
+          document.body.appendChild(openParent);
+          openParent.click();
+          openParent.remove();
+          await new Promise((r) => setTimeout(r, 50));
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          document.getElementById('open-cmd-palette')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const cmdSearchHome = document.getElementById('cmd-input');
+          if (cmdSearchHome) {
+            cmdSearchHome.value = 'Open Home Tab';
+            cmdSearchHome.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('[data-cmd-act="open-home"]')?.click();
+          await new Promise((r) => setTimeout(r, 50));
+          const modApi = window.__theoTestWs.getModelRecommenderApi();
+          const ovAfterHome = modApi.getNewDraftModelOverride();
+          const homeChipAfterAbandon = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+
+          // Open evil model session -> + Phase 2 falls back cleanly to owner provider (claude)
+          const openEvil = document.createElement('span');
+          openEvil.setAttribute('data-open-conv', 'p80-evil-model');
+          document.body.appendChild(openEvil);
+          openEvil.click();
+          openEvil.remove();
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const evilFallbackMode = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode || '';
+
+          return {
+            idleChipAfterHere,
+            idleClFableChip,
+            idleClFableMismatchHidden,
+            ovAfterHome,
+            homeChipAfterAbandon,
+            evilFallbackMode
+          };
+        })()`);
+        assert.ok(/Carbon.*High/i.test(edgeRes.idleChipAfterHere), `Here on idle same-provider should set Carbon High: ${edgeRes.idleChipAfterHere}`);
+        assert.ok(/Fable 5\.2.*High/i.test(edgeRes.idleClFableChip), `Here on idle Claude should set Fable 5.2 High: ${edgeRes.idleClFableChip}`);
+        assert.strictEqual(edgeRes.idleClFableMismatchHidden, true, 'Here Fable 5.2 High must not trigger avoid_fable nag');
+        assert.strictEqual(edgeRes.ovAfterHome, null, 'Navigating to Home must clear abandoned newDraftModelOverride');
+        assert.ok(!/Carbon/i.test(edgeRes.homeChipAfterAbandon), `Home composer must not inherit abandoned Carbon override: ${edgeRes.homeChipAfterAbandon}`);
+        assert.strictEqual(edgeRes.evilFallbackMode, 'new-claude', 'Malformed phase model fails closed to owner provider');
+
+        // Cold-catalog seam (no antigravityModelCatalog): Here + simulated post-send reload keeps gemini-4-carbon and orchestrator-carbon
+        const coldSnap80 = mkSnap80();
+        delete coldSnap80.antigravityModelCatalog;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          const curPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          curPrefs.selectedThreadId = 'p80-idle-agy';
+          curPrefs.composerMode = 'reply';
+          curPrefs.openEditorTabs = ['p80-idle-agy', 'p80-plan-claude'];
+          curPrefs.threadModelConfig = {
+            ...(curPrefs.threadModelConfig || {}),
+            'p80-idle-agy': {
+              modelId: 'gemini-4-carbon',
+              customModel: 'Gemini 4 Carbon (High)',
+              effort: 'high',
+              provider: 'antigravity',
+              fromPhasePlanModel: true,
+              updatedAt: Date.now()
+            },
+            'p80-orch-saved': {
+              modelId: 'orchestrator-carbon',
+              customModel: 'Orchestrator (Carbon)',
+              effort: '',
+              provider: 'antigravity',
+              updatedAt: Date.now()
+            }
+          };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(curPrefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+        })(${JSON.stringify(JSON.stringify(coldSnap80))})`);
+        srv.mockStatePayload = coldSnap80;
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 80));
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(window.__theoTestWs?.getModelRecommenderApi)`).catch(() => false);
+          if (ok) break;
+        }
+        const coldReloadRes = await evalJs(`(() => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const prefsAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const rec = api.recommendAccountAndModel({ promptText: 'Update button styles', isNewDraft: false });
+          return {
+            savedCarbonId: prefsAfter.threadModelConfig?.['p80-idle-agy']?.modelId || '',
+            savedOrchKept: Boolean(prefsAfter.threadModelConfig?.['p80-orch-saved']),
+            savedOrchEffort: prefsAfter.threadModelConfig?.['p80-orch-saved']?.effort,
+            currentSelectionModelId: rec.currentSelection?.modelId || '',
+            chipAfterReload: document.getElementById('composer-model-label')?.textContent?.trim() || ''
+          };
+        })()`);
+        assert.strictEqual(coldReloadRes.savedCarbonId, 'gemini-4-carbon', 'Cold reload must preserve synthetic gemini-4-carbon modelId');
+        assert.strictEqual(coldReloadRes.savedOrchKept, true, 'Cold reload must preserve Orchestrator (Carbon) with empty effort');
+        assert.strictEqual(coldReloadRes.savedOrchEffort, '');
+        assert.strictEqual(coldReloadRes.currentSelectionModelId, 'gemini-4-carbon', 'recommendAccountAndModel must score cold saved Carbon instead of falling back to Argon');
+        assert.ok(/Carbon.*High/i.test(coldReloadRes.chipAfterReload), coldReloadRes.chipAfterReload);
+        srv.mockStatePayload = snap80;
+
+        for (const [w, h] of [[390, 844], [320, 568]]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: true }, sessionId);
+          const ov = await evalJs(`(() => {
+            const s = document.createElement('span');
+            s.setAttribute('data-open-conv', 'p80-plan-claude');
+            document.body.appendChild(s);
+            s.click();
+            s.remove();
+            document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click();
+            return document.documentElement.scrollWidth - window.innerWidth;
+          })()`);
+          assert.strictEqual(ov, 0, `Phase strip horizontal overflow at ${w}x${h}: ${ov}`);
+        }
+
+        console.log('[PASS] Adversarial #81: Model recommender alignment (Opus 5.5 XHigh sticky >=25%, Carbon High > Hydrogen/Argon/Orchestrator, single-phase non-orchestrator) & + Phase N 1-tap Model pre-selection verified');
+      } finally {
+        srv.mockStatePayload = prevState80;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
           return true;
         })()`).catch(() => {});
       }

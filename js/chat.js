@@ -9876,6 +9876,59 @@
     `;
   }
 
+  const PHASE_PLAN_EFFORT_WORD = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' };
+  const PHASE_PLAN_MODEL_NAME = {
+    'gemini-4-carbon': 'Carbon',
+    'gemini-4-hydrogen': 'Hydrogen',
+    'gemini-4-argon': 'Argon',
+    'gemini-3.8-flash': 'Flash',
+    'orchestrator-carbon': 'Orch · Carbon',
+    'orchestrator-argon': 'Orch · Argon',
+    'claude-opus-5-5': 'Opus 5.5',
+    'claude-fable-5-2': 'Fable 5.2',
+    'claude-sonnet-5-5': 'Sonnet 5.5'
+  };
+
+  function sanitizeClientPhaseModelSpec(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const prov = String(raw.provider || '').trim().toLowerCase();
+    if (/*parity:phase_plan_reminder*/ prov !== 'claude' && prov !== 'antigravity') return null;
+    const modelId = String(raw.modelId || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{1,47}$/.test(modelId)) return null;
+    const effort = String(raw.effort || '').trim().toLowerCase();
+    if (effort !== '' && effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'xhigh') {
+      return null;
+    }
+    return { provider: prov, modelId, effort };
+  }
+
+  function formatPhaseModelShortLabel(spec) {
+    const clean = sanitizeClientPhaseModelSpec(spec);
+    if (!clean) return '';
+    let base = PHASE_PLAN_MODEL_NAME[clean.modelId] || clean.modelId;
+    if (/*parity:phase_plan_reminder*/ clean.provider === 'antigravity' && (clean.modelId === 'claude-opus-5-5' || clean.modelId === 'claude-sonnet-5-5')) {
+      base = `3P ${base}`;
+    }
+    const effWord = PHASE_PLAN_EFFORT_WORD[clean.effort] || '';
+    return effWord ? `${base} ${effWord}` : base;
+  }
+
+  function resolvePhaseUnitModelSpec(plan, unitId = '') {
+    if (!plan || typeof plan !== 'object') return null;
+    const uid = phaseHandoffCanonId(unitId) || phaseHandoffCanonId(plan?.next?.id || '');
+    if (!uid) return null;
+    const items = Array.isArray(plan.items) ? plan.items : [];
+    const hitItem = items.find((it) => it && phaseHandoffCanonId(it.id) === uid) || null;
+    if (hitItem?.model) return sanitizeClientPhaseModelSpec(hitItem.model);
+    if (plan.next && phaseHandoffCanonId(plan.next.id) === uid && plan.next.model) {
+      return sanitizeClientPhaseModelSpec(plan.next.model);
+    }
+    if (plan.current && phaseHandoffCanonId(plan.current.id) === uid && plan.current.model) {
+      return sanitizeClientPhaseModelSpec(plan.current.model);
+    }
+    return null;
+  }
+
   function renderPlanStripHtml(plan, ctx = null) {
     const total = Math.max(0, Number(plan.total) || 0);
     const finished = Math.min(total, Math.max(0, Number(plan.finished) || 0));
@@ -9883,6 +9936,8 @@
     const cur = plan.current && plan.current.id ? plan.current : null;
     const nxt = plan.next && plan.next.id ? plan.next : null;
     const ownerId = String(ctx?.ownerId || S.prefs.selectedThreadId || '').trim();
+    const nxtModel = nxt ? resolvePhaseUnitModelSpec(plan, nxt.id) : null;
+    const nxtModelLbl = nxtModel ? formatPhaseModelShortLabel(nxtModel) : '';
     // Spaces between the parts are real text so the line reads "Up next Phase 3 Title" to a screen reader;
     // a flex container ignores them for layout.
     const unitHtml = (u) =>
@@ -9895,10 +9950,17 @@
             .map((it) => {
               const st = Object.prototype.hasOwnProperty.call(PHASE_PLAN_ST_LABEL, it?.st) ? it.st : 'open';
               const isNext = Boolean(nxt && it.id === nxt.id);
-              const stText = isNext ? 'Up next' : PHASE_PLAN_ST_LABEL[st];
+              const baseSt = isNext ? 'Up next' : PHASE_PLAN_ST_LABEL[st];
+              const itModel = sanitizeClientPhaseModelSpec(it?.model) || resolvePhaseUnitModelSpec(plan, it?.id || '');
+              const itModelLbl = itModel ? formatPhaseModelShortLabel(itModel) : '';
+              const stText = baseSt && itModelLbl ? `${baseSt} · ${itModelLbl}` : baseSt || itModelLbl;
               const itemPrompt = st === 'open' || isNext ? phasePlanUnitPrompt(plan, it) : '';
+              const itemLinkedAria = itModelLbl
+                ? `Open new linked session for ${phasePlanUnitName(plan, it)} (${itModelLbl})`
+                : `Open new linked session for ${phasePlanUnitName(plan, it)}`;
+              const itemLinkedTip = itModelLbl ? ` data-micro-tip="${S.esc(`New linked session · ${itModelLbl}`)}"` : '';
               const itemActsHtml = itemPrompt
-                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, it)}`)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
+                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}"${itemLinkedTip} aria-label="${S.esc(itemLinkedAria)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
                 : '';
               return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}${itemActsHtml}</li>`;
             })
@@ -9907,6 +9969,10 @@
     const inheritedLbl = ctx?.inherited && ctx?.ownerRow?.title
       ? `<span class="plan-strip-inherited" data-micro-tip="${S.esc(`Inherited from ${ctx.ownerRow.title}`)}" aria-label="${S.esc(`Inherited from ${ctx.ownerRow.title}`)}">↳</span>`
       : '';
+    const nxtLinkedAria = nxtModelLbl
+      ? `Open new linked session for ${phasePlanUnitName(plan, nxt)} (${nxtModelLbl})`
+      : `Open new linked session for ${phasePlanUnitName(plan, nxt)}`;
+    const nxtLinkedTip = nxtModelLbl ? ` data-micro-tip="${S.esc(`New linked session · ${nxtModelLbl}`)}"` : '';
     return `
       <div class="plan-strip-main${nxt ? ' has-next' : ''}${cur ? ' has-current' : ''}">
         <button type="button" class="plan-strip-toggle" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="${S.esc(`${finished} of ${total} ${label.toLowerCase()}s done. ${planStripOpen ? 'Hide' : 'Show'} the plan`)}">
@@ -9920,8 +9986,8 @@
         ${
           nxt && startPrompt
             ? `<div class="plan-strip-split" role="group" aria-label="Start next phase">
-                <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}" aria-label="${S.esc(`Open new linked session for ${phasePlanUnitName(plan, nxt)}`)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
-                <button type="button" class="plan-strip-start is-secondary" data-plan-start="${S.esc(startPrompt)}" aria-label="${S.esc(`Fill this chat with: ${startPrompt}`)}">Here</button>
+                <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}"${nxtLinkedTip} aria-label="${S.esc(nxtLinkedAria)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
+                <button type="button" class="plan-strip-start is-secondary" data-plan-start="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}" aria-label="${S.esc(`Fill this chat with: ${startPrompt}`)}">Here</button>
                 <button type="button" class="plan-strip-start is-split-chev" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="Show phase start options">${S.CHEVRON_DOWN_SVG}</button>
               </div>`
             : ''
@@ -9977,9 +10043,47 @@
     strip.hidden = false;
   }
 
-  function startPhaseFromPlanStrip(prompt) {
+  function startPhaseFromPlanStrip(prompt, ownerId = '', unitId = '') {
     const clean = sanitizeClientSuggestedPrompt(prompt);
     if (!clean) return;
+    if (ownerId || unitId) {
+      const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      const effOwnerId = String(ownerId || '').trim();
+      const ownerRow = effOwnerId ? rows.find((r) => r && r.id === effOwnerId && !r.archived) || null : null;
+      const plan = ownerRow?.phasePlan || getEffectivePlanContext(S.prefs.selectedThreadId)?.plan || null;
+      const unitModel = resolvePhaseUnitModelSpec(plan, unitId);
+      if (unitModel && typeof S.setSessionModelConfig === 'function') {
+        if (S.isNewSessionMode?.()) {
+          if (S.prefs) {
+            const nextMode = /*parity:phase_plan_reminder*/ unitModel.provider === 'claude' ? 'new-claude' : 'new-antigravity';
+            if (S.prefs.composerMode !== nextMode) {
+              S.prefs.composerMode = nextMode;
+              S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+              S.updateComposerModePills?.();
+            }
+          }
+          S.setSessionModelConfig({
+            provider: unitModel.provider,
+            modelId: unitModel.modelId,
+            effort: unitModel.effort,
+            persistProviderDefault: false,
+            fromPhasePlanModel: true
+          });
+        } else {
+          const curSid = String(S.prefs.selectedThreadId || '').trim();
+          const curRow = curSid ? rows.find((r) => r && r.id === curSid && !r.archived) || null : null;
+          if (curRow && curRow.provider === unitModel.provider && !isSessionActivelyRunning(curRow.id)) {
+            S.setSessionModelConfig({
+              provider: unitModel.provider,
+              modelId: unitModel.modelId,
+              effort: unitModel.effort,
+              persistProviderDefault: false,
+              fromPhasePlanModel: true
+            });
+          }
+        }
+      }
+    }
     const inp = insertComposerPrefill(clean);
     if (!inp) return;
     inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -10035,19 +10139,33 @@
     const safeTitle = String(ownerRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
     const contextLine = rootId ? `Context: [Plan: ${safeTitle}](conversation://${rootId})` : '';
     const prefill = rootId ? `${clean}\n\n${contextLine}` : clean;
-    const prov = ownerRow?.provider === 'claude' ? 'claude' : 'antigravity';
+    const plan = planRow?.phasePlan;
+    const unitModel = resolvePhaseUnitModelSpec(plan, unitId);
+    const prov = unitModel
+      ? unitModel.provider
+      : /*parity:phase_plan_reminder*/ ownerRow?.provider === 'claude'
+        ? 'claude'
+        : 'antigravity';
     planStripOpen = false;
     S.enterNewSessionMode(prov, {
       parentId: rootId,
       groupId: ownerRow?.group || '',
       prefillPrompt: prefill
     });
-    // Taken after the new draft is in the box: anything that replaces or swaps that draft from here on raises the
-    // counter, and the fill then writes nothing.
+    if (unitModel && typeof S.setSessionModelConfig === 'function') {
+      S.setSessionModelConfig({
+        provider: prov,
+        modelId: unitModel.modelId,
+        effort: unitModel.effort,
+        persistProviderDefault: false,
+        fromPhasePlanModel: true
+      });
+    }
+    // Taken after the new draft and pre-selected model are in place: anything that replaces or swaps
+    // that draft from here on raises the counter, and the fill then writes nothing.
     phaseHandoffGen += 1;
     const gen = phaseHandoffGen;
     lastPhaseHandoffPress = { rootId, fromSessionId, gen };
-    const plan = planRow?.phasePlan;
     const label = String(plan?.label || '').trim();
     const unit = phaseHandoffCanonId(unitId);
     // The host caps items at 24 and an older cached row may carry none: its next or current unit still counts.
@@ -12434,11 +12552,16 @@
       if (!S.prefs.threadModelConfig || typeof S.prefs.threadModelConfig !== 'object') {
         S.prefs.threadModelConfig = {};
       }
+      const inActiveCat = S.getEffectiveModelCatalog?.(provider)?.some((m) => m.id === modelCfg.modelId);
       S.prefs.threadModelConfig[draftId] = {
         modelId: modelCfg.modelId,
+        ...(!inActiveCat && modelCfg.displayLabel ? { customModel: modelCfg.displayLabel } : {}),
         effort: modelCfg.effort,
         provider,
         ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+        ...(prevNewDraftModelOverride?.provider === provider && prevNewDraftModelOverride?.fromPhasePlanModel
+          ? { fromPhasePlanModel: true }
+          : {}),
         updatedAt: Date.now()
       };
       const knownIds = new Set((S.appState?.rows || []).map((r) => r && r.id).filter(Boolean));
@@ -13791,7 +13914,11 @@
         const startBtn = ev.target.closest('[data-plan-start]');
         if (startBtn) {
           ev.preventDefault();
-          startPhaseFromPlanStrip(startBtn.getAttribute('data-plan-start') || '');
+          startPhaseFromPlanStrip(
+            startBtn.getAttribute('data-plan-start') || '',
+            startBtn.getAttribute('data-plan-owner') || '',
+            startBtn.getAttribute('data-plan-unit') || ''
+          );
           return;
         }
         if (ev.target.closest('[data-plan-dismiss]')) {

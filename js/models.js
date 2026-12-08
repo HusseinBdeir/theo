@@ -107,6 +107,114 @@
 
   const THINKING_EFFORT_SHORT = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH' };
 
+  // Used only for scoped draft/per-session pre-selection (persistProviderDefault: false) before the
+  // host's live catalog has hydrated; static MODEL_CATALOG stays untouched so invalid stored prefs
+  // still sanitize cleanly to each provider's default model.
+  const SYNTHETIC_DRAFT_MODELS = {
+    antigravity: {
+      'gemini-4-carbon': {
+        id: 'gemini-4-carbon',
+        label: 'Gemini 4 Carbon',
+        shortLabel: 'Carbon 4',
+        cliModel: 'MODEL_PLACEHOLDER_M427',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high'],
+        effortModelIds: {
+          low: 'MODEL_PLACEHOLDER_M438',
+          medium: 'MODEL_PLACEHOLDER_M437',
+          high: 'MODEL_PLACEHOLDER_M427'
+        }
+      },
+      'gemini-4-hydrogen': {
+        id: 'gemini-4-hydrogen',
+        label: 'Gemini 4 Hydrogen',
+        shortLabel: 'Hydrogen 4',
+        cliModel: 'MODEL_PLACEHOLDER_M527',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        effortModelIds: {
+          low: 'MODEL_PLACEHOLDER_M525',
+          medium: 'MODEL_PLACEHOLDER_M526',
+          high: 'MODEL_PLACEHOLDER_M527',
+          xhigh: 'MODEL_PLACEHOLDER_M528'
+        }
+      },
+      'orchestrator-carbon': {
+        id: 'orchestrator-carbon',
+        label: 'Orchestrator (Carbon)',
+        shortLabel: 'Orch · Carbon',
+        cliModel: 'MODEL_PLACEHOLDER_M667',
+        isOrchestrator: true,
+        supportsEffort: false,
+        efforts: []
+      },
+      'orchestrator-argon': {
+        id: 'orchestrator-argon',
+        label: 'Orchestrator (Argon)',
+        shortLabel: 'Orch · Argon',
+        cliModel: 'MODEL_PLACEHOLDER_M681',
+        isOrchestrator: true,
+        supportsEffort: false,
+        efforts: []
+      },
+      'claude-opus-5-5': {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        shortLabel: 'Opus 5.5',
+        cliModel: 'MODEL_PLACEHOLDER_M402',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high'],
+        effortModelIds: {
+          low: 'MODEL_PLACEHOLDER_M400',
+          medium: 'MODEL_PLACEHOLDER_M401',
+          high: 'MODEL_PLACEHOLDER_M402'
+        }
+      },
+      'claude-sonnet-5-5': {
+        id: 'claude-sonnet-5-5',
+        label: 'Claude Sonnet 5.5',
+        shortLabel: 'Sonnet 5.5',
+        cliModel: 'MODEL_PLACEHOLDER_M405',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high'],
+        effortModelIds: {
+          low: 'MODEL_PLACEHOLDER_M403',
+          medium: 'MODEL_PLACEHOLDER_M404',
+          high: 'MODEL_PLACEHOLDER_M405'
+        }
+      }
+    },
+    claude: {}
+  };
+
+  function resolveScopedModelEntry(provKey, reqModelId, catalog) {
+    const cleanId = String(reqModelId || '').trim();
+    if (!cleanId) return null;
+    const effCat = Array.isArray(catalog) ? catalog : getEffectiveModelCatalog(provKey);
+    const exact = effCat.find((m) => m.id === cleanId);
+    if (exact) return exact;
+    const inferredId = inferModelIdFromRaw(cleanId, provKey);
+    if (inferredId) {
+      const inferredHit = effCat.find((m) => m.id === inferredId);
+      if (inferredHit) return inferredHit;
+    }
+    const cleanLow = cleanId.toLowerCase();
+    const synthPool = SYNTHETIC_DRAFT_MODELS[provKey] || {};
+    if (Object.prototype.hasOwnProperty.call(synthPool, cleanId)) return synthPool[cleanId];
+    if (Object.prototype.hasOwnProperty.call(synthPool, cleanLow)) return synthPool[cleanLow];
+    const baseLow = stripEffortSuffixForCatalog(cleanId).toLowerCase();
+    for (const entry of Object.values(synthPool)) {
+      if (
+        entry.id === baseLow ||
+        String(entry.label || '').toLowerCase() === baseLow ||
+        String(entry.shortLabel || '').toLowerCase() === baseLow
+      ) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
   const CHEVRON_DOWN_SVG = `<svg class="ui-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg>`;
   const CHEVRON_RIGHT_SVG = `<svg class="ui-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.5L9.5 8L6 11.5"/></svg>`;
   const CHECK_MARK_SVG = `<svg class="vs-model-check-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`;
@@ -997,10 +1105,12 @@
     const savedAt = Number(rawSavedThreadCfg?.updatedAt || 0);
     const savedThreadCfg =
       rawSavedThreadCfg && !(serverModelAt > 0 && serverModelAt > savedAt) ? rawSavedThreadCfg : null;
-    const savedCatalogMatch = Boolean(
-      savedThreadCfg && catalog.some((m) => m.id === savedThreadCfg.modelId)
-    );
     const savedCustomModel = String(savedThreadCfg?.customModel || '').trim();
+    const savedScopedEntry =
+      !isEffectiveDraft && savedThreadCfg
+        ? resolveScopedModelEntry(cleanProv, savedThreadCfg.modelId || savedCustomModel, catalog)
+        : null;
+    const savedCatalogMatch = Boolean(savedThreadCfg && savedScopedEntry);
 
     const rawRowModel = savedCustomModel || String(activeRow?.model || '').trim();
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
@@ -1016,26 +1126,26 @@
 
     const defaultModelObj = catalog.find((m) => m.isDefault) || catalog[0];
     let modelId =
-      (savedCatalogMatch && savedThreadCfg.modelId) ||
+      (savedCatalogMatch && savedScopedEntry.id) ||
       (inferredRowModelId && catalog.some((m) => m.id === inferredRowModelId) && inferredRowModelId) ||
       (S.prefs.selectedModelByProvider &&
         catalog.some((m) => m.id === S.prefs.selectedModelByProvider[cleanProv]) &&
         S.prefs.selectedModelByProvider[cleanProv]) ||
       defaultModelObj.id;
 
-    const draftOv =
-      isEffectiveDraft &&
-      S.newDraftModelOverride &&
-      S.newDraftModelOverride.provider === cleanProv &&
-      catalog.some((m) => m.id === S.newDraftModelOverride.modelId)
-        ? S.newDraftModelOverride
-        : null;
+    const draftOvRaw = isEffectiveDraft && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
+      ? S.newDraftModelOverride
+      : null;
+    const draftOvModelEntry = draftOvRaw
+      ? resolveScopedModelEntry(cleanProv, draftOvRaw.modelId, catalog)
+      : null;
+    const draftOv = draftOvRaw && draftOvModelEntry ? draftOvRaw : null;
 
     // If the user explicitly changed their thread config (and server isn't newer), honor it over generic server defaults
     if (savedCatalogMatch) {
-      modelId = savedThreadCfg.modelId;
+      modelId = savedScopedEntry.id;
     } else if (draftOv) {
-      modelId = draftOv.modelId;
+      modelId = draftOvModelEntry.id;
     } else if (
       isEffectiveDraft ||
       !rawRowModel ||
@@ -1049,7 +1159,11 @@
       }
     }
 
-    const modelEntry = catalog.find((m) => m.id === modelId) || defaultModelObj;
+    const modelEntry =
+      (draftOv && !savedCatalogMatch && draftOvModelEntry) ||
+      (savedCatalogMatch && savedScopedEntry) ||
+      catalog.find((m) => m.id === modelId) ||
+      defaultModelObj;
     const modelSupportsEffort =
       isNonCatalogSessionModel ||
       (modelEntry?.supportsEffort !== false &&
@@ -1117,7 +1231,15 @@
     };
   }
 
-  function setSessionModelConfig({ modelId, effort, provider, threadId, persistProviderDefault = true, accountId = '' } = {}) {
+  function setSessionModelConfig({
+    modelId,
+    effort,
+    provider,
+    threadId,
+    persistProviderDefault = true,
+    accountId = '',
+    fromPhasePlanModel = false
+  } = {}) {
     const rawTidArg = String(threadId || '').trim();
     const targetTidArg = rawTidArg === '__new__' || rawTidArg === '__home__' ? '' : rawTidArg;
     const rawLookupTid = targetTidArg || String(S.prefs.selectedThreadId || '').trim();
@@ -1133,19 +1255,37 @@
         : 'antigravity';
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
+    const exactCatalogMatch = Boolean(modelId && catalog.some((m) => m.id === modelId));
+    const scopedModelObj =
+      modelId && persistProviderDefault === false
+        ? resolveScopedModelEntry(cleanProv, modelId, catalog)
+        : exactCatalogMatch
+          ? catalog.find((m) => m.id === modelId)
+          : null;
     const explicitCatalogModelId =
-      modelId && catalog.some((m) => m.id === modelId) ? modelId : '';
-    const keepNonCatalog = Boolean(!explicitCatalogModelId && current.isNonCatalog && !isNewDraft);
+      exactCatalogMatch
+        ? modelId
+        : scopedModelObj && catalog.some((m) => m.id === scopedModelObj.id)
+          ? scopedModelObj.id
+          : '';
+    const syntheticModelObj =
+      !explicitCatalogModelId && persistProviderDefault === false && scopedModelObj
+        ? scopedModelObj
+        : null;
+    const keepNonCatalog = Boolean(!explicitCatalogModelId && !syntheticModelObj && current.isNonCatalog && !isNewDraft);
     const defaultMod = catalog.find((m) => m.isDefault) || catalog[0];
-    const nextModelId = explicitCatalogModelId || (keepNonCatalog ? '' : current.modelId || defaultMod.id);
-    const nextModelObj = catalog.find((m) => m.id === nextModelId) || defaultMod;
+    const nextModelId =
+      explicitCatalogModelId ||
+      (syntheticModelObj ? syntheticModelObj.id : keepNonCatalog ? '' : current.modelId || defaultMod.id);
+    const nextModelObj =
+      (explicitCatalogModelId && catalog.find((m) => m.id === explicitCatalogModelId)) ||
+      syntheticModelObj ||
+      catalog.find((m) => m.id === nextModelId) ||
+      defaultMod;
     const nextSupportsEffort =
       keepNonCatalog ||
       (nextModelObj?.supportsEffort !== false &&
         (!Array.isArray(nextModelObj?.efforts) || nextModelObj.efforts.length > 0));
-    const nextCustomModel = keepNonCatalog
-      ? String(current.customModel || current.displayLabel || '').trim()
-      : '';
     const allowedNextEfforts =
       !keepNonCatalog && Array.isArray(nextModelObj?.efforts) && nextModelObj.efforts.length > 0
         ? nextModelObj.efforts
@@ -1167,6 +1307,11 @@
           : allowedNextEfforts[allowedNextEfforts.length - 1] || 'high';
       }
     }
+    const nextCustomModel = keepNonCatalog
+      ? String(current.customModel || current.displayLabel || '').trim()
+      : syntheticModelObj && !isNewDraft
+        ? `${syntheticModelObj.label}${nextSupportsEffort && nextEffort ? ` (${formatEffortWord(nextEffort) || 'High'})` : ''}`
+        : '';
 
     if (!S.prefs.selectedModelByProvider || typeof S.prefs.selectedModelByProvider !== 'object') {
       S.prefs.selectedModelByProvider = { antigravity: S.defaultAgyModelId, claude: S.defaultClaudeModelId };
@@ -1189,7 +1334,8 @@
         provider: cleanProv,
         modelId: nextModelId || current.modelId || defaultMod.id,
         effort: nextEffort,
-        ...(effDraftAcctId ? { accountId: effDraftAcctId } : {})
+        ...(effDraftAcctId ? { accountId: effDraftAcctId } : {}),
+        ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {})
       };
     } else {
       if (isNewDraft) S.newDraftModelOverride = null;
@@ -1224,6 +1370,7 @@
         effort: nextEffort,
         provider: cleanProv,
         ...(effThreadAcctId ? { accountId: effThreadAcctId } : {}),
+        ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {}),
         updatedAt: nowAt
       };
       const keys = Object.keys(S.prefs.threadModelConfig);
@@ -2888,7 +3035,7 @@
     const hasOrchestratorSignal =
       !/^\s*\/opus-propagate\b/i.test(raw) &&
       (/^\s*\/goal\b/i.test(raw) ||
-        /\b(commence\s+phase|implement\s+phase|build\s+and\s+deploy|build\s*\+\s*verify|verify\s+and\s+deploy|parallel\s+subagent|subagent\s+sweep|(?:5|6)[- ]vertical|cross[- ]industry\s+propagat|ship\s+live|release\s+batch)\b/i.test(
+        /\b(parallel\s+subagents?|subagent\s+sweep|(?:5|6)[- ]vertical|cross[- ]industry\s+propagat\w*|release\s+batch)\b/i.test(
           sample
         ) ||
         mentionedRepos >= 2);
@@ -2899,7 +3046,7 @@
       attachments.some((a) => /image/i.test(String(a?.kind || a?.type || a?.mimeType || '')));
 
     let kind = 'general_coding';
-    let targetEffort = 'high';
+    let targetEffort = 'xhigh';
     let minContextTokens = activeUsedTokens > 0 ? Math.ceil(activeUsedTokens * 1.05) : 0;
     let prefersOrchestrator = false;
     let browserHint = hasVisualSignal;
@@ -2907,11 +3054,11 @@
 
     if (hasLargeCtxSignal) {
       kind = 'large_context';
-      targetEffort = 'high';
+      targetEffort = 'xhigh';
       minContextTokens = Math.max(520000, Math.ceil(activeUsedTokens * 1.08));
     } else if (hasDeliverableSignal) {
       kind = 'deliverable_trilingual';
-      targetEffort = 'high';
+      targetEffort = 'xhigh';
       opusWorkload = 'prose';
     } else if (hasDeepSignal) {
       kind = 'deep_reasoning';
@@ -2923,12 +3070,14 @@
       prefersOrchestrator = true;
     } else if (hasVisualSignal) {
       kind = 'visual_browser_ui';
-      targetEffort = 'high';
+      targetEffort = 'xhigh';
       browserHint = true;
     } else if (
       trimmed.length > 0 &&
       trimmed.length <= 140 &&
-      !/\b(refactor|implement|build|migrate|redesign|audit|debug|multi[- ]file)\b/i.test(sample)
+      !/\b(refactor|implement|build|migrate|redesign|audit|debug|multi[- ]file|commence|execute|deploy|ship)\b/i.test(
+        sample
+      )
     ) {
       kind = 'quick_lookup';
       targetEffort = 'low';
@@ -2990,8 +3139,14 @@
       Array.isArray(modelEntry?.efforts) && modelEntry.efforts.length
         ? modelEntry.efforts
         : ['low', 'medium', 'high'];
+    const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
+    const isOpusModel = /opus/.test(idLbl) || modelEntry?.defaultEffort === 'xhigh';
+    const effectiveTarget =
+      !isOpusModel && targetEffort === 'xhigh' && intentKind !== 'deep_reasoning'
+        ? 'high'
+        : targetEffort || 'high';
     const order = ['low', 'medium', 'high', 'xhigh'];
-    const wantIdx = Math.max(0, order.indexOf(targetEffort || 'high'));
+    const wantIdx = Math.max(0, order.indexOf(effectiveTarget));
     let chosen = '';
     for (let i = wantIdx; i >= 0; i--) {
       if (allowed.includes(order[i])) {
@@ -3059,8 +3214,9 @@
       case 'deep_reasoning':
         if (isOpus55) return /*parity:model_recommendation*/ provKey === 'claude' ? 44 : 42;
         if (isOpus) return /*parity:model_recommendation*/ provKey === 'claude' ? 40 : 38;
-        if (isHydrogen) return 39;
-        if (isCarbon || isArgon) return 37;
+        if (isCarbon) return 40;
+        if (isHydrogen) return 37;
+        if (isArgon) return 36;
         if (isOrchCarbon) return 34;
         if (isOrch) return 31;
         if (isSonnet55 || isSonnet) return 22;
@@ -3069,17 +3225,20 @@
       case 'deliverable_trilingual':
         if (isOpus55) return 44;
         if (isOpus) return 40;
-        if (isCarbon) return 35;
+        if (isCarbon) return 36;
+        if (isHydrogen || isArgon) return 34;
         if (isOrchCarbon) return 33;
         if (isSonnet55 || isSonnet) return 28;
         if (isFlash || isHaiku) return 8;
         return 26;
       case 'visual_browser_ui': {
         if (/*parity:model_recommendation*/ provKey === 'antigravity') {
-          if (isOrchCarbon) return 43;
-          if (isCarbon) return 41;
-          if (isArgon || isOrchArgon) return 36;
+          if (isCarbon) return 44;
+          if (isHydrogen) return 38;
+          if (isOrchCarbon) return 37;
+          if (isArgon) return 36;
           if (isOpus55) return 35;
+          if (isOrchArgon || isOrch) return 33;
           if (isFlash) return 18;
           return 30;
         }
@@ -3090,7 +3249,7 @@
       case 'large_context':
         if (ctxLim >= 950000) return isOpus55 || isOpus ? 44 : 38;
         if (ctxLim >= 800000) return isOpus55 || isOpus ? 40 : 34;
-        if (ctxLim >= 500000) return isOrchCarbon || isCarbon ? 26 : 22;
+        if (ctxLim >= 500000) return isCarbon ? 27 : isHydrogen || isOrchCarbon ? 25 : 22;
         return 10;
       case 'quick_lookup':
         if (isFlash) return 43;
@@ -3102,10 +3261,12 @@
         return 26;
       case 'general_coding':
       default:
-        if (isOrchCarbon) return 40;
-        if (isCarbon || isOpus55) return 39;
-        if (isHydrogen || isSonnet55) return 36;
-        if (isArgon || isOrchArgon || isSonnet) return 35;
+        if (isCarbon || isOpus55) return 41;
+        if (isOpus) return 38;
+        if (isHydrogen) return 37;
+        if (isArgon || isOrchCarbon) return 36;
+        if (isSonnet55) return 35;
+        if (isOrchArgon || isOrch || isSonnet) return 34;
         if (isFlash) return 22;
         return 28;
     }
@@ -3402,6 +3563,11 @@
     const curModelEntry =
       fullCurCatalog.find((m) => m.id === curCfg.modelId) ||
       curCfg.modelEntry ||
+      resolveScopedModelEntry(
+        currentProvider,
+        curCfg.modelId || curCfg.customModel || curCfg.displayLabel,
+        fullCurCatalog
+      ) ||
       fullCurCatalog[0] ||
       null;
     const currentSelection = evaluateSelectionAgainstPools(
@@ -3415,6 +3581,18 @@
     );
 
     // Decision #1 (a): passive composer hint appears only on clear mismatches.
+    // An explicit phase-table model pre-selection suppresses preference nags ("avoid_fable",
+    // "stronger_match", etc.) while keeping hard safety/quota-failover checks active.
+    const hasExplicitPhasePlanModel = Boolean(
+      (isNewDraft &&
+        S.newDraftModelOverride &&
+        S.newDraftModelOverride.provider === currentProvider &&
+        S.newDraftModelOverride.fromPhasePlanModel) ||
+        (!isNewDraft &&
+          activeRow?.id &&
+          S.prefs?.threadModelConfig?.[activeRow.id]?.provider === currentProvider &&
+          S.prefs?.threadModelConfig?.[activeRow.id]?.fromPhasePlanModel)
+    );
     const effectiveWinner = suggestNewSession ? crossAccountRecommendation : recommended;
     let shouldHintInComposer = false;
     let hintReason = '';
@@ -3435,7 +3613,7 @@
       if (currentSelection.isNeon) {
         shouldHintInComposer = true;
         hintReason = 'avoid_neon';
-      } else if (currentSelection.isFable) {
+      } else if (currentSelection.isFable && !hasExplicitPhasePlanModel) {
         shouldHintInComposer = true;
         hintReason = 'avoid_fable';
       } else if (currentSelection.isLeavingSoon) {
@@ -3464,6 +3642,7 @@
         shouldHintInComposer = true;
         hintReason = 'low_quota_failover';
       } else if (
+        !hasExplicitPhasePlanModel &&
         isCurLowQuick &&
         (intent.kind === 'orchestrator' || intent.kind === 'deep_reasoning') &&
         !sameTarget
@@ -3471,6 +3650,7 @@
         shouldHintInComposer = true;
         hintReason = 'underpowered_for_task';
       } else if (
+        !hasExplicitPhasePlanModel &&
         isCurOpusXHigh &&
         intent.kind === 'quick_lookup' &&
         curRem !== null &&
@@ -3480,6 +3660,7 @@
         shouldHintInComposer = true;
         hintReason = 'overpowered_quick_lookup';
       } else if (
+        !hasExplicitPhasePlanModel &&
         intent.promptLength >= 24 &&
         scoreDiff >= 14 &&
         !sameTarget
@@ -3977,6 +4158,7 @@
     renderModelPickerRecommendation,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
+    resolveScopedModelEntry,
     scoreRegisteredAccountPools,
     setSessionModelConfig
   });
