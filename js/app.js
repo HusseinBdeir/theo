@@ -2331,7 +2331,7 @@
     );
     const entry = {
       id,
-      tag, kind: String(rawItem.kind || prev?.kind || (/^\S*\s*Question\b/.test(String(rawItem.title || prev?.title || '')) ? 'question' : '')),
+      tag,
       title: String(rawItem.title || prev?.title || 'THEO Workbench'),
       body: String(rawItem.body || prev?.body || ''),
       tab: String(rawItem.tab || prev?.tab || (rawItem.threadId ? 'chat' : 'pulse')),
@@ -2377,7 +2377,7 @@
         const isQ = a.kind === 'question' || /question/i.test(String(a.toolName || ''));
         next.unshift({
           id: tag,
-          tag, kind: isQ ? 'question' : 'approval', // the Alerts panel shows an approval's body (a command) verbatim
+          tag,
           title: isQ
             ? `❓ Question · ${a.title || 'Session'}`
             : `⚡ Approval Needed · ${a.title || 'Session'}`,
@@ -3340,7 +3340,7 @@
       recordTheoNotification(
         {
           title: notifTitle,
-          body: notifBody, kind: isQ ? 'question' : 'approval',
+          body: notifBody,
           ...navTarget
         },
         { force: true, checked: false }

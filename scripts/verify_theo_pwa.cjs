@@ -1231,6 +1231,7 @@ async function main() {
       const linkCut = X('Please review the change at [the pull request](https://github.com/example/repo/pull/123456789) when you can, thanks again', { max: 50 });
       assert.ok(!/\]\(|https?:/.test(textOf(linkCut)), `Phase 4 excerpt cut must not leave link syntax, got: ${linkCut}`);
       assert.ok(textOf(X('```npm ci``` then run the tests')).includes('then run the tests'), 'Phase 4 excerpt keeps a line that only starts with ```');
+      assert.ok(X('Call `handlers[type](payload)` here').includes('<code class="md-inline-code">handlers[type](payload)</code>'), 'Phase 4 excerpt keeps link-like syntax inside a code span');
       const tMath = Date.now();
       F('\\['.repeat(40000));
       F('\\(a'.repeat(40000));

@@ -5278,8 +5278,9 @@
     if (src.length > 24000) src = src.slice(0, 24000);
     // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
     src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
-    // A link reads as its label, so a cut never leaves "[label](https://..." behind (classes stop at brackets: linear).
-    src = src.replace(/\[([^[\]\n]+)\]\([^)\s[]*\)/g, '$1');
+    // A link reads as its label, so a cut never leaves "[label](https://..." behind; a code span is skipped whole
+    // (`handlers[type](payload)` stays code). Classes stop at their own delimiters: linear.
+    src = src.replace(/(`[^`\n]+`)|\[([^[\]\n]+)\]\([^)\s[]*\)/g, (m, code, label) => code || label);
     const parts = [];
     let total = 0;
     for (const raw of src.split('\n')) {

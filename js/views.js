@@ -52,10 +52,11 @@
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
                   ${
-                    // A reply's or a question's words through the excerpt path; an approval's body is the command it
-                    // runs, verbatim with its line breaks.
+                    // A reply's words through the excerpt path. A request's body (approval, tool permission or question:
+                    // the host labels tool permissions as questions) is shown verbatim with its line breaks, as before
+                    // Phase 4, so a command, path or rule in it never changes.
                     it.body
-                      ? String(it.tag || it.id || '').startsWith('theo-app-') && it.kind !== 'question'
+                      ? String(it.tag || it.id || '').startsWith('theo-app-')
                         ? `<div class="notif-item-sub mono approval-verbatim">${S.esc(String(it.body).length > 600 ? `${String(it.body).slice(0, 599)}…` : String(it.body))}</div>`
                         : `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>`
                       : ''

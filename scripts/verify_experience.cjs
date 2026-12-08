@@ -1115,8 +1115,10 @@ async function checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture }) {
 // Two lines: a second command on its own line must read as a second line (round 4).
 const APPROVAL_DETAIL = 'Remove-Item .\\dist\\* -Recurse -Force; del C:\\logs\\*.log\nrm -rf __pycache__ C:\\Users\\me\\_archive';
 const APPROVAL_DETAIL_ONE_LINE = APPROVAL_DETAIL.replace('\n', ' \u21B5 ');
-const PERMISSION_PROMPT = 'Make this edit to __init__.py?';
+// Markdown would italicise _config_ (round 6): a prompt that the markdown path visibly changes.
+const PERMISSION_PROMPT = 'Make this edit to _config_.yml?';
 const PERMISSION_RULE = 'Yes, allow rm -rf __pycache__ C:\\_tmp\\* for all projects';
+const PERMISSION_ALERT_BODY = 'Allow this powershell command? \u2014 Remove-Item C:\\logs\\*.log, C:\\_tmp -Force; del "*.log" "*.tmp"';
 async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
   payload.state.approvals.push({
@@ -1183,7 +1185,15 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
       styled: card ? card.querySelectorAll('.vs-q-prompt strong, .vs-q-prompt em, .vs-q-opt-text strong, .vs-q-opt-text em, .vs-q-opt-text del').length : -1
     };
   })()`);
-  // The notifications panel: an approval's entry body is the command, verbatim.
+  // The notifications panel: a request's body is shown verbatim. One entry is an approval; the other is a tool
+  // permission the way the host sends it (labelled a question, the command after an em dash).
+  const notifPerm = await ev(`(() => {
+    const key = 'theo_remote_notifications_v1';
+    const log = JSON.parse(localStorage.getItem(key) || '[]').filter((x) => x && x.tag !== 'theo-app-wb-app-perm-alert');
+    log.unshift({ id: 'theo-app-wb-app-perm-alert', tag: 'theo-app-wb-app-perm-alert', kind: 'question', title: '❓ Question from THEO — Vault', body: ${JSON.stringify(PERMISSION_ALERT_BODY)}, ts: Date.now(), checked: false });
+    localStorage.setItem(key, JSON.stringify(log));
+    return true;
+  })()`);
   const notif = await ev(`(() => {
     const key = 'theo_remote_notifications_v1';
     const log = JSON.parse(localStorage.getItem(key) || '[]').filter((x) => x && x.tag !== 'theo-app-wb-app-verbatim');
@@ -1197,10 +1207,13 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     b.remove();
     const row = document.querySelector('#notif-modal-body [data-notif-open="theo-app-wb-app-verbatim"] .notif-item-sub');
     const text = (row?.innerText || '').trim();
+    const permRow = document.querySelector('#notif-modal-body [data-notif-open="theo-app-wb-app-perm-alert"] .notif-item-sub');
+    window.__p4PermAlert = (permRow?.innerText || '').trim();
     const modal = document.getElementById('notif-modal');
     if (modal) modal.hidden = true;
     return text;
   })()`);
+  inbox.permAlert = notifPerm ? await ev(`window.__p4PermAlert || ''`) : '';
   // The Home tab's Needs-you row.
   await seedAndLoadPage(cdp, sessionId, baseUrl, {
     cachePayload: payload,
@@ -1579,7 +1592,8 @@ async function runExperienceGate(opts = {}) {
         verbatim.perm.row === PERMISSION_PROMPT &&
         verbatim.perm.prompt === PERMISSION_PROMPT &&
         verbatim.perm.options.includes(PERMISSION_RULE) &&
-        verbatim.perm.styled === 0,
+        verbatim.perm.styled === 0 &&
+        verbatim.permAlert === PERMISSION_ALERT_BODY,
       `Phase 4: a tool permission's file and rule must be shown verbatim: ${JSON.stringify(verbatim.perm)}`
     );
     // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
