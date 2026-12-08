@@ -1246,13 +1246,32 @@ async function main() {
       // image in an excerpt reads as its alt text; long whitespace in a thought title stays linear.
       for (const brk of [
         'See file:///C:/a![x onmouseover=alert(1) y](file:///C:/b.png) now',
-        '![x onmouseover=alert(1) y](file:///C:/b.png) [a](file:///C:/a%00INLINEIMG0%00)'
+        '![x onmouseover=alert(1) y](file:///C:/b.png) [a](file:///C:/a%00INLINEIMG0%00)',
+        // Round 9: a remote image left as written must not swallow half of a code span, so the other half cannot
+        // pair around a later image placeholder that then becomes an inline-code chip target.
+        '![a](https://e/`)![x onmouseover=alert(1) y](C:/z.png).pdf`',
+        '![`](x)![y onmouseover=alert(1) z](C:/z.png).html`',
+        '![a](x`conversation://q)![y onmouseover=alert(1) z](C:/z.png).html`',
+        // A chip label may hold one backtick, so the pairing still shifts: the chip target's NUL strip is the guard.
+        '[a`](file:///C:/x.pdf)`![y onmouseover=alert(1) z](C:/z.png).pdf`'
       ]) {
         const brkOut = F(brk);
-        assert.ok(!/data-preview-file="[^"]*</.test(brkOut), `Phase 4 chip attribute must not hold markup, got: ${brkOut}`);
+        assert.ok(!/data-(?:preview-file|open-conv)="[^"]*</.test(brkOut), `Phase 4 chip attribute must not hold markup, got: ${brkOut}`);
+        assert.ok(!brkOut.includes('\x00'), `Phase 4 output must not hold a placeholder NUL, got: ${JSON.stringify(brkOut)}`);
         assertInert(brkOut, 'Phase 4 chip placeholder breakout');
       }
+      // One test per guard (each fails when only its own line is reverted): image stops at a backtick, chip label,
+      // image name, bare file URL.
+      assert.ok(!F('![a](https://e/`)![y](C:/z.png).pdf`').includes('INLINEIMG'), 'Phase 4 a remote image must not swallow half of a code span');
+      assert.strictEqual((F('![y](C:/z.png) file:///C:/a%00INLINEIMG0%00').match(/md-inline-img-card/g) || []).length, 1, 'Phase 4 chip label must not expand an image placeholder');
+      assert.ok(!F('![](C:/q%00x.png)').includes('\x00') && !F('Text ![](C:/q%00x.png) here').includes('\x00'), 'Phase 4 inline image name must not keep a decoded NUL');
+      {
+        const bareOut = F('See file:///C:/a![y](C:/z.png) now');
+        assert.ok((bareOut.match(/md-inline-img-card/g) || []).length === 1 && bareOut.includes('data-preview-file="C:/a"'), `Phase 4 bare file URL must stop at an image placeholder, got: ${bareOut}`);
+      }
       assert.strictEqual(textOf(X('Done ![Home tab](file:///C:/x.png)')), 'Done Home tab', 'Phase 4 excerpt reads an image as its alt text');
+      assert.strictEqual(textOf(X('Shot ![](file:///C:/shots/home.png) done')), 'Shot home.png done', 'Phase 4 excerpt reads an image without alt text as its file name');
+      assert.strictEqual(textOf(X('Call arr[]() here')), 'Call arr[]() here', 'Phase 4 excerpt keeps an empty non-image bracket pair as written');
       {
         const tStart = chatJsSrc.indexOf('  function extractThoughtStepTitle(');
         const tEnd = chatJsSrc.indexOf('\n  // Plain one-line label', tStart);

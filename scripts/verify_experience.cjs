@@ -1600,7 +1600,7 @@ async function runExperienceGate(opts = {}) {
         verbatim.perm.styled === 0 &&
         verbatim.permAlert === PERMISSION_ALERT_BODY &&
         verbatim.plainAlert === PLAIN_ALERT_BODY,
-      `Phase 4: a tool permission's file and rule must be shown verbatim: ${JSON.stringify(verbatim.perm)}`
+      `Phase 4: a tool permission's file and rule, and a host alert body, must be shown verbatim: ${JSON.stringify({ perm: verbatim.perm, permAlert: verbatim.permAlert, plainAlert: verbatim.plainAlert })}`
     );
     // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
     // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.

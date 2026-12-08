@@ -4056,7 +4056,7 @@
       .replace(/\x00/g, '')
       .trim()
       .replace(/^`+|`+$/g, '');
-    const href = String(rawTargetHref || '').trim();
+    const href = String(rawTargetHref || '').replace(/\x00/g, '').trim();
     if (/^conversation:\/\//i.test(href)) {
       const convId = href
         .replace(/^conversation:\/\/+/i, '')
@@ -4760,10 +4760,12 @@
     const inlineImages = [];
     if (!isInlineMode) {
       // The alt text and the target each stop at the next bracket, so a failed attempt never rescans the line (a run
-      // of "![" was quadratic); whether the target is a local image file is checked on the one candidate.
+      // of "![" was quadratic); whether the target is a local image file is checked on the one candidate. Neither holds
+      // a backtick: an image left as it is (remote target) must not swallow half of a code span, or the other half
+      // pairs with a later backtick around this pass's placeholders.
       const LOCAL_IMAGE_TARGET_RE = /^(?:file:\/\/\/?|[A-Za-z]:[\\/])[^?#]*\.(?:png|jpe?g|webp|gif)(?:[?#].*)?$/i;
       src = src.replace(
-        /(`[^`\n]+`)|!\[([^[\]\n]*)\]\(([^\s)[]+)\)/g,
+        /(`[^`\n]+`)|!\[([^[\]\n`]*)\]\(([^\s)[`]+)\)/g,
         (full, backtickSpan, alt, targetUrl) => {
           if (backtickSpan) return backtickSpan;
           if (!LOCAL_IMAGE_TARGET_RE.test(targetUrl)) return full;
@@ -5289,9 +5291,15 @@
     // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
     src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
     // A link or an image reads as its label (alt text), so a cut never leaves "[label](https://..." or a stray "!"
-    // behind; a code span is skipped whole (`handlers[type](payload)` stays code). Classes stop at their own
+    // behind; an image without alt text reads as its file name; "[]()" that is not an image stays as written
+    // (`arr[]()`). A code span is skipped whole (`handlers[type](payload)` stays code). Classes stop at their own
     // delimiters: linear.
-    src = src.replace(/(`[^`\n]+`)|!?\[([^[\]\n]*)\]\([^)\s[]*\)/g, (m, code, label) => code || label || '');
+    src = src.replace(/(`[^`\n]+`)|(!?)\[([^[\]\n]*)\]\(([^)\s[]*)\)/g, (m, code, bang, label, target) => {
+      if (code) return code;
+      if (label) return label;
+      if (!bang) return m;
+      return String(target || '').split(/[\\/]/).pop();
+    });
     const parts = [];
     let total = 0;
     for (const raw of src.split('\n')) {
