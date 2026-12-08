@@ -9732,6 +9732,16 @@
     /\b(?:build|do|ship|take|run|start|fold|ideas?|suggestions?|improvements?|recommendations?|items?|points?|numbers?|fix(?:es)?|phases?|waves?|stages?|milestones?|sprints?|and|plus|with|also|both)\b|[+,&#]|\b\d{1,2}(?:\.\d{1,2})?[a-z]?\b|\b[A-H]\b/gi;
   // Words that may close a list of ideas without changing what it means ("#3 and #4 together in one release").
   const GROUPING_LIST_TAIL_RE = /\b(?:together|now|in|one|a|the|same|single|release|session|bundle|all)\b/gi;
+  // The only words a part naming ideas may hold besides idea names and joining words (the allow-list).
+  const GROUPING_ALLOWED_RE =
+    /\b(?:together|alone|on|its|their|own|by|itself|separate(?:ly)?|individually|each|now|first|next|then|today|tonight|this|week|one|single|same|a|an|the|in|into|for|sessions?|releases?|bundle|pr|both|all|small|quick|second|another|new|go|goes|keep|pair|combine|merge|group|put|land|side|parallel|alongside|carbon|opus|fable|sonnet|haiku|gemini|extra|high|xhigh|medium|low|effort|model)\b|[.:!?'"’]/gi;
+  // A closing clause: from here on the part is a note ("when you next send codes", "as a small release").
+  const GROUPING_TAIL_RE =
+    /\b(?:only if|if|unless|whenever|when|once|as soon as|as|because|since|so that|so|after|before|until|till|whereas|where|which|that)\b/i;
+  // A part led by a sequence word is a later step ("then #1", "next #2").
+  const GROUPING_SEQ_LEAD_RE = /^(?:and then|then|next|afterwards|second(?:ly)?|finally)\b/i;
+  // A plain list that adds to a group already made ("..., plus #3"): added where is unclear.
+  const GROUPING_ADDITIVE_RE = /^(?:plus|and|also|with|&)\b/i;
   // "1. text", "- 2) text", "**3.** text", "**4. Title** text": the number, then its text.
   const GROUPING_ITEM_RE = /^(?:[-*+] )?(\*\*|__)?(\d{1,2})[.)](\*\*|__)? (.*)$/;
   // "#2: text", "**#2 Title.** text", "Idea 3 - text": a label, then a separator or an opening bold.
@@ -9865,9 +9875,15 @@
     return !String(text || '').replace(GROUPING_BARE_RE, ' ').trim();
   }
 
-  // The same, also allowing words that only close a list ("#3 and #4 together").
+  // The same, also allowing words that only close a list ("#3 and #4 together"); never one naming another session.
   function groupingIsListTail(text) {
-    return !String(text || '').replace(GROUPING_BARE_RE, ' ').replace(GROUPING_LIST_TAIL_RE, ' ').trim();
+    const t = String(text || '');
+    return !GROUPING_LABEL_MENTION_RE.test(t) && !t.replace(GROUPING_BARE_RE, ' ').replace(GROUPING_LIST_TAIL_RE, ' ').trim();
+  }
+
+  // A part naming ideas that holds nothing outside the allow-list.
+  function groupingIsAllowed(text) {
+    return !String(text || '').replace(GROUPING_BARE_RE, ' ').replace(GROUPING_ALLOWED_RE, ' ').trim();
   }
 
   // The ideas a text names, in the order it names them, with their offsets: "#2", "Idea 3", "Phase 0" / "Phases 1
@@ -9897,10 +9913,15 @@
     return found.sort((a, b) => a.at - b.at);
   }
 
-  // What one clause or labelled segment asks for. Returns null when it must start nothing (a range, a deferral that
-  // names no idea, a hand-off), else its groups in order: each group is a part of the clause with the ideas it keeps
-  // (parked or excluded ones removed). A part holding only idea names before a comma joins the part after it ("#2, #3
-  // and #4 together"); a part after "then" or naming a later step ("#1 next") starts its own group.
+  // What one clause or labelled segment asks for. Returns null when it must start nothing, else its groups in order,
+  // each a part of the clause with the ideas it keeps. It reads by an allow-list, never a deny-list: a part that
+  // names ideas may hold only idea names, joining words and a small set of grouping words ("together", "alone",
+  // "now", "first", "in one session", a model name). A closing clause ("when you next send codes", "as a small
+  // release", "after the header fix") is a note and may not name an idea; "if" / "unless" there makes the part's
+  // ideas conditional, so they stay out. A part that parks or defers its ideas ("park #4", "#1 can wait") keeps them
+  // out; one that does so naming no idea ("otherwise park") keeps the whole thing out. Anything else (a range, a
+  // hand-off, "#2 + #3 before #1", "instead of #1") is unclear and starts nothing. A plain list before a comma joins
+  // the list after it ("#2, #3 and #4 together"); a part led by "then" / "next" starts its own group.
   function groupingReadClause(seg) {
     const { outside, notes } = groupingSplitParens(seg);
     if (GROUPING_RANGE_RE.test(outside) || GROUPING_HANDOFF_RE.test(outside)) return null;
@@ -9909,51 +9930,64 @@
       const noteText = notes.join(' ');
       if (!noteText || GROUPING_NEG_RE.test(noteText) || GROUPING_RANGE_RE.test(noteText)) return null;
       const noteRefs = groupingRefs(noteText, true);
-      return noteRefs.length ? { outside, notes, groups: [{ text: outside, refs: noteRefs, seq: false }] } : null;
+      if (!noteRefs.length || !groupingIsAllowed(outside)) return null;
+      return { outside, notes, groups: [{ text: outside, refs: noteRefs, seq: false }] };
     }
     const parts = [];
     for (const major of groupingParts(outside, 0, outside.length, false)) {
-      const inMajor = refs.filter((r) => r.at >= major.start && r.at < major.end);
-      if (GROUPING_NEG_RE.test(major.text) && !inMajor.length) return null;
       let cur = null;
       for (const minor of groupingParts(outside, major.start, major.end, true)) {
-        const inMinor = inMajor.filter((r) => r.at >= minor.start && r.at < minor.end);
-        if (GROUPING_NEG_RE.test(minor.text)) {
-          if (!inMinor.length) return null;
+        const raw = outside.slice(minor.start, minor.end);
+        const tailAt = raw.search(GROUPING_TAIL_RE);
+        const cut = minor.start + (tailAt < 0 ? raw.length : tailAt);
+        const head = outside.slice(minor.start, cut).trim();
+        const tail = outside.slice(cut, minor.end).trim();
+        const headRefs = refs.filter((r) => r.at >= minor.start && r.at < cut);
+        const tailRefs = refs.filter((r) => r.at >= cut && r.at < minor.end);
+        // A closing clause that names an idea ("before #1", "unless #4 grows"), or "#3 as well" (added where?), leaves
+        // the grouping unclear.
+        if (tailRefs.length || /^as well\b/i.test(tail)) return null;
+        const conditional = /^(?:only if|if|unless)\b/i.test(tail);
+        if (GROUPING_NEG_RE.test(head) || conditional) {
+          if (!headRefs.length) return null;
           continue;
         }
-        const seq = GROUPING_SEQ_RE.test(minor.text);
-        if (!cur || (seq && inMinor.length && cur.refs.length)) {
-          cur = { text: minor.text, refs: inMinor.slice(), sep: cur ? 'then' : major.sep, seq: seq || major.sep === 'then' };
+        if (!headRefs.length) continue;
+        if (!groupingIsAllowed(head)) return null;
+        const lead = GROUPING_SEQ_LEAD_RE.test(head) || (!cur && major.sep === 'then');
+        if (!cur || (lead && cur.refs.length)) {
+          const additive = !cur && GROUPING_ADDITIVE_RE.test(major.text);
+          cur = { text: head, refs: headRefs.slice(), sep: cur ? 'then' : major.sep, seq: lead, additive };
           parts.push(cur);
         } else {
-          cur.text = `${cur.text} and ${minor.text}`;
-          cur.refs.push(...inMinor);
-          cur.seq = cur.seq || seq;
+          cur.text = `${cur.text} and ${head}`;
+          cur.refs.push(...headRefs);
         }
       }
     }
     const groups = [];
     let carry = null;
-    parts.forEach((p, k) => {
-      if (!p.refs.length) return;
-      const next = parts.slice(k + 1).find((q) => q.refs.length);
+    for (let k = 0; k < parts.length; k += 1) {
+      const p = parts[k];
+      const next = parts[k + 1];
       const g = carry
         ? { text: `${carry.text}, ${p.text}`, refs: carry.refs.concat(p.refs), seq: carry.seq }
         : { text: p.text, refs: p.refs.slice(), seq: p.seq };
       carry = null;
       if (groupingIsBare(p.text) && next && !next.seq && next.sep === ',' && groupingIsListTail(next.text)) {
         carry = g;
-        return;
+        continue;
       }
+      // "..., plus #3" / "..., and #3" after another group: added to which session is unclear.
+      if (k > 0 && groupingIsBare(p.text) && (p.additive || GROUPING_ADDITIVE_RE.test(p.text))) return null;
       groups.push(g);
-    });
+    }
     if (carry) groups.push(carry);
     // Ideas a bracketed note parks or makes conditional ("park #4 if the header fix slips"): a session holding one
     // of them is unclear.
     const doubted = new Set();
     for (const note of notes) {
-      if (!GROUPING_NEG_RE.test(note)) continue;
+      if (!GROUPING_NEG_RE.test(note) && !/\b(?:if|unless)\b/i.test(note)) continue;
       for (const r of groupingRefs(note, true)) doubted.add(`${r.kind}:${r.id}`);
     }
     for (const g of groups) g.doubted = g.refs.some((r) => doubted.has(`${r.kind}:${r.id}`));
@@ -9992,6 +10026,7 @@
         const setApart =
           GROUPING_ALONE_RE.test(read.outside) ||
           GROUPING_TOGETHER_RE.test(read.outside) ||
+          GROUPING_SEQ_RE.test(read.outside) ||
           read.groups.some((g) => g.seq);
         if (read.groups.length > 1 && !setApart) continue;
         for (const g of read.groups) {

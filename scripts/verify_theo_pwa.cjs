@@ -29573,6 +29573,22 @@ async function main() {
             freeThen: brief(G.parse(sugg + 'Recommended grouping: build #2 and #3 together, then #1.')),
             listComma: brief(G.parse(sugg + 'Recommended grouping: #1 alone, #2, #3 and #4 together.')),
             ideasNoIntro: brief(G.parse("I applied the improvements you approved:\\n1. Fixed X\\n2. Fixed Y\\n3. Added Z\\n\\n**What I'd build next:**\\n1. A\\n2. B\\n3. C\\n\\nRecommended grouping: Session A = #1 + #2. Session B = #3.")),
+            // Red-team round 3: an allow-list, so any wording outside it ("before #1", "instead of #1") fails closed.
+            r3: [
+              'Session A = #2 + #3 before #1. Session B = #1.',
+              'Session A = #2 + #3 instead of #1.',
+              'Session A = #2 + #3 rather than #4.',
+              'Session A = #2 + #3 over #1 (bigger win).',
+              'Session A = #2 + #3 and #4 if needed.',
+              'Session A = #2 + #3 + #4 unless #4 grows.',
+              '#2 + #3 together before #1.',
+              '#2 + #3 together vs #1 alone.',
+              '#2 and #3 next, #1 later.',
+              'build #1 and #2 after the header fix.',
+              '#1 and #2 together, plus #3.',
+              'Session A = #2 + #3, #1 in Session B. Session B = #1.',
+              'Session A = #2 + #3 on Carbon High. Session B = #1 alone on Opus 5.5 Extra High.'
+            ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
             hostileLineMax,
             hostile: hostile.map((h) => h.r),
             hostileMs: hostile.map((h) => Math.round(h.ms)),
@@ -29628,6 +29644,11 @@ async function main() {
         assert.strictEqual(rules77.freeThen, '(A)=#2+#3 | (B)=#1', '", then" is two sessions');
         assert.strictEqual(rules77.listComma, '(A)=#1 | (B)=#2+#3+#4', 'a list comma joins a plain list');
         assert.strictEqual(rules77.ideasNoIntro, null, 'two lists hold the ideas and the nearest is not introduced as ideas');
+        assert.deepStrictEqual(
+          rules77.r3,
+          ['B=#1', null, null, null, 'A=#2+#3', null, null, null, '(A)=#2+#3', '(A)=#1+#2', null, 'A=#2+#3 | B=#1', 'A=#2+#3 | B=#1'],
+          `round-3 wording: ${JSON.stringify(rules77.r3)}`
+        );
         assert.ok(rules77.hostileLineMax < 1200, `hostile payloads must stay inside the 1,200-character line limit: ${rules77.hostileLineMax}`);
         assert.deepStrictEqual(rules77.twins, ['(A)=#1', 'A=Phase 1a', '(A)=#1', 'A=Phase 1'], 'the hostile shapes parse when short');
         assert.strictEqual(rules77.hostile[2], '(A)=#1', 'the long give-to payload is read (its first clause parses)');
