@@ -10795,29 +10795,39 @@
     } catch {}
   }
 
-  // Grouping buttons remember what they started (v155.17.0). The draft a button typed in, once sent as a new session
+  // Grouping buttons remember what they started (v155.19.0). The draft a button typed in, once sent as a new session
   // and given its real id, is recorded against that session's ideas: from then on the button reads "Session A ·
   // started" and opens that session instead of a second draft, on every device (THEO Store doc `grouping_starts`, the
   // newest start wins). Only a send records it, and only a send that carries the button's own first line; a tap alone
-  // records nothing, a failed send records nothing, and a session that no longer exists frees the button again.
+  // records nothing, a failed or stopped send records nothing, and a session that no longer exists frees the button.
+  // The real id must be certain: the send's own answer, its command's result in the cloud queue, or a stream update
+  // that names the draft. A guessed bind (the first new row, any stream of that provider) records nothing.
   const GROUPING_STARTS_KEY = 'theo_grouping_starts_v1';
   const GROUPING_PENDING_KEY = 'theo_grouping_pending_v1';
+  const GROUPING_HELD_KEY = 'theo_grouping_held_v1';
   const GROUPING_STARTS_MAX = 160;
   const GROUPING_STARTS_PER_SYNC = 24;
   const GROUPING_PENDING_MAX = 24;
   const GROUPING_PENDING_TTL_MS = 14 * 86400000;
-  const GROUPING_DRAFT_STARTS_MAX = 12;
+  const GROUPING_HELD_MAX = 12;
+  // A send queued in the cloud (no PC reachable) is resolved from its command's result for up to 3 days; for the
+  // first 12 hours its button reads "sent" and cannot start the same ideas again.
+  const GROUPING_HELD_TTL_MS = 3 * 86400000;
+  const GROUPING_SENT_SHOW_MS = 12 * 3600000;
+  // A send to a reachable PC whose id never came back (the page closed, a guessed bind) is dropped after this.
+  const GROUPING_HELD_LIVE_MS = 3 * 60000;
   // A start whose session row has not reached this page yet (made on another device a moment ago) still counts.
   const GROUPING_START_GRACE_MS = 15 * 60000;
   const GROUPING_STARTS_REFRESH_MS = 45000;
-  // The store's own rules (theo-hub cloudflare-relay/src/store.js): a start it would refuse stays on this device.
+  // The store's own rules (theo-hub cloudflare-relay/src/store.js).
   const GROUPING_START_KEY_RE = /^[A-Za-z0-9._:-]{1,160}\|[a-z0-9]{6,32}$/;
   const GROUPING_START_THREAD_RE = /^(?!draft-|cmd-|__)[A-Za-z0-9._:-]{1,160}$/;
   const GROUPING_PROVIDERS = new Set(['claude', 'antigravity']);
   // key -> { threadId, provider, at, unsent? } (unsent: made here, not yet in the store).
   let groupingStarts = null;
-  // Draft id -> [{ key, provider }]: sent from this page, its real session id not known yet.
-  const groupingDraftStarts = new Map();
+  // Draft id -> { draftId, cmdId, mode, keys: [{ key, provider }], at }: sent from this page, its real session id
+  // not known yet (kept across a reload).
+  let groupingHeld = null;
   let groupingStartsSyncAt = 0;
   let groupingStartsInFlight = false;
   let groupingStartsSyncAgain = false;
@@ -10851,10 +10861,82 @@
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const threadId = String(raw.threadId || '').trim();
     const at = Number(raw.at || 0);
-    if (!threadId || threadId.length > 200 || /^(?:draft-|cmd-|__)/.test(threadId) || !Number.isFinite(at) || at <= 0) {
-      return null;
-    }
+    if (!GROUPING_START_THREAD_RE.test(threadId) || !Number.isFinite(at) || at <= 0) return null;
     return { threadId, provider: GROUPING_PROVIDERS.has(raw.provider) ? raw.provider : '', at: Math.floor(at) };
+  }
+
+  function loadGroupingHeld() {
+    if (groupingHeld) return groupingHeld;
+    groupingHeld = new Map();
+    try {
+      const v = JSON.parse(localStorage.getItem(GROUPING_HELD_KEY) || '[]');
+      const now = Date.now();
+      for (const h of Array.isArray(v) ? v : []) {
+        if (!h || typeof h.draftId !== 'string' || !h.draftId.startsWith('draft-new-') || !Array.isArray(h.keys)) continue;
+        const at = Number(h.at || 0);
+        if (!Number.isFinite(at) || now - at > GROUPING_HELD_TTL_MS) continue;
+        const keys = h.keys
+          .filter((k) => k && typeof k.key === 'string' && k.key.includes('|'))
+          .map((k) => ({ key: k.key, provider: GROUPING_PROVIDERS.has(k.provider) ? k.provider : '' }));
+        if (!keys.length) continue;
+        const dispatchedAt = Number(h.dispatchedAt || 0);
+        groupingHeld.set(h.draftId, {
+          draftId: h.draftId,
+          cmdId: typeof h.cmdId === 'string' ? h.cmdId.slice(0, 120) : '',
+          mode: typeof h.mode === 'string' ? h.mode.slice(0, 20) : '',
+          keys,
+          at,
+          dispatchedAt: Number.isFinite(dispatchedAt) && dispatchedAt > 0 ? dispatchedAt : 0
+        });
+      }
+    } catch {}
+    return groupingHeld;
+  }
+
+  function saveGroupingHeld() {
+    const held = loadGroupingHeld();
+    while (held.size > GROUPING_HELD_MAX) held.delete(held.keys().next().value);
+    try {
+      if (held.size) localStorage.setItem(GROUPING_HELD_KEY, JSON.stringify(Array.from(held.values())));
+      else localStorage.removeItem(GROUPING_HELD_KEY);
+    } catch {}
+  }
+
+  // A send that waits for a PC: queued in the cloud, or in this page's outbox while offline (flushed with the same id).
+  const isWaitingGroupingMode = (mode) => mode === 'cloud' || mode === 'queued';
+
+  // Whether a held send can still show on its button, and how: 'live' while its draft waits for an id on this page
+  // (the send still in flight, or the draft the page is waiting on), 'sent' while its command waits for a PC, else ''
+  // (it can only still be resolved).
+  function groupingHeldState(h) {
+    if (!h) return '';
+    const inFlight = !h.mode && Date.now() - h.at < GROUPING_HELD_LIVE_MS;
+    if (S.threadsCache?.[h.draftId] && (inFlight || S.pendingNewSessionBind?.draftThreadId === h.draftId)) return 'live';
+    if (isWaitingGroupingMode(h.mode) && h.cmdId && Date.now() - h.at < GROUPING_SENT_SHOW_MS) return 'sent';
+    return '';
+  }
+
+  // Held sends that can never resolve: sent to a reachable PC (the answer or the stream names the id at once) and no
+  // longer waiting.
+  function pruneGroupingHeld() {
+    const held = loadGroupingHeld();
+    let changed = false;
+    const now = Date.now();
+    for (const [did, h] of Array.from(held)) {
+      // A send that left for a reachable PC gets its live window from when it left (an offline send may have waited
+      // in the outbox far longer).
+      const dead =
+        now - h.at > GROUPING_HELD_TTL_MS ||
+        (!isWaitingGroupingMode(h.mode) &&
+          now - (h.dispatchedAt || h.at) > GROUPING_HELD_LIVE_MS &&
+          groupingHeldState(h) !== 'live');
+      if (dead) {
+        held.delete(did);
+        changed = true;
+      }
+    }
+    if (changed) saveGroupingHeld();
+    return changed;
   }
 
   function loadGroupingStarts() {
@@ -10965,41 +11047,68 @@
         )
       );
     }
+    // The provider the send went to, not the one the tap suggested (the owner may switch before sending).
+    const sentProv = GROUPING_PROVIDERS.has(provider) ? provider : '';
     const picked = Array.from(new Map(chosen.map((p) => [p.key, p])).values()).map((p) => ({
       key: p.key,
-      provider: GROUPING_PROVIDERS.has(p.provider) ? p.provider : GROUPING_PROVIDERS.has(provider) ? provider : ''
+      provider: sentProv || (GROUPING_PROVIDERS.has(p.provider) ? p.provider : '')
     }));
-    groupingDraftStarts.delete(did);
-    groupingDraftStarts.set(did, picked);
-    while (groupingDraftStarts.size > GROUPING_DRAFT_STARTS_MAX) {
-      groupingDraftStarts.delete(groupingDraftStarts.keys().next().value);
-    }
+    const held = loadGroupingHeld();
+    held.delete(did);
+    held.set(did, { draftId: did, cmdId: '', mode: '', keys: picked, at: Date.now(), dispatchedAt: 0 });
+    saveGroupingHeld();
     return picked.map((p) => p.key);
   }
 
-  // The send failed: the draft never became a session, so nothing was started.
-  function forgetGroupingDraftStart(draftId) {
-    if (groupingDraftStarts.delete(String(draftId || ''))) refreshGroupingBars();
+  // The send went out: its command id and how (`cloud` = queued for a PC to pick up), so a queued send can still be
+  // resolved from its result after this page stops waiting.
+  function noteGroupingSendDispatched(draftId, cmdId, mode) {
+    const held = loadGroupingHeld();
+    const h = held.get(String(draftId || ''));
+    if (!h) return;
+    h.cmdId = String(cmdId || '').slice(0, 120);
+    h.mode = String(mode || '').slice(0, 20);
+    h.dispatchedAt = Date.now();
+    saveGroupingHeld();
   }
 
-  // The draft got its real session id (sidebar.js bindDraftThreadToRealSession): its starts are recorded and sent.
-  function noteGroupingDraftBound(draftId, realId, provider) {
+  // An offline send left the outbox (transport.js flushOutbox, same command id): queued again (still offline) changes
+  // nothing; a refusal drops the hold; otherwise the hold takes the new route, and an answer naming the session
+  // records the start.
+  function noteGroupingSendFlushed(draftId, res, provider) {
     const did = String(draftId || '');
-    const list = did ? groupingDraftStarts.get(did) : null;
-    if (!list) return false;
-    groupingDraftStarts.delete(did);
-    const rid = String(realId || '').trim();
-    if (!rid || rid.startsWith('draft-')) {
-      refreshGroupingBars();
-      return false;
+    const h = loadGroupingHeld().get(did);
+    if (!h || !res || res.mode === 'queued') return;
+    if (res.ok === false || res.out?.ok === false || res.out?.started === false) {
+      forgetGroupingDraftStart(did);
+      return;
     }
+    noteGroupingSendDispatched(did, res.id || h.cmdId, res.mode || 'cloud');
+    const rid = String(S.cleanTargetThreadId?.(res.out?.id || res.out?.result?.id || res.out?.result?.sessionId || '') || '');
+    if (rid) noteGroupingDraftBound(did, rid, provider, { certain: true });
+    else refreshGroupingBars();
+  }
+
+  // The send failed, the run failed before it had an id, or the owner stopped it: nothing was started.
+  function forgetGroupingDraftStart(draftId) {
+    const held = loadGroupingHeld();
+    if (held.delete(String(draftId || ''))) {
+      saveGroupingHeld();
+      refreshGroupingBars();
+    }
+  }
+
+  // Starts against a real session id: recorded here, then sent to the store.
+  function recordGroupingStarts(keys, realId, provider) {
+    const rid = String(realId || '').trim();
+    if (!GROUPING_START_THREAD_RE.test(rid) || !Array.isArray(keys) || !keys.length) return false;
     const map = loadGroupingStarts();
     const at = Date.now();
     let toSync = 0;
-    for (const s of list) {
-      const prov = s.provider || (GROUPING_PROVIDERS.has(provider) ? provider : '');
+    for (const s of keys) {
+      const prov = GROUPING_PROVIDERS.has(provider) ? provider : s.provider || '';
       const entry = { threadId: rid, provider: prov, at };
-      if (GROUPING_START_KEY_RE.test(s.key) && GROUPING_START_THREAD_RE.test(rid)) {
+      if (GROUPING_START_KEY_RE.test(s.key)) {
         entry.unsent = true;
         toSync += 1;
       }
@@ -11009,6 +11118,60 @@
     refreshGroupingBars();
     if (toSync) syncGroupingStarts(true);
     return true;
+  }
+
+  // The draft got its real session id (sidebar.js bindDraftThreadToRealSession). Only a certain id records the start
+  // (the send's answer, the command's queue result, a stream naming the draft); a guessed one leaves the send held,
+  // to be resolved from its command's result if it was queued, else dropped.
+  function noteGroupingDraftBound(draftId, realId, provider, opts = {}) {
+    const did = String(draftId || '');
+    const held = loadGroupingHeld();
+    const h = did ? held.get(did) : null;
+    if (!h) return false;
+    if (!opts.certain) {
+      refreshGroupingBars();
+      return false;
+    }
+    held.delete(did);
+    saveGroupingHeld();
+    const recorded = recordGroupingStarts(h.keys, realId, provider);
+    if (!recorded) refreshGroupingBars();
+    return recorded;
+  }
+
+  // A cloud queue arrived (get_theo): a held send whose command has a result is settled. A result naming the new
+  // session records the start; a failure or refusal drops the hold. A success that names no session (the queued copy
+  // of a command a PC already ran directly, on an older host; a slow engine start) keeps the hold: a stream naming
+  // the draft may still resolve it, and it reads "sent" until it runs out.
+  function resolveGroupingHeldStarts(queue) {
+    const results = queue && typeof queue === 'object' && queue.results && typeof queue.results === 'object' ? queue.results : null;
+    const held = loadGroupingHeld();
+    let changed = pruneGroupingHeld();
+    if (results) {
+      for (const [did, h] of Array.from(held)) {
+        if (!h.cmdId || !Object.prototype.hasOwnProperty.call(results, h.cmdId)) continue;
+        const r = results[h.cmdId] && typeof results[h.cmdId] === 'object' ? results[h.cmdId] : {};
+        // A host that stopped waiting ("timed out") does not know the outcome: the run may still start the session.
+        const timedOut = /timed out/i.test(String(r.error || r.result?.error || ''));
+        const failed =
+          !timedOut && (r.ok === false || r.result?.ok === false || r.result?.started === false || r.status === 'error');
+        // Each place a result may name the session, cleaned on its own (a command id there is not a session).
+        const rid = failed
+          ? ''
+          : [r.id, r.result?.id, r.result?.sessionId, r.result?.opened?.id]
+              .map((c) => String(S.cleanTargetThreadId?.(c || '') || ''))
+              .find(Boolean) || '';
+        if (!failed && !rid) continue;
+        held.delete(did);
+        changed = true;
+        if (rid) recordGroupingStarts(h.keys, rid, h.keys[0]?.provider || '');
+      }
+    }
+    if (changed) {
+      saveGroupingHeld();
+      refreshGroupingBars();
+    }
+    return changed;
   }
 
   // Starts from the store (a `get_docs` / patch answer, or the `get_theo` sync): the newest start of each key wins,
@@ -11068,8 +11231,9 @@
           const e = map.get(k);
           if (e && e.unsent && e.threadId === sent.threadId && e.at === sent.at) delete e.unsent;
         };
-        if (sending && (res.ok || res.status === 400)) {
-          // Stored, or refused for good (a 400 is never retried in a loop).
+        // Settled only when the store answers with the merged doc (a store that does not know the doc yet would have
+        // replaced it whole), or refuses the shape for good (a 400 is never retried in a loop).
+        if (sending && ((res.ok && res.doc) || res.status === 400)) {
           for (const [k, sent] of Object.entries(sending)) settle(k, sent);
           saveGroupingStarts();
         }
@@ -11085,22 +11249,30 @@
       });
   }
 
-  // The session these ideas started, while it still exists: { threadId, provider } or null. A draft sent from this
-  // page counts at once; a recorded start counts while its session row is listed (archived too), within its grace
-  // time, or before any row has loaded.
+  // What these ideas started, or null: { state: 'started', threadId, provider } for a session that still exists, or
+  // { state: 'sent' } for a send queued in the cloud whose session is not known yet (nothing to open). A draft waiting
+  // for its id on this page counts as started (it opens the draft); a recorded start counts while its session row is
+  // listed (archived too), within its grace time, or before any row has loaded. The newer of a held send and a
+  // recorded start wins.
   function groupingStartFor(startKey) {
     if (!startKey) return null;
-    for (const [did, list] of groupingDraftStarts) {
-      const hit = list.find((s) => s.key === startKey);
-      if (hit && S.threadsCache?.[did]) return { threadId: did, provider: hit.provider || '' };
+    let heldHit = null;
+    for (const h of loadGroupingHeld().values()) {
+      const k = h.keys.find((x) => x.key === startKey);
+      if (k && groupingHeldState(h) && (!heldHit || h.at > heldHit.h.at)) heldHit = { h, provider: k.provider };
     }
-    const e = loadGroupingStarts().get(startKey);
+    const e = loadGroupingStarts().get(startKey) || null;
+    if (heldHit && (!e || heldHit.h.at > e.at)) {
+      return groupingHeldState(heldHit.h) === 'live'
+        ? { state: 'started', threadId: heldHit.h.draftId, provider: heldHit.provider || '' }
+        : { state: 'sent' };
+    }
     if (!e) return null;
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const row = rows.find((r) => r && r.id === e.threadId) || null;
     if (row || rows.length === 0 || Date.now() - e.at < GROUPING_START_GRACE_MS) {
       const rowProv = row ? (row.provider === 'claude' ? 'claude' : 'antigravity') : '';
-      return { threadId: e.threadId, provider: rowProv || e.provider || '' };
+      return { state: 'started', threadId: e.threadId, provider: rowProv || e.provider || '' };
     }
     return null;
   }
@@ -11126,8 +11298,9 @@
     window.__theoGroupingStartsStorageHook = true;
     // Another tab of this app recorded or learned a start.
     window.addEventListener('storage', (ev) => {
-      if (ev.key !== GROUPING_STARTS_KEY) return;
-      groupingStarts = null;
+      if (ev.key === GROUPING_STARTS_KEY) groupingStarts = null;
+      else if (ev.key === GROUPING_HELD_KEY) groupingHeld = null;
+      else return;
       refreshGroupingBars();
     });
   }
@@ -11138,13 +11311,22 @@
   const GROUPING_CHECK_SVG =
     '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
 
+  const GROUPING_SENT_SVG =
+    '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>';
+
   // One button: "New session" for ideas not started yet; "Session A · started" for ideas a sent draft started, which
-  // opens that session through the app's own session opener (data-ide-open-session) instead of a second draft.
+  // opens that session through the app's own session opener (data-ide-open-session) instead of a second draft; and
+  // "Session A · sent" for a send queued in the cloud whose session is not known yet (it does nothing when tapped).
   function renderGroupingButtonHtml(key, entry) {
     const sess = entry.session;
     const names = sess.items.map((it) => it.name);
     const refs = names.join(' + ');
     const started = groupingStartFor(entry.startKey);
+    if (started && started.state === 'sent') {
+      const lbl = sess.explicit ? `Session ${sess.label} · sent` : `${refs} · sent`;
+      const aria = `${groupingJoinNames(names)} sent; waiting for a PC to start the session`;
+      return `<button type="button" class="turn-grouping-btn is-started is-sent" data-grouping-key="${S.esc(key)}" data-grouping-state="sent" aria-disabled="true" data-micro-tip="Sent: waits for a PC to start it" aria-label="${S.esc(aria)}">${GROUPING_SENT_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+    }
     if (started) {
       const lbl = sess.explicit ? `Session ${sess.label} · started` : `${refs} · started`;
       const aria = `Open the session already started for ${groupingJoinNames(names)}`;
@@ -11167,25 +11349,25 @@
       groupingStartByKey.set(key, entry);
       return renderGroupingButtonHtml(key, entry);
     });
-    // Starts made on another device show up here within the refresh time (never during the render itself).
-    setTimeout(() => syncGroupingStarts(false), 0);
+    // Starts made on another device show up here within the refresh time (never during the render itself); sends that
+    // can no longer resolve are let go.
+    setTimeout(() => {
+      if (pruneGroupingHeld()) refreshGroupingBars();
+      syncGroupingStarts(false);
+    }, 0);
     return `<div class="turn-grouping-bar" data-grouping-turn="${S.esc(turnKey)}"><span class="turn-grouping-kicker">New session</span>${btns.join('')}</div>`;
   }
 
+  // Returns 'started' when the ideas turned out to be started already (the bar is redrawn; the caller opens that
+  // session with a fresh click), true when a new draft was filled, false otherwise.
   function startGroupingSession(key) {
     const entry = groupingStartByKey.get(String(key || ''));
     if (!entry || S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
-    // Ideas this page already knows were started open that session, never a second draft (the bar may not have been
-    // redrawn since the start was learned).
-    const started = groupingStartFor(entry.startKey);
-    if (started) {
+    // Ideas this page already knows were started (or sent) never get a second draft: the bar may not have been
+    // redrawn since the start was learned.
+    if (groupingStartFor(entry.startKey)) {
       refreshGroupingBars();
-      const wantKey = String(key || '');
-      const btn = Array.from(S.$('chat-stream')?.querySelectorAll('.turn-grouping-btn[data-ide-open-session]') || []).find(
-        (b) => b.getAttribute('data-grouping-key') === wantKey
-      );
-      btn?.click();
-      return false;
+      return 'started';
     }
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const srcRow = rows.find((r) => r && r.id === entry.sourceId) || null;
@@ -11843,6 +12025,8 @@
         : '';
     if (isDraftNew && S.pendingNewSessionBind && S.pendingNewSessionBind.draftThreadId === tid) {
       S.pendingNewSessionBind = null;
+      // Stopped before it had an id: no session was started for any grouping it carried.
+      forgetGroupingDraftStart(tid);
     }
     const row = (S.appState?.rows || []).find((r) => r.id === tid);
     const detail = S.threadsCache[tid] || null;
@@ -12496,11 +12680,13 @@
       if (S.pendingNewSessionBind && res?.id) {
         S.pendingNewSessionBind.cmdId = res.id;
       }
+      noteGroupingSendDispatched(draftId, res?.id || '', res?.mode || '');
       const returnedRealId = S.cleanTargetThreadId(
         res?.out?.id || res?.out?.result?.id || res?.out?.result?.sessionId || ''
       );
       if (returnedRealId) {
-        S.bindDraftThreadToRealSession(draftId, returnedRealId, provider);
+        // The send's own answer names the session: a certain bind.
+        S.bindDraftThreadToRealSession(draftId, returnedRealId, provider, { certain: true });
       }
     }
 
@@ -13536,7 +13722,12 @@
       if (groupingBtn) {
         ev.preventDefault();
         ev.stopPropagation();
-        startGroupingSession(groupingBtn.getAttribute('data-grouping-start') || '');
+        if (startGroupingSession(groupingBtn.getAttribute('data-grouping-start') || '') === 'started') {
+          // Already started: the button was redrawn in place. This click must not also reach the app's session
+          // opener (it would open twice); one fresh click on the redrawn button opens that session once.
+          ev.stopImmediatePropagation();
+          if (groupingBtn.isConnected && groupingBtn.hasAttribute('data-ide-open-session')) groupingBtn.click();
+        }
         return;
       }
       if (ev.target?.closest?.('[data-user-edit-cancel]')) {
@@ -14196,6 +14387,9 @@
     },
     ingestGroupingStartsDoc,
     noteGroupingDraftBound,
+    forgetGroupingDraftStart,
+    resolveGroupingHeldStarts,
+    noteGroupingSendFlushed,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,
@@ -14242,24 +14436,31 @@
         prompt: buildGroupingPrompt,
         route: groupingRouteForRow,
         keys: () => Array.from(groupingStartByKey.keys()),
-        // v155.17.0: what a button started.
+        // v155.19.0: what a button started.
         startKeyOf: (btnKey) => groupingStartByKey.get(String(btnKey || ''))?.startKey || '',
         sessionStartKey: groupingSessionStartKey,
         starts: () => Object.fromEntries(loadGroupingStarts()),
-        draftStarts: () => Object.fromEntries(groupingDraftStarts),
+        draftStarts: () => Object.fromEntries(Array.from(loadGroupingHeld()).map(([did, h]) => [did, h.keys])),
+        held: () => Array.from(loadGroupingHeld().values()),
+        resolveQueue: (queue) => resolveGroupingHeldStarts(queue),
+        flushed: (draftId, res, provider) => noteGroupingSendFlushed(draftId, res, provider),
+        // As when the page stops waiting for a new session's id (90 s) or reloads.
+        clearPendingBind: () => {
+          S.pendingNewSessionBind = null;
+        },
         pending: readGroupingPending,
         lineHash: groupingLineHash,
         // The keys a new-session send of `text` would record (nothing is kept).
         matchSend: (text) => {
           const did = `draft-new-match-${Date.now()}`;
           const keys = noteGroupingSessionSend(String(text || ''), did, 'claude');
-          groupingDraftStarts.delete(did);
+          forgetGroupingDraftStart(did);
           return keys;
         },
         sync: (force) => syncGroupingStarts(Boolean(force)),
         reload: () => {
           groupingStarts = null;
-          groupingDraftStarts.clear();
+          groupingHeld = null;
           groupingStartsSyncAt = 0;
           refreshGroupingBars();
         }

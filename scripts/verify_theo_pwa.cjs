@@ -30979,7 +30979,119 @@ async function main() {
           'freed button drafts again'
         );
 
-        // 8. Phone: the bar with a started button fits the 12..378 px column.
+        // 8. A send queued in the cloud (no PC reachable): once the page stops waiting for its id, the button reads
+        //    "sent" (nothing to open, no second draft), also after a reload. A guessed id records nothing; the
+        //    command's own queue result records the start. A failed result drops a hold, and the recorded start shows.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'cloud' };
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        await waitCond80(`window.__theoGrouping.held().some((h) => h.mode === 'cloud' && String(h.cmdId).startsWith('cmd-'))`, 'cloud send held');
+        const q80 = await evalJs(`(() => {
+          const h = window.__theoGrouping.held().find((x) => x.mode === 'cloud');
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoGrouping.clearPendingBind();
+          window.__theoGrouping.reload();
+          return { draftId: h.draftId, cmdId: h.cmdId, keys: h.keys, stored: (JSON.parse(localStorage.getItem('theo_grouping_held_v1') || '[]')[0] || {}).cmdId === h.cmdId };
+        })()`);
+        assert.deepStrictEqual({ keys: q80.keys, stored: q80.stored }, { keys: [{ key: keyA80, provider: 'claude' }], stored: true }, JSON.stringify(q80));
+        await openSrc80('source while the send waits in the cloud');
+        await waitCond80(`${states80} === 'sent,started'`, 'queued send reads sent');
+        const sent80 = await evalJs(`(() => {
+          const a = document.querySelectorAll('#chat-stream .turn-grouping-btn')[0];
+          return {
+            label: (a?.textContent || '').trim(),
+            open: a?.hasAttribute('data-ide-open-session'),
+            start: a?.hasAttribute('data-grouping-start'),
+            disabled: a?.getAttribute('aria-disabled')
+          };
+        })()`);
+        assert.deepStrictEqual(sent80, { label: 'Session A · sent', open: false, start: false, disabled: 'true' }, JSON.stringify(sent80));
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 400));
+        const sentTap80 = await evalJs(`({ sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId, cmd: window.__theoLastQuarantinedCmd || null })`);
+        assert.deepStrictEqual(sentTap80, { sel: 'g80-src', cmd: null }, `a sent button starts nothing: ${JSON.stringify(sentTap80)}`);
+        // A success that names no session (the queued copy of a command a PC already ran directly) keeps the hold.
+        // A host that stopped waiting ("timed out") does not know the outcome either.
+        await evalJs(`(() => {
+          window.__theoGrouping.resolveQueue({ results: { [${JSON.stringify(q80.cmdId)}]: { at: 1, ok: true, via: 'direct' } } });
+          window.__theoGrouping.resolveQueue({ results: { [${JSON.stringify(q80.cmdId)}]: { ok: false, error: 'Command execution timed out' } } });
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 150));
+        const direct80 = await evalJs(`({ held: window.__theoGrouping.held().length, states: ${states80} })`);
+        assert.deepStrictEqual(direct80, { held: 1, states: 'sent,started' }, `a result naming no session keeps the hold: ${JSON.stringify(direct80)}`);
+        // A guessed id (the first new row, any stream of the provider) records nothing.
+        await evalJs(`(() => { window.__theoComposerDrafts.bindDraftToReal(${JSON.stringify(q80.draftId)}, 'g80-guess'); return true; })()`);
+        await new Promise((r) => setTimeout(r, 150));
+        const guess80 = await evalJs(`({ a: window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.threadId || '', held: window.__theoGrouping.held().length })`);
+        assert.deepStrictEqual(guess80, { a: 'g80-gone', held: 1 }, `a guessed id records nothing: ${JSON.stringify(guess80)}`);
+        // The command's result names the session: recorded, stored, and the button opens it.
+        await evalJs(`(() => { window.__theoGrouping.resolveQueue({ results: { [${JSON.stringify(q80.cmdId)}]: { ok: true, id: ${JSON.stringify(q80.cmdId)}, result: { ok: true, id: 'g80-queued' } } } }); return true; })()`);
+        await waitCond80(
+          `window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.threadId === 'g80-queued' && window.__theoStore80.items[${JSON.stringify(keyA80)}]?.threadId === 'g80-queued' && ${states80} === 'started,started'`,
+          'queue result records the start'
+        );
+        const queued80 = await evalJs(`({ open: document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.getAttribute('data-ide-open-session'), held: window.__theoGrouping.held().length })`);
+        assert.deepStrictEqual(queued80, { open: 'g80-queued', held: 0 }, JSON.stringify(queued80));
+        // A newer held send outranks a recorded start while it waits; a failed result drops it.
+        await evalJs(`(() => {
+          localStorage.setItem('theo_grouping_held_v1', JSON.stringify([{ draftId: 'draft-new-80b', cmdId: 'cmd-80b', mode: 'cloud', keys: [{ key: ${JSON.stringify(keyB80)}, provider: 'claude' }], at: Date.now() }]));
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await waitCond80(`${states80} === 'started,sent'`, 'newer held send outranks the recorded start');
+        await evalJs(`(() => { window.__theoGrouping.resolveQueue({ results: { 'cmd-80b': { ok: false, error: 'Simulated refusal' } } }); return true; })()`);
+        await waitCond80(`${states80} === 'started,started' && window.__theoGrouping.held().length === 0`, 'failed result drops the hold');
+        const failedQ80 = await evalJs(`({ b: window.__theoGrouping.starts()[${JSON.stringify(keyB80)}]?.threadId || '', open: document.querySelectorAll('#chat-stream .turn-grouping-btn')[1]?.getAttribute('data-ide-open-session') })`);
+        assert.deepStrictEqual(failedQ80, { b: 'g80-other', open: 'g80-other' }, JSON.stringify(failedQ80));
+        // A stream that names a held draft settles it, though this page no longer waits for that draft.
+        await evalJs(`(() => {
+          localStorage.setItem('theo_grouping_held_v1', JSON.stringify([{ draftId: 'draft-new-80c', cmdId: 'cmd-80c', mode: 'cloud', keys: [{ key: ${JSON.stringify(keyB80)}, provider: 'antigravity' }], at: Date.now() }]));
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await waitCond80(`${states80} === 'started,sent'`, 'held send for the stream case');
+        await evalJs(`(() => {
+          window.__theoHandleStreamDelta({ type: 'stream_delta', delta: { provider: 'antigravity', draftThreadId: 'draft-new-80c', realThreadId: 'g80-streamed', status: 'done', text: 'Built #1.', deviceId: 'pc-80', deviceName: 'PC 80' } });
+          return true;
+        })()`);
+        await waitCond80(
+          `window.__theoGrouping.starts()[${JSON.stringify(keyB80)}]?.threadId === 'g80-streamed' && window.__theoGrouping.held().length === 0 && ${states80} === 'started,started'`,
+          'stream naming the draft settles the start'
+        );
+        // An offline send (outbox, mode queued) is kept past the 3-minute live window, reads "sent", and is settled
+        // when the outbox flush answers with the session (a flush that is queued again changes nothing).
+        // (A's recorded start is made older than the 10-minute-old send first: the newer of the two wins.)
+        await evalJs(`(() => {
+          const old = Date.now() - 20 * 60000;
+          const k = ${JSON.stringify(keyA80)};
+          if (window.__theoStore80.items[k]) window.__theoStore80.items[k].at = old;
+          const loc = JSON.parse(localStorage.getItem('theo_grouping_starts_v1') || '{}');
+          if (loc.items && loc.items[k]) {
+            loc.items[k].at = old;
+            delete loc.items[k].unsent;
+            localStorage.setItem('theo_grouping_starts_v1', JSON.stringify(loc));
+          }
+          localStorage.setItem('theo_grouping_held_v1', JSON.stringify([{ draftId: 'draft-new-80d', cmdId: 'cmd-80d', mode: 'queued', keys: [{ key: k, provider: 'claude' }], at: Date.now() - 10 * 60000 }]));
+          window.__theoGrouping.reload();
+          return true;
+        })()`);
+        await openSrc80('source while an offline send waits');
+        await new Promise((r) => setTimeout(r, 200));
+        await waitCond80(`${states80} === 'sent,started' && window.__theoGrouping.held().length === 1`, 'offline hold outlives the live window');
+        await evalJs(`(() => { window.__theoGrouping.flushed('draft-new-80d', { ok: true, mode: 'queued', id: 'cmd-80d' }, 'claude'); return true; })()`);
+        await new Promise((r) => setTimeout(r, 100));
+        assert.strictEqual(await evalJs(`window.__theoGrouping.held()[0]?.mode || ''`), 'queued', 'a flush queued again changes nothing');
+        await evalJs(`(() => { window.__theoGrouping.flushed('draft-new-80d', { ok: true, mode: 'local_ws', id: 'cmd-80d', out: { ok: true, id: 'g80-flushed' } }, 'claude'); return true; })()`);
+        await waitCond80(
+          `window.__theoGrouping.starts()[${JSON.stringify(keyA80)}]?.threadId === 'g80-flushed' && window.__theoGrouping.held().length === 0 && ${states80} === 'started,started'`,
+          'outbox flush settles the start'
+        );
+
+        // 9. Phone: the bar with started buttons fits the 12..378 px column.
         await openSrc80('source for the phone check');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
         await waitCond80(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).some((b) => b.getClientRects().length > 0)`, 'phone buttons');
@@ -30993,7 +31105,7 @@ async function main() {
             started: document.querySelectorAll('#chat-stream .turn-grouping-btn.is-started').length
           };
         })()`);
-        assert.ok(mob80.n === 2 && mob80.started === 1 && mob80.left >= 12 && mob80.right <= 378 && !mob80.overflow, `phone grouping bar bounds: ${JSON.stringify(mob80)}`);
+        assert.ok(mob80.n === 2 && mob80.started === 2 && mob80.left >= 12 && mob80.right <= 378 && !mob80.overflow, `phone grouping bar bounds: ${JSON.stringify(mob80)}`);
         if (process.env.THEO_GROUPING_SHOT_DIR) {
           fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
           await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
@@ -31008,7 +31120,7 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-started-desktop.png'), Buffer.from(shotDesk80.data, 'base64'));
         }
 
-        console.log('[PASS] Adversarial #80: Grouping buttons remember what they started (tap and failed send record nothing, held against the draft in flight, recorded on the real id and sent as one merged store patch, "Session A · started" opens that session with no second draft, a start from another device flips the button in place, first-line matching with Context/ideas tie-break, a gone session frees the button, phone 12..378 px) verified');
+        console.log('[PASS] Adversarial #80: Grouping buttons remember what they started (tap and failed send record nothing, held against the draft in flight, recorded on the real id and sent as one merged store patch, "Session A · started" opens that session with no second draft, a start from another device flips the button in place, first-line matching with Context/ideas tie-break, a gone session frees the button, a cloud-queued send reads "sent" through a reload and is recorded only from its command result, a result naming no session keeps the hold, a guessed id records nothing, a failed result drops the hold, a stream naming a held draft settles it, an offline send outlives the live window and settles on its flush, phone 12..378 px) verified');
       } finally {
         srv.mockStatePayload = prevState80;
         srv.mockThreadHandler = prevThreadHandler80;

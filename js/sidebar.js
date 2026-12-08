@@ -6283,11 +6283,15 @@
     S.fetchThreadDetail(candidateId);
   }
 
-  function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity') {
+  // `opts.certain`: the real id came from the send's answer, the command's queue result or a stream naming the draft,
+  // not from a guess (the first new row, any stream of that provider).
+  function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity', opts = {}) {
     const cleanReal = String(realId || '').trim();
     if (!cleanReal) return false;
-    // A grouping button's draft (v155.17.0): its start is recorded against the real session before the draft goes.
-    if (draftId && draftId !== cleanReal) S.noteGroupingDraftBound?.(draftId, cleanReal, provider);
+    // A grouping button's draft (v155.19.0): a certain id records its start before the draft goes.
+    if (draftId && draftId !== cleanReal) {
+      S.noteGroupingDraftBound?.(draftId, cleanReal, provider, { certain: Boolean(opts && opts.certain) });
+    }
     const draftThread = draftId ? S.threadsCache[draftId] : null;
     if (draftThread && Array.isArray(draftThread.messages)) {
       if (!S.threadsCache[cleanReal]) {
@@ -6461,7 +6465,8 @@
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
           resolvedId,
-          wantProv
+          wantProv,
+          { certain: true }
         );
         return;
       }

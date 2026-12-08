@@ -2188,15 +2188,22 @@
       const wantDev = S.pendingNewSessionBind.targetDeviceId || '';
       const deltaDev = String(delta.deviceId || '').trim();
       const devMatches = !wantDev || !deltaDev || wantDev === deltaDev;
+      const namesDraft = Boolean(draftId && S.pendingNewSessionBind.draftThreadId === draftId);
       const matchesDraft =
-        (draftId && S.pendingNewSessionBind.draftThreadId === draftId) ||
+        namesDraft ||
         (devMatches &&
           S.pendingNewSessionBind.provider === prov &&
           Date.now() - Number(S.pendingNewSessionBind.createdAt || 0) < 35000 &&
           !(S.pendingNewSessionBind.knownIds && S.pendingNewSessionBind.knownIds.has(realId)));
       if (matchesDraft) {
-        S.bindDraftThreadToRealSession(S.pendingNewSessionBind.draftThreadId, realId, prov);
+        // Certain only when the stream names this draft; the provider-and-time match is a guess.
+        S.bindDraftThreadToRealSession(S.pendingNewSessionBind.draftThreadId, realId, prov, { certain: namesDraft });
       }
+    }
+    // A stream that names a held grouping draft settles its start even when this page stopped waiting for that draft
+    // (after 90 s, a reload, or a second send). It records only; the draft itself is left as it is.
+    if (realId && draftId.startsWith('draft-new-')) {
+      S.noteGroupingDraftBound?.(draftId, realId, prov, { certain: true });
     }
 
     const tid = realId || draftId || String(delta.runKey || delta.runId || '').trim();
@@ -2342,6 +2349,8 @@
       const wasPendingDraft = S.pendingNewSessionBind?.draftThreadId === tid;
       if (tid.startsWith('draft-') && wasPendingDraft) {
         S.pendingNewSessionBind = null;
+        // The run failed before it had an id: no session was started for any grouping it carried.
+        S.forgetGroupingDraftStart?.(tid);
       }
       if (errText && (S.prefs.selectedThreadId === tid || wasPendingDraft)) {
         S.showToast?.(errText);
@@ -3356,7 +3365,7 @@
     }
   }
 
-  // Grouping starts (v155.17.0, js/chat.js): with `items`, adds this page's starts to the store doc and gets the
+  // Grouping starts (v155.19.0, js/chat.js): with `items`, adds this page's starts to the store doc and gets the
   // merged doc back; without, reads that doc alone (`get_docs`). Resolves { ok, status?, doc } or null when there is
   // no store to ask. Automated browsers never reach the store unless a check allows it.
   async function callGroupingStartsStore(items) {
@@ -3405,6 +3414,7 @@
       .then((raw) => {
         const store = raw?.docs && typeof raw.docs === 'object' ? raw.docs : raw || {};
         if (store?.grouping_starts) S.ingestGroupingStartsDoc?.(store.grouping_starts);
+        if (store?.queue) S.resolveGroupingHeldStarts?.(store.queue);
         if (
           (store?.claude_permission_mode &&
             S.ingestClaudePermissionModeDoc(store.claude_permission_mode, { fromStore: true })) ||
@@ -3655,6 +3665,8 @@
             const store =
               rawStore?.docs && typeof rawStore.docs === 'object' ? rawStore.docs : rawStore || {};
             lastCloudQueue = store?.queue || null;
+            // A grouping send queued in the cloud: its command's result names the session it started (v155.19.0).
+            S.resolveGroupingHeldStarts?.(lastCloudQueue);
             connMode = edgeWsAuthed ? 'edge' : 'cloud';
             if (store?.edge_relay?.url && !S.prefs.edgeRelayUrl) {
               discoveredEdgeUrl = String(store.edge_relay.url).trim();
@@ -5390,7 +5402,12 @@
         });
         continue;
       }
-      await dispatchRemoteCommand(item);
+      const flushRes = await dispatchRemoteCommand(item);
+      // A new session sent offline from a grouping button: how it went out now (same command id), and the session id
+      // when the answer names one (v155.19.0).
+      if (item && item.type === 'send' && item.newSession && item.draftThreadId) {
+        S.noteGroupingSendFlushed?.(item.draftThreadId, flushRes, item.provider);
+      }
     }
     renderOutboxBadge();
   }
@@ -7630,6 +7647,8 @@
       window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
       window.__theoIngestHostState = ingestIncomingHostState;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
+      // A stream frame as a PC link delivers it (grouping starts, v155.19.0).
+      window.__theoHandleStreamDelta = handleStreamDelta;
     } catch {}
   }
   if (S.isHeadlessBrowser) {

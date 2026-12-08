@@ -21110,7 +21110,7 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
 }
 /* END UPGRADE PLAN PHASE 3 */
 
-/* A session these ideas already started (v155.17.0): calm, done, and a tap opens that session. */
+/* A session these ideas already started (v155.19.0): calm, done, and a tap opens that session. */
 .turn-grouping-btn.is-started {
   background: transparent;
   border-color: color-mix(in srgb, var(--emerald) 36%, transparent);
@@ -21126,6 +21126,24 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
     background: var(--chip-hover-bg);
     border-color: color-mix(in srgb, var(--emerald) 55%, transparent);
     color: var(--text-heading);
+  }
+}
+
+/* Sent while no PC was reachable: waits in the cloud queue, nothing to open yet, and never a second draft. */
+.turn-grouping-btn.is-sent {
+  cursor: default;
+  border-color: var(--border-subtle);
+}
+
+.turn-grouping-btn.is-sent .turn-grouping-ico {
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .turn-grouping-btn.is-sent:hover {
+    background: transparent;
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
   }
 }
 
