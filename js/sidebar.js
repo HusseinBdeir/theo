@@ -501,6 +501,7 @@
       const hasOverflow = tabsEl.scrollWidth > tabsEl.clientWidth + 2 || tabSpecs.length >= 2;
       overflowBtn.hidden = !hasOverflow;
     }
+    reconcileBgHoverCard();
   }
 
   function isSessionOpenTab(r) {
@@ -604,8 +605,11 @@
   }
 
   // The live-task pill of a session row or editor tab. A live command gone silent (S.getLongestBgSilence) turns it
-  // amber: "silent 25m", or "2 · silent 25m" with several tasks; on a hovered desktop row the word folds and the
-  // minutes stay. The tip says why it counts as silent; the minutes stay on the pill, where the ticker keeps them.
+  // amber: "silent 25m", or "2 · silent 25m" with several tasks; the minutes stay on the pill, where the ticker keeps
+  // them. A desktop pointer gets the task card on hover (bgHoverCard below), which says why the task counts as silent,
+  // so the pill carries no one-line tip; screen readers get the same in its label. The pill keeps its word on a
+  // hovered row: the hover slot is reserved at rest (.has-end-pill), and a pill that shrank under the pointer would
+  // slide out from under it and close its card (2026-12-08).
   function bgInfoSig(info) {
     return info ? `${info.isAgent ? 'a' : 't'}:${info.count}:${info.silence ? info.silence.since : ''}` : '';
   }
@@ -613,14 +617,13 @@
   function renderBgRowPillHtml(sessionId, info) {
     const sil = info.silence && typeof S.silentAgeHtml === 'function' ? info.silence : null;
     const base = info.count === 1 ? '1 live background task' : `${info.count} live background tasks`;
-    const tip = sil
-      ? `${base} · its output has gone silent${sil.why ? ` (${sil.why})` : ''} · Click to inspect`
-      : `${base} · Click to inspect`;
+    // No minutes in the label: unlike the pill's text, nothing keeps them current.
+    const label = sil ? `${base}, its output has gone silent${sil.why ? ` (${sil.why})` : ''}` : base;
     const icon = info.isAgent ? S.UI_ICONS.subagent : S.UI_ICONS.terminal;
     const body = sil
       ? `<span>${info.count > 1 ? `${info.count} · ` : ''}<i class="bg-silent-word">silent </i>${S.silentAgeHtml(sil)}</span>`
       : `<span>${info.count}</span>`;
-    return `<span class="ide-row-pill bg-pill${sil ? ' is-silent' : ''} tabular" data-pin-bg-session="${S.esc(sessionId)}" data-micro-tip="${S.esc(tip)}">${icon}${body}</span>`;
+    return `<span class="ide-row-pill bg-pill${sil ? ' is-silent' : ''} tabular" data-pin-bg-session="${S.esc(sessionId)}" aria-label="${S.esc(label)}">${icon}${body}</span>`;
   }
 
   // A session with a change in the ISABI release line shows its place beside its name (user, 2026-11-29), as the
@@ -2606,6 +2609,373 @@
     card.style.top = `${top}px`;
   }
 
+  // ---- Background-task hover card (desktop pointer) -------------------------------------------------------------
+  // Hovering a session's task pill (sidebar row or editor tab) shows what its task is doing, laid out as the VS Code
+  // sidebar card (theo-hub 0e4a95b): state and age first, a folder / subagent / timer tag, the summary once, the
+  // command with its leading cd and env lines peeled and both ends kept, and the last output line with its age, asked
+  // of the host on hover only (S.getBgTaskPeek). Several live tasks list one line each. The card stays open while the
+  // pointer rests on the pill: a re-render repaints it, a rebuilt row hands it to the pill now under the pointer, and
+  // only a scroll that moves the pill closes it. Touch keeps the tap popover.
+  let bgHoverCard = null;
+  let bgHoverTimer = 0;
+  let bgHoverTick = 0;
+  let bgHoverPointerX = -1;
+  let bgHoverPointerY = -1;
+  let bgHoverPaintedHtml = '';
+
+  function canShowBgHoverCard() {
+    if (S.isPinLocked()) return false;
+    return !window.matchMedia || window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  }
+
+  function isBgHoverAnchorGone(el) {
+    if (!el || !el.isConnected) return true;
+    const rect = el.getBoundingClientRect?.();
+    return Boolean(rect && (rect.width <= 0 || rect.height <= 0));
+  }
+
+  function findBgPillUnderPointer() {
+    if (bgHoverPointerX < 0 || bgHoverPointerY < 0) return null;
+    return document.elementFromPoint?.(bgHoverPointerX, bgHoverPointerY)?.closest?.('[data-pin-bg-session]') || null;
+  }
+
+  function hideBgHoverCard() {
+    if (bgHoverTimer) {
+      clearTimeout(bgHoverTimer);
+      bgHoverTimer = 0;
+    }
+    if (bgHoverTick) {
+      clearInterval(bgHoverTick);
+      bgHoverTick = 0;
+    }
+    bgHoverCard = null;
+    const card = S.$('ide-bg-hover-card');
+    if (card && !card.hidden) card.hidden = true;
+  }
+
+  function scheduleBgHoverCard(anchorEl) {
+    if (!anchorEl || !canShowBgHoverCard()) return;
+    if (bgHoverCard && bgHoverCard.anchor === anchorEl) return;
+    if (bgHoverTimer) clearTimeout(bgHoverTimer);
+    bgHoverTimer = setTimeout(() => {
+      bgHoverTimer = 0;
+      showBgHoverCard(anchorEl);
+    }, 120);
+  }
+
+  function showBgHoverCard(anchorEl) {
+    // The row may have been rebuilt during the delay: use the pill now under the pointer.
+    if (isBgHoverAnchorGone(anchorEl)) anchorEl = findBgPillUnderPointer();
+    if (!anchorEl || !canShowBgHoverCard()) {
+      hideBgHoverCard();
+      return;
+    }
+    const ctxMenu = S.$('ide-context-menu');
+    if (ctxMenu && !ctxMenu.hidden) return;
+    S.hideIdeMicroTip?.();
+    const rowCard = S.$('ide-hover-card');
+    if (rowCard) rowCard.hidden = true;
+    bgHoverCard = { anchor: anchorEl, anchorTop: 0, anchorLeft: 0 };
+    if (!paintBgHoverCard()) {
+      hideBgHoverCard();
+      return;
+    }
+    if (!bgHoverTick) bgHoverTick = setInterval(reconcileBgHoverCard, 4000);
+  }
+
+  function reconcileBgHoverCard() {
+    const card = S.$('ide-bg-hover-card');
+    if (!bgHoverCard || !card || card.hidden) return;
+    if (isBgHoverAnchorGone(bgHoverCard.anchor)) {
+      const next = findBgPillUnderPointer();
+      if (!next || isBgHoverAnchorGone(next)) {
+        hideBgHoverCard();
+        return;
+      }
+      bgHoverCard.anchor = next;
+    }
+    if (!paintBgHoverCard()) hideBgHoverCard();
+  }
+
+  // A scroll elsewhere (the chat streaming, another panel) leaves the card alone; one that moves its pill, down the
+  // sidebar or along the tab strip, closes it.
+  function hideBgHoverCardIfAnchorMoved() {
+    if (!bgHoverCard) return;
+    const rect = bgHoverCard.anchor?.getBoundingClientRect?.();
+    if (
+      !rect ||
+      isBgHoverAnchorGone(bgHoverCard.anchor) ||
+      Math.abs(rect.top - Number(bgHoverCard.anchorTop)) >= 1 ||
+      Math.abs(rect.left - Number(bgHoverCard.anchorLeft)) >= 1
+    ) {
+      hideBgHoverCard();
+    }
+  }
+
+  // Desktop pointer only; bound once from app.js beside the micro-tip listeners.
+  function bindBgHoverCard() {
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
+      const pill = e.target?.closest?.('[data-pin-bg-session]');
+      if (pill) scheduleBgHoverCard(pill);
+    });
+    document.addEventListener('pointerout', (e) => {
+      const pill = e.target?.closest?.('[data-pin-bg-session]');
+      if (!pill || (e.relatedTarget && pill.contains?.(e.relatedTarget))) return;
+      hideBgHoverCard();
+    });
+    document.addEventListener(
+      'pointermove',
+      (e) => {
+        bgHoverPointerX = e.clientX;
+        bgHoverPointerY = e.clientY;
+      },
+      { passive: true }
+    );
+    document.addEventListener('pointerdown', hideBgHoverCard, true);
+    document.addEventListener('scroll', hideBgHoverCardIfAnchorMoved, true);
+    // A card left open in a hidden browser tab would keep asking the host.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) hideBgHoverCard();
+    });
+  }
+
+  const toMs = (t) => {
+    const n = Number(t || 0);
+    return n > 0 && n < 1e12 ? n * 1000 : n;
+  };
+
+  const spanText = (ms) => {
+    const secs = Math.max(0, Math.round(ms / 1000));
+    const mins = Math.floor(secs / 60);
+    const hours = Math.floor(mins / 60);
+    return hours ? `${hours}h ${mins % 60}m` : mins ? `${mins}m` : `${secs}s`;
+  };
+
+  function bgTaskStateTag(task) {
+    const s = task.state;
+    const label =
+      s === 'running' ? (task.kind === 'timer' ? 'Waiting' : 'Running')
+        : s === 'stalled' ? 'Stalled'
+          : s === 'interrupted' ? 'Interrupted'
+            : s === 'failed' ? 'Failed'
+              : s === 'cancelled' ? 'Stopped'
+                : 'Completed';
+    const cls = s === 'running' ? 'ok' : s === 'failed' || s === 'stalled' || s === 'interrupted' ? 'err' : 'muted';
+    const started = toMs(task.startedAt);
+    const ended = toMs(task.completedAt);
+    let when = '';
+    if (s === 'running' || s === 'stalled' || s === 'interrupted') {
+      if (started) {
+        const age = shortSidebarAge(started);
+        when = age === 'now' ? 'just started' : age;
+      }
+    } else if (started && ended > started) {
+      when = `ran ${spanText(ended - started)}`;
+    }
+    return { cls, text: when ? `${label} · ${when}` : label };
+  }
+
+  // End of the first statement of a shell line, outside quotes (`;`, `&&` or a line break).
+  function firstStatementCut(text) {
+    let quote = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) {
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === ';' || ch === '\n') return { end: i, next: i + 1 };
+      if (ch === '&' && text[i + 1] === '&') return { end: i, next: i + 2 };
+    }
+    return null;
+  }
+
+  // A background command usually opens with `cd <folder>;` and environment lines that push the part worth reading out
+  // of view: they are peeled off the front (the folder is kept as a tag) and the rest is returned as written.
+  function describeBgCommand(raw) {
+    let rest = String(raw || '').trim();
+    let cwd = '';
+    for (let guard = 0; guard < 8 && rest; guard++) {
+      const cut = firstStatementCut(rest);
+      if (!cut) break;
+      const stmt = rest.slice(0, cut.end).trim();
+      const cd = /^(?:cd|chdir|pushd|sl|Set-Location)\s+(?:\/d\s+)?(?:-(?:LiteralPath|Path)\s+)?(\S.*)$/i.exec(stmt);
+      if (cd) cwd = cd[1].trim().replace(/^["']|["']$/g, '');
+      else if (
+        stmt &&
+        !/^(?:\$env:\w+\s*=|\$(?:ErrorActionPreference|ProgressPreference)\s*=|export\s+\w+=|set\s+\w+=)/i.test(stmt)
+      ) break;
+      rest = rest.slice(cut.next).trim();
+    }
+    const folder = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+    return { folder, main: rest.replace(/\s*;?\s*\n+\s*/g, '; ').replace(/\s+/g, ' ').trim() };
+  }
+
+  // Keeps both ends of a long line: the program at the start and the script it finally runs at the end.
+  function middleEllipsis(text, budget) {
+    if (text.length <= budget) return text;
+    const headMax = Math.max(8, Math.floor(budget * 0.36));
+    const tailMax = Math.max(8, budget - headMax - 3);
+    let head = text.slice(0, headMax);
+    const headSpace = head.lastIndexOf(' ');
+    if (headSpace >= headMax * 0.5) head = head.slice(0, headSpace);
+    let tail = text.slice(-tailMax);
+    const stmt = /(?:;|&&)\s+/.exec(tail);
+    if (stmt && tail.length - (stmt.index + stmt[0].length) >= 12) {
+      tail = tail.slice(stmt.index + stmt[0].length);
+    } else {
+      const tailSpace = tail.indexOf(' ');
+      if (tailSpace >= 0 && tailSpace <= tailMax * 0.5) tail = tail.slice(tailSpace + 1);
+    }
+    return `${head.trimEnd().replace(/[;&|]+$/, '').trimEnd()} … ${tail.trimStart()}`;
+  }
+
+  function bgHoverTaskHtml(card, row, task) {
+    const tag = bgTaskStateTag(task);
+    const isCommand = task.kind !== 'subagent' && task.kind !== 'timer';
+    const cmd = isCommand
+      ? describeBgCommand(task.command)
+      : { folder: '', main: String(task.command || '').replace(/\s+/g, ' ').trim() };
+    const peek = S.getBgTaskPeek?.(row, task) || null;
+    const live = task.state === 'running';
+
+    let context = '';
+    if (task.kind === 'subagent') context = task.subagentType ? `Subagent · ${task.subagentType}` : 'Subagent';
+    else if (task.kind === 'timer') {
+      const mins = peek?.fireAt ? Math.ceil((peek.fireAt - Date.now()) / 60000) : 0;
+      context = live && peek?.fireAt ? (mins > 0 ? `Fires in ${mins < 60 ? `${mins}m` : spanText(mins * 60000)}` : 'Firing now') : 'Timer';
+    } else context = cmd.folder;
+
+    // The summary falls back to the command when the task has no description: say it once.
+    const summary = String(task.summary || '').replace(/\s+/g, ' ').trim();
+    const summaryStem = summary.replace(/(?:…|\.\.\.)$/, '');
+    const rawCommand = String(task.command || '').replace(/\s+/g, ' ').trim();
+    const summaryIsCommand = Boolean(summaryStem) && rawCommand.startsWith(summaryStem);
+    const headline = summaryIsCommand ? '' : summary || (cmd.main ? '' : String(task.id || ''));
+
+    // Two lines of the command box, measured from the card; a command the host already cut short (320 chars on the
+    // local state, 220 on the cloud copy) has no real ending to keep, so it is trimmed at the end instead.
+    const perLine = Math.max(24, Math.floor(((card.clientWidth || 300) - 24) / 6.1));
+    const budget = perLine * 2 - 4;
+    const cmdLen = String(task.command || '').length;
+    const cutShort = cmdLen === 220 || cmdLen >= 320;
+    const cmdText = !cmd.main
+      ? ''
+      : isCommand && !cutShort
+        ? middleEllipsis(cmd.main, budget)
+        : cmd.main.length > budget
+          ? `${cmd.main.slice(0, budget - 1).trimEnd()}…`
+          : cmd.main;
+
+    // No line is claimed when the host was not reached (peek.none): "No output yet" means the host said so. A command
+    // the host marked silent (S.getBgTaskSilence) shows it in the box, in amber, with why it counts as silent, as the
+    // VS Code card does; the box is drawn from the mark alone until the host answers.
+    let outHtml = '';
+    const sil = task.kind !== 'timer' ? S.getBgTaskSilence?.(task) || null : null;
+    const silWhy = sil?.why ? ` · ${sil.why}` : '';
+    const noun = task.kind === 'subagent' ? 'step' : 'output';
+    if (peek && !peek.none && peek.lastLine && task.kind !== 'timer') {
+      const age = peek.lastOutputAt ? shortSidebarAge(peek.lastOutputAt) : '';
+      const when = age ? (age === 'now' ? 'just now' : `${age} ago`) : '';
+      outHtml =
+        `<div class="bgc-out${sil ? ' is-silent' : ''}"><div class="bgc-out-label tabular">Last ${noun}${live && when ? ` · ${S.esc(when)}` : ''}${S.esc(silWhy)}</div>` +
+        `<div class="bgc-out-line">${S.esc(peek.lastLine)}</div></div>`;
+    } else if (sil) {
+      const label = peek && !peek.none && !peek.lastOutputAt ? `No ${noun} in ${sil.age}` : `Silent ${sil.age}`;
+      outHtml = `<div class="bgc-out is-empty is-silent"><div class="bgc-out-label tabular">${S.esc(label + silWhy)}</div></div>`;
+    } else if (peek && !peek.none && live && task.kind !== 'timer' && !peek.lastOutputAt) {
+      outHtml = `<div class="bgc-out is-empty"><div class="bgc-out-label">No ${noun} yet</div></div>`;
+    }
+
+    return (
+      `<div class="bgc-top"><span class="bgc-state ${tag.cls} tabular">${S.esc(tag.text)}</span>` +
+      (context ? `<span class="bgc-context">${S.esc(context)}</span>` : '') +
+      `</div>` +
+      (headline ? `<div class="bgc-expl">${S.esc(headline)}</div>` : '') +
+      (cmdText ? `<div class="bgc-cmd${isCommand ? ' is-shell' : ''}">${S.esc(cmdText)}</div>` : '') +
+      outHtml
+    );
+  }
+
+  // Several live tasks: one line each instead of the first standing in for all. A count the host reports beyond the
+  // tasks this page knows shows as "+N more".
+  function bgHoverListHtml(tasks, count) {
+    const shown = tasks.slice(0, 5);
+    const lines = shown
+      .map((task) => {
+        const started = toMs(task.startedAt);
+        const age = started ? shortSidebarAge(started) : '';
+        const icon = task.kind === 'subagent' ? S.UI_ICONS.subagent : task.kind === 'timer' ? S.UI_ICONS.timer : S.UI_ICONS.terminal;
+        // A summary that only repeats the command is replaced by the command without its leading cd / env lines.
+        const isCommand = task.kind !== 'subagent' && task.kind !== 'timer';
+        const summary = String(task.summary || '').replace(/\s+/g, ' ').trim();
+        const stem = summary.replace(/(?:…|\.\.\.)$/, '');
+        const rawCommand = String(task.command || '').replace(/\s+/g, ' ').trim();
+        const name =
+          (isCommand && (!summary || (stem && rawCommand.startsWith(stem))) ? describeBgCommand(task.command).main : summary) ||
+          rawCommand ||
+          String(task.id || '');
+        const sil = S.getBgTaskSilence?.(task) || null;
+        return (
+          `<div class="bgc-item${sil ? ' is-silent' : ''}"><span class="bgc-item-icon">${icon}</span>` +
+          `<span class="bgc-item-name">${S.esc(name)}</span>` +
+          (sil
+            ? `<span class="bgc-item-age is-silent tabular">silent ${S.esc(sil.age)}</span>`
+            : age
+              ? `<span class="bgc-item-age tabular">${S.esc(age === 'now' ? '<1m' : age)}</span>`
+              : '') +
+          `</div>`
+        );
+      })
+      .join('');
+    // "+N more" only under listed tasks: a count this page has no task list for is said by the state pill alone.
+    const more = shown.length ? count - shown.length : 0;
+    return (
+      `<div class="bgc-top"><span class="bgc-state ok tabular">${count} running</span></div>` +
+      (lines ? `<div class="bgc-items">${lines}</div>` : '') +
+      (more > 0 ? `<div class="bgc-more tabular">+${more} more</div>` : '')
+    );
+  }
+
+  function paintBgHoverCard() {
+    const card = S.$('ide-bg-hover-card');
+    const anchorEl = bgHoverCard?.anchor;
+    const sid = anchorEl?.dataset?.pinBgSession || '';
+    const row = sid ? (S.appState?.rows || []).find((x) => x && x.id === sid) : null;
+    if (!card || !row) return false;
+    // The card counts what the pill counts; once no live task is left there is nothing for it to show.
+    const info = getSessionRunningBgInfo(row);
+    if (!info) return false;
+    const { runningTasks } = S.getSessionBackgroundTasks(row, S.threadsCache[sid]);
+    const count = Math.max(info.count, runningTasks.length);
+    const wasHidden = card.hidden;
+    card.hidden = false;
+    const html =
+      count === 1 && runningTasks.length === 1 ? bgHoverTaskHtml(card, row, runningTasks[0]) : bgHoverListHtml(runningTasks, count);
+    if (wasHidden || bgHoverPaintedHtml !== html) {
+      bgHoverPaintedHtml = html;
+      card.innerHTML = html;
+    }
+    const rect = anchorEl.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const cardW = card.offsetWidth || 300;
+    const cardH = card.offsetHeight || 96;
+    const left = Math.round(Math.max(8, Math.min(rect.right - cardW, vw - cardW - 8)));
+    const below = rect.bottom + 6;
+    const top = below + cardH <= vh - 6 ? below : Math.max(6, rect.top - cardH - 6);
+    card.style.left = `${left}px`;
+    card.style.top = `${Math.round(top)}px`;
+    bgHoverCard.anchorTop = rect.top;
+    bgHoverCard.anchorLeft = rect.left;
+    return true;
+  }
+
   function isRowActivelyWorkedOn(r) {
     if (!r || !r.id || r.archived || r.draft) return false;
     if (S.isRowHostOffline?.(r)) return false;
@@ -2963,7 +3333,8 @@
     relMark = null,
     inChatCount = 0,
     hasDraft = false,
-    subMeta = null
+    subMeta = null,
+    hasEndPill = false
   ) {
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
@@ -3023,7 +3394,9 @@
         ${
           dotCls === 'working'
             ? `<button type="button" class="ide-row-act stop" data-sess-act="stop" data-id="${S.esc(r.id)}" data-micro-tip="Stop session" aria-label="Stop session">${S.UI_ICONS.stop}</button>`
-            : ''
+            : hasEndPill
+              ? '<span class="ide-row-act stop-slot" aria-hidden="true"></span>'
+              : ''
         }
         ${
           isOpenTab
@@ -3070,7 +3443,25 @@
     const bgSig = bgInfoSig(bgInfo);
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
-    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}`;
+    const neon = Boolean(
+      !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
+    );
+    const desk = S.isClaudeDesktopRow(r);
+    const relMark = getSessionReleaseMark(r);
+    const limMark = isArc ? null : getSessionLimitMark(r);
+    const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
+    const hitGroup =
+      qCur.length >= 3 &&
+      String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
+        ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
+        : null;
+    const inChatCount = Number(hitGroup?.matchCount || 0);
+    // A row with a pill after its title keeps the width of its hover buttons at rest (css .has-end-pill), so the
+    // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
+    const hasEndPill = Boolean(
+      qCnt > 0 || bgInfo || relMark || limMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+    );
+    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
     if (rowEl.getAttribute('role') !== 'button') rowEl.setAttribute('role', 'button');
     if (rowEl.getAttribute('tabindex') !== '0') rowEl.setAttribute('tabindex', '0');
@@ -3089,21 +3480,8 @@
       return;
     }
 
-    const neon = Boolean(
-      !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
-    );
-    const desk = S.isClaudeDesktopRow(r);
-    const relMark = getSessionReleaseMark(r);
     const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
-    const limMark = isArc ? null : getSessionLimitMark(r);
     const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
-    const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
-    const hitGroup =
-      qCur.length >= 3 &&
-      String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
-        ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
-        : null;
-    const inChatCount = Number(hitGroup?.matchCount || 0);
     const subSig = subMeta
       ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.orphanParentTitle || ''}`
       : '';
@@ -3125,7 +3503,8 @@
         relMark,
         inChatCount,
         hasDraft,
-        subMeta
+        subMeta,
+        hasEndPill
       );
     }
     syncRowDraftMark(rowEl, hasDraft);
@@ -5731,6 +6110,9 @@
     setSessionParent,
     setSmartFoldRemote,
     showSidebarHoverCard,
+    bindBgHoverCard,
+    hideBgHoverCard,
+    reconcileBgHoverCard,
     sortGroupsByOrder,
     stoppedSessionsById,
     submitAddAccountTray,

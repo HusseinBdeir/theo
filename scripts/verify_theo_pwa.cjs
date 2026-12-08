@@ -48,6 +48,7 @@ function startStaticServer(rootDir) {
     const srv = http.createServer((req, res) => {
       try {
         const u = new URL(req.url, 'http://127.0.0.1');
+        if (typeof srv.mockRequestLog === 'function' && u.pathname.startsWith('/api/')) srv.mockRequestLog(u.pathname);
         if (u.pathname === '/api/ping') {
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify({ ok: true, service: 'theo-mock-local', authRequired: false }));
@@ -305,6 +306,12 @@ function startStaticServer(rootDir) {
               })
             );
           });
+          return;
+        }
+        if (u.pathname === '/api/bg-task-log' && typeof srv.mockBgTaskLogHandler === 'function') {
+          const out = srv.mockBgTaskLogHandler(u.searchParams);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(out));
           return;
         }
         if (u.pathname === '/api/search-sessions' && typeof srv.mockSearchHandler === 'function') {
@@ -27751,7 +27758,7 @@ async function main() {
     // 29. Adversarial #73: silent-task cue (owner 2026-12-08). The host marks a running command whose log has said
     //     nothing for far longer than its own rhythm (row.bgTasks[].silentSince / silentGapSec, theo-hub store.js).
     //     Desktop: the row pill and the editor-tab pill turn amber and read "silent 25m" ("2 · silent 12m" with two
-    //     tasks), the tip says why, a hovered row folds the word and keeps the minutes, the Side agents row reads
+    //     tasks), the label says why, a hovered row keeps the pill whole, the Side agents row reads
     //     "silent 25m", an unmarked task stays green, and the minutes count up in place. Phone: the Sessions card pill
     //     and the Pulse task badge say it too, inside 12..378 px with no sideways overflow.
     {
@@ -27896,7 +27903,7 @@ async function main() {
             emerald,
             silentText: (silent?.textContent || '').trim(),
             silentColor: silent ? getComputedStyle(silent).color : '',
-            silentTip: silent?.getAttribute('data-micro-tip') || '',
+            silentTip: silent?.getAttribute('aria-label') || '',
             multiText: (multi?.textContent || '').trim(),
             multiSilent: Boolean(multi?.classList.contains('is-silent')),
             plainText: (plain?.textContent || '').trim(),
@@ -27914,8 +27921,8 @@ async function main() {
         })()`);
         assert.strictEqual(desk73.silentText, 'silent 25m', JSON.stringify(desk73));
         assert.strictEqual(desk73.silentColor, desk73.amber, `silent pill must be amber: ${JSON.stringify(desk73)}`);
-        assert.ok(/silent/.test(desk73.silentTip) && /longest gap before 3m/.test(desk73.silentTip), `tip says why: ${desk73.silentTip}`);
-        assert.ok(!/\d+m\b/.test(desk73.silentTip.replace('3m', '')), 'the tip carries no minutes count that could go stale');
+        assert.ok(/silent/.test(desk73.silentTip) && /longest gap before 3m/.test(desk73.silentTip), `label says why: ${desk73.silentTip}`);
+        assert.ok(!/\d+m\b/.test(desk73.silentTip.replace('3m', '')), 'the label carries no minutes count that could go stale');
         assert.ok(desk73.multiSilent && desk73.multiText === '2 · silent 12m', `two tasks: ${JSON.stringify(desk73)}`);
         assert.ok(!desk73.plainSilent && desk73.plainText === '1' && desk73.plainColor === desk73.emerald, `unmarked task stays green: ${JSON.stringify(desk73)}`);
         assert.ok(desk73.tabSilent && desk73.tabText === 'silent 25m', `editor tab pill: ${JSON.stringify(desk73)}`);
@@ -27928,7 +27935,8 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_SILENT_CUE_SHOT_DIR, 'silent-cue-desktop.png'), Buffer.from(shotDesk.data, 'base64'));
         }
 
-        // 2. A hovered row folds the word and keeps the minutes; the session name keeps its room.
+        // 2. A hovered row keeps the whole pill (2026-12-08): its hover slot is reserved at rest, so a pill that shrank
+        //    under the pointer would only slide out from under it and close its card.
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk73.hoverPt.x, y: desk73.hoverPt.y }, sessionId);
         await new Promise((r) => setTimeout(r, 150));
         const hover73 = await evalJs(`(() => {
@@ -27942,8 +27950,8 @@ async function main() {
           };
         })()`);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
-        assert.strictEqual(hover73.wordDisplay, 'none', `hovered row folds the word: ${JSON.stringify(hover73)}`);
-        assert.strictEqual(hover73.visibleText, '25m', `hovered row keeps the minutes: ${JSON.stringify(hover73)}`);
+        assert.notStrictEqual(hover73.wordDisplay, 'none', `hovered row keeps the word: ${JSON.stringify(hover73)}`);
+        assert.strictEqual(hover73.visibleText, 'silent 25m', `hovered row keeps the pill whole: ${JSON.stringify(hover73)}`);
 
         // 3. The minutes count up in place, without a new frame from the host.
         const tick73 = await evalJs(`(() => {
@@ -27998,10 +28006,371 @@ async function main() {
         assert.ok(pulse73.badges.some((b) => b.silent && b.text === 'Task · Silent 25m'), JSON.stringify(pulse73));
         assert.ok(pulse73.badges.some((b) => !b.silent && b.text === 'Task · Running'), JSON.stringify(pulse73));
         assert.ok(!pulse73.overflow, 'Pulse: no sideways overflow');
-        console.log('[PASS] Adversarial #73: Silent-task cue (amber "silent 25m" row/tab/Side agents pill, "2 · silent 12m", tip says why, hovered row keeps the minutes, minutes tick in place, phone card + Pulse badge in bounds) verified');
+        console.log('[PASS] Adversarial #73: Silent-task cue (amber "silent 25m" row/tab/Side agents pill, "2 · silent 12m", label says why, hovered row keeps the pill whole, minutes tick in place, phone card + Pulse badge in bounds) verified');
       } finally {
         srv.mockStatePayload = prevState73;
         srv.mockThreadHandler = prevThreadHandler73;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #74: background-task pill stays put on row hover, and its hover card (layout of the VS Code
+    // card: state + age, folder tag, summary, peeled command, last output asked with peek=1, several-task list)
+    // stays open across a row rebuild and closes when the pointer leaves.
+    // -------------------------------------------------------------------------
+    {
+      const prevState74 = srv.mockStatePayload;
+      const prevBgLog74 = srv.mockBgTaskLogHandler;
+      const now74 = Date.now();
+      const peekAsks74 = [];
+      const apiHits74 = [];
+      srv.mockRequestLog = (p) => apiHits74.push(p);
+      srv.mockBgTaskLogHandler = (params) => {
+        peekAsks74.push({ id: params.get('id'), taskId: params.get('taskId'), peek: params.get('peek') });
+        // An older host ignores peek and sends the log; a host that cannot answer says ok: false.
+        if (params.get('taskId') === 't74-old') return { ok: true, output: 'step 1\nframe 10%\rframe 90%\n' };
+        if (params.get('taskId') === 't74-gone') return { ok: false, error: 'Target device is offline' };
+        return {
+          ok: true,
+          sessionId: params.get('id'),
+          taskId: params.get('taskId'),
+          peek: { lastLine: 'waiting for the browser lock', lastOutputAt: Date.now() - 12 * 60000, fireAt: 0 }
+        };
+      };
+      const cmd74 = "cd C:\\Users\\hbdei\\bhfirms\\theo; $env:THEO_GATE='1'; node scripts/verify_theo_pwa.cjs";
+      const payload74 = {
+        generatedAt: now74,
+        device: { id: 'host-74', name: 'Workstation', role: 'host' },
+        devices: [{ id: 'host-74', name: 'Workstation', online: true, lastSeenAt: now74 }],
+        providers: {},
+        rows: [
+          {
+            id: 's74-one', provider: 'claude', title: 'Gate Runner Session', status: 'working', open: true, unread: false,
+            at: now74 - 60000, deviceId: 'host-74', bgRunningCount: 1,
+            bgTasks: [{ id: 't74-one', kind: 'task', state: 'running', summary: 'Run the PWA gate', command: cmd74, startedAt: now74 - 45 * 60000 }]
+          },
+          {
+            id: 's74-many', provider: 'antigravity', title: 'Many Tasks Session', status: 'working', open: false, unread: false,
+            at: now74 - 90000, deviceId: 'host-74', bgRunningCount: 3,
+            bgTasks: [
+              { id: 't74-a', kind: 'task', state: 'running', summary: 'Build the bundle', command: 'python build_vsix.py', startedAt: now74 - 5 * 60000 },
+              { id: 't74-b', kind: 'subagent', state: 'running', summary: 'Red-team review', subagentType: 'red-team-gate', startedAt: now74 - 3 * 60000 },
+              { id: 't74-c', kind: 'task', state: 'running', summary: '', command: 'cd C:\\repo; npm test', startedAt: now74 - 20000 }
+            ]
+          },
+          { id: 's74-plain', provider: 'claude', title: 'Plain Idle Session', status: 'idle', open: false, unread: false, at: now74 - 120000, deviceId: 'host-74' },
+          {
+            id: 's74-old', provider: 'claude', title: 'Older Host Session', status: 'idle', open: false, unread: false,
+            at: now74 - 150000, deviceId: 'host-74', bgRunningCount: 1,
+            bgTasks: [{ id: 't74-old', kind: 'task', state: 'running', summary: 'Train the model', command: 'python train.py', startedAt: now74 - 10 * 60000 }]
+          },
+          {
+            id: 's74-neon', provider: 'antigravity', title: 'Neon Fallback Session', status: 'idle', open: false, unread: false,
+            at: now74 - 155000, deviceId: 'host-74', neonWarning: true, model: 'Gemini 4 Neon'
+          },
+          {
+            id: 's74-gone', provider: 'claude', title: 'Unreachable Host Session', status: 'idle', open: false, unread: false,
+            at: now74 - 160000, deviceId: 'host-74', bgRunningCount: 1,
+            bgTasks: [{ id: 't74-gone', kind: 'task', state: 'running', summary: 'Sync the vault', command: 'python vault_sync.py', startedAt: now74 - 8 * 60000 }]
+          }
+        ],
+        groups: []
+      };
+      const pillCenter74 = (sel) => evalJs(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const r = el?.getBoundingClientRect();
+        return r && r.width > 0 ? { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2), left: r.left, right: r.right } : null;
+      })()`);
+      const rowPill74 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s74-one"] .ide-row-pill.bg-pill';
+      try {
+        srv.mockStatePayload = payload74;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await evalJs(`((snapJson, originUrl) => {
+          const snap = JSON.parse(snapJson);
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          Object.assign(prefs, {
+            theme: 'dark', themeUserSet: true, palette: 'graphite', activeTab: 'chat', desktopWorkbenchBootV92: true,
+            sidebarFilter: 'all', sidebarProvider: 'all', sidebarCollapsed: false, pinnedBgSessionId: '',
+            selectedThreadId: 's74-plain', customBridgeUrl: originUrl, openEditorTabs: ['s74-plain', 's74-one']
+          });
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          window.__p74OldPage = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(payload74))}, ${JSON.stringify(baseUrl)})`);
+        let ready74 = false;
+        for (let i = 0; i < 80 && !ready74; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          ready74 = await evalJs(`!window.__p74OldPage && document.readyState === 'complete' && Boolean(document.querySelector(${JSON.stringify(rowPill74)})) && Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s74-one"] .ide-row-pill.bg-pill'))`).catch(() => false);
+        }
+        assert.strictEqual(ready74, true, 'Adversarial #74 reload must render the task pill on the row and on the editor tab');
+
+        // 1. The pill keeps its place when the row turns to its hover look, and the age stays in the column of rows
+        // without a pill.
+        const rest74 = await evalJs(`(() => {
+          const pill = document.querySelector(${JSON.stringify(rowPill74)});
+          const row = pill.closest('.ide-tree-row');
+          const age = row.querySelector('.ide-tree-age');
+          const plainAge = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s74-plain"] .ide-tree-age');
+          return {
+            hasClass: row.classList.contains('has-end-pill'),
+            plainHasClass: Boolean(plainAge?.closest('.ide-tree-row')?.classList.contains('has-end-pill')),
+            pillTip: pill.getAttribute('data-micro-tip'),
+            pillLabel: pill.getAttribute('aria-label'),
+            ageRight: Math.round(age.getBoundingClientRect().right),
+            plainAgeRight: Math.round(plainAge.getBoundingClientRect().right),
+            ageText: age.textContent.trim()
+          };
+        })()`);
+        assert.strictEqual(rest74.hasClass, true, 'A row with a task pill carries .has-end-pill');
+        assert.strictEqual(rest74.plainHasClass, false, 'A row without a pill keeps its plain layout');
+        assert.strictEqual(rest74.pillTip, null, 'The task pill no longer carries the one-line micro tip');
+        assert.strictEqual(rest74.pillLabel, '1 live background task');
+        assert.ok(rest74.ageText.length > 0, 'The age still shows at rest');
+        assert.ok(Math.abs(rest74.ageRight - rest74.plainAgeRight) <= 1, `The age stays in the column of rows without a pill (${rest74.ageRight} vs ${rest74.plainAgeRight})`);
+        const before74 = await pillCenter74(rowPill74);
+        assert.ok(before74, 'The row pill has a hover box');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: before74.cx, y: before74.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const hovered74 = await evalJs(`(() => {
+          const pill = document.querySelector(${JSON.stringify(rowPill74)});
+          const r = pill.getBoundingClientRect();
+          const under = document.elementFromPoint(${before74.cx}, ${before74.cy});
+          const acts = pill.closest('.ide-tree-row').querySelector('.ide-tree-acts');
+          return {
+            left: r.left,
+            right: r.right,
+            underIsPill: Boolean(under?.closest?.('[data-pin-bg-session="s74-one"]')),
+            underIsStop: Boolean(under?.closest?.('.ide-row-act.stop')),
+            actsOpacity: getComputedStyle(acts).opacity,
+            ageShown: getComputedStyle(pill.closest('.ide-tree-row').querySelector('.ide-tree-age')).display !== 'none'
+          };
+        })()`);
+        assert.ok(Math.abs(hovered74.left - before74.left) < 0.5 && Math.abs(hovered74.right - before74.right) < 0.5, `The pill must not move when its row is hovered (${before74.left} -> ${hovered74.left})`);
+        assert.strictEqual(hovered74.underIsPill, true, 'The pointer that entered on the pill is still on the pill');
+        assert.strictEqual(hovered74.underIsStop, false, 'The pointer is never left on Stop');
+        assert.strictEqual(hovered74.actsOpacity, '1', 'The hover buttons show');
+        assert.strictEqual(hovered74.ageShown, false, 'The age gives its place to the buttons');
+
+        // 2. The card opens on the pill with the task's own content and the peeked last output.
+        let card74 = null;
+        let diag74 = null;
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          diag74 = await evalJs(`(() => {
+            const card = document.getElementById('ide-bg-hover-card');
+            return { exists: Boolean(card), hidden: card ? card.hidden : null, outBox: Boolean(card?.querySelector('.bgc-out')) };
+          })()`).catch((e) => String(e));
+          card74 = await evalJs(`(() => {
+            const card = document.getElementById('ide-bg-hover-card');
+            if (!card || card.hidden || !card.querySelector('.bgc-out-line')) return null;
+            const q = (s) => (card.querySelector(s)?.textContent || '').trim();
+            const r = card.getBoundingClientRect();
+            return {
+              state: q('.bgc-state'), context: q('.bgc-context'), expl: q('.bgc-expl'), cmd: q('.bgc-cmd'),
+              outLabel: q('.bgc-out-label'), outLine: q('.bgc-out-line'), text: card.textContent,
+              inView: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight,
+              microTipHidden: document.getElementById('ide-micro-tip')?.hidden !== false,
+              rowCardHidden: document.getElementById('ide-hover-card')?.hidden !== false
+            };
+          })()`);
+          if (card74) break;
+        }
+        assert.ok(card74, `Hovering the task pill opens #ide-bg-hover-card with a last-output box (${JSON.stringify(diag74)}; asks ${JSON.stringify(peekAsks74)}; api ${JSON.stringify([...new Set(apiHits74)])})`);
+        assert.ok(/^Running · 4[5-6]m$/.test(card74.state), `State pill reads Running · 45m (got ${card74.state})`);
+        assert.strictEqual(card74.context, 'theo', 'The folder of the leading cd is the context tag');
+        assert.strictEqual(card74.expl, 'Run the PWA gate', 'The summary shows once');
+        assert.strictEqual(card74.cmd, 'node scripts/verify_theo_pwa.cjs', 'The cd and env lines are peeled from the command');
+        assert.strictEqual(card74.outLabel, 'Last output · 12m ago');
+        assert.strictEqual(card74.outLine, 'waiting for the browser lock');
+        assert.ok(!/Background task|Session:|Click to inspect/.test(card74.text), 'No label, session line or click hint');
+        assert.strictEqual(card74.inView, true, 'The card stays inside the window');
+        assert.strictEqual(card74.microTipHidden && card74.rowCardHidden, true, 'No micro tip or row card over the task card');
+        assert.ok(peekAsks74.some((a) => a.id === 's74-one' && a.taskId === 't74-one' && a.peek === '1'), 'The last output was asked with peek=1');
+
+        // 3. A rebuilt row (new title, new pill element) under a still pointer keeps the card open.
+        const rebuilt74 = await evalJs(`(async () => {
+          const oldPill = document.querySelector(${JSON.stringify(rowPill74)});
+          const st = window.__theoTestWs.getState();
+          const row = st.rows.find((r) => r.id === 's74-one');
+          row.title = 'Gate Runner Session (renamed)';
+          window.__theoTestWs.renderSidebar();
+          await new Promise((r) => setTimeout(r, 80));
+          const newPill = document.querySelector(${JSON.stringify(rowPill74)});
+          const card = document.getElementById('ide-bg-hover-card');
+          return { replaced: Boolean(newPill) && newPill !== oldPill && !oldPill.isConnected, open: !card.hidden, state: (card.querySelector('.bgc-state')?.textContent || '').trim() };
+        })()`);
+        assert.strictEqual(rebuilt74.replaced, true, 'The row really was rebuilt');
+        assert.strictEqual(rebuilt74.open, true, 'The card stays open across the rebuild');
+        assert.ok(rebuilt74.state.startsWith('Running'), 'and keeps its content');
+
+        // 4. Leaving the pill closes the card.
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: before74.cx - 60, y: before74.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const left74 = await evalJs(`document.getElementById('ide-bg-hover-card').hidden`);
+        assert.strictEqual(left74, true, 'Leaving the pill closes the card');
+
+        const openCardOn74 = async (sid, needOut) => {
+          const pt = await pillCenter74(`#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${sid}"] .ide-row-pill.bg-pill`);
+          assert.ok(pt, `The ${sid} pill has a hover box`);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.cx, y: pt.cy }, sessionId);
+          let st = null;
+          for (let i = 0; i < 30; i++) {
+            await new Promise((r) => setTimeout(r, 50));
+            st = await evalJs(`(() => {
+              const card = document.getElementById('ide-bg-hover-card');
+              return {
+                open: Boolean(card && !card.hidden),
+                hasOut: Boolean(card?.querySelector('.bgc-out')),
+                outLabel: (card?.querySelector('.bgc-out-label')?.textContent || '').trim(),
+                outLine: (card?.querySelector('.bgc-out-line')?.textContent || '').trim()
+              };
+            })()`);
+            if (st.open && (!needOut || st.hasOut)) break;
+          }
+          return { pt, st };
+        };
+
+        // 4b. A scroll elsewhere leaves the card open; a scroll that moves its pill closes it.
+        await openCardOn74('s74-one', true);
+        const scroll74 = await evalJs(`(async () => {
+          const card = document.getElementById('ide-bg-hover-card');
+          (document.getElementById('chat-stream') || document.body).dispatchEvent(new Event('scroll'));
+          const openAfterOtherScroll = !card.hidden;
+          const tree = document.getElementById('ide-sidebar-tree');
+          const prevPad = tree.style.paddingTop;
+          tree.style.paddingTop = '40px';
+          tree.dispatchEvent(new Event('scroll'));
+          const hiddenAfterMove = card.hidden;
+          tree.style.paddingTop = prevPad;
+          return { openAfterOtherScroll, hiddenAfterMove };
+        })()`);
+        assert.strictEqual(scroll74.openAfterOtherScroll, true, 'A scroll that leaves the pill in place keeps the card');
+        assert.strictEqual(scroll74.hiddenAfterMove, true, 'A scroll that moves the pill closes the card');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 40));
+
+        // 4c. An older host ignores peek and sends the log: its last progress frame shows, with no age.
+        const old74 = await openCardOn74('s74-old', true);
+        assert.strictEqual(old74.st.outLine, 'frame 90%', `An older host's log gives the last progress frame (${JSON.stringify(old74.st)})`);
+        assert.strictEqual(old74.st.outLabel, 'Last output', 'No age is claimed without the host’s time');
+
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 40));
+
+        // 4d. An idle session with a pill (Neon here; a task pill already means a working session) starts working under
+        // a still pointer: Stop takes the place kept for it and the pill stays where the pointer is.
+        const neonSel74 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s74-neon"]';
+        const neonPt74 = await pillCenter74(`${neonSel74} .session-neon-pill`);
+        assert.ok(neonPt74, 'The Neon pill has a hover box');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: neonPt74.cx, y: neonPt74.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const flip74 = await evalJs(`(async () => {
+          const sel = ${JSON.stringify(neonSel74)};
+          const before = document.querySelector(sel + ' .session-neon-pill').getBoundingClientRect().left;
+          const hadSlot = Boolean(document.querySelector(sel + ' .ide-row-act.stop-slot'));
+          const hadStop = Boolean(document.querySelector(sel + ' .ide-row-act.stop'));
+          const st = window.__theoTestWs.getState();
+          const row = st.rows.find((r) => r.id === 's74-neon');
+          Object.assign(row, { status: 'working', dot: 'running', category: 'working' });
+          window.__theoTestWs.renderSidebar();
+          await new Promise((r) => setTimeout(r, 80));
+          // A render may scroll the tree (the selected row is kept in view), so the pill is probed where it now is.
+          const pr = document.querySelector(sel + ' .session-neon-pill').getBoundingClientRect();
+          const stopEl = document.querySelector(sel + ' .ide-row-act.stop');
+          const sr = stopEl ? stopEl.getBoundingClientRect() : null;
+          const under = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
+          return {
+            before,
+            after: pr.left,
+            hadSlot,
+            hadStop,
+            hasStop: Boolean(stopEl),
+            underIsPill: Boolean(under?.closest?.('.session-neon-pill')),
+            underIsStop: Boolean(sr && sr.left < pr.right && sr.right > pr.left),
+            underDesc: under ? under.tagName + '.' + String(under.className?.baseVal ?? under.className ?? '') : ''
+          };
+        })()`);
+        assert.strictEqual(flip74.hadSlot && !flip74.hadStop, true, `An idle row with a pill keeps an empty slot where Stop goes (${JSON.stringify(flip74)})`);
+        assert.strictEqual(flip74.hasStop, true, 'The working row shows Stop');
+        assert.ok(Math.abs(flip74.after - flip74.before) < 0.5, `The pill stays put when its session starts working (${flip74.before} -> ${flip74.after})`);
+        assert.strictEqual(flip74.underIsPill && !flip74.underIsStop, true, `The pill keeps its own place and Stop never overlaps it (${JSON.stringify(flip74)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 40));
+
+        // 4e. A host that cannot answer: the card opens without an output box (no "No output yet" on its behalf).
+        const gone74 = await openCardOn74('s74-gone', false);
+        await new Promise((r) => setTimeout(r, 400));
+        const goneOut74 = await evalJs(`Boolean(document.getElementById('ide-bg-hover-card').querySelector('.bgc-out'))`);
+        assert.strictEqual(gone74.st.open, true, 'The card opens for a task whose host cannot answer');
+        assert.strictEqual(goneOut74, false, 'and shows no output box');
+        assert.ok(peekAsks74.some((a) => a.taskId === 't74-gone'), 'The host was asked');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 40));
+
+        // 5. Several live tasks: one line each with its age.
+        const many74 = await pillCenter74('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s74-many"] .ide-row-pill.bg-pill');
+        assert.ok(many74, 'The several-task pill has a hover box');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: many74.cx, y: many74.cy }, sessionId);
+        let list74 = null;
+        for (let i = 0; i < 20 && !list74; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          list74 = await evalJs(`(() => {
+            const card = document.getElementById('ide-bg-hover-card');
+            if (!card || card.hidden) return null;
+            return {
+              state: (card.querySelector('.bgc-state')?.textContent || '').trim(),
+              names: [...card.querySelectorAll('.bgc-item-name')].map((el) => el.textContent.trim()),
+              ages: [...card.querySelectorAll('.bgc-item-age')].map((el) => el.textContent.trim())
+            };
+          })()`);
+        }
+        assert.ok(list74, 'The several-task card opens');
+        assert.strictEqual(list74.state, '3 running');
+        assert.deepStrictEqual(list74.names, ['npm test', 'Red-team review', 'Build the bundle'], 'One line per task, newest first; a task with no summary shows its command without the cd');
+        assert.deepStrictEqual(list74.ages, ['<1m', '3m', '5m']);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await new Promise((r) => setTimeout(r, 40));
+
+        // 6. The editor-tab pill opens the same card; Escape closes it.
+        const tab74 = await pillCenter74('#ide-editor-tabs [data-editor-tab-id="s74-one"] .ide-row-pill.bg-pill');
+        assert.ok(tab74, 'The editor-tab pill has a hover box');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tab74.cx, y: tab74.cy }, sessionId);
+        let tabCard74 = false;
+        for (let i = 0; i < 20 && !tabCard74; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          tabCard74 = await evalJs(`(() => { const c = document.getElementById('ide-bg-hover-card'); return Boolean(c && !c.hidden && /Running/.test(c.textContent)); })()`);
+        }
+        assert.strictEqual(tabCard74, true, 'Hovering the editor-tab pill opens the card');
+        // Moving inside the pill (count to icon) must not bring up the tab's own tip over the card.
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(tab74.left + 3), y: tab74.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 180));
+        const tabTip74 = await evalJs(`(() => ({ tipHidden: document.getElementById('ide-micro-tip')?.hidden !== false, cardOpen: !document.getElementById('ide-bg-hover-card').hidden }))()`);
+        assert.strictEqual(tabTip74.tipHidden, true, 'The tab tip stays hidden while the pointer is on its task pill');
+        assert.strictEqual(tabTip74.cardOpen, true, 'and the card stays open');
+        const esc74 = await evalJs(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          return document.getElementById('ide-bg-hover-card').hidden;
+        })()`);
+        assert.strictEqual(esc74, true, 'Escape closes the card');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+
+        console.log('[PASS] Adversarial #74: Task pill stays put on row hover and on an idle-to-working flip (Stop place kept, age column kept); its hover card (Running · 45m, folder tag, summary, peeled command, last output via peek=1, older-host log line, no box for an unreachable host, several-task list, tab pill without the tab tip) survives a row rebuild and closes on leave, Escape or a scroll that moves the pill');
+      } finally {
+        srv.mockStatePayload = prevState74;
+        srv.mockBgTaskLogHandler = prevBgLog74;
+        srv.mockRequestLog = null;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}

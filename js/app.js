@@ -3539,6 +3539,7 @@
   }
 
   function reconcileIdeMicroTip() {
+    S.reconcileBgHoverCard?.();
     if (
       (ideMicroTipAnchor && isIdeMicroTipTargetHiddenOrDetached(ideMicroTipAnchor)) ||
       (ideMicroTipPendingAnchor && isIdeMicroTipTargetHiddenOrDetached(ideMicroTipPendingAnchor))
@@ -3600,6 +3601,7 @@
       sidebarHoverTimer = null;
     }
     hideIdeMicroTip();
+    S.hideBgHoverCard?.();
     const palPop = $('theme-palette-popover');
     if (palPop) palPop.hidden = true;
     $('btn-palette-picker')?.setAttribute('aria-expanded', 'false');
@@ -7498,7 +7500,7 @@
       });
       sideTree.addEventListener('pointerover', (e) => {
         if (isPinLocked() || e.pointerType === 'touch') return;
-        const microTarget = e.target.closest?.('[data-micro-tip]');
+        const microTarget = e.target.closest?.('[data-micro-tip], [data-pin-bg-session]');
         if (microTarget) {
           if (sidebarHoverTimer) {
             clearTimeout(sidebarHoverTimer);
@@ -7542,7 +7544,7 @@
     }
 
     document.addEventListener('pointerover', (e) => {
-      if (isPinLocked() || e.pointerType === 'touch') return;
+      if (isPinLocked() || e.pointerType === 'touch' || e.target.closest?.('[data-pin-bg-session]')) return;
       const microEl = e.target.closest?.('[data-micro-tip]');
       if (!microEl) return;
       if (microEl === ideMicroTipAnchor || microEl === ideMicroTipPendingAnchor) return;
@@ -7559,6 +7561,7 @@
     });
     document.addEventListener('pointerdown', hideIdeMicroTip, true);
     document.addEventListener('scroll', hideIdeMicroTip, true);
+    S.bindBgHoverCard();
     document.addEventListener('focusin', (e) => {
       const microEl = e.target?.closest?.('[data-micro-tip]');
       if (microEl && e.target.matches?.(':focus-visible')) {

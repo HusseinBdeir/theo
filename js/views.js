@@ -1026,6 +1026,122 @@
     return S.bgTaskLogsCache.get(cacheKey) || '';
   }
 
+  // The task hover card's last output line and its time (or when a timer is due), asked of the host on hover only and
+  // kept a few seconds; none of it rides in the synced state. A host that was not reached answers `none`, so the card
+  // never claims "No output yet" on its behalf. An older host ignores `peek` and sends the log: its last line is used.
+  const bgTaskPeeks = new Map();
+  const BG_PEEK_FRESH_MS = 4000;
+
+  function lastBgLogLine(text) {
+    const lines = String(text || '')
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      .split('\n')
+      .map((l) => l.split('\r').filter((part) => part.trim()).pop() || '')
+      .map((l) => l.replace(/[\x00-\x08\x0b-\x1f]/g, '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    return (lines.pop() || '').slice(0, 240);
+  }
+
+  function readBgPeekAnswer(data) {
+    // A host that does not hold the task (found: false) has nothing to say about it: not "No output yet".
+    if (!data || data.ok === false || data.found === false) return null;
+    if (data.peek && typeof data.peek === 'object') {
+      return {
+        lastLine: String(data.peek.lastLine || '').slice(0, 240),
+        lastOutputAt: Number(data.peek.lastOutputAt || 0),
+        fireAt: Number(data.peek.fireAt || 0)
+      };
+    }
+    if (typeof data.output === 'string') {
+      // An older host may hand back the raw tail of a transcript: a JSON fragment is no output line.
+      const line = lastBgLogLine(data.output);
+      if (/^\{|^\[\{/.test(line) || /"[\w-]+"\s*:/.test(line)) return null;
+      return { lastLine: line, lastOutputAt: 0, fireAt: 0 };
+    }
+    return null;
+  }
+
+  async function requestBgTaskPeek(row, taskId, provider) {
+    const targetDeviceId = row.deviceId || '';
+    const isRemote = Boolean(targetDeviceId && S.localWsDevice?.id && targetDeviceId !== S.localWsDevice.id);
+    // Same base rule as a thread load (transport.js): the live local bridge, or a test harness's mock bridge.
+    const allowMock = Boolean(window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS);
+    const localBase = isRemote
+      ? ''
+      : S.connMode === 'local' && S.localBridgeBase
+        ? S.localBridgeBase
+        : allowMock && S.prefs?.customBridgeUrl
+          ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
+          : '';
+    if (localBase) {
+      try {
+        const q = `id=${encodeURIComponent(row.id)}&taskId=${encodeURIComponent(taskId)}&provider=${encodeURIComponent(provider)}&peek=1`;
+        const res = await S.authFetchLocal(`${localBase}/api/bg-task-log?${q}`, {
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined
+        });
+        if (res.ok) {
+          const ans = readBgPeekAnswer(await res.json());
+          if (ans) return ans;
+        }
+      } catch {}
+    }
+    if (!S.isHeadlessBrowser && S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1) {
+      try {
+        const rpcOut = await S.sendWsRpc(
+          S.edgeWs,
+          { type: 'rpc_cmd', targetDeviceId, cmd: { type: 'getBgTaskLog', id: row.id, taskId, provider, peek: true } },
+          6500
+        );
+        return readBgPeekAnswer(rpcOut?.result || rpcOut);
+      } catch {}
+    }
+    return null;
+  }
+
+  function getBgTaskPeek(row, task) {
+    if (!row?.id || !task?.id) return null;
+    const key = `${row.id}:${task.id}`;
+    const now = Date.now();
+    let peek = bgTaskPeeks.get(key);
+    // An answer taken while the task ran is not its last word once it has finished or failed.
+    const stateChanged = Boolean(peek && peek.at) && peek.state !== task.state;
+    const stale = !peek || !peek.at || stateChanged || (task.state === 'running' && now - peek.at > BG_PEEK_FRESH_MS);
+    // One question at a time per task: a slow host (a peer PC through the relay) is not asked again until it answers,
+    // the task changes state, or 7 s pass.
+    const inFlight = Boolean(peek?.pending) && peek.reqState === task.state && now - Number(peek.reqAt || 0) < 7000;
+    if (stale && !inFlight) {
+      if (!peek) {
+        peek = { at: 0 };
+        if (bgTaskPeeks.size >= 80) bgTaskPeeks.delete(bgTaskPeeks.keys().next().value);
+        bgTaskPeeks.set(key, peek);
+      }
+      const reqAt = now;
+      const reqState = task.state;
+      peek.reqAt = reqAt;
+      peek.reqState = reqState;
+      peek.pending = true;
+      requestBgTaskPeek(row, task.id, row.provider === 'claude' ? 'claude' : 'antigravity').then((ans) => {
+        const cur = bgTaskPeeks.get(key);
+        if (!cur) return;
+        if (cur.reqAt === reqAt) cur.pending = false;
+        // A late answer still counts unless a newer one is already in.
+        if (Number(cur.answeredReqAt || 0) > reqAt) return;
+        Object.assign(cur, {
+          answeredReqAt: reqAt,
+          state: reqState,
+          at: Date.now(),
+          none: !ans,
+          lastLine: ans?.lastLine || '',
+          lastOutputAt: ans?.lastOutputAt || 0,
+          fireAt: ans?.fireAt || 0
+        });
+        S.reconcileBgHoverCard?.();
+      }).catch(() => {});
+    }
+    return peek && peek.at ? peek : null;
+  }
+
   async function cancelSingleBgTask(sessionId, taskId, provider = '') {
     if (!sessionId || !taskId) return;
     const now = Date.now();
@@ -3611,6 +3727,7 @@
     closeCommandPalette,
     closeNotifModal,
     fetchBgTaskLiveLog,
+    getBgTaskPeek,
     formatGitDiffHtml,
     getBgKindLabel,
     getBgStateBadgeInfo,
