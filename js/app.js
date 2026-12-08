@@ -2377,7 +2377,7 @@
         const isQ = a.kind === 'question' || /question/i.test(String(a.toolName || ''));
         next.unshift({
           id: tag,
-          tag,
+          tag, kind: isQ ? 'question' : 'approval', // the Alerts panel shows an approval's body (a command) verbatim
           title: isQ
             ? `❓ Question · ${a.title || 'Session'}`
             : `⚡ Approval Needed · ${a.title || 'Session'}`,

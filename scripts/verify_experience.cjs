@@ -368,6 +368,12 @@ function buildWorkbenchFixture(now = Date.now()) {
         role: 'assistant',
         createdAt: new Date(now - 30000).toISOString(),
         text: richAssistantMarkdown,
+        // Phase 4: thought titles and the summary preview go through the excerpt path; the last thought ends on a
+        // fence line, which must not preview as literal backticks.
+        thoughtBlocks: [
+          { text: 'Check `user_id` in **auth_service.py** before the tab audit.', durationSec: 2 },
+          { text: 'Compare the tab widths:\n```js\nconst minTab = 96;\n```', durationSec: 3 }
+        ],
         toolCalls: [
           {
             name: 'read_file',
@@ -646,6 +652,7 @@ function buildPageMeasurementExpr() {
     };
     document.querySelectorAll(proseSel).forEach((el, i) => checkElementTextForMarkers(el, 'prose-' + i));
     const qContainers = [
+      ...document.querySelectorAll('#chat-stream .vs-thought-preview, #chat-stream .vs-thought-step-meta, #chat-stream .vs-checkpoint-topic, #chat-stream .vs-live-thought-sub'),
       ...document.querySelectorAll('#ide-sidebar-questions .sb-q-text, #ide-sidebar-questions .sb-q-opt, #ide-sidebar-approvals .ide-appr-title, #chat-question-dock .q-dock-prompt, #chat-question-dock .q-dock-opt, #chat-stream .vs-q-prompt, #chat-stream .vs-q-opt-text, #ide-inbox-detail .vs-q-prompt, #ide-inbox-detail .vs-q-opt-text, #ide-inbox-list .ide-inbox-item-prompt')
     ];
     qContainers.forEach((el, i) => checkElementTextForMarkers(el, 'q-' + i));
@@ -799,7 +806,7 @@ async function waitForHighlight(cdp, sessionId, timeoutMs = 2500) {
       .send(
         'Runtime.evaluate',
         {
-          expression: `Boolean(document.querySelector('#chat-stream .md-code-block[data-code-lang="javascript"] code.is-hl'))`,
+          expression: `Boolean(document.querySelector('#chat-stream .turn-text .md-code-block[data-code-lang="javascript"] code.is-hl'))`,
           returnByValue: true
         },
         sessionId
@@ -938,7 +945,7 @@ async function checkIdleGuard({ cdp, sessionId, baseUrl, fixture }) {
     return c ? { pending: c.hasAttribute('data-hl'), spans: c.querySelectorAll('span').length, coloured: c.classList.contains('is-hl'), text: c.textContent } : null;
   })()`;
   const waitColoured = async (tag) => {
-    for (let k = 0; k < 15; k++) {
+    for (let k = 0; k < 20; k++) {
       await sleep(120);
       const s = await evalValue(state(tag));
       if (s && s.coloured && s.spans > 0) return s;
@@ -972,6 +979,19 @@ async function checkIdleGuard({ cdp, sessionId, baseUrl, fixture }) {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
   await evalValue(`(() => { getSelection().removeAllRanges(); window.__theoHighlight.scheduleIdle(); return true; })()`);
   out.pressAfter = await waitColoured('press');
+
+  // (2b) A press in the <pre> padding (right of a short line: the target is the <pre>, not the <code>) holds it too.
+  await evalValue(`(() => { ${addBlock('pad', 'x = 1 // pad')}; return true; })()`);
+  const padPt = await evalValue(`(() => { const r = document.querySelector('#p4-guard-pad pre').getBoundingClientRect(); return { x: Math.round(r.right - 6), y: Math.round(r.top + r.height / 2) }; })()`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: padPt.x, y: padPt.y }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: padPt.x, y: padPt.y, button: 'left', clickCount: 1 }, sessionId);
+  await evalValue(`(() => { window.__theoHighlight.scheduleIdle(); return true; })()`);
+  await sleep(1200);
+  out.padHeld = await evalValue(state('pad'));
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: padPt.x, y: padPt.y, button: 'left', clickCount: 1 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await evalValue(`(() => { getSelection().removeAllRanges(); return true; })()`);
+  out.padAfter = await waitColoured('pad');
 
   // (3) A find mark inside the block holds it plain; unwrapped, the block is coloured.
   await evalValue(`(() => {
@@ -1061,7 +1081,7 @@ async function checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture }) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
-  const blockSel = '#chat-stream .md-code-block[data-code-lang="javascript"] code';
+  const blockSel = '#chat-stream .turn-text .md-code-block[data-code-lang="javascript"] code';
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 2, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70 }, sessionId);
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 2, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70 }, sessionId);
   await sleep(150);
@@ -1092,7 +1112,9 @@ async function checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture }) {
 
 // Phase 4 red-team round 2: an approval's command is shown exactly as it will run, in the Inbox card and its list row
 // (markdown escapes and _ / __ emphasis must never touch a backslash, "*" or "__" in a command or path).
-const APPROVAL_DETAIL = 'Remove-Item .\\dist\\* -Recurse -Force; del C:\\logs\\*.log; rm -rf __pycache__ C:\\Users\\me\\_archive';
+// Two lines: a second command on its own line must read as a second line (round 4).
+const APPROVAL_DETAIL = 'Remove-Item .\\dist\\* -Recurse -Force; del C:\\logs\\*.log\nrm -rf __pycache__ C:\\Users\\me\\_archive';
+const APPROVAL_DETAIL_ONE_LINE = APPROVAL_DETAIL.replace('\n', ' \u21B5 ');
 async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
   payload.state.approvals.push({
@@ -1123,7 +1145,7 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   await sleep(200);
   const inbox = await ev(`(() => ({
     row: (document.querySelector('#ide-inbox-list [data-inbox-select="a:wb-app-verbatim"] .ide-inbox-item-prompt')?.textContent || '').trim(),
-    card: (document.querySelector('#ide-inbox-detail .ide-inbox-approval .approval-detail')?.textContent || '').trim(),
+    card: (document.querySelector('#ide-inbox-detail .ide-inbox-approval .approval-detail')?.innerText || '').trim(),
     styled: document.querySelectorAll('#ide-inbox-detail .ide-inbox-approval strong, #ide-inbox-detail .ide-inbox-approval em').length
   }))()`);
   // The notifications panel: an approval's entry body is the command, verbatim.
@@ -1139,7 +1161,7 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     b.click();
     b.remove();
     const row = document.querySelector('#notif-modal-body [data-notif-open="theo-app-wb-app-verbatim"] .notif-item-sub');
-    const text = (row?.textContent || '').trim();
+    const text = (row?.innerText || '').trim();
     const modal = document.getElementById('notif-modal');
     if (modal) modal.hidden = true;
     return text;
@@ -1488,6 +1510,8 @@ async function runExperienceGate(opts = {}) {
     assert.ok(guard.selAfter && guard.selAfter.coloured && guard.selAfter.spans > 0, `Phase 4 idle guard: a freed block must be coloured (got ${JSON.stringify(guard.selAfter)})`);
     assert.ok(guard.pressHeld && guard.pressHeld.pending && guard.pressHeld.spans === 0, `Phase 4 idle guard: a pressed block must stay plain (got ${JSON.stringify(guard.pressHeld)})`);
     assert.ok(guard.pressAfter && guard.pressAfter.coloured, `Phase 4 idle guard: a released block must be coloured (got ${JSON.stringify(guard.pressAfter)})`);
+    assert.ok(guard.padHeld && guard.padHeld.pending && guard.padHeld.spans === 0, `Phase 4 idle guard: a press in the block's padding must hold it plain (got ${JSON.stringify(guard.padHeld)})`);
+    assert.ok(guard.padAfter && guard.padAfter.coloured, `Phase 4 idle guard: released from a padding press, the block must be coloured (got ${JSON.stringify(guard.padAfter)})`);
     assert.ok(guard.markHeld && guard.markHeld.pending && guard.markHeld.spans === 0, `Phase 4 idle guard: a block holding a find mark must stay plain (got ${JSON.stringify(guard.markHeld)})`);
     assert.ok(guard.markAfter && guard.markAfter.coloured, `Phase 4 idle guard: a block whose mark is gone must be coloured (got ${JSON.stringify(guard.markAfter)})`);
     assert.ok(
@@ -1508,10 +1532,10 @@ async function runExperienceGate(opts = {}) {
     const verbatim = await checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture });
     assert.ok(
       verbatim.card === APPROVAL_DETAIL &&
-        verbatim.row === APPROVAL_DETAIL &&
+        verbatim.row === APPROVAL_DETAIL_ONE_LINE &&
         verbatim.styled === 0 &&
         verbatim.notif === APPROVAL_DETAIL &&
-        APPROVAL_DETAIL.startsWith(verbatim.home.replace(/…$/, '')) &&
+        APPROVAL_DETAIL_ONE_LINE.startsWith(verbatim.home.replace(/…$/, '')) &&
         verbatim.home.length > 40,
       `Phase 4: an approval's command must be shown verbatim (card "${verbatim.card}", row "${verbatim.row}", alerts "${verbatim.notif}", home "${verbatim.home}", styled ${verbatim.styled})`
     );

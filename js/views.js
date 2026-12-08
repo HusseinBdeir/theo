@@ -52,10 +52,11 @@
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
                   ${
-                    // A reply's words through the excerpt path; an approval's body is the command it runs, verbatim.
+                    // A reply's or a question's words through the excerpt path; an approval's body is the command it
+                    // runs, verbatim with its line breaks.
                     it.body
-                      ? String(it.tag || it.id || '').startsWith('theo-app-')
-                        ? `<div class="notif-item-sub mono">${S.esc(String(it.body).slice(0, 600))}</div>`
+                      ? String(it.tag || it.id || '').startsWith('theo-app-') && it.kind !== 'question'
+                        ? `<div class="notif-item-sub mono approval-verbatim">${S.esc(String(it.body).slice(0, 600))}</div>`
                         : `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>`
                       : ''
                   }
@@ -3529,7 +3530,7 @@
             const excerpt = it.kind === 'waiting'
               ? S.esc(it.prompt || 'Waiting for your reply')
               : it.kind === 'approval'
-                ? `<span class="mono">${S.esc((() => { const t = String(it.prompt || '').replace(/\s+/g, ' ').trim(); return t.length > 140 ? `${t.slice(0, 139).trimEnd()}…` : t; })())}</span>`
+                ? `<span class="mono">${S.esc((() => { const t = String(it.prompt || '').replace(/\r?\n/g, ' ↵ ').replace(/[ \t\r]+/g, ' ').trim(); return t.length > 140 ? `${t.slice(0, 139).trimEnd()}…` : t; })())}</span>`
                 : S.formatMarkdownExcerpt(it.prompt, { max: 140 });
             return DP.setOuterHtml(
               el,

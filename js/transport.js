@@ -2261,10 +2261,14 @@
             .split(/\n+/)
             .filter(Boolean)
             .pop() || '';
-          // Same excerpt path as the finished card (marks rendered, names like user_id kept).
+          // Same excerpt path as the finished card (marks rendered, names like user_id kept); never swapped under a
+          // press held on the card's summary (the newest preview runs on release).
           const prevHtml = S.formatMarkdownExcerpt ? S.formatMarkdownExcerpt(lastLine, { max: 96 }) : S.esc(lastLine.slice(0, 96));
-          if (S.domPatch?.setHtml) S.domPatch.setHtml(thinkPrev, prevHtml);
-          else thinkPrev.textContent = lastLine.slice(0, 96);
+          if (S.domPatch?.setHtml && S.domPatch.runWhenPointerFree) {
+            S.domPatch.runWhenPointerFree(thinkPrev.closest('summary') || thinkPrev, 'stream-think-preview', () => S.domPatch.setHtml(thinkPrev, prevHtml));
+          } else {
+            thinkPrev.textContent = lastLine.slice(0, 96);
+          }
         }
       } else {
         thinkWrap.hidden = true;

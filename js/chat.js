@@ -1446,7 +1446,18 @@
     return firstLine.split(/(?<=[.!?])\s+|\s+—\s+|\s+-\s+/)[0] || firstLine;
   }
 
+  // Plain one-line label for surfaces that print text (the Inspector outline and split watch), as before Phase 4.
   function cleanCheckpointPreview(rawText) {
+    const s = checkpointPreviewSource(rawText)
+      .replace(/[*`#_>]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return !s || s.length < 3 ? 'Context compacted' : s.slice(0, 76);
+  }
+
+  // The checkpoint summary without its boilerplate, still markdown: the chat divider draws it through
+  // formatMarkdownExcerpt.
+  function checkpointPreviewSource(rawText) {
     let s = String(rawText || '').trim();
     if (!s) return 'Context compacted';
     s = s
@@ -3555,7 +3566,7 @@
           if (m.role === 'checkpoint') {
             const cpKey = `${turnIdKey}:checkpoint`;
             const isCpOpen = Boolean(savedOpenMap && savedOpenMap.get(cpKey) === true);
-            const cpPreview = cleanCheckpointPreview(m.text);
+            const cpPreview = checkpointPreviewSource(m.text);
             return `
               <details class="vs-checkpoint-divider" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-chat-detail-key="${S.esc(cpKey)}" data-rendered-open="${isCpOpen ? '1' : '0'}"${isCpOpen ? ' open' : ''}>
                 <summary class="vs-checkpoint-summary">
@@ -5224,6 +5235,8 @@
     for (const raw of src.split('\n')) {
       let line = raw.trim();
       if (!line) continue;
+      // A fence line left unpaired (a cut excerpt, a thought that ends on one) is code syntax, not text.
+      if (/^(?:`{3,}|~{3,})/.test(line)) continue;
       while (line.charCodeAt(0) === 62) line = line.slice(1).trimStart();
       if (line.charCodeAt(0) === 35) {
         let k = 0;

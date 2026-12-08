@@ -4747,9 +4747,12 @@
     waiting: 'Waiting for reply'
   };
 
-  // A one-line cut of text that must not be reformatted (a command, a path).
+  // A one-line cut of text that must not be reformatted (a command, a path); a line break shows as " ↵ ".
   function clipVerbatim(text, max) {
-    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    const s = String(text || '')
+      .replace(/\r?\n/g, ' ↵ ')
+      .replace(/[ \t\r]+/g, ' ')
+      .trim();
     return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
   }
 

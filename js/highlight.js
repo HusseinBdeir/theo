@@ -1151,7 +1151,9 @@
         const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
         if (sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.containsNode(el, true)) return true;
       } catch {}
-      if (S.domPatch?.isPointerHeldWithin?.(el)) return true;
+      // The whole block counts (a press in the <pre> padding or right of a short line targets the <pre>).
+      const block = (typeof el.closest === 'function' && el.closest('.md-code-block')) || el;
+      if (S.domPatch?.isPointerHeldWithin?.(block)) return true;
       return Boolean(el.querySelector('mark'));
     }
 
@@ -1207,6 +1209,7 @@
       el.classList.add('is-hl');
       el.setAttribute('data-hl-fam', family);
       el.__hlKey = key;
+      el.__hlLen = code.length;
       touchRecent(key);
       stats.patched++;
       return true;
@@ -1215,6 +1218,24 @@
     // A block held busy (selection, press, find mark) is retried on its own timer, so a new block drawn meanwhile
     // is not kept waiting behind it.
     let busyTimer = 0;
+    let busyDelay = 900;
+    // A block waits only as long as it is busy: a cleared selection or a released press wakes the pass at once.
+    function wakeBusy() {
+      if (!busyTimer) return;
+      clearTimeout(busyTimer);
+      busyTimer = 0;
+      busyDelay = 900;
+      scheduleIdle();
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('selectionchange', () => {
+        if (!busyTimer) return;
+        const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+        if (!sel || sel.isCollapsed) wakeBusy();
+      });
+      document.addEventListener('pointerup', () => setTimeout(wakeBusy, 0), true);
+      document.addEventListener('pointercancel', () => setTimeout(wakeBusy, 0), true);
+    }
     const PASS_BUDGET_MS = 12;
     function runIdlePass(deadline) {
       const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -1230,7 +1251,12 @@
       // Blocks already coloured and near the screen stay among the recent ones, so a redraw keeps them coloured. The
       // key is kept on the element, so a long block's text is read once per drawing, not on every pass.
       for (const el of nearColoured) {
-        if (!el.__hlKey) el.__hlKey = cacheKey(el.getAttribute('data-hl-fam') || '', el.textContent || '');
+        // A morph-patched surface can reuse the element for other code: a new length means a new key.
+        const text = el.textContent || '';
+        if (!el.__hlKey || el.__hlLen !== text.length) {
+          el.__hlKey = cacheKey(el.getAttribute('data-hl-fam') || '', text);
+          el.__hlLen = text.length;
+        }
         touchRecent(el.__hlKey);
       }
       for (const el of pendingEls) {
@@ -1248,11 +1274,14 @@
         did++;
       }
       pendingOutOfView = outOfView;
+      // A block that stays busy is retried less and less often (900 ms doubling to 8 s); free again, it restarts.
+      if (!deferred) busyDelay = 900;
       if (deferred && !busyTimer) {
         busyTimer = setTimeout(() => {
           busyTimer = 0;
           scheduleIdle();
-        }, 900);
+        }, busyDelay);
+        busyDelay = Math.min(8000, busyDelay * 2);
       }
     }
 
