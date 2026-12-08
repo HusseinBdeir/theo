@@ -38,10 +38,15 @@
 
     function morphAttributes(from, to) {
       const isDetails = from.tagName === 'DETAILS';
+      const syncDetailsOpen =
+        isDetails &&
+        from.hasAttribute('data-rendered-open') &&
+        to.hasAttribute('data-rendered-open') &&
+        from.getAttribute('data-rendered-open') !== to.getAttribute('data-rendered-open');
       const toAttrs = to.attributes;
       for (let i = 0; i < toAttrs.length; i++) {
         const { name, value } = toAttrs[i];
-        // A <details> keeps the open state the reader gave it; the markup only decides it when the node is new.
+        // A <details> keeps the open state the reader gave it unless the app's own rendered-open state intentionally transitioned.
         if (isDetails && name === 'open') continue;
         if (from.getAttribute(name) !== value) from.setAttribute(name, value);
       }
@@ -52,6 +57,10 @@
         // The key a keyed patch stamped on a node stays: markup for a list item does not repeat it.
         if (name === KEY_ATTR) continue;
         if (!to.hasAttribute(name)) from.removeAttribute(name);
+      }
+      if (syncDetailsOpen) {
+        if (to.hasAttribute('open')) from.setAttribute('open', '');
+        else from.removeAttribute('open');
       }
     }
 
@@ -74,10 +83,33 @@
 
     function morphNode(from, to) {
       if (from.nodeType === 3 || from.nodeType === 8) {
-        if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+        const cur = String(from.nodeValue ?? '');
+        const next = String(to.nodeValue ?? '');
+        if (cur !== next) {
+          if (
+            from.nodeType === 3 &&
+            cur.length > 0 &&
+            next.length > cur.length &&
+            next.startsWith(cur) &&
+            typeof from.appendData === 'function'
+          ) {
+            from.appendData(next.slice(cur.length));
+          } else {
+            from.nodeValue = next;
+          }
+        }
         return;
       }
       if (from.nodeType !== 1) return;
+      if (
+        from.tagName === 'CODE' &&
+        from.classList.contains('is-hl') &&
+        to.hasAttribute('data-hl') &&
+        (from.getAttribute('data-hl-fam') || '') === (to.getAttribute('data-hl') || '') &&
+        (from.textContent || '') === (to.textContent || '')
+      ) {
+        return;
+      }
       morphAttributes(from, to);
       if (from.tagName === 'TEXTAREA') {
         syncFormValue(from, to);
@@ -85,6 +117,9 @@
       }
       if (from.tagName === 'INPUT') {
         syncFormValue(from, to);
+        return;
+      }
+      if (from.hasAttribute('data-dp-own-children') || to.hasAttribute('data-dp-own-children')) {
         return;
       }
       morphChildren(from, to);
@@ -205,6 +240,7 @@
     // `update(el, item, key)` patches a node in place and may return a different element to use instead.
     function patchKeyed(container, items, opts = {}) {
       if (!container) return null;
+      delete container.__dpHtml;
       const keyOf = typeof opts.key === 'function' ? opts.key : (it) => String(it?.id ?? '');
       const create = typeof opts.create === 'function' ? opts.create : () => document.createElement('div');
       const update = typeof opts.update === 'function' ? opts.update : null;
@@ -218,6 +254,22 @@
       const used = new Set();
       const desired = [];
       const list = Array.isArray(items) ? items : [];
+      if (!container.firstChild && existing.size === 0 && typeof opts.html === 'function' && list.length > 4) {
+        const frag = parseHtml(list.map((it, idx) => String(opts.html(it, idx) || '')).join(''));
+        const kids = Array.from(frag.children);
+        if (kids.length === list.length) {
+          for (let i = 0; i < kids.length; i++) {
+            const it = list[i];
+            const el = kids[i];
+            const k = String(keyOf(it) ?? '');
+            if (k && el.getAttribute(KEY_ATTR) !== k) el.setAttribute(KEY_ATTR, k);
+            if (typeof opts.afterBulkItem === 'function') opts.afterBulkItem(el, it, k);
+            stats.created += 1;
+          }
+          container.appendChild(frag);
+          return kids;
+        }
+      }
       for (const item of list) {
         const key = String(keyOf(item) ?? '');
         if (!key) continue;
@@ -254,6 +306,13 @@
         n = next;
       }
       let cursor = container.firstChild;
+      if (!cursor && desired.length > 1) {
+        const frag = document.createDocumentFragment();
+        for (const el of desired) frag.appendChild(el);
+        container.appendChild(frag);
+        stats.moved += desired.length;
+        return desired;
+      }
       for (const el of desired) {
         if (cursor === el) {
           cursor = cursor.nextSibling;

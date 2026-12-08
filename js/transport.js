@@ -2217,7 +2217,8 @@
       S.renderChatView(false);
       return;
     }
-    const wasNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight <= 120;
+    const prevScrollTop = streamEl.scrollTop;
+    const wasNearBottom = streamEl.scrollHeight - prevScrollTop - streamEl.clientHeight <= 120;
     const thinkWrap = turnEl.querySelector('[data-stream-think-wrap]');
     const thinkBody = turnEl.querySelector('[data-stream-think-body]');
     const focusSlot = turnEl.querySelector('[data-stream-focus-slot]');
@@ -2233,7 +2234,7 @@
       );
       if (focusSlot.dataset.focusSig !== nextFocusHtml) {
         focusSlot.dataset.focusSig = nextFocusHtml;
-        focusSlot.innerHTML = nextFocusHtml;
+        S.domPatch.setHtml(focusSlot, nextFocusHtml);
         focusSlot.hidden = !nextFocusHtml;
       }
     }
@@ -2245,7 +2246,7 @@
       );
       if (stepsSlot.dataset.stepsSig !== nextStepsHtml) {
         stepsSlot.dataset.stepsSig = nextStepsHtml;
-        stepsSlot.innerHTML = nextStepsHtml;
+        S.domPatch.setHtml(stepsSlot, nextStepsHtml);
         stepsSlot.hidden = !nextStepsHtml;
       }
     }
@@ -2253,7 +2254,7 @@
     if (thinkWrap && thinkBody) {
       if (live.fullThinking) {
         thinkWrap.hidden = false;
-        thinkBody.innerHTML = S.formatTurnMarkdown(live.fullThinking);
+        S.domPatch.setHtml(thinkBody, S.formatTurnMarkdown(live.fullThinking));
         const thinkPrev = turnEl.querySelector('[data-stream-think-preview]');
         if (thinkPrev) {
           const lastLine = String(live.fullThinking)
@@ -2275,19 +2276,33 @@
       }
     }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
-    const nextToolsSig = liveTools
-      .map((ts) => `${ts?.name || ''}:${ts?.label || ''}:${ts?.summary || ''}:${ts?.state || ''}`)
-      .join('|');
-    if (nextToolsSig && turnEl.dataset.streamToolsSig !== nextToolsSig) {
+    const hStr = S.fastHashStr || ((v) => String(v ?? '').length);
+    const nextToolsSig = [
+      live.status || '',
+      live.activeTool || '',
+      String(live.fullThinking || '').length,
+      ...liveTools.map((ts) => {
+        const outVal = ts?.output ?? ts?.stdout ?? ts?.stderr ?? '';
+        const diffVal = ts?.diff ?? ts?.snippet ?? '';
+        const argsVal = typeof ts?.args === 'string' ? ts.args : ts?.args ? JSON.stringify(ts.args) : '';
+        return `${ts?.name || ''}:${ts?.label || ''}:${hStr(ts?.summary || '')}:${hStr(ts?.command || '')}:${ts?.state || ''}:${ts?.exitCode ?? ''}:${ts?.addedLines ?? ts?.added ?? ''}:${ts?.removedLines ?? ts?.removed ?? ''}:${ts?.durationMs ?? ''}:${ts?.matchCount ?? ''}:${hStr(outVal)}:${hStr(diffVal)}:${hStr(argsVal)}`;
+      })
+    ].join('|');
+    if (turnEl.dataset.streamToolsSig !== nextToolsSig) {
       const activeInStream =
         document.activeElement &&
         streamEl.contains(document.activeElement) &&
         document.activeElement.matches('input, textarea, select');
       if (!activeInStream) {
-        S.renderChatView(false);
-        const refreshedTurn = S.$('chat-stream')?.querySelector?.('[data-streaming-turn="1"]');
-        if (refreshedTurn) refreshedTurn.dataset.streamToolsSig = nextToolsSig;
-        return;
+        if (typeof S.patchLiveTurnAgentWorkDom === 'function') {
+          S.patchLiveTurnAgentWorkDom(turnEl, live, tid);
+          turnEl.dataset.streamToolsSig = nextToolsSig;
+        } else {
+          S.renderChatView(false);
+          const refreshedTurn = S.$('chat-stream')?.querySelector?.('[data-streaming-turn="1"]');
+          if (refreshedTurn) refreshedTurn.dataset.streamToolsSig = nextToolsSig;
+          return;
+        }
       }
     }
     if (toolSlot) {
@@ -2304,7 +2319,7 @@
     if (textWrap) {
       const rendered = live.fullText ? S.formatTurnMarkdown(live.fullText) : '';
       const cursor = live.status === 'working' ? '<span class="stream-cursor"></span>' : '';
-      textWrap.innerHTML = rendered + cursor;
+      S.domPatch.setHtml(textWrap, rendered + cursor);
       S.hydrateChatInlineImages?.(turnEl);
     }
     if (statusLbl) {
@@ -2326,6 +2341,7 @@
       streamEl.scrollTop = streamEl.scrollHeight;
       S.markOffscreenStreamActivity?.(false);
     } else if (live.status === 'working') {
+      if (streamEl.scrollTop !== prevScrollTop) streamEl.scrollTop = prevScrollTop;
       S.markOffscreenStreamActivity?.(true);
     }
     S.syncChatJumpToBottomUi?.();

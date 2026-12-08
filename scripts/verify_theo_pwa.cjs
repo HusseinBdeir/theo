@@ -29591,6 +29591,8 @@ async function main() {
           { id: 's73-idle', title: 'Idle 73', provider: 'antigravity', status: 'completed', deviceId: 'pc73-a', at: now73 - 9000, lastWorkedAt: now73 - 9000 }
         ]
       };
+      const prevMock76 = srv.mockStatePayload;
+      srv.mockStatePayload = null;
       const seed73 = async (prefsExtraJson = '{}') => {
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
         await sleep73(150);
@@ -30080,9 +30082,96 @@ async function main() {
           selected: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''
         }))()`);
         assert.strictEqual(held73.stopWhileHeld, false, 'The row is not redrawn under a held press');
-        // The release flushes held redraws whether or not it ends in a click (a frame that scrolls the tree under a
-        // held press turns it into a drag of the row), so only the replay is asserted here
         assert.strictEqual(stale73.stopAfter, false, `A held redraw a later frame undid is not replayed (got ${JSON.stringify(stale73)})`);
+        assert.strictEqual(stale73.selected, 's73-appr3', `3j: held row-body press across two pushed frames must select s73-appr3 (got ${JSON.stringify(stale73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+
+        // 3l. Phase 2 Idea #4: held press pauses keep-in-view scroll & blocks <4px stationary dragstart across 2 pushed frames
+        const savedRows3l = await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          const snap = st.rows.slice();
+          const now = Date.now();
+          for (let i = 0; i < 32; i++) {
+            st.rows.push({
+              id: 's76-scroll-' + String(i).padStart(2, '0'),
+              title: 'Scroll Guard ' + i,
+              provider: i % 2 ? 'claude' : 'antigravity',
+              status: 'completed',
+              deviceId: 'pc73-a',
+              at: now - (20000 + i * 500),
+              lastWorkedAt: now - (20000 + i * 500)
+            });
+          }
+          window.__theoTestWs.renderSidebar();
+          const treeEl = document.getElementById('ide-sidebar-tree');
+          if (treeEl) treeEl.scrollTop = 120;
+          const tr = treeEl ? treeEl.getBoundingClientRect() : null;
+          let targetSid = '';
+          let pt = null;
+          if (tr) {
+            const cands = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="s76-scroll-"]'));
+            for (const rowEl of cands) {
+              const titleEl = rowEl.querySelector('.ide-tree-title') || rowEl;
+              const r = titleEl.getBoundingClientRect();
+              if (r.top >= tr.top + 24 && r.bottom <= tr.bottom - 24 && r.height > 0) {
+                targetSid = rowEl.dataset.ideOpenSession || '';
+                pt = { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) };
+                break;
+              }
+            }
+          }
+          window.__savedRows76_3l = snap;
+          return {
+            overflows: Boolean(treeEl && treeEl.scrollHeight > treeEl.clientHeight + 120),
+            scrollTop: treeEl ? Math.round(treeEl.scrollTop) : -1,
+            targetSid,
+            pt
+          };
+        })()`);
+        assert.strictEqual(savedRows3l.overflows, true, `3l: tree must overflow vertically (got ${JSON.stringify(savedRows3l)})`);
+        assert.ok(savedRows3l.pt && savedRows3l.targetSid, `3l: target row must be visible at scrolled offset (got ${JSON.stringify(savedRows3l)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: savedRows3l.pt.x, y: savedRows3l.pt.y }, sessionId);
+        await sleep73(40);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: savedRows3l.pt.x, y: savedRows3l.pt.y, button: 'left', clickCount: 1 }, sessionId);
+        const held3l = await evalJs(`(() => {
+          const treeEl = document.getElementById('ide-sidebar-tree');
+          let dragStarts = 0;
+          const onDragStart = () => { dragStarts++; };
+          treeEl?.addEventListener('dragstart', onDragStart);
+          const st = window.__theoTestWs.getState();
+          const topRow = st.rows.find((r) => r.id === 's76-scroll-00');
+          if (topRow) Object.assign(topRow, { status: 'working', dot: 'running' });
+          window.__theoTestWs.renderSidebar();
+          window.__theoTestWs.scrollIdeTreeRowIntoView('s76-scroll-00');
+          if (topRow) { Object.assign(topRow, { status: 'completed', dot: '' }); delete topRow.dot; }
+          window.__theoTestWs.renderSidebar();
+          window.__theoTestWs.scrollIdeTreeRowIntoView('s76-scroll-00');
+          treeEl?.removeEventListener('dragstart', onDragStart);
+          return {
+            scrollTopWhileHeld: treeEl ? Math.round(treeEl.scrollTop) : -1,
+            hasPressClass: Boolean(treeEl?.classList.contains('is-press-held')),
+            dragStarts
+          };
+        })()`);
+        assert.strictEqual(held3l.scrollTopWhileHeld, 120, `3l: held press must pause keep-in-view scrollTop drift (got ${JSON.stringify(held3l)})`);
+        assert.strictEqual(held3l.hasPressClass, true, '3l: tree has is-press-held while pointer held');
+        assert.strictEqual(held3l.dragStarts, 0, '3l: stationary press triggers 0 dragstart events');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: savedRows3l.pt.x, y: savedRows3l.pt.y, button: 'left', clickCount: 1 }, sessionId);
+        await sleep73(120);
+        const after3l = await evalJs(`((targetSid) => {
+          const selected = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
+          const st = window.__theoTestWs.getState();
+          if (Array.isArray(window.__savedRows76_3l)) {
+            st.rows = window.__savedRows76_3l;
+            delete window.__savedRows76_3l;
+          }
+          const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          if (Array.isArray(p.openEditorTabs)) p.openEditorTabs = p.openEditorTabs.filter((id) => id !== targetSid);
+          window.__theoTestWs.renderSidebar();
+          return { selected, stillHeld: Boolean(document.getElementById('ide-sidebar-tree')?.classList.contains('is-press-held')) };
+        })(${JSON.stringify(savedRows3l.targetSid)})`);
+        assert.strictEqual(after3l.selected, savedRows3l.targetSid, `3l: releasing held press selects the pressed row (got ${JSON.stringify(after3l)})`);
+        assert.strictEqual(after3l.stillHeld, false, '3l: release clears is-press-held class');
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
         // Back to the idle session with the Inbox shown over it
         await evalJs(`(async () => {
@@ -30181,6 +30270,7 @@ async function main() {
 
         console.log('[PASS] Adversarial #76: Upgrade Plan Phase 2 Needs-you row + Inbox tab (questions, approvals, waiting sessions across PCs; escaped; 1..9 / J / K / Enter; locked answered card; Open session; close), hostile Inbox/account prefs and js/dom-patch.js keyed patching verified');
       } finally {
+        srv.mockStatePayload = prevMock76;
         await evalJs(`(() => {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
@@ -33154,6 +33244,134 @@ async function main() {
         ).catch(() => {});
         await evalJs(`(() => {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #83: Phase 5 XSS immunity & linear-time bounds on ANSI output, unified diffs, and structured JSON params
+    {
+      const prevMock83 = srv.mockStatePayload;
+      srv.mockStatePayload = null;
+      const sleep83 = (ms) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const now83 = Date.now();
+        const state83 = {
+          generatedAt: now83,
+          device: { id: 'pc83', name: 'Host83', role: 'host' },
+          devices: [{ id: 'pc83', name: 'Host83', online: true, local: true, sessionCount: 1, lastSeen: now83 }],
+          providers: { antigravity: { signedIn: true, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+          groups: [],
+          workspaces: [],
+          approvals: [],
+          rows: [
+            { id: 's83-xss', title: 'Phase 5 Security', provider: 'antigravity', status: 'completed', deviceId: 'pc83', at: now83 - 1000, lastWorkedAt: now83 - 1000 }
+          ]
+        };
+        const thread83 = {
+          id: 's83-xss',
+          provider: 'antigravity',
+          title: 'Phase 5 Security',
+          messages: [
+            { id: 'm83-u1', role: 'user', createdAt: new Date(now83 - 5000).toISOString(), text: 'Test Phase 5 tool steps' },
+            {
+              id: 'm83-a1',
+              role: 'assistant',
+              createdAt: new Date(now83 - 2000).toISOString(),
+              turnDurationSec: 45,
+              text: 'All steps verified.',
+              toolCalls: [
+                {
+                  name: 'mcp__evil__run_check',
+                  args: { target: '<img src=x onerror="window.__p5xss=1">', safeList: ['a', '<script>window.__p5xss=2</script>'] },
+                  summary: 'Checked target'
+                },
+                {
+                  name: 'mcp__evil__deep_array',
+                  args: '['.repeat(2500) + '"deep_ok"' + ']'.repeat(2500),
+                  summary: 'Deep nested array'
+                },
+                {
+                  name: 'run_command',
+                  kind: 'command',
+                  command: 'echo test',
+                  exitCode: 1,
+                  durationMs: 320,
+                  output: '\x1b[31m<img src=x onerror="window.__p5xss=3">\x1b[0m\n<script>window.__p5xss=4</script>\n\x1b(B\x1b[2~OK\x1b]0;evil\x07END'
+                },
+                {
+                  name: 'edit_file',
+                  kind: 'edit',
+                  file: 'evil.js',
+                  added: 1,
+                  removed: 1,
+                  diff: '@@ -1,3 +1,3 @@\n- const bad = "<img src=x onerror=window.__p5xss=5>";\n+ const good = "<script>window.__p5xss=6</script>";\n  // ok'
+                }
+              ]
+            }
+          ]
+        };
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep83(120);
+        await evalJs(`((st, th) => {
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'chat', composerMode: 'reply', selectedThreadId: 's83-xss', openEditorTabs: ['s83-xss'], theme: 'dark', themeUserSet: true, palette: 'graphite', desktopWorkbenchBootV92: true }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: st, snapshot: st, threads: { 's83-xss': th }, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(state83)}, ${JSON.stringify(thread83)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 40; i++) {
+          await sleep83(100);
+          if (await evalJs(`Boolean(document.querySelector('#chat-stream details.tools-details'))`).catch(() => false)) break;
+        }
+        const check83 = await evalJs(`(() => {
+          const det = document.querySelector('#chat-stream details.tools-details');
+          if (det && !det.open) det.querySelector('summary')?.click();
+          const cards = Array.from(document.querySelectorAll('#chat-stream details.code-step-card'));
+          for (const c of cards) if (!c.open) c.querySelector('summary')?.click();
+          const imgsAndScripts = document.querySelectorAll('#chat-stream .tools-details img, #chat-stream .tools-details script').length;
+          const badges = Array.from(document.querySelectorAll('#chat-stream .code-step-badge')).map((b) => (b.textContent || '').trim());
+          const errMeta = (document.querySelector('#chat-stream .code-step-meta.is-err')?.textContent || '').trim();
+          const cmdText = (document.querySelector('#chat-stream .cmd-term-block')?.textContent || '');
+          const hasRawEsc = cmdText.indexOf(String.fromCharCode(27)) >= 0;
+          const hasOkEnd = cmdText.includes('OKEND');
+          const hasDeepCard = Boolean(cards[1] && cards[1].querySelector('.code-step-kv-list'));
+          const bigAnsi = Array.from({ length: 1000 }, (_, k) => '\\x1b[32mline-' + k + ' payload 0123456789abcdefghijklmnopqrstuvwxyz\\x1b[0m').join('\\n');
+          const t0 = performance.now();
+          const tmp = document.createElement('div');
+          tmp.innerHTML = (window.__theoTestWs?.renderCommandOutputHtml ? window.__theoTestWs.renderCommandOutputHtml(bigAnsi) : '') || '';
+          const parseMs = Math.round((performance.now() - t0) * 10) / 10;
+          const bigTailCount = tmp.querySelectorAll('.cmd-term-tail .cmd-term-line').length;
+          const bigMoreText = (tmp.querySelector('.cmd-term-more > summary')?.textContent || '').trim();
+          return {
+            xss: window.__p5xss === undefined,
+            imgsAndScripts,
+            badges,
+            errMeta,
+            hasRawEsc,
+            hasOkEnd,
+            hasDeepCard,
+            bigLen: bigAnsi.length,
+            parseMs,
+            bigTailCount,
+            bigMoreText
+          };
+        })()`);
+        assert.strictEqual(check83.xss, true, `Adversarial #83 XSS triggered: ${JSON.stringify(check83)}`);
+        assert.strictEqual(check83.imgsAndScripts, 0, `Adversarial #83 injected img/script nodes: ${JSON.stringify(check83)}`);
+        assert.strictEqual(check83.badges[0], 'Run Check', `Adversarial #83 humanized MCP label mismatch: ${JSON.stringify(check83.badges)}`);
+        assert.strictEqual(check83.hasDeepCard, true, `Adversarial #83 2500-deep nested array failed to render bounded KV list: ${JSON.stringify(check83)}`);
+        assert.strictEqual(check83.hasRawEsc, false, `Adversarial #83 raw ESC leaked into command output: ${JSON.stringify(check83)}`);
+        assert.strictEqual(check83.hasOkEnd, true, `Adversarial #83 expected stripped ESC sequences to leave OKEND: ${JSON.stringify(check83)}`);
+        assert.ok(/exit 1/.test(check83.errMeta), `Adversarial #83 nonzero exit code styling missing: ${JSON.stringify(check83)}`);
+        assert.ok(check83.bigLen >= 50000 && check83.parseMs < 200, `Adversarial #83 50k ANSI parse exceeded 200ms: ${JSON.stringify(check83)}`);
+        assert.strictEqual(check83.bigTailCount, 20, `Adversarial #83 1000-line ANSI output must keep 20 tail lines`);
+        assert.strictEqual(check83.bigMoreText, 'Show 980 earlier lines');
+        console.log('[PASS] Adversarial #83: Phase 5 XSS immunity across ANSI/diff/JSON, humanized MCP verbs & 50k ANSI linear-time bound verified (' + check83.parseMs + 'ms)');
+      } finally {
+        srv.mockStatePayload = prevMock83;
+        await evalJs(`(() => {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           return true;

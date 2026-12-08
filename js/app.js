@@ -3955,6 +3955,7 @@
     THEO_MIGRATE_ALLOWLIST,
     applyPairPayloadToPrefs,
     applyTheme,
+    assignSelectedThreadPrefs,
     bytesToB64,
     callCloudPush,
     checkLiveStateNotifications,
@@ -4888,102 +4889,7 @@
         }
         return;
       }
-      const previewFileEl = e.target.closest('[data-preview-file]');
-      if (previewFileEl) {
-        e.preventDefault();
-        e.stopPropagation();
-        const fileTarget = previewFileEl.dataset.previewFile || '';
-        const parsedClicked = S.parsePreviewTargetClient(fileTarget);
-        const dlvKind = S.getDeliverableKindClient(parsedClicked.filePath);
-        const lineJumpAllowed =
-          parsedClicked.startLine > 0 &&
-          (!dlvKind || dlvKind === 'html' || dlvKind === 'markdown' || dlvKind === 'spreadsheet' || dlvKind === 'image');
-        const viewMode =
-          previewFileEl.dataset.previewMode === 'diff'
-            ? 'diff'
-            : lineJumpAllowed
-              ? 'source'
-              : dlvKind
-                ? 'preview'
-                : 'source';
-        if (fileTarget) {
-          if (prefs.activeTab !== 'chat') switchTab('chat');
-          S.setInspectorOpen(true, 'files', { fileTarget, viewMode });
-        }
-        return;
-      }
-      const openAgentBtn = e.target.closest('[data-insp-open-agent]');
-      if (openAgentBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const agentId = openAgentBtn.dataset.inspOpenAgent || '';
-        const sid = openAgentBtn.dataset.sessId || prefs.selectedThreadId || '';
-        const prov = openAgentBtn.dataset.sessionProv || '';
-        if (sid && sid !== prefs.selectedThreadId) {
-          recentResumeUntil = 0;
-          S.ensureEditorTabOpen(sid);
-          setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
-          prefs.selectedThreadId = sid;
-          prefs.lastReplyThreadId = sid;
-          prefs.composerMode = 'reply';
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          S.fetchThreadDetail(sid, prov).catch(() => {});
-        }
-        if (prefs.activeTab !== 'chat') switchTab('chat');
-        S.setInspectorOpen(true, 'tasks', { agentId });
-        if (sid && agentId) {
-          S.fetchBgTaskLiveLog(sid, agentId, prov).catch(() => {});
-        }
-        S.renderIdeSidebar();
-        return;
-      }
-      const openConvEl = e.target.closest('[data-open-conv]');
-      if (openConvEl) {
-        e.preventDefault();
-        e.stopPropagation();
-        const convId = String(openConvEl.dataset.openConv || '').trim();
-        if (convId) {
-          recentResumeUntil = 0;
-          S.ensureEditorTabOpen(convId);
-          setPinnedNav({ threadId: convId, durationMs: 45000 });
-          assignSelectedThreadPrefs(convId);
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          if (prefs.activeTab !== 'chat') switchTab('chat');
-          S.renderChatView(true);
-          S.renderIdeSidebar();
-          S.fetchThreadDetail(convId).catch(() => {});
-        }
-        return;
-      }
-      const outlineJumpBtn = e.target.closest('[data-outline-jump]');
-      if (outlineJumpBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const anchor = outlineJumpBtn.dataset.outlineJump || '';
-        const detailKey = outlineJumpBtn.dataset.outlineDetail || '';
-        const streamEl = $('chat-stream');
-        if (streamEl && anchor) {
-          const candidates = Array.from(streamEl.querySelectorAll('[data-turn-anchor]'));
-          const targetEl = candidates.find((el) => el.dataset.turnAnchor === anchor);
-          if (detailKey) {
-            const detCandidates = Array.from(streamEl.querySelectorAll('details[data-chat-detail-key]'));
-            const detEl = detCandidates.find((d) => d.dataset.chatDetailKey === detailKey);
-            if (detEl) {
-              detEl.open = true;
-              detEl.dataset.renderedOpen = '1';
-              const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
-              if (openMap) openMap.set(detailKey, true);
-            }
-          }
-          if (window.innerWidth <= 1024) {
-            S.setInspectorOpen(false);
-          }
-          if (targetEl) {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-        }
-        return;
-      }
+      if (S.handleChatStreamDelegatedClick?.(e)) return;
       const bgSideActBtn = e.target.closest('[data-bg-side-act]');
       if (bgSideActBtn) {
         e.preventDefault();
@@ -5095,47 +5001,6 @@
             provider: prov
           });
           showToast(S.describeVsCodeOpenReply(revealRes, 'Opened session tab in desktop VS Code'));
-        }
-        return;
-      }
-      const qDockStepBtn = e.target.closest('[data-q-dock-step]');
-      if (qDockStepBtn) {
-        const cardKey = qDockStepBtn.dataset.cardKey || '';
-        const nextStep = Number(qDockStepBtn.dataset.qDockStep || 0);
-        if (cardKey && Number.isFinite(nextStep)) {
-          S.activeDockStepByCardKey.set(cardKey, nextStep);
-          S.renderChatView(false);
-        }
-        return;
-      }
-
-      const qPasteBtn = e.target.closest('[data-q-paste-totp]');
-      if (qPasteBtn) {
-        await S.handleQuestionTotpPaste(qPasteBtn);
-        return;
-      }
-
-      // 0. Interactive VS Code Question & Recommendation Card Actions
-      const qOptBtn = e.target.closest('[data-q-opt-toggle]');
-      if (qOptBtn) {
-        S.handleQuestionOptToggle(qOptBtn);
-        return;
-      }
-
-      const qSubmitBtn = e.target.closest('[data-q-submit]');
-      if (qSubmitBtn) {
-        const cardKey = qSubmitBtn.dataset.cardKey || '';
-        if (cardKey) {
-          await S.submitInteractiveQuestionCard(cardKey, false);
-        }
-        return;
-      }
-
-      const qSkipBtn = e.target.closest('[data-q-skip]');
-      if (qSkipBtn) {
-        const cardKey = qSkipBtn.dataset.cardKey || '';
-        if (cardKey) {
-          await S.submitInteractiveQuestionCard(cardKey, true);
         }
         return;
       }
@@ -5430,6 +5295,7 @@
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
+        if (ideOpenRow.closest('#ide-sidebar-tree')) S.noteIdeTreeClick?.();
         // Opening a session (from the tree, the Inbox or a status-bar list) ends the Inbox's turn as the shown
         // editor and closes the status-bar popovers (Upgrade Plan Phase 2).
         S.deactivateInbox();
@@ -5457,113 +5323,6 @@
         switchTab('chat');
         S.renderIdeSidebar();
         S.fetchThreadDetail(sid, prov);
-        return;
-      }
-
-      const toggleStepsBtn = e.target.closest('[data-toggle-all-steps]');
-      if (toggleStepsBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const stack = toggleStepsBtn.closest('.code-steps-stack');
-        if (stack) {
-          const detailsList = Array.from(stack.querySelectorAll('details.code-step-card'));
-          const anyClosed = detailsList.some((d) => !d.open);
-          const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
-          detailsList.forEach((d) => {
-            const key = d.dataset.chatDetailKey || '';
-            d.dataset.renderedOpen = anyClosed ? '1' : '0';
-            if (openMap && key) openMap.set(key, anyClosed);
-            d.open = anyClosed;
-          });
-          const parentTools = stack.closest('details.tools-details[data-chat-detail-key]');
-          if (parentTools) {
-            if (anyClosed && !parentTools.open) {
-              parentTools.open = true;
-            }
-            if (openMap && parentTools.dataset.chatDetailKey) {
-              parentTools.dataset.renderedOpen = parentTools.open ? '1' : '0';
-              openMap.set(parentTools.dataset.chatDetailKey, parentTools.open);
-            }
-          }
-          toggleStepsBtn.textContent = anyClosed ? 'Collapse all' : 'Expand all';
-        }
-        return;
-      }
-
-      const stepFilterBtn = e.target.closest('[data-step-kind-filter]');
-      if (stepFilterBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const kind = stepFilterBtn.dataset.stepKindFilter || 'all';
-        const turnKey = stepFilterBtn.dataset.stepTurnKey || '';
-        if (turnKey) {
-          setBoundedMap(S.stepKindFilterByTurnKey, turnKey, kind);
-        }
-        const stack = stepFilterBtn.closest('.code-steps-stack');
-        if (stack) {
-          stack.querySelectorAll('[data-step-kind-filter]').forEach((btn) => {
-            btn.classList.toggle('is-active', btn.dataset.stepKindFilter === kind);
-          });
-          stack.querySelectorAll('.code-step-card[data-step-kind]').forEach((card) => {
-            const cardKind = card.dataset.stepKind || 'other';
-            card.hidden = kind !== 'all' && cardKind !== kind;
-          });
-          const parentTools = stack.closest('details.tools-details[data-chat-detail-key]');
-          if (parentTools && !parentTools.open) {
-            parentTools.open = true;
-            const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
-            if (openMap && parentTools.dataset.chatDetailKey) {
-              parentTools.dataset.renderedOpen = '1';
-              openMap.set(parentTools.dataset.chatDetailKey, true);
-            }
-          }
-        }
-        return;
-      }
-
-      const liveTraceBtn = e.target.closest('[data-toggle-live-trace]');
-      if (liveTraceBtn && !e.target.closest('[data-preview-file]')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const turnBubble = liveTraceBtn.closest('.turn-bubble.assistant');
-        if (turnBubble) {
-          const thinkEl = turnBubble.querySelector('details.vs-thought-card');
-          const toolsEl = turnBubble.querySelector('details.tools-details');
-          const anyClosed = Boolean((thinkEl && !thinkEl.open) || (toolsEl && !toolsEl.open));
-          const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
-          for (const d of [thinkEl, toolsEl]) {
-            if (!d) continue;
-            d.open = anyClosed;
-            d.dataset.renderedOpen = anyClosed ? '1' : '0';
-            if (openMap && d.dataset.chatDetailKey) {
-              openMap.set(d.dataset.chatDetailKey, anyClosed);
-            }
-          }
-          liveTraceBtn.classList.toggle('is-expanded', anyClosed);
-          liveTraceBtn.setAttribute('aria-expanded', anyClosed ? 'true' : 'false');
-        }
-        return;
-      }
-
-      const stepMentionBtn = e.target.closest('[data-step-mention-file]');
-      if (stepMentionBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const fp = stepMentionBtn.dataset.stepMentionFile || '';
-        if (fp) {
-          recordFreqUsage('repos', fp);
-          S.attachMentionItemToComposer({ name: fp, repoPath: fp, kind: 'repo', sizeLabel: 'file ref' });
-          showToast(`Mentioned ${fp}`);
-          $('composer-input')?.focus();
-        }
-        return;
-      }
-
-      const slashPickBtn = e.target.closest('[data-slash-pick]');
-      if (slashPickBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        await S.applySlashPopoverSelection(Number(slashPickBtn.dataset.slashPick || 0));
         return;
       }
 
@@ -7372,6 +7131,33 @@
         S.idePointerInsideTree = false;
         S.flushDeferredIdeTreeOrder();
       });
+      let treePressHoldTimer = null;
+      const clearTreePressHold = () => {
+        if (treePressHoldTimer) {
+          clearTimeout(treePressHoldTimer);
+          treePressHoldTimer = null;
+        }
+        sideTree.classList.remove('is-press-held');
+        if (!S.idePointerInsideTree) {
+          setTimeout(() => S.flushDeferredIdeTreeOrder?.(), 0);
+        }
+      };
+      sideTree.addEventListener(
+        'pointerdown',
+        () => {
+          if (treePressHoldTimer) clearTimeout(treePressHoldTimer);
+          treePressHoldTimer = setTimeout(clearTreePressHold, 4100);
+        },
+        { passive: true }
+      );
+      const releaseTreePressHold = () => {
+        if (!S.domPatch?.isPointerHeldWithin?.(sideTree)) {
+          clearTreePressHold();
+        }
+      };
+      document.addEventListener('pointerup', releaseTreePressHold, { passive: true });
+      document.addEventListener('pointercancel', releaseTreePressHold, { passive: true });
+      window.addEventListener('blur', clearTreePressHold);
       sideTree.addEventListener('contextmenu', (e) => {
         if (isPinLocked()) return;
         const rowEl = e.target.closest?.('.ide-tree-row[data-ide-open-session]');
@@ -8845,6 +8631,7 @@
           applyNotificationNav: (nav) => applyNotificationNav(nav),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
+          scrollIdeTreeRowIntoView: (sid, opts) => S.scrollIdeTreeRowIntoView?.(sid, opts),
           getModelRecommenderApi: () => ({
             getSignedInProviderAccounts: S.getSignedInProviderAccounts,
             inspectAccountFailoverLimits: S.inspectAccountFailoverLimits,
@@ -8864,7 +8651,9 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          openHomeTab: () => openHomeTab(),
           renderChatView: (scroll) => S.renderChatView?.(scroll),
+          renderCommandOutputHtml: (raw, opts) => S.renderCommandOutputHtml?.(raw, opts),
           renderHomePaneIfActive: () => S.renderHomePaneIfActive?.(),
           getThreadsCache: () => S.threadsCache,
           closeFloatingUiMenus: () => closeFloatingUiMenus(),

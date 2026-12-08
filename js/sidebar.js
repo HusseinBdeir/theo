@@ -1590,6 +1590,39 @@
   let idePointerInsideTree = false;
   let ideMenuPinFreeze = false;
   let ideDeferredTreeOrderChanged = false;
+  let lastIdeTreeClickAt = 0;
+  function isIdeTreeFrozen() {
+    const treeEl = S.$('ide-sidebar-tree');
+    return Boolean(
+      idePointerInsideTree ||
+        ideMenuPinFreeze ||
+        activeIdeRename ||
+        (treeEl && S.domPatch?.isPointerHeldWithin?.(treeEl))
+    );
+  }
+  function noteIdeTreeClick() {
+    lastIdeTreeClickAt = Date.now();
+  }
+  function scrollIdeTreeRowIntoView(sessionId, opts = {}) {
+    const cleanSid = String(sessionId || '').trim();
+    const treeEl = S.$('ide-sidebar-tree');
+    if (!cleanSid || !treeEl) return;
+    const queuedAt = Date.now();
+    const block = opts.block || 'nearest';
+    const doScroll = (fromDeferred) => {
+      if (fromDeferred) {
+        if (lastIdeTreeClickAt >= queuedAt) return;
+        if (String(S.prefs?.selectedThreadId || '').trim() !== cleanSid) return;
+      }
+      const rowEl = treeEl.querySelector(`.ide-tree-row[data-ide-open-session="${CSS.escape(cleanSid)}"]`);
+      rowEl?.scrollIntoView?.({ block });
+    };
+    if (S.domPatch?.isPointerHeldWithin?.(treeEl)) {
+      S.domPatch.runWhenPointerFree(treeEl, 'tree-keep-in-view', () => doScroll(true));
+    } else {
+      doScroll(false);
+    }
+  }
   const ideFrozenOrderByGroup = new Map();
   const ideFrozenKidOrderByParent = new Map();
   let pendingSmartFold = null;
@@ -1711,7 +1744,7 @@
     }
     if (
       opts.allowHoverFreeze &&
-      (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) &&
+      isIdeTreeFrozen() &&
       lastRenderedSmartFoldOpenIds.has(r.id)
     ) {
       ideDeferredTreeOrderChanged = true;
@@ -1741,9 +1774,7 @@
       effective = Boolean(smartFoldOverrides.get(key).collapsed);
     }
     if (opts.allowHoverFreeze) {
-      const freezeOn = Boolean(
-        (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !opts.qActive
-      );
+      const freezeOn = Boolean(isIdeTreeFrozen() && !opts.qActive);
       if (freezeOn && lastRenderedSmartFoldCollapsed.has(key)) {
         const frozenVal = Boolean(lastRenderedSmartFoldCollapsed.get(key));
         if (frozenVal !== effective) ideDeferredTreeOrderChanged = true;
@@ -1766,12 +1797,12 @@
   }
 
   function flushDeferredIdeTreeOrder() {
-    if (!idePointerInsideTree && !ideMenuPinFreeze && !activeIdeRename && ideDeferredTreeOrderChanged) {
+    if (!isIdeTreeFrozen() && ideDeferredTreeOrderChanged) {
       ideDeferredTreeOrderChanged = false;
       ideFrozenOrderByGroup.clear();
       ideFrozenKidOrderByParent.clear();
       renderIdeSidebar();
-    } else if (!idePointerInsideTree && !ideMenuPinFreeze && !activeIdeRename) {
+    } else if (!isIdeTreeFrozen()) {
       ideFrozenOrderByGroup.clear();
       ideFrozenKidOrderByParent.clear();
     }
@@ -2860,9 +2891,11 @@
     }
 
     const ordered = [];
+    const fullOrderIds = [];
     const metaById = new Map();
     for (const root of roots) {
       ordered.push(root);
+      fullOrderIds.push(root.id);
       const pid = resolveRowCanonicalParentId(root, rowById);
       const orphanParentRow = pid && pid !== root.id && !inSecIds.has(pid) ? rowById.get(pid) : null;
       const orphanParentTitle =
@@ -2893,6 +2926,7 @@
         sortedKids = [...kids].sort(compareLinkedChildRows);
         ideFrozenKidOrderByParent.set(root.id, sortedKids.map((k) => k.id));
       }
+      for (const k of sortedKids) fullOrderIds.push(k.id);
       const collapsed = !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
       let subWorking = 0;
       let subInput = 0;
@@ -2922,7 +2956,7 @@
         }
       }
     }
-    return { rows: ordered, metaById };
+    return { rows: ordered, metaById, fullOrderIds };
   }
 
   function filterArchivableUngroupedRows(ungroupedRows, allRows = S.appState?.rows || ungroupedRows) {
@@ -3801,7 +3835,7 @@
   }
 
   function applyFrozenIdeOrder(secKey, rows, qActive) {
-    const freezeOn = Boolean((idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !qActive);
+    const freezeOn = Boolean(isIdeTreeFrozen() && !qActive);
     if (!freezeOn) {
       ideFrozenOrderByGroup.set(secKey, rows.map((r) => r.id));
       return rows;
@@ -5106,7 +5140,15 @@
     if (!key || key === inboxSelectedKey) return;
     inboxSelectedKey = String(key);
     renderInboxPane();
-    S.$('ide-inbox-list')?.querySelector(`[data-inbox-select="${CSS.escape(inboxSelectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
+    const inboxListEl = S.$('ide-inbox-list');
+    const doInboxScroll = () => {
+      inboxListEl?.querySelector(`[data-inbox-select="${CSS.escape(inboxSelectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    if (inboxListEl && S.domPatch?.isPointerHeldWithin?.(inboxListEl)) {
+      S.domPatch.runWhenPointerFree(inboxListEl, 'inbox-keep-in-view', doInboxScroll);
+    } else {
+      doInboxScroll();
+    }
   }
 
   function moveInboxSelection(delta) {
@@ -5579,6 +5621,12 @@
     const countEl = S.$('ide-sidebar-count');
     const treeEl = S.$('ide-sidebar-tree');
     if (!treeEl) return;
+    const treeHeld = Boolean(S.domPatch?.isPointerHeldWithin?.(treeEl));
+    const prevTreeScrollTop = treeEl.scrollTop;
+    treeEl.classList.toggle('is-press-held', treeHeld);
+    const restoreHeldTreeScroll = () => {
+      if (treeHeld && treeEl.scrollTop !== prevTreeScrollTop) treeEl.scrollTop = prevTreeScrollTop;
+    };
 
     // 1. Account & Usage compact VS Code Hub cards + Pending Login + Exception Host Health Cards
     renderIdePendingLoginBanner();
@@ -6014,7 +6062,7 @@
     // sent), counted across providers, hosts and hidden Desktop chats so a narrower view never switches it off for
     // good. An empty list means rows have not arrived yet, and a pointer in the tree means a press may be under way
     // (its blur can save the draft that empties the list), so the filter is kept until both have passed.
-    const draftsFreeze = Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename);
+    const draftsFreeze = isIdeTreeFrozen();
     const draftRowCount = provActiveRows.filter((r) => hasSessionDraft(r.id)).length;
     const everyLiveRow = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived);
     const draftsAnywhere = everyLiveRow.some((r) => hasSessionDraft(r.id));
@@ -6091,7 +6139,7 @@
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
-    const freezeSmartFold = Boolean(smartFoldActive && (idePointerInsideTree || ideMenuPinFreeze || activeIdeRename));
+    const freezeSmartFold = Boolean(smartFoldActive && isIdeTreeFrozen());
     if (!smartFoldActive) lastRenderedSmartFoldOpenIds.clear();
     const nextSmartFoldOpenIds = new Set();
     const nextDraftsFilterIds = new Set();
@@ -6207,6 +6255,7 @@
           : ''
       });
       S.reconcileIdeMicroTip();
+      restoreHeldTreeScroll();
       return;
     }
 
@@ -6255,8 +6304,9 @@
           : '';
         const orgGrp = organizeSectionRowsOneLevel(gItems, {
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
-          freezeOrder: Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename)
+          freezeOrder: isIdeTreeFrozen()
         });
+        if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(g.id, orgGrp.fullOrderIds);
         groupSpecs.push({
           key: g.id,
           name: g.name || 'Group',
@@ -6293,8 +6343,9 @@
         const archivableCount = archivableIds.length;
         const orgUg = organizeSectionRowsOneLevel(ungrouped, {
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
-          freezeOrder: Boolean(idePointerInsideTree || ideMenuPinFreeze || activeIdeRename)
+          freezeOrder: isIdeTreeFrozen()
         });
+        if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set('ungrouped', orgUg.fullOrderIds);
         groupSpecs.push({
           key: 'ungrouped',
           name: 'Ungrouped',
@@ -6323,20 +6374,23 @@
       }
       reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected);
       S.reconcileIdeMicroTip();
+      restoreHeldTreeScroll();
       return;
     }
 
     const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
     const orgFlat = organizeSectionRowsOneLevel(flatList, {
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
-      freezeOrder: Boolean((idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !q)
+      freezeOrder: Boolean(isIdeTreeFrozen() && !q)
     });
+    if (!q && !isIdeTreeFrozen()) ideFrozenOrderByGroup.set('__flat__', orgFlat.fullOrderIds);
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
       searchBandHtml: showContentSearch
         ? buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'ide' })
         : ''
     });
     S.reconcileIdeMicroTip();
+    restoreHeldTreeScroll();
     });
   }
 
@@ -7364,12 +7418,34 @@
     treeEl.dataset.groupDndAttached = '1';
     let draggedGroupId = '';
     let draggedSessionId = '';
+    let dragDownX = 0;
+    let dragDownY = 0;
+    let hasDragDown = false;
+    treeEl.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        dragDownX = Number(e.clientX || 0);
+        dragDownY = Number(e.clientY || 0);
+        hasDragDown = true;
+      },
+      true
+    );
+    const clearDownPoint = () => {
+      hasDragDown = false;
+    };
+    treeEl.addEventListener('pointerup', clearDownPoint, true);
+    treeEl.addEventListener('pointercancel', clearDownPoint, true);
     const clearDragState = () => {
       treeEl
         .querySelectorAll('.ide-tree-group-hdr.is-dragging, .ide-tree-group-hdr.drag-over-before, .ide-tree-group-hdr.drag-over-after, .ide-tree-group-hdr.drag-over-parent, .ide-tree-row.is-dragging, .ide-tree-row.drag-over-parent')
         .forEach((el) => el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after', 'drag-over-parent'));
     };
     treeEl.addEventListener('dragstart', (e) => {
+      if (hasDragDown && Math.hypot(Number(e.clientX || 0) - dragDownX, Number(e.clientY || 0) - dragDownY) < 4) {
+        e.preventDefault();
+        return;
+      }
       if (S.isPinLocked() || activeIdeRename) return;
       const hdr = e.target.closest?.('.ide-tree-group-hdr[draggable="true"]');
       if (hdr) {
@@ -7494,6 +7570,7 @@
       await reorderSessionGroup(srcId, { targetGroup: targetId, position });
     });
     treeEl.addEventListener('dragend', () => {
+      hasDragDown = false;
       draggedGroupId = '';
       draggedSessionId = '';
       clearDragState();
@@ -7694,7 +7771,9 @@
     switchMruEditorTab,
     bindEditorTabEnhancements,
     handleEditorTabKeydown,
-    handleEditorTabKeyup
+    handleEditorTabKeyup,
+    noteIdeTreeClick,
+    scrollIdeTreeRowIntoView
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },

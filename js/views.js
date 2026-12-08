@@ -3306,13 +3306,16 @@
       </div>
 
       <div class="eyebrow" style="margin:14px 0 6px">Git Diff Inspector</div>
-      <pre class="diff-viewer mono">${diffHtml || 'No uncommitted diff lines in working tree.'}</pre>
+      <div class="diff-viewer mono">${diffHtml || 'No uncommitted diff lines in working tree.'}</div>
     `;
     });
   }
 
-  function formatGitDiffHtml(patch) {
+  function formatGitDiffHtml(patch, filePath = '') {
     if (!patch) return '';
+    if (typeof S.renderUnifiedDiffHtml === 'function') {
+      return S.renderUnifiedDiffHtml(patch, filePath);
+    }
     return patch
       .split(/\r?\n/)
       .slice(0, 260)
@@ -3424,6 +3427,7 @@
     if (!streamEl) return;
     const DP = S.domPatch;
     if (!streamEl.querySelector(':scope > #wb-home')) {
+      delete streamEl.__dpHtml;
       DP.setHtml(
         streamEl,
         `

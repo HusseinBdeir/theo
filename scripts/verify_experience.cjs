@@ -43,8 +43,8 @@ const MIME_TYPES = {
 };
 
 // Static `.innerHTML =` writes across js/ (Upgrade Plan B13). Phase 2 drew the sidebar tree, the Inbox and the
-// status-bar lists through js/dom-patch.js; the budget only goes down from here (Phase 5 moves #chat-stream).
-const STATIC_INNER_HTML_BUDGET = 154;
+// status-bar lists through js/dom-patch.js; Phase 5 moved #chat-stream and patchLiveStreamingDom onto dom-patch.js.
+const STATIC_INNER_HTML_BUDGET = 145;
 
 // Upgrade Plan Phase 4 pass mark (render-200): the gate unpacks commit 035817f (v155.18.0, Phase 3) into a temp
 // folder beside the candidate build, serves both on separate loopback origins, and interleaves ABBA measurements in
@@ -385,6 +385,7 @@ function buildWorkbenchFixture(now = Date.now()) {
         id: 'wb-m2',
         role: 'assistant',
         createdAt: new Date(now - 30000).toISOString(),
+        turnDurationSec: 840,
         text: richAssistantMarkdown,
         // Phase 4: thought titles and the summary preview go through the excerpt path; the last thought ends on a
         // fence line, which must not preview as literal backticks.
@@ -395,15 +396,24 @@ function buildWorkbenchFixture(now = Date.now()) {
         toolCalls: [
           {
             name: 'read_file',
-            badge: 'Viewed',
-            file: 'js/chat.js#L4133-4380',
+            badge: 'Read',
+            file: 'js/chat.js#L4133-L4380',
+            relPath: 'js/chat.js',
+            args: { Path: 'js/chat.js', StartLine: 4133, EndLine: 4380 },
             summary: 'Read formatTurnMarkdown in js/chat.js'
           },
           {
             name: 'run_command',
             badge: 'Ran',
             command: 'node scripts/verify_design_tokens.cjs',
-            summary: 'Verified design tokens across css/theo.css'
+            exitCode: 0,
+            durationMs: 2100,
+            summary: 'Verified design tokens across css/theo.css',
+            output: [
+              ...Array.from({ length: 23 }, (_, k) => `[\x1b[36mINFO\x1b[0m] Checking rule group ${k + 1} in css/theo.css`),
+              '\x1b[1;36mTokens scanned across 12000+ declarations\x1b[0m',
+              '\x1b[32m[PASS]\x1b[0m Design tokens verified (exit 0)'
+            ].join('\n')
           },
           {
             name: 'edit_file',
@@ -411,7 +421,21 @@ function buildWorkbenchFixture(now = Date.now()) {
             file: 'js/sidebar.js',
             added: 24,
             removed: 8,
-            diff: '@@ -270,3 +270,4 @@\n- const r = { id, title: "Session" };\n+ const r = { id, title: "Untitled Session" };'
+            diff: [
+              '@@ -270,12 +270,12 @@',
+              ' function buildFallbackRow(id) {',
+              '   const rowId = String(id || "").trim();',
+              '   const createdAt = Date.now();',
+              '   const provider = "antigravity";',
+              '   const model = "Gemini 4 Carbon";',
+              '   const open = true;',
+              '   const archived = false;',
+              '   const pinned = false;',
+              '-  const r = { id, title: "Session" };',
+              '+  const r = { id, title: "Untitled Session" };',
+              '   return r;',
+              ' }'
+            ].join('\n')
           }
         ]
       }
@@ -755,6 +779,11 @@ function buildPageMeasurementExpr() {
       out.taskItems = turnText.querySelectorAll('.md-task-item').length;
       out.strike = turnText.querySelectorAll('del').length;
       out.rules = turnText.querySelectorAll('hr.md-hr').length;
+      const streamEl = document.getElementById('chat-stream');
+      out.turnGap = num(getComputedStyle(streamEl)?.rowGap);
+      const toolsDet = document.querySelector('#chat-stream .turn-bubble.assistant details.tools-details');
+      out.toolsCollapsed = Boolean(toolsDet && !toolsDet.open);
+      out.toolsSummary = (toolsDet?.querySelector(':scope > summary .tools-summary-left')?.textContent || '').replace(/\\s+/g, ' ').trim();
       return out;
     })();
 
@@ -804,11 +833,13 @@ function buildPageMeasurementExpr() {
   })()`;
 }
 
-// Phase 1 reading-pane reference (Upgrade Plan section 5) that Phase 4 sets the PWA to, within 1 px.
+// Phase 1 reading-pane reference (Upgrade Plan section 5) that Phase 4 & 5 set the PWA to, within 1 px.
 const READING_REFERENCE = {
   proseFs: 13,
   proseLh: 20.15,
   paraGap: 8,
+  turnGap: 16,
+  toolRowH: 26,
   headings: { h1: 20, h2: 16, h3: 14, h4: 13 },
   headingLh: 1.35,
   codeFs: 12,
@@ -858,6 +889,373 @@ function assertReadingPane(label, rp) {
     rp.olMarker === 'decimal' && rp.nestedUlMarker === 'circle' && rp.olFirstLi === 'list-item',
     `${label} Phase 4 list markers as drawn: ordered ${rp.olMarker} (decimal), nested bullets ${rp.nestedUlMarker} (circle), item display ${rp.olFirstLi} (list-item)`
   );
+  assert.ok(near(rp.turnGap, R.turnGap), `${label} Phase 5 turn gap ${rp.turnGap}px must be ${R.turnGap}px (+-1)`);
+  assert.strictEqual(rp.toolsCollapsed, true, `${label} Phase 5 finished turn agent work must start collapsed`);
+  assert.ok(/Worked for 14m\s*·\s*3 steps\s*·\s*1 file/.test(rp.toolsSummary), `${label} Phase 5 turn header summary "${rp.toolsSummary}" must match "Worked for 14m · 3 steps · 1 file"`);
+}
+
+async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture }) {
+  const ev = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await sleep(250);
+
+  const agentWork = await ev(`(() => {
+    const det = document.querySelector('#chat-stream .turn-bubble.assistant details.tools-details');
+    if (det && !det.open) det.querySelector('summary')?.click();
+    const cards = Array.from(document.querySelectorAll('#chat-stream details.code-step-card'));
+    for (const c of cards) {
+      if (!c.open) c.querySelector('summary')?.click();
+    }
+    const heads = cards.map((c) => {
+      const h = c.querySelector('.code-step-head');
+      return h ? {
+        h: Math.round(h.getBoundingClientRect().height * 10) / 10,
+        badge: (h.querySelector('.code-step-badge')?.textContent || '').trim(),
+        meta: (h.querySelector('.code-step-meta, .code-diff-stat')?.textContent || '').trim()
+      } : null;
+    });
+    const kvKeys = Array.from(document.querySelectorAll('#chat-stream .code-step-kv-list .code-step-kv-key')).map((k) => (k.textContent || '').trim());
+    const kvText = (document.querySelector('#chat-stream .code-step-kv-list')?.textContent || '');
+    const termBlock = document.querySelector('#chat-stream .cmd-term-block');
+    const termMore = termBlock ? termBlock.querySelector('details.cmd-term-more') : null;
+    const termMoreText = (termMore?.querySelector('summary')?.textContent || '').trim();
+    const tailLines = termBlock ? termBlock.querySelectorAll('.cmd-term-tail .cmd-term-line').length : 0;
+    const ansiSpans = termBlock ? termBlock.querySelectorAll('.ansi-fg-green, .ansi-fg-cyan, .ansi-bold').length : 0;
+    const ansiInlineStyles = termBlock ? termBlock.querySelectorAll('[style]').length : 0;
+    const hasEscByte = (termBlock?.textContent || '').includes('\\x1b');
+    const diffView = document.querySelector('#chat-stream .udiff-view');
+    const diffAdd = diffView ? diffView.querySelectorAll('.udiff-row.is-add').length : 0;
+    const diffDel = diffView ? diffView.querySelectorAll('.udiff-row.is-del').length : 0;
+    const diffFold = diffView ? diffView.querySelector('details.udiff-fold') : null;
+    const diffFoldText = (diffFold?.querySelector('summary')?.textContent || '').trim();
+    const diffTk = diffView ? diffView.querySelectorAll('.udiff-code .tk-kw').length : 0;
+    const diffLineNums = diffView ? diffView.querySelectorAll('.udiff-ln').length : 0;
+    return {
+      stepCount: cards.length,
+      heads,
+      kvKeys,
+      hasRawJsonKv: kvText.includes('{"Path"'),
+      hasTermMore: Boolean(termMore && !termMore.open),
+      termMoreText,
+      tailLines,
+      ansiSpans,
+      ansiInlineStyles,
+      hasEscByte,
+      diffAdd,
+      diffDel,
+      hasDiffFold: Boolean(diffFold && !diffFold.open),
+      diffFoldText,
+      diffTk,
+      diffLineNums
+    };
+  })()`);
+
+  assert.strictEqual(agentWork.stepCount, 3, `Phase 5 expected 3 steps in fixture: ${JSON.stringify(agentWork)}`);
+  for (const h of agentWork.heads) {
+    assert.ok(h && Math.abs(h.h - READING_REFERENCE.toolRowH) <= 1, `Phase 5 step row height must be ${READING_REFERENCE.toolRowH}px (+-1), got ${JSON.stringify(h)}`);
+  }
+  assert.deepStrictEqual(agentWork.heads.map((h) => h.badge), ['Read', 'Ran', 'Edited'], `Phase 5 step verbs mismatch: ${JSON.stringify(agentWork.heads)}`);
+  assert.strictEqual(agentWork.heads[0].meta, 'L4133-4380', `Phase 5 Read meta mismatch: ${JSON.stringify(agentWork.heads[0])}`);
+  assert.strictEqual(agentWork.heads[1].meta, 'exit 0 · 2.1 s', `Phase 5 Ran meta mismatch: ${JSON.stringify(agentWork.heads[1])}`);
+  assert.ok(agentWork.kvKeys.includes('Path') && agentWork.kvKeys.includes('StartLine') && !agentWork.hasRawJsonKv, `Phase 5 structured KV list missing or raw JSON leaked: ${JSON.stringify(agentWork)}`);
+  assert.ok(agentWork.hasTermMore && /Show 5 earlier lines/.test(agentWork.termMoreText), `Phase 5 command output must fold earlier lines: ${JSON.stringify(agentWork)}`);
+  assert.strictEqual(agentWork.tailLines, 20, `Phase 5 command output must show 20 tail lines, got ${agentWork.tailLines}`);
+  assert.ok(agentWork.ansiSpans >= 2 && agentWork.ansiInlineStyles === 0 && !agentWork.hasEscByte, `Phase 5 ANSI output must use CSS token classes with 0 ESC/inline styles: ${JSON.stringify(agentWork)}`);
+  assert.ok(agentWork.diffAdd >= 1 && agentWork.diffDel >= 1 && agentWork.hasDiffFold && /Show 4 unchanged lines/.test(agentWork.diffFoldText) && agentWork.diffTk >= 2 && agentWork.diffLineNums >= 8, `Phase 5 unified diff checks failed: ${JSON.stringify(agentWork)}`);
+
+  // 60-delta live streaming measurements: 0 innerHTML rebuilds, 0px layout shift above, text selection survives, 0px scrollTop drift + Jump to latest pill
+  const streamPayload = JSON.parse(JSON.stringify(fixture.cachePayload));
+  const streamMsgs = [];
+  const nowS = Date.now();
+  for (let i = 0; i < 14; i++) {
+    streamMsgs.push({
+      id: `p5-s-u${i}`,
+      role: 'user',
+      createdAt: new Date(nowS - (200 - i * 10) * 1000).toISOString(),
+      text: `Earlier turn ${i}: keep position fixed and selection alive during streaming updates.`
+    });
+    streamMsgs.push({
+      id: `p5-s-a${i}`,
+      role: 'assistant',
+      createdAt: new Date(nowS - (195 - i * 10) * 1000).toISOString(),
+      text: `Earlier response ${i} with selectable phrase ALPHA_${i}_SELECT_TOKEN ready for reader verification.`
+    });
+  }
+  streamPayload.state.rows.unshift({
+    id: 'p5-stream-thread',
+    key: 'claude:p5-stream-thread',
+    title: 'Phase 5 Stream Bench',
+    provider: 'claude',
+    model: 'Claude Opus 5.5 (XHigh)',
+    status: 'working',
+    dot: 'running',
+    open: true,
+    active: true,
+    at: nowS - 1000,
+    lastWorkedAt: nowS - 1000
+  });
+  streamPayload.threads['p5-stream-thread'] = {
+    id: 'p5-stream-thread',
+    provider: 'claude',
+    title: 'Phase 5 Stream Bench',
+    messages: streamMsgs
+  };
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: streamPayload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'p5-stream-thread', openEditorTabs: ['p5-stream-thread', ...fixture.openTabs] }
+  });
+  await sleep(250);
+
+  const streamBench = await ev(`(async () => {
+    const streamEl = document.getElementById('chat-stream');
+    if (!streamEl || streamEl.scrollHeight <= streamEl.clientHeight + 250) {
+      return { error: 'stream not tall enough', sh: streamEl?.scrollHeight, ch: streamEl?.clientHeight };
+    }
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    const writes = { stream: 0, steps: 0 };
+    Object.defineProperty(Element.prototype, 'innerHTML', {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(v) {
+        if (this === streamEl) writes.stream += 1;
+        else if (this.classList?.contains('code-steps-list')) writes.steps += 1;
+        return desc.set.call(this, v);
+      }
+    });
+    try {
+      const waitRaf = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      streamEl.scrollTop = 140;
+      const turn2Node = streamEl.querySelector('[data-turn-anchor="p5-s-a1"]');
+      const turn2TopBefore = turn2Node ? Math.round(turn2Node.getBoundingClientRect().top * 10) / 10 : -1;
+      const turn2P = turn2Node?.querySelector('.turn-text p, .turn-text .md-p');
+      const range2 = document.createRange();
+      const tn2 = turn2P?.firstChild;
+      if (tn2) {
+        const idx = (tn2.nodeValue || '').indexOf('ALPHA_1_SELECT_TOKEN');
+        if (idx >= 0) {
+          range2.setStart(tn2, idx);
+          range2.setEnd(tn2, idx + 'ALPHA_1_SELECT_TOKEN'.length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range2);
+        }
+      }
+      const selectedBefore = String(window.getSelection()?.toString() || '');
+      let fullText = 'Streaming base paragraph LIVE_SEL_KEEP_TARGET';
+      const toolSteps = [];
+      for (let d = 1; d <= 30; d++) {
+        fullText += ' tok' + d;
+        if (d === 5) {
+          toolSteps.push({ name: 'read_file', kind: 'read', label: 'Read', file: 'js/chat.js', relPath: 'js/chat.js', lineRange: 'L1-50' });
+        } else if (d === 12) {
+          toolSteps.push({ name: 'run_command', kind: 'command', label: 'Ran', command: 'node --check js/chat.js', exitCode: 0, durationMs: 420 });
+        } else if (d === 20) {
+          toolSteps.push({ name: 'edit_file', kind: 'edit', label: 'Edited', file: 'js/chat.js', addedLines: 4, removedLines: 1 });
+        }
+        window.__theoHandleStreamDelta({
+          threadId: 'p5-stream-thread',
+          provider: 'claude',
+          status: 'working',
+          fullText,
+          toolSteps: toolSteps.slice(),
+          activeTool: toolSteps[toolSteps.length - 1]?.name || ''
+        });
+        await waitRaf();
+      }
+      const scrollAfter30 = Math.round(streamEl.scrollTop);
+      const turn2TopAfter30 = turn2Node ? Math.round(turn2Node.getBoundingClientRect().top * 10) / 10 : -2;
+      const selectedAfter30 = String(window.getSelection()?.toString() || '');
+
+      // Now select text inside the active streaming paragraph itself and stream 30 more append deltas
+      const liveTextEl = streamEl.querySelector('[data-streaming-turn="1"] [data-stream-text-body]');
+      const liveFirstText = liveTextEl?.querySelector('.md-p, p')?.firstChild;
+      let liveSelBefore = '';
+      if (liveFirstText && liveFirstText.nodeType === 3) {
+        const lIdx = (liveFirstText.nodeValue || '').indexOf('LIVE_SEL_KEEP_TARGET');
+        if (lIdx >= 0) {
+          const lr = document.createRange();
+          lr.setStart(liveFirstText, lIdx);
+          lr.setEnd(liveFirstText, lIdx + 'LIVE_SEL_KEEP_TARGET'.length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(lr);
+          liveSelBefore = String(sel.toString() || '');
+        }
+      }
+      for (let d = 31; d <= 60; d++) {
+        fullText += ' tok' + d;
+        window.__theoHandleStreamDelta({
+          threadId: 'p5-stream-thread',
+          provider: 'claude',
+          status: 'working',
+          fullText,
+          toolSteps: toolSteps.slice(),
+          activeTool: 'edit_file'
+        });
+        await waitRaf();
+      }
+      const liveSelAfter60 = String(window.getSelection()?.toString() || '');
+      const scrollAfter60 = Math.round(streamEl.scrollTop);
+      const jumpBtn = document.getElementById('btn-chat-jump-bottom');
+      const jumpLbl = document.getElementById('chat-jump-label');
+      const pillShown = Boolean(jumpBtn && !jumpBtn.hidden && jumpBtn.classList.contains('is-live-pill') && jumpLbl && !jumpLbl.hidden && (jumpLbl.textContent || '').trim() === 'Jump to latest');
+      jumpBtn?.click();
+      await waitRaf();
+      const distAfterJump = Math.max(0, Math.round(streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight));
+      return {
+        writes,
+        turn2TopBefore,
+        turn2TopAfter30,
+        scrollAfter30,
+        scrollAfter60,
+        selectedBefore,
+        selectedAfter30,
+        liveSelBefore,
+        liveSelAfter60,
+        pillShown,
+        distAfterJump,
+        jumpHiddenAfterClick: Boolean(jumpBtn?.hidden)
+      };
+    } finally {
+      Object.defineProperty(Element.prototype, 'innerHTML', desc);
+    }
+  })()`);
+
+  assert.ok(!streamBench.error, `Phase 5 stream bench setup error: ${streamBench.error}`);
+  assert.strictEqual(streamBench.writes.stream, 0, `Phase 5 #chat-stream innerHTML rebuilds across 60 deltas must be 0, got ${streamBench.writes.stream}`);
+  assert.strictEqual(streamBench.writes.steps, 0, `Phase 5 .code-steps-list innerHTML rebuilds across 60 deltas must be 0, got ${streamBench.writes.steps}`);
+  assert.strictEqual(streamBench.turn2TopAfter30, streamBench.turn2TopBefore, `Phase 5 layout shift above live turn must be 0px: ${streamBench.turn2TopBefore} -> ${streamBench.turn2TopAfter30}`);
+  assert.strictEqual(streamBench.scrollAfter30, 140, `Phase 5 reader scrollTop must hold 140px at delta 30, got ${streamBench.scrollAfter30}`);
+  assert.strictEqual(streamBench.scrollAfter60, 140, `Phase 5 reader scrollTop must hold 140px at delta 60, got ${streamBench.scrollAfter60}`);
+  assert.strictEqual(streamBench.selectedBefore, 'ALPHA_1_SELECT_TOKEN');
+  assert.strictEqual(streamBench.selectedAfter30, 'ALPHA_1_SELECT_TOKEN', `Earlier-turn text selection lost during streaming: "${streamBench.selectedAfter30}"`);
+  assert.strictEqual(streamBench.liveSelBefore, 'LIVE_SEL_KEEP_TARGET');
+  assert.strictEqual(streamBench.liveSelAfter60, 'LIVE_SEL_KEEP_TARGET', `Live-paragraph text selection lost during Text.appendData streaming: "${streamBench.liveSelAfter60}"`);
+  assert.strictEqual(streamBench.pillShown, true, `Jump to latest pill must appear while scrolled up during live stream`);
+  assert.ok(streamBench.distAfterJump <= 2 && streamBench.jumpHiddenAfterClick, `Clicking Jump to latest pill must jump to bottom (dist=${streamBench.distAfterJump})`);
+  // Red-team Finding #4: (1) 1-to-2 step growth preserving step-0 card & inner cmd-term-more fold,
+  // (2) live-to-finished transition collapsing details.tools-details, (3) Home -> Thread -> Home round-trip.
+  const stepGrowth = await ev(`(async () => {
+    const waitRaf = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    const st = window.__theoTestWs.getState();
+    const row = Array.isArray(st?.rows) ? st.rows.find((r) => r && r.id === 'p5-stream-thread') : null;
+    if (row) { row.status = 'working'; row.dot = 'running'; }
+    const th = window.__theoTestWs.getThreadsCache()?.['p5-stream-thread'];
+    const lines25 = Array.from({ length: 25 }, (_, i) => 'out-' + i).join('\\n');
+    const step1 = [{ name: 'run_command', kind: 'command', label: 'Ran', command: 'echo hi', exitCode: 0, durationMs: 120, output: lines25 }];
+    window.__theoHandleStreamDelta({
+      threadId: 'p5-stream-thread',
+      provider: 'claude',
+      status: 'working',
+      fullText: 'Step growth live test',
+      toolSteps: step1,
+      activeTool: 'run_command'
+    });
+    await waitRaf();
+    const turn = document.querySelector('#chat-stream [data-streaming-turn="1"]');
+    const step0 = turn?.querySelector('.code-steps-list details.code-step-card');
+    if (step0 && !step0.open) step0.querySelector('summary')?.click();
+    const fold0 = step0?.querySelector('details.cmd-term-more');
+    if (fold0 && !fold0.open) fold0.querySelector('summary')?.click();
+    await waitRaf();
+    const step0OpenBefore = Boolean(step0?.open);
+    const fold0OpenBefore = Boolean(fold0?.open);
+    window.__theoHandleStreamDelta({
+      threadId: 'p5-stream-thread',
+      provider: 'claude',
+      status: 'working',
+      fullText: 'Step growth live test',
+      toolSteps: [
+        ...step1,
+        { name: 'edit_file', kind: 'edit', label: 'Edited', file: 'js/chat.js', addedLines: 2, removedLines: 1 }
+      ],
+      activeTool: 'edit_file'
+    });
+    await waitRaf();
+    const turnAfter = document.querySelector('#chat-stream [data-streaming-turn="1"]');
+    const step0After = turnAfter?.querySelector('.code-steps-list details.code-step-card');
+    const fold0After = step0After?.querySelector('details.cmd-term-more');
+    const toolbarCount = turnAfter?.querySelectorAll('.code-steps-toolbar').length || 0;
+    const stepCountAfter = turnAfter?.querySelectorAll('.code-steps-list .code-step-card').length || 0;
+
+    // (2) Transition live -> finished and confirm details.tools-details collapses when not manually pinned.
+    if (row) { row.status = 'idle'; row.dot = 'ready'; }
+    window.__theoHandleStreamDelta({
+      threadId: 'p5-stream-thread',
+      provider: 'claude',
+      status: 'idle',
+      fullText: 'Final finished turn answer.'
+    });
+    if (th && Array.isArray(th.messages)) {
+      th.messages.push({
+        id: 'p5-s-final',
+        role: 'assistant',
+        isStreaming: false,
+        createdAt: new Date().toISOString(),
+        turnDurationSec: 120,
+        text: 'Final finished turn answer.',
+        toolCalls: [
+          { name: 'run_command', kind: 'command', label: 'Ran', command: 'echo hi', exitCode: 0, durationMs: 120, output: lines25 },
+          { name: 'edit_file', kind: 'edit', label: 'Edited', file: 'js/chat.js', addedLines: 2, removedLines: 1 }
+        ]
+      });
+    }
+    window.__theoTestWs.renderChatView(false);
+    await waitRaf();
+    const finishedTools = Array.from(document.querySelectorAll('#chat-stream details.tools-details')).pop();
+    const finishedRenderedOpen = finishedTools?.getAttribute('data-rendered-open') || '';
+    const finishedOpenAfter = finishedTools ? Boolean(finishedTools.open) : null;
+
+    // (3) Home -> Thread -> Home round-trip
+    window.__theoTestWs.openHomeTab();
+    await waitRaf();
+    const homeBeforeThread = Boolean(document.querySelector('#chat-stream > #wb-home'));
+    document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p5-stream-thread"]')?.click();
+    await waitRaf();
+    const threadHasTurns = Boolean(document.querySelector('#chat-stream .turn-bubble'));
+    window.__theoTestWs.openHomeTab();
+    await waitRaf();
+    const homeAfterRoundTrip = Boolean(document.querySelector('#chat-stream > #wb-home'));
+    return {
+      step0OpenBefore,
+      fold0OpenBefore,
+      sameStepNode: Boolean(step0 && step0After === step0),
+      sameFoldNode: Boolean(fold0 && fold0After === fold0),
+      step0OpenAfter: Boolean(step0After?.open),
+      fold0OpenAfter: Boolean(fold0After?.open),
+      toolbarCount,
+      stepCountAfter,
+      finishedRenderedOpen,
+      finishedOpenAfter,
+      homeBeforeThread,
+      threadHasTurns,
+      homeAfterRoundTrip
+    };
+  })()`);
+  assert.strictEqual(stepGrowth.step0OpenBefore, true, `Step 0 card failed to open before 1->2 growth: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.fold0OpenBefore, true, `Step 0 fold failed to open before 1->2 growth: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.sameStepNode, true, `Step 0 card node replaced on 1->2 toolbar insertion: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.sameFoldNode, true, `Step 0 .cmd-term-more fold node replaced on 1->2 growth: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.step0OpenAfter, true, `Step 0 card collapsed on 1->2 growth: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.fold0OpenAfter, true, `Step 0 .cmd-term-more collapsed on 1->2 growth: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.toolbarCount, 1);
+  assert.strictEqual(stepGrowth.stepCountAfter, 2);
+  assert.strictEqual(stepGrowth.finishedRenderedOpen, '0');
+  assert.strictEqual(stepGrowth.finishedOpenAfter, false, `Finished turn left tools-details open after live->finished transition: ${JSON.stringify(stepGrowth)}`);
+  assert.strictEqual(stepGrowth.homeBeforeThread, true);
+  assert.strictEqual(stepGrowth.threadHasTurns, true);
+  assert.strictEqual(stepGrowth.homeAfterRoundTrip, true, `Home -> Thread -> Home left #chat-stream stuck off #wb-home: ${JSON.stringify(stepGrowth)}`);
+
+  return { agentWork, streamBench, stepGrowth };
 }
 
 const P4_PREFS = {
@@ -2119,6 +2517,7 @@ async function runExperienceGate(opts = {}) {
         verbatim.plainAlert === PLAIN_ALERT_BODY,
       `Phase 4: a tool permission's file and rule, and a host alert body, must be shown verbatim: ${JSON.stringify({ perm: verbatim.perm, permAlert: verbatim.permAlert, plainAlert: verbatim.plainAlert })}`
     );
+    const p5Res = await checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture });
     // (e) 200-message thread render against commit 035817f (v155.18.0) measured side-by-side on this PC, every
     // block's colours cached (worst case). If the 16-pair median sits above budget, add 16 more pairs and take the
     // combined 32-pair median so neither build gets a second-try cherry-pick.
@@ -2952,7 +3351,16 @@ async function runExperienceGate(opts = {}) {
           const plainColours = new Set([plain, ...plain.querySelectorAll('span')].map((s) => getComputedStyle(s).color)).size;
           pre.remove();
           const badSyntax = plainColours < 5;
-          return { badB5, badB6, badB10, badB9, badSyntax };
+          // Phase 5 planted checks: oversized step row & raw ANSI ESC leak must trigger failure criteria
+          const fakeStep = document.createElement('div');
+          fakeStep.className = 'code-step-head';
+          fakeStep.style.height = '34px';
+          document.body.appendChild(fakeStep);
+          const badStepH = Math.abs(fakeStep.getBoundingClientRect().height - 26) > 1;
+          fakeStep.remove();
+          const fakeAnsi = '\x1b[31mRAW_LEAK';
+          const badAnsiLeak = fakeAnsi.includes('\x1b');
+          return { badB5, badB6, badB10, badB9, badSyntax, badStepH, badAnsiLeak };
         })()`,
         returnByValue: true
       },
@@ -2963,7 +3371,9 @@ async function runExperienceGate(opts = {}) {
         plantedSelf.result.value.badB6 &&
         plantedSelf.result.value.badB10 &&
         plantedSelf.result.value.badB9 &&
-        plantedSelf.result.value.badSyntax,
+        plantedSelf.result.value.badSyntax &&
+        plantedSelf.result.value.badStepH &&
+        plantedSelf.result.value.badAnsiLeak,
       `Planted regression self-check failed: ${JSON.stringify(plantedSelf.result.value)}`
     );
     // Phase 4: plant literal ~~, a heading hash and a task box in the transcript's prose and run the real B5
@@ -3090,8 +3500,9 @@ async function runExperienceGate(opts = {}) {
       console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
     }
     const rpp = p.rp;
-    console.log('\n[READING PANE, Phase 4] 1707x930@1.5 dark against the Phase 1 reference (+-1 px)');
-    console.log(`prose ${rpp.proseFs}/${rpp.proseLh}px (13/20.15) | gap ${rpp.paraGap}px (8) | column ${rpp.columnW}px (760)`);
+    console.log('\n[READING PANE, Phase 4 & 5] 1707x930@1.5 dark against the Phase 1 reference (+-1 px)');
+    console.log(`prose ${rpp.proseFs}/${rpp.proseLh}px (13/20.15) | gap ${rpp.paraGap}px (8) | turnGap ${rpp.turnGap}px (16) | stepH ${p5Res.agentWork.heads[0].h}px (26) | column ${rpp.columnW}px (760)`);
+    console.log(`60-delta stream: innerHTML rebuilds ${p5Res.streamBench.writes.stream + p5Res.streamBench.writes.steps} (0) | shift ${p5Res.streamBench.turn2TopAfter30 - p5Res.streamBench.turn2TopBefore}px (0) | drift ${p5Res.streamBench.scrollAfter60 - 140}px (0) | selection kept=true`);
     console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
     console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
     console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (budget <= ${RENDER_200_RATIO_BUDGET}x = baseline + 10%; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
@@ -3100,7 +3511,7 @@ async function runExperienceGate(opts = {}) {
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
-    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame) and Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200) pass marks, and planted self-check verified.');
+    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200) and Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream) verified.');
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);

@@ -99,13 +99,15 @@
   function syncChatJumpToBottomUi() {
     const btn = S.$('btn-chat-jump-bottom');
     const dot = S.$('chat-jump-live-dot');
+    const lbl = S.$('chat-jump-label');
     const streamEl = S.$('chat-stream');
     if (!btn || !streamEl) return;
     if (S.isNewSessionMode() || S.prefs.activeTab !== 'chat') {
       hasUnseenOffscreenStream = false;
       btn.hidden = true;
-      btn.classList.remove('has-unseen-stream');
+      btn.classList.remove('has-unseen-stream', 'is-live-pill');
       if (dot) dot.hidden = true;
+      if (lbl) lbl.hidden = true;
       S.reconcileIdeMicroTip?.();
       return;
     }
@@ -113,21 +115,25 @@
     if (dist <= CHAT_JUMP_BOTTOM_THRESHOLD_PX) {
       hasUnseenOffscreenStream = false;
       btn.hidden = true;
-      btn.classList.remove('has-unseen-stream');
+      btn.classList.remove('has-unseen-stream', 'is-live-pill');
       if (dot) dot.hidden = true;
+      if (lbl) lbl.hidden = true;
       S.reconcileIdeMicroTip?.();
       return;
     }
+    const showLivePill = Boolean(hasUnseenOffscreenStream);
     btn.hidden = false;
     btn.classList.toggle('has-unseen-stream', hasUnseenOffscreenStream);
+    btn.classList.toggle('is-live-pill', showLivePill);
     if (dot) dot.hidden = !hasUnseenOffscreenStream;
+    if (lbl) lbl.hidden = !showLivePill;
     btn.setAttribute(
       'data-micro-tip',
-      hasUnseenOffscreenStream ? 'New streaming output below' : 'Jump to bottom'
+      hasUnseenOffscreenStream ? 'New streaming output below' : showLivePill ? 'Jump to latest' : 'Jump to bottom'
     );
     btn.setAttribute(
       'aria-label',
-      hasUnseenOffscreenStream ? 'Jump to bottom (new streaming output)' : 'Jump to bottom'
+      hasUnseenOffscreenStream ? 'Jump to latest (new streaming output)' : showLivePill ? 'Jump to latest' : 'Jump to bottom'
     );
   }
 
@@ -1402,6 +1408,15 @@
         if (m.focusText) {
           prev.focusText = m.focusText;
         }
+        if (m.isStreaming) {
+          prev.isStreaming = true;
+        }
+        if (m.activeTool) {
+          prev.activeTool = m.activeTool;
+        }
+        if (m.deviceName) {
+          prev.deviceName = m.deviceName;
+        }
         if (m.createdAt) prev.createdAt = m.createdAt;
       } else {
         merged.push({
@@ -1858,7 +1873,7 @@
         : '';
 
     return `
-      <div class="vs-live-activity-row" data-live-activity-row="1">
+      <div class="vs-live-activity-row" data-dp-key="turn-live-act" data-live-activity-row="1">
         <div class="vs-live-step-rail" aria-hidden="true">${railDotsHtml}</div>
         <button type="button" class="vs-live-activity-bar${isExpanded ? ' is-expanded' : ''}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-toggle-live-trace="${S.esc(turnIdKey)}">
           <span class="vs-live-pulse-dot" aria-hidden="true"></span>
@@ -1931,7 +1946,7 @@
         : `<div class="vs-thought-step-text md-rich"${isStreamingTurn ? ' data-stream-think-body="1"' : ''}>${formatTurnMarkdown(lastBlockTxt)}</div>`;
 
     return `
-      <details class="vs-thought-card thinking-details${isStreamingTurn ? ' is-streaming' : ''}" data-chat-detail-key="${S.esc(thinkKey)}" data-rendered-open="${isThinkOpen ? '1' : '0'}"${isStreamingTurn ? ' data-stream-think-wrap="1"' : ''}${isThinkOpen ? ' open' : ''}>
+      <details class="vs-thought-card thinking-details${isStreamingTurn ? ' is-streaming' : ''}" data-dp-key="turn-think" data-chat-detail-key="${S.esc(thinkKey)}" data-rendered-open="${isThinkOpen ? '1' : '0'}"${isStreamingTurn ? ' data-stream-think-wrap="1"' : ''}${isThinkOpen ? ' open' : ''}>
         <summary class="vs-thought-summary">
           ${
             isLiveThinking
@@ -2008,7 +2023,7 @@
         `;
       })
       .join('');
-    return `<div class="vs-subagents-stack">${cards}</div>`;
+    return `<div class="vs-subagents-stack" data-dp-key="turn-subagents">${cards}</div>`;
   }
 
   function renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft) {
@@ -2232,42 +2247,403 @@
     };
   }
 
-  function renderToolCallCardHtml(tc, detailKey = '', savedOpenMap = null, activeKindFilter = 'all') {
-    const rawName = String(tc?.name || 'tool').trim();
+  function humanizeToolLabel(rawName, rawLabel = '', kind = 'tool') {
+    const cleanName = String(rawName || '').trim().replace(/^default_api:/i, '');
+    const cleanLabel = String(rawLabel || '').trim();
+    if (kind === 'edit') return 'Edited';
+    if (kind === 'write') return 'Created';
+    if (kind === 'read') return 'Read';
+    if (kind === 'command' || kind === 'cmd') return 'Ran';
+    if (kind === 'search') return 'Searched';
+    if (kind === 'browser') {
+      if (cleanLabel && /^Browser\s*·\s*/i.test(cleanLabel)) return cleanLabel;
+      return formatBrowserToolFallbackClient(rawName, '').label;
+    }
+    const low = cleanName.toLowerCase();
+    if (/^(?:list_dir|listdir|ls)$/i.test(low)) return 'Listed';
+    if (/^(?:web_fetch|read_url_content|fetch_url|fetch)$/i.test(low)) return 'Fetched';
+    if (/^(?:verify|run_tests|test)$/i.test(low)) return 'Verified';
+    if (/^(?:invoke_subagent|send_message|delegate)$/i.test(low)) return 'Delegated';
+    const src = cleanLabel && !/^mcp__|_/i.test(cleanLabel) ? cleanLabel : cleanName.replace(/^mcp__[^_]+__/i, '');
+    return (
+      src
+        .split(/[_\-\s]+/)
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ') || 'Tool'
+    );
+  }
+
+  function normalizeLineRangeAscii(rawRange = '') {
+    const s = String(rawRange || '').trim().replace(/[—–→]/g, '-');
+    if (!s) return '';
+    const m = s.match(/^L?(\d+)\s*-\s*L?(\d+)$/i);
+    if (m) return `L${m[1]}-${m[2]}`;
+    const single = s.match(/^L?(\d+)$/i);
+    if (single) return `L${single[1]}`;
+    return s;
+  }
+
+  function parseCommandMeta(tc, rawCmd, rawOut) {
+    let exitCode = null;
+    const rawExplicit = tc?.exitCode ?? tc?.code ?? tc?.statusCode;
+    if (rawExplicit !== undefined && rawExplicit !== null && rawExplicit !== '' && Number.isFinite(Number(rawExplicit))) {
+      exitCode = Math.trunc(Number(rawExplicit));
+    } else {
+      const probe = `${String(rawOut || '')}\n${String(tc?.summary || '')}`;
+      const m = probe.match(/(?:Command\s+exited\s+with\s+code|exit\s+code[:\s]+)\s*(-?\d+)/i);
+      if (m) exitCode = parseInt(m[1], 10);
+    }
+    let durationMs = null;
+    const rawMs = tc?.durationMs ?? tc?.elapsedMs;
+    const rawSec = tc?.durationSec;
+    if (rawMs !== undefined && rawMs !== null && rawMs !== '' && Number.isFinite(Number(rawMs))) {
+      durationMs = Math.max(0, Number(rawMs));
+    } else if (rawSec !== undefined && rawSec !== null && rawSec !== '' && Number.isFinite(Number(rawSec))) {
+      durationMs = Math.max(0, Number(rawSec) * 1000);
+    }
+    const durationLabel =
+      durationMs !== null
+        ? durationMs >= 1000
+          ? `${(durationMs / 1000).toFixed(1)} s`
+          : `${Math.round(durationMs)} ms`
+        : '';
+    return { exitCode, durationLabel };
+  }
+
+  function fastHashStr(val) {
+    const s = typeof val === 'string' ? val : String(val ?? '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `${s.length}:${h >>> 0}`;
+  }
+
+  const ANSI_CSI_OSC_RE = /\x1b\[([\x30-\x3f]*)[\x20-\x2f]*([\x40-\x7e])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[\x20-\x2f]*[\x30-\x7e]/g;
+  const ANSI_FG_BY_CODE = {
+    30: 'ansi-fg-muted',
+    31: 'ansi-fg-red',
+    32: 'ansi-fg-green',
+    33: 'ansi-fg-yellow',
+    34: 'ansi-fg-blue',
+    35: 'ansi-fg-magenta',
+    36: 'ansi-fg-cyan',
+    37: 'ansi-fg-bright',
+    90: 'ansi-fg-muted',
+    91: 'ansi-fg-red',
+    92: 'ansi-fg-green',
+    93: 'ansi-fg-yellow',
+    94: 'ansi-fg-blue',
+    95: 'ansi-fg-magenta',
+    96: 'ansi-fg-cyan',
+    97: 'ansi-fg-bright'
+  };
+
+  function ansiClassString(st) {
+    const cls = [];
+    if (st.bold) cls.push('ansi-bold');
+    if (st.dim) cls.push('ansi-dim');
+    if (st.italic) cls.push('ansi-italic');
+    if (st.underline) cls.push('ansi-underline');
+    if (st.fg) cls.push(st.fg);
+    return cls.join(' ');
+  }
+
+  function applyAnsiSgrParams(st, paramStr) {
+    const parts = String(paramStr || '0').split(';');
+    for (let i = 0; i < parts.length; i++) {
+      const n = parts[i] === '' ? 0 : parseInt(parts[i], 10);
+      if (!Number.isFinite(n) || n === 0) {
+        st.bold = false;
+        st.dim = false;
+        st.italic = false;
+        st.underline = false;
+        st.fg = '';
+      } else if (n === 1) st.bold = true;
+      else if (n === 2) st.dim = true;
+      else if (n === 3) st.italic = true;
+      else if (n === 4) st.underline = true;
+      else if (n === 22) {
+        st.bold = false;
+        st.dim = false;
+      } else if (n === 23) st.italic = false;
+      else if (n === 24) st.underline = false;
+      else if (n === 39) st.fg = '';
+      else if (n === 38 || n === 48) {
+        // Consume 256/truecolor params silently without emitting inline style hex colors.
+        const mode = parseInt(parts[i + 1] || '0', 10);
+        i += mode === 5 ? 2 : mode === 2 ? 4 : 1;
+      } else if (ANSI_FG_BY_CODE[n]) {
+        st.fg = ANSI_FG_BY_CODE[n];
+      }
+    }
+  }
+
+  function renderCommandOutputHtml(rawOutput, opts = {}) {
+    let text = String(rawOutput ?? '');
+    if (!text) return '';
+    if (text.length > 120000) {
+      text = `${text.slice(0, 20000)}\n... [truncated middle] ...\n${text.slice(-95000)}`;
+    }
+    const rawLines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    while (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+    const st = { bold: false, dim: false, italic: false, underline: false, fg: '' };
+    const htmlLines = [];
+    for (let li = 0; li < rawLines.length; li++) {
+      const line = rawLines[li];
+      ANSI_CSI_OSC_RE.lastIndex = 0;
+      let pos = 0;
+      let out = '';
+      let m;
+      while ((m = ANSI_CSI_OSC_RE.exec(line)) !== null) {
+        if (m.index > pos) {
+          const chunk = line.slice(pos, m.index).replace(/\x1b/g, '');
+          const cls = ansiClassString(st);
+          out += cls ? `<span class="${cls}">${S.esc(chunk)}</span>` : S.esc(chunk);
+        }
+        if (m[2] === 'm') {
+          applyAnsiSgrParams(st, m[1]);
+        }
+        pos = m.index + m[0].length;
+      }
+      if (pos < line.length) {
+        const tail = line.slice(pos).replace(/\x1b/g, '');
+        const cls = ansiClassString(st);
+        out += cls ? `<span class="${cls}">${S.esc(tail)}</span>` : S.esc(tail);
+      }
+      htmlLines.push(`<span class="cmd-term-line">${out}</span>\n`);
+    }
+    const tailLimit = Math.max(1, Number(opts.tailLines || 20));
+    if (htmlLines.length > tailLimit) {
+      const cut = htmlLines.length - tailLimit;
+      const earlierHtml = htmlLines.slice(0, cut).join('');
+      const tailHtml = htmlLines.slice(cut).join('');
+      return `<div class="cmd-term-block"><details class="cmd-term-more"><summary class="cmd-term-more-sum tabular">Show ${cut} earlier ${cut === 1 ? 'line' : 'lines'}</summary><pre class="cmd-term-pre cmd-term-earlier mono">${earlierHtml}</pre></details><pre class="cmd-term-pre cmd-term-tail mono">${tailHtml}</pre></div>`;
+    }
+    return `<div class="cmd-term-block"><pre class="cmd-term-pre cmd-term-tail mono">${htmlLines.join('')}</pre></div>`;
+  }
+
+  function renderUnifiedDiffHtml(patchText, filePath = '') {
+    const raw = String(patchText ?? '');
+    if (!raw.trim()) return '';
+    const famForPath = (fp) => {
+      const cf = String(fp || '').split('#')[0].split('?')[0].trim();
+      const ext = cf.includes('.') ? cf.split('.').pop().toLowerCase() : '';
+      return ext && S.highlight?.familyOf ? S.highlight.familyOf(ext) : '';
+    };
+    const allLines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    if (allLines.length > 1 && allLines[allLines.length - 1] === '') allLines.pop();
+    const truncated = allLines.length > 600;
+    const lines = truncated ? allLines.slice(0, 600) : allLines;
+    const cleanFile = String(filePath || '').split('#')[0].split('?')[0].trim();
+    const isMultiFileDiff = !cleanFile;
+    let curFam = famForPath(cleanFile);
+    let lastBannerPath = '';
+    const entries = [];
+    let oldLine = 1;
+    let newLine = 1;
+    let sawHunk = false;
+    for (const line of lines) {
+      if (line.startsWith('diff --git ')) {
+        const gm = line.match(/^diff --git\s+a\/(.+?)\s+b\/(.+)$/);
+        const nextFp = gm ? gm[2].trim() : '';
+        if (nextFp) {
+          curFam = famForPath(nextFp);
+          if (isMultiFileDiff && nextFp !== lastBannerPath) {
+            lastBannerPath = nextFp;
+            entries.push({ kind: 'file', text: nextFp, fam: curFam });
+          }
+        }
+        sawHunk = false;
+        continue;
+      }
+      if (/^(?:index [0-9a-f]+\.\.[0-9a-f]+|\-\-\-\s)/.test(line)) {
+        continue;
+      }
+      if (line.startsWith('+++ ')) {
+        const nextFp = line.slice(4).trim().replace(/^b\//, '');
+        if (nextFp && nextFp !== '/dev/null') {
+          curFam = famForPath(nextFp);
+          if (isMultiFileDiff && nextFp !== lastBannerPath) {
+            lastBannerPath = nextFp;
+            entries.push({ kind: 'file', text: nextFp, fam: curFam });
+          }
+        }
+        continue;
+      }
+      const hm = line.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/);
+      if (hm) {
+        oldLine = parseInt(hm[1], 10);
+        newLine = parseInt(hm[2], 10);
+        sawHunk = true;
+        entries.push({ kind: 'hdr', text: line, fam: curFam });
+        continue;
+      }
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        entries.push({ kind: 'add', oldNo: '', newNo: newLine++, sign: '+', code: line.slice(1), fam: curFam });
+      } else if (line.startsWith('-') && !line.startsWith('---')) {
+        entries.push({ kind: 'del', oldNo: oldLine++, newNo: '', sign: '-', code: line.slice(1), fam: curFam });
+      } else {
+        const code = line.startsWith(' ') ? line.slice(1) : line;
+        if (!sawHunk && code === '' && entries.length === 0) continue;
+        entries.push({ kind: 'ctx', oldNo: oldLine++, newNo: newLine++, sign: ' ', code, fam: curFam });
+      }
+    }
+    if (!entries.length) return '';
+    const renderEntryRow = (item) => {
+      if (item.kind === 'file') {
+        return `<div class="udiff-row is-hdr is-file"><span class="udiff-ln tabular"></span><span class="udiff-ln tabular"></span><span class="udiff-sign">•</span><span class="udiff-code">${S.esc(item.text)}</span></div>`;
+      }
+      if (item.kind === 'hdr') {
+        return `<div class="udiff-row is-hdr"><span class="udiff-ln tabular"></span><span class="udiff-ln tabular"></span><span class="udiff-sign">@@</span><span class="udiff-code">${S.esc(item.text)}</span></div>`;
+      }
+      const rowCls = item.kind === 'add' ? ' is-add' : item.kind === 'del' ? ' is-del' : ' is-ctx';
+      const hl = item.fam && S.highlight?.toHtml ? S.highlight.toHtml(item.fam, item.code) : '';
+      const codeHtml = hl || S.esc(item.code);
+      return `<div class="udiff-row${rowCls}"><span class="udiff-ln tabular">${item.oldNo}</span><span class="udiff-ln tabular">${item.newNo}</span><span class="udiff-sign">${S.esc(item.sign)}</span><span class="udiff-code">${codeHtml || ' '}</span></div>`;
+    };
+    const outParts = [];
+    let i = 0;
+    while (i < entries.length) {
+      if (entries[i].kind === 'ctx') {
+        let j = i;
+        while (j < entries.length && entries[j].kind === 'ctx') j++;
+        const runLen = j - i;
+        if (runLen > 6) {
+          outParts.push(renderEntryRow(entries[i]), renderEntryRow(entries[i + 1]));
+          const mid = entries.slice(i + 2, j - 2);
+          outParts.push(
+            `<details class="udiff-fold"><summary class="udiff-fold-sum tabular">Show ${mid.length} unchanged lines</summary><div class="udiff-fold-body">${mid.map(renderEntryRow).join('')}</div></details>`
+          );
+          outParts.push(renderEntryRow(entries[j - 2]), renderEntryRow(entries[j - 1]));
+        } else {
+          for (let k = i; k < j; k++) outParts.push(renderEntryRow(entries[k]));
+        }
+        i = j;
+      } else {
+        outParts.push(renderEntryRow(entries[i]));
+        i++;
+      }
+    }
+    const truncNote = truncated
+      ? `<div class="udiff-row is-hdr"><span class="udiff-ln"></span><span class="udiff-ln"></span><span class="udiff-sign">...</span><span class="udiff-code">Diff truncated at 600 lines</span></div>`
+      : '';
+    return `<div class="udiff-view mono" role="region" aria-label="Unified diff">${outParts.join('')}${truncNote}</div>`;
+  }
+
+  function tryFormatStructuredJsonHtml(raw, depth = 0) {
+    let val = raw;
+    if (typeof val === 'string') {
+      const tr = val.trim();
+      if (!tr || tr.length > 80000 || (tr[0] !== '{' && tr[0] !== '[')) return '';
+      try {
+        val = JSON.parse(tr);
+      } catch {
+        return '';
+      }
+    }
+    if (!val || typeof val !== 'object') return '';
+    const formatVal = (v, curDepth = depth) => {
+      if (v === null) return '<span class="code-step-kv-scalar is-muted">null</span>';
+      if (typeof v === 'boolean' || typeof v === 'number') {
+        return `<span class="code-step-kv-scalar tabular">${S.esc(String(v))}</span>`;
+      }
+      if (typeof v === 'string') {
+        if (/\x1b[\[\]]/.test(v)) return renderCommandOutputHtml(v);
+        if (v.includes('\n') || v.length > 160) {
+          return `<pre class="code-step-kv-pre mono"><code>${S.esc(v.slice(0, 4000))}</code></pre>`;
+        }
+        return `<span class="code-step-kv-scalar">${S.esc(v)}</span>`;
+      }
+      if (Array.isArray(v)) {
+        if (v.length === 0) return '<span class="code-step-kv-scalar is-muted">Empty list</span>';
+        const allScalars = v.every((x) => x === null || ['string', 'number', 'boolean'].includes(typeof x));
+        if (allScalars && v.length <= 12) {
+          return `<span class="code-step-kv-chips">${v.map((x) => `<span class="code-step-kv-chip mono">${S.esc(String(x))}</span>`).join('')}</span>`;
+        }
+        if (curDepth < 2) {
+          return `<dl class="code-step-kv-list is-nested">${v
+            .slice(0, 24)
+            .map(
+              (item, idx) =>
+                `<div class="code-step-kv-row"><dt class="code-step-kv-key mono">#${idx + 1}</dt><dd class="code-step-kv-dd">${formatVal(item, curDepth + 1)}</dd></div>`
+            )
+            .join('')}</dl>`;
+        }
+        return `<span class="code-step-kv-scalar">${S.esc(`${v.length} items`)}</span>`;
+      }
+      if (typeof v === 'object') {
+        if (curDepth < 2) {
+          const nested = tryFormatStructuredJsonHtml(v, curDepth + 1);
+          if (nested) return nested;
+        }
+        const keys = Object.keys(v).slice(0, 6);
+        return `<span class="code-step-kv-scalar">${S.esc(keys.join(', ') || 'Object')}</span>`;
+      }
+      return `<span class="code-step-kv-scalar">${S.esc(String(v))}</span>`;
+    };
+    if (Array.isArray(val)) {
+      if (!val.length) return '';
+      return `<dl class="code-step-kv-list${depth > 0 ? ' is-nested' : ''}">${val
+        .slice(0, 24)
+        .map(
+          (item, idx) =>
+            `<div class="code-step-kv-row"><dt class="code-step-kv-key mono">#${idx + 1}</dt><dd class="code-step-kv-dd">${formatVal(item, depth)}</dd></div>`
+        )
+        .join('')}</dl>`;
+    }
+    const entries = Object.entries(val).filter(([k]) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype');
+    if (!entries.length) return '';
+    return `<dl class="code-step-kv-list${depth > 0 ? ' is-nested' : ''}">${entries
+      .slice(0, 32)
+      .map(
+        ([k, v]) =>
+          `<div class="code-step-kv-row"><dt class="code-step-kv-key mono">${S.esc(k)}</dt><dd class="code-step-kv-dd">${formatVal(v, depth)}</dd></div>`
+      )
+      .join('')}</dl>`;
+  }
+
+  function resolveToolKind(tc) {
+    const rawName = String(tc?.name || '').trim();
     const low = rawName.toLowerCase();
     const browserFallback = formatBrowserToolFallbackClient(rawName, tc?.summary || '');
     let kind = tc?.kind || 'tool';
-    let label = tc?.label || rawName;
-    if (browserFallback.isBrowser && (kind === 'tool' || !tc?.kind || /^mcp__/i.test(label))) {
+    if (browserFallback.isBrowser && (kind === 'tool' || !tc?.kind || /^mcp__/i.test(String(tc?.label || '')))) {
       kind = 'browser';
-      label = browserFallback.label;
     } else if (!tc?.kind) {
       if (low.includes('replace') || low.includes('edit') || low === 'multiedit') {
         kind = 'edit';
-        label = 'Edited';
       } else if (low.includes('write') || low.includes('create')) {
         kind = 'write';
-        label = 'Created';
       } else if (low.includes('view') || low.includes('read')) {
         kind = 'read';
-        label = 'Analyzed';
       } else if (low.includes('command') || low === 'bash') {
         kind = 'command';
-        label = 'Ran';
       } else if (low.includes('grep') || low.includes('find') || low.includes('glob') || low.includes('search')) {
         kind = 'search';
-        label = 'Searched';
       }
-    } else {
-      if (kind === 'read' && /^viewed$/i.test(label)) label = 'Analyzed';
-      if ((kind === 'command' || kind === 'cmd') && /^ran command$/i.test(label)) label = 'Ran';
     }
+    if (kind === 'cmd') kind = 'command';
+    return kind;
+  }
+
+  function buildToolCallCardSpec(tc, detailKey = '', savedOpenMap = null, activeKindFilter = 'all') {
+    const rawName = String(tc?.name || 'tool').trim();
+    const browserFallback = formatBrowserToolFallbackClient(rawName, tc?.summary || '');
+    const kind = resolveToolKind(tc);
+    let label = tc?.label || rawName;
+    if (kind === 'browser') {
+      label = tc?.label && /^Browser\s*·\s*/i.test(tc.label) ? tc.label : browserFallback.label;
+    }
+    label = humanizeToolLabel(rawName, label, kind);
     const filterCat =
       kind === 'edit' || kind === 'write'
         ? 'edit'
         : kind === 'read'
           ? 'read'
-          : kind === 'command' || kind === 'cmd'
+          : kind === 'command'
             ? 'cmd'
             : kind === 'search'
               ? 'search'
@@ -2277,38 +2653,96 @@
     const isFilteredOut =
       Boolean(activeKindFilter && activeKindFilter !== 'all' && activeKindFilter !== filterCat);
 
-    const fileBase = String(tc?.file || '').trim();
-    const fileStem = fileBase.split('#')[0].trim();
-    const relPath = String(tc?.relPath || fileStem || '').trim();
-    const lineRange = String(tc?.lineRange || (fileBase.includes('#') ? fileBase.split('#')[1] : '') || '').trim();
+    const fileBaseRaw = String(tc?.file || '').trim();
+    const fileStemRaw = fileBaseRaw.split('#')[0].trim();
+    const fileStemBase = fileStemRaw ? fileStemRaw.split(/[\\/]/).pop() || fileStemRaw : '';
+    const relPath = String(tc?.relPath || fileStemRaw || '').trim();
+    const lineRangeRaw = String(tc?.lineRange || (fileBaseRaw.includes('#') ? fileBaseRaw.split('#')[1] : '') || '').trim();
+    const lineRange = normalizeLineRangeAscii(lineRangeRaw);
     const added = Number(tc?.addedLines ?? tc?.added ?? 0);
     const removed = Number(tc?.removedLines ?? tc?.removed ?? 0);
     const summaryText = String(tc?.summary || '').trim();
     const commandText = String(tc?.command || '').trim();
+    const rawOutput = tc?.output !== undefined ? String(tc.output) : tc?.stdout !== undefined ? String(tc.stdout) : tc?.stderr !== undefined ? String(tc.stderr) : '';
     const snippet = String(tc?.snippet || tc?.diff || '').trim();
+    const hasMaskedSecret = summaryText.includes('••••••');
+    const structuredArgsRaw = hasMaskedSecret ? null : tc?.args ?? tc?.input ?? tc?.params ?? tc?.arguments ?? null;
 
-    const chipLabel = lineRange && !fileBase.includes('#') ? `${fileBase}#${lineRange}` : fileBase;
     const chipTarget = relPath
       ? lineRange && !relPath.includes('#')
         ? `${relPath}#${lineRange}`
         : relPath
-      : chipLabel;
-    const fileChip = fileBase ? renderFileChipHtml(chipLabel, chipTarget) : '';
+      : fileBaseRaw;
+    const fileChip = fileStemBase ? renderFileChipHtml(fileStemBase, chipTarget) : '';
     const diffBadge =
       added > 0 || removed > 0
         ? `<span class="code-diff-stat tabular">${added > 0 ? `<span class="diff-add">+${added}</span>` : ''}${removed > 0 ? `<span class="diff-del">-${removed}</span>` : ''}</span>`
         : '';
 
     const redundantReadSummary =
-      fileStem &&
-      (summaryText === fileBase ||
-        summaryText === fileStem ||
-        new RegExp(`^(?:read|view|viewed|analyzed)\\s+${fileStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(summaryText));
-    const displaySummary = redundantReadSummary ? '' : summaryText.slice(0, 115);
+      fileStemBase &&
+      (summaryText === fileBaseRaw ||
+        summaryText === fileStemRaw ||
+        summaryText === fileStemBase ||
+        new RegExp(`^(?:read|view|viewed|analyzed)\\s+${fileStemBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(summaryText));
 
-    const hasInspectableBody = Boolean(snippet || commandText || relPath || summaryText);
+    let objectHtml = '';
+    if (fileChip) {
+      objectHtml = fileChip;
+    } else if (kind === 'command' && (commandText || summaryText)) {
+      const cmdPreview = (commandText || summaryText).split(/\r?\n/)[0].trim().slice(0, 72);
+      objectHtml = `<code class="code-step-cmd-chip mono">${S.esc(cmdPreview)}</code>`;
+    } else if (!redundantReadSummary && summaryText && !/^\s*[\[{]/.test(summaryText)) {
+      objectHtml = `<span class="code-step-obj-text">${S.esc(summaryText.slice(0, 88))}</span>`;
+    }
+
+    const cmdMeta = kind === 'command' ? parseCommandMeta(tc, commandText, rawOutput) : null;
+    const metaParts = [];
+    if (lineRange && !diffBadge) {
+      metaParts.push(`<span class="code-step-meta tabular">${S.esc(lineRange)}</span>`);
+    }
+    if (diffBadge) {
+      metaParts.push(diffBadge);
+    }
+    if (cmdMeta) {
+      if (cmdMeta.exitCode !== null) {
+        metaParts.push(
+          `<span class="code-step-meta tabular${cmdMeta.exitCode !== 0 ? ' is-err' : ''}">exit ${cmdMeta.exitCode}${cmdMeta.durationLabel ? ` · ${S.esc(cmdMeta.durationLabel)}` : ''}</span>`
+        );
+      } else if (cmdMeta.durationLabel) {
+        metaParts.push(`<span class="code-step-meta tabular">${S.esc(cmdMeta.durationLabel)}</span>`);
+      }
+    } else if (!lineRange && !diffBadge && tc?.matchCount !== undefined && Number.isFinite(Number(tc.matchCount))) {
+      const mc = Math.trunc(Number(tc.matchCount));
+      metaParts.push(`<span class="code-step-meta tabular">${mc} ${mc === 1 ? 'match' : 'matches'}</span>`);
+    }
+    const resultSlotHtml = metaParts.join('');
+
+    const structuredKvHtml =
+      (structuredArgsRaw ? tryFormatStructuredJsonHtml(structuredArgsRaw) : '') ||
+      (!snippet && !rawOutput && summaryText && /^\s*[\[{]/.test(summaryText) ? tryFormatStructuredJsonHtml(summaryText) : '');
+    const cmdOutputHtml = rawOutput
+      ? renderCommandOutputHtml(rawOutput)
+      : kind === 'command' && snippet && !/^(?:@@|diff --git|[+-])/m.test(snippet)
+        ? renderCommandOutputHtml(snippet)
+        : '';
+    const isDiffSnippet = Boolean(
+      snippet &&
+        !cmdOutputHtml &&
+        (kind === 'edit' || kind === 'write' || /^(?:@@|diff --git|\+\+\+|\-\-\-)/m.test(snippet))
+    );
+    const diffBodyHtml = isDiffSnippet ? renderUnifiedDiffHtml(snippet, relPath || fileStemRaw) : '';
+    const plainSnippetHtml =
+      snippet && !cmdOutputHtml && !diffBodyHtml
+        ? tryFormatStructuredJsonHtml(snippet) || `<pre class="code-step-snippet mono">${S.esc(snippet)}</pre>`
+        : '';
+
+    const hasInspectableBody = Boolean(
+      diffBodyHtml || cmdOutputHtml || plainSnippetHtml || structuredKvHtml || commandText || relPath || summaryText
+    );
     const isStepOpen = Boolean(detailKey && savedOpenMap && savedOpenMap.get(detailKey) === true);
-    const detailKeyAttrs = `${
+    const stepKeyAttr = detailKey ? ` data-dp-key="step:${S.esc(detailKey)}"` : '';
+    const detailKeyAttrs = `${stepKeyAttr}${
       detailKey
         ? ` data-chat-detail-key="${S.esc(detailKey)}" data-rendered-open="${isStepOpen ? '1' : '0'}"${isStepOpen ? ' open' : ''}`
         : ''
@@ -2317,42 +2751,63 @@
     const headInner = `
       <div class="code-step-head">
         <span class="code-step-badge kind-${S.esc(kind)}">${S.esc(label)}</span>
-        ${fileChip}
-        ${displaySummary ? `<span class="code-step-summary${kind === 'command' || kind === 'cmd' ? ' mono' : ''}">${S.esc(displaySummary)}</span>` : ''}
-        ${diffBadge}
+        ${objectHtml}
+        ${resultSlotHtml}
         ${hasInspectableBody ? `<span class="code-step-chevron" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>` : ''}
       </div>
     `;
 
-    if (snippet) {
-      return `
-        <details class="code-step-card has-snippet is-interactive"${detailKeyAttrs}>
-          <summary>${headInner}</summary>
-          <div class="code-step-detail-box">
-            ${relPath ? `<div class="code-step-detail-bar"><span class="mono">${S.esc(relPath)}${lineRange ? `#${S.esc(lineRange)}` : ''}</span><span style="display:inline-flex;gap:5px"><button type="button" class="ide-step-mention-btn" data-preview-file="${S.esc(chipTarget)}">Inspect</button><button type="button" class="ide-step-mention-btn" data-step-mention-file="${S.esc(relPath)}">@ Mention</button></span></div>` : ''}
-            <pre class="code-step-snippet mono">${S.formatGitDiffHtml(snippet)}</pre>
-          </div>
-        </details>
-      `;
-    }
-
+    let html = '';
     if (hasInspectableBody) {
-      const detailLine = commandText || (relPath ? `${relPath}${lineRange ? ` (${lineRange})` : ''}` : '') || summaryText;
-      return `
-        <details class="code-step-card is-interactive"${detailKeyAttrs}>
+      const detailLine = commandText || (relPath ? `${relPath}${lineRange ? `#${lineRange}` : ''}` : '') || (!structuredKvHtml ? summaryText : label);
+      const summaryNoteHtml =
+        summaryText &&
+        summaryText !== detailLine &&
+        !structuredKvHtml &&
+        !redundantReadSummary
+          ? `<div class="code-step-detail-note">${S.esc(summaryText)}</div>`
+          : '';
+      html = `
+        <details class="code-step-card${diffBodyHtml ? ' has-snippet' : ''} is-interactive"${detailKeyAttrs}>
           <summary>${headInner}</summary>
           <div class="code-step-detail-box">
-            <div class="code-step-detail-bar">
-              <span class="mono">${S.esc(detailLine)}</span>
-              ${relPath ? `<span style="display:inline-flex;gap:5px"><button type="button" class="ide-step-mention-btn" data-preview-file="${S.esc(chipTarget)}">Inspect</button><button type="button" class="ide-step-mention-btn" data-step-mention-file="${S.esc(relPath)}">@ Mention</button></span>` : ''}
-            </div>
-            ${summaryText && summaryText !== detailLine ? `<div class="code-step-detail-note">${S.esc(summaryText)}</div>` : ''}
+            ${
+              detailLine || relPath
+                ? `<div class="code-step-detail-bar"><span class="mono">${S.esc(detailLine)}</span>${
+                    relPath
+                      ? `<span class="code-step-detail-acts"><button type="button" class="ide-step-mention-btn" data-preview-file="${S.esc(chipTarget)}">Inspect</button><button type="button" class="ide-step-mention-btn" data-step-mention-file="${S.esc(relPath)}">@ Mention</button></span>`
+                      : ''
+                  }</div>`
+                : ''
+            }
+            ${diffBodyHtml ? `<div class="code-step-udiff-wrap">${diffBodyHtml}</div>` : ''}
+            ${cmdOutputHtml}
+            ${structuredKvHtml}
+            ${plainSnippetHtml}
+            ${summaryNoteHtml}
           </div>
         </details>
       `;
+    } else {
+      html = `<div class="code-step-card"${detailKeyAttrs}>${headInner}</div>`;
     }
 
-    return `<div class="code-step-card" data-step-kind="${S.esc(filterCat)}"${isFilteredOut ? ' hidden' : ''}>${headInner}</div>`;
+    const sigArgsStr =
+      typeof structuredArgsRaw === 'string'
+        ? structuredArgsRaw
+        : structuredArgsRaw
+          ? JSON.stringify(structuredArgsRaw)
+          : '';
+    return {
+      key: detailKey ? `step:${detailKey}` : '',
+      sig: `${kind}:${label}:${chipTarget}:${lineRange}:${added}:${removed}:${cmdMeta?.exitCode ?? ''}:${cmdMeta?.durationLabel || ''}:${tc?.matchCount ?? ''}:${fastHashStr(commandText)}:${fastHashStr(rawOutput)}:${fastHashStr(snippet)}:${fastHashStr(summaryText)}:${fastHashStr(sigArgsStr)}:${isStepOpen ? 1 : 0}:${isFilteredOut ? 1 : 0}`,
+      isOpen: isStepOpen,
+      html
+    };
+  }
+
+  function renderToolCallCardHtml(tc, detailKey = '', savedOpenMap = null, activeKindFilter = 'all') {
+    return buildToolCallCardSpec(tc, detailKey, savedOpenMap, activeKindFilter).html;
   }
 
   function syncComposerRoutingSelectors(activeRow, isNewDraft) {
@@ -2602,7 +3057,7 @@
       opts.focusText && isWorking
         ? renderLiveFocusBannerHtml(opts.focusText, true)
         : '';
-    return `<div class="vs-steps-card${isOpen ? ' is-open' : ''}" data-steps-card-key="${S.esc(key)}"><button type="button" class="vs-steps-head" data-toggle-steps-card="${S.esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="vs-steps-head-left"><span>Plan Steps</span><span class="vs-steps-count tabular">${doneCnt}/${steps.length}</span></span><span class="vs-steps-chev" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span></button><div class="vs-steps-list"${isOpen ? '' : ' hidden'}>${focusLine}${rowsHtml}</div></div>`;
+    return `<div class="vs-steps-card${isOpen ? ' is-open' : ''}" data-dp-key="turn-steps-card" data-steps-card-key="${S.esc(key)}"><button type="button" class="vs-steps-head" data-toggle-steps-card="${S.esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="vs-steps-head-left"><span>Plan Steps</span><span class="vs-steps-count tabular">${doneCnt}/${steps.length}</span></span><span class="vs-steps-chev" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span></button><div class="vs-steps-list"${isOpen ? '' : ' hidden'}>${focusLine}${rowsHtml}</div></div>`;
   }
 
   function cycleAntigravityComposerMode() {
@@ -3039,6 +3494,212 @@
 
   let activeChatSearchJump = null;
 
+  function buildAssistantToolsSummaryHtml({
+    m,
+    toolCount,
+    readTools,
+    cmdTools,
+    browserTools,
+    filesChangedCount,
+    totalAdded,
+    totalRemoved
+  }) {
+    const workedSec = Math.max(0, Math.round(Number(m?.turnDurationSec || m?.thinkingDurationSec || 0)));
+    const workedLabel =
+      workedSec >= 60
+        ? `${Math.floor(workedSec / 60)}m${workedSec % 60 ? ` ${workedSec % 60}s` : ''}`
+        : workedSec > 0
+          ? `${workedSec}s`
+          : '';
+    const summaryHtmlParts = [];
+    if (workedLabel) {
+      summaryHtmlParts.push(`<span>Worked for ${S.esc(workedLabel)}</span>`);
+    }
+    summaryHtmlParts.push(`<span>${toolCount} ${toolCount === 1 ? 'step' : 'steps'}</span>`);
+    if (filesChangedCount > 0) {
+      const diffHtml =
+        totalAdded > 0 || totalRemoved > 0
+          ? ` <span class="tabular"><span class="diff-add">+${totalAdded}</span> <span class="diff-del">-${totalRemoved}</span></span>`
+          : '';
+      summaryHtmlParts.push(
+        `<span>${filesChangedCount} ${filesChangedCount === 1 ? 'file' : 'files'}${diffHtml}</span>`
+      );
+    } else if (browserTools.length > 0) {
+      summaryHtmlParts.push(
+        `<span>${browserTools.length} browser ${browserTools.length === 1 ? 'action' : 'actions'}</span>`
+      );
+    } else if (cmdTools.length > 0) {
+      summaryHtmlParts.push(
+        `<span>${cmdTools.length} ${cmdTools.length === 1 ? 'command' : 'commands'}</span>`
+      );
+    } else if (readTools.length > 0) {
+      summaryHtmlParts.push(
+        `<span>${readTools.length} ${readTools.length === 1 ? 'file' : 'files'} read</span>`
+      );
+    }
+    return `<span class="tools-summary-left">${summaryHtmlParts.join(' <span style="opacity:0.45">·</span> ')}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span>`;
+  }
+
+  function patchStepsListEl(stepsListEl, stepSpecs) {
+    if (!stepsListEl || !S.domPatch?.patchKeyed) return;
+    S.domPatch.patchKeyed(stepsListEl, Array.isArray(stepSpecs) ? stepSpecs : [], {
+      key: (it) => it.key,
+      create: (it) => {
+        const el = S.domPatch.elementFromHtml(it.html);
+        el.__stepSig = it.sig;
+        return el;
+      },
+      update: (el, it) => {
+        if (el.__stepSig === it.sig) return;
+        const nextEl = S.domPatch.setOuterHtml(el, it.html);
+        nextEl.__stepSig = it.sig;
+        return nextEl;
+      }
+    });
+  }
+
+  function buildAssistantStepsStackData(turnIdKey, stepToolCalls, savedOpenMap, activeKindFilter) {
+    const editTools = [];
+    const readTools = [];
+    const cmdTools = [];
+    const searchTools = [];
+    const browserTools = [];
+    for (const t of stepToolCalls) {
+      const k = resolveToolKind(t);
+      if (k === 'edit' || k === 'write') editTools.push(t);
+      else if (k === 'read') readTools.push(t);
+      else if (k === 'command') cmdTools.push(t);
+      else if (k === 'search') searchTools.push(t);
+      else if (k === 'browser') browserTools.push(t);
+    }
+    const filterPills = [];
+    if (stepToolCalls.length >= 2) {
+      filterPills.push({ key: 'all', label: `All (${stepToolCalls.length})` });
+      if (editTools.length > 0) filterPills.push({ key: 'edit', label: `Edits (${editTools.length})` });
+      if (readTools.length > 0) filterPills.push({ key: 'read', label: `Reads (${readTools.length})` });
+      if (cmdTools.length > 0) filterPills.push({ key: 'cmd', label: `Cmds (${cmdTools.length})` });
+      if (searchTools.length > 0) filterPills.push({ key: 'search', label: `Search (${searchTools.length})` });
+      if (browserTools.length > 0) filterPills.push({ key: 'browser', label: `Browser (${browserTools.length})` });
+    }
+    const filterBarHtml =
+      filterPills.length > 2
+        ? `<div class="code-steps-filters">${filterPills
+            .map(
+              (fp) =>
+                `<button type="button" class="ide-step-filter-pill${activeKindFilter === fp.key ? ' is-active' : ''}" data-step-kind-filter="${S.esc(fp.key)}" data-step-turn-key="${S.esc(turnIdKey)}">${S.esc(fp.label)}</button>`
+            )
+            .join('')}</div>`
+        : '<span></span>';
+    const allStepsSavedOpen =
+      stepToolCalls.length >= 2 &&
+      Boolean(savedOpenMap) &&
+      stepToolCalls.every((_, sIdx) => savedOpenMap.get(`${turnIdKey}:step:${sIdx}`) === true);
+    const stepsToolbarHtml =
+      stepToolCalls.length >= 2
+        ? `<div class="code-steps-toolbar" data-dp-key="steps-toolbar">${filterBarHtml}<button type="button" class="ide-steps-toggle-all" data-toggle-all-steps="1">${allStepsSavedOpen ? 'Collapse all' : 'Expand all'}</button></div>`
+        : '';
+    const stepSpecs = stepToolCalls.map((tc, sIdx) =>
+      buildToolCallCardSpec(tc, `${turnIdKey}:step:${sIdx}`, savedOpenMap, activeKindFilter)
+    );
+    const stackHtml = stepToolCalls.length
+      ? `<div class="code-steps-stack" data-steps-stack-turn="${S.esc(turnIdKey)}">${stepsToolbarHtml}<div class="code-steps-list" data-dp-key="steps-list" data-dp-own-children="1" data-steps-list="${S.esc(turnIdKey)}"></div></div>`
+      : '';
+    return {
+      editTools,
+      readTools,
+      cmdTools,
+      searchTools,
+      browserTools,
+      stepSpecs,
+      stackHtml
+    };
+  }
+
+  function patchLiveTurnAgentWorkDom(turnEl, live, tid) {
+    if (!turnEl || !live || !S.domPatch) return false;
+    const rawTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
+    const stepToolCalls = rawTools.filter((t) => t && t.kind !== 'subagent');
+    const turnIdKey = String(turnEl.getAttribute('data-turn-anchor') || `stream-${tid}`);
+    const savedOpenMap = S.getThreadOpenDetailsMap(tid, false);
+    const activeKindFilter = stepKindFilterByTurnKey.get(turnIdKey) || 'all';
+    const isWorking = live.status === 'working';
+    const mSynth = {
+      id: turnIdKey,
+      toolCalls: rawTools,
+      activeTool: live.activeTool || '',
+      createdAt: live.startedAt || new Date().toISOString(),
+      thinking: live.fullThinking || '',
+      latestThinking: live.fullThinking || '',
+      isStreaming: isWorking
+    };
+    const toolsKey = `${turnIdKey}:tools`;
+    const textBodyEl = turnEl.querySelector('[data-stream-text-body]');
+    if (stepToolCalls.length > 0) {
+      const { editTools, readTools, cmdTools, browserTools, stepSpecs, stackHtml } =
+        buildAssistantStepsStackData(turnIdKey, stepToolCalls, savedOpenMap, activeKindFilter);
+      const changedFilesSet = new Set(
+        editTools.map((t) => t.relPath || t.file || t.summary).filter(Boolean)
+      );
+      const filesChangedCount = changedFilesSet.size || editTools.length;
+      const totalAdded = editTools.reduce((acc, t) => acc + Number(t.addedLines ?? t.added ?? 0), 0);
+      const totalRemoved = editTools.reduce((acc, t) => acc + Number(t.removedLines ?? t.removed ?? 0), 0);
+      const summaryLabelHtml = buildAssistantToolsSummaryHtml({
+        m: mSynth,
+        toolCount: stepToolCalls.length,
+        readTools,
+        cmdTools,
+        browserTools,
+        filesChangedCount,
+        totalAdded,
+        totalRemoved
+      });
+      const isToolsOpen =
+        savedOpenMap && savedOpenMap.has(toolsKey)
+          ? savedOpenMap.get(toolsKey)
+          : isWorking;
+      let toolsEl = turnEl.querySelector(':scope > details.tools-details');
+      const toolsOpenAttr = isToolsOpen ? ' open' : '';
+      const desiredToolsHtml = `<details class="tools-details${live.fullText ? '' : ' active-tools-panel'}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${isToolsOpen ? '1' : '0'}"${toolsOpenAttr}><summary>${summaryLabelHtml}</summary>${stackHtml}</details>`;
+      if (!toolsEl) {
+        toolsEl = S.domPatch.elementFromHtml(desiredToolsHtml);
+        if (textBodyEl && textBodyEl.parentNode === turnEl) {
+          turnEl.insertBefore(toolsEl, textBodyEl);
+        } else {
+          turnEl.appendChild(toolsEl);
+        }
+      } else {
+        toolsEl = S.domPatch.setOuterHtml(toolsEl, desiredToolsHtml);
+      }
+      const listEl = toolsEl?.querySelector('.code-steps-list');
+      if (listEl) patchStepsListEl(listEl, stepSpecs);
+    } else {
+      turnEl.querySelector(':scope > details.tools-details')?.remove();
+    }
+    const liveAct = isWorking
+      ? deriveClientLiveActivity(mSynth, stepToolCalls, S.threadsCache?.[tid] || null, true)
+      : null;
+    const isLiveExp = Boolean(
+      savedOpenMap?.get(`${turnIdKey}:think`) === true || savedOpenMap?.get(toolsKey) === true
+    );
+    const existingActRow = turnEl.querySelector(':scope > .vs-live-activity-row');
+    if (liveAct) {
+      const actHtml = renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveExp);
+      if (existingActRow) {
+        S.domPatch.setOuterHtml(existingActRow, actHtml);
+      } else {
+        const nextActRow = S.domPatch.elementFromHtml(actHtml);
+        if (textBodyEl && textBodyEl.parentNode === turnEl) {
+          turnEl.insertBefore(nextActRow, textBodyEl);
+        } else {
+          turnEl.appendChild(nextActRow);
+        }
+      }
+    } else if (existingActRow) {
+      existingActRow.remove();
+    }
+    return true;
+  }
+
   // VIEW 3: Render Live Chat Workbench
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
@@ -3385,7 +4046,21 @@
       const grpObj = S.prefs.newSessionGroupId
         ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
         : null;
-      streamEl.innerHTML = renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj);
+      const lpHtml = `<div class="launchpad-stream-slot" data-dp-key="view:launchpad">${renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj)}</div>`;
+      S.domPatch.patchKeyed(streamEl, [{ key: 'view:launchpad', html: lpHtml }], {
+        key: (it) => it.key,
+        create: (it) => {
+          const el = S.domPatch.elementFromHtml(it.html);
+          el.__turnSig = it.html;
+          return el;
+        },
+        update: (el, it) => {
+          if (el.__turnSig === it.html) return el;
+          const nextEl = S.domPatch.setOuterHtml(el, it.html);
+          nextEl.__turnSig = it.html;
+          return nextEl;
+        }
+      });
       lastRenderedThreadId = '__new__';
       lastRenderedMsgCount = 0;
       syncChatJumpToBottomUi();
@@ -3421,58 +4096,63 @@
       S.pendingThreadRequests.has(S.prefs.selectedThreadId);
     let questionRenderedInTurn = false;
 
-    const buildSessionApprovalHtml = (skipQuestionApprovals = false) =>
-      sessionApprovals
-        .map((a) => {
-          const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
-          const isQ =
-            a.kind === 'question' ||
-            Boolean(a.isToolPermission) ||
-            Boolean(a.isDialog) ||
-            /question/i.test(String(a.toolName || '')) ||
-            (Array.isArray(a.questions) && a.questions.length > 0) ||
-            (Array.isArray(a.options) && a.options.length > 0);
-          if (isQ) {
-            if (skipQuestionApprovals) return '';
-            const qList = resolveQuestionsForApproval(a, messages);
-            if (qList.length > 0) {
-              return renderInteractiveQuestionCardHtml({
-                cardKey: `q-chat-${S.prefs.selectedThreadId}-${a.approvalId || 'active'}`,
-                sessionId: S.prefs.selectedThreadId,
-                provider: aProv,
-                approvalId: a.approvalId || S.prefs.selectedThreadId,
-                selector: a.selector || '',
-                previewImagePath: a.previewImagePath || '',
-                questions: qList
-              });
-            }
+    const buildSessionApprovalItems = (skipQuestionApprovals = false) => {
+      const items = [];
+      sessionApprovals.forEach((a, idx) => {
+        const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
+        const baseKey = `appr:${S.prefs.selectedThreadId || ''}:${a.approvalId || a.id || idx}`;
+        const isQ =
+          a.kind === 'question' ||
+          Boolean(a.isToolPermission) ||
+          Boolean(a.isDialog) ||
+          /question/i.test(String(a.toolName || '')) ||
+          (Array.isArray(a.questions) && a.questions.length > 0) ||
+          (Array.isArray(a.options) && a.options.length > 0);
+        if (isQ) {
+          if (skipQuestionApprovals) return;
+          const qList = resolveQuestionsForApproval(a, messages);
+          if (qList.length > 0) {
+            const html = renderInteractiveQuestionCardHtml({
+              cardKey: `q-chat-${S.prefs.selectedThreadId}-${a.approvalId || 'active'}`,
+              sessionId: S.prefs.selectedThreadId,
+              provider: aProv,
+              approvalId: a.approvalId || S.prefs.selectedThreadId,
+              selector: a.selector || '',
+              previewImagePath: a.previewImagePath || '',
+              questions: qList
+            });
+            items.push({ key: baseKey, sig: html, html, stepSpecs: null });
+            return;
           }
-          if (a.kind === 'waiting_session' && skipQuestionApprovals) {
-            return '';
-          }
-          return `
-            <div class="approval-card" data-approval-id="${S.esc(a.id)}" style="margin-top:8px">
-              <div class="approval-top">
-                <span class="approval-prov">
-                  <span class="prov-glyph">${S.PROVIDER_ICONS[aProv]}</span>
-                  <span>${aProv === 'claude' ? 'Claude Code' : 'Antigravity'} · Action Required</span>
-                </span>
-                <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
-              </div>
-              <div class="approval-title">${formatTurnMarkdown(a.title || activeRow?.title || 'Untitled Session', { inline: true })}</div>
-              <div class="approval-detail mono">${S.esc(a.detail || '')}</div>
-              ${
-                a.kind === 'waiting_session'
-                  ? `<div class="meta-timestamp" style="margin-top:6px">Waiting for your response — type your reply in the composer below.</div>`
-                  : `<div class="approval-actions">
-                      <button type="button" class="btn-approve" data-approve-act="approve" data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId)}" data-prov="${aProv}" data-sel="${S.esc(a.selector || '')}" data-lbl="${S.esc(a.toolName || 'Accept')}">✓ Approve</button>
-                      <button type="button" class="btn-reject" data-approve-act="reject" data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId)}" data-prov="${aProv}" data-sel="${S.esc(a.selector || '')}">✕ Deny</button>
-                    </div>`
-              }
+        }
+        if (a.kind === 'waiting_session' && skipQuestionApprovals) {
+          return;
+        }
+        const html = `
+          <div class="approval-card" data-approval-id="${S.esc(a.id)}" style="margin-top:8px">
+            <div class="approval-top">
+              <span class="approval-prov">
+                <span class="prov-glyph">${S.PROVIDER_ICONS[aProv]}</span>
+                <span>${aProv === 'claude' ? 'Claude Code' : 'Antigravity'} · Action Required</span>
+              </span>
+              <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
             </div>
-          `;
-        })
-        .join('');
+            <div class="approval-title">${formatTurnMarkdown(a.title || activeRow?.title || 'Untitled Session', { inline: true })}</div>
+            <div class="approval-detail mono">${S.esc(a.detail || '')}</div>
+            ${
+              a.kind === 'waiting_session'
+                ? `<div class="meta-timestamp" style="margin-top:6px">Waiting for your response — type your reply in the composer below.</div>`
+                : `<div class="approval-actions">
+                    <button type="button" class="btn-approve" data-approve-act="approve" data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId)}" data-prov="${aProv}" data-sel="${S.esc(a.selector || '')}" data-lbl="${S.esc(a.toolName || 'Accept')}">✓ Approve</button>
+                    <button type="button" class="btn-reject" data-approve-act="reject" data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId)}" data-prov="${aProv}" data-sel="${S.esc(a.selector || '')}">✕ Deny</button>
+                  </div>`
+            }
+          </div>
+        `;
+        items.push({ key: baseKey, sig: html, html, stepSpecs: null });
+      });
+      return items;
+    };
 
     if (!isNewDraft && !activeRow) {
       copyableTurnTextByKey.clear();
@@ -3493,10 +4173,8 @@
       editableUserTurnByKey.clear();
       groupingStartByKey.clear();
       hasUnseenOffscreenStream = false;
-      S.domPatch.setHtml(
-        streamEl,
-        `
-        <div class="turn-bubble">
+      const emptyHtml = `
+        <div class="turn-bubble" data-dp-key="view:empty">
           <div class="turn-head">
             <span class="turn-role">${isSyncingThread ? 'Syncing Transcript…' : S.esc(activeRow?.title || 'Untitled Session')}</span>
             <span>${isSyncingThread ? 'Cloud Relay' : 'Ready'}</span>
@@ -3509,9 +4187,25 @@
             }
           </div>
         </div>
-        ${buildSessionApprovalHtml(false)}
-      `
-      );
+      `;
+      const emptySpecs = [
+        { key: 'view:empty', sig: emptyHtml, html: emptyHtml, stepSpecs: null },
+        ...buildSessionApprovalItems(false)
+      ];
+      S.domPatch.patchKeyed(streamEl, emptySpecs, {
+        key: (it) => it.key,
+        create: (it) => {
+          const el = S.domPatch.elementFromHtml(it.html);
+          el.__turnSig = it.sig;
+          return el;
+        },
+        update: (el, it) => {
+          if (el.__turnSig === it.sig) return el;
+          const nextEl = S.domPatch.setOuterHtml(el, it.html);
+          nextEl.__turnSig = it.sig;
+          return nextEl;
+        }
+      });
       lastRenderedThreadId = S.prefs.selectedThreadId;
       lastRenderedMsgCount = 0;
       syncChatJumpToBottomUi();
@@ -3558,289 +4252,274 @@
           break;
         }
       }
-      const turnsHtml = messages
-        .map((m, msgIdx) => {
-          const isUser = m.role === 'user';
-          const isLastTurn =
-            msgIdx === messages.length - 1 ||
-            (lastSubstantiveIdx >= 0 && msgIdx >= lastSubstantiveIdx);
-          const turnIdKey = String(m.id || `turn-${msgIdx}`);
+      const streamSpecs = [];
+      const usedStreamKeys = new Set();
+      const allocStreamKey = (prefix, rawId) => {
+        const base = `${prefix}:${rawId}`;
+        if (!usedStreamKeys.has(base)) {
+          usedStreamKeys.add(base);
+          return base;
+        }
+        let n = 2;
+        while (usedStreamKeys.has(`${base}:${n}`)) n++;
+        const uniq = `${base}:${n}`;
+        usedStreamKeys.add(uniq);
+        return uniq;
+      };
+      messages.forEach((m, msgIdx) => {
+        const isUser = m.role === 'user';
+        const isLastTurn =
+          msgIdx === messages.length - 1 ||
+          (lastSubstantiveIdx >= 0 && msgIdx >= lastSubstantiveIdx);
+        const turnIdKey = String(m.id || `turn-${msgIdx}`);
 
-          if (m.role === 'checkpoint') {
-            const cpKey = `${turnIdKey}:checkpoint`;
-            const isCpOpen = Boolean(savedOpenMap && savedOpenMap.get(cpKey) === true);
-            const cpPreview = checkpointPreviewSource(m.text);
-            return `
-              <details class="vs-checkpoint-divider" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-chat-detail-key="${S.esc(cpKey)}" data-rendered-open="${isCpOpen ? '1' : '0'}"${isCpOpen ? ' open' : ''}>
-                <summary class="vs-checkpoint-summary">
-                  <span class="vs-checkpoint-pill">
-                    <span class="vs-compact-badge"><svg class="vs-compact-scissors" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M13.5 3.5L6.2 10.2M6.2 5.8l7.3 6.7"/></svg><span>compact</span></span>
-                    <span class="vs-checkpoint-topic">${formatMarkdownExcerpt(cpPreview, { max: 76 })}</span>
-                    <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
-                  </span>
-                </summary>
-                <div class="vs-checkpoint-body turn-text md-rich">${formatTurnMarkdown(m.text || 'Context compacted.')}</div>
-              </details>
-            `;
+        if (m.role === 'checkpoint') {
+          const cpKey = `${turnIdKey}:checkpoint`;
+          const isCpOpen = Boolean(savedOpenMap && savedOpenMap.get(cpKey) === true);
+          const cpPreview = checkpointPreviewSource(m.text);
+          const html = `
+            <details class="vs-checkpoint-divider" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-chat-detail-key="${S.esc(cpKey)}" data-rendered-open="${isCpOpen ? '1' : '0'}"${isCpOpen ? ' open' : ''}>
+              <summary class="vs-checkpoint-summary">
+                <span class="vs-checkpoint-pill">
+                  <span class="vs-compact-badge"><svg class="vs-compact-scissors" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M13.5 3.5L6.2 10.2M6.2 5.8l7.3 6.7"/></svg><span>compact</span></span>
+                  <span class="vs-checkpoint-topic">${formatMarkdownExcerpt(cpPreview, { max: 76 })}</span>
+                  <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
+                </span>
+              </summary>
+              <div class="vs-checkpoint-body turn-text md-rich">${formatTurnMarkdown(m.text || 'Context compacted.')}</div>
+            </details>
+          `;
+          streamSpecs.push({ key: allocStreamKey('cp', turnIdKey), sig: html, html, stepSpecs: null });
+          return;
+        }
+
+        if (isUser) {
+          const { notifications, humanText } = extractTaskNotificationsFromText(
+            m.text || '',
+            m.taskNotifications
+          );
+          const hasSpecialUserMarkup = Boolean(
+            /^\/compact\b/i.test(humanText) ||
+              /\[LIVE WORKSTATION CONTEXT/i.test(m.text || '') ||
+              /\[Attached Files saved on workstation\]/i.test(m.text || '')
+          );
+          const tnHtml = notifications.length
+            ? `<div class="turn-task-notif-wrap" data-turn-anchor="${S.esc(turnIdKey)}">${renderTaskNotificationsHtml(
+                notifications,
+                turnIdKey,
+                m.createdAt || '',
+                savedOpenMap
+              )}</div>`
+            : '';
+          if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup)) {
+            if (tnHtml) {
+              streamSpecs.push({ key: allocStreamKey('tn', turnIdKey), sig: tnHtml, html: tnHtml, stepSpecs: null });
+            }
+            return;
           }
-
-          if (isUser) {
-            const { notifications, humanText } = extractTaskNotificationsFromText(
-              m.text || '',
-              m.taskNotifications
+          const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap);
+          const uMeta = userTurnMetaByIdx.get(msgIdx) || {
+            parts: uParts,
+            editable: false,
+            turnOrdinal: -1
+          };
+          if (!uParts.isCompactCmd && uParts.cleanPromptText) {
+            copyableUserPromptByKey.set(turnIdKey, uParts.cleanPromptText);
+          }
+          const hasLaterActivity = msgIdx < messages.length - 1 || isThreadActivelyWorking;
+          if (uMeta.editable) {
+            editableUserTurnByKey.set(turnIdKey, {
+              threadId: S.prefs.selectedThreadId,
+              turnKey: turnIdKey,
+              messageId: String(m.id || ''),
+              turnOrdinal: uMeta.turnOrdinal,
+              cleanText: uParts.cleanPromptText,
+              rawAttachBlock: uParts.rawAttachBlock,
+              attachedFiles: uParts.attachedFiles,
+              hasLaterActivity
+            });
+          }
+          const isEditingThisTurn = Boolean(
+            uMeta.editable &&
+              activeUserTurnEdit &&
+              activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
+              activeUserTurnEdit.turnKey === turnIdKey
+          );
+          if (isEditingThisTurn) {
+            const editVal = String(
+              activeUserTurnEdit.draftText !== undefined ? activeUserTurnEdit.draftText : uParts.cleanPromptText
             );
-            const hasSpecialUserMarkup = Boolean(
-              /^\/compact\b/i.test(humanText) ||
-                /\[LIVE WORKSTATION CONTEXT/i.test(m.text || '') ||
-                /\[Attached Files saved on workstation\]/i.test(m.text || '')
-            );
-            const tnHtml = notifications.length
-              ? `<div class="turn-task-notif-wrap" data-turn-anchor="${S.esc(turnIdKey)}">${renderTaskNotificationsHtml(
-                  notifications,
-                  turnIdKey,
-                  m.createdAt || '',
-                  savedOpenMap
-                )}</div>`
-              : '';
-            if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup)) {
-              return tnHtml;
-            }
-            const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap);
-            const uMeta = userTurnMetaByIdx.get(msgIdx) || {
-              parts: uParts,
-              editable: false,
-              turnOrdinal: -1
-            };
-            if (!uParts.isCompactCmd && uParts.cleanPromptText) {
-              copyableUserPromptByKey.set(turnIdKey, uParts.cleanPromptText);
-            }
-            const hasLaterActivity = msgIdx < messages.length - 1 || isThreadActivelyWorking;
-            if (uMeta.editable) {
-              editableUserTurnByKey.set(turnIdKey, {
-                threadId: S.prefs.selectedThreadId,
-                turnKey: turnIdKey,
-                messageId: String(m.id || ''),
-                turnOrdinal: uMeta.turnOrdinal,
-                cleanText: uParts.cleanPromptText,
-                rawAttachBlock: uParts.rawAttachBlock,
-                attachedFiles: uParts.attachedFiles,
-                hasLaterActivity
-              });
-            }
-            const isEditingThisTurn = Boolean(
-              uMeta.editable &&
-                activeUserTurnEdit &&
-                activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
-                activeUserTurnEdit.turnKey === turnIdKey
-            );
-            if (isEditingThisTurn) {
-              const editVal = String(
-                activeUserTurnEdit.draftText !== undefined ? activeUserTurnEdit.draftText : uParts.cleanPromptText
-              );
-              return `
-                <div class="user-turn-row is-editing" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
-                  <div class="turn-bubble user is-editing">
-                    <textarea class="user-edit-textarea" rows="2" aria-label="Edit sent message">${S.esc(editVal)}</textarea>
-                    ${uParts.attachHtml}
-                    ${uParts.ctxHtml}
-                    <div class="user-edit-foot">
-                      ${
-                        hasLaterActivity
-                          ? `<label class="user-edit-revert-opt"><input type="checkbox" class="user-edit-revert-cb" data-user-edit-revert="1"${activeUserTurnEdit.revertCode ? ' checked' : ''}><span>Revert file edits</span></label>`
-                          : '<span class="user-edit-hint">Edit &amp; resend</span>'
-                      }
-                      <div class="user-edit-actions">
-                        <button type="button" class="user-edit-btn is-cancel" data-user-edit-cancel="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>Cancel</button>
-                        <button type="button" class="user-edit-btn is-send" data-user-edit-submit="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>${activeUserTurnEdit.submitting ? 'Sending…' : 'Send'}</button>
-                      </div>
+            const editRowHtml = `
+              <div class="user-turn-row is-editing" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
+                <div class="turn-bubble user is-editing">
+                  <textarea class="user-edit-textarea" rows="2" aria-label="Edit sent message">${S.esc(editVal)}</textarea>
+                  ${uParts.attachHtml}
+                  ${uParts.ctxHtml}
+                  <div class="user-edit-foot">
+                    ${
+                      hasLaterActivity
+                        ? `<label class="user-edit-revert-opt"><input type="checkbox" class="user-edit-revert-cb" data-user-edit-revert="1"${activeUserTurnEdit.revertCode ? ' checked' : ''}><span>Revert file edits</span></label>`
+                        : '<span class="user-edit-hint">Edit &amp; resend</span>'
+                    }
+                    <div class="user-edit-actions">
+                      <button type="button" class="user-edit-btn is-cancel" data-user-edit-cancel="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>Cancel</button>
+                      <button type="button" class="user-edit-btn is-send" data-user-edit-submit="1"${activeUserTurnEdit.submitting ? ' disabled' : ''}>${activeUserTurnEdit.submitting ? 'Sending…' : 'Send'}</button>
                     </div>
                   </div>
                 </div>
-                ${tnHtml}
-              `;
-            }
-            const tsAttr = uParts.tsMs > 0 ? ` data-turn-ts="${uParts.tsMs}"` : '';
-            const uTimeHtml = uParts.relTime ? `<span class="turn-foot-time"${tsAttr}>${S.esc(uParts.relTime)}</span>` : '';
-            const uEditBtnHtml = uMeta.editable
-              ? `<button type="button" class="turn-copy-btn user-prompt-edit-btn" data-edit-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Edit &amp; resend" aria-label="Edit message and resend">${EDIT_TURN_SVG}</button>`
-              : '';
-            const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
-              ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>${uEditBtnHtml}`
-              : '';
-            const uFootHtml = uTimeHtml || uActsHtml
-              ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
-              : '';
-            return `
-              <div class="user-turn-row${uParts.isCompactCmd ? ' is-compact-cmd' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
-                <div class="turn-bubble user${uParts.isCompactCmd ? ' is-compact-cmd' : ''}">
-                  ${uParts.innerHtml}
-                </div>
-                ${uFootHtml}
               </div>
-              ${tnHtml}
             `;
+            streamSpecs.push({ key: allocStreamKey('turn', turnIdKey), sig: editRowHtml, html: editRowHtml, stepSpecs: null });
+            if (tnHtml) streamSpecs.push({ key: allocStreamKey('tn', turnIdKey), sig: tnHtml, html: tnHtml, stepSpecs: null });
+            return;
           }
+          const tsAttr = uParts.tsMs > 0 ? ` data-turn-ts="${uParts.tsMs}"` : '';
+          const uTimeHtml = uParts.relTime ? `<span class="turn-foot-time"${tsAttr}>${S.esc(uParts.relTime)}</span>` : '';
+          const uEditBtnHtml = uMeta.editable
+            ? `<button type="button" class="turn-copy-btn user-prompt-edit-btn" data-edit-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Edit &amp; resend" aria-label="Edit message and resend">${EDIT_TURN_SVG}</button>`
+            : '';
+          const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
+            ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>${uEditBtnHtml}`
+            : '';
+          const uFootHtml = uTimeHtml || uActsHtml
+            ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
+            : '';
+          const userHtml = `
+            <div class="user-turn-row${uParts.isCompactCmd ? ' is-compact-cmd' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
+              <div class="turn-bubble user${uParts.isCompactCmd ? ' is-compact-cmd' : ''}">
+                ${uParts.innerHtml}
+              </div>
+              ${uFootHtml}
+            </div>
+          `;
+          streamSpecs.push({ key: allocStreamKey('turn', turnIdKey), sig: userHtml, html: userHtml, stepSpecs: null });
+          if (tnHtml) streamSpecs.push({ key: allocStreamKey('tn', turnIdKey), sig: tnHtml, html: tnHtml, stepSpecs: null });
+          return;
+        }
 
-          const toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls : [];
-          const stepToolCalls = toolCalls.filter((t) => t && t.kind !== 'subagent');
-          const subagentsHtml = renderInlineSubagentsHtml(
-            toolCalls,
-            sessionBgTasks,
-            S.prefs.selectedThreadId,
-            provKey
-          );
-          const toolCount = Number(m.totalTurnTools || stepToolCalls.length);
-          const editTools = stepToolCalls.filter((t) => t.kind === 'edit' || t.kind === 'write');
-          const readTools = stepToolCalls.filter((t) => t.kind === 'read');
-          const cmdTools = stepToolCalls.filter((t) => t.kind === 'command' || t.kind === 'cmd');
-          const searchTools = stepToolCalls.filter((t) => t.kind === 'search');
-          const browserTools = stepToolCalls.filter(
-            (t) =>
-              t.kind === 'browser' ||
-              /^mcp__(?:chrome-devtools|claude-in-chrome|playwright|puppeteer)__/i.test(String(t.name || ''))
-          );
+        const toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls : [];
+        const stepToolCalls = toolCalls.filter((t) => t && t.kind !== 'subagent');
+        const subagentsHtml = renderInlineSubagentsHtml(
+          toolCalls,
+          sessionBgTasks,
+          S.prefs.selectedThreadId,
+          provKey
+        );
+        const toolCount = Number(m.totalTurnTools || stepToolCalls.length);
+        const activeKindFilter = stepKindFilterByTurnKey.get(turnIdKey) || 'all';
+        let editTools = [];
+        let readTools = [];
+        let cmdTools = [];
+        let browserTools = [];
+        let stepSpecs = [];
+        let toolCardsHtml = '';
+        let summaryLabelHtml = '';
+        if (stepToolCalls.length > 0) {
+          const stackData = buildAssistantStepsStackData(turnIdKey, stepToolCalls, savedOpenMap, activeKindFilter);
+          editTools = stackData.editTools;
+          readTools = stackData.readTools;
+          cmdTools = stackData.cmdTools;
+          browserTools = stackData.browserTools;
+          stepSpecs = stackData.stepSpecs;
+          toolCardsHtml = stackData.stackHtml;
           const changedFilesSet = new Set(
             editTools.map((t) => t.relPath || t.file || t.summary).filter(Boolean)
           );
           const filesChangedCount = changedFilesSet.size || editTools.length;
-          const totalAdded = editTools.reduce((acc, t) => acc + Number(t.addedLines || 0), 0);
-          const totalRemoved = editTools.reduce((acc, t) => acc + Number(t.removedLines || 0), 0);
-
-          const summaryHtmlParts = [];
-          const lastTool = stepToolCalls[stepToolCalls.length - 1];
-          if (filesChangedCount > 0) {
-            const diffHtml =
-              totalAdded > 0 || totalRemoved > 0
-                ? ` <span class="tabular"><span class="diff-add">+${totalAdded}</span> <span class="diff-del">-${totalRemoved}</span></span>`
-                : '';
-            summaryHtmlParts.push(
-              `<span>${filesChangedCount} ${filesChangedCount === 1 ? 'file' : 'files'} changed${diffHtml}</span>`
-            );
-          } else if (readTools.length > 0) {
-            summaryHtmlParts.push(
-              `<span>Analyzed ${readTools.length} ${readTools.length === 1 ? 'file' : 'files'}</span>`
-            );
-          }
-          if (cmdTools.length > 0 && filesChangedCount === 0) {
-            summaryHtmlParts.push(
-              `<span>${cmdTools.length} ${cmdTools.length === 1 ? 'command' : 'commands'}</span>`
-            );
-          }
-          if (browserTools.length > 0 && filesChangedCount === 0) {
-            summaryHtmlParts.push(
-              `<span>${browserTools.length} browser ${browserTools.length === 1 ? 'action' : 'actions'}</span>`
-            );
-          }
-          summaryHtmlParts.push(
-            `<span>${toolCount} ${toolCount === 1 ? 'step' : 'steps'}</span>`
-          );
-          const summaryLabelHtml = `<span class="tools-summary-left">${summaryHtmlParts.join(' <span style="opacity:0.45">·</span> ')}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span>`;
-
-          const activeKindFilter = stepKindFilterByTurnKey.get(turnIdKey) || 'all';
-          const filterPills = [];
-          if (stepToolCalls.length >= 2) {
-            filterPills.push({ key: 'all', label: `All (${stepToolCalls.length})` });
-            if (editTools.length > 0) filterPills.push({ key: 'edit', label: `Edits (${editTools.length})` });
-            if (readTools.length > 0) filterPills.push({ key: 'read', label: `Reads (${readTools.length})` });
-            if (cmdTools.length > 0) filterPills.push({ key: 'cmd', label: `Cmds (${cmdTools.length})` });
-            if (searchTools.length > 0) filterPills.push({ key: 'search', label: `Search (${searchTools.length})` });
-            if (browserTools.length > 0) filterPills.push({ key: 'browser', label: `Browser (${browserTools.length})` });
-          }
-          const filterBarHtml =
-            filterPills.length > 2
-              ? `<div class="code-steps-filters">${filterPills
-                  .map(
-                    (fp) =>
-                      `<button type="button" class="ide-step-filter-pill${activeKindFilter === fp.key ? ' is-active' : ''}" data-step-kind-filter="${S.esc(fp.key)}" data-step-turn-key="${S.esc(turnIdKey)}">${S.esc(fp.label)}</button>`
-                  )
-                  .join('')}</div>`
-              : '<span></span>';
-
-          const allStepsSavedOpen =
-            stepToolCalls.length >= 2 &&
-            Boolean(savedOpenMap) &&
-            stepToolCalls.every((_, sIdx) => savedOpenMap.get(`${turnIdKey}:step:${sIdx}`) === true);
-          const stepsToolbarHtml =
-            stepToolCalls.length >= 2
-              ? `<div class="code-steps-toolbar">${filterBarHtml}<button type="button" class="ide-steps-toggle-all" data-toggle-all-steps="1">${allStepsSavedOpen ? 'Collapse all' : 'Expand all'}</button></div>`
-              : '';
-          const toolCardsHtml = stepToolCalls.length
-            ? `<div class="code-steps-stack" data-steps-stack-turn="${S.esc(turnIdKey)}">${stepsToolbarHtml}${stepToolCalls.map((tc, sIdx) => renderToolCallCardHtml(tc, `${turnIdKey}:step:${sIdx}`, savedOpenMap, activeKindFilter)).join('')}</div>`
-            : '';
-
-          const artifacts = Array.isArray(m.artifacts) ? m.artifacts : [];
-          const artifactsHtml = artifacts
-            .map((art, aIdx) => {
-              const artKey = `${turnIdKey}:art:${aIdx}`;
-              const needsPlanFeedback = Boolean(
-                art &&
-                  art.requestFeedback &&
-                  !art.feedbackResolved &&
-                  isLastTurn &&
-                  !isThreadActivelyWorking &&
-                  !resolvedPlanArtifactKeys.has(artKey)
-              );
-              const isArtOpen =
-                savedOpenMap && savedOpenMap.has(artKey)
-                  ? savedOpenMap.get(artKey) === true
-                  : needsPlanFeedback;
-              const feedbackBarHtml = needsPlanFeedback
-                ? `<div class="vs-artifact-actions" data-artifact-actions-key="${S.esc(artKey)}"><button type="button" class="vs-art-btn is-primary" data-artifact-proceed="${S.esc(artKey)}" data-sess-id="${S.esc(S.prefs.selectedThreadId || '')}" data-prov="${S.esc(provKey)}">${PLAN_PROCEED_SVG}<span>Proceed</span></button><button type="button" class="vs-art-btn" data-artifact-changes="${S.esc(artKey)}">${PLAN_REVISE_SVG}<span>Request Changes</span></button></div>`
-                : '';
-              return `
-                <details class="vs-artifact-card${needsPlanFeedback ? ' is-needs-feedback' : ''}" data-chat-detail-key="${S.esc(artKey)}" data-rendered-open="${isArtOpen ? '1' : '0'}"${isArtOpen ? ' open' : ''}>
-                  <summary class="vs-artifact-summary">
-                    <div class="vs-artifact-head">
-                      <svg class="vs-artifact-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2H7a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 0 7 12H3.5A1.5 1.5 0 0 1 2 10.5v-7z"/>
-                        <path d="M14 3.5A1.5 1.5 0 0 0 12.5 2H9a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 1 9 12h3.5a1.5 1.5 0 0 0 1.5-1.5v-7z"/>
-                      </svg>
-                      <span>${S.esc(art.title || 'Walkthrough')}</span>
-                    </div>
-                    ${art.summary ? `<div class="vs-artifact-desc">${formatTurnMarkdown(art.summary)}</div>` : ''}
-                  </summary>
-                  ${art.content ? `<div class="vs-artifact-body turn-text md-rich">${formatTurnMarkdown(art.content)}</div>` : ''}
-                  ${feedbackBarHtml}
-                </details>
-              `;
-            })
-            .join('');
-
-          const assistantTsMs = parseTurnTimestampMs(m.createdAt);
-          const timeLabel = assistantTsMs > 0 ? S.timeAgo(assistantTsMs) : '';
-          const assistantTsAttr = assistantTsMs > 0 ? ` data-turn-ts="${assistantTsMs}"` : '';
-
-          const turnQuestionsAlreadyServerAnswered =
-            Array.isArray(m.questions) && m.questions.length > 0 && m.questions.some((q) => Boolean(q?.answered));
-          const effectiveTurnApproval =
-            isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
-          const { questions: turnQuestions, cleanedText } = resolveQuestionsForTurn(
+          const totalAdded = editTools.reduce((acc, t) => acc + Number(t.addedLines ?? t.added ?? 0), 0);
+          const totalRemoved = editTools.reduce((acc, t) => acc + Number(t.removedLines ?? t.removed ?? 0), 0);
+          summaryLabelHtml = buildAssistantToolsSummaryHtml({
             m,
-            effectiveTurnApproval
-          );
-          const hasTurnQuestions = turnQuestions.length > 0;
-          const turnAnsweredState = hasTurnQuestions
-            ? lookupAnsweredQuestionState({
-                sessionId: S.prefs.selectedThreadId,
-                approvalId: effectiveTurnApproval?.approvalId || '',
-                turnId: turnIdKey,
-                questions: turnQuestions,
-                isLastTurn
-              })
-            : null;
-          if (isLastTurn && hasTurnQuestions && !turnAnsweredState?.answered) {
-            questionRenderedInTurn = true;
-          }
+            toolCount,
+            readTools,
+            cmdTools,
+            browserTools,
+            filesChangedCount,
+            totalAdded,
+            totalRemoved
+          });
+        }
+        const lastTool = stepToolCalls[stepToolCalls.length - 1];
 
-          const toolsKey = `${turnIdKey}:tools`;
-          const defaultToolsOpen = false;
-          const isToolsOpen =
-            savedOpenMap && savedOpenMap.has(toolsKey)
-              ? savedOpenMap.get(toolsKey)
-              : defaultToolsOpen;
-          const toolsPanelCls =
-            cleanedText || hasTurnQuestions ? 'tools-details' : 'tools-details active-tools-panel';
+        const artifacts = Array.isArray(m.artifacts) ? m.artifacts : [];
+        const artifactsHtml = artifacts
+          .map((art, aIdx) => {
+            const artKey = `${turnIdKey}:art:${aIdx}`;
+            const needsPlanFeedback = Boolean(
+              art &&
+                art.requestFeedback &&
+                !art.feedbackResolved &&
+                isLastTurn &&
+                !isThreadActivelyWorking &&
+                !resolvedPlanArtifactKeys.has(artKey)
+            );
+            const isArtOpen =
+              savedOpenMap && savedOpenMap.has(artKey)
+                ? savedOpenMap.get(artKey) === true
+                : needsPlanFeedback;
+            const feedbackBarHtml = needsPlanFeedback
+              ? `<div class="vs-artifact-actions" data-artifact-actions-key="${S.esc(artKey)}"><button type="button" class="vs-art-btn is-primary" data-artifact-proceed="${S.esc(artKey)}" data-sess-id="${S.esc(S.prefs.selectedThreadId || '')}" data-prov="${S.esc(provKey)}">${PLAN_PROCEED_SVG}<span>Proceed</span></button><button type="button" class="vs-art-btn" data-artifact-changes="${S.esc(artKey)}">${PLAN_REVISE_SVG}<span>Request Changes</span></button></div>`
+              : '';
+            return `
+              <details class="vs-artifact-card${needsPlanFeedback ? ' is-needs-feedback' : ''}" data-chat-detail-key="${S.esc(artKey)}" data-rendered-open="${isArtOpen ? '1' : '0'}"${isArtOpen ? ' open' : ''}>
+                <summary class="vs-artifact-summary">
+                  <div class="vs-artifact-head">
+                    <svg class="vs-artifact-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2H7a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 0 7 12H3.5A1.5 1.5 0 0 1 2 10.5v-7z"/>
+                      <path d="M14 3.5A1.5 1.5 0 0 0 12.5 2H9a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 1 9 12h3.5a1.5 1.5 0 0 0 1.5-1.5v-7z"/>
+                    </svg>
+                    <span>${S.esc(art.title || 'Walkthrough')}</span>
+                  </div>
+                  ${art.summary ? `<div class="vs-artifact-desc">${formatTurnMarkdown(art.summary)}</div>` : ''}
+                </summary>
+                ${art.content ? `<div class="vs-artifact-body turn-text md-rich">${formatTurnMarkdown(art.content)}</div>` : ''}
+                ${feedbackBarHtml}
+              </details>
+            `;
+          })
+          .join('');
 
+        const assistantTsMs = parseTurnTimestampMs(m.createdAt);
+        const timeLabel = assistantTsMs > 0 ? S.timeAgo(assistantTsMs) : '';
+        const assistantTsAttr = assistantTsMs > 0 ? ` data-turn-ts="${assistantTsMs}"` : '';
+
+        const turnQuestionsAlreadyServerAnswered =
+          Array.isArray(m.questions) && m.questions.length > 0 && m.questions.some((q) => Boolean(q?.answered));
+        const effectiveTurnApproval =
+          isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
+        const { questions: turnQuestions, cleanedText } = resolveQuestionsForTurn(
+          m,
+          effectiveTurnApproval
+        );
+        const hasTurnQuestions = turnQuestions.length > 0;
+        const turnAnsweredState = hasTurnQuestions
+          ? lookupAnsweredQuestionState({
+              sessionId: S.prefs.selectedThreadId,
+              approvalId: effectiveTurnApproval?.approvalId || '',
+              turnId: turnIdKey,
+              questions: turnQuestions,
+              isLastTurn
+            })
+          : null;
+        if (isLastTurn && hasTurnQuestions && !turnAnsweredState?.answered) {
+          questionRenderedInTurn = true;
+        }
+
+        const isLiveStreamingTurn = Boolean(isLastTurn && m.isStreaming);
+        const isAgentWorkLive = Boolean(
+          isLastTurn && (isLiveStreamingTurn || (isThreadActivelyWorking && !cleanedText && !hasTurnQuestions))
+        );
+        const toolsKey = `${turnIdKey}:tools`;
+        const defaultToolsOpen = isAgentWorkLive;
+        const isToolsOpen =
+          savedOpenMap && savedOpenMap.has(toolsKey)
+            ? savedOpenMap.get(toolsKey)
+            : defaultToolsOpen;
+        const toolsPanelCls =
+          cleanedText || hasTurnQuestions ? 'tools-details' : 'tools-details active-tools-panel';
+
+        let changeSetStripHtml = '';
+        if (editTools.length > 0) {
           const changedMap = new Map();
           for (const et of editTools) {
             const fp = String(et.relPath || et.file || '').split('#')[0].trim();
@@ -3856,152 +4535,203 @@
           }
           const changedChips = Array.from(changedMap.values()).slice(0, 6);
           const isTurnActivelyWorking = Boolean(isLastTurn && isThreadActivelyWorking && lastTool);
-          const changeSetStripHtml =
-            changedChips.length > 0
-              ? `<div class="turn-changeset-strip">
-                  <div class="turn-cs-files"><span class="turn-cs-kicker">Changed</span>${changedChips
-                    .map((cf) => {
-                      const isDlv = Boolean(S.getDeliverableKindClient?.(cf.target));
-                      const modeAttr = isDlv ? '' : ' data-preview-mode="diff"';
-                      return `<button type="button" class="turn-cs-chip" data-preview-file="${S.esc(cf.target)}"${modeAttr}><span>${S.esc(cf.base)}</span>${cf.added > 0 ? `<span class="turn-cs-add tabular">+${cf.added}</span>` : ''}${cf.removed > 0 ? `<span class="turn-cs-del tabular">-${cf.removed}</span>` : ''}</button>`;
-                    })
-                    .join('')}</div>
-                  ${
-                    isTurnActivelyWorking
-                      ? `<span class="turn-cs-live"><span class="turn-cs-pulse"></span><span>${S.esc(lastTool.label || 'Running')} ${S.esc(lastTool.file || lastTool.summary || lastTool.command || '')}</span></span>`
-                      : ''
-                  }
-                </div>`
-              : '';
-
-          const toolsHtml = stepToolCalls.length
-            ? `${changeSetStripHtml}<details class="${toolsPanelCls}" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${isToolsOpen ? '1' : '0'}"${isToolsOpen ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
-            : '';
-
-          const isLiveStreamingTurn = Boolean(isLastTurn && m.isStreaming);
-          const liveAct =
-            isLastTurn && isThreadActivelyWorking
-              ? deriveClientLiveActivity(m, stepToolCalls, threadDetail, isThreadActivelyWorking)
-              : null;
-          const isLiveTraceExpanded = Boolean(
-            savedOpenMap?.get(`${turnIdKey}:think`) === true || savedOpenMap?.get(`${turnIdKey}:tools`) === true
-          );
-          const liveActivityHtml = liveAct ? renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveTraceExpanded) : '';
-
-          const streamThinkHtml = renderCompactedThoughtHtml({
-            m,
-            turnIdKey,
-            isLastTurn,
-            isActivelyWorking: isThreadActivelyWorking,
-            cleanedText,
-            hasTurnQuestions,
-            savedOpenMap,
-            isStreamingTurn: isLiveStreamingTurn
-          });
-
-          const turnGatePreviewPath = String(
-            effectiveTurnApproval?.previewImagePath ||
-              turnQuestions.find((q) => q?.previewImagePath)?.previewImagePath ||
-              ''
-          ).trim();
-          const suppressDuplicateTurnPreview = Boolean(
-            turnGatePreviewPath && cleanedText && textAlreadyEmbedsPreviewPath(cleanedText, turnGatePreviewPath)
-          );
-          const questionCardHtml = hasTurnQuestions
-            ? renderInteractiveQuestionCardHtml({
-                cardKey:
-                  isLastTurn && effectiveTurnApproval
-                    ? `q-chat-${S.prefs.selectedThreadId}-${effectiveTurnApproval.approvalId || 'active'}`
-                    : `q-turn-${S.prefs.selectedThreadId}-${turnIdKey}`,
-                sessionId: S.prefs.selectedThreadId,
-                provider: provKey,
-                approvalId:
-                  (isLastTurn && effectiveTurnApproval?.approvalId) || S.prefs.selectedThreadId,
-                turnId: turnIdKey,
-                stepIndex: effectiveTurnApproval?.stepIndex ?? null,
-                selector: (isLastTurn && effectiveTurnApproval?.selector) || '',
-                previewImagePath: turnGatePreviewPath,
-                suppressDuplicateTurnPreview,
-                isLastTurn,
-                hasFollowingTurn: !isLastTurn,
-                answeredState: turnAnsweredState,
-                plainQuestionFallback:
-                  !effectiveTurnApproval && (!Array.isArray(m.questions) || m.questions.length === 0),
-                questions: turnQuestions
-              })
-            : '';
-
-          const liveHeadHtml = isLiveStreamingTurn
-            ? `<div class="stream-live-head"><span data-stream-status-lbl="1">Live Stream${m.deviceName ? ` · ${S.esc(m.deviceName)}` : ''}</span></div>`
-            : '';
-          const liveFocusBanner = renderLiveFocusBannerHtml(
-            isLiveStreamingTurn ? m.focusText : '',
-            Boolean(isLiveStreamingTurn || (isLastTurn && isThreadActivelyWorking))
-          );
-          const liveFocusSlotHtml = isLiveStreamingTurn
-            ? `<div class="turn-live-focus-slot" data-stream-focus-slot="1" data-focus-sig="" ${liveFocusBanner ? '' : 'hidden'}>${liveFocusBanner}</div>`
-            : '';
-          const stepsCardHtml = isLiveStreamingTurn
-            ? `<div class="vs-steps-slot" data-stream-steps-slot="1" data-steps-sig="" ${Array.isArray(m.stepsChecklist) && m.stepsChecklist.length ? '' : 'hidden'}>${renderStepsChecklistCardHtml(m.stepsChecklist, `stream-${S.prefs.selectedThreadId || ''}`, true)}</div>`
-            : renderStepsChecklistCardHtml(
-                m.stepsChecklist,
-                `${turnIdKey}:checklist`,
-                Boolean(isLastTurn && isThreadActivelyWorking)
-              );
-          const formattedLiveTool = m.activeTool
-            ? formatBrowserToolFallbackClient(String(m.activeTool), '').label
-            : '';
-          const liveToolHtml = isLiveStreamingTurn
-            ? `<div class="live-tool-chip mono" data-stream-tool-slot="1" ${formattedLiveTool ? '' : 'hidden'}>${formattedLiveTool ? `${S.esc(formattedLiveTool)}` : ''}</div>`
-            : '';
-          const streamTextHtml = isLiveStreamingTurn
-            ? `<div class="turn-text md-rich" data-stream-text-body="1">${cleanedText ? formatTurnMarkdown(cleanedText) : ''}<span class="stream-cursor"></span></div>`
-            : cleanedText
-              ? `<div class="turn-text md-rich">${formatTurnMarkdown(cleanedText)}</div>`
-              : '';
-          // Grouping buttons: one per session the reply's "Recommended grouping" line asks for (finished replies only:
-          // not while the session is still working on its last turn).
-          const groupingBarHtml =
-            !isLiveStreamingTurn && cleanedText && !(isLastTurn && isThreadActivelyWorking)
-              ? renderGroupingBarHtml(cleanedText, turnIdKey, S.prefs.selectedThreadId, provKey)
-              : '';
-          const rawCopySource =
-            m.finalReplyText && String(m.finalReplyText).trim()
-              ? resolveQuestionsForTurn({ ...m, text: m.finalReplyText }, effectiveTurnApproval).cleanedText || cleanedText
-              : cleanedText;
-          const turnCopyPayload =
-            cleanedText && !isLiveStreamingTurn
-              ? unwrapSingleCodeCopyText(rawCopySource || cleanedText)
-              : '';
-          if (turnCopyPayload) {
-            copyableTurnTextByKey.set(turnIdKey, turnCopyPayload);
+          if (changedChips.length > 0) {
+            changeSetStripHtml = `<div class="turn-changeset-strip" data-dp-key="turn-changeset">
+                <div class="turn-cs-files"><span class="turn-cs-kicker">Changed</span>${changedChips
+                  .map((cf) => {
+                    const isDlv = Boolean(S.getDeliverableKindClient?.(cf.target));
+                    const modeAttr = isDlv ? '' : ' data-preview-mode="diff"';
+                    return `<button type="button" class="turn-cs-chip" data-preview-file="${S.esc(cf.target)}"${modeAttr}><span>${S.esc(cf.base)}</span>${cf.added > 0 ? `<span class="turn-cs-add tabular">+${cf.added}</span>` : ''}${cf.removed > 0 ? `<span class="turn-cs-del tabular">-${cf.removed}</span>` : ''}</button>`;
+                  })
+                  .join('')}</div>
+                ${
+                  isTurnActivelyWorking
+                    ? `<span class="turn-cs-live"><span class="turn-cs-pulse"></span><span>${S.esc(lastTool.label || 'Running')} ${S.esc(lastTool.file || lastTool.summary || lastTool.command || '')}</span></span>`
+                    : ''
+                }
+              </div>`;
           }
-          const copyBtnHtml = turnCopyPayload
-            ? `<button type="button" class="turn-copy-btn" data-copy-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy response" aria-label="Copy response">${COPY_TURN_SVG}</button>`
+        }
+
+        const toolsHtml = stepToolCalls.length
+          ? `${changeSetStripHtml}<details class="${toolsPanelCls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${isToolsOpen ? '1' : '0'}"${isToolsOpen ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
+          : '';
+
+        const liveAct =
+          isLastTurn && isThreadActivelyWorking
+            ? deriveClientLiveActivity(m, stepToolCalls, threadDetail, isThreadActivelyWorking)
+            : null;
+        const isLiveTraceExpanded = Boolean(
+          savedOpenMap?.get(`${turnIdKey}:think`) === true || savedOpenMap?.get(`${turnIdKey}:tools`) === true
+        );
+        const liveActivityHtml = liveAct ? renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveTraceExpanded) : '';
+
+        const streamThinkHtml = renderCompactedThoughtHtml({
+          m,
+          turnIdKey,
+          isLastTurn,
+          isActivelyWorking: isThreadActivelyWorking,
+          cleanedText,
+          hasTurnQuestions,
+          savedOpenMap,
+          isStreamingTurn: isLiveStreamingTurn
+        });
+
+        const turnGatePreviewPath = String(
+          effectiveTurnApproval?.previewImagePath ||
+            turnQuestions.find((q) => q?.previewImagePath)?.previewImagePath ||
+            ''
+        ).trim();
+        const suppressDuplicateTurnPreview = Boolean(
+          turnGatePreviewPath && cleanedText && textAlreadyEmbedsPreviewPath(cleanedText, turnGatePreviewPath)
+        );
+        const questionCardHtml = hasTurnQuestions
+          ? renderInteractiveQuestionCardHtml({
+              cardKey:
+                isLastTurn && effectiveTurnApproval
+                  ? `q-chat-${S.prefs.selectedThreadId}-${effectiveTurnApproval.approvalId || 'active'}`
+                  : `q-turn-${S.prefs.selectedThreadId}-${turnIdKey}`,
+              sessionId: S.prefs.selectedThreadId,
+              provider: provKey,
+              approvalId:
+                (isLastTurn && effectiveTurnApproval?.approvalId) || S.prefs.selectedThreadId,
+              turnId: turnIdKey,
+              stepIndex: effectiveTurnApproval?.stepIndex ?? null,
+              selector: (isLastTurn && effectiveTurnApproval?.selector) || '',
+              previewImagePath: turnGatePreviewPath,
+              suppressDuplicateTurnPreview,
+              isLastTurn,
+              hasFollowingTurn: !isLastTurn,
+              answeredState: turnAnsweredState,
+              plainQuestionFallback:
+                !effectiveTurnApproval && (!Array.isArray(m.questions) || m.questions.length === 0),
+              questions: turnQuestions
+            })
+          : '';
+
+        const liveHeadHtml = isLiveStreamingTurn
+          ? `<div class="stream-live-head" data-dp-key="turn-live-head"><span data-stream-status-lbl="1">Live Stream${m.deviceName ? ` · ${S.esc(m.deviceName)}` : ''}</span></div>`
+          : '';
+        const liveFocusBanner = renderLiveFocusBannerHtml(
+          isLiveStreamingTurn ? m.focusText : '',
+          Boolean(isLiveStreamingTurn || (isLastTurn && isThreadActivelyWorking))
+        );
+        const liveFocusSlotHtml = isLiveStreamingTurn
+          ? `<div class="turn-live-focus-slot" data-dp-key="turn-focus" data-stream-focus-slot="1" data-focus-sig="" ${liveFocusBanner ? '' : 'hidden'}>${liveFocusBanner}</div>`
+          : '';
+        const stepsCardHtml = isLiveStreamingTurn
+          ? `<div class="vs-steps-slot" data-dp-key="turn-steps-slot" data-stream-steps-slot="1" data-steps-sig="" ${Array.isArray(m.stepsChecklist) && m.stepsChecklist.length ? '' : 'hidden'}>${renderStepsChecklistCardHtml(m.stepsChecklist, `stream-${S.prefs.selectedThreadId || ''}`, true)}</div>`
+          : renderStepsChecklistCardHtml(
+              m.stepsChecklist,
+              `${turnIdKey}:checklist`,
+              Boolean(isLastTurn && isThreadActivelyWorking)
+            );
+        const formattedLiveTool = m.activeTool
+          ? formatBrowserToolFallbackClient(String(m.activeTool), '').label
+          : '';
+        const liveToolHtml = isLiveStreamingTurn
+          ? `<div class="live-tool-chip mono" data-dp-key="turn-live-tool" data-stream-tool-slot="1" ${formattedLiveTool ? '' : 'hidden'}>${formattedLiveTool ? `${S.esc(formattedLiveTool)}` : ''}</div>`
+          : '';
+        const streamTextHtml = isLiveStreamingTurn
+          ? `<div class="turn-text md-rich" data-dp-key="turn-body" data-stream-text-body="1">${cleanedText ? formatTurnMarkdown(cleanedText) : ''}<span class="stream-cursor"></span></div>`
+          : cleanedText
+            ? `<div class="turn-text md-rich" data-dp-key="turn-body">${formatTurnMarkdown(cleanedText)}</div>`
             : '';
-          const showTurnFoot = Boolean(!isLiveStreamingTurn && (timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
+        // Grouping buttons: one per session the reply's "Recommended grouping" line asks for (finished replies only:
+        // not while the session is still working on its last turn).
+        const groupingBarHtml =
+          !isLiveStreamingTurn && cleanedText && !(isLastTurn && isThreadActivelyWorking)
+            ? renderGroupingBarHtml(cleanedText, turnIdKey, S.prefs.selectedThreadId, provKey)
+            : '';
+        const rawCopySource =
+          m.finalReplyText && String(m.finalReplyText).trim()
+            ? resolveQuestionsForTurn({ ...m, text: m.finalReplyText }, effectiveTurnApproval).cleanedText || cleanedText
+            : cleanedText;
+        const turnCopyPayload =
+          cleanedText && !isLiveStreamingTurn
+            ? unwrapSingleCodeCopyText(rawCopySource || cleanedText)
+            : '';
+        if (turnCopyPayload) {
+          copyableTurnTextByKey.set(turnIdKey, turnCopyPayload);
+        }
+        const copyBtnHtml = turnCopyPayload
+          ? `<button type="button" class="turn-copy-btn" data-copy-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy response" aria-label="Copy response">${COPY_TURN_SVG}</button>`
+          : '';
+        const showTurnFoot = Boolean(!isLiveStreamingTurn && (timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
 
-          return `
-            <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
-              ${liveHeadHtml}
-              ${liveActivityHtml}
-              ${liveFocusSlotHtml}
-              ${stepsCardHtml}
-              ${streamThinkHtml}
-              ${liveToolHtml}
-              ${subagentsHtml}
-              ${toolsHtml}
-              ${streamTextHtml}
-              ${groupingBarHtml}
-              ${artifactsHtml}
-              ${questionCardHtml}
-              ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
-            </div>
-          `;
-        })
-        .join('');
+        const turnHtml = `
+          <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
+            ${liveHeadHtml}
+            ${liveFocusSlotHtml}
+            ${stepsCardHtml}
+            ${streamThinkHtml}
+            ${liveToolHtml}
+            ${subagentsHtml}
+            ${toolsHtml}
+            ${liveActivityHtml}
+            ${streamTextHtml}
+            ${groupingBarHtml}
+            ${artifactsHtml}
+            ${questionCardHtml}
+            ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular" data-dp-key="turn-foot">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
+          </div>
+        `;
+        const stepsSig = stepSpecs.map((s) => s.sig).join('\u0001');
+        streamSpecs.push({
+          key: allocStreamKey('turn', turnIdKey),
+          canAdoptStream: Boolean(isLastTurn && !isLiveStreamingTurn),
+          sig: `${turnHtml}\u0002${stepsSig}`,
+          turnHtml,
+          html: turnHtml,
+          stepSpecs
+        });
+      });
 
-      streamEl.innerHTML = turnsHtml + buildSessionApprovalHtml(questionRenderedInTurn);
+      streamSpecs.push(...buildSessionApprovalItems(questionRenderedInTurn));
+      const existingStreamKey = streamEl.querySelector(':scope > [data-streaming-turn="1"]')?.getAttribute('data-dp-key') || '';
+      const adoptFromStreamKey =
+        existingStreamKey && !usedStreamKeys.has(existingStreamKey) ? existingStreamKey : '';
+      let adoptedStreamOnce = false;
+      S.domPatch.patchKeyed(streamEl, streamSpecs, {
+        key: (it) => it.key,
+        html: (it) => it.html,
+        afterBulkItem: (el, it) => {
+          if (it.stepSpecs && it.stepSpecs.length) {
+            patchStepsListEl(el.querySelector('.code-steps-list'), it.stepSpecs);
+          }
+          el.__turnHtml = it.turnHtml || it.html;
+          el.__turnSig = it.sig;
+        },
+        alias: (it) => {
+          if (!adoptedStreamOnce && adoptFromStreamKey && it.canAdoptStream) {
+            adoptedStreamOnce = true;
+            return adoptFromStreamKey;
+          }
+          return '';
+        },
+        create: (it) => {
+          const el = S.domPatch.elementFromHtml(it.html);
+          if (it.stepSpecs && it.stepSpecs.length) {
+            patchStepsListEl(el.querySelector('.code-steps-list'), it.stepSpecs);
+          }
+          el.__turnHtml = it.turnHtml || it.html;
+          el.__turnSig = it.sig;
+          return el;
+        },
+        update: (el, it) => {
+          if (el.__turnSig === it.sig) return el;
+          let targetEl = el;
+          if (el.__turnHtml !== (it.turnHtml || it.html)) {
+            targetEl = S.domPatch.setOuterHtml(el, it.html);
+            targetEl.__turnHtml = it.turnHtml || it.html;
+          }
+          if (it.stepSpecs) {
+            patchStepsListEl(targetEl.querySelector('.code-steps-list'), it.stepSpecs);
+          }
+          targetEl.__turnSig = it.sig;
+          return targetEl;
+        }
+      });
       hydrateChatInlineImages(streamEl);
       if (activeUserTurnEdit && activeUserTurnEdit.threadId === S.prefs.selectedThreadId) {
         const editTa = streamEl.querySelector('.user-edit-textarea');
@@ -15184,7 +15914,265 @@
     syncComposerPlaceholder(S.isNewSessionMode?.());
   }
 
+  function handleChatStreamDelegatedClick(e) {
+    const t = e?.target;
+    if (!t || typeof t.closest !== 'function') return false;
+    const prefs = S.prefs;
+
+    const previewFileEl = t.closest('[data-preview-file]');
+    if (previewFileEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      const fileTarget = previewFileEl.dataset.previewFile || '';
+      const parsedClicked = S.parsePreviewTargetClient(fileTarget);
+      const dlvKind = S.getDeliverableKindClient(parsedClicked.filePath);
+      const lineJumpAllowed =
+        parsedClicked.startLine > 0 &&
+        (!dlvKind || dlvKind === 'html' || dlvKind === 'markdown' || dlvKind === 'spreadsheet' || dlvKind === 'image');
+      const viewMode =
+        previewFileEl.dataset.previewMode === 'diff'
+          ? 'diff'
+          : lineJumpAllowed
+            ? 'source'
+            : dlvKind
+              ? 'preview'
+              : 'source';
+      if (fileTarget) {
+        if (prefs.activeTab !== 'chat') S.switchTab('chat');
+        S.setInspectorOpen(true, 'files', { fileTarget, viewMode });
+      }
+      return true;
+    }
+
+    const openAgentBtn = t.closest('[data-insp-open-agent]');
+    if (openAgentBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const agentId = openAgentBtn.dataset.inspOpenAgent || '';
+      const sid = openAgentBtn.dataset.sessId || prefs.selectedThreadId || '';
+      const prov = openAgentBtn.dataset.sessionProv || '';
+      if (sid && sid !== prefs.selectedThreadId) {
+        S.recentResumeUntil = 0;
+        S.ensureEditorTabOpen(sid);
+        S.setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
+        prefs.selectedThreadId = sid;
+        prefs.lastReplyThreadId = sid;
+        prefs.composerMode = 'reply';
+        S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+        S.fetchThreadDetail(sid, prov).catch(() => {});
+      }
+      if (prefs.activeTab !== 'chat') S.switchTab('chat');
+      S.setInspectorOpen(true, 'tasks', { agentId });
+      if (sid && agentId) {
+        S.fetchBgTaskLiveLog(sid, agentId, prov).catch(() => {});
+      }
+      S.renderIdeSidebar();
+      return true;
+    }
+
+    const openConvEl = t.closest('[data-open-conv]');
+    if (openConvEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      const convId = String(openConvEl.dataset.openConv || '').trim();
+      if (convId) {
+        S.recentResumeUntil = 0;
+        S.ensureEditorTabOpen(convId);
+        S.setPinnedNav({ threadId: convId, durationMs: 45000 });
+        S.assignSelectedThreadPrefs(convId);
+        S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+        if (prefs.activeTab !== 'chat') S.switchTab('chat');
+        S.renderChatView(true);
+        S.renderIdeSidebar();
+        S.fetchThreadDetail(convId).catch(() => {});
+      }
+      return true;
+    }
+
+    const outlineJumpBtn = t.closest('[data-outline-jump]');
+    if (outlineJumpBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const anchor = outlineJumpBtn.dataset.outlineJump || '';
+      const detailKey = outlineJumpBtn.dataset.outlineDetail || '';
+      const streamEl = S.$('chat-stream');
+      if (streamEl && anchor) {
+        const candidates = Array.from(streamEl.querySelectorAll('[data-turn-anchor]'));
+        const targetEl = candidates.find((el) => el.dataset.turnAnchor === anchor);
+        if (detailKey) {
+          const detCandidates = Array.from(streamEl.querySelectorAll('details[data-chat-detail-key]'));
+          const detEl = detCandidates.find((d) => d.dataset.chatDetailKey === detailKey);
+          if (detEl) {
+            detEl.open = true;
+            detEl.dataset.renderedOpen = '1';
+            const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+            if (openMap) openMap.set(detailKey, true);
+          }
+        }
+        if (window.innerWidth <= 1024) {
+          S.setInspectorOpen(false);
+        }
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+      return true;
+    }
+
+    const qDockStepBtn = t.closest('[data-q-dock-step]');
+    if (qDockStepBtn) {
+      const cardKey = qDockStepBtn.dataset.cardKey || '';
+      const nextStep = Number(qDockStepBtn.dataset.qDockStep || 0);
+      if (cardKey && Number.isFinite(nextStep)) {
+        S.activeDockStepByCardKey.set(cardKey, nextStep);
+        S.renderChatView(false);
+      }
+      return true;
+    }
+
+    const qPasteBtn = t.closest('[data-q-paste-totp]');
+    if (qPasteBtn) {
+      handleQuestionTotpPaste(qPasteBtn).catch(() => {});
+      return true;
+    }
+
+    const qOptBtn = t.closest('[data-q-opt-toggle]');
+    if (qOptBtn) {
+      handleQuestionOptToggle(qOptBtn);
+      return true;
+    }
+
+    const qSubmitBtn = t.closest('[data-q-submit]');
+    if (qSubmitBtn) {
+      const cardKey = qSubmitBtn.dataset.cardKey || '';
+      if (cardKey) {
+        submitInteractiveQuestionCard(cardKey, false).catch(() => {});
+      }
+      return true;
+    }
+
+    const qSkipBtn = t.closest('[data-q-skip]');
+    if (qSkipBtn) {
+      const cardKey = qSkipBtn.dataset.cardKey || '';
+      if (cardKey) {
+        submitInteractiveQuestionCard(cardKey, true).catch(() => {});
+      }
+      return true;
+    }
+
+    const toggleStepsBtn = t.closest('[data-toggle-all-steps]');
+    if (toggleStepsBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const stack = toggleStepsBtn.closest('.code-steps-stack');
+      if (stack) {
+        const detailsList = Array.from(stack.querySelectorAll('details.code-step-card'));
+        const anyClosed = detailsList.some((d) => !d.open);
+        const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+        detailsList.forEach((d) => {
+          const key = d.dataset.chatDetailKey || '';
+          d.dataset.renderedOpen = anyClosed ? '1' : '0';
+          if (openMap && key) openMap.set(key, anyClosed);
+          d.open = anyClosed;
+        });
+        const parentTools = stack.closest('details.tools-details[data-chat-detail-key]');
+        if (parentTools) {
+          if (anyClosed && !parentTools.open) {
+            parentTools.open = true;
+          }
+          if (openMap && parentTools.dataset.chatDetailKey) {
+            parentTools.dataset.renderedOpen = parentTools.open ? '1' : '0';
+            openMap.set(parentTools.dataset.chatDetailKey, parentTools.open);
+          }
+        }
+        toggleStepsBtn.textContent = anyClosed ? 'Collapse all' : 'Expand all';
+      }
+      return true;
+    }
+
+    const stepFilterBtn = t.closest('[data-step-kind-filter]');
+    if (stepFilterBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const kind = stepFilterBtn.dataset.stepKindFilter || 'all';
+      const turnKey = stepFilterBtn.dataset.stepTurnKey || '';
+      if (turnKey) {
+        S.setBoundedMap(stepKindFilterByTurnKey, turnKey, kind);
+      }
+      const stack = stepFilterBtn.closest('.code-steps-stack');
+      if (stack) {
+        stack.querySelectorAll('[data-step-kind-filter]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.stepKindFilter === kind);
+        });
+        stack.querySelectorAll('.code-step-card[data-step-kind]').forEach((card) => {
+          const cardKind = card.dataset.stepKind || 'other';
+          card.hidden = kind !== 'all' && cardKind !== kind;
+        });
+        const parentTools = stack.closest('details.tools-details[data-chat-detail-key]');
+        if (parentTools && !parentTools.open) {
+          parentTools.open = true;
+          const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+          if (openMap && parentTools.dataset.chatDetailKey) {
+            parentTools.dataset.renderedOpen = '1';
+            openMap.set(parentTools.dataset.chatDetailKey, true);
+          }
+        }
+      }
+      return true;
+    }
+
+    const liveTraceBtn = t.closest('[data-toggle-live-trace]');
+    if (liveTraceBtn && !t.closest('[data-preview-file]')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const turnBubble = liveTraceBtn.closest('.turn-bubble.assistant');
+      if (turnBubble) {
+        const thinkEl = turnBubble.querySelector('details.vs-thought-card');
+        const toolsEl = turnBubble.querySelector('details.tools-details');
+        const anyClosed = Boolean((thinkEl && !thinkEl.open) || (toolsEl && !toolsEl.open));
+        const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+        for (const d of [thinkEl, toolsEl]) {
+          if (!d) continue;
+          d.open = anyClosed;
+          d.dataset.renderedOpen = anyClosed ? '1' : '0';
+          if (openMap && d.dataset.chatDetailKey) {
+            openMap.set(d.dataset.chatDetailKey, anyClosed);
+          }
+        }
+        liveTraceBtn.classList.toggle('is-expanded', anyClosed);
+        liveTraceBtn.setAttribute('aria-expanded', anyClosed ? 'true' : 'false');
+      }
+      return true;
+    }
+
+    const stepMentionBtn = t.closest('[data-step-mention-file]');
+    if (stepMentionBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const fp = stepMentionBtn.dataset.stepMentionFile || '';
+      if (fp) {
+        S.recordFreqUsage('repos', fp);
+        attachMentionItemToComposer({ name: fp, repoPath: fp, kind: 'repo', sizeLabel: 'file ref' });
+        S.showToast(`Mentioned ${fp}`);
+        S.$('composer-input')?.focus();
+      }
+      return true;
+    }
+
+    const slashPickBtn = t.closest('[data-slash-pick]');
+    if (slashPickBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      applySlashPopoverSelection(Number(slashPickBtn.dataset.slashPick || 0)).catch(() => {});
+      return true;
+    }
+
+    return false;
+  }
+
   Object.assign(S, {
+    ACTIVE_DOCK_STEP_RESET_MS: 0,
+    handleChatStreamDelegatedClick,
     applyAnsweredQuestionOverrides,
     applySlashPopoverSelection,
     attachMentionItemToComposer,
@@ -15262,7 +16250,12 @@
     extractCleanTotpDigits,
     draftHasColdGateTotpCode,
     formatBrowserToolFallbackClient,
+    fastHashStr,
     renderToolCallCardHtml,
+    renderUnifiedDiffHtml,
+    renderCommandOutputHtml,
+    tryFormatStructuredJsonHtml,
+    patchLiveTurnAgentWorkDom,
     questionSubmitLabel,
     handleQuestionWriteInInput,
     handleQuestionTotpPaste,
