@@ -3820,9 +3820,10 @@
             : cleanedText
               ? `<div class="turn-text md-rich">${formatTurnMarkdown(cleanedText)}</div>`
               : '';
-          // Grouping buttons: one per session the reply's "Recommended grouping" line asks for (finished replies only).
+          // Grouping buttons: one per session the reply's "Recommended grouping" line asks for (finished replies only:
+          // not while the session is still working on its last turn).
           const groupingBarHtml =
-            !isLiveStreamingTurn && cleanedText
+            !isLiveStreamingTurn && cleanedText && !(isLastTurn && isThreadActivelyWorking)
               ? renderGroupingBarHtml(cleanedText, turnIdKey, S.prefs.selectedThreadId, provKey)
               : '';
           const rawCopySource =
@@ -9677,11 +9678,12 @@
   // Grouping buttons (owner 2026-12-08, idea backlog "one tap to start a grouping"). Hard Rule 18 handoffs close
   // with one line such as "Recommended grouping: Session A = #2 + #3 (same header, one release). Session B = #1
   // alone. Park #4." Each session in that line becomes a button under the reply. A tap opens a new session linked to
-  // the one the reply is in (its family, group, provider and repo) with the full text of those ideas typed in, so a
-  // grouping becomes a build without copying text between sessions. The tap is the owner's yes for those ideas (Hard
-  // Rule 18), and the draft is never sent by itself. Fixed line rules over the reply's own text, no model call (Hard
-  // Rule 15). A session gets a button only when every idea it names is found in the reply; a grouping line inside a
-  // quote or a code block is an example and gets none. Every regex fed reply text is anchored or bounded (linear).
+  // the one the reply is in (its family, group, provider, repo and PC) with the full text of those ideas typed in, so
+  // a grouping becomes a build without copying text between sessions. The tap is the owner's yes for those ideas
+  // (Hard Rule 18), and the draft is never sent by itself. Fixed line rules over the reply's own text, no model call
+  // (Hard Rule 15). Every rule fails closed: a session gets a button only when the line says plainly which ideas go
+  // in it and every one of them is found in the reply; anything parked, excluded, ranged or unreadable gets none, and
+  // a grouping line inside a quote or a code block is an example. Every regex fed reply text is anchored or bounded.
   const GROUPING_TEXT_MAX = 60000;
   const GROUPING_LINE_MAX = 1200;
   const GROUPING_BODY_MAX = 1600;
@@ -9689,41 +9691,61 @@
   const GROUPING_MAX_REFS = 8;
   const GROUPING_ITEM_MAX_CHARS = 1500;
   const GROUPING_ITEM_MAX_LINES = 14;
+  const GROUPING_ITEM_SCAN_LINES = 200;
   const GROUPING_SCAN_BACK = 400;
   const GROUPING_PARSE_CACHE_MAX = 40;
   const GROUPING_RECENT_FILLS_MAX = 12;
+  // Drafts this tab filled from a grouping button (hashes, kept across a reload): a second tap replaces such a draft
+  // instead of adding to it.
+  const GROUPING_FILLS_KEY = 'theo_grouping_fills_v1';
   const groupingParseCache = new Map();
-  // Drafts this page filled from a grouping button: a second tap replaces such a draft instead of adding to it.
-  const recentGroupingFills = [];
-  // "Session A = ...", "Session 2: ...", "Batch B - ..." (the separator is required: "in one session" is prose).
-  const GROUPING_LABEL_RE = /\b(?:[Ss]ession|[Bb]atch) ([A-H]|[1-9])\b ?(?:=|:|[–—]|-(?= ))/g;
+  // "Session A = ...", "session B: ...", "Batch 2 - ...", "Session A (#2 + #3)", or a bare "A = ..." (a bare letter
+  // needs "="). "In one session" or "Build: S" is not a label.
+  const GROUPING_LABEL_RE =
+    /\b(?:[Ss]ession|[Bb]atch) ([A-H]|[1-9])\b ?(?:=|:|[–—]|-(?= )|(?= ?\())|(?<![\w#])([A-H]) ?=(?!=)/g;
+  // A line that names labelled sessions in a form the label rule does not read shows no buttons at all.
+  const GROUPING_LABEL_MENTION_RE = /\b(?:session|batch) [A-H1-9]\b/i;
   const GROUPING_UNIT_RE =
     /\b([Pp]hase|[Ww]ave|[Ss]tage|[Mm]ilestone|[Ss]print)s? ((?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H])(?: ?(?:\+|,|&|and) ?(?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H]))*)(?![\w.])/g;
   const GROUPING_UNIT_ID_RE = /\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H]/g;
   const GROUPING_HASH_RE = /(?:^|[^\w&])#(\d{1,2})(?!\w|\.\d)/g;
-  // A bare number counts only at the start of a clause or after a build verb or an idea word: "build 1 and 2
+  // A bare number counts only at the start of a part or after a build verb or an idea word: "build 1 and 2
   // together", "Do 2 now", "ideas 1 + 3". A unit after it ("run 2 suites", "3 hours") makes it a count.
   const GROUPING_RUN_RE =
     /(?:^|\b(?:[Bb]uild|[Dd]o|[Ss]hip|[Tt]ake|[Rr]un|[Ss]tart|[Ff]old|[Tt]hen|[Ii]deas?|[Ss]uggestions?|[Ii]mprovements?|[Rr]ecommendations?|[Ii]tems?|[Pp]oints?|[Nn]umbers?|[Ff]ix(?:es)?) )(#?\d{1,2}(?: ?(?:\+|,|&|and|with) ?#?\d{1,2})*)(?![\w%:/]|\.\d)(?! ?(?:h|hrs?|hours?|mins?|minutes?|days?|weeks?|x|files?|sessions?|releases?|times?|lines?|steps?|suites?|checks?|tests?|kb|mb)\b)/g;
-  // Clauses of a free-form grouping line that start nothing: parked, skipped, or handed to a session already running.
-  const GROUPING_SKIP_RE =
-    /\b(?:park(?:ed|s|ing)?|skip(?:ped|s)?|drop(?:ped|s)?|defer(?:red|s)?|declin\w*|hold off|leaves?|stays?|not now|no need|won['’]?t|don['’]?t|later)\b/i;
+  // "#1-#3", "#1–#3", "ideas 1-3", "Phases 2 to 4": a range is not read, so that session gets no button.
+  const GROUPING_RANGE_RE = /#?\d{1,2} ?(?:[-–—]|to|through|thru) ?#?\d{1,2}\b/i;
+  // A part that parks, excludes, defers or waits: its ideas stay out, and such a part naming no idea of its own
+  // ("otherwise park", "not now") keeps the whole session out.
+  const GROUPING_NEG_RE =
+    /\b(?:not|except|excluding|without|minus|park(?:ed|s|ing)?|skip(?:ped|s)?|drop(?:ped|s)?|defer(?:red|s)?|later|next (?:week|month|sprint|release|session)|tomorrow|hold(?:s| off)?|leave|leaves|declin\w*|stays?|won['’]?t|don['’]?t|no need|depends? on|blocked|waits? (?:for|on)|needs? (?:the |your |an? )?(?:owner|decision|call|answer|go-ahead|yes|approval))\b/i;
+  // A part handing ideas to a session already running starts nothing here: "give #4 to the date-picker session",
+  // "build it in the Phase 6 session" (but "in one session" / "in the same session" is a grouping).
   const GROUPING_HANDOFF_RE =
-    /\b(?:give|hand|pass|send|assign|move)\b[^.;]{0,80}?\bto (?:the |that |its |another |an? )?[\w-]{0,40} ?(?:session|chat|thread)\b|\b(?:owned|taken|handled) by\b|\bbelongs? (?:to|in)\b/i;
-  const GROUPING_SPLIT_RE = /\b(?:separate(?:ly)?|individually|one (?:session )?each|each (?:alone|on its own|in its own))\b/i;
-  // "1. text", "- 2) text", "**3.** text", "**4. Title** text" (number, then its text; a bold that opens before
-  // the number and closes after the title is kept whole).
+    /\b(?:give|hand|pass|send|assign|move)\b[^.;]{0,80}?\bto (?:the |that |its |another |an? )?[\w-]{0,40} ?(?:session|chat|thread)\b|\b(?:owned|taken|handled) by\b|\bbelongs? (?:to|in)\b|\bin (?:the|that) (?!same\b|single\b|next\b|new\b)[\w-]{1,30}(?: [\w-]{1,30}){0,3} (?:session|chat|thread)\b/i;
+  const GROUPING_ALONE_RE =
+    /\b(?:alone|on (?:its|their) own|by itself|separate(?:ly)?|individually|one (?:session )?each|each (?:alone|on its own|in its own)|own session|(?:a )?second session|another session)\b/i;
+  const GROUPING_TOGETHER_RE = /\b(?:together|same session|single session|one bundle|combined?)\b/i;
+  // "1. text", "- 2) text", "**3.** text", "**4. Title** text": the number, then its text.
   const GROUPING_ITEM_RE = /^(?:[-*+] )?(\*\*|__)?(\d{1,2})[.)](\*\*|__)? (.*)$/;
+  // "#2: text", "**#2 Title.** text", "Idea 3 - text": a label, then a separator or an opening bold.
   const GROUPING_LABELLED_RE =
     /^(?:[-*+] )?(\*\*|__)?(?:#|(?:[Ii]dea|[Ss]uggestion|[Ii]mprovement|[Rr]ecommendation|[Ii]tem|[Oo]ption|[Ff]ix) #?)(\d{1,2})(?![\w.])(\*\*|__)? ?([:)–—-]|\.(?= ))? ?(?:\*\*|__)? ?(.*)$/;
   const GROUPING_HEADING_RE = /^(#{1,6}) /;
+  // A title on its own line ("**What you need to do**", "Next steps:"): it ends a list or a phase section.
+  const GROUPING_TITLE_RE = /^(?:(?:\*\*|__)[^*_]{1,80}(?:\*\*|__):?|[^:|]{1,80}:)$/;
+  const GROUPING_IDEA_INTRO_RE =
+    /\b(?:suggest\w*|ideas?|improvements?|recommend\w*|lateral|options?|follow[- ]?ups?|not built|backlog)\b/i;
+  const GROUPING_IDEA_TABLE_RE = /\b(?:ideas?|suggestions?|improvements?|recommendations?)\b|\|\s*#\s*\|/i;
+  const GROUPING_BUILD_TAG_RE = /\bBuild: ?(?:\*\*|__)?[SML]\b[^\n]{0,200}/;
 
   // The reply's lines: fenced code and over-long lines are blanked, quote markers stripped and noted, whitespace
-  // runs collapsed; `indent` is the line's own indent after the quote markers.
+  // runs collapsed; `indent` is the line's own indent after the quote markers. A very long reply keeps its end, where
+  // the grouping line is.
   function groupingLines(text) {
     const out = [];
     let fence = '';
-    const src = String(text || '').slice(0, GROUPING_TEXT_MAX).replace(/\r\n?/g, '\n');
+    const src = String(text || '').replace(/\r\n?/g, '\n').slice(-GROUPING_TEXT_MAX);
     for (const raw of src.split('\n')) {
       const fm = raw.match(/^ {0,3}(?:> ?){0,8}(```|~~~)/);
       if (fm) {
@@ -9805,8 +9827,25 @@
     return { outside: outside.replace(/\s+/g, ' ').trim(), notes };
   }
 
-  // The ideas a clause names, in the order it names them: "#2", "Idea 3", "Phase 0" / "Phases 1 and 2", or a bare
-  // run after a build verb. `hashOnly` reads bracketed notes, where only "#N" names an idea ("S + S, 6 industries").
+  // The parts of a clause with their offsets: major parts split at ",", ";", spaced dashes and "but" / "then" /
+  // "while" / "whereas"; minor parts split a major one at "and" / "plus" / "&".
+  function groupingParts(s, from, to, minor) {
+    const sep = minor ? /^ (?:and|plus|&) /i : /^(?:[,;]| [–—-] | (?:but|then|while|whereas) )/i;
+    const out = [];
+    let start = from;
+    for (let i = from; i < to; i += 1) {
+      const m = sep.exec(s.slice(i, i + 10));
+      if (!m) continue;
+      out.push({ start, end: i, text: s.slice(start, i).trim() });
+      start = i + m[0].length;
+      i = start - 1;
+    }
+    out.push({ start, end: to, text: s.slice(start, to).trim() });
+    return out.filter((p) => p.text);
+  }
+
+  // The ideas a text names, in the order it names them, with their offsets: "#2", "Idea 3", "Phase 0" / "Phases 1
+  // and 2", or a bare run after a build verb. `hashOnly` reads bracketed notes, where only "#N" names an idea.
   function groupingRefs(s, hashOnly = false) {
     const text = String(s || '');
     const found = [];
@@ -9817,7 +9856,7 @@
       seen.add(key);
       found.push({ kind, label, id, at });
     };
-    for (const m of text.matchAll(GROUPING_HASH_RE)) add('item', '#', String(Number(m[1])), m.index);
+    for (const m of text.matchAll(GROUPING_HASH_RE)) add('item', '#', String(Number(m[1])), m.index + m[0].indexOf('#'));
     if (!hashOnly) {
       for (const m of text.matchAll(GROUPING_UNIT_RE)) {
         const label = m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
@@ -9829,19 +9868,43 @@
         for (const d of m[1].matchAll(/\d{1,2}/g)) add('item', '#', String(Number(d[0])), base + d.index);
       }
     }
-    return found.sort((a, b) => a.at - b.at).slice(0, GROUPING_MAX_REFS);
+    return found.sort((a, b) => a.at - b.at);
   }
 
-  function groupingClauseRefs(seg) {
+  // What one clause or labelled segment asks for. Returns null when it must start nothing (a range, a deferral that
+  // names no idea, a hand-off), else its major parts with the ideas each keeps (parked or excluded ones removed).
+  function groupingReadClause(seg) {
     const { outside, notes } = groupingSplitParens(seg);
-    let refs = groupingRefs(outside);
-    if (!refs.length) refs = groupingRefs(notes.join(' '), true);
-    return { refs, outside, notes };
+    if (GROUPING_RANGE_RE.test(outside) || GROUPING_HANDOFF_RE.test(outside)) return null;
+    const refs = groupingRefs(outside);
+    if (!refs.length) {
+      const noteText = notes.join(' ');
+      if (!noteText || GROUPING_NEG_RE.test(noteText) || GROUPING_RANGE_RE.test(noteText)) return null;
+      const noteRefs = groupingRefs(noteText, true);
+      return noteRefs.length ? { outside, notes, majors: [{ text: outside, refs: noteRefs }] } : null;
+    }
+    const majors = [];
+    for (const major of groupingParts(outside, 0, outside.length, false)) {
+      const inMajor = refs.filter((r) => r.at >= major.start && r.at < major.end);
+      if (GROUPING_NEG_RE.test(major.text) && !inMajor.length) return null;
+      const keep = [];
+      for (const minor of groupingParts(outside, major.start, major.end, true)) {
+        const inMinor = inMajor.filter((r) => r.at >= minor.start && r.at < minor.end);
+        if (!GROUPING_NEG_RE.test(minor.text)) {
+          keep.push(...inMinor);
+        } else if (!inMinor.length) {
+          return null;
+        }
+      }
+      majors.push({ text: major.text, refs: keep });
+    }
+    return { outside, notes, majors };
   }
 
   // The sessions a grouping line asks for. Labelled form first ("Session A = #2 + #3 (note). Session B = #1"); text
   // outside a labelled session ("Park #4.") starts nothing. A line without labels is read clause by clause ("build
-  // 1 and 2 together; do 3 alone"), skipping parked or handed-off clauses; those sessions are lettered in order.
+  // 1 and 2 together; do 3 alone"); a clause that sets some ideas apart ("#2 + #3 together, #1 alone") gives one
+  // session per part, any other clause one session. Those sessions are lettered in order.
   function groupingSessionsFromBody(body) {
     const plain = String(body || '').replace(/\*\*|__|`/g, '');
     const out = [];
@@ -9850,23 +9913,29 @@
       labels.forEach((m, k) => {
         const start = m.index + m[0].length;
         const nextAt = k + 1 < labels.length ? labels[k + 1].index : plain.length;
-        const end = Math.min(nextAt, groupingClauseEnd(plain, start));
-        const { refs, notes } = groupingClauseRefs(plain.slice(start, end));
-        if (refs.length) out.push({ label: m[1].toUpperCase(), explicit: true, refs, note: notes.join('; ') });
+        const read = groupingReadClause(plain.slice(start, Math.min(nextAt, groupingClauseEnd(plain, start))));
+        const refs = read ? read.majors.flatMap((mj) => mj.refs) : [];
+        if (refs.length) out.push({ label: (m[1] || m[2]).toUpperCase(), explicit: true, refs, note: read.notes.join('; ') });
       });
-    } else {
+    } else if (!GROUPING_LABEL_MENTION_RE.test(plain)) {
       let pos = 0;
       while (pos < plain.length && out.length < GROUPING_MAX_SESSIONS * 2) {
         const end = groupingClauseEnd(plain, pos);
-        const clause = plain.slice(pos, end).trim();
+        const read = groupingReadClause(plain.slice(pos, end).trim());
         pos = end + 1;
-        if (!clause || GROUPING_SKIP_RE.test(clause) || GROUPING_HANDOFF_RE.test(clause)) continue;
-        const { refs, outside, notes } = groupingClauseRefs(clause);
-        if (!refs.length) continue;
-        if (refs.length > 1 && GROUPING_SPLIT_RE.test(outside) && !/\btogether\b/i.test(outside)) {
-          for (const r of refs) out.push({ explicit: false, refs: [r], note: '' });
+        if (!read) continue;
+        const parts = read.majors.filter((mj) => mj.refs.length);
+        if (!parts.length) continue;
+        if (GROUPING_ALONE_RE.test(read.outside)) {
+          for (const mj of parts) {
+            if (mj.refs.length > 1 && GROUPING_ALONE_RE.test(mj.text) && !GROUPING_TOGETHER_RE.test(mj.text)) {
+              for (const r of mj.refs) out.push({ explicit: false, refs: [r], note: '' });
+            } else {
+              out.push({ explicit: false, refs: mj.refs, note: parts.length > 1 ? mj.text : read.notes.join('; ') || read.outside });
+            }
+          }
         } else {
-          out.push({ explicit: false, refs, note: notes.join('; ') || outside });
+          out.push({ explicit: false, refs: parts.flatMap((mj) => mj.refs), note: read.notes.join('; ') || read.outside });
         }
       }
     }
@@ -9874,11 +9943,19 @@
     const seenLabels = new Set();
     const seenRefs = new Set();
     for (const sess of out) {
-      const sig = sess.refs.map((r) => `${r.kind}:${r.label}:${r.id}`).join('|');
+      const refs = [];
+      const ids = new Set();
+      for (const r of sess.refs) {
+        const id = `${r.kind}:${r.label}:${r.id}`;
+        if (!ids.has(id)) refs.push(r);
+        ids.add(id);
+      }
+      if (refs.length > GROUPING_MAX_REFS) continue;
+      const sig = refs.map((r) => `${r.kind}:${r.label}:${r.id}`).join('|');
       if (seenRefs.has(sig) || (sess.explicit && seenLabels.has(sess.label))) continue;
       seenRefs.add(sig);
       if (sess.explicit) seenLabels.add(sess.label);
-      kept.push(sess);
+      kept.push({ ...sess, refs });
       if (kept.length >= GROUPING_MAX_SESSIONS) break;
     }
     kept.forEach((sess, i) => {
@@ -9887,46 +9964,141 @@
     return kept;
   }
 
-  // The numbered list nearest above the grouping line, read upwards from its last item to 1. A shallower item
-  // above a nested list is the list that one hangs from; another list or a heading above ends it.
-  function groupingNumberedList(lines, before) {
-    const found = new Map();
-    let indent = -1;
-    let expect = 0;
-    let done = false;
-    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+  // Every place above the grouping line that numbers ideas, each as a block of idea number -> line: numbered lists,
+  // labelled entries ("**#2 Title.**", "Idea 3:") and idea tables. A list counts only when its numbers run in order
+  // as written: THEO shows list numbers as typed, so "1. 1. 1." names nothing for sure.
+  function groupingItemBlocks(lines, before) {
+    const blocks = [];
+    const from = Math.max(0, before - GROUPING_SCAN_BACK);
+    const open = [];
+    const closeAll = (minIndent = -1) => {
+      while (open.length && open[open.length - 1].indent >= minIndent) {
+        const b = open.pop();
+        if (b.ok) blocks.push(b);
+      }
+    };
+    let prevBlank = false;
+    for (let i = from; i < before; i += 1) {
       const ln = lines[i];
-      if (ln.code || !ln.text) continue;
-      if (GROUPING_HEADING_RE.test(ln.text)) {
-        if (indent >= 0) break;
+      if (ln.code) {
+        closeAll();
+        prevBlank = false;
+        continue;
+      }
+      if (!ln.text) {
+        prevBlank = true;
         continue;
       }
       const m = ln.text.match(GROUPING_ITEM_RE);
-      if (!m) continue;
-      const num = Number(m[2]);
-      if (indent < 0 || ln.indent < indent - 1) {
-        indent = ln.indent;
-        found.clear();
-        expect = num;
-        done = false;
-      } else if (ln.indent > indent + 1) {
-        continue;
+      if (m) {
+        const num = Number(m[2]);
+        while (open.length && open[open.length - 1].indent > ln.indent + 1) {
+          const b = open.pop();
+          if (b.ok) blocks.push(b);
+        }
+        const top = open[open.length - 1];
+        if (top && Math.abs(top.indent - ln.indent) <= 1) {
+          if (num === top.expect) top.items.set(num, i);
+          else top.ok = false;
+          top.expect = num + 1;
+          top.end = i;
+        } else {
+          // A list opened inside an open numbered list is part of that list's item (its sub-steps).
+          const child = open.length > 0;
+          open.push({ kind: 'list', indent: ln.indent, items: new Map([[num, i]]), expect: num + 1, ok: true, start: i, end: i, child });
+        }
+      } else if (GROUPING_HEADING_RE.test(ln.text) || GROUPING_TITLE_RE.test(ln.text) || groupingHeadBody(ln.text) !== null) {
+        closeAll(ln.indent - 1);
+      } else if (prevBlank) {
+        closeAll(ln.indent - 1);
       }
-      if (done || num !== expect) break;
-      found.set(num, i);
-      expect = num - 1;
-      if (expect < 1) done = true;
+      prevBlank = false;
     }
-    return { found, indent };
+    closeAll();
+    const labelled = { kind: 'labelled', items: new Map(), start: -1, end: -1 };
+    for (let i = from; i < before; i += 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text) continue;
+      const m = ln.text.match(GROUPING_LABELLED_RE);
+      if (!m || (!m[4] && !m[1])) continue;
+      labelled.items.set(Number(m[2]), i);
+      if (labelled.start < 0) labelled.start = i;
+      labelled.end = i;
+    }
+    if (labelled.items.size) blocks.push(labelled);
+    for (let i = from; i < before; i += 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text.startsWith('|') || (i > 0 && !lines[i - 1].code && lines[i - 1].text.startsWith('|'))) continue;
+      if (!GROUPING_IDEA_TABLE_RE.test(ln.text)) continue;
+      const table = { kind: 'table', items: new Map(), start: i, end: i };
+      for (let j = i + 1; j < before && !lines[j].code && lines[j].text.startsWith('|'); j += 1) {
+        const first = (lines[j].text.replace(/^\|/, '').split('|')[0] || '').replace(/\*\*|__|`/g, '').trim();
+        const nm = first.match(/^#?(\d{1,2})$/);
+        if (nm) table.items.set(Number(nm[1]), j);
+        table.end = j;
+      }
+      if (table.items.size) blocks.push(table);
+    }
+    return blocks;
+  }
+
+  // The block the grouping line means. A block introduced as suggestions or ideas comes first (the nearest one that
+  // holds every idea the line names, else every idea it builds, else the nearest such block); without one, the
+  // nearest block holding those ideas, else the nearest block. Sub-steps of another list's item come last. A session
+  // whose ideas the chosen block lacks gets no button: ideas never come from two places.
+  function groupingPickBlock(lines, blocks, named, built) {
+    const intro = (b) => {
+      let seen = 0;
+      for (let i = b.start - 1; i >= 0 && seen < 3; i -= 1) {
+        const t = lines[i].text;
+        if (!t) continue;
+        if (GROUPING_IDEA_INTRO_RE.test(t)) return true;
+        seen += 1;
+      }
+      return false;
+    };
+    const ordered = blocks.slice().sort((a, b) => Number(Boolean(a.child)) - Number(Boolean(b.child)) || b.end - a.end);
+    const holds = (nums) => (b) => nums.length > 0 && nums.every((n) => b.items.has(n));
+    const introduced = ordered.filter(intro);
+    return (
+      introduced.find(holds(named)) ||
+      introduced.find(holds(built)) ||
+      introduced[0] ||
+      ordered.find(holds(named)) ||
+      ordered.find(holds(built)) ||
+      ordered[0] ||
+      null
+    );
+  }
+
+  // Cuts an entry to size and says so; a Build tag that fell outside the cut is kept, since it names the files.
+  function groupingFinish(parts, cutLines, droppedBuild) {
+    const full = parts.join('\n').trim();
+    let text = full;
+    let build = droppedBuild;
+    let cut = cutLines;
+    if (text.length > GROUPING_ITEM_MAX_CHARS) {
+      text = text.slice(0, GROUPING_ITEM_MAX_CHARS).trimEnd();
+      if (!build) {
+        const bm = full.slice(text.length).match(GROUPING_BUILD_TAG_RE);
+        if (bm) build = bm[0];
+      }
+      cut = true;
+    }
+    if (cut) text += ' …';
+    if (build && !text.includes(build)) text += `\n${build}`;
+    return text;
   }
 
   // A list-style entry's own text plus the lines that continue it: deeper lines, and lines that follow it directly.
-  // A blank line followed by a line no deeper than the entry, the next entry, a heading or `stopAt` ends it.
+  // A blank line followed by a line no deeper than the entry, the next entry, a heading, a title or `stopAt` ends it.
   function groupingCollect(lines, at, first, baseIndent, stopAt) {
     const parts = first ? [first] : [];
-    let chars = first.length;
+    let cutLines = false;
+    let droppedBuild = '';
     let blank = false;
-    for (let i = at + 1; i < stopAt && parts.length < GROUPING_ITEM_MAX_LINES; i += 1) {
+    const last = Math.min(stopAt, at + GROUPING_ITEM_SCAN_LINES);
+    for (let i = at + 1; i < last; i += 1) {
       const ln = lines[i];
       if (ln.code) break;
       if (!ln.text) {
@@ -9934,22 +10106,28 @@
         continue;
       }
       if (GROUPING_HEADING_RE.test(ln.text) || groupingHeadBody(ln.text) !== null) break;
-      if (ln.indent <= baseIndent + 1 && (GROUPING_ITEM_RE.test(ln.text) || GROUPING_LABELLED_RE.test(ln.text))) break;
+      if (ln.indent <= baseIndent + 1 && (GROUPING_ITEM_RE.test(ln.text) || GROUPING_LABELLED_RE.test(ln.text) || GROUPING_TITLE_RE.test(ln.text))) break;
       if (blank && ln.indent <= baseIndent + 1) break;
-      parts.push(ln.text);
-      chars += ln.text.length;
       blank = false;
-      if (chars > GROUPING_ITEM_MAX_CHARS) break;
+      if (parts.length >= GROUPING_ITEM_MAX_LINES) {
+        cutLines = true;
+        if (!droppedBuild) droppedBuild = (ln.text.match(GROUPING_BUILD_TAG_RE) || [''])[0] && ln.text;
+        continue;
+      }
+      parts.push(ln.text);
     }
-    return groupingClip(parts.join('\n'));
+    return groupingFinish(parts, cutLines, droppedBuild);
   }
 
-  // A heading's own title plus its section, up to the next heading of the same or a higher level.
+  // A heading's own title plus its section, up to the next heading of the same or a higher level, a title line or
+  // the next unit's own line.
   function groupingSection(lines, at, first, level, stopAt) {
     const parts = first ? [first] : [];
-    let chars = first.length;
+    let cutLines = false;
+    let droppedBuild = '';
     let blank = false;
-    for (let i = at + 1; i < stopAt && parts.length < GROUPING_ITEM_MAX_LINES; i += 1) {
+    const last = Math.min(stopAt, at + GROUPING_ITEM_SCAN_LINES);
+    for (let i = at + 1; i < last; i += 1) {
       const ln = lines[i];
       if (ln.code) continue;
       if (!ln.text) {
@@ -9958,99 +10136,86 @@
       }
       const hm = ln.text.match(GROUPING_HEADING_RE);
       if ((hm && hm[1].length <= level) || groupingHeadBody(ln.text) !== null) break;
+      if (GROUPING_TITLE_RE.test(ln.text) || /^(?:[-*+] |\d{1,2}[.)] )?(?:\*\*|__)?(?:phase|wave|stage|milestone|sprint) [\w.]{1,6}\b/i.test(ln.text)) break;
+      if (parts.length >= GROUPING_ITEM_MAX_LINES) {
+        cutLines = true;
+        if (!droppedBuild) droppedBuild = (ln.text.match(GROUPING_BUILD_TAG_RE) || [''])[0] && ln.text;
+        continue;
+      }
       parts.push(blank ? `\n${ln.text}` : ln.text);
-      chars += ln.text.length;
       blank = false;
-      if (chars > GROUPING_ITEM_MAX_CHARS) break;
     }
-    return groupingClip(parts.join('\n'));
+    return groupingFinish(parts, cutLines, droppedBuild);
   }
 
-  function groupingClip(s) {
-    const t = String(s || '').trim();
-    return t.length > GROUPING_ITEM_MAX_CHARS ? `${t.slice(0, GROUPING_ITEM_MAX_CHARS).trimEnd()}…` : t;
-  }
-
-  // "Idea 2: ...", "#2: ...", "**#2** ..." above the grouping line (the nearest one wins).
-  function groupingLabelledText(lines, before, n) {
-    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
-      const ln = lines[i];
-      if (ln.code || !ln.text) continue;
-      const m = ln.text.match(GROUPING_LABELLED_RE);
-      if (!m || Number(m[2]) !== n) continue;
-      const bold = Boolean(m[1] && m[3]);
-      if (!m[4] && !bold) continue;
-      const text = groupingCollect(lines, i, m[5] || '', ln.indent, before);
-      if (text) return text;
+  // A numbered idea's text from the block the line means.
+  function groupingItemText(lines, at, block, n) {
+    const i = block.items.get(n);
+    if (i === undefined) return '';
+    const ln = lines[i];
+    if (block.kind === 'table') {
+      const cells = ln.text.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()).slice(1).filter((c) => c && !/^:?-{2,}:?$/.test(c));
+      return cells.length ? groupingFinish([cells.join(' · ')], false, '') : '';
     }
-    return '';
+    const m = ln.text.match(block.kind === 'list' ? GROUPING_ITEM_RE : GROUPING_LABELLED_RE);
+    if (!m) return '';
+    const open = m[1] || '';
+    const rest = block.kind === 'list' ? m[4] : m[5];
+    // A bold opened before the number and closed after the title ("**4. Title** text") keeps its opening mark.
+    const first = `${open && !m[3] && String(rest || '').includes(open) ? open : ''}${rest || ''}`;
+    return groupingCollect(lines, i, first, block.kind === 'list' ? block.indent : ln.indent, at);
   }
 
-  // A table row whose first cell names the idea or unit. Bare numbers count only in a table whose header names
-  // what the rows are ("| # | Phase | Model |").
-  function groupingTableText(lines, before, cellTest, headerRe) {
-    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
-      const ln = lines[i];
-      if (ln.code || !ln.text.startsWith('|')) continue;
-      const cells = ln.text.replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\*\*|__|`/g, '').trim());
-      const firstCell = cells[0] || '';
-      if (!cellTest(firstCell)) continue;
-      let top = i;
-      while (top > 0 && !lines[top - 1].code && lines[top - 1].text.startsWith('|')) top -= 1;
-      if (top === i) continue;
-      const header = lines[top].text;
-      if (!headerRe.test(header) && !/[a-z]/i.test(firstCell)) continue;
-      const rest = cells.slice(1).filter((c) => c && !/^:?-{2,}:?$/.test(c));
-      if (rest.length) return groupingClip(rest.join(' · '));
-    }
-    return '';
-  }
-
-  // "## Phase 2: Billing" (its section), "- **Phase 2:** ..." or "Phase 2: ..." (with what continues it). Prose
-  // that only mentions the unit ("Phase 1 shipped as v150") is not its text: a heading or a separator is needed.
+  // A phase or other unit's text: its heading section first, then a list line ("- **Phase 2:** ..."), then a plan
+  // table row ("| 2 | Billing | Opus |" under a header naming the unit), then a plain "Phase 2: ..." line. A line
+  // that only mentions the unit ("Phase 1 shipped as v150") is never its text.
   function groupingUnitText(lines, before, ref) {
     const id = ref.id.replace(/\./g, '\\.');
     const re = new RegExp(
       `^(#{1,6} )?(?:[-*+] |\\d{1,2}[.)] )?(?:\\*\\*|__)?${ref.label} ${id}(?![\\w.])(\\*\\*|__)? ?([:)–—-]|\\.(?= ))? ?(?:\\*\\*|__)? ?(.*)$`,
       'i'
     );
-    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+    const from = Math.max(0, before - GROUPING_SCAN_BACK);
+    let heading = -1;
+    let listLine = -1;
+    let plain = -1;
+    let tableRow = -1;
+    for (let i = before - 1; i >= from; i -= 1) {
       const ln = lines[i];
       if (ln.code || !ln.text) continue;
+      if (ln.text.startsWith('|')) {
+        if (tableRow >= 0) continue;
+        const first = (ln.text.replace(/^\|/, '').split('|')[0] || '').replace(/\*\*|__|`/g, '').trim();
+        const named = first.toLowerCase() === `${ref.label} ${ref.id}`.toLowerCase();
+        if (first !== ref.id && !named) continue;
+        let top = i;
+        while (top > from && !lines[top - 1].code && lines[top - 1].text.startsWith('|')) top -= 1;
+        if (top < i && (named || new RegExp(`\\b${ref.label}s?\\b`, 'i').test(lines[top].text))) tableRow = i;
+        continue;
+      }
       const m = ln.text.match(re);
-      if (!m || (!m[1] && !m[3] && !m[2])) continue;
-      const text = m[1]
+      if (!m || (!m[1] && !m[2] && !m[3])) continue;
+      if (m[1]) {
+        if (heading < 0) heading = i;
+      } else if (/^(?:[-*+] |\d{1,2}[.)] )/.test(ln.text)) {
+        if (listLine < 0) listLine = i;
+      } else if (plain < 0) {
+        plain = i;
+      }
+    }
+    const fromLine = (i) => {
+      const m = lines[i].text.match(re);
+      return m[1]
         ? groupingSection(lines, i, m[4] || '', m[1].trim().length, before)
-        : groupingCollect(lines, i, m[4] || '', ln.indent, before);
-      if (text) return text;
+        : groupingCollect(lines, i, m[4] || '', lines[i].indent, before);
+    };
+    if (heading >= 0) return fromLine(heading);
+    if (listLine >= 0) return fromLine(listLine);
+    if (tableRow >= 0) {
+      const cells = lines[tableRow].text.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()).slice(1).filter((c) => c && !/^:?-{2,}:?$/.test(c));
+      if (cells.length) return groupingFinish([cells.join(' · ')], false, '');
     }
-    return groupingTableText(
-      lines,
-      before,
-      (c) => c === ref.id || c.toLowerCase() === `${ref.label} ${ref.id}`.toLowerCase(),
-      new RegExp(`\\b${ref.label}s?\\b`, 'i')
-    );
-  }
-
-  function groupingRefText(lines, at, ref, list) {
-    if (ref.kind === 'unit') return groupingUnitText(lines, at, ref);
-    const n = Number(ref.id);
-    if (list.found.has(n)) {
-      const i = list.found.get(n);
-      const m = lines[i].text.match(GROUPING_ITEM_RE);
-      const first = m ? `${m[1] && !m[3] ? m[1] : ''}${m[4]}` : lines[i].text;
-      const text = groupingCollect(lines, i, first, list.indent, at);
-      if (text) return text;
-    }
-    return (
-      groupingLabelledText(lines, at, n) ||
-      groupingTableText(
-        lines,
-        at,
-        (c) => c === String(n) || c === `#${n}`,
-        /\b(?:ideas?|suggestions?|improvements?|recommendations?)\b|\|\s*#\s*\|/i
-      )
-    );
+    return plain >= 0 ? fromLine(plain) : '';
   }
 
   function parseRecommendedGroupingUncached(src) {
@@ -10059,7 +10224,8 @@
     let body = null;
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const ln = lines[i];
-      if (ln.code || ln.quoted || !ln.text) continue;
+      // An indented code block (4 spaces) is an example too.
+      if (ln.code || ln.quoted || !ln.text || ln.indent >= 4) continue;
       const b = groupingHeadBody(ln.text);
       if (b !== null) {
         at = i;
@@ -10081,14 +10247,20 @@
       }
       body = more.join('\n');
     }
-    const plan = groupingSessionsFromBody(String(body || '').slice(0, GROUPING_BODY_MAX));
+    const cleanBody = String(body || '').slice(0, GROUPING_BODY_MAX);
+    const plan = groupingSessionsFromBody(cleanBody);
     if (!plan.length) return null;
-    const list = groupingNumberedList(lines, at);
+    // The ideas the line names anywhere (parked ones too) pick the list it means; failing that, the ideas it builds.
+    const itemNums = (refs) => Array.from(new Set(refs.filter((r) => r.kind === 'item').map((r) => Number(r.id))));
+    const blocks = groupingItemBlocks(lines, at);
+    const allNamed = itemNums(groupingRefs(cleanBody.replace(/\*\*|__|`/g, '')));
+    const built = itemNums(plan.flatMap((s) => s.refs));
+    const block = groupingPickBlock(lines, blocks, allNamed, built);
     const sessions = [];
     for (const sess of plan) {
       const items = [];
       for (const ref of sess.refs) {
-        const text = groupingRefText(lines, at, ref, list);
+        const text = ref.kind === 'unit' ? groupingUnitText(lines, at, ref) : block ? groupingItemText(lines, at, block, Number(ref.id)) : '';
         if (!text) break;
         items.push({ kind: ref.kind, name: ref.kind === 'unit' ? `${ref.label} ${ref.id}` : `#${ref.id}`, text });
       }
@@ -10102,7 +10274,12 @@
   function parseRecommendedGrouping(text) {
     const src = String(text || '');
     if (!src || !/recommended grouping/i.test(src)) return null;
-    if (groupingParseCache.has(src)) return groupingParseCache.get(src);
+    if (groupingParseCache.has(src)) {
+      const hit = groupingParseCache.get(src);
+      groupingParseCache.delete(src);
+      groupingParseCache.set(src, hit);
+      return hit;
+    }
     const result = parseRecommendedGroupingUncached(src);
     groupingParseCache.set(src, result);
     while (groupingParseCache.size > GROUPING_PARSE_CACHE_MAX) {
@@ -10136,20 +10313,45 @@
     return `${head}${together}\n\n${body}${ctx}`;
   }
 
-  // The repo the source session ran in, as the composer's repo picker names it (its folder label is the last part
-  // of its working folder). A workspace on the same PC wins; none found leaves the picker as it is.
-  function groupingRepoForRow(row) {
+  // Where the source session ran: its repo as the composer's repo picker names it (its folder label is the last part
+  // of its working folder, a workspace on the same PC first), and its PC. No repo found = the default workspace, never
+  // whatever the picker held from earlier work.
+  function groupingRouteForRow(row) {
     const folder = String(row?.folder || '').trim();
-    if (!folder || /^(?:workspace|no workspace|claude desktop)$/i.test(folder)) return '';
-    const want = folder.toLowerCase();
     const list = (Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : []).filter(Boolean);
-    const matches = (w) => {
-      const base = String(w.path || '').split(/[\\/]/).filter(Boolean).pop() || '';
-      return [w.name, w.id, base].some((v) => String(v || '').trim().toLowerCase() === want);
-    };
-    const hit =
-      list.find((w) => row?.deviceId && w.deviceId === row.deviceId && matches(w)) || list.find((w) => matches(w));
-    return hit ? String(hit.name || hit.id || '').trim() : '';
+    let repo = '';
+    if (folder && !/^(?:workspace|no workspace|claude desktop)$/i.test(folder)) {
+      const want = folder.toLowerCase();
+      const matches = (w) => {
+        const base = String(w.path || '').split(/[\\/]/).filter(Boolean).pop() || '';
+        return [w.name, w.id, base].some((v) => String(v || '').trim().toLowerCase() === want);
+      };
+      const hit =
+        list.find((w) => row?.deviceId && w.deviceId === row.deviceId && matches(w)) || list.find((w) => matches(w));
+      repo = hit ? String(hit.name || hit.id || '').trim() : '';
+    }
+    const devId = String(row?.deviceId || '').trim();
+    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() || [] : [];
+    const device = devId && fleet.some((d) => d && d.id === devId && d.online) ? devId : '';
+    return { repo, device };
+  }
+
+  function readGroupingFills() {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(GROUPING_FILLS_KEY) || '[]');
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(-GROUPING_RECENT_FILLS_MAX) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function noteGroupingFill(text) {
+    const h = hashSuggestText(String(text || '').trim());
+    const next = readGroupingFills().filter((x) => x !== h);
+    next.push(h);
+    try {
+      sessionStorage.setItem(GROUPING_FILLS_KEY, JSON.stringify(next.slice(-GROUPING_RECENT_FILLS_MAX)));
+    } catch {}
   }
 
   const GROUPING_PLUS_SVG =
@@ -10182,19 +10384,19 @@
     const prov = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
     // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
     const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
-    const opts = { parentId: rootId };
-    const repo = groupingRepoForRow(srcRow);
-    if (repo) opts.repoPrefix = repo;
-    S.enterNewSessionMode(prov, opts);
+    const route = groupingRouteForRow(srcRow);
+    // The source's PC when it is online; otherwise the picker keeps its choice (Auto or the owner's pick).
+    if (route.device) S.prefs.composerTargetDevice = route.device;
+    S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
     const inp = S.$('composer-input');
     if (!inp) return false;
-    // The new-session box may hold a draft: one this page filled from a grouping button is replaced (a second tap
-    // means the owner chose another session), anything else is kept and the ideas go below it.
+    // The new-session box may hold a draft. One a grouping button filled (and still exactly as filled, with no files
+    // added) is replaced: a second tap means the owner chose another session. Anything else is kept, and the ideas go
+    // below it.
     const cur = String(inp.value || '').trim();
-    if (cur && recentGroupingFills.includes(cur)) inp.value = '';
+    if (cur && !composerAttachments.length && readGroupingFills().includes(hashSuggestText(cur))) inp.value = '';
     const filled = insertComposerPrefill(prompt);
-    recentGroupingFills.push(prompt.trim());
-    while (recentGroupingFills.length > GROUPING_RECENT_FILLS_MAX) recentGroupingFills.shift();
+    noteGroupingFill(prompt);
     filled?.dispatchEvent(new Event('input', { bubbles: true }));
     // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
     flushComposerDraftSave();
@@ -13211,7 +13413,7 @@
       window.__theoGrouping = {
         parse: (text) => parseRecommendedGroupingUncached(String(text || '')),
         prompt: buildGroupingPrompt,
-        repo: groupingRepoForRow,
+        route: groupingRouteForRow,
         keys: () => Array.from(groupingStartByKey.keys())
       };
     } catch {}

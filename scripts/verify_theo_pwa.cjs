@@ -29510,10 +29510,58 @@ async function main() {
         const rules77 = await evalJs(`(() => {
           const G = window.__theoGrouping;
           const brief = (r) => (r ? r.sessions.map((s) => (s.explicit ? s.label : '(' + s.label + ')') + '=' + s.items.map((i) => i.name).join('+')).join(' | ') : null);
-          const t0 = performance.now();
-          const hostile = brief(G.parse('1. x\\n'.repeat(3000) + 'Recommended grouping: Session A = ' + '#1 + '.repeat(300) + '#2 ' + '('.repeat(2000)))
-            + brief(G.parse('Recommended grouping: ' + 'build 1 and '.repeat(150) + ' '.repeat(50000)));
+          const text = (r, label, i) => {
+            const s = r && r.sessions.find((x) => x.label === label);
+            return s ? s.items[i].text : null;
+          };
+          const sugg = '**Suggestions**\\n1. Idea A\\n2. Idea B\\n3. Idea C\\n4. Idea D\\n\\n';
+          const nested = G.parse('Shipped.\\n\\n1. Fixed the header\\n2. Fixed the date picker\\n3. Bumped the SW cache\\n\\n- **Suggestions (not built):**\\n  1. Company switch. Build: M (company.js)\\n  2. Needs Attention. Build: S (ops.css)\\n  3. Reset space. Build: S (ops.css)\\n\\nRecommended grouping: Session A = #2 + #3. Session B = #1 alone.');
+          const labelled = G.parse('**What changed**\\n1. Fixed X\\n2. Fixed Y\\n\\n**Suggestions (not built)**\\n- **#1 Company switch.** Build: M (company.js)\\n- **#2 Needs attention.** Build: S (ops.css)\\n\\nRecommended grouping: Session A = #1 + #2.');
+          const steps = G.parse(sugg + '**What you need to do**\\n1. Reload the PWA\\n2. Check on phone\\n\\nRecommended grouping: Session A = #1 + #2. Session B = #3 alone.');
+          const units = G.parse('## Phase 1: Billing\\nDo billing.\\n## Phase 2: Reports\\nDo reports.\\n\\n**Status**\\nPhase 1: shipped as v150.\\n\\nRecommended grouping: Session A = Phase 1 + Phase 2.');
+          // Hostile text inside the size limits (1,200-character lines, 1,600-character body), each beside a same-shape
+          // input that must parse, so the grouping regexes really ran.
+          const timed = (t) => {
+            const t0 = performance.now();
+            const r = G.parse(t);
+            return { r: brief(r), ms: performance.now() - t0 };
+          };
+          const hostile = [
+            timed('1. a\\n\\nRecommended grouping: ideas ' + '1 and '.repeat(190) + '1x'),
+            timed('## Phase 1a: x\\n\\nRecommended grouping: Session A = Phase ' + '1a and '.repeat(160) + 'x'),
+            timed('Recommended grouping: ' + 'give to a '.repeat(150)),
+            timed('| a | b |\\n|---|---|\\n' + '| 1 | y |\\n'.repeat(400) + '\\nRecommended grouping: Session A = Phase 1.'),
+            timed('1. x\\n'.repeat(390) + '\\nRecommended grouping: Session A = ' + '#1 + '.repeat(250) + '#2')
+          ];
+          const twins = [
+            timed('1. a\\n\\nRecommended grouping: ideas 1 and 1').r,
+            timed('## Phase 1a: x\\n\\nRecommended grouping: Session A = Phase 1a').r,
+            timed('| # | Phase |\\n|---|---|\\n| 1 | y |\\n\\nRecommended grouping: Session A = Phase 1.').r
+          ];
           return {
+            nested: brief(nested),
+            nestedText: text(nested, 'A', 0),
+            labelled: brief(labelled),
+            labelledText: text(labelled, 'A', 0),
+            steps: brief(steps),
+            stepsText: text(steps, 'A', 0),
+            units: brief(units),
+            unitsText: [text(units, 'A', 0), text(units, 'A', 1)],
+            commaPark: brief(G.parse(sugg + 'Recommended grouping: Session A = #2 + #3, Session B = #1 alone, park #4.')),
+            notSep: brief(G.parse(sugg + 'Recommended grouping: Session A = #1 and #2 but not #3.')),
+            later: brief(G.parse(sugg + 'Recommended grouping: Session A = #1 + #2 now and #3 next week.')),
+            except: brief(G.parse(sugg + 'Recommended grouping: Session A = everything except #4.')),
+            parkWhole: brief(G.parse(sugg + 'Recommended grouping: Session A = #2 + #3. Session C = #4 only if wanted, otherwise park.')),
+            range: brief(G.parse(sugg + 'Recommended grouping: Session A = #1-#3 (same file).')),
+            allOnes: brief(G.parse('**Suggestions**\\n1. Idea A\\n1. Idea B\\n1. Idea C\\n\\nRecommended grouping: Session A = #2 + #3. Session B = #1 alone.')),
+            togetherAlone: brief(G.parse(sugg + 'Recommended grouping: #2 + #3 together, #1 alone.')),
+            parenLabels: brief(G.parse(sugg + 'Recommended grouping: Session A (#2 + #3), Session B (#1 alone). Park #4.')),
+            unreadable: brief(G.parse(sugg + 'Recommended grouping: two sessions, Session A first with #1 and #2.')),
+            inSession: brief(G.parse('## Phase 6: Ask tool\\nx\\n\\nRecommended grouping: build #1 in the Phase 6 session.')),
+            route: G.route({ folder: 'hbdei' }),
+            hostileMs: hostile.map((h) => Math.round(h.ms)),
+            twins,
+            ms: hostile.reduce((n, h) => n + h.ms, 0),
             freeForm: brief(G.parse('1. a\\n2. b\\n3. c\\n4. d\\n\\nRecommended grouping: build 1 and 2 together. Do 3 alone. Give #4 to the date-picker session.')),
             separately: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping: build #1 and #2 separately.')),
             phases: brief(G.parse('| # | Phase | Model |\\n|---|---|---|\\n| 0 | Measure | Carbon high |\\n| 1 | Label | Opus xhigh |\\n\\nRecommended grouping: Session A = Phase 0 alone (Carbon high). Session B = Phase 1.')),
@@ -29522,9 +29570,7 @@ async function main() {
             counts: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping: run 2 suites first.')),
             quoted: brief(G.parse(${JSON.stringify(quoted77)})),
             code: brief(G.parse('1. a\\n2. b\\n\`\`\`\\nRecommended grouping: Session A = #1 + #2\\n\`\`\`')),
-            prose: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping is a new line.')),
-            hostile,
-            ms: performance.now() - t0
+            prose: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping is a new line.'))
           };
         })()`);
         assert.strictEqual(rules77.freeForm, '(A)=#1+#2 | (B)=#3', JSON.stringify(rules77));
@@ -29536,7 +29582,29 @@ async function main() {
         assert.strictEqual(rules77.quoted, null, 'a grouping line in a quote is an example');
         assert.strictEqual(rules77.code, null, 'a grouping line in a code block is an example');
         assert.strictEqual(rules77.prose, null, 'without a colon the line is prose');
-        assert.ok(rules77.ms < 300, `hostile grouping text must stay linear: ${rules77.ms} ms`);
+        // Red-team round 1: the right list, nothing parked or excluded, ranges and unreadable lines fail closed.
+        assert.strictEqual(rules77.nested, 'A=#2+#3 | B=#1', JSON.stringify(rules77));
+        assert.strictEqual(rules77.nestedText, 'Needs Attention. Build: S (ops.css)', 'ideas nested under a bullet win over the "what changed" list above');
+        assert.strictEqual(rules77.labelled, 'A=#1+#2', JSON.stringify(rules77));
+        assert.strictEqual(rules77.labelledText, '**Company switch.** Build: M (company.js)', 'labelled ideas win over a numbered list of changes');
+        assert.strictEqual(rules77.steps, 'A=#1+#2 | B=#3', JSON.stringify(rules77));
+        assert.strictEqual(rules77.stepsText, 'Idea A', 'the ideas list wins over owner steps between it and the line');
+        assert.strictEqual(rules77.units, 'A=Phase 1+Phase 2', JSON.stringify(rules77));
+        assert.deepStrictEqual(rules77.unitsText, ['Billing\nDo billing.', 'Reports\nDo reports.'], 'a phase heading wins over a status line; a section ends at a title');
+        assert.strictEqual(rules77.commaPark, 'A=#2+#3 | B=#1', 'park #4 after a comma stays out');
+        assert.strictEqual(rules77.notSep, 'A=#1+#2', '"but not #3" stays out');
+        assert.strictEqual(rules77.later, 'A=#1+#2', '"#3 next week" stays out');
+        assert.strictEqual(rules77.except, null, '"everything except #4" names nothing to build');
+        assert.strictEqual(rules77.parkWhole, 'A=#2+#3', '"otherwise park" keeps that session out');
+        assert.strictEqual(rules77.range, null, 'a range is not read');
+        assert.strictEqual(rules77.allOnes, null, '"1. 1. 1." numbers nothing for sure');
+        assert.strictEqual(rules77.togetherAlone, '(A)=#2+#3 | (B)=#1', '"together, ... alone" is two sessions');
+        assert.strictEqual(rules77.parenLabels, 'A=#2+#3 | B=#1', JSON.stringify(rules77));
+        assert.strictEqual(rules77.unreadable, null, 'session labels the rule cannot read show no buttons');
+        assert.strictEqual(rules77.inSession, null, '"in the Phase 6 session" hands the work to that session');
+        assert.deepStrictEqual(rules77.route, { repo: '', device: '' }, 'an unknown folder resets the repo picker');
+        assert.deepStrictEqual(rules77.twins, ['(A)=#1', 'A=Phase 1a', 'A=Phase 1'], 'the hostile shapes parse when short');
+        assert.ok(rules77.hostileMs.every((ms) => ms < 100) && rules77.ms < 250, `hostile grouping text must stay linear: ${JSON.stringify(rules77.hostileMs)}`);
 
         // 2. The reply shows one bar with two buttons; the quoted example and the user's own text show none.
         await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`, 'grouping buttons under the reply');
@@ -29566,7 +29634,13 @@ async function main() {
         );
 
         // 3. Session A: a new Claude session linked to the family root, in the source's repo and group, with A's ideas
-        //    typed in. Nothing is sent.
+        //    typed in. Nothing is sent. A note typed in the source session stays in the source session's draft.
+        await evalJs(`(() => {
+          const i = document.getElementById('composer-input');
+          i.value = 'src note';
+          i.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
         await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
         await waitCond77(`(document.getElementById('composer-input')?.value || '').startsWith('Build #2 and #3')`, 'Session A fill');
         const a77 = await evalJs(`(() => {
@@ -29575,6 +29649,7 @@ async function main() {
           return {
             val: document.getElementById('composer-input')?.value || '',
             stored: store?.items?.['__new__']?.text || '',
+            srcDraft: store?.items?.['g77-src']?.text || '',
             sel: p.selectedThreadId,
             mode: p.composerMode,
             parent: p.newSessionParentId,
@@ -29585,6 +29660,7 @@ async function main() {
           };
         })()`);
         assert.strictEqual(a77.val, expectedA77, JSON.stringify(a77.val));
+        assert.strictEqual(a77.srcDraft, 'src note', `the source session keeps its own draft: ${JSON.stringify(a77)}`);
         assert.deepStrictEqual(
           { stored: a77.stored === expectedA77, sel: a77.sel, mode: a77.mode, parent: a77.parent, group: a77.group, repo: a77.repo, cmd: a77.cmd, xss: a77.xss },
           { stored: true, sel: '__new__', mode: 'new-claude', parent: 'g77-root', group: 'grp77', repo: 'theo', cmd: null, xss: false },
