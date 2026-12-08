@@ -1444,7 +1444,9 @@
       .find((l) => l.length >= 4);
     if (!firstLine) return '';
     // The caller clips it through formatMarkdownExcerpt (56 characters), which keeps code spans and pairs whole.
-    return firstLine.split(/(?<=[.!?])\s+|\s+—\s+|\s+-\s+/)[0] || firstLine;
+    // Whitespace is collapsed first, so the clause split never retries across a long run of spaces (linear).
+    const flat = firstLine.replace(/\s+/g, ' ');
+    return flat.split(/(?<=[.!?])\s+|\s+—\s+|\s+-\s+/)[0] || firstLine;
   }
 
   // Plain one-line label for surfaces that print text (the Inspector outline and split watch), as before Phase 4.
@@ -4753,10 +4755,14 @@
 
     const inlineImages = [];
     if (!isInlineMode) {
+      // The alt text and the target each stop at the next bracket, so a failed attempt never rescans the line (a run
+      // of "![" was quadratic); whether the target is a local image file is checked on the one candidate.
+      const LOCAL_IMAGE_TARGET_RE = /^(?:file:\/\/\/?|[A-Za-z]:[\\/])[^?#]*\.(?:png|jpe?g|webp|gif)(?:[?#].*)?$/i;
       src = src.replace(
-        /(`[^`\n]+`)|!\[([^\]\n]*)\]\(((?:file:\/\/\/?[^\s)]+|[A-Za-z]:[\\/][^\s)]+)\.(?:png|jpe?g|webp|gif)(?:[?#][^\s)]*)?)\)/gi,
+        /(`[^`\n]+`)|!\[([^[\]\n]*)\]\(([^\s)[]+)\)/g,
         (full, backtickSpan, alt, targetUrl) => {
           if (backtickSpan) return backtickSpan;
+          if (!LOCAL_IMAGE_TARGET_RE.test(targetUrl)) return full;
           const idx = inlineImages.length;
           inlineImages.push({ alt, targetUrl });
           return `\x00INLINEIMG${idx}\x00`;

@@ -1236,8 +1236,14 @@ async function main() {
       F('\\['.repeat(40000));
       F('\\(a'.repeat(40000));
       F('\\(a)'.repeat(20000) + '\\)');
+      // Round 7: image links (a run of "![" rescanned the line per attempt) and bare path runs.
+      F('!['.repeat(20000));
+      F('![](file:///a'.repeat(8000));
+      F(' ' + 'a/'.repeat(30000));
       const tMathMs = Date.now() - tMath;
-      assert.ok(tMathMs < 300, `Phase 4 math delimiters must scan linearly (took ${tMathMs}ms)`);
+      assert.ok(tMathMs < 400, `Phase 4 math delimiters, image links and path runs must scan linearly (took ${tMathMs}ms)`);
+      const imgOut = F('See ![shot](file:///C:/x.png) and ![web](https://example.com/y.png)');
+      assert.ok(imgOut.includes('md-inline-img-card') && imgOut.includes('data-inline-img-src="file:///C:/x.png"') && !imgOut.includes('data-inline-img-src="https://'), `Phase 4 local images still render (remote ones stay text), got: ${imgOut}`);
       const mathOut = F('Inline \\(x^2\\) and display \\[a+b\\] stay math; \\(a) not\\) math.');
       assert.ok(mathOut.includes('md-math-inline') && mathOut.includes('md-math-display'), `Phase 4 math still renders, got: ${mathOut}`);
       assert.ok(tLin1Ms < 600, `Phase 4 markdown and highlighting must stay linear on hostile inputs (took ${tLin1Ms}ms)`);

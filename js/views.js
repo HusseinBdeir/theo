@@ -52,14 +52,22 @@
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
                   ${
-                    // A reply's words through the excerpt path. A request's body (approval, tool permission or question:
-                    // the host labels tool permissions as questions) is shown verbatim with its line breaks, as before
-                    // Phase 4, so a command, path or rule in it never changes.
-                    it.body
-                      ? String(it.tag || it.id || '').startsWith('theo-app-')
-                        ? `<div class="notif-item-sub mono approval-verbatim">${S.esc(String(it.body).length > 600 ? `${String(it.body).slice(0, 599)}…` : String(it.body))}</div>`
-                        : `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>`
-                      : ''
+                    // Only a reply's words (finished or unread session alerts) take the excerpt path. A request's body
+                    // (approval, tool permission or question: the host labels tool permissions as questions) is shown
+                    // verbatim with its line breaks, and any other alert (quota, briefings, host status and errors) as
+                    // plain text, both exactly as before Phase 4, so a command, path or error in them never changes.
+                    (() => {
+                      if (!it.body) return '';
+                      const tag = String(it.tag || it.id || '');
+                      const body = String(it.body);
+                      if (tag.startsWith('theo-app-')) {
+                        return `<div class="notif-item-sub mono approval-verbatim">${S.esc(body.length > 600 ? `${body.slice(0, 599)}…` : body)}</div>`;
+                      }
+                      if (tag.startsWith('theo-unread-') || tag.startsWith('theo-done-')) {
+                        return `<div class="notif-item-sub">${S.formatMarkdownExcerpt(body, { max: 600 })}</div>`;
+                      }
+                      return `<div class="notif-item-sub">${S.esc(body)}</div>`;
+                    })()
                   }
                   <div class="notif-item-meta tabular">${S.timeAgo(it.ts)} · ${it.checked ? '✓ Checked' : '● Unchecked (on Home Screen badge)'}</div>
                 </div>
