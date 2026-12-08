@@ -426,7 +426,7 @@
     const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
     if (prefs.modelSelectionExplicit?.[cleanProv]) return;
     const hasLive =
-      cleanProv === 'claude' ? S.liveClaudeCatalog.models.length > 0 : S.liveAntigravityCatalog.models.length > 0;
+      /*parity:model_picker_catalog*/ cleanProv === 'claude' ? S.liveClaudeCatalog.models.length > 0 : S.liveAntigravityCatalog.models.length > 0;
     if (!hasLive) return;
     const effCat = S.getEffectiveModelCatalog(cleanProv);
     const liveDefId = effCat.find((m) => m.isDefault)?.id || effCat[0]?.id || '';
@@ -1584,7 +1584,7 @@
     for (const provKey of ['antigravity', 'claude']) {
       const provLabel = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
       let provInfo = stateObj.providers?.[provKey] || null;
-      if (!provInfo && provKey === 'antigravity' && stateObj.usage) {
+      if (!provInfo && /*parity:provider_quota_alerts*/ provKey === 'antigravity' && stateObj.usage) {
         provInfo = {
           id: 'antigravity',
           label: 'Antigravity',
@@ -1593,7 +1593,7 @@
         };
       }
       if (
-        provKey === 'claude' &&
+        /*parity:provider_quota_alerts*/ provKey === 'claude' &&
         (!provInfo?.usage?.limits || !provInfo.usage.limits.length) &&
         Number(stateObj.claudeUsage?.fiveHourPct || 0) > 0
       ) {
@@ -1670,7 +1670,7 @@
 
         for (const bar of rawLimits) {
           if (!bar || typeof bar !== 'object') continue;
-          if (provKey === 'antigravity' && hide3p && isThirdPartyQuotaBar(bar)) continue;
+          if (/*parity:third_party_quota_toggle*/ provKey === 'antigravity' && hide3p && isThirdPartyQuotaBar(bar)) continue;
           const resetMs = Number(bar.reset || 0);
           const isExpired = Boolean(bar.expired || (resetMs > 0 && resetMs <= nowMs));
           const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
@@ -4975,11 +4975,11 @@
               if (hideDesktop && S.isClaudeDesktopRow(r)) return false;
               return true;
             });
-            const agyCnt = preProvRows.filter((r) => (r.provider === 'claude' ? 'claude' : 'antigravity') === 'antigravity').length;
-            const claudeCnt = preProvRows.filter((r) => r.provider === 'claude').length;
+            const agyCnt = preProvRows.filter((r) => (/*parity:provider_filter*/ r.provider === 'claude' ? 'claude' : 'antigravity') === 'antigravity').length;
+            const claudeCnt = preProvRows.filter((r) => /*parity:provider_filter*/ r.provider === 'claude').length;
             let provScope = rawProvScope;
-            if (provScope === 'antigravity' && agyCnt === 0) provScope = 'all';
-            if (provScope === 'claude' && claudeCnt === 0) provScope = 'all';
+            if (/*parity:provider_filter*/ provScope === 'antigravity' && agyCnt === 0) provScope = 'all';
+            if (/*parity:provider_filter*/ provScope === 'claude' && claudeCnt === 0) provScope = 'all';
             const rows = preProvRows.filter((r) => {
               const rProv = r.provider === 'claude' ? 'claude' : 'antigravity';
               return provScope === 'all' || rProv === provScope;

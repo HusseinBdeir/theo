@@ -366,7 +366,7 @@
   function getEffectiveModelCatalog(provKey = 'antigravity') {
     const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
     const base = MODEL_CATALOG[cleanProv] || MODEL_CATALOG.antigravity;
-    if (cleanProv === 'claude') {
+    if (/*parity:model_picker_catalog*/ cleanProv === 'claude') {
       if (!liveClaudeCatalog.models.length) {
         return base;
       }
@@ -558,7 +558,7 @@
     const low = String(rawModel || '').trim().toLowerCase();
     const effCatalog = getEffectiveModelCatalog(provKey);
 
-    if (provKey === 'claude') {
+    if (/*parity:model_picker_catalog*/ provKey === 'claude') {
       const liveClaudeHit = lookupPwaClaudeCatalogModel(rawModel);
       if (liveClaudeHit && effCatalog.some((m) => m.id === liveClaudeHit.modelId)) {
         return liveClaudeHit.modelId;
@@ -706,7 +706,7 @@
     const low = s.toLowerCase();
     const effId = inferEffortIdFromRaw(s, effortHint) || 'high';
     const effCap = formatEffortWord(effId) || 'High';
-    if (provKey === 'antigravity') {
+    if (/*parity:model_picker_catalog*/ provKey === 'antigravity') {
       if (low === 'model_placeholder_m537' || (low.includes('orchestrator') && low.includes('neon'))) {
         return 'Orchestrator (Neon)';
       }
@@ -789,7 +789,7 @@
       if (
         !s ||
         low === 'gemini' ||
-        low === 'antigravity' ||
+        /*parity:not_a_provider*/ low === 'antigravity' ||
         low.includes('3.1') ||
         low === 'model_placeholder_m417' ||
         low === 'model_placeholder_m418' ||
@@ -828,7 +828,7 @@
     if (low.includes('fable')) {
       return `Fable 5.1${claudeSuffix}`;
     }
-    if (!s || low === 'claude' || low.includes('opus')) {
+    if (!s || /*parity:not_a_provider*/ low === 'claude' || low.includes('opus')) {
       return `Claude Opus 5.5${claudeSuffix}`;
     }
     if (low.includes('haiku')) return `Claude Haiku 4.5${claudeSuffix}`;
@@ -837,7 +837,7 @@
 
   function inferDefaultContextLimit(provider, modelLabel = '') {
     const low = String(modelLabel || '').trim().toLowerCase();
-    if (provider === 'claude') {
+    if (/*parity:context_window_meter*/ provider === 'claude') {
       const liveClaude = lookupPwaClaudeCatalogModel(modelLabel);
       if (liveClaude && Number(liveClaude.contextLimit || 0) > 0) {
         return Number(liveClaude.contextLimit);
@@ -917,11 +917,11 @@
 
   function resolveDisplayContextMetrics(provKey, modelLabel, rawUsed, rawLimit, isNewDraft = false, rawHardMax = 0) {
     const defaultLim = inferDefaultContextLimit(provKey, modelLabel);
-    const liveEntry = provKey === 'antigravity' ? lookupPwaLiveCatalogModel(modelLabel) : null;
+    const liveEntry = /*parity:context_window_meter*/ provKey === 'antigravity' ? lookupPwaLiveCatalogModel(modelLabel) : null;
     const parsedLim = Number(rawLimit);
     const numLim = Number.isFinite(parsedLim) ? parsedLim : 0;
-    const upgradeClaude1M = provKey === 'claude' && numLim === 200000 && defaultLim === 1000000;
-    const upgradeAgyHigher = provKey === 'antigravity' && numLim === 256000 && defaultLim > 256000;
+    const upgradeClaude1M = /*parity:context_window_meter*/ provKey === 'claude' && numLim === 200000 && defaultLim === 1000000;
+    const upgradeAgyHigher = /*parity:context_window_meter*/ provKey === 'antigravity' && numLim === 256000 && defaultLim > 256000;
     const limitTokens =
       upgradeClaude1M || upgradeAgyHigher
         ? defaultLim
@@ -932,7 +932,7 @@
     const isClaudeLike = /(?:^|[^a-z0-9])(model_placeholder_m40[0-5]|claude|opus|sonnet)(?:[^a-z0-9]|$)/.test(lowModel);
     const isThirdParty = /(?:^|[^a-z0-9])(gpt|openai|o1|o3|o4|deepseek|llama|qwen|mistral|grok|kimi|glm|command|nemotron)(?:[^a-z0-9]|$)/.test(lowModel);
     const isFirstPartyGemini =
-      provKey === 'antigravity' &&
+      /*parity:context_window_meter*/ provKey === 'antigravity' &&
       !isClaudeLike &&
       !isThirdParty &&
       (liveEntry
@@ -957,7 +957,7 @@
     const overrunTokens = Math.max(0, usedTokens - limitTokens);
     const isSoftOverrun = Boolean(
       !isNewDraft &&
-        provKey === 'antigravity' &&
+        /*parity:context_window_meter*/ provKey === 'antigravity' &&
         overrunTokens > 0 &&
         hardMaxTokens > limitTokens &&
         usedTokens < Math.round(hardMaxTokens * 0.95)
@@ -1066,7 +1066,7 @@
       const draftEff = String(draftOv?.effort || '').toLowerCase();
       const prefEff = String(S.prefs.selectedThinkingEffort?.[cleanProv] || '').toLowerCase();
       const catalogDefaultEff =
-        cleanProv === 'claude' && modelEntry?.defaultEffort
+        /*parity:model_picker_catalog*/ cleanProv === 'claude' && modelEntry?.defaultEffort
           ? String(modelEntry.defaultEffort).toLowerCase()
           : '';
       effort = isNonCatalogSessionModel
@@ -1247,7 +1247,7 @@
       activeRow.effort = updatedCfg.effort;
       activeRow.modelUpdatedAt = nowAt;
       activeRow.neonWarning = Boolean(
-        !activeRow.archived && cleanProv !== 'claude' && /neon/i.test(updatedCfg.displayLabel)
+        !activeRow.archived && /*parity:neon_default_model_guard*/ cleanProv !== 'claude' && /neon/i.test(updatedCfg.displayLabel)
       );
       if (nextLimit > 0) {
         activeRow.limitTokens = nextLimit;
@@ -1362,7 +1362,7 @@
 
   function resolveModelPickerQuotaPct(provKey, modelEntry, selectedAcct, acctPools) {
     if (!modelEntry) return null;
-    if (provKey === 'antigravity') {
+    if (/*parity:model_picker_catalog*/ provKey === 'antigravity') {
       if (modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
         return null;
       }
@@ -1413,7 +1413,7 @@
       const pools = extractAccountPoolSnapshot(acct, nowMs);
       const failover = inspectAccountFailoverLimits(acct, nowMs);
       const primaryPool =
-        acct.provider === 'claude'
+        /*parity:account_switch_busy_guard*/ acct.provider === 'claude'
           ? pools.claudeOpus ?? pools.claudeSonnet ?? null
           : pools.carbonHydrogen ?? pools.argon ?? pools.thirdParty ?? null;
       const pct = primaryPool?.remainingPct ?? null;
@@ -1421,8 +1421,8 @@
       const provFull = acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
       const isBusy = Boolean(
         !acct.active &&
-          ((acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
-            (acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+          ((/*parity:account_switch_busy_guard*/ acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
+            (/*parity:account_switch_busy_guard*/ acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
       );
       const isUnprobedStandby = Boolean(!acct.active && (acct.unprobed || !failover.known));
       const rawLimits = Array.isArray(acct?.limits)
@@ -1508,7 +1508,7 @@
         .map((x) => x.a);
 
       if (titleEl) {
-        titleEl.textContent = allAccts.length > 0 ? 'Account & Model' : cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+        titleEl.textContent = allAccts.length > 0 ? 'Account & Model' : /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
       }
       if (!allAccts.length) {
         acctEl.hidden = true;
@@ -1524,7 +1524,7 @@
     }
 
     if (titleEl) {
-      titleEl.textContent = cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
     const sameProvAccts = getSignedInProviderAccounts(cleanProv);
     const curAcct = resolvePickerSelectedAccount(cleanProv, false, activeRow);
@@ -1594,7 +1594,7 @@
     const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
     const catalog = getEffectiveModelCatalog(cleanProv);
     if (titleEl) {
-      titleEl.textContent = cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
     const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
     const activeRow = !isNewDraft
@@ -1616,7 +1616,7 @@
     const renderModelRowHtml = (m, isSecondary = false) => {
       const tagTxt = String(
         m.tagTitle ||
-          (cleanProv === 'antigravity'
+          (/*parity:model_picker_catalog*/ cleanProv === 'antigravity'
             ? m.id.includes('flash')
               ? 'Fast'
               : m.badge === 'Live' || m.badge === 'Recommended'
@@ -1711,7 +1711,7 @@
 
   function formatProviderPlanLabel(cand) {
     if (!cand) return '';
-    if (cand.provider === 'claude') {
+    if (/*parity:provider_ui_label*/ cand.provider === 'claude') {
       const plan = String(cand.accountPlan || '');
       if (/ultra/i.test(plan)) return 'Claude Ultra';
       if (/\bmax\b/i.test(plan)) return 'Claude Max';
@@ -1818,7 +1818,7 @@
       fitPhrase = 'deliverables & trilingual copy fit Opus 5.5';
     } else if (intent.kind === 'visual_browser_ui') {
       intentBadge = 'Browser UI';
-      if (winner.provider === 'claude') {
+      if (/*parity:model_recommendation*/ winner.provider === 'claude') {
         const bExt = /hbdeir22/i.test(winner.accountEmail || '')
           ? 'Edge'
           : /hbdeir16/i.test(winner.accountEmail || '')
@@ -1838,7 +1838,7 @@
         winLim >= 1900000
           ? '2M'
           : winLim >= 950000
-            ? winner.provider === 'claude'
+            ? /*parity:model_recommendation*/ winner.provider === 'claude'
               ? '1M Claude'
               : '1M'
             : winLim >= 800000
@@ -1929,7 +1929,7 @@
       const busyAccts = getSignedInProviderAccounts(busySkipped.provider);
       const activeBusyAcct = busyAccts.find((a) => a.active);
       const busyCount =
-        busySkipped.provider === 'claude'
+        /*parity:model_recommendation*/ busySkipped.provider === 'claude'
           ? (hostBusy.claudeBusyIds || []).length || 1
           : (hostBusy.antigravityBusyIds || []).length || 1;
       const provWord = busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
@@ -2145,7 +2145,7 @@
       } else if (acctAfter && !acctAfter.unprobed && failoverAfter?.known) {
         const poolsAfter = extractAccountPoolSnapshot(acctAfter);
         const remPct =
-          cleanProv === 'claude'
+          /*parity:model_recommendation*/ cleanProv === 'claude'
             ? poolsAfter.claudeOpus?.remainingPct ?? poolsAfter.claudeSonnet?.remainingPct ?? null
             : poolsAfter.carbonHydrogen?.remainingPct ??
               poolsAfter.argon?.remainingPct ??
@@ -2217,8 +2217,8 @@
           return true;
         }
         if (
-          (prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
-          (prov === 'antigravity' && liveBusy.antigravitySwitchDeferred)
+          (/*parity:account_switch_busy_guard*/ prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
+          (/*parity:account_switch_busy_guard*/ prov === 'antigravity' && liveBusy.antigravitySwitchDeferred)
         ) {
           S.showToast?.('Cannot switch standby account while another chat is running');
           return true;
@@ -2497,7 +2497,7 @@
         typeof S.isSessionActivelyRunning === 'function' && S.isSessionActivelyRunning(sid);
       if (r.status !== 'working' && !activeRun) continue;
       if (r.elsewhere && r.status !== 'working' && !activeRun) continue;
-      if (r.provider === 'claude') claudeSet.add(sid);
+      if (/*parity:account_switch_busy_guard*/ r.provider === 'claude') claudeSet.add(sid);
       else agySet.add(sid);
     }
     for (const run of directRuns) {
@@ -2507,7 +2507,7 @@
       if (effectiveDeviceId && devId && devId !== effectiveDeviceId) continue;
       const sid = String(run.id || run.sessionId || run.threadId || '').trim();
       if (!sid) continue;
-      if (run.provider === 'claude') claudeSet.add(sid);
+      if (/*parity:account_switch_busy_guard*/ run.provider === 'claude') claudeSet.add(sid);
       else agySet.add(sid);
     }
     const pendingBind = S.pendingNewSessionBind;
@@ -2518,7 +2518,7 @@
       const bindDev = String(pendingBind.targetDeviceId || '').trim();
       if (!bindDev || !effectiveDeviceId || bindDev === effectiveDeviceId) {
         const bindId = String(pendingBind.draftThreadId || pendingBind.draftId || '__pending_new__');
-        if (pendingBind.provider === 'claude') claudeSet.add(bindId);
+        if (/*parity:account_switch_busy_guard*/ pendingBind.provider === 'claude') claudeSet.add(bindId);
         else agySet.add(bindId);
       }
     }
@@ -2693,7 +2693,7 @@
     };
     let sessionBar = null;
     let weeklyBar = null;
-    if (cleanProv === 'antigravity') {
+    if (/*parity:model_recommendation*/ cleanProv === 'antigravity') {
       const isCoreGem = (b) => {
         if (!b || typeof b !== 'object') return false;
         if (b.pool === '3p' || /^3p-/i.test(String(b.bucketId || b.key || ''))) return false;
@@ -2729,7 +2729,7 @@
     const sessionPct = sessEval?.known ? sessEval.pct : null;
     const weeklyPct = wkEval?.known ? wkEval.pct : null;
     const known =
-      cleanProv === 'claude'
+      /*parity:model_recommendation*/ cleanProv === 'claude'
         ? Boolean(wkEval?.known && (!sessionBar || sessEval?.known))
         : Boolean(sessEval?.known && wkEval?.known);
     const atWeeklyLimit = weeklyPct !== null && weeklyPct >= AUTO_SWITCH_WEEKLY_PCT;
@@ -2760,7 +2760,7 @@
         ? S.isThirdPartyQuotaBar(b)
         : b?.pool === '3p' || /^3p-/i.test(String(b?.key || b?.bucketId || ''));
 
-    if (cleanProv === 'antigravity') {
+    if (/*parity:model_recommendation*/ cleanProv === 'antigravity') {
       const geminiEvals = [];
       const argonEvals = [];
       const tpEvals = [];
@@ -2955,7 +2955,7 @@
   }
 
   function resolveModelSubPoolKey(provKey, modelEntry) {
-    if (provKey === 'claude') {
+    if (/*parity:model_recommendation*/ provKey === 'claude') {
       return /opus/i.test(`${modelEntry?.id || ''} ${modelEntry?.label || ''}`)
         ? 'claudeOpus'
         : 'claudeSonnet';
@@ -3027,7 +3027,7 @@
     const isOrch = Boolean(modelEntry.isOrchestrator || /orchestrator/.test(idLbl));
     const isOrchCarbon = isOrch && /carbon/.test(idLbl);
     const isOrchArgon = isOrch && /argon/.test(idLbl);
-    const isOpus55 = /opus[-_\s]*5[-_\s.]*5/.test(idLbl) || (provKey === 'claude' && /opus/.test(idLbl));
+    const isOpus55 = /opus[-_\s]*5[-_\s.]*5/.test(idLbl) || (/*parity:model_recommendation*/ provKey === 'claude' && /opus/.test(idLbl));
     const isOpus = /opus/.test(idLbl);
     const isSonnet55 = /sonnet[-_\s]*5/.test(idLbl);
     const isSonnet = /sonnet/.test(idLbl);
@@ -3050,8 +3050,8 @@
         if (isFlash || isHaiku) return 10;
         return 28;
       case 'deep_reasoning':
-        if (isOpus55) return provKey === 'claude' ? 44 : 42;
-        if (isOpus) return provKey === 'claude' ? 40 : 38;
+        if (isOpus55) return /*parity:model_recommendation*/ provKey === 'claude' ? 44 : 42;
+        if (isOpus) return /*parity:model_recommendation*/ provKey === 'claude' ? 40 : 38;
         if (isHydrogen) return 39;
         if (isCarbon || isArgon) return 37;
         if (isOrchCarbon) return 34;
@@ -3068,7 +3068,7 @@
         if (isFlash || isHaiku) return 8;
         return 26;
       case 'visual_browser_ui': {
-        if (provKey === 'antigravity') {
+        if (/*parity:model_recommendation*/ provKey === 'antigravity') {
           if (isOrchCarbon) return 43;
           if (isCarbon) return 41;
           if (isArgon || isOrchArgon) return 36;
@@ -3214,7 +3214,7 @@
         ? S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
-        : activeRow?.provider === 'claude'
+        : /*parity:model_recommendation*/ activeRow?.provider === 'claude'
           ? 'claude'
           : 'antigravity');
 
@@ -3237,8 +3237,8 @@
         const pools = extractAccountPoolSnapshot(acct, nowMs);
         const failover = inspectAccountFailoverLimits(acct, nowMs);
         const isStandby = !acct.active;
-        const switchBlockedByBusy = Boolean(isStandby && provKey === 'claude' && hostBusy.claudeSwitchBlocked);
-        const switchDeferredByBusy = Boolean(isStandby && provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
+        const switchBlockedByBusy = Boolean(isStandby && /*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked);
+        const switchDeferredByBusy = Boolean(isStandby && /*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
 
         for (const modelEntry of cat) {
           const subPoolKey = resolveModelSubPoolKey(provKey, modelEntry);
@@ -3518,7 +3518,7 @@
   }
 
   function markAccountSwitchOptimistic(provider, accountId) {
-    if (provider !== 'antigravity') return;
+    if (/*parity:model_picker_catalog*/ provider !== 'antigravity') return;
     const provList = S.appState?.providers?.antigravity?.accounts;
     const prevActive = Array.isArray(provList) ? provList.find((x) => x && x.active) : null;
     if (prevActive && prevActive.id !== accountId) {
@@ -3554,7 +3554,7 @@
     })
       ?.then?.((swRes) => {
         if (swRes && (swRes.ok === false || swRes.out?.ok === false) && Array.isArray(provList) && prevActiveId) {
-          if (cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
+          if (/*parity:model_picker_catalog*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
             optimisticSwitchedAgyAcctId = '';
           }
           for (const item of provList) {
@@ -3598,7 +3598,7 @@
 
     const liveBusy = inspectHostBusySessions();
     const providerBusyNow =
-      cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
+      /*parity:account_switch_busy_guard*/ cleanProv === 'claude' ? liveBusy.claudeSwitchBlocked : liveBusy.antigravitySwitchDeferred;
     const matchedAcct = target.accountId
       ? getSignedInProviderAccounts(cleanProv).find((a) => a.id === target.accountId) || null
       : null;
@@ -3750,8 +3750,8 @@
         // onto a standby account that cannot be switched immediately.
         if (
           isStandby &&
-          ((provKey === 'claude' && hostBusy.claudeSwitchBlocked) ||
-            (provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+          ((/*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked) ||
+            (/*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred))
         ) {
           continue;
         }
@@ -3760,7 +3760,7 @@
           continue;
         }
         const pools = extractAccountPoolSnapshot(acct, nowMs);
-        const pool = provKey === 'antigravity' ? pools.thirdParty : pools.claudeOpus;
+        const pool = /*parity:model_recommendation*/ provKey === 'antigravity' ? pools.thirdParty : pools.claudeOpus;
         const rem = pool?.remainingPct ?? null;
         // Keep unprobed standby below MIN_OPUS_HEADROOM so known active accounts win over unknown standby,
         // and demote an active account at failover limit so healthy pools win.
@@ -3771,7 +3771,7 @@
               ? rem
               : isStandby
                 ? 5
-                : provKey === 'antigravity'
+                : /*parity:model_recommendation*/ provKey === 'antigravity'
                   ? 50
                   : 40;
         const expiryBonus = pool?.expiringSoonHours !== null ? (pool.expiringSoonHours <= 3 ? 14 : 7) : 0;
@@ -3840,20 +3840,20 @@
       provider = effAgyRem >= 15 || effAgyRem >= effClRem - 15 ? 'antigravity' : 'claude';
     }
 
-    const winner = provider === 'claude' ? bestCl : bestAgy;
+    const winner = /*parity:model_recommendation*/ provider === 'claude' ? bestCl : bestAgy;
     const modelId =
-      provider === 'claude'
+      /*parity:model_recommendation*/ provider === 'claude'
         ? clOpusEntry?.id || 'claude-opus-5-5'
         : agyOpusEntry?.id || 'claude-opus-5-5';
-    const effort = provider === 'claude' ? 'xhigh' : 'high';
+    const effort = /*parity:model_recommendation*/ provider === 'claude' ? 'xhigh' : 'high';
     const remainingPct = winner ? winner.rem : null;
     const isStandbyAccount = Boolean(winner?.isStandby);
     const accountId = winner?.acct?.id || '';
     const accountLabel = winner?.acct?.displayName || '';
     const switchBlockedByBusy = Boolean(
       isStandbyAccount &&
-        ((provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
-          (provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
+        ((/*parity:account_switch_busy_guard*/ provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
+          (/*parity:account_switch_busy_guard*/ provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
     );
     const switchMode = !isStandbyAccount
       ? 'none'
@@ -3861,8 +3861,8 @@
         ? 'stage_on_send'
         : 'immediate';
 
-    const poolShort = provider === 'claude' ? 'Wk' : '3P';
-    const baseBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : provider === 'claude' ? 'XHigh' : '3P';
+    const poolShort = /*parity:model_recommendation*/ provider === 'claude' ? 'Wk' : '3P';
+    const baseBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : /*parity:model_recommendation*/ provider === 'claude' ? 'XHigh' : '3P';
     const maxAcctLen = Math.max(4, 18 - baseBadge.length - 3);
     const acctShort = accountLabel.length > maxAcctLen ? accountLabel.slice(0, maxAcctLen) : accountLabel;
     const poolBadge =
@@ -3870,7 +3870,7 @@
         ? `${acctShort} · ${baseBadge}`
         : baseBadge;
     const basePoolLabel =
-      provider === 'claude'
+      /*parity:model_recommendation*/ provider === 'claude'
         ? `Claude Weekly (${remainingPct !== null ? `${remainingPct}% free` : 'XHigh'})`
         : `Antigravity 3P (${remainingPct !== null ? `${remainingPct}% free` : 'Opus 5.5 High'})`;
     const poolLabel =

@@ -2257,7 +2257,7 @@
           row.statusLabel = 'Completed';
           row.dot = row.open ? 'idle' : null;
           const deltaSug =
-            prov === 'claude' && typeof delta.promptSuggestion === 'string'
+            /*parity:prompt_suggestions*/ prov === 'claude' && typeof delta.promptSuggestion === 'string'
               ? delta.promptSuggestion.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
               : '';
           if (deltaSug) {
@@ -2284,7 +2284,7 @@
     }
     if (delta.status === 'done' || delta.status === 'completed') {
       const deltaSug =
-        prov === 'claude' && typeof delta.promptSuggestion === 'string'
+        /*parity:prompt_suggestions*/ prov === 'claude' && typeof delta.promptSuggestion === 'string'
           ? delta.promptSuggestion.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
           : '';
       if (deltaSug) S.threadsCache[tid].promptSuggestion = deltaSug;
@@ -7285,7 +7285,7 @@
         : `<div class="acct-signin-wait">Preparing the sign-in link on ${host}…</div>${statusLine}${cancelRow}`;
       return;
     }
-    if (s.provider === 'claude') {
+    if (/*parity:account_signin_from_phone*/ s.provider === 'claude') {
       const keptCode = String(S.$('acct-signin-code')?.value || '');
       body.innerHTML = `
         <div class="acct-signin-step">

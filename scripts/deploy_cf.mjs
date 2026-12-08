@@ -232,10 +232,34 @@ function verifyAtomicShellParity(repoRoot, distDir) {
   return { expectedVer, jsCount: diskJsFiles.length };
 }
 
+// theo-hub's static provider-parity guard (Antigravity vs Claude Code). Found the way verify_vscode_parity.cjs
+// finds theo-hub; a missing checkout stops the deploy rather than skipping the check.
+function resolveProviderParityGuard() {
+  const rel = path.join('test', 'provider-parity-guard.cjs');
+  const cands = [
+    process.env.THEO_HUB_ROOT ? path.resolve(process.env.THEO_HUB_ROOT) : '',
+    path.resolve(REPO_ROOT, '..', 'theo-hub'),
+    path.resolve(__dirname, '..', '..', 'theo-hub'),
+    path.join(os.homedir(), 'bhfirms', 'theo-hub'),
+  ].filter(Boolean);
+  for (const c of cands) {
+    if (fs.existsSync(path.join(c, rel))) return path.join(c, rel);
+  }
+  throw new Error(
+    `Provider parity guard not found (${rel} under ${cands.join(', ')}). Update the theo-hub checkout or set THEO_HUB_ROOT.`
+  );
+}
+
 const copied = buildDist();
 const parity = verifyAtomicShellParity(REPO_ROOT, DIST_DIR);
 // Design-token gate: no raw font sizes, radii or colours reach live (exits non-zero on a failure).
 execFileSync(process.execPath, [path.join(__dirname, 'verify_design_tokens.cjs'), '--root', REPO_ROOT], { stdio: 'inherit' });
+// Provider-parity gate: every provider branch in this app carries a /*parity:<key>*/ tag naming a row of theo-hub's
+// compat/provider-capabilities.cjs, and no gap or review date has passed (exits non-zero on a failure). The
+// theo-hub checkout must hold no uncommitted matrix edits, so an unshipped date change cannot pass the gate.
+execFileSync(process.execPath, [resolveProviderParityGuard(), '--pwa-root', REPO_ROOT, '--require-clean-hub'], {
+  stdio: 'inherit',
+});
 const parityScript = path.join(__dirname, 'verify_vscode_parity.cjs');
 const expScript = path.join(__dirname, 'verify_experience.cjs');
 const wantVscodeParity = !process.argv.includes('--skip-vscode-parity') && fs.existsSync(parityScript);

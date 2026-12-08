@@ -2100,7 +2100,7 @@
 
     const nowMs = Date.now();
     const visibleLimits =
-      key === 'antigravity' && S.isThirdPartyQuotaHidden()
+      /*parity:third_party_quota_toggle*/ key === 'antigravity' && S.isThirdPartyQuotaHidden()
         ? limits.filter((l) => !S.isThirdPartyQuotaBar(l))
         : limits;
     const knownPcts = visibleLimits
@@ -2122,7 +2122,7 @@
       const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
       const pct = passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
       const pctTxt = known ? `${pct}%` : '—';
-      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : key === 'claude' ? 'claude' : '';
+      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_ui_label*/ key === 'claude' ? 'claude' : '';
       const resetTxt = S.formatQuotaResetLine(l, nowMs);
       return `
         <div class="q-bar-row tabular">
@@ -2139,7 +2139,7 @@
     let barsHtml = '';
     if (!limits.length) {
       barsHtml = `<div class="meta-timestamp">${S.esc(provInfo?.usageMessage || (isActive ? 'Quota telemetry ready.' : 'Signed in · Standby'))}</div>`;
-    } else if (key === 'antigravity') {
+    } else if (/*parity:third_party_quota_toggle*/ key === 'antigravity') {
       const hide3p = S.isThirdPartyQuotaHidden();
       const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
       const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
@@ -2167,7 +2167,7 @@
     const nickText = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Standby') : '');
     const nickActive = Boolean(multi && isActive && nickText);
     const headerNickHtml = nickText
-      ? `<span class="quota-nick-pill${key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
+      ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
       : '';
 
     const statusControlHtml = !isActive
@@ -2238,7 +2238,7 @@
       ? cardCfg.displayLabel
       : S.normalizeDisplayModel(rawCardModel, provKey);
     const showNeonCardPill = Boolean(
-      !r.archived && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(displayModel || '')))
+      !r.archived && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(displayModel || '')))
     );
     const rawUsedTok = ctxW?.usedTokens ?? r.usedTokens ?? r.contextTokens ?? 0;
     const rawLimTok = hasThreadModelOverride
@@ -2550,14 +2550,14 @@
     // Sync active state & live counts on provider segmented buttons
     const provCounts = {
       all: rows.filter((r) => !r.archived).length,
-      antigravity: rows.filter((r) => !r.archived && r.provider !== 'claude').length,
-      claude: rows.filter((r) => !r.archived && r.provider === 'claude').length
+      antigravity: rows.filter((r) => !r.archived && /*parity:provider_filter*/ r.provider !== 'claude').length,
+      claude: rows.filter((r) => !r.archived && /*parity:provider_filter*/ r.provider === 'claude').length
     };
     const showAgySeg = provCounts.antigravity > 0;
     const showClaudeSeg = provCounts.claude > 0;
     if (
-      (S.prefs.sessProvider === 'claude' && !showClaudeSeg) ||
-      (S.prefs.sessProvider === 'antigravity' && !showAgySeg)
+      (/*parity:provider_filter*/ S.prefs.sessProvider === 'claude' && !showClaudeSeg) ||
+      (/*parity:provider_filter*/ S.prefs.sessProvider === 'antigravity' && !showAgySeg)
     ) {
       S.prefs.sessProvider = 'all';
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -2572,9 +2572,9 @@
       const cnt = provCounts[p] ?? 0;
       if (p === 'all') {
         b.innerHTML = `<span>All</span><span class="seg-count tabular">${cnt}</span>`;
-      } else if (p === 'antigravity') {
+      } else if (/*parity:provider_filter*/ p === 'antigravity') {
         b.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS.antigravity}</span><span>Antigravity</span><span class="seg-count tabular">${cnt}</span>`;
-      } else if (p === 'claude') {
+      } else if (/*parity:provider_filter*/ p === 'claude') {
         b.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS.claude}</span><span>Claude</span><span class="seg-count tabular">${cnt}</span>`;
       }
     });

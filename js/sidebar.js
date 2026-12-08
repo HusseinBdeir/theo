@@ -1225,8 +1225,8 @@
     return `
       <form class="ide-add-account-form" data-add-acct-form="1">
         <div class="ide-add-tray-prov">
-          <button type="button" class="ide-add-tray-tab${st.provider === 'antigravity' ? ' active' : ''}" data-add-tray-prov="antigravity">Antigravity</button>
-          <button type="button" class="ide-add-tray-tab claude${st.provider === 'claude' ? ' active' : ''}" data-add-tray-prov="claude">Claude Code</button>
+          <button type="button" class="ide-add-tray-tab${/*parity:account_add_flow*/ st.provider === 'antigravity' ? ' active' : ''}" data-add-tray-prov="antigravity">Antigravity</button>
+          <button type="button" class="ide-add-tray-tab claude${/*parity:account_add_flow*/ st.provider === 'claude' ? ' active' : ''}" data-add-tray-prov="claude">Claude Code</button>
         </div>
         <input type="text" class="ide-add-tray-input" id="${targetMode === 'modal' ? 'acct-modal-add-label' : 'ide-add-tray-label'}" placeholder="Optional label (e.g. Work, Personal)" value="${S.esc(st.label || '')}" maxlength="32" autocomplete="off">
         <div class="ide-add-tray-actions">
@@ -1245,9 +1245,9 @@
       return;
     }
     const prov =
-      defaultProv === 'claude'
+      /*parity:account_add_flow*/ defaultProv === 'claude'
         ? 'claude'
-        : defaultProv === 'antigravity'
+        : /*parity:account_add_flow*/ defaultProv === 'antigravity'
           ? 'antigravity'
           : addAccountTrayState?.provider || 'antigravity';
     const trayEl = S.$('ide-add-account-tray');
@@ -1424,7 +1424,7 @@
             const label = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
             const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
             const email = String(acct?.account?.email || acct?.email || '').trim();
-            const plan = String(acct?.account?.plan || acct?.plan || (provKey === 'claude' ? 'Max' : 'Pro')).trim();
+            const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ provKey === 'claude' ? 'Max' : 'Pro')).trim();
             const isActive = acct?.active !== false;
             const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
             const limSummary = limits.length
@@ -1773,9 +1773,9 @@
     const canDown = ordered.length > 1 && idx < ordered.length - 1;
     // Upgrade Plan Phase 2: the account row's menu keeps the fleet Claude mode (Bypass / Auto / Plan) one click away
     // now that the row is compact; the composer's mode pill stays the other way in.
-    const curClaudeMode = prov === 'claude' ? String(S.getEffectiveClaudePermissionMode?.() || '') : '';
+    const curClaudeMode = /*parity:fleet_permission_mode*/ prov === 'claude' ? String(S.getEffectiveClaudePermissionMode?.() || '') : '';
     const claudeModeItemsHtml =
-      prov === 'claude' && Array.isArray(S.CLAUDE_PERM_MODES)
+      /*parity:fleet_permission_mode*/ prov === 'claude' && Array.isArray(S.CLAUDE_PERM_MODES)
         ? `<div class="ctx-menu-sep" role="separator"></div>${S.CLAUDE_PERM_MODES.map((m) => {
             const on = m.id === curClaudeMode;
             return `<button type="button" class="ctx-menu-item${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-acct-menu-act="claude-mode" data-claude-mode="${S.esc(m.id)}" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${on ? S.UI_ICONS.check || '✓' : ''}</span><span>Claude mode: ${S.esc(m.label)}</span></span></button>`;
@@ -3432,7 +3432,7 @@
           : ''
       }
       ${
-        !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
+        !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
           : ''
       }
@@ -3499,7 +3499,7 @@
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
     const neon = Boolean(
-      !isArc && provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
+      !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
     );
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
@@ -4696,7 +4696,7 @@
           ? S.prefs.sideAcctExpanded
           : {};
       const anyAgyExpanded = ordered.some(({ acct, provKey }) => {
-        if (provKey !== 'antigravity' || !S.isSignedInQuotaCard(acct)) return false;
+        if (/*parity:third_party_quota_toggle*/ provKey !== 'antigravity' || !S.isSignedInQuotaCard(acct)) return false;
         const aId = acct?.id || 'antigravity:default';
         return Object.prototype.hasOwnProperty.call(sideExpanded, aId) && sideExpanded[aId] === true;
       });
@@ -4751,7 +4751,7 @@
         const isExpanded = isSideExpanded(acctId);
         const email = String(acct?.account?.email || acct?.email || '').trim();
         const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const plan = String(acct?.account?.plan || acct?.plan || (provKey === 'claude' ? 'Max' : 'Pro'))
+        const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ provKey === 'claude' ? 'Max' : 'Pro'))
           .replace(/^Google AI\s+/i, '')
           .replace(/^Claude\s+/i, '')
           .trim();
@@ -4802,7 +4802,7 @@
         let barsHtml = '';
         if (!limits.length) {
           barsHtml = `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))}</div>`;
-        } else if (provKey === 'antigravity') {
+        } else if (/*parity:third_party_quota_toggle*/ provKey === 'antigravity') {
           const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
           const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
           if (hide3pSide) {
@@ -4925,10 +4925,10 @@
       : 'all';
     const filterSourceRows = S.prefs.sidebarFilter === 'archived' ? archivedRows : allRows;
     const provCountAll = filterSourceRows.length;
-    const provCountAgy = filterSourceRows.filter((r) => (r.provider === 'claude' ? 'claude' : 'antigravity') === 'antigravity').length;
-    const provCountClaude = filterSourceRows.filter((r) => r.provider === 'claude').length;
-    if (provScope === 'antigravity' && provCountAgy === 0) provScope = 'all';
-    if (provScope === 'claude' && provCountClaude === 0) provScope = 'all';
+    const provCountAgy = filterSourceRows.filter((r) => (/*parity:provider_filter*/ r.provider === 'claude' ? 'claude' : 'antigravity') === 'antigravity').length;
+    const provCountClaude = filterSourceRows.filter((r) => /*parity:provider_filter*/ r.provider === 'claude').length;
+    if (/*parity:provider_filter*/ provScope === 'antigravity' && provCountAgy === 0) provScope = 'all';
+    if (/*parity:provider_filter*/ provScope === 'claude' && provCountClaude === 0) provScope = 'all';
     const provBarEl = S.$('ide-provider-bar');
     if (provBarEl) provBarEl.hidden = provCountAgy === 0 || provCountClaude === 0;
     if (S.$('ide-prov-count-all')) S.$('ide-prov-count-all').textContent = String(provCountAll);

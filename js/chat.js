@@ -2319,7 +2319,7 @@
   function syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isNewDraft) {
     const modeBtn = S.$('composer-claude-mode-btn');
     if (modeBtn) {
-      if (provKey === 'claude') {
+      if (/*parity:composer_mode_pill*/ provKey === 'claude') {
         const activeMode =
           typeof S.getEffectiveClaudePermissionMode === 'function'
             ? S.getEffectiveClaudePermissionMode()
@@ -2355,7 +2355,7 @@
 
     const agyModeBtn = S.$('composer-agy-mode-btn');
     if (agyModeBtn) {
-      if (provKey === 'antigravity') {
+      if (/*parity:composer_mode_pill*/ provKey === 'antigravity') {
         const curAgyMode =
           String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
             ? 'plan'
@@ -2553,7 +2553,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       prompt: text,
-      ...(provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
+      ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
     });
     const sendFailed2 = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
     if (sendFailed2) {
@@ -2670,11 +2670,11 @@
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
         <div class="lp-head">
           <div class="lp-prov-switch" role="group" aria-label="Select AI Provider">
-            <button type="button" class="lp-prov-btn${cleanProv === 'antigravity' ? ' active' : ''}" data-comp-mode="new-antigravity">
+            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ cleanProv === 'antigravity' ? ' active' : ''}" data-comp-mode="new-antigravity">
               <span class="prov-glyph">${S.PROVIDER_ICONS.antigravity}</span>
               <span>Antigravity</span>
             </button>
-            <button type="button" class="lp-prov-btn${cleanProv === 'claude' ? ' active' : ''}" data-comp-mode="new-claude">
+            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ cleanProv === 'claude' ? ' active' : ''}" data-comp-mode="new-claude">
               <span class="prov-glyph">${S.PROVIDER_ICONS.claude}</span>
               <span>Claude Code</span>
             </button>
@@ -3028,7 +3028,7 @@
 
     const provKey = isNewDraft
       ? newProv
-      : (threadDetail?.provider || activeRow?.provider) === 'claude'
+      : /*parity:composer_mode_pill*/ (threadDetail?.provider || activeRow?.provider) === 'claude'
         ? 'claude'
         : 'antigravity';
 
@@ -3100,7 +3100,7 @@
         !isEffectiveDraftModel &&
           activeRow?.id &&
           !activeRow?.archived &&
-          provKey === 'antigravity' &&
+          /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
           (activeRow?.neonWarning || /neon/i.test(String(resolvedModelLabel || '')))
       );
       chatNeonPill.hidden = !showChatNeon;
@@ -11167,7 +11167,7 @@
         textContent: a.textContent || '',
         ...(a.stagedFile ? { stagedFile: a.stagedFile } : {})
       }));
-    const agyMode = q.mode || (provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
+    const agyMode = q.mode || (/*parity:composer_mode_pill*/ provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
 
     const res = await S.dispatchRemoteCommand({
       type: 'send',
@@ -11365,7 +11365,7 @@
         attachments: preparedFileAttachments,
         clientAttachments: sentAttachments,
         provider,
-        ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
         cliModel: modelCfg.cliModel,
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
@@ -11386,7 +11386,7 @@
         id: targetId,
         threadId: targetId,
         provider,
-        ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -11646,7 +11646,7 @@
       draftThreadId: draftId || undefined,
       provider,
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
-      ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+      ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
@@ -11748,7 +11748,7 @@
               threadId: targetId,
               draftThreadId: draftId || undefined,
               provider,
-              ...(provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+              ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
               model: modelCfg.cliModel,
               effort: modelCfg.effort,
               displayModel: modelCfg.displayLabel,
