@@ -30,6 +30,7 @@ const SKIP_LIVE = process.argv.includes('--skip-live-version-check');
 const EXPECTED_JS_ORDER = [
   'endpoints.js',
   'models.js',
+  'dom-patch.js',
   'transport.js',
   'sidebar.js',
   'inspector.js',

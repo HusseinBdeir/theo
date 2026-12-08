@@ -703,7 +703,11 @@ async function runParity(opts = {}) {
       const hubGrp = hd.querySelector('.group-header');
       const pwaGrp = pd.querySelector('#ide-sidebar-tree .ide-tree-group-hdr');
       const hubTask = hd.querySelector('.bg-task-row');
+      // Upgrade Plan Phase 2: PWA side tasks live in the status-bar popover; open it to measure a row
+      pd.getElementById('ide-status-bgtasks')?.click();
       const pwaTask = pd.querySelector('#ide-sidebar-bgtasks .ide-bg-row');
+      const pwaTaskHeight = pwaTask ? Math.round(pwaTask.getBoundingClientRect().height) : 0;
+      pd.getElementById('ide-status-bgtasks')?.click();
       const hubProvTab = hd.querySelector('#provider-bar .provider-tab');
       const pwaProvBar = pd.getElementById('ide-provider-bar');
       const pwaProvTabs = [...pd.querySelectorAll('#ide-provider-bar .ide-provider-tab')];
@@ -775,6 +779,10 @@ async function runParity(opts = {}) {
       const pwaIdleCards = [...pd.querySelectorAll('#ide-sidebar-accounts .ide-acct-card:not(.is-active)')];
       const pwaIdleCollapsedCount = pwaIdleCards.filter((c) => c.classList.contains('collapsed')).length;
 
+      // Upgrade Plan Phase 2: PWA account rows are 26 px; the reorder arrows live in the card a row opens (and in the
+      // row's menu). Open the middle card to measure them, then close it again.
+      const pwaMidToggle = [...pd.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle]')][1] || null;
+      pwaMidToggle?.click();
       const moveDual = pd.querySelector('#ide-sidebar-accounts .ide-acct-move-group.dual');
       const moveBtns = moveDual ? [...moveDual.querySelectorAll('button')] : [];
       const moveDualBox = moveDual ? moveDual.getBoundingClientRect() : null;
@@ -785,6 +793,7 @@ async function runParity(opts = {}) {
         b.style.display = origDisp;
         return { top: rr.top, bottom: rr.bottom, height: rr.height };
       });
+      [...pd.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle]')][1]?.click();
 
       const filterStripEl = pd.getElementById('ide-sidebar-filters');
       const filterStripRect = filterStripEl ? filterStripEl.getBoundingClientRect() : null;
@@ -796,16 +805,21 @@ async function runParity(opts = {}) {
       }));
       const hideDesktopEl = pd.getElementById('ide-hide-desktop-chip');
 
+      // Upgrade Plan Phase 2: the PWA footer is a 26 px status bar of icon buttons with the custom hover card
       const footBtns = [...pd.querySelectorAll('#ide-sidebar-footer .ide-foot-btn')].map((b) => {
-        const lbl = b.querySelector('.ide-foot-lbl');
         const svg = b.querySelector('svg');
+        const clone = b.cloneNode(true);
+        clone.querySelectorAll('.push-count-badge, .nav-badge, svg').forEach((n) => n.remove());
         return {
-          label: lbl ? lbl.textContent.trim() : '',
-          lblVisible: isShown(lbl),
+          id: b.id,
+          label: (clone.textContent || '').trim(),
+          tip: b.dataset.microTip || '',
+          hasTitle: b.hasAttribute('title'),
           hasSvg: Boolean(svg && isShown(svg)),
-          lblBelowSvg: Boolean(svg && lbl && lbl.getBoundingClientRect().top >= svg.getBoundingClientRect().bottom - 2)
+          height: Math.round(b.getBoundingClientRect().height)
         };
       });
+      const pwaFooterH = Math.round(pd.getElementById('ide-sidebar-footer').getBoundingClientRect().height);
 
       const bannedGlyphs = ['⋯', '⇄', '■', '↑', '↓', '×', '✎', '↩', '✕', '●', '◈', '▪'];
       const glyphViolations = [];
@@ -855,7 +869,6 @@ async function runParity(opts = {}) {
           userFootEl &&
           userFootEl.getBoundingClientRect().top >= userBubbleEl.getBoundingClientRect().bottom - 1
       );
-      const qSubmitBtn = pd.querySelector('#ide-sidebar-questions .sb-q-btn.primary');
       const activeTabCs = activeTab ? pw.getComputedStyle(activeTab) : null;
       const codeCs = inlineCode ? pw.getComputedStyle(inlineCode) : null;
       const codeRgb = codeCs ? rgbNums(codeCs.color) : [];
@@ -926,7 +939,7 @@ async function runParity(opts = {}) {
         hubGrpH: hubGrp ? Math.round(hubGrp.getBoundingClientRect().height) : 0,
         pwaGrpH: pwaGrp ? Math.round(pwaGrp.getBoundingClientRect().height) : 0,
         hubTaskH: hubTask ? Math.round(hubTask.getBoundingClientRect().height) : 0,
-        pwaTaskH: pwaTask ? Math.round(pwaTask.getBoundingClientRect().height) : 0,
+        pwaTaskH: pwaTaskHeight,
         pwaProvBarVisible: isShown(pwaProvBar),
         pwaProvTabsCount: pwaProvTabs.filter(isShown).length,
         hubProvTabH: hubProvTab ? Math.round(hubProvTab.getBoundingClientRect().height) : 0,
@@ -964,7 +977,8 @@ async function runParity(opts = {}) {
         codeBorder: codeCs ? codeCs.borderTopStyle : '',
         codeRgb,
         codeSpread,
-        qSubmitBg: qSubmitBtn ? pw.getComputedStyle(qSubmitBtn).backgroundColor : '',
+        qSubmitBg: '',
+        pwaFooterH,
         hubActiveDots,
         pwaActiveDots,
         hubSeparateActiveCount: hd.querySelectorAll('#account-cards-list .account-active-pill').length,
@@ -1018,6 +1032,13 @@ async function runParity(opts = {}) {
       if (pwaAcctSec) pwaAcctSec.open = false;
       out.pwaAcctCountShownClosed = isShown(pd.getElementById('ide-accounts-count'));
       if (pwaAcctSec) pwaAcctSec.open = true;
+      // Upgrade Plan Phase 2: a pending question is answered in the Inbox tab (opened from Needs you). Read its submit
+      // button there last (the Inbox hides the chat), then hand the editor back to the tab that was active.
+      const prevActiveTabId = pd.querySelector('#ide-editor-tabs .ide-editor-tab.active')?.dataset.editorTabId || '';
+      pd.getElementById('ide-needs-you-row')?.click();
+      const inboxSubmit = pd.querySelector('#ide-inbox-detail [data-q-submit]');
+      out.qSubmitBg = inboxSubmit ? pw.getComputedStyle(inboxSubmit).backgroundColor : '';
+      if (prevActiveTabId) pd.querySelector('#ide-editor-tabs [data-editor-tab-id="' + prevActiveTabId + '"]')?.click();
       return out;
     })()`);
 
@@ -1092,11 +1113,14 @@ async function runParity(opts = {}) {
       }
       assert.strictEqual(r.hideDesktopShown, true, 'Hide Desktop chip must be visible when desktop sessions exist');
       assert.strictEqual(r.hideDesktopInFilters, false, 'Hide Desktop chip must be in SESSIONS header, not #ide-sidebar-filters');
-      assert.strictEqual(r.footBtns.length, 6, 'Sidebar footer must have 6 quick-action buttons');
+      // Upgrade Plan Phase 2: the PWA footer is a 26 px status bar; its six quick actions are icons with the hover card
+      assert.strictEqual(r.footBtns.length, 6, 'Sidebar status bar must have 6 quick-action icon buttons');
+      assert.ok(r.pwaFooterH > 0 && r.pwaFooterH <= 27, `Sidebar status bar must be 26px tall (got ${r.pwaFooterH})`);
       for (const fb of r.footBtns) {
-        assert.strictEqual(fb.lblVisible, true, `Footer label "${fb.label}" must be visible on desktop`);
-        assert.strictEqual(fb.hasSvg, true, `Footer button "${fb.label}" must show SVG icon`);
-        assert.strictEqual(fb.lblBelowSvg, true, `Footer label "${fb.label}" must sit below icon`);
+        assert.strictEqual(fb.label, '', `Status bar button #${fb.id} must be icon-only (got "${fb.label}")`);
+        assert.strictEqual(fb.hasSvg, true, `Status bar button #${fb.id} must show SVG icon`);
+        assert.ok(fb.tip, `Status bar button #${fb.id} must carry a data-micro-tip hover card`);
+        assert.strictEqual(fb.hasTitle, false, `Status bar button #${fb.id} must not use native title=`);
       }
       assert.deepStrictEqual(r.glyphViolations, [], `Raw text glyphs found in buttons: ${JSON.stringify(r.glyphViolations)}`);
       assert.strictEqual(r.activeTabBg, r.pwaObsBg, `Active Graphite tab must fuse seamlessly with --bg-obsidian (${r.activeTabBg} vs ${r.pwaObsBg})`);
@@ -1248,20 +1272,21 @@ async function runParity(opts = {}) {
     assert.strictEqual(tabReuseCheck.nowActive, true, 'Clicked tab must become .active immediately');
 
     // Verify first-click expansion AND second-click collapse reversal of a default-collapsed idle account card
+    // (Upgrade Plan Phase 2: the sidebar row's own toggle, data-side-acct-toggle; the phone's Pulse cards keep theirs)
     const firstClickExpand = await evalJs(`(async () => {
       const pd = document.getElementById('frame-pwa').contentDocument;
-      const idleBtn = pd.querySelector('#ide-sidebar-accounts .ide-acct-card.collapsed [data-quota-collapse]');
+      const idleBtn = pd.querySelector('#ide-sidebar-accounts .ide-acct-card.collapsed:not(.is-active) [data-side-acct-toggle]');
       if (!idleBtn) return { found: false };
-      const key = idleBtn.dataset.quotaCollapse;
+      const key = idleBtn.dataset.sideAcctToggle;
       const beforeExp = idleBtn.getAttribute('aria-expanded');
       idleBtn.click();
       await new Promise((r) => setTimeout(r, 80));
-      const afterBtn = pd.querySelector('#ide-sidebar-accounts [data-quota-collapse="' + key + '"]');
+      const afterBtn = pd.querySelector('#ide-sidebar-accounts [data-side-acct-toggle="' + key + '"]');
       const afterExp = afterBtn ? afterBtn.getAttribute('aria-expanded') : null;
       const stillCollapsed = Boolean(afterBtn?.closest('.ide-acct-card')?.classList.contains('collapsed'));
       afterBtn?.click();
       await new Promise((r) => setTimeout(r, 80));
-      const revBtn = pd.querySelector('#ide-sidebar-accounts [data-quota-collapse="' + key + '"]');
+      const revBtn = pd.querySelector('#ide-sidebar-accounts [data-side-acct-toggle="' + key + '"]');
       return {
         found: true,
         beforeExp,
@@ -1566,7 +1591,8 @@ async function runParity(opts = {}) {
       ['wrapped Hub Account & usage section header', { ...report, hubAcctHdrH: 52, hubAcctHdrWrapDelta: 26 }],
       ['wrapped filter chips', { ...report, filterChips: [...report.filterChips.slice(0, 5), { text: 'Archived', top: report.filterChips[0].top + 26, right: report.filterChips[5].right, bottom: report.filterChips[0].top + 48 }] }],
       ['horizontally clipped filter chip', { ...report, filterStripScrollX: true }],
-      ['missing footer label', { ...report, footBtns: report.footBtns.map((f, i) => (i === 0 ? { ...f, lblVisible: false } : f)) }],
+      ['labelled status-bar button', { ...report, footBtns: report.footBtns.map((f, i) => (i === 0 ? { ...f, label: 'Alerts' } : f)) }],
+      ['status-bar button without hover card', { ...report, footBtns: report.footBtns.map((f, i) => (i === 1 ? { ...f, tip: '' } : f)) }],
       ['text glyph button', { ...report, glyphViolations: [{ id: 'btn-chat-more', glyph: '⋯', txt: '⋯' }] }],
       ['unhidden closed dot', { ...report, closedDotHidden: false }],
       ['idle cards all open by default', { ...report, pwaIdleCollapsedCount: 0 }],
@@ -1591,7 +1617,7 @@ async function runParity(opts = {}) {
     }
 
     console.log(
-      `[PASS] VS Code Extension vs PWA Parity Gate: 300px #191A1B sidebar, 28px rows, 26px groups/tasks, flush counts, 24px provider bar, 1-row filters, 6 labeled footer icons, 1.3px SVGs (0 raw glyphs), default-collapsed idle accounts (1-click expand), Graphite 1px tab + typography/tables; ${caughtCount}/${caughtCount} planted regressions caught`
+      `[PASS] VS Code Extension vs PWA Parity Gate: 300px #191A1B sidebar, 28px rows, 26px groups/tasks, flush counts, 24px provider bar, 1-row filters, 26px icon status bar (6 hover-card icons), 1.3px SVGs (0 raw glyphs), default-collapsed idle accounts (1-click expand), Graphite 1px tab + typography/tables; ${caughtCount}/${caughtCount} planted regressions caught`
     );
   } finally {
     offMsg();

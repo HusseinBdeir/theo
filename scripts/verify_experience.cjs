@@ -37,6 +37,10 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
+// Static `.innerHTML =` writes across js/ (Upgrade Plan B13). Phase 2 drew the sidebar tree, the Inbox and the
+// status-bar lists through js/dom-patch.js; the budget only goes down from here (Phase 5 moves #chat-stream).
+const STATIC_INNER_HTML_BUDGET = 154;
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, Math.max(100, ms)));
 }
@@ -282,6 +286,44 @@ function buildWorkbenchFixture(now = Date.now()) {
     }
   ];
 
+  // Upgrade Plan Phase 2: 16 more idle ungrouped sessions, so the tree is longer than the window and B1 measures how
+  // many rows the sidebar actually shows on load (the 12 sessions above fit in 9 visible rows at most).
+  const idleTitles = [
+    'POS Offline Sales Queue Replay',
+    'Planner Prayer Timer Rearm',
+    'Fitness Apple Health Sync',
+    'Memory Vault Guard Health Card',
+    'Kiosk Camera2 Watchdog Restart',
+    'ISABI Trilingual Gate Sweep',
+    'Release Batch Lock Audit',
+    'Edge Relay Thread Cache Trim',
+    'Authenticator Backup Reminder',
+    'Hospitality Shift Overtime Check',
+    'Trading VAT Reconciliation Pass',
+    'Holding Intercompany Pairing',
+    'Insurance Bordereaux Export',
+    'Real Estate Lease Ledger Review',
+    'Showcase Retainer Email Probe',
+    'Attendance PIN Lockout Review'
+  ];
+  idleTitles.forEach((title, i) => {
+    const n = 13 + i;
+    const provider = i % 2 === 0 ? 'antigravity' : 'claude';
+    rows.push({
+      id: `wb-sess-${n}`,
+      key: `${provider}:wb-sess-${n}`,
+      title,
+      provider,
+      model: provider === 'claude' ? 'Claude Opus 5.5 (XHigh)' : 'Gemini 4 Carbon (High)',
+      folder: 'theo',
+      status: 'completed',
+      dot: 'idle',
+      open: false,
+      at: now - 960000 - i * 60000,
+      lastWorkedAt: now - 960000 - i * 60000
+    });
+  });
+
   const threadAlpha = {
     id: 'wb-sess-run-1',
     provider: 'antigravity',
@@ -522,24 +564,32 @@ function buildPageMeasurementExpr() {
       if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') b2ScrollContainers += 1;
     }
 
-    // B3: Pending question surfaces visible
-    let b3QuestionSurfaces = 0;
-    if (isVisibleRect(document.getElementById('ide-sidebar-approvals'))) b3QuestionSurfaces += 1;
-    if (isVisibleRect(document.getElementById('ide-sec-questions'))) b3QuestionSurfaces += 1;
-    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.q-pill')) b3QuestionSurfaces += 1;
-    if (document.querySelector('#ide-editor-tabs .ide-row-pill.q-pill')) b3QuestionSurfaces += 1;
-    if (isVisibleRect(document.getElementById('chat-question-dock'))) b3QuestionSurfaces += 1;
-    if (document.querySelector('#chat-stream .vs-question-card')) b3QuestionSurfaces += 1;
-    if (/^\\(\\d+\\)/.test(document.title || '')) b3QuestionSurfaces += 1;
+    // B3: places the one pending question (or a count of it) is shown. The title prefix and the Alerts bell are
+    // counted by the gate only when their number changes with the question (a load without it is compared).
+    const b3Parts = [];
+    if (isVisibleRect(document.getElementById('ide-needs-you-row'))) b3Parts.push('needs-you-row');
+    if (isVisibleRect(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]'))) b3Parts.push('inbox-tab');
+    if (isVisibleRect(document.getElementById('ide-sidebar-approvals'))) b3Parts.push('sidebar-approvals');
+    if (isVisibleRect(document.getElementById('ide-sec-questions'))) b3Parts.push('sidebar-questions');
+    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.q-pill')) b3Parts.push('tree-q-pill');
+    if (document.querySelector('#ide-editor-tabs .ide-row-pill.q-pill')) b3Parts.push('tab-q-pill');
+    if (isVisibleRect(document.getElementById('chat-question-dock'))) b3Parts.push('question-dock');
+    if (document.querySelector('#chat-stream .vs-question-card:not(.is-answered)')) b3Parts.push('stream-card');
+    const titleMatch = /^\\((\\d+)\\)/.exec(document.title || '');
+    const titleCount = titleMatch ? Number(titleMatch[1]) : 0;
+    const bellEl = document.getElementById('rail-push-badge');
+    const bellCount = isVisibleRect(bellEl) ? Number(String(bellEl.textContent || '').replace(/\\D+/g, '')) || 0 : 0;
 
-    // B4: Running background task surfaces visible
-    let b4BgSurfaces = 0;
-    if (isVisibleRect(document.getElementById('ide-sec-bgtasks'))) b4BgSurfaces += 1;
-    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.bg-pill')) b4BgSurfaces += 1;
-    if (document.querySelector('#ide-editor-tabs .ide-row-pill.bg-pill')) b4BgSurfaces += 1;
-    if (isVisibleRect(document.getElementById('chat-bgtasks-pill'))) b4BgSurfaces += 1;
-    if (isVisibleRect(document.getElementById('chat-live-bg-strip'))) b4BgSurfaces += 1;
-    if (isVisibleRect(document.getElementById('insp-bg-badge'))) b4BgSurfaces += 1;
+    // B4: places the one running background task (or a count of it) is shown
+    const b4Parts = [];
+    if (isVisibleRect(document.getElementById('ide-status-bgtasks'))) b4Parts.push('status-bar-item');
+    if (isVisibleRect(document.getElementById('ide-sec-bgtasks'))) b4Parts.push('bg-list');
+    if (document.querySelector('#ide-sidebar-tree .ide-row-pill.bg-pill')) b4Parts.push('tree-bg-pill');
+    if (document.querySelector('#ide-editor-tabs .ide-row-pill.bg-pill')) b4Parts.push('tab-bg-pill');
+    if (isVisibleRect(document.getElementById('btn-bg-tasks'))) b4Parts.push('chat-live-pill');
+    if (isVisibleRect(document.getElementById('chat-live-bgtasks'))) b4Parts.push('composer-strip');
+    const inspBadge = document.getElementById('inspector-pill-count');
+    if (isVisibleRect(inspBadge) && inspBadge.dataset.countKind !== 'files') b4Parts.push('inspector-badge');
 
     // B5: Unrendered markdown markers in transcript prose & question cards/options
     const badMarkers = [];
@@ -564,7 +614,7 @@ function buildPageMeasurementExpr() {
     };
     document.querySelectorAll(proseSel).forEach((el, i) => checkElementTextForMarkers(el, 'prose-' + i));
     const qContainers = [
-      ...document.querySelectorAll('#ide-sidebar-questions .sb-q-text, #ide-sidebar-questions .sb-q-opt, #ide-sidebar-approvals .ide-appr-title, #chat-question-dock .q-dock-prompt, #chat-question-dock .q-dock-opt, #chat-stream .vs-q-prompt, #chat-stream .vs-q-opt-text')
+      ...document.querySelectorAll('#ide-sidebar-questions .sb-q-text, #ide-sidebar-questions .sb-q-opt, #ide-sidebar-approvals .ide-appr-title, #chat-question-dock .q-dock-prompt, #chat-question-dock .q-dock-opt, #chat-stream .vs-q-prompt, #chat-stream .vs-q-opt-text, #ide-inbox-detail .vs-q-prompt, #ide-inbox-detail .vs-q-opt-text, #ide-inbox-list .ide-inbox-item-prompt')
     ];
     qContainers.forEach((el, i) => checkElementTextForMarkers(el, 'q-' + i));
 
@@ -572,8 +622,8 @@ function buildPageMeasurementExpr() {
     const h2Count = document.querySelectorAll('#chat-stream h2.md-h2').length;
     const tableCount = document.querySelectorAll('#chat-stream table.md-table').length;
     const jsCodeCount = document.querySelectorAll('#chat-stream .md-code-block[data-code-lang="javascript"], #chat-stream .md-code-block[data-code-lang="js"]').length;
-    const optStrongCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt strong, #chat-question-dock .q-dock-opt strong, #chat-stream .vs-q-opt-text strong').length;
-    const optCodeCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt code.md-inline-code, #chat-question-dock .q-dock-opt code.md-inline-code, #chat-stream .vs-q-opt-text code.md-inline-code').length;
+    const optStrongCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt strong, #chat-question-dock .q-dock-opt strong, #chat-stream .vs-q-opt-text strong, #ide-inbox-detail .vs-q-opt-text strong').length;
+    const optCodeCount = document.querySelectorAll('#ide-sidebar-questions .sb-q-opt code.md-inline-code, #chat-question-dock .q-dock-opt code.md-inline-code, #chat-stream .vs-q-opt-text code.md-inline-code, #ide-inbox-detail .vs-q-opt-text code.md-inline-code').length;
 
     // B6: Editor tab width & 26-char title completeness
     const targetTab = document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="wb-sess-run-1"]');
@@ -612,8 +662,14 @@ function buildPageMeasurementExpr() {
     // B9: Turn actions & timestamps visible at rest
     const b9Footers = Array.from(document.querySelectorAll('#chat-stream .turn-actions, #chat-stream .turn-foot')).filter(isVisibleRect).length;
 
-    // B11: Sidebar footer labelled buttons
-    const b11FooterBtns = Array.from(document.querySelectorAll('#ide-sidebar-footer button')).filter(isVisibleRect).length;
+    // B11: Sidebar footer buttons that carry a text label (badges and counts are not labels)
+    const b11FooterBtns = Array.from(document.querySelectorAll('#ide-sidebar-footer .ide-foot-btn')).filter((b) => {
+      if (!isVisibleRect(b)) return false;
+      const clone = b.cloneNode(true);
+      clone.querySelectorAll('.push-count-badge, .nav-badge, .ide-status-cnt, svg').forEach((n) => n.remove());
+      return /[A-Za-z]/.test(clone.textContent || '');
+    }).length;
+    const footerRect = document.getElementById('ide-sidebar-footer')?.getBoundingClientRect();
 
     return {
       vw,
@@ -621,8 +677,12 @@ function buildPageMeasurementExpr() {
       b1VisibleRows,
       treeStartY,
       b2ScrollContainers,
-      b3QuestionSurfaces,
-      b4BgSurfaces,
+      b3Parts,
+      titleCount,
+      bellCount,
+      b4Parts,
+      b4BgSurfaces: b4Parts.length,
+      footerHeight: footerRect ? Math.round(footerRect.height) : -1,
       b5BadMarkers: badMarkers,
       bqCount,
       h2Count,
@@ -731,6 +791,45 @@ async function runExperienceGate(opts = {}) {
       { width: 1366, height: 768, dpr: 1, theme: 'light', label: '1366x768@1 light' }
     ];
 
+    // B3 baseline (Phase 2): the same workbench without the pending question, so the title prefix and the Alerts
+    // bell count as question surfaces only when their number moves with the question.
+    const noQuestionPayload = JSON.parse(JSON.stringify(fixture.cachePayload));
+    noQuestionPayload.state.approvals = [];
+    for (const r of noQuestionPayload.state.rows) {
+      if (r.id === 'wb-sess-input') {
+        delete r.pendingQuestion;
+        r.status = 'completed';
+        r.statusLabel = 'Completed';
+        r.dot = 'idle';
+      }
+    }
+    for (const m of noQuestionPayload.threads['wb-sess-input']?.messages || []) delete m.questions;
+    await cdp.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false },
+      sessionId
+    );
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: noQuestionPayload,
+      prefs: {
+        theme: 'dark',
+        themeUserSet: true,
+        palette: 'graphite',
+        sound: false,
+        activeTab: 'chat',
+        desktopWorkbenchBootV92: true,
+        sidebarCollapsed: false,
+        selectedThreadId: 'wb-sess-run-1',
+        composerMode: 'reply',
+        openEditorTabs: [...fixture.openTabs],
+        collapsedQuotaCards: {},
+        collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
+      }
+    });
+    const baseEval = await cdp.send('Runtime.evaluate', { expression: buildPageMeasurementExpr(), returnByValue: true }, sessionId);
+    if (baseEval.exceptionDetails) throw new Error(`Eval error on B3 baseline: ${baseEval.exceptionDetails.text}`);
+    const b3Base = { titleCount: baseEval.result.value.titleCount, bellCount: baseEval.result.value.bellCount };
+
     const cellResults = [];
     for (const cell of matrix) {
       await cdp.send(
@@ -765,13 +864,16 @@ async function runExperienceGate(opts = {}) {
         throw new Error(`Eval error on ${cell.label}: ${resEval.exceptionDetails.text}`);
       }
       const m = resEval.result.value;
+      m.b3Detail = [...m.b3Parts];
+      if (m.titleCount !== b3Base.titleCount) m.b3Detail.push('title-prefix');
+      if (m.bellCount !== b3Base.bellCount) m.b3Detail.push('alerts-bell');
+      m.b3QuestionSurfaces = m.b3Detail.length;
       cellResults.push({ cell, m });
 
       // Phase 1 strict assertions per matrix cell
       assert.strictEqual(m.b5BadMarkers.length, 0, `${cell.label} B5 unrendered markers: ${m.b5BadMarkers.join(', ')}`);
       assert.ok(m.bqCount >= 1, `${cell.label} must render at least 1 blockquote`);
       assert.ok(m.h2Count >= 1 && m.tableCount >= 1 && m.jsCodeCount >= 1, `${cell.label} must render H2, table, and fenced js block`);
-      assert.ok(m.optStrongCount >= 1 && m.optCodeCount >= 1, `${cell.label} question options must render bold and inline code`);
 
       assert.strictEqual(m.b6TabTitleText, 'Workbench Experience Audit', `${cell.label} B6 26-char title missing`);
       assert.strictEqual(m.b6TabClipPx, 0, `${cell.label} B6 26-char title clipped by ${m.b6TabClipPx}px with 4 tabs open`);
@@ -779,13 +881,19 @@ async function runExperienceGate(opts = {}) {
       assert.strictEqual(m.b6MaxWidth, '320px', `${cell.label} .ide-editor-tab maxWidth must be 320px`);
       assert.strictEqual(m.b6FlexShrink, '1', `${cell.label} .ide-editor-tab flexShrink must be 1`);
 
-      assert.ok(m.b2ScrollContainers <= 5, `${cell.label} B2 scroll containers ${m.b2ScrollContainers} > 5`);
-      assert.ok(m.b3QuestionSurfaces <= 7, `${cell.label} B3 question surfaces ${m.b3QuestionSurfaces} > 7`);
-      assert.ok(m.b4BgSurfaces <= 6, `${cell.label} B4 bg task surfaces ${m.b4BgSurfaces} > 6`);
+      // Phase 2 pass marks (Upgrade Plan section 5): the sidebar is a navigator and every fact has one home
+      const minRows = cell.width >= 1707 ? 16 : 10;
+      assert.ok(m.b1VisibleRows >= minRows, `${cell.label} B1 visible session rows ${m.b1VisibleRows} < ${minRows} (tree y=${m.treeStartY})`);
+      assert.strictEqual(m.b2ScrollContainers, 1, `${cell.label} B2 sidebar scroll containers must be exactly 1, got ${m.b2ScrollContainers}`);
+      assert.ok(m.b3QuestionSurfaces <= 2, `${cell.label} B3 question surfaces ${m.b3QuestionSurfaces} > 2: ${m.b3Detail.join(', ')}`);
+      assert.ok(m.b3Detail.includes('needs-you-row'), `${cell.label} B3 the pending question must reach the Needs-you row: ${m.b3Detail.join(', ')}`);
+      assert.ok(m.b4BgSurfaces <= 2, `${cell.label} B4 bg task surfaces ${m.b4BgSurfaces} > 2: ${m.b4Parts.join(', ')}`);
+      assert.ok(m.b4Parts.includes('status-bar-item'), `${cell.label} B4 the running task must show in the status bar: ${m.b4Parts.join(', ')}`);
       assert.ok(m.b7SmallPct <= 75, `${cell.label} B7 small text ${m.b7SmallPct}% > 75%`);
       assert.ok(m.b8BorderedEls <= 115, `${cell.label} B8 bordered elements ${m.b8BorderedEls} > 115`);
       assert.ok(m.b9Footers <= 4, `${cell.label} B9 turn footers ${m.b9Footers} > 4`);
-      assert.ok(m.b11FooterBtns <= 6, `${cell.label} B11 footer buttons ${m.b11FooterBtns} > 6`);
+      assert.strictEqual(m.b11FooterBtns, 0, `${cell.label} B11 labelled sidebar footer buttons must be 0, got ${m.b11FooterBtns}`);
+      assert.ok(m.footerHeight > 0 && m.footerHeight <= 27, `${cell.label} sidebar status bar must be 26 px tall, got ${m.footerHeight}`);
 
       if (screenshotWorkbench && cell.width === 1707 && cell.theme === 'dark') {
         fs.mkdirSync(path.dirname(screenshotWorkbench), { recursive: true });
@@ -793,6 +901,216 @@ async function runExperienceGate(opts = {}) {
         fs.writeFileSync(screenshotWorkbench, Buffer.from(shot.data, 'base64'));
       }
     }
+
+    // ---------- Phase 2 sub-checks (1707x930@1.5 dark) ----------
+    const evalValue = async (expression, label) => {
+      const res = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+      if (res.exceptionDetails) {
+        throw new Error(`Eval error on ${label}: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+      }
+      return res.result.value;
+    };
+    const pressKey = async (key, code, keyCode, text = '') => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, text }, sessionId);
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }, sessionId);
+    };
+    const p2Prefs = {
+      theme: 'dark',
+      themeUserSet: true,
+      palette: 'graphite',
+      sound: false,
+      activeTab: 'chat',
+      desktopWorkbenchBootV92: true,
+      sidebarCollapsed: false,
+      selectedThreadId: 'wb-sess-run-1',
+      composerMode: 'reply',
+      openEditorTabs: [...fixture.openTabs],
+      collapsedQuotaCards: {},
+      collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
+    };
+    await cdp.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false },
+      sessionId
+    );
+
+    // (a) Inbox: the Needs-you row opens one workbench tab holding the request with rendered markdown and real
+    // option buttons; 1 picks, Enter sends through the existing answer path, the card locks; another tab ends it.
+    await seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload: fixture.cachePayload, prefs: p2Prefs });
+    await evalValue(`(() => { document.getElementById('ide-needs-you-row')?.click(); return true; })()`, 'open Inbox');
+    await sleep(150);
+    const inboxMeasure = await evalValue(buildPageMeasurementExpr(), 'Inbox measure');
+    const inboxState = await evalValue(
+      `(() => {
+        const pane = document.getElementById('ide-inbox-pane');
+        const tab = document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]');
+        const items = Array.from(document.querySelectorAll('#ide-inbox-list .ide-inbox-item'));
+        const card = document.querySelector('#ide-inbox-detail .vs-question-card');
+        const stream = document.getElementById('chat-workbench-split');
+        return {
+          paneShown: Boolean(pane && !pane.hidden && pane.getBoundingClientRect().width > 0),
+          tabActive: Boolean(tab && tab.classList.contains('active')),
+          otherActiveTabs: Array.from(document.querySelectorAll('#ide-editor-tabs .ide-editor-tab.active')).filter((t) => t !== tab).length,
+          itemCount: items.length,
+          selectedTitle: (document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected .ide-inbox-item-title')?.textContent || '').trim(),
+          hasCard: Boolean(card),
+          optButtons: card ? card.querySelectorAll('[data-q-opt-toggle]').length : 0,
+          streamHidden: !stream || getComputedStyle(stream).display === 'none',
+          selectedThread: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''
+        };
+      })()`,
+      'Inbox state'
+    );
+    assert.ok(inboxState.paneShown && inboxState.tabActive, `Inbox must open as the active workbench tab: ${JSON.stringify(inboxState)}`);
+    assert.strictEqual(inboxState.otherActiveTabs, 0, 'Only the Inbox tab is active while the Inbox is shown');
+    assert.ok(inboxState.streamHidden, 'The chat stream hides while the Inbox is shown');
+    assert.ok(inboxState.itemCount >= 1 && inboxState.selectedTitle === 'Inbox Routing', `Inbox must list the pending request: ${JSON.stringify(inboxState)}`);
+    assert.ok(inboxState.hasCard && inboxState.optButtons >= 2, 'Inbox must show the selected request with its option buttons');
+    assert.strictEqual(inboxState.selectedThread, 'wb-sess-run-1', 'Opening the Inbox must not change the selected session (composer binding)');
+    assert.strictEqual(inboxMeasure.b5BadMarkers.length, 0, `Inbox B5 unrendered markers: ${inboxMeasure.b5BadMarkers.join(', ')}`);
+    assert.ok(inboxMeasure.optStrongCount >= 1 && inboxMeasure.optCodeCount >= 1, 'Inbox question options must render bold and inline code');
+    await evalValue(`(() => { document.activeElement?.blur?.(); document.getElementById('ide-inbox-list')?.focus(); return true; })()`, 'focus Inbox list');
+    await pressKey('1', 'Digit1', 49, '1');
+    await sleep(120);
+    const afterPick = await evalValue(
+      `(() => {
+        const btn = document.querySelector('#ide-inbox-detail [data-q-opt-toggle][data-opt-idx="0"]');
+        return { pressed: btn ? btn.getAttribute('aria-pressed') : '' };
+      })()`,
+      'Inbox key 1'
+    );
+    assert.strictEqual(afterPick.pressed, 'true', 'Key 1 must pick the first option of the selected request');
+    await pressKey('Enter', 'Enter', 13, '\r');
+    await sleep(250);
+    const afterSend = await evalValue(
+      `(() => {
+        const answered = document.querySelector('#ide-inbox-detail .vs-question-card.is-answered, #ide-inbox-detail details.vs-answered-q');
+        const live = document.querySelector('#ide-inbox-detail [data-q-submit]');
+        const item = document.querySelector('#ide-inbox-list .ide-inbox-item');
+        return { answered: Boolean(answered), submitLeft: Boolean(live), itemAnswered: Boolean(item && item.classList.contains('is-answered')) };
+      })()`,
+      'Inbox Enter'
+    );
+    assert.ok(afterSend.answered && !afterSend.submitLeft, `Enter must send the pick and lock the card: ${JSON.stringify(afterSend)}`);
+    await evalValue(
+      `(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="wb-sess-run-1"]')?.click(); return true; })()`,
+      'leave Inbox'
+    );
+    await sleep(150);
+    const afterLeave = await evalValue(
+      `(() => {
+        const pane = document.getElementById('ide-inbox-pane');
+        const tab = document.querySelector('#ide-editor-tabs [data-editor-tab-id="wb-sess-run-1"]');
+        return { paneHidden: Boolean(pane && pane.hidden), sessionActive: Boolean(tab && tab.classList.contains('active')), inboxTabKept: Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]')) };
+      })()`,
+      'leave Inbox state'
+    );
+    assert.ok(afterLeave.paneHidden && afterLeave.sessionActive && afterLeave.inboxTabKept, `A session tab click must end the Inbox's turn (tab kept): ${JSON.stringify(afterLeave)}`);
+
+    // (b) B13: pushed state frames patch the tree and the Inbox list in place: no innerHTML write on either
+    // container, and every row node that is still listed is the same node after the frames.
+    await seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload: fixture.cachePayload, prefs: p2Prefs });
+    await evalValue(`(() => { document.getElementById('ide-needs-you-row')?.click(); return true; })()`, 'open Inbox for frames');
+    await sleep(120);
+    await evalValue(
+      `(() => {
+        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+        const writes = { tree: 0, inbox: 0 };
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+          configurable: true,
+          get() { return desc.get.call(this); },
+          set(v) {
+            if (this.id === 'ide-sidebar-tree') writes.tree += 1;
+            if (this.id === 'ide-inbox-list') writes.inbox += 1;
+            return desc.set.call(this, v);
+          }
+        });
+        window.__p2Writes = writes;
+        let tag = 0;
+        window.__p2Tagged = new Map();
+        for (const el of document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session], #ide-inbox-list [data-inbox-select]')) {
+          tag += 1;
+          el.__p2Tag = tag;
+          window.__p2Tagged.set(el.dataset.ideOpenSession ? 'row:' + el.dataset.ideOpenSession : 'inbox:' + el.dataset.inboxSelect, tag);
+        }
+        return tag;
+      })()`,
+      'B13 instrument'
+    );
+    for (let k = 1; k <= 6; k++) {
+      await evalValue(
+        `(() => {
+          const st = window.__theoTestWs.getState();
+          const now = Date.now();
+          const run2 = st.rows.find((r) => r.id === 'wb-sess-run-2');
+          if (run2) { run2.at = now; run2.lastWorkedAt = now; run2.title = 'Phase 4 frame ${k}'; }
+          const idle = st.rows.find((r) => r.id === 'wb-sess-13');
+          if (idle) { idle.at = now - ${k} * 1000; idle.lastWorkedAt = idle.at; }
+          const inputRow = st.rows.find((r) => r.id === 'wb-sess-input');
+          if (inputRow) { inputRow.at = now - 2000; inputRow.lastWorkedAt = inputRow.at; }
+          window.__theoTestWs.renderAll();
+          return true;
+        })()`,
+        `B13 frame ${k}`
+      );
+      await sleep(100);
+    }
+    const b13 = await evalValue(
+      `(() => {
+        let kept = 0;
+        let replaced = [];
+        for (const el of document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session], #ide-inbox-list [data-inbox-select]')) {
+          const key = el.dataset.ideOpenSession ? 'row:' + el.dataset.ideOpenSession : 'inbox:' + el.dataset.inboxSelect;
+          const want = window.__p2Tagged.get(key);
+          if (!want) continue;
+          if (el.__p2Tag === want) kept += 1;
+          else replaced.push(key);
+        }
+        const titleNow = (document.querySelector('#ide-sidebar-tree [data-ide-open-session="wb-sess-run-2"] .ide-tree-title')?.textContent || '').trim();
+        return { writes: window.__p2Writes, kept, replaced, titleNow, stats: window.__theoDomPatch ? { ...window.__theoDomPatch.stats } : null };
+      })()`,
+      'B13 result'
+    );
+    assert.strictEqual(b13.writes.tree, 0, `B13 #ide-sidebar-tree innerHTML rebuilds across frames: ${b13.writes.tree}`);
+    assert.strictEqual(b13.writes.inbox, 0, `B13 Inbox list innerHTML rebuilds across frames: ${b13.writes.inbox}`);
+    assert.deepStrictEqual(b13.replaced, [], `B13 rows rebuilt instead of patched: ${b13.replaced.join(', ')}`);
+    assert.ok(b13.kept >= 10, `B13 expected the listed rows to survive the frames, kept ${b13.kept}`);
+    assert.strictEqual(b13.titleNow, 'Phase 4 frame 6', 'Frames must still reach the rows (patched title)');
+
+    // (c) A press on a session row while a state frame lands is not lost: pointer down, a frame that changes the row
+    // and the order, pointer up; the session the press started on opens.
+    await seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload: fixture.cachePayload, prefs: p2Prefs });
+    const target = await evalValue(
+      `(() => {
+        const el = document.querySelector('#ide-sidebar-tree [data-ide-open-session="wb-sess-5"] .ide-tree-title');
+        const r = el ? el.getBoundingClientRect() : null;
+        return r ? { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) } : null;
+      })()`,
+      'press target'
+    );
+    assert.ok(target, 'Row wb-sess-5 must be on screen for the press check');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.x, y: target.y }, sessionId);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: target.x, y: target.y, button: 'left', clickCount: 1 }, sessionId);
+    await evalValue(
+      `(() => {
+        const st = window.__theoTestWs.getState();
+        const now = Date.now();
+        const r5 = st.rows.find((r) => r.id === 'wb-sess-5');
+        if (r5) { r5.title = 'ISABI Client Portal Map Audit (frame)'; r5.at = now; r5.lastWorkedAt = now; r5.status = 'working'; }
+        const r2 = st.rows.find((r) => r.id === 'wb-sess-run-2');
+        if (r2) { r2.at = now + 1; r2.lastWorkedAt = now + 1; }
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`,
+      'frame during press'
+    );
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.x, y: target.y, button: 'left', clickCount: 1 }, sessionId);
+    await sleep(200);
+    const pressResult = await evalValue(
+      `JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''`,
+      'press result'
+    );
+    assert.strictEqual(pressResult, 'wb-sess-5', `A press during a pushed state frame must open the pressed session, got "${pressResult}"`);
 
     // B6 overflow shrink sub-check on 1707x930@1.5 dark: 8 long tabs shrink together cleanly
     await cdp.send(
@@ -1161,7 +1479,10 @@ async function runExperienceGate(opts = {}) {
           let badB6 = false;
           if (tabsStrip && sampleTab) {
             const fakeTab = sampleTab.cloneNode(true);
-            fakeTab.style.maxWidth = '240px';
+            // The pre-Phase-1 tab: a fixed 120 px box (B6 baseline "fixed 120 to 240 px").
+            fakeTab.style.maxWidth = '120px';
+            fakeTab.style.minWidth = '120px';
+            fakeTab.style.flex = '0 0 120px';
             const fakeTitle = fakeTab.querySelector('.ide-tab-title');
             if (fakeTitle) fakeTitle.textContent = 'Workbench Experience Audit';
             tabsStrip.appendChild(fakeTab);
@@ -1179,25 +1500,25 @@ async function runExperienceGate(opts = {}) {
     );
     assert.ok(
       plantedSelf.result.value.badB5 && plantedSelf.result.value.badB6 && plantedSelf.result.value.badB10,
-      'Planted regression self-check failed'
+      `Planted regression self-check failed: ${JSON.stringify(plantedSelf.result.value)}`
     );
 
     // Print 13-row scorecard using 1707x930@1.5 dark as primary desktop column
     const p = cellResults[0].m;
     const rowsScore = [
-      ['B1', 'Session rows visible on load', `${p.b1VisibleRows} (tree y=${p.treeStartY})`, '>= 0 (Phase 2 >= 16)'],
-      ['B2', 'Sidebar scroll containers', String(p.b2ScrollContainers), '<= 5 (Phase 2 = 1)'],
-      ['B3', 'Pending question surfaces', String(p.b3QuestionSurfaces), '<= 7 (Phase 2 <= 2)'],
-      ['B4', 'Running background task surfaces', String(p.b4BgSurfaces), '<= 6 (Phase 2 <= 2)'],
+      ['B1', 'Session rows visible on load', `${p.b1VisibleRows} / ${cellResults[2].m.b1VisibleRows} @1366`, '>= 16 / >= 10 (Phase 2 PASS)'],
+      ['B2', 'Sidebar scroll containers', String(p.b2ScrollContainers), '= 1 (Phase 2 PASS)'],
+      ['B3', 'Pending question surfaces', `${p.b3QuestionSurfaces} (${p.b3Detail.join(', ')})`, '<= 2 (Phase 2 PASS)'],
+      ['B4', 'Running background task surfaces', `${p.b4BgSurfaces} (${p.b4Parts.join(', ')})`, '<= 2 (Phase 2 PASS)'],
       ['B5', 'Unrendered markdown markers', String(p.b5BadMarkers.length), '0 (Phase 1 PASS)'],
       ['B6', '26-char tab clip px (4 tabs)', `${p.b6TabClipPx}px (${p.b6MinWidth}..${p.b6MaxWidth})`, '0px (Phase 1 PASS)'],
       ['B7', 'Text nodes < 12px', `${p.b7SmallPct}% (${p.smallTextEls}/${p.totalTextEls})`, '<= 75% (Phase 6 <= 25%)'],
       ['B8', 'Visible bordered elements', String(p.b8BorderedEls), '<= 115 (Phase 6 <= 40)'],
       ['B9', 'Always-visible turn footers', String(p.b9Footers), '<= 4 (Phase 4 = 0)'],
       ['B10', 'Unselected "Session" vs "Home" tabs', `Session=${sessionTabCount}, Home=${homeTab ? 1 : 0}`, 'Session=0, Home=1 (Phase 1 PASS)'],
-      ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '<= 6 (Phase 2 = 0)'],
+      ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '0 (Phase 2 PASS)'],
       ['B12', 'Window/install/title-prefix gaps', String(staticMetrics.windowGaps), '<= 3 (Phase 3 = 0)'],
-      ['B13', 'Static innerHTML = writes (js/)', String(staticMetrics.innerHtmlWrites), '<= 185 (Phases 2 & 5)']
+      ['B13', 'Tree/Inbox rebuilds across frames', `${b13.writes.tree + b13.writes.inbox} (static js/ writes ${staticMetrics.innerHtmlWrites})`, `0 (Phase 2 PASS); static <= ${STATIC_INNER_HTML_BUDGET}`]
     ];
 
     console.log('\n[EXPERIENCE SCORECARD] 1707x930@1.5 & 1366x768@1 (dark + light)');
@@ -1206,7 +1527,11 @@ async function runExperienceGate(opts = {}) {
     for (const [id, name, val, budget] of rowsScore) {
       console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
     }
-    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, B5/B6/B10 Phase 1 pass marks, and planted self-check verified.');
+    assert.ok(
+      staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
+      `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
+    );
+    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10) and Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame) pass marks, and planted self-check verified.');
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);
@@ -1214,7 +1539,7 @@ async function runExperienceGate(opts = {}) {
   }
 }
 
-module.exports = { runExperienceGate };
+module.exports = { runExperienceGate, buildWorkbenchFixture, startStaticServer, seedAndLoadPage, buildPageMeasurementExpr };
 
 if (require.main === module) {
   runExperienceGate({ fromCli: true }).catch((err) => {

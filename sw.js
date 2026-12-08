@@ -53,6 +53,7 @@ const CORE_SHELL = [
   './css/theo.css?v=155.14.0',
   './js/endpoints.js?v=155.14.0',
   './js/models.js?v=155.14.0',
+  './js/dom-patch.js?v=155.14.0',
   './js/transport.js?v=155.14.0',
   './js/sidebar.js?v=155.14.0',
   './js/inspector.js?v=155.14.0',

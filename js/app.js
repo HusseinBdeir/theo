@@ -10,7 +10,7 @@
     (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
   S.MOD_KEY = KEEPS_COMMAND_GLYPH ? '⌘' : 'Ctrl+';
   const registeredModules = typeof window.__theoConsumeModules === 'function' ? window.__theoConsumeModules() : [];
-  const expectedOrder = ['models', 'transport', 'sidebar', 'inspector', 'chat', 'views'];
+  const expectedOrder = ['models', 'domPatch', 'transport', 'sidebar', 'inspector', 'chat', 'views'];
   if (registeredModules.length !== expectedOrder.length || expectedOrder.some((name, idx) => registeredModules[idx]?.[0] !== name)) {
     throw new Error('THEO module load order mismatch');
   }
@@ -261,7 +261,8 @@
     // to be timed or being timed, amber when it came out slow or could not be timed. Same path as theo-hub hub.js.
     relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>'),
     quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
-    home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>')
+    home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>'),
+    inbox: uiIcon('<path d="M2.2 9.2l1.7-5a1 1 0 0 1 .95-.7h6.3a1 1 0 0 1 .95.7l1.7 5V12.5a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M2.2 9.2h3.3l.9 1.6h3.2l.9-1.6h3.3"/>')
   };
 
   function isQuotaCardCollapsed(collapseKey, acctId, multi, isActive) {
@@ -303,6 +304,7 @@
     localBootInfo: { get: () => localBootInfo, set: (v) => { localBootInfo = v; }, enumerable: true, configurable: true }
   });
   factories.models(S);
+  factories.domPatch(S);
 
   const rawCachedStore = loadJson(STORAGE_KEYS.CACHE, null);
   const cachedStore =
@@ -2105,8 +2107,17 @@
     );
   }
 
-  function computeTheoUnreadBadgeCount(items = null) {
-    const list = Array.isArray(items) ? items : loadNotifLog();
+  // opts.excludeLiveApprovals (Upgrade Plan Phase 2): the desktop sidebar's Alerts bell leaves out requests that are
+  // still waiting, because the Inbox ("Needs you") is their home; the title, phone badge and app badge keep them.
+  function computeTheoUnreadBadgeCount(items = null, opts = {}) {
+    const excludeLiveApprovals = Boolean(opts.excludeLiveApprovals);
+    const liveApprovalTags = excludeLiveApprovals
+      ? new Set((appState?.approvals || []).filter((a) => a && a.id).map((a) => `theo-app-${a.id}`))
+      : null;
+    const rawList = Array.isArray(items) ? items : loadNotifLog();
+    const list = liveApprovalTags
+      ? rawList.filter((x) => !(x && liveApprovalTags.has(String(x.tag || x.id || ''))))
+      : rawList;
     const liveRows = Array.isArray(appState?.rows) ? appState.rows : [];
     const activeChatSelectedId =
       prefs.activeTab === 'chat' && !S.isNewSessionMode?.() ? String(prefs.selectedThreadId || '') : '';
@@ -2148,7 +2159,7 @@
     }
     const checkedSet = loadCheckedNotifKeys();
     let liveExtra = 0;
-    for (const a of appState?.approvals || []) {
+    for (const a of excludeLiveApprovals ? [] : appState?.approvals || []) {
       if (!a || !a.id) continue;
       const appTag = `theo-app-${a.id}`;
       if (!seenApprovalTags.has(appTag) && !checkedSet.has(appTag)) {
@@ -2202,10 +2213,11 @@
       }
     }
 
+    const railCount = computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true });
     const railBadge = $('rail-push-badge');
     if (railBadge) {
-      if (count > 0) {
-        railBadge.textContent = count > 99 ? '99+' : String(count);
+      if (railCount > 0) {
+        railBadge.textContent = railCount > 99 ? '99+' : String(railCount);
         railBadge.hidden = false;
       } else {
         railBadge.textContent = '0';
@@ -2221,10 +2233,10 @@
     if (mobDot) mobDot.hidden = count > 0;
     const railBtn = $('rail-push-btn');
     if (railBtn) {
-      railBtn.classList.toggle('has-unread-badge', count > 0);
+      railBtn.classList.toggle('has-unread-badge', railCount > 0);
     }
     const railDot = $('rail-push-dot');
-    if (railDot) railDot.hidden = count > 0;
+    if (railDot) railDot.hidden = railCount > 0;
     const moreAlertDot = $('chat-more-alert-dot');
     if (moreAlertDot) moreAlertDot.hidden = count <= 0;
     const moreAlertsMeta = $('chat-more-alerts-meta');
@@ -3696,17 +3708,18 @@
     if (themeBtn) {
       themeBtn.textContent = prefs.theme === 'light' ? 'Dark' : 'Light';
     }
+    const palLabel =
+      prefs.theme === 'light'
+        ? 'Daylight'
+        : activePal === 'velvet'
+          ? 'Velvet'
+          : activePal === 'espresso'
+            ? 'Espresso'
+            : 'Graphite';
     const moreThemeMeta = $('chat-more-theme-meta');
-    if (moreThemeMeta) {
-      moreThemeMeta.textContent =
-        prefs.theme === 'light'
-          ? 'Daylight'
-          : activePal === 'velvet'
-            ? 'Velvet'
-            : activePal === 'espresso'
-              ? 'Espresso'
-              : 'Graphite';
-    }
+    if (moreThemeMeta) moreThemeMeta.textContent = palLabel;
+    const settingsThemeMeta = $('settings-appearance-meta');
+    if (settingsThemeMeta) settingsThemeMeta.textContent = palLabel;
     const soundBtn = $('btn-sound-toggle');
     if (soundBtn) {
       const on = prefs.sound !== false;
@@ -4424,6 +4437,13 @@
       ) {
         palPop.hidden = true;
         $('btn-palette-picker')?.setAttribute('aria-expanded', 'false');
+      }
+      if (
+        !e.target?.closest?.('.ide-status-popover') &&
+        !e.target?.closest?.('[data-status-pop]') &&
+        !e.target?.closest?.('#ide-context-menu')
+      ) {
+        S.closeStatusPopovers?.();
       }
       const sessFilterPop = $('sess-filter-popover');
       if (
@@ -5272,8 +5292,8 @@
               const pCls = sp.isActive ? ' active' : '';
               const checkSvg = sp.isActive ? `<span class="ctx-menu-tab-check">${S.UI_ICONS.check}</span>` : '';
               const subFolder = sp.folder ? `<span class="ctx-menu-tab-sub">${esc(sp.folder)}</span>` : '';
-              return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${esc(sp.id)}" data-session-prov="${esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${sp.provKey === 'home' ? S.UI_ICONS.home : S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${esc(sp.rawTitle)}</span>${subFolder}</span></button>${
-                !sp.isDraft && !sp.isHome
+              return `<div class="ctx-menu-tab-row${pCls}"><button type="button" class="ctx-menu-item ctx-menu-tab-jump" data-ctx-tab-jump="${esc(sp.id)}" data-session-prov="${esc(sp.provKey)}">${checkSvg}<span class="ctx-menu-label"><span class="prov-glyph">${sp.provKey === 'home' ? S.UI_ICONS.home : sp.provKey === 'inbox' ? S.UI_ICONS.inbox : S.PROVIDER_ICONS[sp.provKey]}</span><span class="ctx-menu-tab-title">${esc(sp.rawTitle)}</span>${subFolder}</span></button>${
+                (!sp.isDraft && !sp.isHome) || sp.isInbox
                   ? `<button type="button" class="ide-tab-close ctx-menu-tab-close" data-ctx-tab-close="${esc(sp.id)}" aria-label="Close ${esc(sp.rawTitle)}">${S.UI_ICONS.close}</button>`
                   : ''
               }</div>`;
@@ -5303,9 +5323,13 @@
         const tid = ctxTabJumpBtn.dataset.ctxTabJump || '';
         const prov = ctxTabJumpBtn.dataset.sessionProv || '';
         S.closeIdeContextMenu();
-        if (tid === '__home__') {
+        if (tid === '__inbox__') {
+          S.openInbox();
+        } else if (tid === '__home__') {
+          S.deactivateInbox();
           openHomeTab();
         } else if (tid && tid !== '__new__') {
+          S.deactivateInbox();
           recentResumeUntil = 0;
           S.ensureEditorTabOpen(tid);
           recordFreqUsage('threads', tid);
@@ -5320,6 +5344,8 @@
         }
         return;
       }
+      // Upgrade Plan Phase 2: Needs-you row, Inbox list, status-bar counts, sidebar account rows (js/sidebar.js)
+      if (S.handleSidebarNavigatorClick?.(e)) return;
       const pinBgPillBtn = e.target.closest('[data-pin-bg-session]');
       if (pinBgPillBtn) {
         e.preventDefault();
@@ -5352,10 +5378,9 @@
           } else {
             prefs.pinnedBgSessionId = prefs.pinnedBgSessionId === sid ? '' : sid;
             saveJson(STORAGE_KEYS.PREFS, prefs);
-            const secBg = $('ide-sec-bgtasks');
-            if (secBg) secBg.open = true;
             S.renderIdeSidebar();
-            secBg?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            // The row's pill narrows the status-bar task list to this session and opens it.
+            S.toggleStatusPopover('bgtasks', true);
           }
         }
         return;
@@ -5372,13 +5397,26 @@
       if (editorTabEl && editorTabEl.dataset.editorTabId) {
         if (e.target.isContentEditable) return;
         const tid = editorTabEl.dataset.editorTabId;
-        if (tid === '__new__') return;
+        if (tid === '__inbox__') {
+          if (!S.isInboxActive() || prefs.activeTab !== 'chat') S.openInbox();
+          return;
+        }
+        // A click on another tab ends the Inbox's turn as the shown editor (Upgrade Plan Phase 2).
+        const leftInbox = S.deactivateInbox();
+        if (tid === '__new__') {
+          if (leftInbox) S.renderChatView(false);
+          return;
+        }
         if (tid === '__home__') {
-          if (S.isNewSessionMode() || prefs.selectedThreadId !== '__home__' || prefs.activeTab !== 'chat') openHomeTab();
+          if (leftInbox || S.isNewSessionMode() || prefs.selectedThreadId !== '__home__' || prefs.activeTab !== 'chat') openHomeTab();
           return;
         }
         if (!S.isNewSessionMode() && prefs.selectedThreadId === tid && prefs.activeTab === 'chat') {
           markNotificationsCheckedForSession(tid);
+          if (leftInbox) {
+            S.renderChatView(false);
+            S.renderIdeSidebar();
+          }
           return;
         }
         recentResumeUntil = 0;
@@ -5487,6 +5525,10 @@
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
+        // Opening a session (from the tree, the Inbox or a status-bar list) ends the Inbox's turn as the shown
+        // editor and closes the status-bar popovers (Upgrade Plan Phase 2).
+        S.deactivateInbox();
+        S.closeStatusPopovers?.();
         const effPid = S.getEffectiveParentId?.(sid);
         if (effPid) {
           if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
@@ -5786,6 +5828,10 @@
         const act = acctMenuAct.dataset.acctMenuAct;
         const accountId = acctMenuAct.dataset.accountId || '';
         const provider = acctMenuAct.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        if (act === 'claude-mode') {
+          await setFleetClaudeModeRemote(acctMenuAct.dataset.claudeMode || '');
+          return;
+        }
         if (act === 'switch' && accountId) {
           const provList = appState?.providers?.[provider]?.accounts;
           if (Array.isArray(provList)) {
@@ -7926,6 +7972,8 @@
           return;
         }
       }
+      // Upgrade Plan Phase 2: Escape closes a status-bar popover; Inbox keys (js/sidebar.js handleInboxKeydown)
+      if (S.handleInboxKeydown?.(e)) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         S.openCommandPalette();
@@ -7995,11 +8043,16 @@
           const idxNum = Number(e.key);
           const targetIdx = idxNum === 9 ? specs.length - 1 : Math.min(specs.length - 1, idxNum - 1);
           const pick = specs[targetIdx];
-          if (pick && pick.id === '__home__') {
+          if (pick && pick.id === '__inbox__') {
             e.preventDefault();
+            S.openInbox();
+          } else if (pick && pick.id === '__home__') {
+            e.preventDefault();
+            S.deactivateInbox();
             openHomeTab();
           } else if (pick && pick.id && pick.id !== '__new__') {
             e.preventDefault();
+            S.deactivateInbox();
             recentResumeUntil = 0;
             S.ensureEditorTabOpen(pick.id);
             assignSelectedThreadPrefs(pick.id);
@@ -8034,7 +8087,8 @@
             ($('acct-details-modal') && !$('acct-details-modal').hidden)
         );
         const dock = $('chat-question-dock');
-        if (!inField && !anyModalOpen && dock && !dock.hidden && getComputedStyle(dock).display !== 'none') {
+        // A dock behind the Inbox (an ancestor hides it) never takes a digit
+        if (!inField && !anyModalOpen && dock && !dock.hidden && !S.isInboxActive?.() && dock.getClientRects().length > 0) {
           const optBtns = dock.querySelectorAll('[data-q-opt-toggle]');
           const targetOpt = optBtns[Number(e.key) - 1];
           if (targetOpt) {
@@ -8553,16 +8607,17 @@
     });
   }
 
-  // The sidebar's Account and Tasks sections stay collapsed or open the way the viewer left them,
-  // as they do in the VS Code sidebar. Questions always opens: it only appears when one is waiting.
+  // The sidebar's Account section stays collapsed or open the way the viewer left it, as it does in the VS Code
+  // sidebar. Since Upgrade Plan Phase 2 tasks and the release line are status-bar popovers and questions live in
+  // the Inbox, so Account & Usage is the one collapsible section left.
   function restoreSidebarSections() {
     const readMap = () =>
       prefs.sideSectionsClosed && typeof prefs.sideSectionsClosed === 'object' && !Array.isArray(prefs.sideSectionsClosed)
         ? prefs.sideSectionsClosed
         : {};
-    for (const id of ['ide-sec-accounts', 'ide-sec-bgtasks', 'ide-sec-release']) {
+    for (const id of ['ide-sec-accounts']) {
       const el = $(id);
-      if (!el) continue;
+      if (!el || el.tagName !== 'DETAILS') continue;
       if (readMap()[id] === true) el.open = false;
       el.addEventListener('toggle', () => {
         const map = readMap();

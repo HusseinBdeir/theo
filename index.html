@@ -201,48 +201,15 @@
         <!-- Exception-only Host Health Stack (VS Code Hub Parity: Setup, Hold, Reload, Patch Notices) -->
         <div class="ide-host-health-stack" id="ide-host-health-stack" hidden></div>
 
-        <!-- Live Approvals Strip inside Sidebar when Waiting -->
-        <div class="ide-side-approvals" id="ide-sidebar-approvals" hidden></div>
-
-        <!-- Collapsible Interactive Questions Section (VS Code Hub Parity) -->
-        <details class="ide-side-section ide-sec-questions" id="ide-sec-questions" open hidden>
-          <summary class="ide-side-summary">
-            <span class="ide-side-summary-left">
-              <span class="ide-chevron" aria-hidden="true"><svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6L8 9.5L11.5 6"/></svg></span>
-              <span>QUESTIONS</span>
-              <span class="ide-side-count amber tabular" id="ide-questions-count">0</span>
-            </span>
-          </summary>
-          <div class="ide-questions-body" id="ide-sidebar-questions"></div>
-        </details>
-
-        <!-- Collapsible Side Agents & Background Tasks Section (VS Code Hub Parity) -->
-        <details class="ide-side-section ide-sec-bgtasks" id="ide-sec-bgtasks" open hidden>
-          <summary class="ide-side-summary">
-            <span class="ide-side-summary-left">
-              <span class="ide-chevron" aria-hidden="true"><svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6L8 9.5L11.5 6"/></svg></span>
-              <span id="ide-bgtasks-heading">BACKGROUND TASKS</span>
-              <span class="ide-side-count emerald tabular" id="ide-bgtasks-count">0</span>
-            </span>
-            <span class="ide-side-summary-right">
-              <span class="ide-link-pill" id="ide-bgtasks-unpin" role="button" tabindex="0" data-bg-side-act="unpin" hidden>All</span>
-              <span class="ide-link-pill danger" id="ide-bgtasks-stop-all" role="button" tabindex="0" data-bg-side-act="stop-all" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg><span>Stop all</span></span>
-            </span>
-          </summary>
-          <div class="ide-bgtasks-body" id="ide-sidebar-bgtasks"></div>
-        </details>
-
-        <!-- Collapsible ISABI Release Line Section (VS Code Hub Parity): who is in line and in what place -->
-        <details class="ide-side-section ide-sec-release" id="ide-sec-release" open hidden>
-          <summary class="ide-side-summary">
-            <span class="ide-side-summary-left">
-              <span class="ide-chevron" aria-hidden="true"><svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6L8 9.5L11.5 6"/></svg></span>
-              <span>RELEASE LINE</span>
-              <span class="ide-side-count tabular" id="ide-release-count">0</span>
-            </span>
-          </summary>
-          <div class="ide-bgtasks-body ide-rl-body" id="ide-sidebar-release"></div>
-        </details>
+        <!-- Needs you: every question, approval and waiting session across sessions and PCs; opens the Inbox tab -->
+        <button type="button" class="ide-needs-you-row" id="ide-needs-you-row" data-open-inbox="1" aria-label="Needs you: open the Inbox" hidden>
+          <span class="ide-needs-you-dot" aria-hidden="true"></span>
+          <span class="ide-needs-you-lbl">Needs you</span>
+          <span class="ide-needs-you-sep" aria-hidden="true">·</span>
+          <span class="ide-needs-you-cnt tabular" id="ide-needs-you-count">0</span>
+          <span class="ide-needs-you-peek" id="ide-needs-you-peek"></span>
+          <svg class="ui-icon ide-needs-you-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.5L9.5 8L6 11.5"/></svg>
+        </button>
 
         <!-- Session Manager Tree (VS Code Hub Parity) -->
         <div class="ide-side-sessions">
@@ -313,34 +280,43 @@
           <div class="ide-session-tree" id="ide-sidebar-tree"></div>
         </div>
 
-        <footer class="ide-sidebar-footer" id="ide-sidebar-footer" aria-label="Sidebar Quick Actions">
-          <a class="icon-btn ide-foot-btn" id="rail-vault-btn" href="https://memory.husseinbdeir.workers.dev/" target="_blank" rel="noopener external" data-micro-tip="Memory Vault" aria-label="Open THEO Memory Vault" style="text-decoration:none">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H8l1.6 1.5h5.9A1.5 1.5 0 0 1 17 7v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/><path d="M7 10.5h6M7 13h4"/></svg>
-            <span class="ide-foot-lbl">Vault</span>
-          </a>
-          <button type="button" class="icon-btn ide-foot-btn" id="rail-workspaces-btn" data-sidebar-nav="workspaces" data-micro-tip="Repos &amp; Git" aria-label="Repos and Git">
-            <svg viewBox="0 0 20 20"><circle cx="6" cy="5.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="14.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="14" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 7.5v5M8 5.5h3a3 3 0 0 1 3 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <span class="nav-badge steel tabular" id="badge-workspaces" hidden>0</span>
-            <span class="ide-foot-lbl">Repos</span>
-          </button>
-          <button type="button" class="icon-btn ide-foot-btn" id="rail-fleet-btn" data-open-conn-modal="1" data-micro-tip="Fleet &amp; Pairing" aria-label="Fleet and Device Pairing">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="10" height="7.5" rx="1.4"/><path d="M5 14.5h5"/><rect x="13.5" y="7" width="4.2" height="8.5" rx="1"/></svg>
-            <span class="ide-foot-lbl">Fleet</span>
-          </button>
-          <button type="button" class="icon-btn ide-foot-btn" id="rail-push-btn" data-push-act="header-bell" data-micro-tip="Notifications" aria-label="Notifications and Web Push Alerts" style="position:relative">
-            <svg viewBox="0 0 20 20"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.8c0 .7-.25 1.38-.7 1.9L3.8 13.4h12.4l-1-1.2a3 3 0 0 1-.7-1.9V7.5A4.5 4.5 0 0 0 10 3zm-1.8 12.2a1.8 1.8 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="conn-dot" id="rail-push-dot" style="position:absolute;top:4px;right:4px;width:6px;height:6px;box-shadow:none"></span>
-            <span class="push-count-badge tabular" id="rail-push-badge" hidden>0</span>
-            <span class="ide-foot-lbl">Alerts</span>
-          </button>
-          <button type="button" class="icon-btn ide-foot-btn" id="open-cmd-palette" data-micro-tip="Command Palette (⌘K)" aria-label="Open Command Palette">
-            <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12.5 12.5L16.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <span class="ide-foot-lbl">Search</span>
-          </button>
-          <button type="button" class="icon-btn ide-foot-btn" id="btn-palette-picker" data-palette-open="1" data-micro-tip="Theme &amp; Palette" aria-label="Choose Appearance Theme and Palette" aria-expanded="false">
-            <svg viewBox="0 0 20 20"><path d="M10 2.8a7.2 7.2 0 1 0 0 14.4 1.6 1.6 0 0 0 1.6-1.6c0-.4-.15-.78-.4-1.06a1.5 1.5 0 0 1 1.12-2.54h1.28a3.6 3.6 0 0 0 3.6-3.6C17.2 5.2 13.98 2.8 10 2.8z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><circle cx="6.8" cy="8.2" r="1" fill="currentColor"/><circle cx="9.8" cy="6.4" r="1" fill="currentColor"/><circle cx="13" cy="8.2" r="1" fill="currentColor"/></svg>
-            <span class="ide-foot-lbl">Theme</span>
-          </button>
+        <!-- 26 px status bar (Upgrade Plan Phase 2): background tasks and the release line as counts (a click opens the
+             list), then icon buttons with the custom hover card. Theme lives in Settings and Ctrl+K. -->
+        <footer class="ide-sidebar-footer ide-status-bar" id="ide-sidebar-footer" aria-label="Status bar">
+          <div class="ide-status-left">
+            <button type="button" class="ide-status-item" id="ide-status-bgtasks" data-status-pop="bgtasks" aria-haspopup="dialog" aria-expanded="false" aria-controls="ide-sec-bgtasks" data-micro-tip="Background tasks" hidden>
+              <span class="ide-status-live-dot" aria-hidden="true"></span>
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8"/><path d="M4.6 6.2l2.2 1.8-2.2 1.8M8.4 10h3"/></svg>
+              <span class="ide-status-cnt tabular">0</span>
+            </button>
+            <button type="button" class="ide-status-item" id="ide-status-release" data-status-pop="release" aria-haspopup="dialog" aria-expanded="false" aria-controls="ide-sec-release" data-micro-tip="Release line" hidden>
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.5V3.2M4.4 6.6L8 3l3.6 3.6"/><path d="M3 13.5h10"/></svg>
+              <span class="ide-status-cnt tabular">0</span>
+            </button>
+          </div>
+          <div class="ide-status-right">
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-push-btn" data-push-act="header-bell" data-micro-tip="Alerts and notifications" aria-label="Notifications and Web Push Alerts">
+              <svg viewBox="0 0 20 20"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.8c0 .7-.25 1.38-.7 1.9L3.8 13.4h12.4l-1-1.2a3 3 0 0 1-.7-1.9V7.5A4.5 4.5 0 0 0 10 3zm-1.8 12.2a1.8 1.8 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="conn-dot" id="rail-push-dot"></span>
+              <span class="push-count-badge tabular" id="rail-push-badge" hidden>0</span>
+            </button>
+            <a class="icon-btn ide-foot-btn ide-status-icon" id="rail-vault-btn" href="https://memory.husseinbdeir.workers.dev/" target="_blank" rel="noopener external" data-micro-tip="Memory Vault" aria-label="Open THEO Memory Vault">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H8l1.6 1.5h5.9A1.5 1.5 0 0 1 17 7v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/><path d="M7 10.5h6M7 13h4"/></svg>
+            </a>
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-workspaces-btn" data-sidebar-nav="workspaces" data-micro-tip="Repos and Git" aria-label="Repos and Git">
+              <svg viewBox="0 0 20 20"><circle cx="6" cy="5.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="14.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="14" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 7.5v5M8 5.5h3a3 3 0 0 1 3 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span class="nav-badge steel tabular" id="badge-workspaces" hidden>0</span>
+            </button>
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-fleet-btn" data-open-conn-modal="1" data-micro-tip="Fleet and pairing" aria-label="Fleet and Device Pairing">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="10" height="7.5" rx="1.4"/><path d="M5 14.5h5"/><rect x="13.5" y="7" width="4.2" height="8.5" rx="1"/></svg>
+            </button>
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="open-cmd-palette" data-micro-tip="Search and commands (⌘K)" aria-label="Open Command Palette">
+              <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12.5 12.5L16.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-settings-btn" data-sidebar-nav="analytics" data-micro-tip="Settings, theme and usage" aria-label="Open Settings">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.4"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4"/></svg>
+            </button>
+          </div>
         </footer>
       </div>
     </aside>
@@ -861,6 +837,19 @@
               <div class="ide-inspector-body" id="ide-inspector-body"></div>
             </aside>
           </div>
+
+          <!-- Inbox workbench tab: every request waiting on you, across sessions and PCs (opened from "Needs you") -->
+          <section class="ide-inbox-pane" id="ide-inbox-pane" aria-label="Inbox" hidden>
+            <div class="ide-inbox-list-col">
+              <div class="ide-inbox-list-head">
+                <span class="ide-inbox-list-title">Inbox</span>
+                <span class="ide-inbox-count tabular" id="ide-inbox-count">0 waiting</span>
+              </div>
+              <div class="ide-inbox-list" id="ide-inbox-list" role="listbox" tabindex="0" aria-label="Requests waiting on you"></div>
+              <div class="ide-inbox-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd><span>move</span><kbd>1</kbd><span>to</span><kbd>9</kbd><span>pick</span><kbd>Enter</kbd><span>send</span></div>
+            </div>
+            <div class="ide-inbox-detail" id="ide-inbox-detail" aria-live="polite"></div>
+          </section>
         </section>
 
         <!-- VIEW 4: WORKSPACES & GIT INSPECTOR -->
@@ -908,6 +897,17 @@
                 <button type="button" class="seg-btn" data-tel-prov="antigravity">Antigravity</button>
                 <button type="button" class="seg-btn" data-tel-prov="claude">Claude Code</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Appearance (desktop; Upgrade Plan Phase 2 moved Theme out of the sidebar footer). Also on Ctrl+K. -->
+          <div class="section-block settings-appearance-block desktop-only-block" id="settings-appearance">
+            <div class="settings-appearance-row">
+              <span class="settings-appearance-copy">
+                <span class="settings-appearance-title">Theme &amp; palette</span>
+                <span class="settings-appearance-sub" id="settings-appearance-meta">Graphite</span>
+              </span>
+              <button type="button" class="btn-ghost-sm" id="btn-palette-picker" data-palette-open="1" aria-label="Choose Appearance Theme and Palette" aria-expanded="false">Change</button>
             </div>
           </div>
 
@@ -1090,6 +1090,27 @@
   </div>
 
   <!-- Sidebar Session Rich Hover Preview Card (Zero native [title] tooltips) -->
+  <!-- Status-bar popovers (Upgrade Plan Phase 2): the background-task list and the ISABI release line, opened from
+       their counts in the sidebar status bar -->
+  <div class="ide-status-popover ide-sec-bgtasks" id="ide-sec-bgtasks" role="dialog" aria-label="Background tasks" hidden>
+    <div class="ide-status-pop-head">
+      <span class="ide-status-pop-title" id="ide-bgtasks-heading">BACKGROUND TASKS</span>
+      <span class="ide-side-count emerald tabular" id="ide-bgtasks-count">0</span>
+      <span class="ide-status-pop-acts">
+        <span class="ide-link-pill" id="ide-bgtasks-unpin" role="button" tabindex="0" data-bg-side-act="unpin" hidden>All</span>
+        <span class="ide-link-pill danger" id="ide-bgtasks-stop-all" role="button" tabindex="0" data-bg-side-act="stop-all" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg><span>Stop all</span></span>
+      </span>
+    </div>
+    <div class="ide-bgtasks-body" id="ide-sidebar-bgtasks"></div>
+  </div>
+  <div class="ide-status-popover ide-sec-release" id="ide-sec-release" role="dialog" aria-label="Release line" hidden>
+    <div class="ide-status-pop-head">
+      <span class="ide-status-pop-title">RELEASE LINE</span>
+      <span class="ide-side-count tabular" id="ide-release-count">0</span>
+    </div>
+    <div class="ide-bgtasks-body ide-rl-body" id="ide-sidebar-release"></div>
+  </div>
+
   <div class="ide-hover-card" id="ide-hover-card" aria-hidden="true" hidden></div>
 
   <!-- Background-task pill hover card: what a session's live task is doing (desktop pointer only) -->
@@ -1121,6 +1142,7 @@
 
   <script src="js/endpoints.js?v=155.14.0"></script>
   <script src="js/models.js?v=155.14.0"></script>
+  <script src="js/dom-patch.js?v=155.14.0"></script>
   <script src="js/transport.js?v=155.14.0"></script>
   <script src="js/sidebar.js?v=155.14.0"></script>
   <script src="js/inspector.js?v=155.14.0"></script>

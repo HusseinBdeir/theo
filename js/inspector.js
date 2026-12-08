@@ -1613,6 +1613,10 @@
     }
     if (pillBadge) {
       const badgeNum = runningCount > 0 ? runningCount : allTasks.length > 0 ? allTasks.length : mergedFiles.length;
+      // Upgrade Plan Phase 2: a task count here repeats the sidebar status bar's, so on desktop it hides while the
+      // sidebar is shown (css: #inspector-pill-count[data-count-kind="tasks"]); a file count stays.
+      const countKind = runningCount > 0 || allTasks.length > 0 ? 'tasks' : 'files';
+      if (pillBadge.dataset.countKind !== countKind) pillBadge.dataset.countKind = countKind;
       if (badgeNum > 0) {
         pillBadge.hidden = false;
         pillBadge.textContent = String(badgeNum);

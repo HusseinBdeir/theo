@@ -191,6 +191,10 @@
   function closeEditorTab(tid) {
     const clean = String(tid || '').trim();
     if (!clean || clean === '__home__') return;
+    if (clean === '__inbox__') {
+      closeInbox();
+      return;
+    }
     if (clean === '__new__') {
       exitNewSessionModeToReply('', { allowResurrectClosed: false });
       renderIdeSidebar();
@@ -288,10 +292,12 @@
     });
 
     const newDraftProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+    const inboxActive = syncInboxView();
+    const sessionTabActive = (id) => !isNewDraft && id === curTid;
     const tabSpecs = renderList.map((id) => {
       const r = rowById.get(id) || S.threadsCache[id] || { id, title: 'Untitled Session', provider: 'antigravity' };
       const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
-      const isActive = !isNewDraft && id === curTid;
+      const isActive = sessionTabActive(id) && !inboxActive;
       const isRunningNow = S.isSessionActivelyRunning(id);
       const qCnt = getSessionPendingQuestionCount(r);
       const stCls = isRunningNow
@@ -320,12 +326,12 @@
         closeLabel: `Close ${rawTitle}`
       };
     });
-    if (!isNewDraft && (curTid === '__home__' || !curTid || !tabSpecs.some((s) => s.isActive))) {
+    if (!isNewDraft && (curTid === '__home__' || !curTid || !renderList.some((id) => sessionTabActive(id)))) {
       tabSpecs.unshift({
         id: '__home__',
         isHome: true,
         isDraft: true,
-        isActive: true,
+        isActive: !inboxActive,
         unread: false,
         provKey: 'home',
         stCls: '',
@@ -336,12 +342,30 @@
         closeLabel: ''
       });
     }
+    // Upgrade Plan Phase 2: the Inbox tab leads the strip while it is open (desktop widths, where it can show).
+    if (S.prefs.inboxOpen && inboxFitsWidth()) {
+      tabSpecs.unshift({
+        id: '__inbox__',
+        isHome: false,
+        isInbox: true,
+        isDraft: true,
+        isActive: inboxActive,
+        unread: false,
+        provKey: 'inbox',
+        stCls: '',
+        rawTitle: 'Inbox',
+        folder: '',
+        qCnt: 0,
+        bgInfo: null,
+        closeLabel: 'Close Inbox'
+      });
+    }
     if (isNewDraft) {
       tabSpecs.push({
         id: '__new__',
         isHome: false,
         isDraft: true,
-        isActive: true,
+        isActive: !inboxActive,
         unread: false,
         provKey: newDraftProv,
         stCls: '',
@@ -395,7 +419,7 @@
         tabEl.append(provEl, titleEl, closeBtn);
       }
 
-      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}`;
+      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}${spec.isInbox ? ' is-inbox' : ''}`;
       if (tabEl.className !== nextCls) tabEl.className = nextCls;
       const nextAriaSel = spec.isActive ? 'true' : 'false';
       if (tabEl.getAttribute('aria-selected') !== nextAriaSel) tabEl.setAttribute('aria-selected', nextAriaSel);
@@ -418,12 +442,15 @@
       const provEl = tabEl.querySelector(':scope > .prov-glyph');
       if (provEl && provEl.dataset.provKey !== spec.provKey) {
         provEl.dataset.provKey = spec.provKey;
-        provEl.innerHTML = spec.provKey === 'home' ? S.UI_ICONS.home : S.PROVIDER_ICONS[spec.provKey];
+        S.domPatch.setHtml(
+          provEl,
+          spec.provKey === 'home' ? S.UI_ICONS.home : spec.provKey === 'inbox' ? S.UI_ICONS.inbox : S.PROVIDER_ICONS[spec.provKey]
+        );
       }
 
       const titleEl = tabEl.querySelector(':scope > .ide-tab-title');
       let draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
-      if (!spec.isHome && hasSessionDraft(spec.id)) {
+      if (!spec.isHome && !spec.isInbox && hasSessionDraft(spec.id)) {
         if (!draftMarkEl) {
           tabEl.insertAdjacentHTML('afterbegin', renderDraftMarkHtml());
           draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
@@ -439,24 +466,11 @@
         titleEl.textContent = spec.rawTitle;
       }
 
-      let badgesEl = tabEl.querySelector(':scope > .ide-tab-badges');
+      // Upgrade Plan Phase 2: a tab carries its session's light only; question and task counts live in the Inbox
+      // and the status bar (each fact has one home plus at most one count elsewhere).
+      tabEl.querySelector(':scope > .ide-tab-badges')?.remove();
       const closeBtn = tabEl.querySelector(':scope > .ide-tab-close');
-      const badgeSig = `${spec.qCnt}|${bgInfoSig(spec.bgInfo)}`;
-      if (badgeSig === '0|') {
-        if (badgesEl) badgesEl.remove();
-      } else {
-        if (!badgesEl) {
-          badgesEl = document.createElement('span');
-          badgesEl.className = 'ide-tab-badges';
-          tabEl.insertBefore(badgesEl, closeBtn || null);
-        }
-        if (badgesEl.dataset.slotSig !== badgeSig) {
-          badgesEl.dataset.slotSig = badgeSig;
-          badgesEl.innerHTML =
-            (spec.qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${spec.qCnt}</span></span>` : '') +
-            (spec.bgInfo ? renderBgRowPillHtml(spec.id, spec.bgInfo) : '');
-        }
-      }
+
       if (closeBtn) {
         if (closeBtn.dataset.closeEditorTab !== spec.id) closeBtn.dataset.closeEditorTab = spec.id;
         if (closeBtn.getAttribute('aria-label') !== spec.closeLabel) {
@@ -524,6 +538,12 @@
     const sid = String(r.id || '').trim();
     const overrideWorkMs = sid ? Number(pendingRowOverrides.get(sid)?.lastWorkedAt || 0) : 0;
     return Math.max(Number(r.at || 0), Number(r.lastWorkedAt || 0), overrideWorkMs);
+  }
+
+  // "Weekly Ledger" -> "Weekly": an end check and trimEnd, never a backtracking \s* scan of a host-supplied label.
+  function stripLedgerSuffix(label) {
+    const s = String(label || '');
+    return s.length >= 6 && s.slice(-6).toLowerCase() === 'ledger' ? s.slice(0, -6).trimEnd() : s;
   }
 
   function shortSidebarAge(ts) {
@@ -1751,6 +1771,16 @@
     const signedInCount = ordered.filter((x) => x.provKey === prov && S.isSignedInQuotaCard(x.acct)).length;
     const canUp = ordered.length > 1 && idx > 0;
     const canDown = ordered.length > 1 && idx < ordered.length - 1;
+    // Upgrade Plan Phase 2: the account row's menu keeps the fleet Claude mode (Bypass / Auto / Plan) one click away
+    // now that the row is compact; the composer's mode pill stays the other way in.
+    const curClaudeMode = prov === 'claude' ? String(S.getEffectiveClaudePermissionMode?.() || '') : '';
+    const claudeModeItemsHtml =
+      prov === 'claude' && Array.isArray(S.CLAUDE_PERM_MODES)
+        ? `<div class="ctx-menu-sep" role="separator"></div>${S.CLAUDE_PERM_MODES.map((m) => {
+            const on = m.id === curClaudeMode;
+            return `<button type="button" class="ctx-menu-item${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-acct-menu-act="claude-mode" data-claude-mode="${S.esc(m.id)}" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${on ? S.UI_ICONS.check || '✓' : ''}</span><span>Claude mode: ${S.esc(m.label)}</span></span></button>`;
+          }).join('')}<div class="ctx-menu-sep" role="separator"></div>`
+        : '';
     menuEl.innerHTML = `
       ${
         !isActive
@@ -1765,6 +1795,7 @@
       </button>
       ${canUp ? `<button type="button" class="ctx-menu-item" data-account-move="up" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowUp}</span><span>Move Up</span></span></button>` : ''}
       ${canDown ? `<button type="button" class="ctx-menu-item" data-account-move="down" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowDown}</span><span>Move Down</span></span></button>` : ''}
+      ${claudeModeItemsHtml}
       <button type="button" class="ctx-menu-item" data-acct-menu-act="refresh" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
         <span>Refresh Quotas</span>
       </button>
@@ -1838,7 +1869,7 @@
   }
 
   function openEditorTabContextMenu(tabId, clientX, clientY) {
-    if (S.isPinLocked() || !tabId || tabId === '__new__' || tabId === '__home__') return;
+    if (S.isPinLocked() || !tabId || tabId === '__new__' || tabId === '__home__' || tabId === '__inbox__') return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
     S.hideIdeMicroTip();
@@ -1884,7 +1915,7 @@
 
   function closeOtherEditorTabs(keepId) {
     const cleanKeep = String(keepId || '').trim();
-    if (!cleanKeep || cleanKeep === '__new__' || cleanKeep === '__home__') return;
+    if (!cleanKeep || cleanKeep === '__new__' || cleanKeep === '__home__' || cleanKeep === '__inbox__') return;
     const curTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
     const victims = curTabs.filter((id) => id && id !== cleanKeep && id !== '__new__');
     if (!victims.length) {
@@ -2193,9 +2224,15 @@
       const frozenKidIds = freezeOrder ? ideFrozenKidOrderByParent.get(root.id) : null;
       if (frozenKidIds && frozenKidIds.length > 0) {
         const fRank = new Map(frozenKidIds.map((id, i) => [id, i]));
+        // A draft child adopted by its real id keeps the draft's frozen place (no jump under a press)
+        const kidRank = (id) => {
+          if (fRank.has(id)) return fRank.get(id);
+          const draftId = draftAliasByRealId.get(id);
+          return draftId && fRank.has(draftId) ? fRank.get(draftId) : Number.MAX_SAFE_INTEGER;
+        };
         sortedKids = [...kids].sort((a, b) => {
-          const ai = fRank.has(a.id) ? fRank.get(a.id) : Number.MAX_SAFE_INTEGER;
-          const bi = fRank.has(b.id) ? fRank.get(b.id) : Number.MAX_SAFE_INTEGER;
+          const ai = kidRank(a.id);
+          const bi = kidRank(b.id);
           return ai !== bi ? ai - bi : compareLinkedChildRows(a, b);
         });
       } else {
@@ -3124,10 +3161,14 @@
       return rows;
     }
     const byId = new Map(rows.map((r) => [r.id, r]));
+    // A draft row adopted by its real id keeps the draft's frozen place, so it never jumps under the pointer
+    const realByDraft = new Map();
+    for (const [realId, draftId] of draftAliasByRealId) if (byId.has(realId)) realByDraft.set(draftId, realId);
     const ordered = [];
     const seen = new Set();
-    for (const id of frozenIds) {
-      if (byId.has(id) && !seen.has(id)) {
+    for (const frozenId of frozenIds) {
+      const id = byId.has(frozenId) ? frozenId : realByDraft.get(frozenId);
+      if (id && byId.has(id) && !seen.has(id)) {
         ordered.push(byId.get(id));
         seen.add(id);
       }
@@ -3374,7 +3415,7 @@
       }
       ${hasDraft ? renderDraftMarkHtml() : ''}
       ${subToggleHtml}
-      <span class="ide-tree-title">${S.esc(r.title || 'Untitled Session')}</span>
+      <span class="ide-tree-title" data-dp-key="title">${S.esc(r.title || 'Untitled Session')}</span>
       ${
         subMeta?.orphanParentTitle
           ? `<span class="ide-orphan-parent-pill" data-micro-tip="${S.esc(`Linked under ${subMeta.orphanParentTitle}`)}">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -3401,30 +3442,29 @@
           ? renderReleasePillHtml(relMark)
           : ''
       }
-      ${qCnt > 0 ? `<span class="ide-row-pill q-pill tabular">${S.UI_ICONS.question}<span>${qCnt}</span></span>` : ''}
       ${bgInfo ? renderBgRowPillHtml(r.id, bgInfo) : ''}
-      <span class="ide-tree-age tabular">${S.esc(age)}</span>
-      <span class="ide-tree-acts">
+      <span class="ide-tree-age tabular" data-dp-key="age">${S.esc(age)}</span>
+      <span class="ide-tree-acts" data-dp-key="acts">
         ${
           dotCls === 'working'
-            ? `<button type="button" class="ide-row-act stop" data-sess-act="stop" data-id="${S.esc(r.id)}" data-micro-tip="Stop session" aria-label="Stop session">${S.UI_ICONS.stop}</button>`
+            ? `<button type="button" class="ide-row-act stop" data-dp-key="act:stop" data-sess-act="stop" data-id="${S.esc(r.id)}" data-micro-tip="Stop session" aria-label="Stop session">${S.UI_ICONS.stop}</button>`
             : hasEndPill
-              ? '<span class="ide-row-act stop-slot" aria-hidden="true"></span>'
+              ? '<span class="ide-row-act stop-slot" data-dp-key="act:stop-slot" aria-hidden="true"></span>'
               : ''
         }
         ${
           isOpenTab
-            ? `<button type="button" class="ide-row-act close-tab is-extra" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
+            ? `<button type="button" class="ide-row-act close-tab is-extra" data-dp-key="act:close" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
             : ''
         }
         ${
           !isArc
-            ? `<button type="button" class="ide-row-act pin-act${isPinnedRow ? ' active' : ''}" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${isPinnedRow ? 'false' : 'true'}" data-micro-tip="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}" aria-pressed="${isPinnedRow}" aria-label="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}">${isPinnedRow ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}</button>`
+            ? `<button type="button" class="ide-row-act pin-act${isPinnedRow ? ' active' : ''}" data-dp-key="act:pin" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${isPinnedRow ? 'false' : 'true'}" data-micro-tip="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}" aria-pressed="${isPinnedRow}" aria-label="${isPinnedRow ? 'Unpin chat' : 'Pin chat'}">${isPinnedRow ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}</button>`
             : ''
         }
-        <button type="button" class="ide-row-act is-extra" data-sess-inline-rename="1" data-id="${S.esc(r.id)}" data-micro-tip="Rename session (F2)" aria-label="Rename session">${S.UI_ICONS.pencil}</button>
-        <button type="button" class="ide-row-act" data-sess-ctx-menu="${S.esc(r.id)}" data-micro-tip="Session actions" aria-label="Session actions">${S.UI_ICONS.more}</button>
-        <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
+        <button type="button" class="ide-row-act is-extra" data-dp-key="act:rename" data-sess-inline-rename="1" data-id="${S.esc(r.id)}" data-micro-tip="Rename session (F2)" aria-label="Rename session">${S.UI_ICONS.pencil}</button>
+        <button type="button" class="ide-row-act" data-dp-key="act:menu" data-sess-ctx-menu="${S.esc(r.id)}" data-micro-tip="Session actions" aria-label="Session actions">${S.UI_ICONS.more}</button>
+        <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-dp-key="act:archive" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
       </span>
     `;
   }
@@ -3445,6 +3485,7 @@
               : 'closed';
   }
 
+  let ideRowDeferSeq = 0;
   function patchIdeTreeRowNode(rowEl, r, curSelected, subMeta = null) {
     const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
     const isSelected = r.id === curSelected;
@@ -3472,8 +3513,9 @@
     const inChatCount = Number(hitGroup?.matchCount || 0);
     // A row with a pill after its title keeps the width of its hover buttons at rest (css .has-end-pill), so the
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
+    // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
     const hasEndPill = Boolean(
-      qCnt > 0 || bgInfo || relMark || limMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+      bgInfo || relMark || limMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
     );
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
@@ -3502,10 +3544,24 @@
     // The draft mark is not part of the signature: it is added or removed in place below, so a mark that appears
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
-    const sig = `${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${inChatCount}|${subSig}`;
-    if (rowEl.dataset.rowRenderSig !== sig) {
-      rowEl.dataset.rowRenderSig = sig;
-      rowEl.innerHTML = buildIdeTreeRowInnerHtml(
+    // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${inChatCount}|${subSig}`;
+    // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
+    // leaves a draft-id redraw behind.
+    if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
+    const deferKey = rowEl.__dpRowKey;
+    if (rowEl.dataset.rowRenderSig === sig) {
+      // This frame matches what the row shows: a redraw held from an earlier frame of this press is stale
+      S.domPatch.cancelDeferred(deferKey);
+    } else {
+      // Patched in place (js/dom-patch.js): the buttons and text nodes that did not change stay the same nodes, and
+      // the title, age, hover-button group and each hover button are keyed, so a frame that adds Stop or a pill never
+      // turns the pressed node into a different button. While a press is held on this row the patch waits for its
+      // release (newest frame wins), except when the row's session id itself changed (a draft adopted by its real
+      // id): its buttons must carry the real id before the click lands, and their nodes are kept by key.
+      const prevSigId = String(rowEl.dataset.rowRenderSig || '').split('|')[0];
+      const idChanged = Boolean(prevSigId) && prevSigId !== String(r.id);
+      const html = buildIdeTreeRowInnerHtml(
         r,
         provKey,
         dotCls,
@@ -3520,274 +3576,193 @@
         subMeta,
         hasEndPill
       );
+      const apply = () => {
+        rowEl.dataset.rowRenderSig = sig;
+        S.domPatch.morphInner(rowEl, html);
+        syncRowDraftMark(rowEl, hasSessionDraft(r.id));
+      };
+      if (idChanged) {
+        S.domPatch.cancelDeferred(deferKey);
+        apply();
+      } else {
+        S.domPatch.runWhenPointerFree(rowEl, deferKey, apply);
+      }
     }
     syncRowDraftMark(rowEl, hasDraft);
   }
 
+  // A draft row ("draft-new-…") whose real session id has arrived: its tree node is adopted by the real row
+  // (keyed patch alias), so a press on the row while the id changes is not lost. Set in bindDraftThreadToRealSession.
+  const draftAliasByRealId = new Map();
+
   function reconcileIdeRowsContainer(itemsEl, rows, curSelected, metaById = null) {
-    const existingById = new Map();
-    for (const child of Array.from(itemsEl.children)) {
-      const sid = child.dataset?.ideOpenSession;
-      if (child.classList?.contains('ide-tree-row') && sid) {
-        existingById.set(sid, child);
-      } else {
-        child.remove();
-      }
-    }
-    const wantIds = new Set(rows.map((r) => r.id));
-    for (const [sid, el] of existingById.entries()) {
-      if (!wantIds.has(sid)) {
-        el.remove();
-        existingById.delete(sid);
-      }
-    }
-    rows.forEach((r, idx) => {
-      let rowEl = existingById.get(r.id);
-      if (!rowEl) {
-        rowEl = document.createElement('div');
-      }
-      patchIdeTreeRowNode(rowEl, r, curSelected, metaById?.get?.(r.id) || null);
-      const curAtIdx = itemsEl.children[idx];
-      if (curAtIdx !== rowEl) {
-        itemsEl.insertBefore(rowEl, curAtIdx || null);
+    S.domPatch.patchKeyed(itemsEl, rows, {
+      key: (r) => `row:${r.id}`,
+      alias: (r) => {
+        const draftId = draftAliasByRealId.get(r.id);
+        return draftId ? `row:${draftId}` : '';
+      },
+      create: () => document.createElement('div'),
+      update: (rowEl, r) => {
+        patchIdeTreeRowNode(rowEl, r, curSelected, metaById?.get?.(r.id) || null);
       }
     });
   }
 
-  function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null) {
-    if (!groupSpecs) {
-      const sliceRows = Array.isArray(flatRows) ? flatRows : [];
-      for (const ch of Array.from(treeEl.children)) {
-        if (!ch.classList?.contains('ide-tree-group-items') || ch.dataset?.flatRoot !== '1') {
-          ch.remove();
-        }
-      }
-      if (sliceRows.length === 0) {
-        treeEl.querySelector(':scope > .ide-tree-group-items[data-flat-root="1"]')?.remove();
-        return;
-      }
-      let flatContainer = treeEl.firstElementChild;
-      if (!flatContainer || !flatContainer.classList.contains('ide-tree-group-items')) {
-        flatContainer = document.createElement('div');
-        flatContainer.className = 'ide-tree-group-items';
-        flatContainer.dataset.flatRoot = '1';
-        treeEl.appendChild(flatContainer);
-      }
-      reconcileIdeRowsContainer(flatContainer, sliceRows, curSelected, flatMetaById);
-      return;
+  const IDE_TREE_GROUP_SKELETON_HTML = `
+    <div class="ide-tree-group">
+      <div class="ide-tree-group-hdr">
+        <button type="button" class="ide-tree-group-btn" data-group-act="toggle" aria-expanded="true">
+          <span class="ide-chevron-sm"></span>
+          <span class="ide-tree-group-name"></span>
+          <span class="ide-group-work-slot"></span>
+          <span class="ide-group-input-slot"></span>
+          <span class="ide-group-unread-slot"></span>
+          <span class="ide-group-draft-slot"></span>
+          <span class="ide-group-pin-slot"></span>
+        </button>
+        <div class="ide-tree-group-acts"></div>
+        <span class="ide-group-pill tabular"></span>
+      </div>
+      <div class="ide-tree-group-items"></div>
+    </div>`;
+
+  // The tree's direct children, all drawn through one keyed patch (Upgrade Plan Phase 2, B13): group blocks
+  // (grp:<id>), the flat search/filter list (tree:flat), the empty line (tree:empty) and the transcript search band
+  // (tree:search-band). A state frame never rebuilds the container; only the nodes that changed are touched.
+  function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null, extras = {}) {
+    const DP = S.domPatch;
+    const nodes = [];
+    if (extras.emptyText) {
+      nodes.push({ key: 'tree:empty', kind: 'empty', text: extras.emptyText });
+    } else if (groupSpecs) {
+      for (const spec of groupSpecs) nodes.push({ key: `grp:${spec.key}`, kind: 'group', spec });
+    } else if (Array.isArray(flatRows) && flatRows.length > 0) {
+      nodes.push({ key: 'tree:flat', kind: 'flat' });
     }
-
-    const existingGroups = new Map();
-    for (const ch of Array.from(treeEl.children)) {
-      const gid = ch.dataset?.ideGroup;
-      if (ch.classList?.contains('ide-tree-group') && gid) {
-        existingGroups.set(gid, ch);
-      } else {
-        ch.remove();
-      }
-    }
-    const wantKeys = new Set(groupSpecs.map((s) => s.key));
-    for (const [gid, el] of existingGroups.entries()) {
-      if (!wantKeys.has(gid)) {
-        el.remove();
-        existingGroups.delete(gid);
-      }
-    }
-
-    groupSpecs.forEach((spec, gIdx) => {
-      let grpEl = existingGroups.get(spec.key);
-      if (!grpEl) {
-        grpEl = document.createElement('div');
-        grpEl.className = `ide-tree-group${spec.collapsed ? ' collapsed' : ''}`;
-        grpEl.dataset.ideGroup = spec.key;
-        grpEl.innerHTML = `
-          <div class="ide-tree-group-hdr">
-            <button type="button" class="ide-tree-group-btn" data-group-act="toggle" data-group-id="${S.esc(spec.key)}" aria-expanded="${!spec.collapsed}">
-              <span class="ide-chevron-sm"></span>
-              <span class="ide-tree-group-name"></span>
-              <span class="ide-group-work-slot"></span>
-              <span class="ide-group-input-slot"></span>
-              <span class="ide-group-unread-slot"></span>
-              <span class="ide-group-draft-slot"></span>
-              <span class="ide-group-pin-slot"></span>
-            </button>
-            <div class="ide-tree-group-acts"></div>
-            <span class="ide-group-pill tabular"></span>
-          </div>
-          <div class="ide-tree-group-items"></div>
-        `;
-      }
-      const wantGrpCls = `ide-tree-group${spec.collapsed ? ' collapsed' : ''}`;
-      if (grpEl.className !== wantGrpCls) grpEl.className = wantGrpCls;
-      if (grpEl.dataset.ideGroup !== spec.key) grpEl.dataset.ideGroup = spec.key;
-
-      const hdrEl = grpEl.querySelector(':scope > .ide-tree-group-hdr');
-      if (hdrEl) {
-        if (spec.draggable) {
-          if (hdrEl.getAttribute('draggable') !== 'true') hdrEl.setAttribute('draggable', 'true');
-        } else if (hdrEl.hasAttribute('draggable')) {
-          hdrEl.removeAttribute('draggable');
+    if (extras.searchBandHtml) nodes.push({ key: 'tree:search-band', kind: 'band', html: extras.searchBandHtml });
+    DP.patchKeyed(treeEl, nodes, {
+      key: (n) => n.key,
+      create: (n) => {
+        if (n.kind === 'group') return DP.elementFromHtml(IDE_TREE_GROUP_SKELETON_HTML);
+        const el = document.createElement('div');
+        if (n.kind === 'empty') el.className = 'ide-tree-empty';
+        if (n.kind === 'band') {
+          el.className = 'ide-search-band';
+          el.dataset.ideSearchBand = '1';
         }
-      }
-
-      const hdrBtn = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-btn');
-      if (hdrBtn) {
-        hdrBtn.setAttribute('aria-expanded', spec.collapsed ? 'false' : 'true');
-        hdrBtn.dataset.groupId = spec.key;
-        const chevEl = hdrBtn.querySelector('.ide-chevron-sm');
-        const wantChev = spec.collapsed ? S.CHEVRON_RIGHT_SVG : S.CHEVRON_DOWN_SVG;
-        if (chevEl && chevEl.dataset.chevDir !== (spec.collapsed ? 'r' : 'd')) {
-          chevEl.dataset.chevDir = spec.collapsed ? 'r' : 'd';
-          chevEl.innerHTML = wantChev;
+        if (n.kind === 'flat') {
+          el.className = 'ide-tree-group-items';
+          el.dataset.flatRoot = '1';
         }
-        const nameEl = hdrBtn.querySelector('.ide-tree-group-name');
-        if (nameEl && !(activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === spec.key)) {
-          if (nameEl.textContent !== spec.name) nameEl.textContent = spec.name;
+        return el;
+      },
+      update: (el, n) => {
+        if (n.kind === 'empty') {
+          if (el.textContent !== n.text) el.textContent = n.text;
+        } else if (n.kind === 'band') {
+          DP.setHtml(el, n.html);
+        } else if (n.kind === 'flat') {
+          reconcileIdeRowsContainer(el, flatRows, curSelected, flatMetaById);
+        } else {
+          patchIdeTreeGroupNode(el, n.spec, curSelected);
         }
-        const workSlot = hdrBtn.querySelector('.ide-group-work-slot');
-        if (workSlot) {
-          const workCnt = countCollapsedGroupWorking(spec.items, spec.collapsed, spec.key);
-          const wantWorkSig = workCnt > 0 ? String(workCnt) : '';
-          if (!wantWorkSig) {
-            if (workSlot.dataset.workSig) {
-              workSlot.dataset.workSig = '';
-              workSlot.innerHTML = '';
-            }
-          } else if (workSlot.dataset.workSig !== wantWorkSig) {
-            const workTip = workCnt === 1 ? '1 session running' : `${workCnt} sessions running`;
-            const badgeEl = workSlot.querySelector('.ide-group-work-badge');
-            if (!badgeEl) {
-              workSlot.innerHTML = `<span class="ide-group-work-badge tabular" role="img" aria-label="${workTip}" data-micro-tip="${workTip}"><span class="ide-group-work-dot" aria-hidden="true"></span><span class="ide-group-work-cnt">${workCnt}</span></span>`;
-            } else {
-              badgeEl.setAttribute('aria-label', workTip);
-              badgeEl.dataset.microTip = workTip;
-              const cntEl = badgeEl.querySelector('.ide-group-work-cnt');
-              if (cntEl) cntEl.textContent = String(workCnt);
-            }
-            workSlot.dataset.workSig = wantWorkSig;
-          }
-        }
-        const pinSlot = hdrBtn.querySelector('.ide-group-pin-slot');
-        let unreadSlot = hdrBtn.querySelector('.ide-group-unread-slot');
-        if (!unreadSlot) {
-          unreadSlot = document.createElement('span');
-          unreadSlot.className = 'ide-group-unread-slot';
-          hdrBtn.insertBefore(unreadSlot, pinSlot || null);
-        }
-        let inputSlot = hdrBtn.querySelector('.ide-group-input-slot');
-        if (!inputSlot) {
-          inputSlot = document.createElement('span');
-          inputSlot.className = 'ide-group-input-slot';
-          hdrBtn.insertBefore(inputSlot, unreadSlot || pinSlot || null);
-        }
-        const inputCnt = countCollapsedGroupNeedsInput(spec.items, spec.collapsed, spec.key);
-        const wantInputSig = inputCnt > 0 ? String(inputCnt) : '';
-        if (!wantInputSig) {
-          if (inputSlot.dataset.inputSig) {
-            inputSlot.dataset.inputSig = '';
-            inputSlot.innerHTML = '';
-          }
-        } else if (inputSlot.dataset.inputSig !== wantInputSig) {
-          const inputTip = inputCnt === 1 ? '1 session needs input' : `${inputCnt} sessions need input`;
-          const badgeEl = inputSlot.querySelector('.ide-group-input-badge');
-          if (!badgeEl) {
-            inputSlot.innerHTML = `<span class="ide-group-input-badge tabular" role="img" aria-label="${inputTip}" data-micro-tip="${inputTip}">${S.UI_ICONS.question}<span class="ide-group-input-cnt">${inputCnt}</span></span>`;
-          } else {
-            badgeEl.setAttribute('aria-label', inputTip);
-            badgeEl.dataset.microTip = inputTip;
-            const cntEl = badgeEl.querySelector('.ide-group-input-cnt');
-            if (cntEl) cntEl.textContent = String(inputCnt);
-          }
-          inputSlot.dataset.inputSig = wantInputSig;
-        }
-        const unreadCnt = countCollapsedGroupUnread(spec.items, spec.collapsed, spec.key);
-        const wantUnreadSig = unreadCnt > 0 ? String(unreadCnt) : '';
-        if (!wantUnreadSig) {
-          if (unreadSlot.dataset.unreadSig) {
-            unreadSlot.dataset.unreadSig = '';
-            unreadSlot.innerHTML = '';
-          }
-        } else if (unreadSlot.dataset.unreadSig !== wantUnreadSig) {
-          const unreadTip = unreadCnt === 1 ? '1 unread session' : `${unreadCnt} unread sessions`;
-          const badgeEl = unreadSlot.querySelector('.ide-group-unread-badge');
-          if (!badgeEl) {
-            unreadSlot.innerHTML = `<span class="ide-group-unread-badge tabular" role="img" aria-label="${unreadTip}" data-micro-tip="${unreadTip}"><span class="ide-group-unread-dot" aria-hidden="true"></span><span class="ide-group-unread-cnt">${unreadCnt}</span></span>`;
-          } else {
-            badgeEl.setAttribute('aria-label', unreadTip);
-            badgeEl.dataset.microTip = unreadTip;
-            const cntEl = badgeEl.querySelector('.ide-group-unread-cnt');
-            if (cntEl) cntEl.textContent = String(unreadCnt);
-          }
-          unreadSlot.dataset.unreadSig = wantUnreadSig;
-        }
-        // Patched in place like the unread slot: the header button is never rebuilt, so a press on it is not lost.
-        let draftSlot = hdrBtn.querySelector('.ide-group-draft-slot');
-        if (!draftSlot) {
-          draftSlot = document.createElement('span');
-          draftSlot.className = 'ide-group-draft-slot';
-          hdrBtn.insertBefore(draftSlot, pinSlot || null);
-        }
-        const draftCnt = countCollapsedGroupDrafts(spec.items, spec.collapsed, spec.key);
-        const wantDraftSig = draftCnt > 0 ? String(draftCnt) : '';
-        if (!wantDraftSig) {
-          if (draftSlot.dataset.draftSig) {
-            draftSlot.dataset.draftSig = '';
-            draftSlot.innerHTML = '';
-          }
-        } else if (draftSlot.dataset.draftSig !== wantDraftSig) {
-          const draftTip = collapsedGroupDraftTip(draftCnt);
-          const badgeEl = draftSlot.querySelector('.ide-group-draft-badge');
-          if (!badgeEl) {
-            draftSlot.innerHTML = renderCollapsedGroupDraftBadgeHtml(spec.items, spec.collapsed, 'ide-group-draft-badge', spec.key);
-          } else {
-            badgeEl.setAttribute('aria-label', draftTip);
-            badgeEl.dataset.microTip = draftTip;
-            const cntEl = badgeEl.querySelector('.group-draft-cnt');
-            if (cntEl) cntEl.textContent = String(draftCnt);
-          }
-          draftSlot.dataset.draftSig = wantDraftSig;
-        }
-        const wantPinHtml = renderCollapsedGroupPinBadgeHtml(
-          spec.items,
-          Boolean(spec.collapsed && spec.key !== 'archived'),
-          'ide-group-pin-badge'
-        );
-        if (pinSlot && pinSlot.dataset.pinSig !== wantPinHtml) {
-          pinSlot.dataset.pinSig = wantPinHtml;
-          pinSlot.innerHTML = wantPinHtml;
-        }
-      }
-      const pillEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-group-pill');
-      const countTxt = String(spec.items.length);
-      if (pillEl && pillEl.textContent !== countTxt) pillEl.textContent = countTxt;
-
-      const actsEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-acts');
-      if (actsEl) {
-        const wantActsHtml = spec.actionsHtml || '';
-        const pinnedCls = `ide-tree-group-acts${spec.alwaysShowActions ? ' is-pinned-visible' : ''}`;
-        if (actsEl.className !== pinnedCls) actsEl.className = pinnedCls;
-        if (actsEl.dataset.actsSig !== wantActsHtml) {
-          actsEl.dataset.actsSig = wantActsHtml;
-          actsEl.innerHTML = wantActsHtml;
-        }
-      }
-
-      let itemsEl = grpEl.querySelector(':scope > .ide-tree-group-items');
-      if (spec.collapsed) {
-        if (itemsEl) itemsEl.remove();
-      } else {
-        if (!itemsEl) {
-          itemsEl = document.createElement('div');
-          itemsEl.className = 'ide-tree-group-items';
-          grpEl.appendChild(itemsEl);
-        }
-        reconcileIdeRowsContainer(itemsEl, spec.displayItems || spec.items, curSelected, spec.metaById || null);
-      }
-      const curAtIdx = treeEl.children[gIdx];
-      if (curAtIdx !== grpEl) {
-        treeEl.insertBefore(grpEl, curAtIdx || null);
       }
     });
+  }
+
+  function patchIdeTreeGroupNode(grpEl, spec, curSelected) {
+    const DP = S.domPatch;
+    const wantGrpCls = `ide-tree-group${spec.collapsed ? ' collapsed' : ''}`;
+    if (grpEl.className !== wantGrpCls) grpEl.className = wantGrpCls;
+    if (grpEl.dataset.ideGroup !== spec.key) grpEl.dataset.ideGroup = spec.key;
+
+    const hdrEl = grpEl.querySelector(':scope > .ide-tree-group-hdr');
+    if (hdrEl) {
+      if (spec.draggable) {
+        if (hdrEl.getAttribute('draggable') !== 'true') hdrEl.setAttribute('draggable', 'true');
+      } else if (hdrEl.hasAttribute('draggable')) {
+        hdrEl.removeAttribute('draggable');
+      }
+    }
+
+    // The header button is never rebuilt (a press on it is not lost); each badge slot is patched in place and
+    // left untouched when its markup did not change.
+    const hdrBtn = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-btn');
+    if (hdrBtn) {
+      const wantExpanded = spec.collapsed ? 'false' : 'true';
+      if (hdrBtn.getAttribute('aria-expanded') !== wantExpanded) hdrBtn.setAttribute('aria-expanded', wantExpanded);
+      if (hdrBtn.dataset.groupId !== spec.key) hdrBtn.dataset.groupId = spec.key;
+      const slot = (cls) => {
+        let el = hdrBtn.querySelector(`:scope > .${cls}`);
+        if (!el) {
+          el = document.createElement('span');
+          el.className = cls;
+          hdrBtn.appendChild(el);
+        }
+        return el;
+      };
+      DP.setHtml(slot('ide-chevron-sm'), spec.collapsed ? S.CHEVRON_RIGHT_SVG : S.CHEVRON_DOWN_SVG);
+      const nameEl = slot('ide-tree-group-name');
+      if (!(activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === spec.key)) {
+        if (nameEl.textContent !== spec.name) nameEl.textContent = spec.name;
+      }
+      const workCnt = countCollapsedGroupWorking(spec.items, spec.collapsed, spec.key);
+      const workTip = workCnt === 1 ? '1 session running' : `${workCnt} sessions running`;
+      DP.setHtml(
+        slot('ide-group-work-slot'),
+        workCnt > 0
+          ? `<span class="ide-group-work-badge tabular" role="img" aria-label="${workTip}" data-micro-tip="${workTip}"><span class="ide-group-work-dot" aria-hidden="true"></span><span class="ide-group-work-cnt">${workCnt}</span></span>`
+          : ''
+      );
+      const inputCnt = countCollapsedGroupNeedsInput(spec.items, spec.collapsed, spec.key);
+      const inputTip = inputCnt === 1 ? '1 session needs input' : `${inputCnt} sessions need input`;
+      DP.setHtml(
+        slot('ide-group-input-slot'),
+        inputCnt > 0
+          ? `<span class="ide-group-input-badge tabular" role="img" aria-label="${inputTip}" data-micro-tip="${inputTip}">${S.UI_ICONS.question}<span class="ide-group-input-cnt">${inputCnt}</span></span>`
+          : ''
+      );
+      const unreadCnt = countCollapsedGroupUnread(spec.items, spec.collapsed, spec.key);
+      const unreadTip = unreadCnt === 1 ? '1 unread session' : `${unreadCnt} unread sessions`;
+      DP.setHtml(
+        slot('ide-group-unread-slot'),
+        unreadCnt > 0
+          ? `<span class="ide-group-unread-badge tabular" role="img" aria-label="${unreadTip}" data-micro-tip="${unreadTip}"><span class="ide-group-unread-dot" aria-hidden="true"></span><span class="ide-group-unread-cnt">${unreadCnt}</span></span>`
+          : ''
+      );
+      const draftCnt = countCollapsedGroupDrafts(spec.items, spec.collapsed, spec.key);
+      DP.setHtml(
+        slot('ide-group-draft-slot'),
+        draftCnt > 0 ? renderCollapsedGroupDraftBadgeHtml(spec.items, spec.collapsed, 'ide-group-draft-badge', spec.key) : ''
+      );
+      DP.setHtml(
+        slot('ide-group-pin-slot'),
+        renderCollapsedGroupPinBadgeHtml(spec.items, Boolean(spec.collapsed && spec.key !== 'archived'), 'ide-group-pin-badge')
+      );
+    }
+    const pillEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-group-pill');
+    const countTxt = String(spec.items.length);
+    if (pillEl && pillEl.textContent !== countTxt) pillEl.textContent = countTxt;
+
+    const actsEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-acts');
+    if (actsEl) {
+      const pinnedCls = `ide-tree-group-acts${spec.alwaysShowActions ? ' is-pinned-visible' : ''}`;
+      if (actsEl.className !== pinnedCls) actsEl.className = pinnedCls;
+      DP.setHtml(actsEl, String(spec.actionsHtml || '').trim());
+    }
+
+    let itemsEl = grpEl.querySelector(':scope > .ide-tree-group-items');
+    if (spec.collapsed) {
+      if (itemsEl) itemsEl.remove();
+    } else {
+      if (!itemsEl) {
+        itemsEl = document.createElement('div');
+        itemsEl.className = 'ide-tree-group-items';
+        grpEl.appendChild(itemsEl);
+      }
+      reconcileIdeRowsContainer(itemsEl, spec.displayItems || spec.items, curSelected, spec.metaById || null);
+    }
   }
 
   let lastReleaseLineHtml = '';
@@ -3795,10 +3770,13 @@
   // Cloudflare release room (theo-hub unsaved-work.js). appState.releaseQueue = { lock, releasing[], waiting[{pos}],
   // waitingTotal, nextBatchSize, stale[], leftOut[], changedAt, offline } or null. Position 1 is the change the next
   // batch takes first; a holder named after its session ("agy-1a2b3c4d (...)", "claude-1a2b3c4d-...") opens it.
+  // Upgrade Plan Phase 2: the line is one status-bar item with a count (#ide-status-release); a click opens the same
+  // list as a popover (#ide-sec-release, body #ide-sidebar-release), patched in place through js/dom-patch.js.
   function renderIdeReleaseLine() {
     const secEl = S.$('ide-sec-release');
     const bodyEl = S.$('ide-sidebar-release');
     const countEl = S.$('ide-release-count');
+    const statusBtn = S.$('ide-status-release');
     if (!secEl || !bodyEl) return;
     const q = S.appState?.releaseQueue;
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
@@ -3807,15 +3785,29 @@
     const stale = list('stale');
     const leftOut = list('leftOut');
     if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
-      secEl.hidden = true;
-      if (bodyEl.firstChild) bodyEl.innerHTML = '';
+      if (!secEl.hidden) secEl.hidden = true;
+      if (statusBtn) {
+        if (!statusBtn.hidden) statusBtn.hidden = true;
+        statusBtn.setAttribute('aria-expanded', 'false');
+      }
+      S.domPatch.clear(bodyEl);
       lastReleaseLineHtml = '';
       return;
     }
-    secEl.hidden = false;
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
-    if (countEl) {
-      countEl.textContent = releasing.length ? `${releasing.length} releasing · ${waitingTotal} waiting` : `${waitingTotal} waiting`;
+    const countTxt = releasing.length ? `${releasing.length} releasing · ${waitingTotal} waiting` : `${waitingTotal} waiting`;
+    if (countEl && countEl.textContent !== countTxt) countEl.textContent = countTxt;
+    if (statusBtn) {
+      if (statusBtn.hidden) statusBtn.hidden = false;
+      const n = releasing.length + waitingTotal + stale.length + leftOut.length;
+      const cntEl = statusBtn.querySelector('.ide-status-cnt');
+      if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
+      statusBtn.classList.toggle('is-releasing', releasing.length > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
+      statusBtn.classList.toggle('is-attention', leftOut.length > 0 || stale.length > 0);
+      const tip = `Release line · ${countTxt}${leftOut.length ? ` · ${leftOut.length} left out` : ''}${stale.length ? ` · ${stale.length} stale` : ''}`;
+      if (statusBtn.dataset.microTip !== tip) statusBtn.dataset.microTip = tip;
+      statusBtn.setAttribute('aria-label', `${tip}. Show the line`);
+      statusBtn.setAttribute('aria-expanded', secEl.hidden ? 'false' : 'true');
     }
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const findRow = (hint) => {
@@ -3848,7 +3840,7 @@
           ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(waitInfo.tip)}">${S.esc(waitInfo.label)}</span>`
           : '';
       return `
-        <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+        <div class="ide-bg-row ide-rl-row ${cls}${toneCls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${renderReleaseBadgeHtml(badge, wb ? wb.icon : glyph)}
           ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
@@ -3941,19 +3933,711 @@
     }
     const html = parts.join('');
     if (lastReleaseLineHtml !== html || !bodyEl.firstChild) {
-      bodyEl.innerHTML = html;
+      S.domPatch.runWhenPointerFree(bodyEl, 'release-line', () => S.domPatch.setHtml(bodyEl, html));
       lastReleaseLineHtml = html;
     }
+  }
+
+  // ---------- Inbox (Upgrade Plan Phase 2) ----------
+  // Every request waiting on the owner has one home: the Inbox workbench tab. Pending questions, tool permissions,
+  // Claude Code dialogs, plain approvals and sessions waiting for a reply, across sessions and PCs, are listed on the
+  // left; the selected one is shown at full width with rendered markdown and its real option buttons. Answers go
+  // through the same paths as everywhere else (submitInteractiveQuestionCard, [data-approve-act]): an answer reaches
+  // only the request its card showed, an answered card locks, a Claude dialog takes only its own choices.
+  // The Inbox is a view over the workbench, not a session: prefs.selectedThreadId and the composer binding (v144)
+  // stay with the session underneath while it is shown.
+  const INBOX_ANSWERED_KEEP_MS = 12000;
+  const inboxAnswered = new Map(); // item key -> { item, at } (an answered card stays, locked, for a short while)
+  const inboxApprovalPick = new Map(); // approval key -> 'approve' | 'reject' (keys 1 / 2, then Enter)
+  let inboxSelectedKey = '';
+  let lastInboxItemsByKey = new Map();
+
+  function inboxProvKey(p) {
+    return p === 'claude' ? 'claude' : 'antigravity';
+  }
+
+  function inboxPcName(deviceId) {
+    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
+    if (!deviceId || fleet.length <= 1) return '';
+    const d = fleet.find((x) => x && x.id === deviceId);
+    return d ? String(d.name || d.hostname || '').trim() : '';
+  }
+
+  // A question, tool permission or Claude Code dialog: answered only through its own question card (the same test
+  // getSessionPendingQuestionsMeta, chat and Pulse use, plus isDialog), never through Approve / Deny.
+  function isQuestionLikeApproval(a) {
+    return Boolean(
+      a &&
+        (a.kind === 'question' ||
+          a.isToolPermission ||
+          a.isDialog ||
+          /question/i.test(String(a.toolName || '')) ||
+          (Array.isArray(a.questions) && a.questions.length > 0) ||
+          (Array.isArray(a.options) && a.options.length > 0))
+    );
+  }
+
+  function inboxQuestionItem(meta, row, fallback = {}) {
+    const qs = meta.questions;
+    const kind = S.isAnswerOnPcQuestionList(qs)
+      ? 'pc'
+      : S.isDialogQuestionList(qs)
+        ? 'dialog'
+        : qs.some((q) => q && q.isToolPermission)
+          ? 'permission'
+          : 'question';
+    return {
+      key: `q:${meta.cardKey}`,
+      kind,
+      sessionId: meta.sessionId,
+      provider: meta.provider,
+      title: meta.sessionTitle || 'Session',
+      deviceId: String(row?.deviceId || fallback.deviceId || ''),
+      at: getRowLastWorkedMs(row) || Number(fallback.at || 0),
+      meta,
+      prompt: String(qs[0]?.question || '').trim()
+    };
+  }
+
+  function collectInboxItems() {
+    // Claude Desktop chats the owner has hidden stay out of the count and the list (the tree and the host drop them too).
+    const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
+    const isHiddenDesktop = (r) => hideDesktop && Boolean(S.isClaudeDesktopRow?.(r));
+    const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived && !r.draft && !isHiddenDesktop(r));
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+    const approvals = Array.isArray(S.appState?.approvals) ? S.appState.approvals : [];
+    const items = [];
+    const coveredSessions = new Set();
+    for (const r of rows) {
+      const meta = getSessionPendingQuestionsMeta(r);
+      if (!meta) continue;
+      coveredSessions.add(meta.sessionId);
+      items.push(inboxQuestionItem(meta, r));
+    }
+    for (const a of approvals) {
+      if (!a || !a.sessionId || !a.approvalId || coveredSessions.has(a.sessionId)) continue;
+      const row = rowById.get(a.sessionId) || null;
+      if (!row && isHiddenDesktop({ id: a.sessionId, claudeDesktop: a.claudeDesktop, origin: a.origin, source: a.source })) continue;
+      coveredSessions.add(a.sessionId);
+      const waitingItem = () => ({
+        key: `w:${a.sessionId}`,
+        kind: 'waiting',
+        sessionId: a.sessionId,
+        provider: inboxProvKey(a.provider || row?.provider),
+        title: String(row?.title || a.title || 'Session').trim(),
+        deviceId: String(a.deviceId || row?.deviceId || ''),
+        at: getRowLastWorkedMs(row) || Number(a.at || a.createdAt || 0),
+        prompt: 'Waiting for your reply'
+      });
+      // The host lists a session that waits for a typed reply as a `waiting_session` entry (theo-hub remote.js):
+      // it is answered by opening the session, never by Approve / Deny (chat, Pulse and the old banner did the same).
+      if (a.kind === 'waiting_session') {
+        items.push(waitingItem());
+        continue;
+      }
+      if (isQuestionLikeApproval(a)) {
+        // A session the tree does not list (archived, or not in this frame's rows) still gets its question card,
+        // built from the request itself under the same card key the row would use.
+        const meta = row
+          ? null
+          : getSessionPendingQuestionsMeta({ id: a.sessionId, provider: a.provider, title: a.title, deviceId: a.deviceId });
+        if (meta) {
+          items.push(inboxQuestionItem(meta, null, { deviceId: a.deviceId, at: a.at || a.createdAt }));
+          continue;
+        }
+        // No card to draw: answered here a moment ago (its locked ghost shows it), or the answered record already
+        // holds this text. Never Approve / Deny: the session itself is the only way in.
+        if (S.getQuestionDraft(`q-side-${a.sessionId}-${a.approvalId}`)?.submitted) continue;
+        items.push(waitingItem());
+        continue;
+      }
+      items.push({
+        key: `a:${a.approvalId}`,
+        kind: 'approval',
+        sessionId: a.sessionId,
+        provider: inboxProvKey(a.provider || row?.provider),
+        title: String(row?.title || a.title || 'Session').trim(),
+        deviceId: String(a.deviceId || row?.deviceId || ''),
+        at: Number(a.at || a.createdAt || 0) || getRowLastWorkedMs(row),
+        approval: a,
+        prompt: String(a.detail || a.toolName || a.title || 'Pending action').trim()
+      });
+    }
+    for (const r of rows) {
+      if (coveredSessions.has(r.id) || r.status !== 'waiting' || S.isRowHostOffline?.(r)) continue;
+      items.push({
+        key: `w:${r.id}`,
+        kind: 'waiting',
+        sessionId: r.id,
+        provider: inboxProvKey(r.provider),
+        title: String(r.title || 'Session').trim(),
+        deviceId: String(r.deviceId || ''),
+        at: getRowLastWorkedMs(r),
+        prompt: 'Waiting for your reply'
+      });
+    }
+    items.sort(compareInboxItems);
+    return items;
+  }
+
+  // Newest first, ties by key: live items and locked ghosts share it, so an answered request keeps its place.
+  function compareInboxItems(a, b) {
+    return Number(b.at || 0) - Number(a.at || 0) || String(a.key).localeCompare(String(b.key));
+  }
+
+  // The live items plus locked ghosts: one answered here a moment ago ("Answered"), and the selected one when it
+  // vanished for another reason, answered on another device or closed ("No longer waiting"), so the selection never
+  // jumps to a different request under the reader's hands. Ghosts carry no live controls and age out.
+  function getInboxDisplayItems() {
+    const live = collectInboxItems();
+    const now = Date.now();
+    const liveKeys = new Set(live.map((i) => i.key));
+    for (const [key, prev] of lastInboxItemsByKey) {
+      if (liveKeys.has(key) || inboxAnswered.has(key)) continue;
+      const answered =
+        prev.meta?.cardKey ? Boolean(S.getQuestionDraft(prev.meta.cardKey)?.submitted) : inboxApprovalPick.has(`done:${key}`);
+      if (answered) inboxAnswered.set(key, { item: { ...prev, answered: true }, at: now });
+      else if (key === inboxSelectedKey) inboxAnswered.set(key, { item: { ...prev, gone: true }, at: now });
+    }
+    lastInboxItemsByKey = new Map(live.map((i) => [i.key, i]));
+    const ghosts = [];
+    for (const [key, g] of inboxAnswered) {
+      if (liveKeys.has(key) || now - g.at > INBOX_ANSWERED_KEEP_MS) {
+        inboxAnswered.delete(key);
+        continue;
+      }
+      ghosts.push(g.item);
+    }
+    // A pick belongs to one showing of one request: it is forgotten once the request leaves the list, and a request
+    // that comes back (the PC refused the answer) needs a fresh pick.
+    for (const k of Array.from(inboxApprovalPick.keys())) {
+      const isDone = k.startsWith('done:');
+      const itemKey = isDone ? k.slice(5) : k;
+      if (isDone ? liveKeys.has(itemKey) || !inboxAnswered.has(itemKey) : !liveKeys.has(itemKey)) {
+        inboxApprovalPick.delete(k);
+        if (isDone && liveKeys.has(itemKey)) inboxApprovalPick.delete(itemKey);
+      }
+    }
+    // Ghosts keep their place in the list (same order as live items), so J / K and the reader's eye never jump.
+    return { live, all: ghosts.length ? [...live, ...ghosts].sort(compareInboxItems) : live };
+  }
+
+  // An Approve / Deny click inside the Inbox locks its card before the click handler redraws the list, so a
+  // double-click never lands on the next request's button (capture phase, ahead of the document handler).
+  function noteInboxApprovalClick(e) {
+    const btn = e.target?.closest?.('[data-approve-act]');
+    const wrap = btn?.closest?.('[data-inbox-detail-key]');
+    if (!btn || !wrap) return;
+    const key = wrap.dataset.inboxDetailKey || '';
+    if (!key || inboxAnswered.has(key) || !lastInboxItemsByKey.has(key)) {
+      // A card that is no longer live (or already answered) answers nothing more
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    inboxApprovalPick.set(`done:${key}`, btn.dataset.approveAct === 'reject' ? 'reject' : 'approve');
+  }
+  S.$('ide-inbox-detail')?.addEventListener('click', noteInboxApprovalClick, true);
+
+  // Desktop only (css hides the pane at 1024 px and below). A window narrowed below that ends the Inbox's turn as
+  // the shown editor at once (its tab stays), so widening again never brings it back over a composer in use: the
+  // owner reopens it from its tab or the Needs-you row.
+  function inboxFitsWidth() {
+    return !window.matchMedia || window.matchMedia('(min-width: 1025px)').matches;
+  }
+  function isInboxActive() {
+    return Boolean(S.prefs.inboxOpen && S.prefs.inboxActive && inboxFitsWidth());
+  }
+  try {
+    window.matchMedia?.('(min-width: 1025px)')?.addEventListener?.('change', (e) => {
+      const ended = !e.matches && Boolean(S.prefs.inboxActive) && deactivateInbox();
+      // The Inbox tab shows only at desktop width: redraw the strip either way while it is open
+      if (S.prefs.inboxOpen) syncAndRenderEditorTabs();
+      if (ended) S.renderChatView?.(false);
+    });
+  } catch {}
+
+  // Navigation away (another session, a new session, Home) ends the Inbox's turn as the shown editor; the tab
+  // stays in the strip until it is closed.
+  function syncInboxView() {
+    // The session underneath got its real id (a draft bound to its new session): the Inbox stays over it.
+    const selNow = String(S.prefs.selectedThreadId || '');
+    if (
+      S.prefs.inboxActive &&
+      selNow &&
+      String(S.prefs.inboxOverThreadId || '') !== selNow &&
+      draftAliasByRealId.get(selNow) === String(S.prefs.inboxOverThreadId || '')
+    ) {
+      S.prefs.inboxOverThreadId = selNow;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    if (
+      S.prefs.inboxActive &&
+      (!S.prefs.inboxOpen ||
+        !inboxFitsWidth() ||
+        String(S.prefs.selectedThreadId || '') !== String(S.prefs.inboxOverThreadId || '') ||
+        String(S.prefs.composerMode || '') !== String(S.prefs.inboxOverMode || ''))
+    ) {
+      S.prefs.inboxActive = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    const active = isInboxActive();
+    S.$('view-chat')?.classList.toggle('is-inbox-active', active);
+    const pane = S.$('ide-inbox-pane');
+    if (pane && pane.hidden === active) pane.hidden = !active;
+    return active;
+  }
+
+  function openInbox(selectKey = '') {
+    if (!inboxFitsWidth()) return;
+    S.prefs.inboxOpen = true;
+    S.prefs.inboxActive = true;
+    S.prefs.inboxOverThreadId = String(S.prefs.selectedThreadId || '');
+    S.prefs.inboxOverMode = String(S.prefs.composerMode || '');
+    if (selectKey) inboxSelectedKey = String(selectKey);
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
+    syncInboxView();
+    syncAndRenderEditorTabs();
+    renderInboxPane();
+    S.$('ide-inbox-list')?.focus({ preventScroll: true });
+  }
+
+  function deactivateInbox() {
+    if (!S.prefs.inboxActive) return false;
+    S.prefs.inboxActive = false;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncInboxView();
+    return true;
+  }
+
+  function closeInbox() {
+    const wasActive = isInboxActive();
+    S.prefs.inboxOpen = false;
+    S.prefs.inboxActive = false;
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncInboxView();
+    syncAndRenderEditorTabs();
+    if (wasActive) S.renderChatView(false);
+  }
+
+  const INBOX_KIND_LABELS = {
+    question: 'Question',
+    permission: 'Permission',
+    dialog: 'Needs your choice',
+    pc: 'Answer on the PC',
+    approval: 'Approval',
+    waiting: 'Waiting for reply'
+  };
+
+  // A prompt cut for the list must not leave half a code span or bold run behind (B5: no literal markers).
+  function clipInlinePrompt(text, max = 220) {
+    let s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (s.length <= max) return s;
+    s = s.slice(0, max);
+    const sp = s.lastIndexOf(' ');
+    if (sp > max * 0.6) s = s.slice(0, sp);
+    if ((s.match(/`/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('`'));
+    if ((s.match(/\*\*/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('**'));
+    return `${s.trimEnd()}…`;
+  }
+
+  function inboxItemHtml(it, isSelected) {
+    const pc = inboxPcName(it.deviceId);
+    const age = shortSidebarAge(it.at);
+    const excerpt = it.kind === 'waiting' ? S.esc(it.prompt) : S.formatTurnMarkdown(clipInlinePrompt(it.prompt), { inline: true });
+    return `
+      <div class="ide-inbox-item${isSelected ? ' is-selected' : ''}${it.answered ? ' is-answered' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-inbox-select="${S.esc(it.key)}">
+        <span class="ide-dot ${it.answered ? 'open' : 'waiting'}"></span>
+        <span class="prov-glyph">${S.PROVIDER_ICONS[it.provider]}</span>
+        <span class="ide-inbox-item-copy">
+          <span class="ide-inbox-item-title">${S.esc(it.title)}</span>
+          <span class="ide-inbox-item-sub">${it.answered ? 'Answered' : S.esc(INBOX_KIND_LABELS[it.kind] || 'Request')}${pc ? ` · ${S.esc(pc)}` : ''}</span>
+          <span class="ide-inbox-item-prompt">${excerpt}</span>
+        </span>
+        <span class="ide-inbox-item-age tabular">${S.esc(age)}</span>
+      </div>
+    `;
+  }
+
+  function inboxApprovalCardHtml(it) {
+    const a = it.approval || {};
+    const prov = inboxProvKey(a.provider || it.provider);
+    const pick = inboxApprovalPick.get(it.key) || '';
+    const attrs = `data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId)}" data-prov="${prov}" data-sel="${S.esc(a.selector || '')}"`;
+    return `
+      <div class="vs-question-card ide-inbox-approval" data-inbox-approval="${S.esc(it.key)}">
+        <div class="vs-q-card-top">
+          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span><span>${prov === 'claude' ? 'Claude Code' : 'Antigravity'} · Approval</span></span>
+          <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Action')}</span>
+        </div>
+        <div class="vs-q-prompt">${S.formatTurnMarkdown(String(a.detail || a.title || a.toolName || 'Pending action'))}</div>
+        <div class="vs-q-actions">
+          <button type="button" class="btn-approve${pick === 'approve' ? ' is-picked' : ''}" data-approve-act="approve" ${attrs} data-lbl="${S.esc(a.toolName || 'Accept')}"><span class="vs-q-num tabular">1</span> Approve</button>
+          <button type="button" class="btn-reject${pick === 'reject' ? ' is-picked' : ''}" data-approve-act="reject" ${attrs}><span class="vs-q-num tabular">2</span> Deny</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function inboxWaitingCardHtml(it) {
+    const msgs = S.coalesceThreadMessages(S.threadsCache[it.sessionId]?.messages || []);
+    const lastAsst = [...msgs].reverse().find((m) => m && m.role === 'assistant' && String(m.text || '').trim());
+    const text = String(lastAsst?.text || '').trim();
+    const clipped = text.length > 1600 ? `${text.slice(0, 1600)}…` : text;
+    return `
+      <div class="vs-question-card ide-inbox-waiting">
+        <div class="vs-q-card-top">
+          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[it.provider]}</span><span>${it.provider === 'claude' ? 'Claude Code' : 'Antigravity'} · Waiting for your reply</span></span>
+        </div>
+        ${clipped ? `<div class="ide-inbox-last-turn">${S.formatTurnMarkdown(clipped)}</div>` : '<div class="vs-q-opt-desc">Open the session to reply.</div>'}
+        <div class="vs-q-actions">
+          <button type="button" class="btn-approve" data-ide-open-session="${S.esc(it.sessionId)}" data-session-prov="${it.provider}">Open session to reply</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function inboxDetailHtml(it) {
+    if (!it) {
+      return `<div class="ide-inbox-empty" data-dp-key="detail:empty"><span class="ide-inbox-empty-title">Nothing needs you</span><span class="ide-inbox-empty-sub">Questions, approvals and sessions waiting for a reply show up here.</span></div>`;
+    }
+    const pc = inboxPcName(it.deviceId);
+    let body = '';
+    if (it.gone) {
+      // The selected request left the list without an answer from here: answered on another device or closed.
+      body = `<div class="vs-answered-q vs-question-card is-answered ide-inbox-gone"><span class="vs-answered-badge">No longer waiting</span><span class="vs-q-opt-desc">Answered on another device or closed.</span></div>`;
+    } else if (it.meta) {
+      body = S.renderInteractiveQuestionCardHtml({
+        cardKey: it.meta.cardKey,
+        sessionId: it.meta.sessionId,
+        provider: it.meta.provider,
+        approvalId: it.meta.approvalId,
+        turnId: it.meta.turnId,
+        stepIndex: it.meta.stepIndex,
+        selector: it.meta.selector,
+        questions: it.meta.questions,
+        sessionTitle: '',
+        isLastTurn: true
+      });
+    } else if (it.kind === 'approval') {
+      body = it.answered
+        ? `<div class="vs-answered-q vs-question-card is-answered"><span class="vs-answered-badge">✓ Resolved</span></div>`
+        : inboxApprovalCardHtml(it);
+    } else {
+      body = inboxWaitingCardHtml(it);
+    }
+    // One wrapper per request (data-dp-key): moving to another request replaces the nodes instead of morphing the
+    // pressed button or the focused write-in of one request into those of the next.
+    return `
+      <div class="ide-inbox-detail-inner" data-dp-key="detail:${S.esc(it.key)}">
+        <div class="ide-inbox-detail-head">
+          <span class="prov-glyph">${S.PROVIDER_ICONS[it.provider]}</span>
+          <span class="ide-inbox-detail-title">${S.esc(it.title)}</span>
+          ${pc ? `<span class="ide-inbox-detail-pc">${S.esc(pc)}</span>` : ''}
+          <button type="button" class="ide-link-pill" data-ide-open-session="${S.esc(it.sessionId)}" data-session-prov="${it.provider}">Open session</button>
+        </div>
+        <div class="ide-inbox-detail-body" data-inbox-detail-key="${S.esc(it.key)}">${body}</div>
+      </div>
+    `;
+  }
+
+  // The whole pane redraws at once, from the state of the moment it runs: while a press is held inside the pane the
+  // redraw waits for its release (a held redraw is replaced by the newest, never replayed stale).
+  function renderInboxPane() {
+    const pane = S.$('ide-inbox-pane');
+    const listEl = S.$('ide-inbox-list');
+    const detailEl = S.$('ide-inbox-detail');
+    if (!pane || !listEl || !detailEl || !isInboxActive()) return;
+    const DP = S.domPatch;
+    DP.runWhenPointerFree(pane, 'inbox-pane', () => {
+      if (!isInboxActive()) return;
+      const { live, all } = getInboxDisplayItems();
+      if (!all.some((i) => i.key === inboxSelectedKey)) inboxSelectedKey = all[0]?.key || '';
+      const countEl = S.$('ide-inbox-count');
+      if (countEl) {
+        const txt = live.length === 1 ? '1 waiting' : `${live.length} waiting`;
+        if (countEl.textContent !== txt) countEl.textContent = txt;
+      }
+      DP.patchKeyed(listEl, all, {
+        key: (it) => it.key,
+        create: () => document.createElement('div'),
+        update: (el, it) => DP.setOuterHtml(el, inboxItemHtml(it, it.key === inboxSelectedKey).trim())
+      });
+      DP.setHtml(detailEl, inboxDetailHtml(all.find((i) => i.key === inboxSelectedKey) || null));
+      S.reconcileIdeMicroTip?.();
+    });
+  }
+
+  function selectInboxItem(key) {
+    if (!key || key === inboxSelectedKey) return;
+    inboxSelectedKey = String(key);
+    renderInboxPane();
+    S.$('ide-inbox-list')?.querySelector(`[data-inbox-select="${CSS.escape(inboxSelectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function moveInboxSelection(delta) {
+    const { all } = getInboxDisplayItems();
+    if (!all.length) return;
+    const idx = Math.max(0, all.findIndex((i) => i.key === inboxSelectedKey));
+    const next = all[Math.max(0, Math.min(all.length - 1, idx + delta))];
+    if (next) selectInboxItem(next.key);
+  }
+
+  function getSelectedInboxItem() {
+    const { all } = getInboxDisplayItems();
+    return all.find((i) => i.key === inboxSelectedKey) || null;
+  }
+
+  // The detail body of exactly this request, redrawn first if the screen still shows another one.
+  function inboxDetailBodyFor(it) {
+    const detailEl = S.$('ide-inbox-detail');
+    if (!detailEl || !it) return null;
+    const find = () =>
+      Array.from(detailEl.querySelectorAll('[data-inbox-detail-key]')).find((el) => el.dataset.inboxDetailKey === it.key) || null;
+    let body = find();
+    if (!body) {
+      renderInboxPane();
+      body = find();
+    }
+    return body;
+  }
+
+  // Keys 1..9 pick an option of the selected request (in the question block that holds focus, else the first one
+  // that offers options); for a plain approval 1 picks Approve and 2 picks Deny. Nothing is sent until Enter.
+  function pickInboxOption(optIdx) {
+    const it = getSelectedInboxItem();
+    if (!it || it.answered || it.gone) return false;
+    if (it.kind === 'approval') {
+      const act = optIdx === 0 ? 'approve' : optIdx === 1 ? 'reject' : '';
+      if (!act) return false;
+      inboxApprovalPick.set(it.key, act);
+      renderInboxPane();
+      return true;
+    }
+    if (!it.meta) return false;
+    const body = inboxDetailBodyFor(it);
+    if (!body) return false;
+    const focusBlock = document.activeElement?.closest?.('[data-q-block]');
+    const blocks = Array.from(body.querySelectorAll('[data-q-block]'));
+    const block = (focusBlock && body.contains(focusBlock) ? focusBlock : null) || blocks.find((b) => b.querySelector('[data-q-opt-toggle]')) || null;
+    const btn = block?.querySelector(`[data-q-opt-toggle][data-opt-idx="${optIdx}"]`);
+    if (!btn) return false;
+    S.handleQuestionOptToggle(btn);
+    return true;
+  }
+
+  // Enter sends only what the owner picked or typed: with nothing chosen it does nothing (the card's own Submit
+  // button keeps its Recommended fallback, which for a Claude tool permission is "Yes").
+  async function submitInboxSelection() {
+    const it = getSelectedInboxItem();
+    if (!it || it.answered || it.gone) return false;
+    if (it.meta) {
+      const body = inboxDetailBodyFor(it);
+      if (!body || !body.querySelector('[data-q-submit]')) return false;
+      const qs = Array.isArray(it.meta.questions) ? it.meta.questions : [];
+      if (S.countDraftSelections(S.getQuestionDraft(it.meta.cardKey), qs.length) === 0) {
+        S.showToast(qs.some((q) => Array.isArray(q?.options) && q.options.length) ? 'Pick an option first (1 to 9)' : 'Type an answer first');
+        return false;
+      }
+      await S.submitInteractiveQuestionCard(it.meta.cardKey, false);
+      renderInboxPane();
+      return true;
+    }
+    if (it.kind === 'approval') {
+      const pick = inboxApprovalPick.get(it.key);
+      if (!pick) {
+        S.showToast('Press 1 to approve or 2 to deny first');
+        return false;
+      }
+      const btn = inboxDetailBodyFor(it)?.querySelector(`[data-approve-act="${pick}"]`);
+      if (!btn) return false;
+      inboxApprovalPick.set(`done:${it.key}`, pick);
+      btn.click();
+      return true;
+    }
+    const openBtn = inboxDetailBodyFor(it)?.querySelector('[data-ide-open-session]');
+    openBtn?.click();
+    return Boolean(openBtn);
+  }
+
+  // Status-bar popovers (Upgrade Plan Phase 2): the background-task list and the release line open above their
+  // count in the sidebar status bar. One is open at a time; an outside click, Escape or opening a session closes it.
+  const STATUS_POPOVERS = {
+    bgtasks: { pop: 'ide-sec-bgtasks', btn: 'ide-status-bgtasks' },
+    release: { pop: 'ide-sec-release', btn: 'ide-status-release' }
+  };
+
+  function positionStatusPopover(popEl, btnEl) {
+    const sideRect = S.$('ide-explorer-sidebar')?.getBoundingClientRect();
+    const btnRect = btnEl?.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    const left = sideRect && sideRect.width > 0 ? sideRect.left + 6 : Math.max(6, btnRect?.left || 6);
+    const width = sideRect && sideRect.width > 0 ? sideRect.width - 12 : 288;
+    const bottom = btnRect && btnRect.height > 0 ? vh - btnRect.top + 6 : 40;
+    popEl.style.left = `${Math.round(left)}px`;
+    popEl.style.width = `${Math.round(width)}px`;
+    popEl.style.bottom = `${Math.round(bottom)}px`;
+    popEl.style.maxHeight = `${Math.max(160, Math.round(vh - bottom - 48))}px`;
+  }
+
+  // A popover is placed against the status bar when it opens; a resized window closes it rather than leave it adrift.
+  window.addEventListener('resize', () => closeStatusPopovers());
+
+  function closeStatusPopovers(except = '') {
+    let closed = false;
+    for (const [name, ids] of Object.entries(STATUS_POPOVERS)) {
+      if (name === except) continue;
+      const pop = S.$(ids.pop);
+      if (pop && !pop.hidden) {
+        pop.hidden = true;
+        closed = true;
+      }
+      S.$(ids.btn)?.setAttribute('aria-expanded', 'false');
+    }
+    return closed;
+  }
+
+  function toggleStatusPopover(which, force = null) {
+    const ids = STATUS_POPOVERS[which];
+    if (!ids) return false;
+    const pop = S.$(ids.pop);
+    const btn = S.$(ids.btn);
+    if (!pop) return false;
+    const open = force === null ? pop.hidden : Boolean(force);
+    closeStatusPopovers(which);
+    if (open) {
+      if (which === 'release') renderIdeReleaseLine();
+      pop.hidden = false;
+      positionStatusPopover(pop, btn);
+    } else {
+      pop.hidden = true;
+    }
+    btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    return open;
+  }
+
+  // Clicks of the navigator parts (called from the document click handler in js/app.js; true when handled): the
+  // Needs-you row opens the Inbox tab; an Inbox list item selects that request; a status-bar count opens its list as
+  // a popover; a sidebar account row opens its full card in place (prefs.sideAcctExpanded, own keys only).
+  function handleSidebarNavigatorClick(e) {
+    const openInboxBtn = e.target.closest('[data-open-inbox]');
+    if (openInboxBtn) {
+      e.preventDefault();
+      S.haptic?.(8);
+      closeStatusPopovers();
+      openInbox();
+      return true;
+    }
+    const inboxSelectEl = e.target.closest('[data-inbox-select]');
+    if (inboxSelectEl) {
+      selectInboxItem(inboxSelectEl.dataset.inboxSelect || '');
+      return true;
+    }
+    const statusPopBtn = e.target.closest('[data-status-pop]');
+    if (statusPopBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleStatusPopover(statusPopBtn.dataset.statusPop || '');
+      return true;
+    }
+    const sideAcctToggle = e.target.closest('[data-side-acct-toggle]');
+    if (sideAcctToggle) {
+      e.preventDefault();
+      const acctId = String(sideAcctToggle.dataset.sideAcctToggle || '');
+      if (acctId && acctId !== '__proto__' && acctId !== 'constructor' && acctId !== 'prototype') {
+        const prefs = S.prefs;
+        if (!prefs.sideAcctExpanded || typeof prefs.sideAcctExpanded !== 'object' || Array.isArray(prefs.sideAcctExpanded)) {
+          prefs.sideAcctExpanded = {};
+        }
+        if (Object.prototype.hasOwnProperty.call(prefs.sideAcctExpanded, acctId)) delete prefs.sideAcctExpanded[acctId];
+        else prefs.sideAcctExpanded[acctId] = true;
+        S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+        renderIdeSidebar();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  const INBOX_MODAL_IDS = ['cmd-modal', 'conn-modal', 'notif-modal', 'acct-signin-modal', 'acct-details-modal'];
+
+  // Keys (called from the window keydown handler in js/app.js; true when the key is taken). Escape closes a
+  // status-bar popover. While the Inbox is shown, J / K (or the arrows) move between requests, 1..9 pick an option
+  // of the selected one and Enter sends it through the same answer path as a click. They act only when focus is on
+  // the page itself or inside the Inbox; a control elsewhere keeps its own keys.
+  function handleInboxKeydown(e) {
+    if (e.key === 'Escape' && closeStatusPopovers()) {
+      e.preventDefault();
+      return true;
+    }
+    if (S.prefs.activeTab !== 'chat' || !isInboxActive() || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) {
+      return false;
+    }
+    const ae = document.activeElement;
+    const inField = Boolean(
+      ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)
+    );
+    const onPage = !ae || ae === document.body || ae === document.documentElement;
+    const inPane = Boolean(ae?.closest?.('#ide-inbox-pane'));
+    const anyModalOpen = INBOX_MODAL_IDS.some((id) => {
+      const el = S.$(id);
+      return Boolean(el && !el.hidden);
+    });
+    if (inField || anyModalOpen || !(onPage || inPane)) return false;
+    const k = e.key;
+    if (k === 'j' || k === 'J' || k === 'ArrowDown') {
+      e.preventDefault();
+      moveInboxSelection(1);
+      return true;
+    }
+    if (k === 'k' || k === 'K' || k === 'ArrowUp') {
+      e.preventDefault();
+      moveInboxSelection(-1);
+      return true;
+    }
+    if (/^[1-9]$/.test(k) && !e.shiftKey) {
+      if (pickInboxOption(Number(k) - 1)) e.preventDefault();
+      return true;
+    }
+    if (k === 'Enter' && !e.shiftKey) {
+      // A focused option sends the pick (its own Enter would only toggle it off again); any other focused button,
+      // link or role=button keeps its own Enter; otherwise Enter sends the selected request's pick.
+      const isOption = Boolean(ae?.matches?.('[data-q-opt-toggle]'));
+      if (!isOption && ae?.matches?.('button, a, [role="button"], summary')) return true;
+      e.preventDefault();
+      submitInboxSelection();
+      return true;
+    }
+    return false;
+  }
+
+  // The `Needs you · N` row in the sidebar opens the Inbox; hidden when nothing waits.
+  function renderNeedsYouRow() {
+    const rowEl = S.$('ide-needs-you-row');
+    const { live } = isInboxActive() ? getInboxDisplayItems() : { live: collectInboxItems() };
+    if (rowEl) {
+      const n = live.length;
+      const wantHidden = n === 0;
+      if (rowEl.hidden !== wantHidden) rowEl.hidden = wantHidden;
+      const cntEl = S.$('ide-needs-you-count');
+      if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
+      const peekEl = S.$('ide-needs-you-peek');
+      const peek = n > 0 ? live[0].title : '';
+      if (peekEl && peekEl.textContent !== peek) peekEl.textContent = peek;
+      const tip = n === 0 ? '' : n === 1 ? `1 request waits on you · ${peek}` : `${n} requests wait on you · Open the Inbox`;
+      if (rowEl.dataset.microTip !== tip) rowEl.dataset.microTip = tip;
+      rowEl.setAttribute('aria-label', n === 1 ? 'Needs you: 1 request. Open the Inbox' : `Needs you: ${n} requests. Open the Inbox`);
+      rowEl.classList.toggle('is-active', isInboxActive());
+    }
+    if (isInboxActive()) renderInboxPane();
+    return live.length;
   }
 
   function renderIdeSidebar() {
     return S.runViewBoundary('sidebar', 'Explorer Sidebar', { elId: 'ide-sidebar-tree', mode: 'replace' }, () => {
     const accountsEl = S.$('ide-sidebar-accounts');
     const acctsCountEl = S.$('ide-accounts-count');
-    const approvalsEl = S.$('ide-sidebar-approvals');
-    const secQuestionsEl = S.$('ide-sec-questions');
-    const questionsCountEl = S.$('ide-questions-count');
-    const sidebarQuestionsEl = S.$('ide-sidebar-questions');
     const secBgTasksEl = S.$('ide-sec-bgtasks');
     const bgHeadingEl = S.$('ide-bgtasks-heading');
     const bgCountEl = S.$('ide-bgtasks-count');
@@ -4006,13 +4690,15 @@
     if (accountsEl) {
       const { ordered, sameProvCounts } = S.getOrderedPulseQuotaCards();
       const signedInCards = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));
+      // An open Antigravity card carries its own pool toggle; the header pill shows while every card is a row.
+      const sideExpanded =
+        S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
+          ? S.prefs.sideAcctExpanded
+          : {};
       const anyAgyExpanded = ordered.some(({ acct, provKey }) => {
         if (provKey !== 'antigravity' || !S.isSignedInQuotaCard(acct)) return false;
         const aId = acct?.id || 'antigravity:default';
-        const isAct = acct?.active !== false;
-        const m = (sameProvCounts.antigravity || 1) > 1;
-        const cKey = m ? aId : 'antigravity';
-        return !S.isQuotaCardCollapsed(cKey, aId, m, isAct);
+        return Object.prototype.hasOwnProperty.call(sideExpanded, aId) && sideExpanded[aId] === true;
       });
       if (side3pPill) {
         side3pPill.hidden = !((has3pSide || hide3pSide) && !anyAgyExpanded);
@@ -4024,186 +4710,171 @@
         acctsCountEl.hidden = signedInCards.length === 0;
         acctsCountEl.textContent = String(signedInCards.length);
       }
-      const editingAccountInput = Boolean(
-        activeInlineAcctEdit &&
-          document.activeElement &&
-          accountsEl.contains(document.activeElement) &&
-          document.activeElement.matches('.ide-acct-inline-edit')
-      );
-      if (!editingAccountInput) {
-        const nowMs = Date.now();
-        const canReorderSide =
-          ordered.length > 1 && ordered.every(({ acct }) => S.isSignedInQuotaCard(acct));
-        accountsEl.innerHTML = ordered
-          .map(({ acct, provKey }, cardIdx) => {
-            const acctId = acct?.id || `${provKey}:default`;
-            const label = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
-            if (!S.isSignedInQuotaCard(acct)) {
-              return `
-                <div class="ide-acct-card is-offline" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
-                  <div class="ide-acct-head">
-                    <span class="ide-acct-left">
-                      <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                      <span class="ide-acct-name">${S.esc(label)}</span>
-                    </span>
-                    <button type="button" class="ide-acct-use-btn" data-account-add-remote="${provKey}">+ Sign in</button>
-                  </div>
+      // Upgrade Plan Phase 2: one 26 px row per account (provider icon, plan, the two key windows as micro bars,
+      // the worse of the two as a number). A click on the row opens that account's full card in place. Expansion
+      // is the sidebar's own (prefs.sideAcctExpanded), so the phone's Pulse cards keep their own collapse state.
+      const nowMs = Date.now();
+      const canReorderSide = ordered.length > 1 && ordered.every(({ acct }) => S.isSignedInQuotaCard(acct));
+      const expandedMap =
+        S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
+          ? S.prefs.sideAcctExpanded
+          : {};
+      const isSideExpanded = (id) => Object.prototype.hasOwnProperty.call(expandedMap, id) && expandedMap[id] === true;
+      const pctOf = (l) => {
+        const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
+        const known = l.known !== false;
+        const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
+        return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
+      };
+      const toneOf = (pct, provKey, isThirdParty = false) =>
+        pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : provKey === 'claude' ? 'claude' : 'agy';
+      const cardHtmlFor = ({ acct, provKey }, cardIdx) => {
+        const acctId = acct?.id || `${provKey}:default`;
+        const label = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+        if (!S.isSignedInQuotaCard(acct)) {
+          return `
+            <div class="ide-acct-card is-compact is-offline" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
+              <div class="ide-acct-row">
+                <span class="ide-acct-toggle is-static">
+                  <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+                  <span class="ide-acct-plan">${S.esc(label)}</span>
+                </span>
+                <div class="ide-acct-actions">
+                  <button type="button" class="ide-acct-use-btn" data-account-add-remote="${provKey}">+ Sign in</button>
                 </div>
-              `;
-            }
-            const isActive = acct?.active !== false;
-            const multi = (sameProvCounts[provKey] || 1) > 1;
-            const collapseKey = multi ? acctId : provKey;
-            const isCollapsed = S.isQuotaCardCollapsed(collapseKey, acctId, multi, isActive);
-            const email = String(acct?.account?.email || acct?.email || '').trim();
-            const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-            const plan = String(
-              acct?.account?.plan || acct?.plan || (provKey === 'claude' ? 'Max' : 'Pro')
-            )
-              .replace(/^Google AI\s+/i, '')
-              .trim();
-            // Never fall back to acct?.label (provider name) so "Antigravity [Antigravity]" never occurs
-            const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
-            const badgeTxt =
-              nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Secondary') : '');
-            const limits = acct?.usage?.limits?.length
-              ? acct.usage.limits
-              : acct?.usage?.allLimits || [];
-            const renderSideRow = (l, isThirdParty) => {
-              const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
-              const known = l.known !== false;
-              const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
-              const pct =
-                passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
-              const pctTxt = known ? `${pct}%` : '—';
-              const barCls =
-                pct >= 90
-                  ? 'crit'
-                  : pct >= 78
-                    ? 'warn'
-                    : isThirdParty
-                      ? 'third-party'
-                      : provKey === 'claude'
-                        ? 'claude'
-                        : 'agy';
-              const rst = S.formatQuotaResetLine(l, nowMs);
-              return `
-                <div class="ide-qrow tabular">
-                  <div class="ide-qlabels">
-                    <span class="ide-qlbl">${S.esc(String(l.label || '').replace(/\s*Ledger$/i, ''))}</span>
-                    <span class="ide-qmeta">${rst ? `<span class="ide-qrst">${S.esc(rst)}</span>` : ''}<strong>${pctTxt}</strong></span>
-                  </div>
-                  <div class="ide-qtrack"><div class="ide-qfill ${barCls}" style="width:${pct}%"></div></div>
-                </div>
-              `;
-            };
-            let barsHtml = '';
-            if (!limits.length) {
-              barsHtml = `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))}</div>`;
-            } else if (provKey === 'antigravity') {
-              const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
-              const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
-              if (hide3pSide) {
-                if (!gemBars.length && tpBars.length) {
-                  barsHtml = `<div class="q-pool-hidden-note"><span>Claude &amp; GPT hidden</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">Show</button></div>`;
-                } else if (tpBars.length) {
-                  barsHtml = `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">+ Claude &amp; GPT</button></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`;
-                } else {
-                  barsHtml = gemBars.length
-                    ? gemBars.map((l) => renderSideRow(l, false)).join('')
-                    : `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || 'Window idle')}</div>`;
-                }
-              } else if (tpBars.length) {
-                const gemHtml = gemBars.length
-                  ? `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`
-                  : '';
-                const tpHtml = `<div class="ide-qpool-3p"><div class="ide-qpool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBars.map((l) => renderSideRow(l, true)).join('')}</div>`;
-                barsHtml = gemHtml + tpHtml;
-              } else {
-                barsHtml = gemBars.map((l) => renderSideRow(l, false)).join('');
-              }
-            } else {
-              barsHtml = limits.map((l) => renderSideRow(l, false)).join('');
-            }
-            const canMoveUp = canReorderSide && cardIdx > 0;
-            const canMoveDown = canReorderSide && cardIdx < ordered.length - 1;
-            const moveBtnsHtml =
-              canReorderSide && (canMoveUp || canMoveDown)
-                ? `<span class="ide-acct-move-group${canMoveUp && canMoveDown ? ' dual' : ''}">${
-                    canMoveUp
-                      ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="up" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move up" aria-label="Move account up">${S.UI_ICONS.arrowUp}</button>`
-                      : ''
-                  }${
-                    canMoveDown
-                      ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="down" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move down" aria-label="Move account down">${S.UI_ICONS.arrowDown}</button>`
-                      : ''
-                  }</span>`
-                : '';
-            const isEditingLabel = Boolean(
-              activeInlineAcctEdit &&
-                activeInlineAcctEdit.accountId === acctId &&
-                activeInlineAcctEdit.surface === 'sidebar'
-            );
-            const editRowHtml = isEditingLabel
-              ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${provKey}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(activeInlineAcctEdit.value ?? nick)}" placeholder="Label (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
-              : '';
-            const headerPlanHtml =
-              isActive && !multi
-                ? `<span class="ide-plan-tag" data-micro-tip="${S.esc(email ? `${email} · ${plan}` : plan)}">${S.esc(plan)}</span>`
-                : '';
-            const roleActive = Boolean(multi && isActive && badgeTxt);
-            const cardTipBase = email ? `${label}${nick ? ` (${nick})` : ''} · ${email}` : label;
-            const cardTip = roleActive ? `Active · ${cardTipBase} drives new ${label} sessions` : cardTipBase;
-            const knownPcts = limits
-              .filter((l) => l && l.known !== false)
-              .map((l) => {
-                const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
-                const rawP = l.pct !== undefined ? l.pct : l.usedPercent;
-                return passed ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawP || 0))));
-              });
-            const peakPct = knownPcts.length ? Math.max(...knownPcts) : null;
-            const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
-            const collapsedPctHtml =
-              isCollapsed && peakPct !== null
-                ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}%</span>`
-                : '';
-            const subRowHtml = multi
-              ? `<div class="ide-acct-sub">${email ? `<span class="ide-acct-email">${S.esc(email)}</span>` : '<span></span>'}<span class="ide-plan-tag">${S.esc(plan)}</span></div>`
-              : email
-                ? `<div class="ide-acct-sub"><span class="ide-acct-email">${S.esc(email)}</span></div>`
-                : '';
-            return `
-              <div class="ide-acct-card${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isCollapsed ? ' collapsed' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
-                <div class="ide-acct-head">
-                  <button type="button" class="ide-acct-toggle" data-quota-collapse="${S.esc(collapseKey)}" data-micro-tip="${S.esc(cardTip)}" aria-expanded="${!isCollapsed}">
-                    <span class="ide-chevron-sm">${isCollapsed ? S.CHEVRON_RIGHT_SVG : S.CHEVRON_DOWN_SVG}</span>
-                    <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                    <span class="ide-acct-name">${S.esc(label)}</span>
-                    ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span>` : ''}
-                  </button>
-                  <div class="ide-acct-actions">
-                    ${
-                      !isActive
-                        ? `${collapsedPctHtml}<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}">${S.UI_ICONS.swap}<span>Use</span></button>`
-                        : multi && !roleActive
-                          ? `${collapsedPctHtml}${headerPlanHtml}<span class="ide-acct-live-pill"><span class="ide-acct-active-dot"></span><span>Active</span></span>`
-                          : `${collapsedPctHtml}${headerPlanHtml}`
-                    }
-                    ${moveBtnsHtml}
-                    <button type="button" class="ide-acct-icon-btn" data-account-label="${S.esc(acctId)}" data-account-prov="${provKey}" data-account-nick="${S.esc(nick)}" data-account-surface="sidebar" data-micro-tip="Edit account label" aria-label="Edit account label">${S.UI_ICONS.pencil}</button>
-                    <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
-                  </div>
-                </div>
-                ${
-                  isCollapsed
-                    ? editRowHtml
-                    : `${editRowHtml}${subRowHtml}${barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}`
-                }
               </div>
-            `;
-          })
-          .join('');
-      }
+            </div>
+          `;
+        }
+        const isActive = acct?.active !== false;
+        const multi = (sameProvCounts[provKey] || 1) > 1;
+        const isExpanded = isSideExpanded(acctId);
+        const email = String(acct?.account?.email || acct?.email || '').trim();
+        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
+        const plan = String(acct?.account?.plan || acct?.plan || (provKey === 'claude' ? 'Max' : 'Pro'))
+          .replace(/^Google AI\s+/i, '')
+          .replace(/^Claude\s+/i, '')
+          .trim();
+        // Never fall back to acct?.label (provider name) so "Antigravity [Antigravity]" never occurs
+        const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
+        const badgeTxt = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Secondary') : '');
+        const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
+        const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
+        const keyWindows = (ownLimits.length ? ownLimits : limits).filter(Boolean).slice(0, 2);
+        const keyKnown = keyWindows.filter((l) => l.known !== false);
+        const worstPct = keyKnown.length ? Math.max(...keyKnown.map(pctOf)) : null;
+        const worstTone = worstPct === null ? '' : worstPct >= 90 ? ' crit' : worstPct >= 78 ? ' warn' : '';
+        const microHtml = keyWindows.length
+          ? `<span class="ide-acct-micro" aria-hidden="true">${keyWindows
+              .map((l) => {
+                const pct = pctOf(l);
+                return `<span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pct, provKey)}" style="width:${pct}%"></span></span>`;
+              })
+              .join('')}</span>`
+          : '';
+        const windowsTip = keyWindows
+          .map((l) => `${stripLedgerSuffix(l.label)} ${l.known === false ? 'unknown' : `${pctOf(l)}%`}`)
+          .join(' · ');
+        const rowTip = [
+          `${label}${nick ? ` (${nick})` : ''}`,
+          email,
+          plan,
+          isActive ? (multi ? 'Active' : '') : 'Standby',
+          windowsTip || String(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const renderSideRow = (l, isThirdParty) => {
+          const known = l.known !== false;
+          const pct = pctOf(l);
+          const pctTxt = known ? `${pct}%` : '—';
+          const rst = S.formatQuotaResetLine(l, nowMs);
+          return `
+            <div class="ide-qrow tabular">
+              <div class="ide-qlabels">
+                <span class="ide-qlbl">${S.esc(stripLedgerSuffix(l.label))}</span>
+                <span class="ide-qmeta">${rst ? `<span class="ide-qrst">${S.esc(rst)}</span>` : ''}<strong>${pctTxt}</strong></span>
+              </div>
+              <div class="ide-qtrack"><div class="ide-qfill ${toneOf(pct, provKey, isThirdParty)}" style="width:${pct}%"></div></div>
+            </div>
+          `;
+        };
+        let barsHtml = '';
+        if (!limits.length) {
+          barsHtml = `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))}</div>`;
+        } else if (provKey === 'antigravity') {
+          const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
+          const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
+          if (hide3pSide) {
+            if (!gemBars.length && tpBars.length) {
+              barsHtml = `<div class="q-pool-hidden-note"><span>Claude &amp; GPT hidden</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">Show</button></div>`;
+            } else if (tpBars.length) {
+              barsHtml = `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">+ Claude &amp; GPT</button></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`;
+            } else {
+              barsHtml = gemBars.length
+                ? gemBars.map((l) => renderSideRow(l, false)).join('')
+                : `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || 'Window idle')}</div>`;
+            }
+          } else if (tpBars.length) {
+            const gemHtml = gemBars.length
+              ? `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`
+              : '';
+            const tpHtml = `<div class="ide-qpool-3p"><div class="ide-qpool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBars.map((l) => renderSideRow(l, true)).join('')}</div>`;
+            barsHtml = gemHtml + tpHtml;
+          } else {
+            barsHtml = gemBars.map((l) => renderSideRow(l, false)).join('');
+          }
+        } else {
+          barsHtml = limits.map((l) => renderSideRow(l, false)).join('');
+        }
+        const canMoveUp = canReorderSide && cardIdx > 0;
+        const canMoveDown = canReorderSide && cardIdx < ordered.length - 1;
+        const moveBtnsHtml =
+          canReorderSide && (canMoveUp || canMoveDown)
+            ? `<span class="ide-acct-move-group${canMoveUp && canMoveDown ? ' dual' : ''}">${
+                canMoveUp
+                  ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="up" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move up" aria-label="Move account up">${S.UI_ICONS.arrowUp}</button>`
+                  : ''
+              }${
+                canMoveDown
+                  ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="down" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move down" aria-label="Move account down">${S.UI_ICONS.arrowDown}</button>`
+                  : ''
+              }</span>`
+            : '';
+        const isEditingLabel = Boolean(
+          activeInlineAcctEdit && activeInlineAcctEdit.accountId === acctId && activeInlineAcctEdit.surface === 'sidebar'
+        );
+        const editRowHtml = isEditingLabel
+          ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${provKey}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(activeInlineAcctEdit.value ?? nick)}" placeholder="Label (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
+          : '';
+        const subRowHtml = `<div class="ide-acct-sub">${email ? `<span class="ide-acct-email">${S.esc(email)}</span>` : '<span></span>'}<span class="ide-acct-sub-tools">${moveBtnsHtml}<button type="button" class="ide-acct-icon-btn" data-account-label="${S.esc(acctId)}" data-account-prov="${provKey}" data-account-nick="${S.esc(nick)}" data-account-surface="sidebar" data-micro-tip="Edit account label" aria-label="Edit account label">${S.UI_ICONS.pencil}</button></span></div>`;
+        const roleActive = Boolean(multi && isActive && badgeTxt);
+        return `
+          <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
+            <div class="ide-acct-row">
+              <button type="button" class="ide-acct-toggle" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-micro-tip="${S.esc(rowTip)}" aria-label="${S.esc(`${label} account${badgeTxt ? ` ${badgeTxt}` : ''}: ${rowTip}`)}">
+                <span class="ide-chevron-sm" aria-hidden="true">${isExpanded ? S.CHEVRON_DOWN_SVG : S.CHEVRON_RIGHT_SVG}</span>
+                <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+                <span class="ide-acct-plan">${S.esc(plan)}</span>
+                ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span>` : ''}
+                ${microHtml}
+                <span class="ide-acct-worst tabular${worstTone}">${worstPct === null ? '' : `${worstPct}%`}</span>
+              </button>
+              <div class="ide-acct-actions">
+                ${!isActive ? `<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}">${S.UI_ICONS.swap}<span>Use</span></button>` : ''}
+                <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
+              </div>
+            </div>
+            ${editRowHtml}
+            ${isExpanded ? `${subRowHtml}${barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}` : ''}
+          </div>
+        `;
+      };
+      S.domPatch.patchKeyed(accountsEl, ordered, {
+        key: ({ acct, provKey }) => `acct:${acct?.id || `${provKey}:default`}`,
+        create: () => document.createElement('div'),
+        update: (el, entry) => S.domPatch.setOuterHtml(el, cardHtmlFor(entry, ordered.indexOf(entry)).trim())
+      });
     } else if (side3pPill) {
       side3pPill.hidden = !(has3pSide || hide3pSide);
       side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
@@ -4211,51 +4882,13 @@
       side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
     }
 
-    // 2. Live Approvals Banner in Sidebar
+    // 2. Needs you (Upgrade Plan Phase 2): one row counts every request waiting on the owner across sessions and PCs
+    // and opens the Inbox tab, their one home. The sidebar no longer repeats them as a banner or a QUESTIONS card.
     const devFilter =
       S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
         ? S.prefs.selectedDeviceFilter
         : '';
-    if (approvalsEl) {
-      const approvals = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).filter((a) => {
-        if (!a) return false;
-        if (!devFilter) return true;
-        if (a.deviceId) return a.deviceId === devFilter;
-        const linkedRow = (S.appState?.rows || []).find((r) => r && r.id === a.sessionId);
-        return !linkedRow?.deviceId || linkedRow.deviceId === devFilter;
-      });
-      if (approvals.length === 0) {
-        approvalsEl.hidden = true;
-        approvalsEl.innerHTML = '';
-      } else {
-        approvalsEl.hidden = false;
-        approvalsEl.innerHTML = `
-          <div class="ide-appr-head tabular">
-            <span>${approvals.length} Waiting for Input</span>
-          </div>
-          ${approvals
-            .slice(0, 3)
-            .map((a) => {
-              const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
-              const isQ = a.kind === 'question' || a.kind === 'waiting_session' || /question/i.test(String(a.toolName || ''));
-              return `
-                <div class="ide-appr-item">
-                  <button type="button" class="ide-appr-open" data-ide-open-session="${S.esc(a.sessionId || '')}" data-session-prov="${aProv}">
-                    <span class="ide-dot waiting"></span>
-                    <span class="ide-appr-title">${S.formatTurnMarkdown(a.title || a.toolName || 'Pending Action', { inline: true })}</span>
-                  </button>
-                  ${
-                    !isQ && a.approvalId
-                      ? `<button type="button" class="ide-appr-ok" data-approve-act="approve" data-app-id="${S.esc(a.approvalId)}" data-sess-id="${S.esc(a.sessionId || '')}" data-prov="${aProv}" data-sel="${S.esc(a.selector || '')}" data-lbl="${S.esc(a.toolName || 'Accept')}">Approve</button>`
-                      : `<button type="button" class="ide-appr-ok" data-ide-open-session="${S.esc(a.sessionId || '')}" data-session-prov="${aProv}">Reply</button>`
-                  }
-                </div>
-              `;
-            })
-            .join('')}
-        `;
-      }
-    }
+    renderNeedsYouRow();
 
     // 3. Session Manager Tree + Interactive QUESTIONS & SIDE AGENTS Sections
     const hideDesktop = S.isClaudeDesktopHidden();
@@ -4307,116 +4940,8 @@
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
 
-    // 3A. Sidebar Interactive QUESTIONS Section (VS Code Hub Parity)
-    if (secQuestionsEl && sidebarQuestionsEl) {
-      const qMetas = [];
-      const seenQSess = new Set();
-      for (const r of allRows) {
-        const meta = getSessionPendingQuestionsMeta(r);
-        if (meta && !seenQSess.has(meta.sessionId)) {
-          seenQSess.add(meta.sessionId);
-          qMetas.push(meta);
-        }
-      }
-      const totalQItems = qMetas.reduce((acc, m) => acc + m.questions.length, 0);
-      if (questionsCountEl) questionsCountEl.textContent = String(totalQItems);
-      if (qMetas.length === 0) {
-        secQuestionsEl.hidden = true;
-        sidebarQuestionsEl.innerHTML = '';
-      } else {
-        secQuestionsEl.hidden = false;
-        const activeInSidebarQ =
-          document.activeElement &&
-          sidebarQuestionsEl.contains(document.activeElement) &&
-          document.activeElement.matches('[data-q-writein-input]');
-        const focusedCardKey = activeInSidebarQ ? document.activeElement.dataset.cardKey || '' : '';
-        const focusedStillActive = Boolean(
-          focusedCardKey && qMetas.some((m) => m.cardKey === focusedCardKey)
-        );
-        if (!focusedStillActive) {
-          sidebarQuestionsEl.innerHTML = qMetas
-            .slice(0, 5)
-            .map((meta) => {
-              S.renderedQuestionsByCardKey.set(meta.cardKey, {
-                cardKey: meta.cardKey,
-                sessionId: meta.sessionId,
-                provider: meta.provider,
-                approvalId: meta.approvalId,
-                turnId: meta.turnId,
-                stepIndex: S.extractQuestionsStepIndex(meta.questions, meta.stepIndex),
-                selector: meta.selector,
-                questions: meta.questions,
-                plainQuestionFallback: false
-              });
-              const draft = S.getQuestionDraft(meta.cardKey);
-              const selectedCount = S.countDraftSelections(draft, meta.questions.length);
-              const hasTotpCode = S.draftHasColdGateTotpCode?.(draft, meta.questions) || false;
-              const anyToolPerm = meta.questions.some((q) => q.isToolPermission);
-              // A Claude Code dialog: its own choices only (no typed answer, no Skip); none at all on the phone
-              // when it is answered on the PC.
-              const anyDialog = S.isDialogQuestionList(meta.questions);
-              const anyAnswerOnPc = S.isAnswerOnPcQuestionList(meta.questions);
-              const qBlocks = meta.questions
-                .map((qItem, qIdx) => {
-                  const selSet = draft.selectedByQ[qIdx] || new Set();
-                  const isTotpQ = Boolean(S.isColdGateTotpQuestion?.(qItem));
-                  const rawWriteVal = String(draft.writeInByQ[qIdx] || '');
-                  const writeVal = isTotpQ && S.formatTotpDisplayValue ? S.formatTotpDisplayValue(rawWriteVal) : rawWriteVal;
-                  const opts = Array.isArray(qItem.options) ? qItem.options : [];
-                  return `
-                    <div data-q-block="${qIdx}" style="display:flex;flex-direction:column;gap:4px">
-                      <div class="sb-q-text">${meta.questions.length > 1 ? `<span class="tabular" style="color:var(--amber);font-weight:700">Q${qIdx + 1}.</span> ` : ''}${S.formatTurnMarkdown(qItem.question || 'Question')}</div>
-                      ${
-                        isTotpQ
-                          ? `<div class="vs-q-totp-row" dir="ltr">
-                              <input type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" class="sb-q-other is-totp-code tabular" data-q-writein-input="1" data-q-totp-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="000 000" value="${S.esc(writeVal)}" aria-label="6-digit Authenticator code">
-                              <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}">Paste</button>
-                            </div>`
-                          : ''
-                      }
-                      ${
-                        opts.length > 0
-                          ? `<div class="sb-q-opts">${opts
-                              .map((opt, oIdx) => {
-                                const isSel = selSet.has(String(oIdx));
-                                return `<button type="button" class="sb-q-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}"><span class="sb-q-num">${oIdx + 1}</span><span>${S.formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>${opt.isRecommended && !qItem.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}</button>`;
-                              })
-                              .join('')}</div>`
-                          : ''
-                      }
-                      ${qItem.isDialog && qItem.description ? `<div class="vs-q-opt-desc">${S.formatTurnMarkdown(qItem.description)}</div>` : ''}
-                      ${qItem.isDialog || isTotpQ ? '' : `<input type="text" class="sb-q-other" data-q-writein-input="1" data-card-key="${S.esc(meta.cardKey)}" data-q-idx="${qIdx}" placeholder="${S.esc(opts.length > 0 ? 'Other (custom answer)…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
-                    </div>
-                  `;
-                })
-                .join('');
-              return `
-                <div class="sb-q-card" data-q-card="${S.esc(meta.cardKey)}">
-                  <div class="sb-q-head" role="button" tabindex="0" data-ide-open-session="${S.esc(meta.sessionId)}" data-session-prov="${meta.provider}">
-                    <span class="sb-q-sess">
-                      <span class="prov-glyph">${S.PROVIDER_ICONS[meta.provider]}</span>
-                      <span>${S.esc(meta.sessionTitle)}</span>
-                    </span>
-                    <span class="ide-side-count amber tabular">${meta.questions.length}Q</span>
-                  </div>
-                  ${qBlocks}
-                  ${
-                    anyAnswerOnPc
-                      ? ''
-                      : `<div class="sb-q-actions">
-                    ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(meta.cardKey)}">${anyToolPerm ? 'Deny' : 'Skip'}</button>`}
-                    <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(meta.cardKey)}">${S.questionSubmitLabel(meta.questions, selectedCount, false, hasTotpCode)}</button>
-                  </div>`
-                  }
-                </div>
-              `;
-            })
-            .join('');
-        }
-      }
-    }
-
-    // 3B. Sidebar SIDE AGENTS & TASKS Section (VS Code Hub Parity + Pinning)
+    // 3B. Background tasks (Upgrade Plan Phase 2): one status-bar item with a count; a click opens the same list as a
+    // popover (#ide-sec-bgtasks, body #ide-sidebar-bgtasks). Pinning a session's tasks still narrows the list.
     const curSelected = isNewSessionMode() ? '' : String(S.prefs.selectedThreadId || '');
     if (secBgTasksEl && sidebarBgEl) {
       let pinnedRow = S.prefs.pinnedBgSessionId
@@ -4461,9 +4986,8 @@
       const runningBgCount =
         bgEntries.filter((e) => e.task.state === 'running').length + cappedExtraRunning;
       if (bgHeadingEl) {
-        bgHeadingEl.textContent = pinnedRow
-          ? `PINNED · ${String(pinnedRow.title || 'Session').slice(0, 14)}`
-          : 'BACKGROUND TASKS';
+        const head = pinnedRow ? `PINNED · ${String(pinnedRow.title || 'Session').slice(0, 14)}` : 'BACKGROUND TASKS';
+        if (bgHeadingEl.textContent !== head) bgHeadingEl.textContent = head;
       }
       if (bgUnpinBtn) bgUnpinBtn.hidden = !pinnedRow;
       if (bgStopAllBtn) bgStopAllBtn.hidden = runningBgCount === 0;
@@ -4471,54 +4995,75 @@
         bgCountEl.textContent = runningBgCount > 0 ? `${runningBgCount} live` : String(bgEntries.length);
         bgCountEl.classList.toggle('is-live', runningBgCount > 0);
       }
-
-      if (!pinnedRow && bgEntries.length === 0) {
-        secBgTasksEl.hidden = true;
-        sidebarBgEl.innerHTML = '';
+      const hasAnyBg = Boolean(pinnedRow || bgEntries.length);
+      const statusBgBtn = S.$('ide-status-bgtasks');
+      if (statusBgBtn) {
+        if (statusBgBtn.hidden === hasAnyBg) statusBgBtn.hidden = !hasAnyBg;
+        const n = runningBgCount > 0 ? runningBgCount : bgEntries.length;
+        const cntEl = statusBgBtn.querySelector('.ide-status-cnt');
+        if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
+        statusBgBtn.classList.toggle('is-live', runningBgCount > 0);
+        // v155.12.0 silent-task cue: the count turns amber while a live command's output has gone silent
+        const silentLead = S.getLongestBgSilence?.(bgEntries.map((e) => e.task)) || null;
+        statusBgBtn.classList.toggle('is-silent', Boolean(silentLead));
+        const tip = `${
+          pinnedRow
+            ? `Background tasks of ${pinnedRow.title || 'the pinned session'}`
+            : runningBgCount === 1
+              ? '1 background task running'
+              : runningBgCount > 1
+                ? `${runningBgCount} background tasks running`
+                : `${bgEntries.length} background task${bgEntries.length === 1 ? '' : 's'} need a look`
+        }${silentLead ? ` · one silent for ${silentLead.age}` : ''}`;
+        if (statusBgBtn.dataset.microTip !== tip) statusBgBtn.dataset.microTip = tip;
+        statusBgBtn.setAttribute('aria-label', `${tip}. Show the list`);
+        statusBgBtn.setAttribute('aria-expanded', secBgTasksEl.hidden ? 'false' : 'true');
+      }
+      if (!hasAnyBg) {
+        if (!secBgTasksEl.hidden) secBgTasksEl.hidden = true;
+        statusBgBtn?.setAttribute('aria-expanded', 'false');
+        S.domPatch.clear(sidebarBgEl);
       } else {
-        secBgTasksEl.hidden = false;
-        if (bgEntries.length === 0) {
-          sidebarBgEl.innerHTML = `<div class="ide-tree-empty" style="padding:6px 4px">No side agents or tasks in pinned session.</div>`;
-        } else {
-          sidebarBgEl.innerHTML = bgEntries
-            .slice(0, 10)
-            .map(({ row, task }) => {
-              const provKey = row.provider === 'claude' ? 'claude' : 'antigravity';
-              const isRun = task.state === 'running';
-              const bgIcon =
-                task.kind === 'subagent'
-                  ? S.UI_ICONS.subagent
-                  : task.kind === 'timer' || task.kind === 'cron'
-                    ? S.UI_ICONS.timer
-                    : S.UI_ICONS.terminal;
-              const titleTxt = task.subagentRole || task.summary || task.command || task.id || 'Side Agent';
-              const subTxt = `${S.getBgKindLabel(task.kind)} · ${row.title || 'Session'}`;
-              const ageStr = task.startedAt ? shortSidebarAge(task.startedAt) : isRun ? 'live' : 'done';
-              const silence = typeof S.silentAgeHtml === 'function' ? S.getBgTaskSilence?.(task) || null : null;
-              const ageHtml = silence
-                ? `<span class="ide-bg-age is-silent">silent ${S.silentAgeHtml(silence)}</span>`
-                : `<span class="ide-bg-age">${S.esc(ageStr)}</span>`;
-              return `
-                <div class="ide-bg-row${isRun ? ' is-running' : ''}${silence ? ' is-silent' : ''}" role="button" tabindex="0" data-insp-open-agent="${S.esc(task.id)}" data-sess-id="${S.esc(row.id)}" data-session-prov="${provKey}">
-                  <span class="ide-bg-ico${isRun ? ' is-running' : ''}">${bgIcon}</span>
-                  <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                  <span class="ide-bg-copy">
-                    <span class="ide-bg-title">${S.esc(titleTxt)}</span>
-                    <span class="ide-bg-sub">${S.esc(subTxt)}</span>
-                  </span>
-                  <span class="ide-bg-right tabular">
-                    ${ageHtml}
-                    ${
-                      isRun
-                        ? `<button type="button" class="ide-bg-stop" data-bg-act="stop-task" data-sess-id="${S.esc(row.id)}" data-task-id="${S.esc(task.fullId || task.id)}" data-prov="${provKey}" aria-label="Stop ${S.esc(titleTxt)}">${S.UI_ICONS.stop}</button>`
-                        : ''
-                    }
-                  </span>
-                </div>
-              `;
-            })
-            .join('');
-        }
+        const bgItems = bgEntries.length
+          ? bgEntries.slice(0, 10).map(({ row, task }) => ({ key: `bg:${row.id}:${task.id}`, row, task }))
+          : [{ key: 'bg:empty' }];
+        S.domPatch.patchKeyed(sidebarBgEl, bgItems, {
+          key: (x) => x.key,
+          create: () => document.createElement('div'),
+          update: (el, x) => {
+            if (!x.task) {
+              return S.domPatch.setOuterHtml(
+                el,
+                '<div class="ide-tree-empty ide-bg-empty">No side agents or tasks in pinned session.</div>'
+              );
+            }
+            const { row, task } = x;
+            const provKey = row.provider === 'claude' ? 'claude' : 'antigravity';
+            const isRun = task.state === 'running';
+            const bgIcon =
+              task.kind === 'subagent'
+                ? S.UI_ICONS.subagent
+                : task.kind === 'timer' || task.kind === 'cron'
+                  ? S.UI_ICONS.timer
+                  : S.UI_ICONS.terminal;
+            const titleTxt = task.subagentRole || task.summary || task.command || task.id || 'Side Agent';
+            const subTxt = `${S.getBgKindLabel(task.kind)} · ${row.title || 'Session'}`;
+            const ageStr = task.startedAt ? shortSidebarAge(task.startedAt) : isRun ? 'live' : 'done';
+            // v155.12.0 silent-task cue: a live command gone silent reads "silent 25m" (the ticker keeps the minutes)
+            const silence = typeof S.silentAgeHtml === 'function' ? S.getBgTaskSilence?.(task) || null : null;
+            const ageHtml = silence
+              ? `<span class="ide-bg-age is-silent">silent ${S.silentAgeHtml(silence)}</span>`
+              : `<span class="ide-bg-age">${S.esc(ageStr)}</span>`;
+            return S.domPatch.setOuterHtml(
+              el,
+              `<div class="ide-bg-row${isRun ? ' is-running' : ''}${silence ? ' is-silent' : ''}" role="button" tabindex="0" data-insp-open-agent="${S.esc(task.id)}" data-sess-id="${S.esc(row.id)}" data-session-prov="${provKey}"><span class="ide-bg-ico${isRun ? ' is-running' : ''}">${bgIcon}</span><span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span><span class="ide-bg-copy"><span class="ide-bg-title">${S.esc(titleTxt)}</span><span class="ide-bg-sub">${S.esc(subTxt)}</span></span><span class="ide-bg-right tabular">${ageHtml}${
+                isRun
+                  ? `<button type="button" class="ide-bg-stop" data-bg-act="stop-task" data-sess-id="${S.esc(row.id)}" data-task-id="${S.esc(task.fullId || task.id)}" data-prov="${provKey}" aria-label="Stop ${S.esc(titleTxt)}">${S.UI_ICONS.stop}</button>`
+                  : ''
+              }</span></div>`
+            );
+          }
+        });
       }
     }
 
@@ -4722,15 +5267,12 @@
                     ? 'No unsent drafts here · Other providers, hosts or hidden Desktop chats hold some.'
                     : 'No unsent drafts.'
                   : 'No matching sessions.';
-      const footerOnlyHtml = showContentSearch
-        ? `<div class="ide-search-band" data-ide-search-band="1">${buildSearchBandHtml({
-            query: q,
-            contentHits: [],
-            showHeader: true,
-            variant: 'ide'
-          })}</div>`
-        : '';
-      treeEl.innerHTML = `<div class="ide-tree-empty">${emptyTxt}</div>${footerOnlyHtml}`;
+      reconcileIdeTreeDOM(treeEl, null, null, curSelected, null, {
+        emptyText: emptyTxt,
+        searchBandHtml: showContentSearch
+          ? buildSearchBandHtml({ query: q, contentHits: [], showHeader: true, variant: 'ide' })
+          : ''
+      });
       S.reconcileIdeMicroTip();
       return;
     }
@@ -4856,22 +5398,11 @@
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
       freezeOrder: Boolean((idePointerInsideTree || ideMenuPinFreeze || activeIdeRename) && !q)
     });
-    reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById);
-    if (showContentSearch) {
-      let searchBandEl = treeEl.querySelector(':scope > .ide-search-band[data-ide-search-band]');
-      if (!searchBandEl) {
-        searchBandEl = document.createElement('div');
-        searchBandEl.className = 'ide-search-band';
-        searchBandEl.dataset.ideSearchBand = '1';
-        treeEl.appendChild(searchBandEl);
-      }
-      searchBandEl.innerHTML = buildSearchBandHtml({
-        query: q,
-        contentHits,
-        showHeader: true,
-        variant: 'ide'
-      });
-    }
+    reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
+      searchBandHtml: showContentSearch
+        ? buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'ide' })
+        : ''
+    });
     S.reconcileIdeMicroTip();
     });
   }
@@ -5082,6 +5613,8 @@
       S.threadsCache[cleanReal].messages = existingMsgs;
     }
     if (draftId && draftId !== cleanReal) {
+      draftAliasByRealId.set(cleanReal, draftId);
+      while (draftAliasByRealId.size > 40) draftAliasByRealId.delete(draftAliasByRealId.keys().next().value);
       S.migrateComposerDraftKey?.(draftId, cleanReal);
       const draftLive = S.liveStreamsByThreadId.get(draftId);
       if (draftLive && !S.liveStreamsByThreadId.has(cleanReal)) {
@@ -6135,7 +6668,24 @@
     toggleSessionGroupCollapsed,
     toggleSessionPin,
     toggleSmartFoldGroupOverride,
-    getLinkParentModalSessionId: () => linkParentModalSessionId
+    getLinkParentModalSessionId: () => linkParentModalSessionId,
+    // Upgrade Plan Phase 2: Inbox, Needs-you row and status-bar popovers
+    collectInboxItems,
+    openInbox,
+    closeInbox,
+    deactivateInbox,
+    isInboxActive,
+    syncInboxView,
+    renderInboxPane,
+    renderNeedsYouRow,
+    selectInboxItem,
+    moveInboxSelection,
+    pickInboxOption,
+    submitInboxSelection,
+    toggleStatusPopover,
+    closeStatusPopovers,
+    handleSidebarNavigatorClick,
+    handleInboxKeydown
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },

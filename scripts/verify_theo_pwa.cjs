@@ -693,7 +693,7 @@ async function main() {
   const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
   assert.ok(swCacheMatch, 'sw.js must define CACHE_NAME = theo-remote-vN');
   const expectedVer = swCacheMatch[1];
-  for (const reqMod of ['endpoints.js', 'models.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
+  for (const reqMod of ['endpoints.js', 'models.js', 'dom-patch.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
     assert.ok(allJsFiles.includes(reqMod), `Missing expected module js/${reqMod}`);
   }
   const checksList = [
@@ -2327,13 +2327,17 @@ async function main() {
       const inlineCodeEl = document.querySelector('#chat-stream .md-inline-code');
       const inlineCodeColor = inlineCodeEl ? getComputedStyle(inlineCodeEl).color : '';
 
-      const secQuestionsVisible = document.getElementById('ide-sec-questions')?.hidden === false;
-      const secBgVisible = document.getElementById('ide-sec-bgtasks')?.hidden === false;
+      // Upgrade Plan Phase 2: a pending question's home is the Inbox (opened from the sidebar's Needs-you row) and a
+      // running task's is the status bar; the sidebar no longer repeats them as QUESTIONS / BACKGROUND TASKS sections.
+      const secQuestionsVisible = document.getElementById('ide-needs-you-row')?.hidden === false;
+      const secBgVisible = document.getElementById('ide-status-bgtasks')?.hidden === false;
       const dockEl = document.getElementById('chat-question-dock');
       const dockVisibleDesktop = Boolean(dockEl && !dockEl.hidden && getComputedStyle(dockEl).display !== 'none');
 
-      // Negative #2: Focus sidebar question write-in input, type text -> mirrors to dock & survives renderIdeSidebar()
-      const sbWriteIn = document.querySelector('#ide-sidebar-questions .sb-q-other[data-q-writein-input]');
+      // Negative #2: Focus the Inbox question write-in input, type text -> mirrors to the dock & survives renderIdeSidebar()
+      document.getElementById('ide-needs-you-row')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const sbWriteIn = document.querySelector('#ide-inbox-detail .vs-q-writein-input[data-q-writein-input][data-q-idx="0"]');
       let writeInFocusSurvived = false;
       let writeInMirroredToDock = false;
       if (sbWriteIn) {
@@ -2349,6 +2353,9 @@ async function main() {
         sbWriteIn.dispatchEvent(new Event('input', { bubbles: true }));
         sbWriteIn.blur();
       }
+      // Back to the session: its tab ends the Inbox's turn as the shown editor
+      document.querySelector('#ide-editor-tabs [data-editor-tab-id="sess-v59"]')?.click();
+      await new Promise((r) => setTimeout(r, 30));
 
       // Compacted Thought, Checkpoint & Side-Agent card assertions
       const thoughtDet = document.querySelector('#chat-stream details.vs-thought-card');
@@ -2372,7 +2379,7 @@ async function main() {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 25));
       const dockOpt1Selected = Boolean(document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="0"].selected'));
-      const sideOpt1Selected = Boolean(document.querySelector('#ide-sidebar-questions [data-q-opt-toggle][data-opt-idx="0"].selected'));
+      const sideOpt1Selected = Boolean(document.querySelector('#ide-inbox-detail [data-q-opt-toggle][data-opt-idx="0"].selected'));
 
       // Step to Q2 in dock, then submit
       document.querySelector('#chat-question-dock [data-q-dock-step="1"]')?.click();
@@ -2459,11 +2466,11 @@ async function main() {
 
     assert.strictEqual(v59InteractiveProbe.xssTriggered, false, 'Hostile HTML in thoughtBlocks, subagents, questions & palettes must never execute');
     assert.strictEqual(v59InteractiveProbe.inlineCodeColor, 'rgb(215, 186, 125)', `Expected calm amber Graphite inline code rgb(215, 186, 125), got ${v59InteractiveProbe.inlineCodeColor}`);
-    assert.strictEqual(v59InteractiveProbe.secQuestionsVisible, true, 'Sidebar #ide-sec-questions must be visible when questions are pending');
-    assert.strictEqual(v59InteractiveProbe.secBgVisible, true, 'Sidebar #ide-sec-bgtasks must be visible when Side Agents / tasks exist');
+    assert.strictEqual(v59InteractiveProbe.secQuestionsVisible, true, 'Sidebar #ide-needs-you-row must be visible when questions are pending');
+    assert.strictEqual(v59InteractiveProbe.secBgVisible, true, 'Status bar #ide-status-bgtasks must be visible when Side Agents / tasks exist');
     assert.strictEqual(v59InteractiveProbe.dockVisibleDesktop, true, '#chat-question-dock must be visible above composer on desktop');
-    assert.strictEqual(v59InteractiveProbe.writeInMirroredToDock, true, 'Typing in sidebar write-in input must mirror draft text to #chat-question-dock');
-    assert.strictEqual(v59InteractiveProbe.writeInFocusSurvived, true, 'Focused .sb-q-other input in sidebar must survive background renderIdeSidebar() calls');
+    assert.strictEqual(v59InteractiveProbe.writeInMirroredToDock, true, 'Typing in the Inbox write-in input must mirror draft text to #chat-question-dock');
+    assert.strictEqual(v59InteractiveProbe.writeInFocusSurvived, true, 'Focused Inbox write-in input must survive background renderIdeSidebar() calls');
     assert.strictEqual(v59InteractiveProbe.thoughtCollapsedDefault, true, '.vs-thought-card must render compacted (closed) by default');
     assert.strictEqual(v59InteractiveProbe.thoughtLabel, 'Thought for 9s', `Expected "Thought for 9s", got "${v59InteractiveProbe.thoughtLabel}"`);
     assert.strictEqual(v59InteractiveProbe.thoughtStepsCount, 2, 'Expected 2 multi-step thoughtBlocks inside .vs-thought-card');
@@ -2471,7 +2478,7 @@ async function main() {
     assert.strictEqual(v59InteractiveProbe.cpCollapsedDefault, true, '.vs-checkpoint-divider must render compacted by default');
     assert.strictEqual(v59InteractiveProbe.hasSubagentCard, true, '.vs-subagent-card must render inline for invoke_subagent tool calls');
     assert.strictEqual(v59InteractiveProbe.dockOpt1Selected, true, 'Pressing "1" must select option 1 in #chat-question-dock');
-    assert.strictEqual(v59InteractiveProbe.sideOpt1Selected, true, 'Option selection must mirror across sidebar and dock question cards');
+    assert.strictEqual(v59InteractiveProbe.sideOpt1Selected, true, 'Option selection must mirror across the Inbox and dock question cards');
     assert.strictEqual(v59InteractiveProbe.dockSteppedToQ2, true, 'Clicking Q2/Next in dock must advance multi-question stepper');
     assert.strictEqual(v59InteractiveProbe.dockHiddenAfterSubmit, true, 'Submitting question in dock must hide #chat-question-dock');
     assert.strictEqual(v59InteractiveProbe.answeredCompactedInStream, true, 'Answered question must compact into 1-line <details.vs-answered-q>');
@@ -3043,15 +3050,21 @@ async function main() {
       // 2. Verify #chat-live-bgtasks is constrained to #composer-box width & left alignment (<= 2px delta)
       const bgBar = document.getElementById('chat-live-bgtasks');
       const compBox = document.getElementById('composer-box');
+      // Upgrade Plan Phase 2: with the sidebar shown, the status bar holds the running-task count and the strip above
+      // the composer stays out of the way; collapse the sidebar and the strip comes back, as wide as the composer.
+      const bgHiddenWithSidebar = Boolean(bgBar && (bgBar.hidden || bgBar.getBoundingClientRect().height === 0));
+      const statusBgShown = Boolean(document.getElementById('ide-status-bgtasks') && !document.getElementById('ide-status-bgtasks').hidden);
+      document.documentElement.classList.add('sidebar-collapsed');
       const bgRect = bgBar?.getBoundingClientRect();
       const compRect = compBox?.getBoundingClientRect();
-      const bgVisible = Boolean(bgBar && !bgBar.hidden && bgRect && bgRect.height > 20);
+      const bgVisible = Boolean(bgHiddenWithSidebar && statusBgShown && bgBar && !bgBar.hidden && bgRect && bgRect.height > 20);
       const bgWidthMatchesComposer = Boolean(
         bgRect && compRect &&
         Math.abs(bgRect.width - compRect.width) <= 2 &&
         Math.abs(bgRect.left - compRect.left) <= 2 &&
         bgRect.width <= 862
       );
+      document.documentElement.classList.remove('sidebar-collapsed');
 
       // 3. Verify crisp vector .ui-chev SVGs and single-line #rail-conn-title + 24/7 Daemon badge
       const vectorChevCount = document.querySelectorAll('svg.ui-chev').length;
@@ -3154,7 +3167,7 @@ async function main() {
 
     assert.strictEqual(v62DesktopResult.xssTriggered, false, 'v62 Negative #1: Hostile data-select-model-combo must never execute XSS');
     assert.strictEqual(v62DesktopResult.m319HeaderPill, 'Gemini 3.8 Flash (Medium)', 'MODEL_PLACEHOLDER_M319 must normalize to Gemini 3.8 Flash (Medium)');
-    assert.strictEqual(v62DesktopResult.bgVisible, true, '#chat-live-bgtasks must be visible when session has running background tasks');
+    assert.strictEqual(v62DesktopResult.bgVisible, true, 'Running background tasks: status-bar count with the sidebar shown, #chat-live-bgtasks visible once the sidebar is collapsed');
     assert.strictEqual(v62DesktopResult.bgWidthMatchesComposer, true, '#chat-live-bgtasks width and left edge must match #composer-box within <=2px (max 860px)');
     assert.ok(v62DesktopResult.vectorChevCount >= 8, `Expected >=8 crisp vector .ui-chev SVGs in DOM, got ${v62DesktopResult.vectorChevCount}`);
     assert.strictEqual(v62DesktopResult.connTitleSingleLine, true, '#rail-conn-title ("Theo Laptop · WS 1ms") must stay on 1 line without wrapping');
@@ -4422,6 +4435,9 @@ async function main() {
       }));
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
+      // Upgrade Plan Phase 2: sidebar accounts are 26 px rows; open every card to read its bars
+      for (const b of Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle][aria-expanded="false"]'))) b.click();
+      await new Promise((r) => setTimeout(r, 60));
       const sidebarBars = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card .ide-qrow')).map((row) => ({
         label: row.querySelector('.ide-qlbl')?.textContent?.trim() || '',
         pct: row.querySelector('.ide-qmeta strong')?.textContent?.trim() || '',
@@ -4523,6 +4539,9 @@ async function main() {
       const badgeAfterRestore = document.getElementById('mobile-push-badge')?.textContent?.trim() || '';
       const titleCount = document.querySelectorAll('[title]').length;
       const overflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      // Close the cards again (the sidebar default)
+      for (const b of Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle][aria-expanded="true"]'))) b.click();
+      await new Promise((r) => setTimeout(r, 60));
       return {
         badgeBeforeHide,
         pulsePoolCardCount,
@@ -8341,12 +8360,13 @@ async function main() {
       assert.strictEqual(vaultCheck.mobTitle, null, '#mobile-vault-btn must have zero [title]');
       assert.strictEqual(vaultCheck.cmdHasVault, true, 'Command Palette must list open-memory-vault');
 
-      // Short desktop viewport (1280x500): #ide-explorer-sidebar scrolls cleanly so #ide-sidebar-footer (#btn-palette-picker) is reachable
+      // Short desktop viewport (1280x500): #ide-explorer-sidebar scrolls cleanly so the #ide-sidebar-footer status bar
+      // (#rail-settings-btn, Upgrade Plan Phase 2) is reachable
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 500, deviceScaleFactor: 2, mobile: false }, sessionId);
       await new Promise((r) => setTimeout(r, 80));
       const shortRail = await evalJs(`(() => {
         const side = document.getElementById('ide-explorer-sidebar');
-        const footBtn = document.getElementById('btn-palette-picker');
+        const footBtn = document.getElementById('rail-settings-btn');
         if (!side || !footBtn) return { ok: false };
         const cs = getComputedStyle(side);
         footBtn.scrollIntoView({ block: 'end' });
@@ -8974,7 +8994,8 @@ async function main() {
                   account: { available: true, email: 'p2-a@example.com', plan: 'Google AI Ultra' },
                   usage: {
                     limits: [
-                      { label: 'Gemini Pro Window', pct: 34, reset: now + 3 * 86400000 + 2 * 3600000 },
+                      // +2.5 h: the reset line floors hours, so the card still reads "3d 2h" however late it is drawn
+                      { label: 'Gemini Pro Window', pct: 34, reset: now + 3 * 86400000 + 2.5 * 3600000 },
                       { label: 'Idle Pool', pct: 0, expired: true, reset: now - 10000 },
                       { label: 'Unknown Quota Pool', pct: 0, known: false }
                     ]
@@ -9041,7 +9062,9 @@ async function main() {
         const has72Pct = Boolean(pickerEl?.textContent?.includes('72%'));
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-        // Phase 2.1: Accounts & Quota
+        // Phase 2.1: Accounts & Quota (Upgrade Plan Phase 2: rows open their full card in place; open each to read it)
+        for (const b of Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle][aria-expanded="false"]'))) b.click();
+        await new Promise((r) => setTimeout(r, 60));
         const acctCards = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card'));
         const roleTexts = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-role')).map((e) => e.textContent.trim());
         const hasDuplicateRole = roleTexts.includes('Antigravity') || roleTexts.includes('Claude Code');
@@ -10793,6 +10816,13 @@ async function main() {
           prefs.selectedThreadId = 'sess-32-a';
           prefs.openEditorTabs = ['sess-32-a', 'sess-32-b'];
           prefs.collapsedQuotaCards = {};
+          // Upgrade Plan Phase 2: sidebar accounts are 26 px rows; every card is opened here so its insides are measured
+          prefs.sideAcctExpanded = {
+            'antigravity:a97@example.com': true,
+            'antigravity:b97@example.com': true,
+            'claude:a97@example.com': true,
+            'claude:b97@example.com': true
+          };
           prefs.inspectorOpen = false;
           prefs.splitWatchOpen = false;
           prefs.customBridgeUrl = location.origin;
@@ -10831,9 +10861,10 @@ async function main() {
             };
           });
           const cards = [...document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card')].map((card) => {
-            const name = card.querySelector('.ide-acct-name');
+            // Upgrade Plan Phase 2: the row names the plan (the provider is its icon) beside the account label
+            const name = card.querySelector('.ide-acct-plan');
             const role = card.querySelector('.ide-acct-role');
-            const head = card.querySelector('.ide-acct-head');
+            const head = card.querySelector('.ide-acct-row');
             return {
               name: (name?.textContent || '').trim(),
               nameClipped: name ? name.scrollWidth > Math.ceil(rect(name).width) : true,
@@ -10848,6 +10879,7 @@ async function main() {
           const strip = document.getElementById('ide-sidebar-filters');
           const chips = [...strip.querySelectorAll('.ide-fchip')].filter(shown).map((c) => ({ text: c.textContent.trim(), left: Math.round(rect(c).left), right: Math.round(rect(c).right) }));
           const sessions = document.querySelector('#ide-explorer-sidebar .ide-side-sessions');
+          const treeOverflowY = getComputedStyle(document.getElementById('ide-sidebar-tree')).overflowY;
           const footer = document.getElementById('ide-sidebar-footer');
           const ctrlHeights = ['btn-ctx-window', 'btn-toggle-inspector', 'btn-chat-more'].map((id) => Math.round(rect(document.getElementById(id)).height));
           const ctrlRadii = ['btn-ctx-window', 'btn-toggle-inspector', 'btn-chat-more'].map((id) => getComputedStyle(document.getElementById(id)).borderTopLeftRadius);
@@ -10868,6 +10900,7 @@ async function main() {
             summaries, cards, chips,
             stripRight: Math.round(rect(strip).right),
             sessionsHeight: Math.round(rect(sessions).height),
+            treeOverflowY,
             footerBottom: Math.round(rect(footer).bottom),
             ctrlHeights, ctrlRadii,
             activeTabBottom: activeTab ? Math.round(rect(activeTab).bottom) : -1,
@@ -10886,10 +10919,13 @@ async function main() {
               const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
               const colourOf = (v) => { const s = document.createElement('span'); s.style.color = v; document.body.appendChild(s); const c = getComputedStyle(s).color; s.remove(); return c; };
               const obs = tok('--bg-obsidian'), ink = tok('--bg-ink'), muted = tok('--text-muted'), plate = tok('--bg-plate');
+              // Upgrade Plan Phase 2: the task list is the status-bar popover (#ide-sec-bgtasks)
               const sec = document.getElementById('ide-sec-bgtasks');
               const body = document.getElementById('ide-sidebar-bgtasks');
-              const wasHidden = sec.hidden, wasOpen = sec.open, prevHtml = body.innerHTML;
-              sec.hidden = false; sec.open = true;
+              const wasHidden = sec.hidden, prevHtml = body.innerHTML;
+              sec.hidden = false;
+              // A short popover (positionStatusPopover caps it to the room above the status bar): the list scrolls inside
+              sec.style.maxHeight = '120px';
               body.innerHTML = Array.from({ length: 8 }, (_, i) => '<div class="ide-bg-row is-running" role="button" tabindex="0"><span class="ide-bg-ico">●</span><span class="ide-bg-copy"><span class="ide-bg-title">Probe task ' + i + '</span><span class="ide-bg-sub">Task · Session 32 A</span></span><span class="ide-bg-right tabular"><span class="ide-bg-age">1m</span></span></div>').join('');
               const row = body.querySelector('.ide-bg-row');
               const rcs = getComputedStyle(row);
@@ -10898,13 +10934,18 @@ async function main() {
                 borderLeft: rcs.borderLeftWidth,
                 borderTop: rcs.borderTopWidth,
                 bodyHeight: Math.round(rect(body).height),
+                popHeight: Math.round(rect(sec).height),
+                bodyScrolls: body.scrollHeight > body.clientHeight + 1 && getComputedStyle(body).overflowY === 'auto',
                 sameLine: Math.abs(rect(row.querySelector('.ide-bg-title')).top - rect(row.querySelector('.ide-bg-sub')).top) <= 3
               };
-              body.innerHTML = prevHtml; sec.hidden = wasHidden; sec.open = wasOpen;
+              body.innerHTML = prevHtml; sec.hidden = wasHidden; sec.style.maxHeight = '';
               const sub = document.querySelector('#ide-sidebar-accounts .ide-acct-sub');
               const qlbl = document.querySelector('#ide-sidebar-accounts .ide-qlbl');
               const activeMulti = document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-active.is-multi');
               const idleCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card:not(.is-active)');
+              // How a row says which account is in use: the active one carries the live dot, a standby one its Use button
+              const markOf = (card) =>
+                !card ? 'missing' : card.querySelector('.ide-acct-active-dot') ? 'active-dot' : card.querySelector('[data-account-switch]') ? 'use-button' : 'none';
               const idleRow = document.querySelector('#ide-sidebar-tree .ide-tree-row:not(.active)');
               return {
                 obs, plate, ink,
@@ -10914,9 +10955,9 @@ async function main() {
                 subFont: sub ? parseFloat(getComputedStyle(sub).fontSize) : 0,
                 qlblFont: qlbl ? parseFloat(getComputedStyle(qlbl).fontSize) : 0,
                 qmetaFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-qmeta')).fontSize),
-                planFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-plan-tag')).fontSize),
-                activeBorder: activeMulti ? getComputedStyle(activeMulti).borderTopColor : 'missing',
-                idleBorder: idleCard ? getComputedStyle(idleCard).borderTopColor : 'missing',
+                planFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-acct-plan')).fontSize),
+                activeBorder: markOf(activeMulti),
+                idleBorder: markOf(idleCard),
                 idleRowColour: idleRow ? getComputedStyle(idleRow).color : 'missing',
                 primaryColour: colourOf('var(--text-primary)'),
                 connHeight: Math.round(rect(document.getElementById('rail-conn-btn')).height),
@@ -10951,12 +10992,12 @@ async function main() {
           assert.ok(sm.rightEdge <= p32.sideRight - 8, `Sidebar header "${sm.text}" actions must end inside the sidebar (${sm.rightEdge} > ${p32.sideRight - 8})`);
         }
 
-        // (c) Account cards: provider names are never cut, a long label gives way instead
+        // (c) Account rows (Upgrade Plan Phase 2): the plan is never cut, a long label gives way instead
         assert.strictEqual(p32.cards.length, 4, `Expected 4 account cards (got ${p32.cards.length})`);
         for (const card of p32.cards) {
-          assert.ok(card.name === 'Antigravity' || card.name === 'Claude Code', `Unexpected account card name "${card.name}"`);
-          assert.strictEqual(card.nameClipped, false, `Account name "${card.name}" must not be truncated`);
-          assert.strictEqual(card.headOverflow, false, `Account card "${card.name}" head must not overflow`);
+          assert.ok(card.name === 'Ultra' || card.name === 'Max', `Unexpected account row plan "${card.name}"`);
+          assert.strictEqual(card.nameClipped, false, `Account plan "${card.name}" must not be truncated`);
+          assert.strictEqual(card.headOverflow, false, `Account row "${card.name}" must not overflow`);
           assert.ok(card.roleRight <= card.headRight, `Account label "${card.role}" must stay inside its card`);
           assert.strictEqual(card.menuVisible, true, `Account card "${card.name}" must always show its menu button`);
         }
@@ -10968,10 +11009,12 @@ async function main() {
           assert.ok(chip.left >= 0 && chip.right <= p32.stripRight, `Filter chip "${chip.text}" must be fully visible (${chip.left}..${chip.right} of ${p32.stripRight})`);
         }
 
-        // (e) With every account card open at 900px the session list keeps its room and the sidebar scrolls as one column
+        // (e) With every account card open at 900px the session list keeps its room; the session tree is the sidebar's
+        // scroller (Upgrade Plan Phase 2), the sidebar itself does not scroll, and the status bar stays at the bottom
         assert.ok(p32.sessionsHeight >= 264, `Session list must keep at least 264px (got ${p32.sessionsHeight})`);
-        assert.strictEqual(p32.sideOverflowY, 'auto', 'Desktop sidebar must scroll vertically when its sections outgrow the window');
-        assert.strictEqual(p32.footerBottom, 900, 'Sidebar footer must stay pinned to the bottom edge');
+        assert.strictEqual(p32.sideOverflowY, 'hidden', 'Desktop sidebar must not scroll as a whole (the session tree does)');
+        assert.strictEqual(p32.treeOverflowY, 'auto', 'The session tree must scroll on its own');
+        assert.strictEqual(p32.footerBottom, 900, 'Sidebar status bar must stay pinned to the bottom edge');
 
         // (f) Chat header controls share one height and radius; the active tab reaches the editor and shows its close button
         assert.deepStrictEqual(p32.ctrlHeights, [26, 26, 26], `Header controls must all be 26px tall (got ${p32.ctrlHeights})`);
@@ -11105,7 +11148,8 @@ async function main() {
         assert.strictEqual(p8.order, true, `Graphite planes must run reading area < sidebar < cards in lightness (${p8.obs} ${p8.plate} ${p8.ink})`);
         assert.ok(p8.mutedOnInk >= 4.4, `--text-muted must stay readable on a card (contrast ${p8.mutedOnInk.toFixed(2)}, need 4.4)`);
         assert.ok(Math.min(p8.subFont, p8.qlblFont, p8.qmetaFont, p8.planFont) >= 11, `Account detail text must be 11px or larger (email ${p8.subFont}px, quota label ${p8.qlblFont}px, reset and percent ${p8.qmetaFont}px, plan ${p8.planFont}px)`);
-        assert.notStrictEqual(p8.activeBorder, p8.idleBorder, 'The account in use must be outlined differently from the others when a provider has several');
+        assert.strictEqual(p8.activeBorder, 'active-dot', 'The account in use must carry the live dot when a provider has several');
+        assert.strictEqual(p8.idleBorder, 'use-button', 'A standby account must offer its Use button');
         assert.strictEqual(p8.idleRowColour, p8.primaryColour, `Session titles must use the primary text colour (got ${p8.idleRowColour})`);
         assert.ok(p8.connHeight <= 28, `Connection status must be one line (got ${p8.connHeight}px)`);
         // Negative/reversal test for exception-only #rail-conn-btn: hidden while connected (with #rail-fleet-btn still opening #conn-modal),
@@ -11160,7 +11204,7 @@ async function main() {
         assert.strictEqual(p8.task.borderLeft, '0px', 'A running side task must carry no side stripe');
         assert.strictEqual(p8.task.borderTop, '0px', 'A side task must not be a bordered card');
         assert.strictEqual(p8.task.sameLine, true, 'A side task title and its session must share one line');
-        assert.ok(p8.task.bodyHeight <= 142, `Eight side tasks must scroll inside 142px (got ${p8.task.bodyHeight}px)`);
+        assert.ok(p8.task.popHeight <= 121 && p8.task.bodyScrolls, `Eight side tasks must scroll inside a short status-bar popover (popover ${p8.task.popHeight}px, scrolls ${p8.task.bodyScrolls})`);
         assert.ok(p32.sessionsHeight >= 450, `Session list must keep at least half of a 900px window (got ${p32.sessionsHeight})`);
         assert.strictEqual(p8.quickSwitch, p8.appleKeyboard ? '⌘K' : 'Ctrl+K', `The switch-session hint must name this keyboard's key (got "${p8.quickSwitch}")`);
 
@@ -11198,20 +11242,22 @@ async function main() {
           assert.strictEqual(ready, true, `Page must redraw after a reload with sideSectionsClosed = ${seedJson}`);
           return evalJs(`(() => {
             const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            // Upgrade Plan Phase 2: Account & Usage is the one collapsible sidebar section left (tasks and the release
+            // line are status-bar popovers, questions live in the Inbox)
             return {
               accounts: document.getElementById('ide-sec-accounts').open,
-              tasks: document.getElementById('ide-sec-bgtasks').open,
-              questions: document.getElementById('ide-sec-questions').open,
+              tasksPopoverHidden: document.getElementById('ide-sec-bgtasks').hidden,
+              questionsSection: Boolean(document.getElementById('ide-sec-questions')),
               palette: prefs.palette,
               selected: prefs.selectedThreadId
             };
           })()`);
         };
         const kept32 = await reload32('{"ide-sec-accounts":true}');
-        assert.deepStrictEqual([kept32.accounts, kept32.tasks, kept32.questions], [false, true, true], `A saved collapse must restore Account & Usage closed and leave the others open (got ${JSON.stringify(kept32)})`);
-        for (const seed of ['"x"', '[true]', 'null', '{"ide-sec-accounts":"true"}', '{"__proto__":{"ide-sec-accounts":true}}', '{"ide-sec-questions":true}']) {
+        assert.deepStrictEqual([kept32.accounts, kept32.tasksPopoverHidden, kept32.questionsSection], [false, true, false], `A saved collapse must restore Account & Usage closed (got ${JSON.stringify(kept32)})`);
+        for (const seed of ['"x"', '[true]', 'null', '{"ide-sec-accounts":"true"}', '{"__proto__":{"ide-sec-accounts":true}}', '{"ide-sec-bgtasks":true}']) {
           const got = await reload32(seed);
-          assert.deepStrictEqual([got.accounts, got.tasks, got.questions], [true, true, true], `sideSectionsClosed = ${seed} must leave every section open (got ${JSON.stringify(got)})`);
+          assert.deepStrictEqual([got.accounts, got.tasksPopoverHidden, got.questionsSection], [true, true, false], `sideSectionsClosed = ${seed} must leave Account & Usage open (got ${JSON.stringify(got)})`);
           assert.strictEqual(got.palette, 'graphite', `sideSectionsClosed = ${seed} must not disturb the palette pref`);
           assert.strictEqual(got.selected, 'sess-32-a', `sideSectionsClosed = ${seed} must not disturb the selected session`);
         }
@@ -11313,7 +11359,8 @@ async function main() {
         const r33 = await evalJs(`(async () => {
           const idleCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card:not(.is-active)');
           const idleCollapsedInit = Boolean(idleCard && idleCard.classList.contains('collapsed'));
-          const idleBtn = idleCard?.querySelector('[data-quota-collapse]');
+          // Upgrade Plan Phase 2: a sidebar account row opens its own card (the phone's Pulse cards keep their state)
+          const idleBtn = idleCard?.querySelector('[data-side-acct-toggle]');
           idleBtn?.click();
           await new Promise((r) => setTimeout(r, 40));
           const idleAfter1Click = document.querySelector('#ide-sidebar-accounts .ide-acct-card:not(.is-active)')?.classList.contains('collapsed');
@@ -11333,10 +11380,19 @@ async function main() {
           await new Promise((r) => setTimeout(r, 40));
           const deskRestoredOnReversal = Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s33-desk"]'));
 
-          const footLabels = [...document.querySelectorAll('#ide-sidebar-footer .ide-foot-lbl')].map((l) => ({
-            text: l.textContent.trim(),
-            shown: getComputedStyle(l).display !== 'none'
-          }));
+          // Upgrade Plan Phase 2: the footer is a 26 px status bar of icon buttons with the custom hover card
+          const footLabels = [...document.querySelectorAll('#ide-sidebar-footer .ide-foot-btn')].map((b) => {
+            const clone = b.cloneNode(true);
+            clone.querySelectorAll('.push-count-badge, .nav-badge, svg').forEach((n) => n.remove());
+            return {
+              id: b.id,
+              label: (clone.textContent || '').trim(),
+              tip: b.dataset.microTip || '',
+              title: b.getAttribute('title'),
+              shown: getComputedStyle(b).display !== 'none'
+            };
+          });
+          const footHeight = Math.round(document.getElementById('ide-sidebar-footer').getBoundingClientRect().height);
 
           const unreadDot = document.querySelector('#ide-sidebar-tree .ide-dot.unread');
           const closedDot = document.querySelector('#ide-sidebar-tree .ide-dot.closed');
@@ -11361,19 +11417,24 @@ async function main() {
           const stream = document.getElementById('chat-stream');
           const mdSizes = ['.md-h2', '.md-h3', '.md-h4'].map((s) => parseFloat(getComputedStyle(stream.querySelector(s)).fontSize));
 
-          return { idleCollapsedInit, idleAfter1Click, oneRowFilters, hideDeskInHeader, hideDeskHasActive, hideDeskIdleBg, hideDeskActiveBg, deskHiddenOnToggle, deskRestoredOnReversal, footLabels, unreadDotShown, closedDotHidden, claudeRows, hasQueryClass, clearedVal, mdSizes };
+          return { idleCollapsedInit, idleAfter1Click, oneRowFilters, hideDeskInHeader, hideDeskHasActive, hideDeskIdleBg, hideDeskActiveBg, deskHiddenOnToggle, deskRestoredOnReversal, footLabels, footHeight, unreadDotShown, closedDotHidden, claudeRows, hasQueryClass, clearedVal, mdSizes };
         })()`);
 
-        assert.strictEqual(r33.idleCollapsedInit, true, 'Idle multi-account card must default to collapsed on fresh prefs');
-        assert.strictEqual(r33.idleAfter1Click, false, 'One click on default-collapsed idle card must expand it immediately');
+        assert.strictEqual(r33.idleCollapsedInit, true, 'Sidebar account rows must default to collapsed on fresh prefs');
+        assert.strictEqual(r33.idleAfter1Click, false, 'One click on a collapsed account row must open its card in place');
         assert.strictEqual(r33.oneRowFilters, true, 'All 6 filter chips must stay on a single row');
         assert.strictEqual(r33.hideDeskInHeader, true, '#ide-hide-desktop-chip must be visible inside SESSIONS header');
         assert.strictEqual(r33.hideDeskHasActive, true, 'Clicking #ide-hide-desktop-chip must set .active class');
         assert.notStrictEqual(r33.hideDeskActiveBg, r33.hideDeskIdleBg, 'Active #ide-hide-desktop-chip must render distinct active background');
         assert.strictEqual(r33.deskHiddenOnToggle, true, 'Clicking #ide-hide-desktop-chip must hide Desktop sessions');
         assert.strictEqual(r33.deskRestoredOnReversal, true, 'Clicking #ide-hide-desktop-chip again must restore Desktop sessions');
-        assert.deepStrictEqual(r33.footLabels.map((f) => f.text), ['Vault', 'Repos', 'Fleet', 'Alerts', 'Search', 'Theme']);
-        assert.ok(r33.footLabels.every((f) => f.shown), 'All 6 sidebar footer labels must be visible on desktop');
+        assert.deepStrictEqual(
+          r33.footLabels.map((f) => f.id),
+          ['rail-push-btn', 'rail-vault-btn', 'rail-workspaces-btn', 'rail-fleet-btn', 'open-cmd-palette', 'rail-settings-btn'],
+          'Status bar icons: Alerts, Vault, Repos, Fleet, Search, Settings (Theme moved to Settings and Ctrl+K)'
+        );
+        assert.ok(r33.footLabels.every((f) => f.shown && f.label === '' && f.tip && f.title === null), `Status bar buttons must be icons with a hover card and no [title] (got ${JSON.stringify(r33.footLabels)})`);
+        assert.ok(r33.footHeight > 0 && r33.footHeight <= 27, `Sidebar status bar must be 26 px tall (got ${r33.footHeight})`);
         assert.strictEqual(r33.unreadDotShown, true, 'Unread session dot must render on unread sessions');
         assert.strictEqual(r33.closedDotHidden, true, 'Closed read idle session dot must stay hidden');
         assert.ok(r33.claudeRows.length >= 1 && r33.claudeRows.every((p) => p === 'claude'), 'Provider bar Claude tab must filter tree rows');
@@ -11382,9 +11443,9 @@ async function main() {
         assert.ok(r33.mdSizes[0] > r33.mdSizes[1] && r33.mdSizes[1] > r33.mdSizes[2], `Heading sizes must descend h2 > h3 > h4 (got ${JSON.stringify(r33.mdSizes)})`);
 
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
-        const mobFootHidden = await evalJs(`[...document.querySelectorAll('#ide-sidebar-footer .ide-foot-lbl')].every((l) => getComputedStyle(l).display === 'none')`);
-        assert.strictEqual(mobFootHidden, true, 'Footer text labels must stay hidden below 1025px');
-        console.log('[PASS] Adversarial #33: v101 Full VS Code Extension Parity (1-row filters, default idle collapse + 1-click expand, provider bar, search clear, 6 labeled footer icons, unread/closed dots, h2>h3>h4) verified');
+        const mobFootHidden = await evalJs(`document.querySelectorAll('#ide-sidebar-footer .ide-foot-lbl').length === 0`);
+        assert.strictEqual(mobFootHidden, true, 'The status bar carries no text labels at any width');
+        console.log('[PASS] Adversarial #33: v101 Full VS Code Extension Parity (1-row filters, collapsed account rows + 1-click expand, provider bar, search clear, 26 px icon status bar, unread/closed dots, h2>h3>h4) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {
@@ -11792,7 +11853,7 @@ async function main() {
         assert.strictEqual(r34.bgStopLbl, 'Stop all', 'Header stop action must read Stop all');
         assert.deepStrictEqual(r34.bgRowTitles, ['Live Parity Runner'], `Must exclude stale cache, completed tasks, offline host, and historical subagents (got ${JSON.stringify(r34.bgRowTitles)})`);
         assert.strictEqual(r34.liveRowBgPill, '1', 'Session row must render .bg-pill even when r.bgTask is omitted');
-        assert.strictEqual(r34.liveTabBgPill, '1', 'Editor tab must render .bg-pill even when r.bgTask is omitted');
+        assert.strictEqual(r34.liveTabBgPill, '', 'Editor tabs carry no task count (Upgrade Plan Phase 2: the status bar is its home, the row pill its one count)');
         assert.strictEqual(r34.tnCount, 2, 'Both raw and structured <task-notification> blocks must render .vs-task-notif-card');
         assert.strictEqual(r34.detailsExpanded, true, 'Clicking expandable task notification card must open its details');
         assert.ok(!r34.streamTxt.includes('<task-notification>') && !r34.streamTxt.includes('__orphan_summary__') && !r34.streamTxt.includes('secret34.output') && !r34.streamTxt.includes('Secret harness instruction'), 'Raw internal XML and temp output-file paths must never appear in chat stream');
@@ -11881,14 +11942,15 @@ async function main() {
         }
         assert.strictEqual(burstRes34?.bgCnt, '14 live', `Capped 8-item bgTasks slice must preserve bgRunningCount: 14 without stale overflow (got ${JSON.stringify(burstRes34)})`);
         assert.strictEqual(burstRes34?.rowPill, '14', 'Row bg-pill must show 14 when bgRunningCount is 14');
-        assert.strictEqual(burstRes34?.tabPill, '14', 'Tab bg-pill must show 14 when bgRunningCount is 14');
+        assert.strictEqual(burstRes34?.tabPill, '', 'Editor tabs carry no task count (Upgrade Plan Phase 2)');
         assert.ok(!(burstRes34?.bgListText || '').includes('Stale Old Task 9'), 'Oldest stale cached running tasks beyond 14 must be evicted');
         assert.strictEqual(burstRes34?.badgeHidden, false, 'Previously viewed s34-unread receiving a new turn must unhide #rail-push-badge');
         assert.strictEqual(burstRes34?.badgeTxt, '1', 'Previously viewed s34-unread receiving a new turn must report badge count 1');
 
         // Verify Pulse running pill & Chat BG popover title reflect 14 running + markAllNotificationsChecked allows next turn to re-raise badge
         const postBurstChecks = await evalJs(`(async () => {
-          document.querySelector('#ide-editor-tabs [data-pin-bg-session="s34-live"]')?.click();
+          // The session's own task popover (the chat header pill stays wired; on desktop the status bar shows the count)
+          document.getElementById('btn-bg-tasks')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const popTitleTxt = (document.getElementById('bg-popover-title')?.textContent || '').trim();
           document.getElementById('btn-close-bgtasks')?.click();
@@ -12028,6 +12090,11 @@ async function main() {
         assert.strictEqual(await seed35(), true, 'Adversarial #35 reload must render the release line rows');
 
         const r35 = await evalJs(`(() => {
+          // Upgrade Plan Phase 2: the line opens as a popover from its status-bar count
+          const statusBtn = document.getElementById('ide-status-release');
+          const statusShown = Boolean(statusBtn && !statusBtn.hidden);
+          const statusCnt = (statusBtn?.querySelector('.ide-status-cnt')?.textContent || '').trim();
+          statusBtn?.click();
           const sec = document.getElementById('ide-sec-release');
           const rows = Array.from(document.querySelectorAll('#ide-sidebar-release .ide-rl-row'));
           const badges = rows.map((r) => {
@@ -12041,8 +12108,10 @@ async function main() {
           const linked = rows.filter((r) => r.hasAttribute('data-ide-open-session')).map((r) => r.getAttribute('data-ide-open-session'));
           const overflow = rows.filter((r) => r.scrollWidth > r.clientWidth + 1 || r.getBoundingClientRect().right > sec.getBoundingClientRect().right + 1).length;
           return {
+            statusShown,
+            statusCnt,
+            statusExpanded: statusBtn?.getAttribute('aria-expanded') || '',
             hidden: sec.hidden,
-            open: sec.open,
             count: (document.getElementById('ide-release-count')?.textContent || '').trim(),
             badges,
             glyphBadges,
@@ -12059,7 +12128,10 @@ async function main() {
             rowH: Math.round(rows[2].getBoundingClientRect().height)
           };
         })()`);
-        assert.strictEqual(r35.hidden, false, '#ide-sec-release must show when a line exists');
+        assert.strictEqual(r35.statusShown, true, 'The status bar must carry the release-line item when a line exists');
+        assert.strictEqual(r35.statusCnt, '12', `The release-line status item counts every change in line (got "${r35.statusCnt}")`);
+        assert.strictEqual(r35.statusExpanded, 'true', 'A click on the status item must report its popover open');
+        assert.strictEqual(r35.hidden, false, '#ide-sec-release popover must open from its status-bar item');
         assert.strictEqual(r35.count, '2 releasing · 8 waiting', 'count pill names releasing and waiting');
         assert.deepStrictEqual(r35.badges, ['Releasing', 'Releasing', '#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8', 'Left out', 'Stale'], 'release line order: batch, waiting by position, left out, stale');
         assert.strictEqual(r35.glyphBadges, 4, 'v110: rows off the waiting list carry their stage glyph, waiting rows their place');
@@ -12111,15 +12183,23 @@ async function main() {
         })()`);
         assert.strictEqual(opened35, 'fb85cc06-aaaa-bbbb-cccc-dddddddddddd', 'a linked release row must open its session');
 
-        // Closing the section is remembered across a reload.
-        await evalJs(`(() => { document.getElementById('ide-sec-release').open = false; return true; })()`);
-        await new Promise((r) => setTimeout(r, 120));
-        const savedClosed = await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').sideSectionsClosed?.['ide-sec-release'] === true`);
-        assert.strictEqual(savedClosed, true, 'closing the release line must be saved');
-        assert.strictEqual(await seed35(), true, 'Adversarial #35 second reload must render');
-        const stillClosed = await evalJs(`document.getElementById('ide-sec-release').open === false`);
-        assert.strictEqual(stillClosed, true, 'the release line must stay closed after a reload');
-        await evalJs(`(() => { document.getElementById('ide-sec-release').open = true; return true; })()`);
+        // Upgrade Plan Phase 2: opening a session from the line closes the popover; the status item keeps the count, and
+        // Escape closes a popover opened again.
+        const closed35 = await evalJs(`(async () => {
+          const afterOpen = document.getElementById('ide-sec-release').hidden;
+          document.getElementById('ide-status-release')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const reopened = document.getElementById('ide-sec-release').hidden === false;
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          return {
+            afterOpen,
+            reopened,
+            afterEscape: document.getElementById('ide-sec-release').hidden,
+            statusShown: document.getElementById('ide-status-release')?.hidden === false
+          };
+        })()`);
+        assert.deepStrictEqual(closed35, { afterOpen: true, reopened: true, afterEscape: true, statusShown: true }, `Release-line popover open/close (got ${JSON.stringify(closed35)})`);
 
         // Solo idle release (lock: null, 1 waiting): caption reads "Ready · starting solo release", never "next batch takes up to 3".
         const solo35Payload = {
@@ -27522,8 +27602,14 @@ async function main() {
           const dockImgSrc = document.querySelector('#chat-question-dock .q-dock-gate-preview img.md-inline-img')?.getAttribute('src') || '';
           const dockTotpInp = document.querySelector('#chat-question-dock [data-q-totp-input="1"]');
           const dockTotpFontPx = dockTotpInp ? parseFloat(getComputedStyle(dockTotpInp).fontSize || '0') : 0;
-          const sbTotpInp = document.querySelector('.sb-q-card [data-q-totp-input="1"]');
+          // Upgrade Plan Phase 2: the gate's sidebar card moved to the Inbox tab; measure its TOTP input there
+          document.getElementById('ide-needs-you-row')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const sbTotpInp = document.querySelector('#ide-inbox-detail [data-q-totp-input="1"]');
           const sbTotpFontPx = sbTotpInp ? parseFloat(getComputedStyle(sbTotpInp).fontSize || '0') : 0;
+          const sbTotpDir = sbTotpInp?.getAttribute('dir') || '';
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s72-gate"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
           return {
             count: cards.length,
             labels,
@@ -27538,7 +27624,8 @@ async function main() {
             dupCardGateImgs,
             dockImgBlob: dockImgSrc.startsWith('blob:'),
             dockTotpFontPx,
-            sbTotpFontPx
+            sbTotpFontPx,
+            sbTotpDir
           };
         })()`);
         assert.strictEqual(stepCheck72.count, 4);
@@ -27554,7 +27641,8 @@ async function main() {
         assert.strictEqual(stepCheck72.dupCardGateImgs, 0, 'Duplicate gate preview suppressed when turn already shows same screenshot');
         assert.strictEqual(stepCheck72.dockImgBlob, true, 'Dock gate preview must hydrate via blob URL');
         assert.ok(stepCheck72.dockTotpFontPx >= 16, `Desktop dock TOTP input must be >=16px, got ${stepCheck72.dockTotpFontPx}`);
-        assert.ok(stepCheck72.sbTotpFontPx >= 16, `Desktop sidebar TOTP input must be >=16px, got ${stepCheck72.sbTotpFontPx}`);
+        assert.ok(stepCheck72.sbTotpFontPx >= 16, `Desktop Inbox TOTP input must be >=16px, got ${stepCheck72.sbTotpFontPx}`);
+        assert.strictEqual(stepCheck72.sbTotpDir, 'ltr', 'Desktop Inbox TOTP input must stay dir="ltr"');
 
         if (shotDir72) {
           fs.mkdirSync(shotDir72, { recursive: true });
@@ -27569,8 +27657,6 @@ async function main() {
         await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'non-dup chat gate preview');
         await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
         await waitCond72(`Boolean(document.querySelector('#approvals-list [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'pulse gate preview');
-        const sbTotpCount = await evalJs(`document.querySelectorAll('.sb-q-card [data-q-totp-input="1"]').length`);
-        assert.ok(sbTotpCount >= 1, 'Sidebar question card must expose TOTP numeric input');
         await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
         await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'))`, 'back to chat gate card');
 
@@ -27757,7 +27843,7 @@ async function main() {
 
     // 29. Adversarial #73: silent-task cue (owner 2026-12-08). The host marks a running command whose log has said
     //     nothing for far longer than its own rhythm (row.bgTasks[].silentSince / silentGapSec, theo-hub store.js).
-    //     Desktop: the row pill and the editor-tab pill turn amber and read "silent 25m" ("2 · silent 12m" with two
+    //     Desktop: the row pill (Upgrade Plan Phase 2: and the status-bar Tasks item; tabs carry no count) turn amber and read "silent 25m" ("2 · silent 12m" with two
     //     tasks), the label says why, a hovered row keeps the pill whole, the Side agents row reads
     //     "silent 25m", an unmarked task stays green, and the minutes count up in place. Phone: the Sessions card pill
     //     and the Pulse task badge say it too, inside 12..378 px with no sideways overflow.
@@ -27893,7 +27979,9 @@ async function main() {
           const silent = pill('s73-silent');
           const multi = pill('s73-multi');
           const plain = pill('s73-plain');
+          // Upgrade Plan Phase 2: editor tabs carry no task count; the status-bar Tasks item is the count's home
           const tab = document.querySelector('.ide-tab-badges .bg-pill[data-pin-bg-session="s73-silent"]');
+          const statusTasks = document.getElementById('ide-status-bgtasks');
           const bgRow = document.querySelector('.ide-bg-row[data-insp-open-agent="b73a"]');
           const plainBgRow = document.querySelector('.ide-bg-row[data-insp-open-agent="b73d"]');
           const rect = silent ? silent.getBoundingClientRect() : null;
@@ -27909,8 +27997,9 @@ async function main() {
             plainText: (plain?.textContent || '').trim(),
             plainSilent: Boolean(plain?.classList.contains('is-silent')),
             plainColor: plain ? getComputedStyle(plain).color : '',
-            tabSilent: Boolean(tab?.classList.contains('is-silent')),
-            tabText: (tab?.textContent || '').trim(),
+            tabPill: Boolean(tab),
+            statusSilent: Boolean(statusTasks && !statusTasks.hidden && statusTasks.classList.contains('is-silent')),
+            statusTip: statusTasks?.dataset.microTip || '',
             bgAge: (bgRow?.querySelector('.ide-bg-age')?.textContent || '').trim(),
             bgAgeSilent: Boolean(bgRow?.querySelector('.ide-bg-age.is-silent')),
             plainBgAge: (plainBgRow?.querySelector('.ide-bg-age')?.textContent || '').trim(),
@@ -27925,7 +28014,8 @@ async function main() {
         assert.ok(!/\d+m\b/.test(desk73.silentTip.replace('3m', '')), 'the label carries no minutes count that could go stale');
         assert.ok(desk73.multiSilent && desk73.multiText === '2 · silent 12m', `two tasks: ${JSON.stringify(desk73)}`);
         assert.ok(!desk73.plainSilent && desk73.plainText === '1' && desk73.plainColor === desk73.emerald, `unmarked task stays green: ${JSON.stringify(desk73)}`);
-        assert.ok(desk73.tabSilent && desk73.tabText === 'silent 25m', `editor tab pill: ${JSON.stringify(desk73)}`);
+        assert.strictEqual(desk73.tabPill, false, `editor tabs carry no task pill (Upgrade Plan Phase 2): ${JSON.stringify(desk73)}`);
+        assert.ok(desk73.statusSilent && /silent for 25m/.test(desk73.statusTip), `status-bar Tasks item turns amber and names the silence: ${JSON.stringify(desk73)}`);
         assert.ok(desk73.bgAgeSilent && desk73.bgAge === 'silent 25m', `Side agents row: ${JSON.stringify(desk73)}`);
         assert.ok(!desk73.plainBgAgeSilent && desk73.plainBgAge && !/silent/.test(desk73.plainBgAge), `Side agents plain row: ${JSON.stringify(desk73)}`);
         assert.ok(desk73.pillInRow, 'the pill stays inside its row');
@@ -28112,9 +28202,10 @@ async function main() {
         let ready74 = false;
         for (let i = 0; i < 80 && !ready74; i++) {
           await new Promise((r) => setTimeout(r, 100));
-          ready74 = await evalJs(`!window.__p74OldPage && document.readyState === 'complete' && Boolean(document.querySelector(${JSON.stringify(rowPill74)})) && Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s74-one"] .ide-row-pill.bg-pill'))`).catch(() => false);
+          // Upgrade Plan Phase 2: the row pill only (editor tabs carry no task count); the tab itself must be drawn
+          ready74 = await evalJs(`!window.__p74OldPage && document.readyState === 'complete' && Boolean(document.querySelector(${JSON.stringify(rowPill74)})) && Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s74-one"]'))`).catch(() => false);
         }
-        assert.strictEqual(ready74, true, 'Adversarial #74 reload must render the task pill on the row and on the editor tab');
+        assert.strictEqual(ready74, true, 'Adversarial #74 reload must render the task pill on the row and the session tab');
 
         // 1. The pill keeps its place when the row turns to its hover look, and the age stays in the column of rows
         // without a pill.
@@ -28199,7 +28290,9 @@ async function main() {
         assert.strictEqual(card74.microTipHidden && card74.rowCardHidden, true, 'No micro tip or row card over the task card');
         assert.ok(peekAsks74.some((a) => a.id === 's74-one' && a.taskId === 't74-one' && a.peek === '1'), 'The last output was asked with peek=1');
 
-        // 3. A rebuilt row (new title, new pill element) under a still pointer keeps the card open.
+        // 3. A re-rendered row under a still pointer keeps the card open. Since Upgrade Plan Phase 2 a changed row is
+        //    patched in place (js/dom-patch.js morph: same pill node, new title); a row that is truly rebuilt (its node
+        //    dropped, a new one created by patchKeyed) hands the card to the pill now under the pointer.
         const rebuilt74 = await evalJs(`(async () => {
           const oldPill = document.querySelector(${JSON.stringify(rowPill74)});
           const st = window.__theoTestWs.getState();
@@ -28207,11 +28300,22 @@ async function main() {
           row.title = 'Gate Runner Session (renamed)';
           window.__theoTestWs.renderSidebar();
           await new Promise((r) => setTimeout(r, 80));
-          const newPill = document.querySelector(${JSON.stringify(rowPill74)});
+          const midPill = document.querySelector(${JSON.stringify(rowPill74)});
           const card = document.getElementById('ide-bg-hover-card');
-          return { replaced: Boolean(newPill) && newPill !== oldPill && !oldPill.isConnected, open: !card.hidden, state: (card.querySelector('.bgc-state')?.textContent || '').trim() };
+          const titleNow = (midPill?.closest('.ide-tree-row')?.querySelector('.ide-tree-title')?.textContent || '').trim();
+          const patched = { samePill: midPill === oldPill && oldPill.isConnected, title: titleNow, open: !card.hidden };
+          const rowEl = midPill?.closest('.ide-tree-row');
+          if (rowEl) rowEl.remove();
+          row.title = 'Gate Runner Session (rebuilt)';
+          window.__theoTestWs.renderSidebar();
+          await new Promise((r) => setTimeout(r, 80));
+          const newPill = document.querySelector(${JSON.stringify(rowPill74)});
+          return { patched, replaced: Boolean(newPill) && newPill !== oldPill && !oldPill.isConnected, open: !card.hidden, state: (card.querySelector('.bgc-state')?.textContent || '').trim() };
         })()`);
-        assert.strictEqual(rebuilt74.replaced, true, 'The row really was rebuilt');
+        assert.strictEqual(rebuilt74.patched.samePill, true, 'A changed row is patched in place: the pill node is kept');
+        assert.strictEqual(rebuilt74.patched.title, 'Gate Runner Session (renamed)', 'and the new title is drawn');
+        assert.strictEqual(rebuilt74.patched.open, true, 'The card stays open across the in-place patch');
+        assert.strictEqual(rebuilt74.replaced, true, 'A dropped row node is created again with a new pill');
         assert.strictEqual(rebuilt74.open, true, 'The card stays open across the rebuild');
         assert.ok(rebuilt74.state.startsWith('Running'), 'and keeps its content');
 
@@ -28343,22 +28447,19 @@ async function main() {
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
         await new Promise((r) => setTimeout(r, 40));
 
-        // 6. The editor-tab pill opens the same card; Escape closes it.
-        const tab74 = await pillCenter74('#ide-editor-tabs [data-editor-tab-id="s74-one"] .ide-row-pill.bg-pill');
-        assert.ok(tab74, 'The editor-tab pill has a hover box');
+        // 6. Upgrade Plan Phase 2: editor tabs carry no task pill (the status bar holds the count, the row pill is its
+        // one count elsewhere); the row pill's card closes on Escape.
+        const tabPillGone74 = await evalJs(`!document.querySelector('#ide-editor-tabs [data-editor-tab-id="s74-one"] .ide-row-pill.bg-pill')`);
+        assert.strictEqual(tabPillGone74, true, 'Editor tabs carry no task pill (Upgrade Plan Phase 2)');
+        const tab74 = await pillCenter74('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s74-one"] .ide-row-pill.bg-pill');
+        assert.ok(tab74, 'The row pill has a hover box');
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tab74.cx, y: tab74.cy }, sessionId);
         let tabCard74 = false;
         for (let i = 0; i < 20 && !tabCard74; i++) {
           await new Promise((r) => setTimeout(r, 50));
           tabCard74 = await evalJs(`(() => { const c = document.getElementById('ide-bg-hover-card'); return Boolean(c && !c.hidden && /Running/.test(c.textContent)); })()`);
         }
-        assert.strictEqual(tabCard74, true, 'Hovering the editor-tab pill opens the card');
-        // Moving inside the pill (count to icon) must not bring up the tab's own tip over the card.
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(tab74.left + 3), y: tab74.cy }, sessionId);
-        await new Promise((r) => setTimeout(r, 180));
-        const tabTip74 = await evalJs(`(() => ({ tipHidden: document.getElementById('ide-micro-tip')?.hidden !== false, cardOpen: !document.getElementById('ide-bg-hover-card').hidden }))()`);
-        assert.strictEqual(tabTip74.tipHidden, true, 'The tab tip stays hidden while the pointer is on its task pill');
-        assert.strictEqual(tabTip74.cardOpen, true, 'and the card stays open');
+        assert.strictEqual(tabCard74, true, 'Hovering the row pill opens the card');
         const esc74 = await evalJs(`(() => {
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           return document.getElementById('ide-bg-hover-card').hidden;
@@ -28366,7 +28467,7 @@ async function main() {
         assert.strictEqual(esc74, true, 'Escape closes the card');
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
 
-        console.log('[PASS] Adversarial #74: Task pill stays put on row hover and on an idle-to-working flip (Stop place kept, age column kept); its hover card (Running · 45m, folder tag, summary, peeled command, last output via peek=1, older-host log line, no box for an unreachable host, several-task list, tab pill without the tab tip) survives a row rebuild and closes on leave, Escape or a scroll that moves the pill');
+        console.log('[PASS] Adversarial #74: Task pill stays put on row hover and on an idle-to-working flip (Stop place kept, age column kept); its hover card (Running · 45m, folder tag, summary, peeled command, last output via peek=1, older-host log line, no box for an unreachable host, several-task list; tabs carry no pill since Upgrade Plan Phase 2) survives a row rebuild and closes on leave, Escape or a scroll that moves the pill');
       } finally {
         srv.mockStatePayload = prevState74;
         srv.mockBgTaskLogHandler = prevBgLog74;
@@ -28629,6 +28730,664 @@ async function main() {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial Check #76: Upgrade Plan Phase 2 sidebar navigator. The Needs-you row counts every request across
+    // sessions and PCs and opens the Inbox tab: questions, plain approvals and waiting sessions, newest first, PC named when
+    // the fleet has several; titles escaped; keys 1..9 pick, J / K move, Enter sends through the existing answer paths and
+    // the card locks; Open session hands the editor back; the tab closes; hostile persisted Inbox / account prefs are inert;
+    // js/dom-patch.js keeps keyed nodes, an open <details> and a focused input's value across a patch, and adopts a draft
+    // row's node for its real id.
+    {
+      const sleep73 = (ms) => new Promise((r) => setTimeout(r, ms));
+      const key73 = async (key, code, keyCode, text = '') => {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, text }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }, sessionId);
+        await sleep73(60);
+      };
+      const now73 = Date.now();
+      const q73 = {
+        question: 'Pick **one** path for `dom-patch` <img src=x onerror="window.__XSS73=1">',
+        header: 'Plan',
+        isMultiSelect: false,
+        options: ['(Recommended) Keyed **patch** in `js/dom-patch.js`', 'Full rebuild <b onmouseover="window.__XSS73=4">x</b>']
+      };
+      const state73 = {
+        generatedAt: now73,
+        device: { id: 'pc73-a', name: 'Desk73', role: 'host' },
+        devices: [
+          { id: 'pc73-a', name: 'Desk73', online: true, local: true, sessionCount: 3, lastSeen: now73 },
+          { id: 'pc73-b', name: 'Laptop73', online: true, sessionCount: 1, lastSeen: now73 }
+        ],
+        providers: { antigravity: { signedIn: true, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [
+          { id: 'ap73-q', approvalId: 'ap73-q', sessionId: 's73-q', provider: 'claude', deviceId: 'pc73-a', kind: 'question', title: 'Question 73', questions: [q73] },
+          {
+            id: 'ap73-run',
+            approvalId: 'ap73-run',
+            sessionId: 's73-appr',
+            provider: 'antigravity',
+            deviceId: 'pc73-b',
+            kind: 'approval',
+            toolName: 'run_command',
+            title: 'Run <script>window.__XSS73=2</script>',
+            detail: 'Run `npm test` in **theo**'
+          },
+          { id: 'ap73-run2', approvalId: 'ap73-run2', sessionId: 's73-appr2', provider: 'antigravity', deviceId: 'pc73-a', kind: 'approval', toolName: 'run_command', title: 'Run build', detail: 'Run `npm run build`' },
+          { id: 'ap73-run3', approvalId: 'ap73-run3', sessionId: 's73-appr3', provider: 'antigravity', deviceId: 'pc73-a', kind: 'approval', toolName: 'run_command', title: 'Run deploy', detail: 'Run `npm run deploy`' },
+          // The host's shape for a session waiting on a typed reply (theo-hub remote.js): answered by opening it, never Approve
+          { id: 'waiting-s73-wait-4', approvalId: 'waiting-s73-wait-4', sessionId: 's73-wait', provider: 'claude', deviceId: 'pc73-a', kind: 'waiting_session', title: 'Waiting on user input', options: [], questions: [] }
+        ],
+        rows: [
+          { id: 's73-q', title: 'Q73 <img src=x onerror="window.__XSS73=3">', provider: 'claude', status: 'waiting', deviceId: 'pc73-a', at: now73 - 3000, lastWorkedAt: now73 - 3000, pendingQuestion: { approvalId: 'ap73-q', questions: [q73] } },
+          { id: 's73-appr', title: 'Approval 73', provider: 'antigravity', status: 'waiting', deviceId: 'pc73-b', at: now73 - 4000, lastWorkedAt: now73 - 4000 },
+          { id: 's73-appr2', title: 'Approval 73 two', provider: 'antigravity', status: 'waiting', deviceId: 'pc73-a', at: now73 - 4300, lastWorkedAt: now73 - 4300 },
+          { id: 's73-appr3', title: 'Approval 73 three', provider: 'antigravity', status: 'waiting', deviceId: 'pc73-a', at: now73 - 4600, lastWorkedAt: now73 - 4600 },
+          { id: 's73-wait', title: 'Waiting 73', provider: 'claude', status: 'waiting', deviceId: 'pc73-a', at: now73 - 5000, lastWorkedAt: now73 - 5000 },
+          { id: 's73-idle', title: 'Idle 73', provider: 'antigravity', status: 'completed', deviceId: 'pc73-a', at: now73 - 9000, lastWorkedAt: now73 - 9000 }
+        ]
+      };
+      const seed73 = async (prefsExtraJson = '{}') => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep73(150);
+        await evalJs(`((snap, extraJson) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
+          const prefs = Object.assign(
+            { activeTab: 'chat', composerMode: 'reply', selectedThreadId: 's73-idle', openEditorTabs: ['s73-idle'], theme: 'dark', themeUserSet: true, palette: 'graphite', desktopWorkbenchBootV92: true, sidebarCollapsed: false },
+            JSON.parse(extraJson)
+          );
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(state73)}, ${JSON.stringify(prefsExtraJson)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await sleep73(100);
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row'))`).catch(() => false);
+          if (ok) return true;
+        }
+        return false;
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        assert.strictEqual(await seed73(), true, 'Adversarial #76 seed must render the session tree');
+
+        // 1. Needs you counts the three requests; the sidebar repeats none of them as a banner, card or row pill
+        const row73 = await evalJs(`(() => {
+          const row = document.getElementById('ide-needs-you-row');
+          return {
+            shown: Boolean(row && !row.hidden && row.getBoundingClientRect().height > 0),
+            height: row ? Math.round(row.getBoundingClientRect().height) : 0,
+            count: (document.getElementById('ide-needs-you-count')?.textContent || '').trim(),
+            oldBanner: Boolean(document.getElementById('ide-sidebar-approvals')),
+            oldQuestions: Boolean(document.getElementById('ide-sec-questions')),
+            rowPills: document.querySelectorAll('#ide-sidebar-tree .ide-row-pill.q-pill, #ide-editor-tabs .ide-row-pill.q-pill').length
+          };
+        })()`);
+        assert.deepStrictEqual(row73, { shown: true, height: 26, count: '5', oldBanner: false, oldQuestions: false, rowPills: 0 }, `Needs-you row (got ${JSON.stringify(row73)})`);
+
+        // 2. The Inbox opens as a workbench tab listing the three requests across both PCs, newest first, escaped
+        await evalJs(`(() => { document.getElementById('ide-needs-you-row').click(); return true; })()`);
+        await sleep73(80);
+        const inbox73 = await evalJs(`(() => {
+          const items = Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]'));
+          const pane = document.getElementById('ide-inbox-pane');
+          return {
+            active: Boolean(pane && !pane.hidden) && document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]')?.classList.contains('active'),
+            keys: items.map((el) => el.dataset.inboxSelect),
+            subs: items.map((el) => (el.querySelector('.ide-inbox-item-sub')?.textContent || '').trim()),
+            firstTitle: (items[0]?.querySelector('.ide-inbox-item-title')?.textContent || '').trim(),
+            optStrong: document.querySelectorAll('#ide-inbox-detail .vs-q-opt-text strong').length,
+            optCode: document.querySelectorAll('#ide-inbox-detail .vs-q-opt-text code').length,
+            rawEls: document.querySelectorAll('#ide-inbox-pane img, #ide-inbox-pane script, #ide-inbox-pane b[onmouseover]').length,
+            xss: window.__XSS73 || 0,
+            selected: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''
+          };
+        })()`);
+        assert.strictEqual(inbox73.active, true, 'The Needs-you row must open the Inbox as the active tab');
+        assert.deepStrictEqual(
+          inbox73.keys,
+          ['q:q-side-s73-q-ap73-q', 'a:ap73-run', 'a:ap73-run2', 'a:ap73-run3', 'w:s73-wait'],
+          `Inbox lists question, approvals and the waiting session newest first; a waiting_session entry is a waiting item, never an approval (got ${JSON.stringify(inbox73.keys)})`
+        );
+        assert.ok(/Question/.test(inbox73.subs[0]) && /Desk73/.test(inbox73.subs[0]), `Question item names its kind and PC (got "${inbox73.subs[0]}")`);
+        assert.ok(/Approval/.test(inbox73.subs[1]) && /Laptop73/.test(inbox73.subs[1]), `Approval item names its kind and PC (got "${inbox73.subs[1]}")`);
+        assert.ok(/Waiting for reply/.test(inbox73.subs[4]), `Waiting item (got "${inbox73.subs[4]}")`);
+        assert.ok(inbox73.firstTitle.includes('<img'), 'A session title is shown as text, never as markup');
+        assert.ok(inbox73.optStrong >= 1 && inbox73.optCode >= 1, 'Question options render bold and inline code in the Inbox');
+        assert.strictEqual(inbox73.rawEls, 0, 'No markup from a title, question or option may reach the Inbox DOM');
+        assert.strictEqual(inbox73.xss, 0, 'Inbox must never execute hostile markup');
+        assert.strictEqual(inbox73.selected, 's73-idle', 'Opening the Inbox must leave the selected session (composer binding) alone');
+
+        // 3. Keys: 2 picks option 2 of the question; J moves to the approval; 1 picks Approve, Enter sends it through
+        // [data-approve-act] (the request leaves appState.approvals) and the card locks as Resolved
+        await evalJs(`(() => { document.activeElement?.blur?.(); document.getElementById('ide-inbox-list').focus(); return true; })()`);
+        // Enter with nothing picked sends nothing (the card's Recommended fallback is for its own Submit button only)
+        await key73('Enter', 'Enter', 13, '\r');
+        const noPick73 = await evalJs(`(() => ({
+          stillPending: Boolean((window.__theoTestWs.getState().approvals || []).find((a) => a.approvalId === 'ap73-q')),
+          liveSubmit: Boolean(document.querySelector('#ide-inbox-detail [data-q-submit]')),
+          answeredLocally: Boolean(JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}')['sess:s73-q'])
+        }))()`);
+        assert.deepStrictEqual(noPick73, { stillPending: true, liveSubmit: true, answeredLocally: false }, `Enter without a pick must not answer a question (got ${JSON.stringify(noPick73)})`);
+        await key73('2', 'Digit2', 50, '2');
+        const pick73 = await evalJs(`document.querySelector('#ide-inbox-detail [data-q-opt-toggle][data-opt-idx="1"]')?.getAttribute('aria-pressed') || ''`);
+        assert.strictEqual(pick73, 'true', 'Key 2 must pick option 2 of the selected question');
+        await key73('j', 'KeyJ', 74, 'j');
+        const appr73 = await evalJs(`(() => ({
+          selected: document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected')?.dataset.inboxSelect || '',
+          buttons: Array.from(document.querySelectorAll('#ide-inbox-detail [data-approve-act]')).map((b) => b.dataset.approveAct)
+        }))()`);
+        assert.strictEqual(appr73.selected, 'a:ap73-run', 'J must move the selection to the next request');
+        assert.deepStrictEqual(appr73.buttons, ['approve', 'reject'], 'A plain approval shows its Approve and Deny buttons');
+        await key73('Enter', 'Enter', 13, '\r');
+        const notYet73 = await evalJs(`Boolean((window.__theoTestWs.getState().approvals || []).find((a) => a.approvalId === 'ap73-run'))`);
+        assert.strictEqual(notYet73, true, 'Enter without a pick must not answer an approval');
+        await key73('1', 'Digit1', 49, '1');
+        await key73('Enter', 'Enter', 13, '\r');
+        await sleep73(120);
+        const sent73 = await evalJs(`(() => ({
+          stillListed: Boolean((window.__theoTestWs.getState().approvals || []).find((a) => a.approvalId === 'ap73-run')),
+          locked: Boolean(document.querySelector('#ide-inbox-list [data-inbox-select="a:ap73-run"].is-answered')),
+          liveButtons: document.querySelectorAll('#ide-inbox-detail [data-approve-act]').length,
+          lockedAt: Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).findIndex((el) => el.dataset.inboxSelect === 'a:ap73-run')
+        }))()`);
+        assert.deepStrictEqual(sent73, { stillListed: false, locked: true, liveButtons: 0, lockedAt: 1 }, `1 then Enter must approve through the existing path and lock the card in its own place (got ${JSON.stringify(sent73)})`);
+        await key73('k', 'KeyK', 75, 'k');
+        const back73 = await evalJs(`document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected')?.dataset.inboxSelect || ''`);
+        assert.ok(back73.startsWith('q:'), `K must move the selection back (got "${back73}")`);
+
+        // 3b. A mouse double-click on Approve answers that request only: the card locks before the click handler redraws,
+        // so the second click never lands on the next request's button (ap73-run3 must stay pending)
+        const dblPt73 = await evalJs(`(async () => {
+          document.querySelector('#ide-inbox-list [data-inbox-select="a:ap73-run2"]').click();
+          await new Promise((r) => setTimeout(r, 60));
+          const btn = document.querySelector('#ide-inbox-detail [data-inbox-detail-key="a:ap73-run2"] [data-approve-act="approve"]');
+          const r = btn ? btn.getBoundingClientRect() : null;
+          return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
+        })()`);
+        assert.ok(dblPt73, 'The second approval must show its Approve button');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dblPt73.x, y: dblPt73.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dblPt73.x, y: dblPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dblPt73.x, y: dblPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dblPt73.x, y: dblPt73.y, button: 'left', clickCount: 2 }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dblPt73.x, y: dblPt73.y, button: 'left', clickCount: 2 }, sessionId);
+        await sleep73(150);
+        const dbl73 = await evalJs(`(() => {
+          const ap = window.__theoTestWs.getState().approvals || [];
+          return {
+            run2Pending: Boolean(ap.find((a) => a.approvalId === 'ap73-run2')),
+            run3Pending: Boolean(ap.find((a) => a.approvalId === 'ap73-run3')),
+            run2Locked: Boolean(document.querySelector('#ide-inbox-list [data-inbox-select="a:ap73-run2"].is-answered')),
+            selected: document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected')?.dataset.inboxSelect || ''
+          };
+        })()`);
+        assert.deepStrictEqual(dbl73, { run2Pending: false, run3Pending: true, run2Locked: true, selected: 'a:ap73-run2' }, `Double-click must approve only the clicked request (got ${JSON.stringify(dbl73)})`);
+
+        // 3c. A waiting session (the host's waiting_session entry) has no Approve / Deny, only Open session
+        const wait73 = await evalJs(`(async () => {
+          document.querySelector('#ide-inbox-list [data-inbox-select="w:s73-wait"]').click();
+          await new Promise((r) => setTimeout(r, 60));
+          return {
+            approveButtons: document.querySelectorAll('#ide-inbox-detail [data-approve-act]').length,
+            openButtons: document.querySelectorAll('#ide-inbox-detail .ide-inbox-waiting [data-ide-open-session="s73-wait"]').length
+          };
+        })()`);
+        assert.deepStrictEqual(wait73, { approveButtons: 0, openButtons: 1 }, `A waiting session is opened, never approved (got ${JSON.stringify(wait73)})`);
+
+        // 3d. Question-like requests that no listed row covers never get Approve / Deny (red-team round 2): a Claude Code
+        // dialog of an archived session is drawn as its own question card with only its own choices; a question request
+        // with nothing to draw is offered Open session only, and 1 then Enter sends nothing.
+        const ql73 = await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          const t = Date.now();
+          st.rows.push({ id: 's73-arch', title: 'Archived 73', provider: 'claude', status: 'waiting', archived: true, deviceId: 'pc73-a', at: t - 1000, lastWorkedAt: t - 1000 });
+          st.approvals.push({ id: 'ap73-dlg', approvalId: 'ap73-dlg', sessionId: 's73-arch', provider: 'claude', deviceId: 'pc73-a', kind: 'question', isDialog: true, title: 'Dialog 73', at: t - 1000, questions: [{ question: 'Fable is used up. Switch model?', header: 'Model', isDialog: true, options: ['Switch to Opus', 'Not now'] }] });
+          st.approvals.push({ id: 'ap73-bare', approvalId: 'ap73-bare', sessionId: 's73-bare', provider: 'claude', deviceId: 'pc73-a', kind: 'question', toolName: 'AskUserQuestion', title: 'Bare 73', at: t - 1200 });
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 80));
+          const keys = Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect);
+          const dlgKey = keys.find((k) => k.startsWith('q:') && k.includes('s73-arch')) || '';
+          document.querySelector('#ide-inbox-list [data-inbox-select="' + dlgKey + '"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const dlg = {
+            approve: document.querySelectorAll('#ide-inbox-detail [data-approve-act]').length,
+            opts: Array.from(document.querySelectorAll('#ide-inbox-detail [data-q-opt-toggle]')).map((b) => (b.textContent || '').trim())
+          };
+          document.querySelector('#ide-inbox-list [data-inbox-select="w:s73-bare"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const bare = {
+            selected: document.querySelector('#ide-inbox-list .ide-inbox-item.is-selected')?.dataset.inboxSelect || '',
+            approve: document.querySelectorAll('#ide-inbox-detail [data-approve-act]').length,
+            open: document.querySelectorAll('#ide-inbox-detail .ide-inbox-waiting [data-ide-open-session="s73-bare"]').length
+          };
+          return { keys, dlgKey, dlg, bare, noApprovalKeys: keys.filter((k) => k === 'a:ap73-dlg' || k === 'a:ap73-bare').length };
+        })()`);
+        assert.ok(ql73.dlgKey, `An archived session's dialog is listed as a question card (got ${JSON.stringify(ql73.keys)})`);
+        assert.strictEqual(ql73.noApprovalKeys, 0, 'A question-like request is never listed as an approval');
+        assert.strictEqual(ql73.dlg.approve, 0, 'A Claude Code dialog card offers no Approve / Deny');
+        assert.ok(ql73.dlg.opts.length === 2 && /Switch to Opus/.test(ql73.dlg.opts[0]) && /Not now/.test(ql73.dlg.opts[1]), `The dialog offers only its own choices (got ${JSON.stringify(ql73.dlg.opts)})`);
+        assert.deepStrictEqual(ql73.bare, { selected: 'w:s73-bare', approve: 0, open: 1 }, `A question with nothing to draw is opened, never approved (got ${JSON.stringify(ql73.bare)})`);
+        await evalJs(`(() => { document.activeElement?.blur?.(); document.getElementById('ide-inbox-list').focus(); return true; })()`);
+        await key73('1', 'Digit1', 49, '1');
+        await key73('Enter', 'Enter', 13, '\r');
+        await sleep73(80);
+        const bareStill73 = await evalJs(`(() => ({
+          pending: Boolean((window.__theoTestWs.getState().approvals || []).find((a) => a.approvalId === 'ap73-bare')),
+          selected: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''
+        }))()`);
+        assert.deepStrictEqual(bareStill73, { pending: true, selected: 's73-bare' }, `1 then Enter on an Open-session-only request sends nothing and opens the session, its only way in (got ${JSON.stringify(bareStill73)})`);
+        // Back to the idle session with the Inbox shown over it
+        await evalJs(`(async () => {
+          document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s73-idle"] .ide-tree-title')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          document.getElementById('ide-needs-you-row')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          return true;
+        })()`);
+
+        // 3e. A press on a row's pin button while a state frame turns that session to working (Stop appears before the
+        // pin) lands on the pin: the row waits for the release and its buttons are keyed (red-team round 2)
+        const rowSel73 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s73-idle"]';
+        const titlePt73 = await evalJs(`(() => { const r = document.querySelector(${JSON.stringify(rowSel73)} + ' .ide-tree-title')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) } : null; })()`);
+        assert.ok(titlePt73, 'The idle row is drawn');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: titlePt73.x, y: titlePt73.y }, sessionId);
+        await sleep73(80);
+        const pinPt73 = await evalJs(`(() => {
+          const b = document.querySelector(${JSON.stringify(rowSel73)} + ' .ide-row-act.pin-act');
+          const r = b ? b.getBoundingClientRect() : null;
+          return r && r.width > 0 ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), pinned: b.classList.contains('active') } : null;
+        })()`);
+        assert.ok(pinPt73 && pinPt73.pinned === false, `The hovered idle row shows its pin button (got ${JSON.stringify(pinPt73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pinPt73.x, y: pinPt73.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pinPt73.x, y: pinPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        const midPress73 = await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          Object.assign(st.rows.find((r) => r.id === 's73-idle'), { status: 'working', dot: 'running', category: 'working' });
+          window.__theoTestWs.renderSidebar();
+          return { stopDuringPress: Boolean(document.querySelector(${JSON.stringify(rowSel73)} + ' .ide-row-act.stop')) };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pinPt73.x, y: pinPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        await sleep73(150);
+        const afterPress73 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const row = document.querySelector(${JSON.stringify(rowSel73)});
+          return {
+            pinned: Boolean(row?.querySelector('.ide-row-act.pin-act.active')),
+            stopAfter: Boolean(row?.querySelector('.ide-row-act.stop')),
+            selected: p.selectedThreadId || '',
+            inboxShown: !document.getElementById('ide-inbox-pane').hidden
+          };
+        })()`);
+        assert.strictEqual(midPress73.stopDuringPress, false, 'The row is not redrawn under a held press');
+        assert.deepStrictEqual(afterPress73, { pinned: true, stopAfter: true, selected: 's73-idle', inboxShown: true }, `The press pins the row, the held frame lands after it, and nothing opens (got ${JSON.stringify(afterPress73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+
+        // 3f. Claude Desktop chats the owner has hidden stay out of the Needs-you count and the Inbox (a listed row and a
+        // request with no row), and come back when shown again (red-team round 3)
+        const desk73 = await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          const prefs = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          const t = Date.now();
+          const count = () => Number((document.getElementById('ide-needs-you-count')?.textContent || '0').trim()) || 0;
+          const deskKeys = () => Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => k.includes('claude-desktop:'));
+          const base = count();
+          const hadPref = Object.prototype.hasOwnProperty.call(prefs, 'hideClaudeDesktop');
+          const prevPref = prefs.hideClaudeDesktop;
+          const isDesk = (id) => String(id).startsWith('claude-desktop:') || id === 's76-flag';
+          const deskKeysAll = () => Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => k.includes('claude-desktop:') || k.includes('s76-flag'));
+          const dq = { question: 'Desktop question 76?', header: 'Desk', options: ['Yes', 'No'] };
+          st.rows.push({ id: 'claude-desktop:s76-d', title: 'Desktop 76', provider: 'claude', claudeDesktop: true, status: 'waiting', deviceId: 'pc73-a', at: t - 500, lastWorkedAt: t - 500 });
+          st.approvals.push({ id: 'ap76-d', approvalId: 'ap76-d', sessionId: 'claude-desktop:s76-d', provider: 'claude', deviceId: 'pc73-a', kind: 'question', title: 'Desktop 76', questions: [dq], at: t - 500 });
+          st.approvals.push({ id: 'ap76-x', approvalId: 'ap76-x', sessionId: 'claude-desktop:s76-x', provider: 'claude', deviceId: 'pc73-a', kind: 'question', title: 'Desktop 76 x', questions: [dq], at: t - 600 });
+          // The host's own shape: a plain session id with the claudeDesktop flag, no row listed
+          st.approvals.push({ id: 'ap76-flag', approvalId: 'ap76-flag', sessionId: 's76-flag', provider: 'claude', deviceId: 'pc73-a', kind: 'question', claudeDesktop: true, title: 'Desktop 76 flag', questions: [dq], at: t - 700 });
+          prefs.hideClaudeDesktop = true;
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 80));
+          const hidden = { count: count() - base, keys: deskKeysAll() };
+          prefs.hideClaudeDesktop = false;
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 80));
+          const shown = { count: count() - base, keys: deskKeysAll().length };
+          st.rows = st.rows.filter((r) => !isDesk(r.id));
+          st.approvals = st.approvals.filter((a) => !isDesk(a.sessionId));
+          if (hadPref) prefs.hideClaudeDesktop = prevPref;
+          else delete prefs.hideClaudeDesktop;
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 60));
+          return { hidden, shown, after: count() - base, restored: hadPref ? prefs.hideClaudeDesktop === prevPref : !('hideClaudeDesktop' in prefs) };
+        })()`);
+        assert.deepStrictEqual(desk73, { hidden: { count: 0, keys: [] }, shown: { count: 3, keys: 3 }, after: 0, restored: true }, `Hidden Claude Desktop chats are not counted or listed (got ${JSON.stringify(desk73)})`);
+
+        // 3g. The Inbox shown over a draft session stays when the draft gets its real id; another session's tab still
+        // ends its turn (red-team round 3)
+        const alias73 = await evalJs(`(async () => {
+          const prefs = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          const pane = document.getElementById('ide-inbox-pane');
+          const saved = () => JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.selectedThreadId = 'draft-new-76';
+          prefs.composerMode = 'reply';
+          document.getElementById('ide-needs-you-row').click();
+          await new Promise((r) => setTimeout(r, 80));
+          const before = { shown: !pane.hidden, over: saved().inboxOverThreadId || '' };
+          window.__theoComposerDrafts.bindDraftToReal('draft-new-76', 's76-real');
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 80));
+          const after = { shown: !pane.hidden, over: saved().inboxOverThreadId || '', selected: saved().selectedThreadId || '' };
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s73-idle"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const other = { shown: !pane.hidden, selected: saved().selectedThreadId || '' };
+          document.getElementById('ide-needs-you-row').click();
+          await new Promise((r) => setTimeout(r, 80));
+          return { before, after, other, reopened: !pane.hidden };
+        })()`);
+        assert.deepStrictEqual(
+          alias73,
+          {
+            before: { shown: true, over: 'draft-new-76' },
+            after: { shown: true, over: 's76-real', selected: 's76-real' },
+            other: { shown: false, selected: 's73-idle' },
+            reopened: true
+          },
+          `The Inbox follows a draft to its real id and gives way to another session (got ${JSON.stringify(alias73)})`
+        );
+
+        // 3h. Narrowing the window below desktop width ends the Inbox's turn at once; widening again keeps the chat
+        // (no takeover on a later frame) until the owner reopens it; the tab stays (red-team round 3)
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await sleep73(200);
+        // Read straight after each resize (no extra frame): only the width listener can have redrawn the strip
+        const inboxTabNow73 = `Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]'))`;
+        const narrow73 = await evalJs(`(() => ({
+          paneHidden: document.getElementById('ide-inbox-pane').hidden,
+          active: Boolean(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').inboxActive),
+          chatHidden: document.getElementById('view-chat').classList.contains('is-inbox-active'),
+          tab: ${inboxTabNow73}
+        }))()`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await sleep73(200);
+        const wide73 = await evalJs(`(async () => {
+          const out = {
+            tabBack: ${inboxTabNow73},
+            tabActive: Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"].active'))
+          };
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 80));
+          out.paneHiddenAfterFrame = document.getElementById('ide-inbox-pane').hidden;
+          document.getElementById('ide-needs-you-row').click();
+          await new Promise((r) => setTimeout(r, 80));
+          out.reopened = !document.getElementById('ide-inbox-pane').hidden;
+          return out;
+        })()`);
+        assert.deepStrictEqual(narrow73, { paneHidden: true, active: false, chatHidden: false, tab: false }, `Narrowing ends the Inbox's turn and drops its tab from the strip (got ${JSON.stringify(narrow73)})`);
+        assert.deepStrictEqual(wide73, { tabBack: true, tabActive: false, paneHiddenAfterFrame: true, reopened: true }, `Widening brings the tab back, keeps the chat until the Inbox is reopened (got ${JSON.stringify(wide73)})`);
+        // The Inbox tab open but not shown (another session in front): the strip follows the width both ways too
+        const notShown73 = await evalJs(`(async () => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="s73-idle"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          return { paneHidden: document.getElementById('ide-inbox-pane').hidden, tab: ${inboxTabNow73} };
+        })()`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await sleep73(200);
+        const notShownNarrow73 = await evalJs(inboxTabNow73);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await sleep73(200);
+        const notShownWide73 = await evalJs(inboxTabNow73);
+        assert.deepStrictEqual(
+          { ...notShown73, narrow: notShownNarrow73, wide: notShownWide73 },
+          { paneHidden: true, tab: true, narrow: false, wide: true },
+          'An open but hidden Inbox tab leaves the strip below desktop width and returns above it'
+        );
+        await evalJs(`(async () => { document.getElementById('ide-needs-you-row').click(); await new Promise((r) => setTimeout(r, 80)); return true; })()`);
+
+        // 3i. A press held on a draft row's pin while the draft is adopted by its real id: the row patches at once (the
+        // only redraw that does not wait for a release), the pressed pin is the same node and already carries the real
+        // id when the click lands, and the click pins the real session (red-team round 4)
+        const draftSel73 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="draft-new-77"]';
+        await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          const t = Date.now();
+          st.rows.push({ id: 'draft-new-77', title: 'Draft 77', provider: 'antigravity', status: 'working', dot: 'running', deviceId: 'pc73-a', at: t, lastWorkedAt: t });
+          window.__theoTestWs.renderSidebar();
+          await new Promise((r) => setTimeout(r, 60));
+          return true;
+        })()`);
+        const draftTitle73 = await evalJs(`(() => { const r = document.querySelector(${JSON.stringify(draftSel73)} + ' .ide-tree-title')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) } : null; })()`);
+        assert.ok(draftTitle73, 'The draft row is drawn');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: draftTitle73.x, y: draftTitle73.y }, sessionId);
+        await sleep73(80);
+        const draftPin73 = await evalJs(`(() => {
+          const b = document.querySelector(${JSON.stringify(draftSel73)} + ' .ide-row-act.pin-act');
+          const r = b ? b.getBoundingClientRect() : null;
+          return r && r.width > 0 ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), id: b.dataset.id } : null;
+        })()`);
+        assert.ok(draftPin73 && draftPin73.id === 'draft-new-77', `The hovered draft row shows its pin (got ${JSON.stringify(draftPin73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: draftPin73.x, y: draftPin73.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: draftPin73.x, y: draftPin73.y, button: 'left', clickCount: 1 }, sessionId);
+        const adopt73 = await evalJs(`(() => {
+          const pin = document.querySelector(${JSON.stringify(draftSel73)} + ' .ide-row-act.pin-act');
+          window.__theoComposerDrafts.bindDraftToReal('draft-new-77', 's77-real');
+          const st = window.__theoTestWs.getState();
+          const t = Date.now();
+          st.rows = st.rows.filter((r) => r.id !== 'draft-new-77');
+          st.rows.push({ id: 's77-real', title: 'Draft 77', provider: 'antigravity', status: 'working', dot: 'running', deviceId: 'pc73-a', at: t, lastWorkedAt: t });
+          window.__theoTestWs.renderSidebar();
+          const nowPin = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s77-real"] .ide-row-act.pin-act');
+          return { sameNode: Boolean(pin) && nowPin === pin, dataId: pin?.dataset.id || '' };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: draftPin73.x, y: draftPin73.y, button: 'left', clickCount: 1 }, sessionId);
+        await sleep73(150);
+        const adopted73 = await evalJs(`(() => ({
+          pinned: Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s77-real"] .ide-row-act.pin-act.active')),
+          draftGone: !document.querySelector('#ide-sidebar-tree [data-dp-key="row:draft-new-77"], #ide-sidebar-tree [data-ide-open-session="draft-new-77"]')
+        }))()`);
+        assert.deepStrictEqual(adopt73, { sameNode: true, dataId: 's77-real' }, `The adopted row patches at once under the press (got ${JSON.stringify(adopt73)})`);
+        assert.deepStrictEqual(adopted73, { pinned: true, draftGone: true }, `The click pins the real session (got ${JSON.stringify(adopted73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await sleep73(40);
+
+        // 3k. The same for a draft sub-session under a parent: the adopted child keeps the draft's frozen place between its
+        // siblings, so the held press stays on its pin (red-team round 5)
+        const kidSel73 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="draft-new-88"]';
+        const kidSetup73 = await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState();
+          const t = Date.now();
+          const base = { provider: 'claude', status: 'completed', deviceId: 'pc73-a', parentId: 's73-wait' };
+          st.rows.push({ ...base, id: 'k88-a', title: 'Kid A', at: t - 1000, lastWorkedAt: t - 1000 });
+          st.rows.push({ ...base, id: 'draft-new-88', title: 'Draft kid', at: t - 2000, lastWorkedAt: t - 2000 });
+          st.rows.push({ ...base, id: 'k88-b', title: 'Kid B', at: t - 3000, lastWorkedAt: t - 3000 });
+          window.__theoTestWs.renderSidebar();
+          await new Promise((r) => setTimeout(r, 60));
+          const ids = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((e) => e.dataset.ideOpenSession);
+          const i = ids.indexOf('k88-a');
+          return { kids: ids.slice(i, i + 3), sub: Boolean(document.querySelector(${JSON.stringify(kidSel73)})?.classList.contains('is-sub-row')) };
+        })()`);
+        assert.deepStrictEqual(kidSetup73, { kids: ['k88-a', 'draft-new-88', 'k88-b'], sub: true }, `The draft child sits between its siblings (got ${JSON.stringify(kidSetup73)})`);
+        const kidTitle73 = await evalJs(`(() => { const r = document.querySelector(${JSON.stringify(kidSel73)} + ' .ide-tree-title')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) } : null; })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: kidTitle73.x, y: kidTitle73.y }, sessionId);
+        await sleep73(80);
+        const kidPin73 = await evalJs(`(() => { const b = document.querySelector(${JSON.stringify(kidSel73)} + ' .ide-row-act.pin-act'); const r = b?.getBoundingClientRect(); return r && r.width > 0 ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null; })()`);
+        assert.ok(kidPin73, 'The hovered draft child shows its pin');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: kidPin73.x, y: kidPin73.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: kidPin73.x, y: kidPin73.y, button: 'left', clickCount: 1 }, sessionId);
+        const kidMid73 = await evalJs(`(() => {
+          const pin = document.querySelector(${JSON.stringify(kidSel73)} + ' .ide-row-act.pin-act');
+          window.__theoComposerDrafts.bindDraftToReal('draft-new-88', 's88-real');
+          const st = window.__theoTestWs.getState();
+          const d = st.rows.find((r) => r.id === 'draft-new-88');
+          st.rows = st.rows.filter((r) => r.id !== 'draft-new-88');
+          st.rows.push({ ...d, id: 's88-real', at: Date.now(), lastWorkedAt: Date.now() });
+          window.__theoTestWs.renderSidebar();
+          const ids = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((e) => e.dataset.ideOpenSession);
+          const i = ids.indexOf('k88-a');
+          const under = document.elementFromPoint(${kidPin73.x}, ${kidPin73.y});
+          return { kids: ids.slice(i, i + 3), underIsPin: Boolean(pin && under && pin.contains(under)) };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: kidPin73.x, y: kidPin73.y, button: 'left', clickCount: 1 }, sessionId);
+        await sleep73(150);
+        const kidPinned73 = await evalJs(`Boolean(window.__theoTestWs.getState().rows.find((r) => r.id === 's88-real')?.pinned)`);
+        assert.deepStrictEqual({ ...kidMid73, pinned: kidPinned73 }, { kids: ['k88-a', 's88-real', 'k88-b'], underIsPin: true, pinned: true }, `The adopted child keeps its place under the press (got ${JSON.stringify(kidMid73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await sleep73(40);
+
+        // 3j. A redraw held during a press that a later frame makes unnecessary is dropped, never replayed stale after
+        // the release (red-team round 4); the release lands on the row (it may open it, or end a drag of it)
+        const heldSel73 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s73-appr3"]';
+        const heldPtOf73 = () => evalJs(`(() => { const r = document.querySelector(${JSON.stringify(heldSel73)} + ' .ide-tree-title')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) } : null; })()`);
+        // The row is already an open tab, so the click's own redraw (which opens the session) has the same signature
+        // and cannot mask a replayed stale redraw. Let the tree settle (3i's pin re-sorts it once the pointer left),
+        // enter it (its order freezes), measure again.
+        const heldTab73 = await evalJs(`(async () => {
+          const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          if (!p.openEditorTabs.includes('s73-appr3')) p.openEditorTabs.push('s73-appr3');
+          window.__theoTestWs.renderAll();
+          await new Promise((r) => setTimeout(r, 60));
+          return Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s73-appr3"]')) && document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s73-appr3"]')?.classList.contains('is-open-tab');
+        })()`);
+        assert.strictEqual(heldTab73, true, 'The waiting row is an open tab before the press');
+        const heldGuess73 = await heldPtOf73();
+        assert.ok(heldGuess73, 'The waiting row is drawn');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: heldGuess73.x, y: heldGuess73.y }, sessionId);
+        await sleep73(80);
+        const heldPt73 = await heldPtOf73();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: heldPt73.x, y: heldPt73.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: heldPt73.x, y: heldPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        const held73 = await evalJs(`(() => {
+          const underRow = Boolean(document.elementFromPoint(${heldPt73.x}, ${heldPt73.y})?.closest(${JSON.stringify(heldSel73)}));
+          if (!underRow) return { underRow };
+          const st = window.__theoTestWs.getState();
+          const row = st.rows.find((r) => r.id === 's73-appr3');
+          Object.assign(row, { status: 'working', dot: 'running' });
+          window.__theoTestWs.renderSidebar();
+          const stopWhileHeld = Boolean(document.querySelector(${JSON.stringify(heldSel73)} + ' .ide-row-act.stop'));
+          Object.assign(row, { status: 'waiting', dot: '' });
+          delete row.dot;
+          window.__theoTestWs.renderSidebar();
+          return { underRow, stopWhileHeld };
+        })()`);
+        assert.strictEqual(held73.underRow, true, 'The press is on the waiting row');
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: heldPt73.x, y: heldPt73.y, button: 'left', clickCount: 1 }, sessionId);
+        await sleep73(150);
+        const stale73 = await evalJs(`(() => ({
+          stopAfter: Boolean(document.querySelector(${JSON.stringify(heldSel73)} + ' .ide-row-act.stop')),
+          selected: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''
+        }))()`);
+        assert.strictEqual(held73.stopWhileHeld, false, 'The row is not redrawn under a held press');
+        // The release flushes held redraws whether or not it ends in a click (a frame that scrolls the tree under a
+        // held press turns it into a drag of the row), so only the replay is asserted here
+        assert.strictEqual(stale73.stopAfter, false, `A held redraw a later frame undid is not replayed (got ${JSON.stringify(stale73)})`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        // Back to the idle session with the Inbox shown over it
+        await evalJs(`(async () => {
+          document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s73-idle"] .ide-tree-title')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          document.getElementById('ide-needs-you-row')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          return true;
+        })()`);
+
+        // 4. A waiting session opens from its card; the Inbox hands the editor back and keeps its tab
+        const open73 = await evalJs(`(async () => {
+          document.querySelector('#ide-inbox-list [data-inbox-select="w:s73-wait"]').click();
+          await new Promise((r) => setTimeout(r, 40));
+          document.querySelector('#ide-inbox-detail .ide-inbox-waiting [data-ide-open-session="s73-wait"]').click();
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            selected: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '',
+            paneHidden: document.getElementById('ide-inbox-pane').hidden,
+            tabKept: Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]')),
+            sessionTabActive: Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="s73-wait"].active'))
+          };
+        })()`);
+        assert.deepStrictEqual(open73, { selected: 's73-wait', paneHidden: true, tabKept: true, sessionTabActive: true }, `Open session from the Inbox (got ${JSON.stringify(open73)})`);
+
+        // 5. The Inbox tab closes for good; the status bar shows no task or release count when there is none
+        const close73 = await evalJs(`(async () => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"] .ide-tab-close').click();
+          await new Promise((r) => setTimeout(r, 60));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            tabGone: !document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]'),
+            inboxOpen: Boolean(p.inboxOpen),
+            tasksHidden: document.getElementById('ide-status-bgtasks').hidden,
+            releaseHidden: document.getElementById('ide-status-release').hidden
+          };
+        })()`);
+        assert.deepStrictEqual(close73, { tabGone: true, inboxOpen: false, tasksHidden: true, releaseHidden: true }, `Close Inbox tab (got ${JSON.stringify(close73)})`);
+
+        // 6. Hostile persisted prefs: an Inbox marked active over another session comes back as a tab only; a polluted
+        // sideAcctExpanded map is inert; an Inbox active over this session is restored as the shown tab
+        assert.strictEqual(
+          await seed73(JSON.stringify({ inboxOpen: true, inboxActive: true, inboxOverThreadId: 'other<img src=x onerror=window.__XSS73=9>', inboxOverMode: 'reply', sideAcctExpanded: JSON.parse('{"__proto__":{"polluted":true},"constructor":true}') })),
+          true,
+          'Adversarial #76 hostile-prefs reload must render'
+        );
+        const hostile73 = await evalJs(`(() => ({
+          tab: Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]')),
+          paneHidden: document.getElementById('ide-inbox-pane').hidden,
+          polluted: ({}).polluted === undefined ? 0 : 1,
+          xss: window.__XSS73 || 0
+        }))()`);
+        assert.deepStrictEqual(hostile73, { tab: true, paneHidden: true, polluted: 0, xss: 0 }, `Hostile Inbox prefs (got ${JSON.stringify(hostile73)})`);
+        assert.strictEqual(await seed73(JSON.stringify({ inboxOpen: true, inboxActive: true, inboxOverThreadId: 's73-idle', inboxOverMode: 'reply' })), true);
+        const restored73 = await evalJs(`(() => !document.getElementById('ide-inbox-pane').hidden && Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"].active')))()`);
+        assert.strictEqual(restored73, true, 'An Inbox shown over the selected session is restored after a reload');
+
+        // 7. js/dom-patch.js: keyed reorder keeps nodes; a morph keeps an open <details>, a focused input and its typed
+        // value; a draft row's node is adopted by its real id
+        const dp73 = await evalJs(`(() => {
+          const DP = window.__theoDomPatch;
+          const host = document.createElement('div');
+          document.body.appendChild(host);
+          const opts = { key: (x) => x.id, create: () => document.createElement('div'), update: (el, x) => { el.textContent = x.id; } };
+          DP.patchKeyed(host, [{ id: 'a' }, { id: 'b' }, { id: 'c' }], opts);
+          const [a, b, c] = Array.from(host.children);
+          DP.patchKeyed(host, [{ id: 'c' }, { id: 'a' }, { id: 'd' }], opts);
+          const reorderOk = host.children[0] === c && host.children[1] === a && !host.contains(b) && host.children[2].textContent === 'd';
+          DP.patchKeyed(host, [{ id: 'real' }], { ...opts, alias: (x) => (x.id === 'real' ? 'c' : '') });
+          const aliasOk = host.children.length === 1 && host.children[0] === c && host.children[0].getAttribute('data-dp-key') === 'real';
+          const box = document.createElement('div');
+          document.body.appendChild(box);
+          DP.setHtml(box, '<details data-dp-key="d1"><summary>s1</summary><input class="dp73" value="x"></details><p>t1</p>');
+          const det = box.querySelector('details');
+          det.open = true;
+          const inp = box.querySelector('input.dp73');
+          inp.focus();
+          inp.value = 'typed';
+          DP.setHtml(box, '<details data-dp-key="d1"><summary>s2</summary><input class="dp73" value="y"></details><p>t2</p>');
+          const morphOk =
+            box.querySelector('details') === det &&
+            det.open === true &&
+            box.querySelector('input.dp73') === inp &&
+            document.activeElement === inp &&
+            inp.value === 'typed' &&
+            det.querySelector('summary').textContent === 's2' &&
+            box.querySelector('p').textContent === 't2';
+          inp.blur();
+          DP.setHtml(box, '<details data-dp-key="d1"><summary>s2</summary><input class="dp73" value="z"></details>');
+          const unfocusedSync = box.querySelector('input.dp73').value === 'z' && !box.querySelector('p');
+          host.remove();
+          box.remove();
+          return { reorderOk, aliasOk, morphOk, unfocusedSync };
+        })()`);
+        assert.deepStrictEqual(dp73, { reorderOk: true, aliasOk: true, morphOk: true, unfocusedSync: true }, `js/dom-patch.js (got ${JSON.stringify(dp73)})`);
+
+        console.log('[PASS] Adversarial #76: Upgrade Plan Phase 2 Needs-you row + Inbox tab (questions, approvals, waiting sessions across PCs; escaped; 1..9 / J / K / Enter; locked answered card; Open session; close), hostile Inbox/account prefs and js/dom-patch.js keyed patching verified');
+      } finally {
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
+          return true;
         })()`).catch(() => {});
       }
     }

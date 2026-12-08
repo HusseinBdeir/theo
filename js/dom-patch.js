@@ -1,0 +1,350 @@
+(() => {
+  'use strict';
+
+  // One keyed DOM-patch path for lists (Upgrade Plan Phase 2, folded Idea #1 part A). Lists that change with
+  // every state frame (the session tree, the Inbox, the status-bar popovers) are drawn through this module so a
+  // frame patches the nodes that changed and leaves the rest alone: a focused input keeps its caret and value, a
+  // text selection survives, an open <details> stays open, hover stays on the node under the pointer, and a press
+  // that started on a button still lands on that same button when the frame arrives mid-press.
+  //
+  //   patchKeyed(container, items, { key, alias, create, update })  keyed children, minimal moves
+  //   morphInner(el, html)                                          make el's children match html, in place
+  //   setHtml(el, html)                                             morphInner, skipped when html is unchanged
+  //   isPointerHeldWithin(el) / runWhenPointerFree(el, key, fn)     hold a redraw while a press is under way
+  //
+  // No container is ever rebuilt by assigning its innerHTML; markup is parsed into an inert <template> and its
+  // nodes are matched against the live ones.
+  window.__theoRegisterModule('domPatch', (S) => {
+    const KEY_ATTR = 'data-dp-key';
+    const stats = { keyedPatches: 0, created: 0, moved: 0, removed: 0, morphs: 0, morphSkips: 0, deferred: 0 };
+
+    // Move a node that is already in `parent` before `ref`. moveBefore (Chromium 133+) keeps focus, selection and
+    // running transitions on the moved node; insertBefore (removal then insertion) drops a focused button's focus.
+    function moveNode(parent, node, ref) {
+      if (typeof parent.moveBefore === 'function' && node.parentNode === parent && parent.isConnected) {
+        try {
+          parent.moveBefore(node, ref);
+          return;
+        } catch {}
+      }
+      parent.insertBefore(node, ref);
+    }
+
+    function sameKind(a, b) {
+      if (!a || !b || a.nodeType !== b.nodeType) return false;
+      if (a.nodeType !== 1) return true;
+      return a.tagName === b.tagName && a.namespaceURI === b.namespaceURI;
+    }
+
+    function morphAttributes(from, to) {
+      const isDetails = from.tagName === 'DETAILS';
+      const toAttrs = to.attributes;
+      for (let i = 0; i < toAttrs.length; i++) {
+        const { name, value } = toAttrs[i];
+        // A <details> keeps the open state the reader gave it; the markup only decides it when the node is new.
+        if (isDetails && name === 'open') continue;
+        if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+      }
+      const fromAttrs = from.attributes;
+      for (let i = fromAttrs.length - 1; i >= 0; i--) {
+        const { name } = fromAttrs[i];
+        if (isDetails && name === 'open') continue;
+        // The key a keyed patch stamped on a node stays: markup for a list item does not repeat it.
+        if (name === KEY_ATTR) continue;
+        if (!to.hasAttribute(name)) from.removeAttribute(name);
+      }
+    }
+
+    function syncFormValue(from, to) {
+      if (from === document.activeElement) return;
+      if (from.tagName === 'INPUT') {
+        const type = String(from.type || '').toLowerCase();
+        if (type === 'checkbox' || type === 'radio') {
+          const want = to.hasAttribute('checked');
+          if (from.checked !== want) from.checked = want;
+          return;
+        }
+        const want = to.getAttribute('value') ?? '';
+        if (from.value !== want) from.value = want;
+      } else if (from.tagName === 'TEXTAREA') {
+        const want = to.textContent || '';
+        if (from.value !== want) from.value = want;
+      }
+    }
+
+    function morphNode(from, to) {
+      if (from.nodeType === 3 || from.nodeType === 8) {
+        if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+        return;
+      }
+      if (from.nodeType !== 1) return;
+      morphAttributes(from, to);
+      if (from.tagName === 'TEXTAREA') {
+        syncFormValue(from, to);
+        return;
+      }
+      if (from.tagName === 'INPUT') {
+        syncFormValue(from, to);
+        return;
+      }
+      morphChildren(from, to);
+      if (from.tagName === 'SELECT' && from !== document.activeElement) {
+        const idx = Array.from(to.options || []).findIndex((o) => o.hasAttribute('selected'));
+        if (idx >= 0 && from.selectedIndex !== idx) from.selectedIndex = idx;
+      }
+    }
+
+    // Make `fromParent`'s child nodes match `toParent`'s. Element children that carry data-dp-key are matched by
+    // key wherever they sit; everything else is matched by position and kind. `toParent`'s nodes may be moved
+    // into the live tree (it is a throwaway template fragment).
+    function morphChildren(fromParent, toParent) {
+      const toNodes = Array.from(toParent.childNodes);
+      const oldKeyed = new Map();
+      for (let n = fromParent.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 1) {
+          const k = n.getAttribute(KEY_ATTR);
+          if (k && !oldKeyed.has(k)) oldKeyed.set(k, n);
+        }
+      }
+      let cursor = fromParent.firstChild;
+      for (const toNode of toNodes) {
+        let match = null;
+        const toKey = toNode.nodeType === 1 ? toNode.getAttribute(KEY_ATTR) : null;
+        if (toKey) {
+          match = oldKeyed.get(toKey) || null;
+          if (match) oldKeyed.delete(toKey);
+          if (match && !sameKind(match, toNode)) match = null;
+        } else if (
+          cursor &&
+          sameKind(cursor, toNode) &&
+          !(cursor.nodeType === 1 && cursor.hasAttribute(KEY_ATTR))
+        ) {
+          match = cursor;
+        }
+        if (match) {
+          if (match === cursor) {
+            cursor = cursor.nextSibling;
+          } else {
+            moveNode(fromParent, match, cursor);
+          }
+          morphNode(match, toNode);
+        } else {
+          fromParent.insertBefore(toNode, cursor);
+        }
+      }
+      while (cursor) {
+        const next = cursor.nextSibling;
+        fromParent.removeChild(cursor);
+        cursor = next;
+      }
+    }
+
+    const parseTpl = document.createElement('template');
+    function parseHtml(html) {
+      const tpl = parseTpl.cloneNode(false);
+      tpl.innerHTML = String(html ?? '');
+      return tpl.content;
+    }
+
+    function morphInner(el, html) {
+      if (!el) return;
+      stats.morphs += 1;
+      morphChildren(el, parseHtml(html));
+    }
+
+    // Patch el's children to `html`, or do nothing when el already shows exactly this markup.
+    function setHtml(el, html) {
+      if (!el) return false;
+      const next = String(html ?? '');
+      if (el.__dpHtml === next && (next === '' || el.firstChild)) {
+        stats.morphSkips += 1;
+        return false;
+      }
+      morphInner(el, next);
+      el.__dpHtml = next;
+      return true;
+    }
+
+    // Patch el itself (attributes and children) to the single root element in `html`. Returns the element to keep:
+    // el, or a new element when the markup's root is a different tag. Skipped when the markup is unchanged.
+    function setOuterHtml(el, html) {
+      const next = String(html ?? '');
+      if (!el) return elementFromHtml(next);
+      if (el.__dpOuter === next) {
+        stats.morphSkips += 1;
+        return el;
+      }
+      const to = parseHtml(next).firstElementChild;
+      if (!to) return el;
+      if (!sameKind(el, to)) {
+        to.__dpOuter = next;
+        return to;
+      }
+      stats.morphs += 1;
+      morphNode(el, to);
+      el.__dpOuter = next;
+      return el;
+    }
+
+    function clear(el) {
+      if (!el) return;
+      while (el.firstChild) el.removeChild(el.firstChild);
+      el.__dpHtml = '';
+    }
+
+    // Build one element from markup holding a single root element (used by create() callbacks).
+    function elementFromHtml(html) {
+      const frag = parseHtml(html);
+      const el = frag.firstElementChild;
+      return el || document.createElement('div');
+    }
+
+    // Keyed children of `container`, in the order of `items`. A child is owned when it carries data-dp-key;
+    // anything else in the container is removed. `alias(item)` may name the key of an existing node to adopt
+    // (a draft row whose real session id has just arrived keeps its node, so a press on it is not lost).
+    // `update(el, item, key)` patches a node in place and may return a different element to use instead.
+    function patchKeyed(container, items, opts = {}) {
+      if (!container) return null;
+      const keyOf = typeof opts.key === 'function' ? opts.key : (it) => String(it?.id ?? '');
+      const create = typeof opts.create === 'function' ? opts.create : () => document.createElement('div');
+      const update = typeof opts.update === 'function' ? opts.update : null;
+      const aliasOf = typeof opts.alias === 'function' ? opts.alias : null;
+      stats.keyedPatches += 1;
+      const existing = new Map();
+      for (let n = container.firstElementChild; n; n = n.nextElementSibling) {
+        const k = n.getAttribute(KEY_ATTR);
+        if (k && !existing.has(k)) existing.set(k, n);
+      }
+      const used = new Set();
+      const desired = [];
+      const list = Array.isArray(items) ? items : [];
+      for (const item of list) {
+        const key = String(keyOf(item) ?? '');
+        if (!key) continue;
+        let el = existing.get(key) || null;
+        if (!el && aliasOf) {
+          const ak = String(aliasOf(item) || '');
+          const aliasEl = ak ? existing.get(ak) : null;
+          if (aliasEl && !used.has(aliasEl) && !list.some((x) => String(keyOf(x) ?? '') === ak)) el = aliasEl;
+        }
+        if (el && used.has(el)) el = null;
+        if (!el) {
+          el = create(item, key);
+          stats.created += 1;
+        }
+        if (el.getAttribute(KEY_ATTR) !== key) el.setAttribute(KEY_ATTR, key);
+        if (update) {
+          const replaced = update(el, item, key);
+          if (replaced && replaced !== el && replaced.nodeType === 1) {
+            if (replaced.getAttribute(KEY_ATTR) !== key) replaced.setAttribute(KEY_ATTR, key);
+            if (el.parentNode === container) container.replaceChild(replaced, el);
+            el = replaced;
+          }
+        }
+        used.add(el);
+        desired.push(el);
+      }
+      for (let n = container.firstChild; n; ) {
+        const next = n.nextSibling;
+        if (!used.has(n)) {
+          if (typeof opts.onRemove === 'function' && n.nodeType === 1) opts.onRemove(n);
+          container.removeChild(n);
+          stats.removed += 1;
+        }
+        n = next;
+      }
+      let cursor = container.firstChild;
+      for (const el of desired) {
+        if (cursor === el) {
+          cursor = cursor.nextSibling;
+        } else {
+          moveNode(container, el, cursor);
+          stats.moved += 1;
+        }
+      }
+      return desired;
+    }
+
+    // A press under way: pointerdown seen, pointerup not yet. Lists hold a redraw that would move or reshape the
+    // node under the press until it is released (the click is dispatched before the held redraw runs).
+    let heldTarget = null;
+    let holdTimer = null;
+    const deferredByKey = new Map();
+    // A press whose release never reaches the page (a drag out of the window) stops holding redraws after 4 s.
+    const HOLD_MAX_MS = 4000;
+    function flushDeferred() {
+      if (heldTarget) return;
+      const jobs = Array.from(deferredByKey.values());
+      deferredByKey.clear();
+      for (const fn of jobs) {
+        try {
+          fn();
+        } catch (err) {
+          console.warn('[THEO domPatch] deferred redraw failed', err);
+        }
+      }
+    }
+    function releasePointer() {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      if (!heldTarget) return;
+      heldTarget = null;
+      if (deferredByKey.size) setTimeout(flushDeferred, 0);
+    }
+    document.addEventListener('pointerdown', (e) => {
+      heldTarget = e.target instanceof Node ? e.target : null;
+      if (holdTimer) clearTimeout(holdTimer);
+      holdTimer = heldTarget ? setTimeout(releasePointer, HOLD_MAX_MS) : null;
+    }, true);
+    document.addEventListener('pointerup', releasePointer, true);
+    document.addEventListener('pointercancel', releasePointer, true);
+    window.addEventListener('blur', releasePointer);
+
+    function isPointerHeldWithin(el) {
+      return Boolean(heldTarget && el && heldTarget.isConnected !== false && el.contains(heldTarget));
+    }
+
+    // A held redraw is replaced by the newest one for the same key, and dropped when a newer one runs at once, so a
+    // stale redraw is never replayed after the press.
+    function runWhenPointerFree(el, key, fn) {
+      const k = String(key || 'default');
+      if (isPointerHeldWithin(el)) {
+        deferredByKey.set(k, fn);
+        stats.deferred += 1;
+        return false;
+      }
+      deferredByKey.delete(k);
+      fn();
+      return true;
+    }
+
+    // A held redraw that a newer frame made unnecessary (the node already shows that frame) is dropped, never
+    // replayed stale on release.
+    function cancelDeferred(key) {
+      return deferredByKey.delete(String(key || 'default'));
+    }
+
+    const domPatch = {
+      KEY_ATTR,
+      stats,
+      patchKeyed,
+      morphInner,
+      morphChildren,
+      setHtml,
+      setOuterHtml,
+      clear,
+      elementFromHtml,
+      isPointerHeldWithin,
+      runWhenPointerFree,
+      cancelDeferred
+    };
+    S.domPatch = domPatch;
+    if (S.isHeadlessBrowser) {
+      try {
+        window.__theoDomPatch = { stats, setHtml, patchKeyed, isPointerHeldWithin };
+      } catch {}
+    }
+  });
+})();
