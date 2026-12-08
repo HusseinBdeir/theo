@@ -5302,7 +5302,11 @@
     };
 
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
-    const wsTimeoutMs = subActionName === 'editUserMessage' ? 30000 : subActionName === 'accountRefresh' ? 20000 : 10000;
+    // The release line's Ship next and Check now (v155.28.0) run the PC's release tools against the release room before
+    // answering: a 10 s wait read a slow but done change as "could not reach a PC".
+    const wsTimeoutMs = subActionName === 'editUserMessage' || subActionName === 'releaseShipNext' || subActionName === 'releaseEntryTicket'
+      ? 30000
+      : subActionName === 'accountRefresh' ? 20000 : 10000;
     let wsTimedOut = false;
 
     // 1. Direct Local WebSocket RPC (<5ms local + automatic peer forwarding)

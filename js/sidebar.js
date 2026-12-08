@@ -1066,7 +1066,11 @@
       tip: tip.includes('{until}') ? tip.split('{until}').join(releaseUntilText(Number(m.until) || 0)) : tip,
       ...(m.kind === 'wait' && typeof m.cardText === 'string' && m.cardText ? { cardText: m.cardText } : {}),
       ...(m.kind === 'wait' && typeof m.after === 'string' && m.after ? { after: m.after } : {}),
-      retry: m.kind === 'wake' && m.retry === true
+      retry: m.kind === 'wake' && m.retry === true,
+      // The owner's ticket button (v155.28.0): a hold whose entry check runs now (Checking), or one the host offers
+      // to check from here (No ticket, on a host that can run the check).
+      checking: m.kind === 'hold' && m.checking === true,
+      check: m.kind === 'hold' && m.check === true
     };
   }
   // What stops or thins the line on the PC that releases: main itself failing a check, and checks set aside because
@@ -1273,25 +1277,44 @@
   // Ship Next (owner 2026-12-08, the owner's priority jump): on a change that waits in the ISABI release line, one tap
   // puts it first, in a batch of its own (`release_batch.py prioritize` on a PC). A change already put first reads
   // "First" and offers Undo. Shown only when there is someone to go ahead of. One place for the sidebar and Pulse.
+  // The owner's ticket button (v155.28.0, owner 2026-12-08: "for the priority I want it to be a button, not a prompt"):
+  // on a change with no entry ticket, Ship next also has the PC run its entry check (no session is woken), and a change
+  // already first offers Check now (Check again after a check that ended without a ticket). Offered only where the
+  // host says it can run the check (the hold's `check`); while the check runs the row reads the host's "Checking".
   function renderReleaseShipNextHtml(e, deviceId, waitingTotal) {
     if (!e || !e.id) return '';
     const dev = S.esc(String(deviceId || ''));
+    const hold = e.noTicket ? getReleaseEntryMark(e, 'hold') : null;
+    const starting = isReleaseTicketStarting(e);   // read on every draw: the host's Checking (or a new outcome) ends it
+    const checkable = Boolean(hold && hold.check && !hold.checking);
     // A change with no entry ticket, or held after a failed check, is not led until that is settled: first in line
     // does not waive either, and the words must not promise otherwise.
     const when = releaseShipNextWhen(e);
+    const undo = `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-shipnext-off="1" data-rl-device="${dev}" data-micro-tip="Take it off the front: it goes back to where it joined the line">Undo</button>`;
     if (e.priority) {
-      return (
-        `<span class="ide-rl-wake-pill is-wait" data-micro-tip="You put this change first: ${S.esc(when)}">First</span>` +
-        `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-shipnext-off="1" data-rl-device="${dev}" data-micro-tip="Take it off the front: it goes back to where it joined the line">Undo</button>`
-      );
+      if (checkable && starting) {
+        return `<span class="ide-rl-wake-pill is-wait" data-micro-tip="Its entry check is starting on the PC">Starting</span>${undo}`;
+      }
+      if (checkable) {
+        const again = Boolean(e.ticketWhy);
+        return (
+          `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-ticket="${S.esc(e.id)}" data-rl-device="${dev}" data-micro-tip="${again ? 'Run its entry check again' : 'Run its entry check'} on a PC now: it leads a batch of its own once that passes">${again ? 'Check again' : 'Check now'}</button>` +
+          undo
+        );
+      }
+      return `<span class="ide-rl-wake-pill is-wait" data-micro-tip="You put this change first: ${S.esc(when)}">First</span>${undo}`;
     }
-    if (Number(waitingTotal) < 2) return '';
+    // Nobody to go ahead of: Ship next is still offered when it would run the change's check.
+    if (Number(waitingTotal) < 2 && !checkable) return '';
     return `<button type="button" class="ide-link-pill ide-rl-retry-btn" data-rl-shipnext="${S.esc(e.id)}" data-rl-device="${dev}" data-micro-tip="Put this change first in line: ${S.esc(when)}">Ship next</button>`;
   }
   // No ticket is a fact of the line (no clock in it). A hold is the host's word (v155.26.0), or, from a host on older
   // code that sends none, a hold not yet ended by this device's clock: either way the words never promise "the next
   // batch" to a change the line is still holding back.
   function releaseShipNextWhen(e) {
+    const hold = e && e.noTicket ? getReleaseEntryMark(e, 'hold') : null;
+    if (hold && hold.checking) return 'its entry check is running; it leads a batch of its own once that passes';
+    if (hold && hold.check) return 'its entry check runs on a PC now, and it leads a batch of its own once that passes';
     if (e && e.noTicket) return 'it leads a batch of its own once its session has its entry ticket';
     if (getReleaseEntryMark(e, 'hold') || (e && Number(e.heldUntil) > Date.now())) return 'it leads a batch of its own once its hold ends';
     return 'it leads the next batch, alone';
@@ -1347,8 +1370,11 @@
       S.renderSessionsView();
     };
     const mine = { priority: !off, until: Date.now() + SHIP_NEXT_OVERRIDE_MS };
+    // A change with no ticket on a host that can check it: its check starts with the tap (shown as Starting).
+    const startsCheck = !off && Boolean(cur.noTicket && getReleaseEntryMark(cur, 'hold')?.check);
     try {
       shipNextOverrides.set(id, mine);
+      if (startsCheck) noteReleaseTicketStart(cur);
       redraw();
       const res = await S.dispatchRemoteCommand({
         type: 'sessionAction',
@@ -1364,15 +1390,177 @@
         res && res.ok !== false && reply && reply.ok !== false && reply.changed === true && reply.skipped !== 'live_only'
       );
       if (ok) {
-        S.showToast(off ? 'Back in its place in the release line' : `First in the release line: ${releaseShipNextWhen(cur)}`);
+        if (reply.ticketError) {
+          releaseTicketStarts.delete(id);
+          redraw();
+          S.showToast(`First in the release line, but its entry check did not start: ${String(reply.ticketError)}`);
+        } else if (reply.ticketRun) {
+          S.showToast('First in the release line. Its entry check is running on the PC now; it leads a batch of its own once that passes');
+        } else {
+          releaseTicketStarts.delete(id);
+          S.showToast(off ? 'Back in its place in the release line' : `First in the release line: ${releaseShipNextWhen(cur)}`);
+        }
         return;
       }
       if (shipNextOverrides.get(id) === mine) shipNextOverrides.delete(id);
+      releaseTicketStarts.delete(id);
       redraw();
       S.showToast(String(reply?.error || res?.error || 'Could not reach a PC to change the release line'));
     } finally {
       shipNextBusy = false;
     }
+  }
+
+  // Check now / Check again (v155.28.0): the PC runs the entry check of a change already first that has no ticket
+  // (release_batch.py `ticket`, started by the host; live link only, never queued). The button reads Starting at once and
+  // until the host's line says Checking (RELEASE_TICKET_START_MS at most); a refusal puts it back with the PC's words.
+  const RELEASE_TICKET_START_MS = 60000;
+  const releaseTicketStarts = new Map();   // entry id -> { until, why, end }: the row's outcome when the tap was made
+  function noteReleaseTicketStart(e) {
+    if (e && e.id) {
+      releaseTicketStarts.set(e.id, { until: Date.now() + RELEASE_TICKET_START_MS, why: String(e.ticketWhy || ''), end: String(e.ticketEnd || '') });
+    }
+  }
+  // Starting ends once the host's line says Checking, the change has its ticket, its check ended another way than it
+  // had when the tap was made (a refusal at once), or RELEASE_TICKET_START_MS has passed.
+  function isReleaseTicketStarting(e) {
+    const s = e && e.id ? releaseTicketStarts.get(e.id) : null;
+    if (!s) return false;
+    if (
+      Date.now() > s.until ||
+      !e.noTicket ||
+      getReleaseEntryMark(e, 'hold')?.checking ||
+      String(e.ticketWhy || '') !== s.why ||
+      String(e.ticketEnd || '') !== s.end
+    ) {
+      releaseTicketStarts.delete(e.id);
+      return false;
+    }
+    return true;
+  }
+  let releaseTicketBusy = false;
+  async function runReleaseEntryTicket(entryId, deviceId) {
+    const id = String(entryId || '').trim();
+    if (!id || releaseTicketBusy) return;
+    const shown = releaseQueueWithShipNext(S.appState?.releaseQueue);
+    const cur = shown && Array.isArray(shown.waiting) ? shown.waiting.find((w) => w && w.id === id) : null;
+    if (!cur || !cur.noTicket) return;
+    releaseTicketBusy = true;
+    const redraw = () => {
+      renderIdeSidebar();
+      S.renderPulseView();
+      S.renderSessionsView();
+    };
+    try {
+      noteReleaseTicketStart(cur);
+      redraw();
+      const res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'releaseEntryTicket',
+        subAction: 'releaseEntryTicket',
+        entryId: id,
+        liveOnly: true,
+        ...(deviceId ? { targetDeviceId: String(deviceId) } : {})
+      }).catch(() => null);
+      const reply = S.readDirectPcReply ? S.readDirectPcReply(res)?.reply : res?.out;
+      const ok = Boolean(
+        res && res.ok !== false && reply && reply.ok !== false && reply.changed === true && reply.skipped !== 'live_only'
+      );
+      if (ok) {
+        S.showToast(
+          reply.ticketRun === 'has_ticket'
+            ? 'It has its entry ticket already'
+            : reply.ticketRun === 'already'
+              ? 'Its entry check is already running on that PC'
+              : 'Its entry check is running on the PC now; it leads a batch of its own once that passes'
+        );
+        return;
+      }
+      releaseTicketStarts.delete(id);
+      redraw();
+      S.showToast(String(reply?.error || res?.error || 'Could not reach a PC to run the entry check'));
+    } finally {
+      releaseTicketBusy = false;
+    }
+  }
+
+  // Retry on a left-out change whose auto-wake waits for the owner: reset the PC's wake guard and wake it again.
+  async function retryLeftOutWakeNow(entryId, targetDeviceId) {
+    if (!entryId) return;
+    const prevRq = S.appState?.releaseQueue;
+    let optRq = null;
+    if (prevRq && Array.isArray(prevRq.leftOut)) {
+      optRq = {
+        ...prevRq,
+        leftOut: prevRq.leftOut.map((le) => {
+          if (!le || le.id !== entryId) return le;
+          const copy = { ...le };
+          delete copy.wakeState;
+          if (copy.mark && copy.mark.kind === 'wake') delete copy.mark; // v155.26.0: the host's wake words go with it
+          return copy;
+        })
+      };
+      S.appState.releaseQueue = optRq;
+    }
+    S.renderIdeSidebar();
+    S.renderPulseView();
+    S.renderSessionsView();
+    const retryRes = await S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'retryLeftOutWake',
+      subAction: 'retryLeftOutWake',
+      entryId,
+      liveOnly: true,
+      ...(targetDeviceId ? { targetDeviceId } : {})
+    }).catch(() => null);
+    const reply = S.readDirectPcReply ? S.readDirectPcReply(retryRes)?.reply : retryRes?.out;
+    const ok = Boolean(
+      retryRes && retryRes.ok !== false && reply?.ok !== false && reply?.retried !== false && !(reply?.failed?.length)
+    );
+    if (ok) {
+      S.showToast('Retrying headless release-line wake…');
+      return;
+    }
+    if (prevRq && optRq && S.appState && S.appState.releaseQueue === optRq) {
+      S.appState.releaseQueue = prevRq;
+      S.renderIdeSidebar();
+      S.renderPulseView();
+      S.renderSessionsView();
+    }
+    S.showToast(String(reply?.error || retryRes?.error || 'Could not retry wake on host right now'));
+  }
+
+  // The release line's buttons and the Pulse top-up card's, for js/app.js's click handler (moved here in v155.28.0 so
+  // app.js keeps room under its 9,000-line gate). Synchronous on purpose: it answers at once whether the click was one
+  // of them (true: the click is stopped here and its action runs on its own), so every other click goes on through the
+  // handler in the same task, as before the move. None of them opens the row.
+  function handleReleaseLineClick(e) {
+    const target = e && e.target && typeof e.target.closest === 'function' ? e.target : null;
+    if (!target) return false;
+    const run = (action) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        const p = action();   // its first, synchronous step (the redraw) runs now, as it did inline in app.js
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
+      return true;
+    };
+    const retryRlBtn = target.closest('[data-rl-retry]');
+    if (retryRlBtn && retryRlBtn.dataset.rlRetry) {
+      return run(() => retryLeftOutWakeNow(String(retryRlBtn.dataset.rlRetry || '').trim(), String(retryRlBtn.dataset.rlDevice || '').trim()));
+    }
+    const ticketBtn = target.closest('[data-rl-ticket]');
+    if (ticketBtn) return run(() => runReleaseEntryTicket(ticketBtn.dataset.rlTicket, ticketBtn.dataset.rlDevice));
+    const shipNextBtn = target.closest('[data-rl-shipnext]');
+    if (shipNextBtn) {
+      return run(() => shipReleaseEntryNext(shipNextBtn.dataset.rlShipnext, shipNextBtn.dataset.rlDevice, shipNextBtn.dataset.rlShipnextOff === '1'));
+    }
+    const mfgTopupBtn = target.closest('[data-mfg-topup-act]');
+    if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
+      return run(() => S.handleMfgTopupAction?.(String(mfgTopupBtn.dataset.mfgTopupAct || '').trim(), String(mfgTopupBtn.dataset.mfgDevice || '').trim()));
+    }
+    return false;
   }
 
   // The badge of a release-line row: its place ("#2") or, off the waiting list, the glyph its session pill carries.
@@ -7414,6 +7602,8 @@
     renderReleaseBadgeHtml,
     renderReleaseShipNextHtml,
     shipReleaseEntryNext,
+    runReleaseEntryTicket,
+    handleReleaseLineClick,
     releaseQueueWithShipNext,
     countCollapsedGroupNeedsInput,
     countCollapsedGroupUnread,

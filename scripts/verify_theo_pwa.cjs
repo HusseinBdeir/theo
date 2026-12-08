@@ -13288,6 +13288,90 @@ async function main() {
         assert.strictEqual(shipNext.selAfter, shipNext.selBefore, 'Ship Next: a tap never opens the row\'s session');
         assert.strictEqual(shipNext.overflow, 0, 'Ship Next: no row overflows with the button or the First pill');
         assert.strictEqual(shipNext.xss, 0, 'Ship Next: a refusal\'s words must not execute');
+        // v155.28.0, the owner's ticket button (owner 2026-12-08: "for the priority I want it to be a button, not a
+        // prompt"): Ship next on a change with no entry ticket also has the PC run its entry check, so the row reads
+        // Starting at once, then the host's Checking with nothing more to press; a change already first with no ticket
+        // offers Check now (Check again after a check that failed). One live-only command per tap; a refusal puts the
+        // button back with the PC's words, escaped.
+        const q119 = v119Payload.releaseQueue;
+        const w119NoTicket = q119.waiting.find((w) => w.id === 'w119-2');
+        const firstOf = (w) => ({ ...q119, waiting: [w, ...q119.waiting.filter((x) => x.id !== w.id)].map((x, i) => ({ ...x, pos: i + 1 })) });
+        const qChecking = hubReleaseMarks.withReleaseEntryMarks(firstOf({ ...w119NoTicket, priority: true, ticketRun: { at: now35, pc: 'Theo' } }), Date.now());
+        const qFirstNoTicket = hubReleaseMarks.withReleaseEntryMarks(firstOf({ ...w119NoTicket, priority: true }), Date.now());
+        const ticketBtn = await evalJs(`(async (qFirstJson, qCheckingJson) => {
+          const body = document.getElementById('ide-sidebar-release');
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const until = async (fn, ms = 1500) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await wait(10); } return fn(); };
+          const ctl = (id) => {
+            const r = body.querySelector('.ide-rl-row[data-dp-key="rl:' + id + '"]');
+            return r ? {
+              btns: Array.from(r.querySelectorAll('button')).map((b) => b.textContent.trim()),
+              pills: Array.from(r.querySelectorAll('.ide-rl-wake-pill')).map((p) => p.textContent.trim()),
+              right: (r.querySelector('.ide-bg-age')?.textContent || '').trim()
+            } : null;
+          };
+          const toast = () => (document.querySelector('.toast, #toast, [class*="toast"]')?.textContent || '').trim();
+          const sent = [];
+          let answer = { ok: true, changed: true, subAction: 'releaseShipNext', priority: true, ticketRun: 'started' };
+          const prevHook = window.__THEO_TEST_QUARANTINE_RES;
+          window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+            sent.push(cmd);
+            await wait(200);
+            return { ok: true, mode: 'edge_ws', out: answer };
+          };
+          const out = {};
+          try {
+            body.querySelector('[data-rl-shipnext="w119-2"]').click();
+            out.startingInTime = await until(() => (ctl('w119-2')?.pills || []).includes('Starting'), 400);
+            out.starting = ctl('w119-2');
+            await wait(450);
+            out.shipToast = toast();
+            const st = window.__theoTestWs.getState();
+            st.releaseQueue = JSON.parse(qCheckingJson);   // the host's line: its check runs
+            window.__theoTestWs.renderSidebar();
+            await until(() => ctl('w119-2')?.right === 'Checking');
+            out.checking = ctl('w119-2');
+            st.releaseQueue = JSON.parse(qFirstJson);   // first, no ticket, its last check failed
+            window.__theoTestWs.renderSidebar();
+            await until(() => (ctl('w119-2')?.btns || []).includes('Check again'));
+            out.first = ctl('w119-2');
+            answer = { ok: true, changed: false, subAction: 'releaseEntryTicket', error: 'its branch moved <img src=x onerror="window.__XSS119=5">' };
+            body.querySelector('[data-rl-ticket="w119-2"]').click();
+            out.tapInTime = await until(() => (ctl('w119-2')?.pills || []).includes('Starting'), 400);
+            await wait(450);
+            out.refused = ctl('w119-2');
+            out.refusedToast = toast();
+            answer = { ok: true, changed: true, subAction: 'releaseEntryTicket', ticketRun: 'started' };
+            body.querySelector('[data-rl-ticket="w119-2"]').click();
+            await wait(450);
+            out.started = ctl('w119-2');
+            out.startedToast = toast();
+          } finally {
+            window.__THEO_TEST_QUARANTINE_RES = prevHook;
+          }
+          out.sent = sent.map((c) => [c.type, c.subAction, c.entryId, c.liveOnly === true, c.off === true]);
+          out.overflow = Array.from(body.querySelectorAll('.ide-rl-row')).filter((r) => r.scrollWidth > r.clientWidth + 1).length;
+          out.xss = window.__XSS119 || 0;
+          return out;
+        })(${JSON.stringify(JSON.stringify(qFirstNoTicket))}, ${JSON.stringify(JSON.stringify(qChecking))})`);
+        assert.strictEqual(ticketBtn.startingInTime, true, `v155.28.0: Ship next on a change with no ticket reads Starting while the command is out (got ${JSON.stringify(ticketBtn.starting)})`);
+        assert.deepStrictEqual([ticketBtn.starting.pills, ticketBtn.starting.btns], [['Starting'], ['Undo']], 'v155.28.0: its check starts with the tap: no other button meanwhile');
+        assert.ok(/First in the release line\. Its entry check is running on the PC now/.test(ticketBtn.shipToast), `v155.28.0: the toast says the check runs (got "${ticketBtn.shipToast}")`);
+        assert.deepStrictEqual([ticketBtn.checking.right, ticketBtn.checking.pills, ticketBtn.checking.btns], ['Checking', ['First'], ['Undo']],
+          'v155.28.0: then the row reads the host\'s Checking, with nothing more to press');
+        assert.deepStrictEqual([ticketBtn.first.right, ticketBtn.first.btns, ticketBtn.first.pills], ['No ticket', ['Check again', 'Undo'], []],
+          'v155.28.0: first in line with no ticket after a failed check: Check again');
+        assert.strictEqual(ticketBtn.tapInTime, true, 'v155.28.0: Check again reads Starting at once');
+        assert.deepStrictEqual(ticketBtn.refused.btns, ['Check again', 'Undo'], 'v155.28.0: a refusal puts the button back');
+        assert.ok(/its branch moved/.test(ticketBtn.refusedToast), `v155.28.0: with the PC's words (got "${ticketBtn.refusedToast}")`);
+        assert.deepStrictEqual([ticketBtn.started.pills, ticketBtn.started.btns], [['Starting'], ['Undo']], 'v155.28.0: a started check stays Starting until the host says Checking');
+        assert.deepStrictEqual(ticketBtn.sent, [
+          ['sessionAction', 'releaseShipNext', 'w119-2', true, false],
+          ['sessionAction', 'releaseEntryTicket', 'w119-2', true, false],
+          ['sessionAction', 'releaseEntryTicket', 'w119-2', true, false]
+        ], 'v155.28.0: one live-only command per tap, naming the entry; a prompt is never sent to any session');
+        assert.strictEqual(ticketBtn.overflow, 0, 'v155.28.0: no row overflows with Check again and Undo');
+        assert.strictEqual(ticketBtn.xss, 0, 'v155.28.0: a refusal\'s words must not execute');
         // Holds are each PC's own, so they are gathered over the fleet: the newest "main fails a check" among the
         // hosts online now, each gate set aside once, nothing whose time is up, and nothing from a host that is offline
         // (its last snapshot stays in the app and must not read as current).

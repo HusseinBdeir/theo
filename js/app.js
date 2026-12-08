@@ -5408,75 +5408,8 @@
 
       const limitNowBtn = e.target.closest('[data-limit-resume-now]'); // v155.4.0 usage-limit pill: resume now, never open
       if (limitNowBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeLimitWaitNow(limitNowBtn.dataset.limitResumeNow); return; }
-      const retryRlBtn = e.target.closest('[data-rl-retry]');
-      if (retryRlBtn && retryRlBtn.dataset.rlRetry) {
-        e.preventDefault();
-        e.stopPropagation();
-        const entryId = String(retryRlBtn.dataset.rlRetry || '').trim();
-        const targetDeviceId = String(retryRlBtn.dataset.rlDevice || '').trim();
-        if (entryId) {
-          const prevRq = S.appState?.releaseQueue;
-          let optRq = null;
-          if (prevRq && Array.isArray(prevRq.leftOut)) {
-            optRq = {
-              ...prevRq,
-              leftOut: prevRq.leftOut.map((le) => {
-                if (!le || le.id !== entryId) return le;
-                const copy = { ...le };
-                delete copy.wakeState;
-                if (copy.mark && copy.mark.kind === 'wake') delete copy.mark; // v155.26.0: the host's wake words go with it
-                return copy;
-              })
-            };
-            S.appState.releaseQueue = optRq;
-          }
-          S.renderIdeSidebar();
-          S.renderPulseView();
-          S.renderSessionsView();
-          const retryRes = await S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'retryLeftOutWake',
-            subAction: 'retryLeftOutWake',
-            entryId,
-            liveOnly: true,
-            ...(targetDeviceId ? { targetDeviceId } : {})
-          }).catch(() => null);
-          const reply = S.readDirectPcReply ? S.readDirectPcReply(retryRes)?.reply : retryRes?.out;
-          const ok = Boolean(
-            retryRes &&
-              retryRes.ok !== false &&
-              reply?.ok !== false &&
-              reply?.retried !== false &&
-              !(reply?.failed?.length)
-          );
-          if (ok) {
-            S.showToast('Retrying headless release-line wake…');
-          } else {
-            if (prevRq && optRq && S.appState && S.appState.releaseQueue === optRq) {
-              S.appState.releaseQueue = prevRq;
-              S.renderIdeSidebar();
-              S.renderPulseView();
-              S.renderSessionsView();
-            }
-            S.showToast(String(reply?.error || retryRes?.error || 'Could not retry wake on host right now'));
-          }
-        }
-        return;
-      }
-
-      const shipNextBtn = e.target.closest('[data-rl-shipnext]'); // Ship Next: first in the ISABI release line (sidebar.js)
-      if (shipNextBtn) { e.preventDefault(); e.stopPropagation(); await S.shipReleaseEntryNext(shipNextBtn.dataset.rlShipnext, shipNextBtn.dataset.rlDevice, shipNextBtn.dataset.rlShipnextOff === '1'); return; }
-
-      const mfgTopupBtn = e.target.closest('[data-mfg-topup-act]');
-      if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
-        e.preventDefault();
-        e.stopPropagation();
-        await S.handleMfgTopupAction?.(
-          String(mfgTopupBtn.dataset.mfgTopupAct || '').trim(),
-          String(mfgTopupBtn.dataset.mfgDevice || '').trim()
-        );
-        return;
-      }
+      // Release line (Retry, Check now, Ship next) and the Pulse top-up card: sidebar.js handleReleaseLineClick.
+      if (S.handleReleaseLineClick(e)) return;
 
       // v152: the cross on a Pulse "Upcoming Phases" row hides that reminder; it never opens the session.
       const planDismissRow = e.target.closest('[data-plan-dismiss-row]');
