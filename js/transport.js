@@ -5355,19 +5355,9 @@
       }
     }
 
-    // A sign-in code that got no answer in time may still be checked by the PC: it is never sent a second time
-    // down another route (the PC would refuse it, or take it twice).
-    const singleSendCode = Boolean(cmdObj?.liveOnly && subActionName === 'accountSignInCode');
-    const codeTimedOut = () => ({
-      ok: false,
-      mode: 'ws_timeout',
-      timedOut: true,
-      id: cmd.id,
-      error: 'The PC has not answered about the code yet.'
-    });
-    if (wsTimedOut && singleSendCode) return codeTimedOut();
-
     // 2. Cloudflare Edge WebSocket RPC (<25ms worldwide to ANY online PC)
+    // (A sign-in code whose local link went quiet goes out again here: the local socket may be dead while it
+    // still reads open, and the PC refuses a second code while it checks one, so a resend is never taken twice.)
     if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
       try {
         const edgeAttachments = Array.isArray(cmd.attachments) && cmd.attachments.length
@@ -5405,7 +5395,6 @@
         if (/timeout/i.test(String(edgeErr?.message || edgeErr))) wsTimedOut = true;
       }
     }
-    if (wsTimedOut && singleSendCode) return codeTimedOut();
 
     // 3. Direct Local HTTP Bridge (not for a live-only command meant for another PC: the bridge PC would have
     // to pass it on, and it must never end up in a queue)
@@ -7693,6 +7682,9 @@
         // The sheet was redrawn while the code was out: clear the field that is on screen now.
         const shown = S.$('acct-signin-code');
         if (shown) shown.value = '';
+      } else if (reply.progress?.pending?.codeSubmitted) {
+        // Refused only because a code is already with the PC (an earlier send that went quiet, then resent).
+        S.showToast(`${s.hostName} is still checking the code.`);
       } else {
         S.showToast(String(reply.error || 'That code was not accepted.'));
       }

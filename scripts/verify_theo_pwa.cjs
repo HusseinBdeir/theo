@@ -4682,7 +4682,26 @@ async function main() {
       body().querySelector('[data-acct-signin-act="submit-code"]').click();
       await new Promise((r) => setTimeout(r, 40));
       delete window.__THEO_TEST_QUARANTINE_RES;
-      out.agyTimeoutToast = document.querySelector('.toast, #toast, .theo-toast')?.textContent || '';
+      const newestToast = () => Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent?.trim() || '';
+      out.agyTimeoutToast = newestToast();
+      // A resend the PC refuses because a code is already with it reads as still checking, not as a refusal.
+      draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, authUrl: agyCodeUrl } } });
+      window.__THEO_TEST_QUARANTINE_RES = {
+        ok: true,
+        mode: 'edge_ws',
+        out: {
+          ok: true,
+          accepted: false,
+          error: 'A code was already sent for this sign-in.',
+          progress: { pending: { provider: 'antigravity', needsCode: true, codeSubmitted: true, authUrl: agyCodeUrl } }
+        }
+      };
+      body().querySelector('#acct-signin-code').value = '4/0AbC-xyz_4';
+      body().querySelector('[data-acct-signin-act="submit-code"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+      delete window.__THEO_TEST_QUARANTINE_RES;
+      out.agyInFlightToast = newestToast();
+      out.agyInFlightLocked = body().querySelector('[data-acct-signin-act="submit-code"]')?.disabled === true;
       // Google's verification wins over a code: the code of the attempt it interrupted is spent.
       draw({ provider: 'antigravity', progress: { pending: { provider: 'antigravity', needsCode: true, codeSubmitted: true, awaitingVerification: true, verificationUrl: 'https://accounts.google.com/verify', authUrl: agyCodeUrl } } });
       out.agyVerify = {
@@ -4746,6 +4765,8 @@ async function main() {
       /has not answered about the code yet/.test(readyB.agyTimeoutToast) && !/not sent/.test(readyB.agyTimeoutToast),
       `a code with no answer in time is not called unsent: "${readyB.agyTimeoutToast}"`
     );
+    assert.ok(/is still checking the code/.test(readyB.agyInFlightToast), `a resend refused for a code in flight reads as checking: "${readyB.agyInFlightToast}"`);
+    assert.strictEqual(readyB.agyInFlightLocked, true, 'the field stays locked while the PC holds a code');
     assert.deepStrictEqual(
       [readyB.agyVerify.link, readyB.agyVerify.continueBtn, readyB.agyVerify.code],
       ['https://accounts.google.com/verify', 1, 0],
