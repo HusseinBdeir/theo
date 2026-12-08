@@ -744,7 +744,7 @@ async function main() {
   const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
   assert.ok(swCacheMatch, 'sw.js must define CACHE_NAME = theo-remote-vN');
   const expectedVer = swCacheMatch[1];
-  for (const reqMod of ['endpoints.js', 'models.js', 'dom-patch.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
+  for (const reqMod of ['endpoints.js', 'models.js', 'dom-patch.js', 'highlight.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
     assert.ok(allJsFiles.includes(reqMod), `Missing expected module js/${reqMod}`);
   }
   const checksList = [
@@ -988,7 +988,7 @@ async function main() {
     const chatChipStart = chatJsSrc.indexOf('  function renderFileChipHtml(');
     const chatChipEnd = chatJsSrc.indexOf('\n  function closeInlineImageLightbox(');
     assert.ok(chatChipStart > 0 && chatChipEnd > chatChipStart, 'renderFileChipHtml/formatTurnMarkdown slice must locate inside js/chat.js');
-    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown };';
+    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt };';
     const chatVm = {
       S: {
         esc: (s) =>
@@ -998,7 +998,11 @@ async function main() {
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;')
-      }
+      },
+      // Icon markup the code-block header uses (stand-ins: the checks below look for real tags in rendered text).
+      WRAP_CODE_SVG: '<i class="ic-wrap"></i>',
+      COPY_TURN_SVG: '<i class="ic-copy"></i>',
+      EXPAND_MERMAID_SVG: '<i class="ic-expand"></i>'
     };
     vm.runInNewContext(chatChipSlice, chatVm, { filename: 'chat-format-extract.js' });
     const relMdOut = chatVm.__fmtApi.formatTurnMarkdown(
@@ -1050,6 +1054,164 @@ async function main() {
     chatVm.__fmtApi.formatTurnMarkdown('>'.repeat(5000) + ' quote');
     chatVm.__fmtApi.formatTurnMarkdown('*'.repeat(5000) + ' text');
     assert.ok(Date.now() - tLin0 < 80, `Markdown formatting must stay linear-time on 5000-char inputs (took ${Date.now() - tLin0}ms)`);
+
+    // Upgrade Plan Phase 4: the completed markdown path (H1..H6, nested / task lists, GFM table alignment,
+    // strikethrough, _ / __ / *** emphasis, escapes, the excerpt) and js/highlight.js syntax colours. XSS block
+    // extended with every new construct; every new pattern stays linear on hostile input.
+    {
+      const F = chatVm.__fmtApi.formatTurnMarkdown;
+      const X = chatVm.__fmtApi.formatMarkdownExcerpt;
+      const hlBox = { S: {}, setTimeout };
+      hlBox.window = { __theoRegisterModule: (name, fn) => fn(hlBox.S) };
+      vm.runInNewContext(fs.readFileSync(path.join(REPO_ROOT, 'js', 'highlight.js'), 'utf8'), hlBox, { filename: 'highlight-extract.js' });
+      const HL = hlBox.S.highlight;
+      assert.ok(HL && typeof HL.toHtml === 'function' && typeof HL.renderCode === 'function', 'js/highlight.js must register S.highlight');
+      const textOf = (h) =>
+        String(h)
+          .replace(/<[^>]+>/g, '')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&amp;/g, '&');
+      // No real tag outside the renderer's own vocabulary, no handler attribute, no script URL in href/src.
+      const assertInert = (html, label) => {
+        const allowed = /^<\/?(?:p|br|strong|em|del|code|pre|div|span|ul|ol|li|h[1-6]|hr|table|thead|tbody|tr|th|td|blockquote|a|button|i|svg|path)\b/i;
+        for (const tag of String(html).match(/<\/?[a-z][^>]*>/gi) || []) {
+          assert.ok(allowed.test(tag), `${label}: unexpected tag ${tag}`);
+          assert.ok(!/\son[a-z]+\s*=/i.test(tag.replace(/"[^"]*"/g, '""')), `${label}: event handler in ${tag}`);
+          assert.ok(!/(?:href|src)\s*=\s*"\s*(?:javascript|data|vbscript):/i.test(tag), `${label}: script URL in ${tag}`);
+        }
+      };
+
+      const heads = F('# One\n## Two ##\n### Three\n#### Four\n##### Five\n#nothash\n\\# not a heading');
+      assert.ok(
+        heads.includes('<h1 class="md-h1">One</h1>') &&
+          heads.includes('<h2 class="md-h2">Two</h2>') &&
+          heads.includes('<h4 class="md-h4">Four</h4>') &&
+          heads.includes('<h5 class="md-h4">Five</h5>') &&
+          heads.includes('#nothash') &&
+          heads.includes('# not a heading') &&
+          !/<h1 class="md-h1"># not/.test(heads),
+        `Phase 4 heading scale H1..H4 (H5/H6 drawn as H4), closing hashes and \\# escape, got: ${heads}`
+      );
+      const lists = F('1. Read `js/chat.js`.\n2. Wrote:\n   - JS and TS\n     - deep\n3. Ran gates.\n\n- [x] Done item\n- [ ] Open item\n\n7. seven\n7. eight');
+      assert.ok(
+        /<ol class="md-list md-ol"><li>Read <code class="md-inline-code">js\/chat\.js<\/code>\.<\/li><li><p class="md-p">Wrote:<\/p><ul class="md-list"><li><p class="md-p">JS and TS<\/p><ul class="md-list"><li>deep<\/li><\/ul><\/li><\/ul><\/li><li>Ran gates\.<\/li><\/ol>/.test(lists) &&
+          lists.includes('<li class="md-task-item is-done"><span class="md-task-box" role="img" aria-label="Done"></span>Done item</li>') &&
+          lists.includes('aria-label="Not done"') &&
+          lists.includes('<ol class="md-list md-ol" start="7"><li>seven</li><li>eight</li></ol>') &&
+          !/\[x\]|\[ \]/.test(textOf(lists)),
+        `Phase 4 nested ordered / bullet / task lists (native markers, numbers from start), got: ${lists}`
+      );
+      const table = F('| Left | Center | Right |\n|:---|:---:|---:|\n| a | b | 1.50 |\n| c \\| d | e |');
+      assert.ok(
+        table.includes('<th class="md-al-c">Center</th>') &&
+          table.includes('<td class="md-al-r">1.50</td>') &&
+          table.includes('<td>c | d</td>') &&
+          (table.match(/<td/g) || []).length === 6,
+        `Phase 4 GFM table alignment, escaped pipe and short-row padding, got: ${table}`
+      );
+      const inl = F('A **bold *it* bold** and ***both*** and ~~struck~~ and __under__ and _em_ and snake_case_name and [x_y](https://example.com/a_b_c) and C:\\Users\\.theo and 2 * 3 * 4');
+      assert.ok(
+        inl.includes('<strong>bold <em>it</em> bold</strong>') &&
+          inl.includes('<strong><em>both</em></strong>') &&
+          inl.includes('<del>struck</del>') &&
+          inl.includes('<strong>under</strong>') &&
+          inl.includes('<em>em</em>') &&
+          inl.includes('snake_case_name') &&
+          inl.includes('href="https://example.com/a_b_c"') &&
+          inl.includes('C:\\Users\\.theo') &&
+          inl.includes('2 * 3 * 4'),
+        `Phase 4 inline emphasis, strikethrough, intraword underscores, URLs and Windows paths, got: ${inl}`
+      );
+      const rules = F('---\n- - -\n***\n___\n* * *');
+      assert.strictEqual((rules.match(/<hr class="md-hr">/g) || []).length, 5, `Phase 4 thematic breaks, got: ${rules}`);
+
+      const xssMd = [
+        '# <img src=x onerror="window.__XSS=41">',
+        '- [ ] <svg onload="window.__XSS=42">',
+        '| <b onmouseover="window.__XSS=43">h</b> | x |\n|:---" onmouseover="x|---|\n| <img src=x onerror=1> | y |',
+        '| ok | <script>window.__XSS=44</script> |\n|:-:|--:|\n| <iframe src="javascript:alert(1)"> | `</code><img src=x onerror=2>` |',
+        '~~<script>alert(1)</script>~~ __<img src=x onerror=3>__ ***<svg onload=4>***',
+        '1. a\n   - <iframe src="javascript:alert(1)">\n     - [x] <img src=x onerror=5>',
+        '```js" onmouseover="alert(1)\nconst x = "</code></pre><img src=x onerror=6>";\n```',
+        '[a_b](javascript:alert(1)) [b](https://ok.example/"><img src=x onerror=7>) [c](https://ok.example/x" onmouseover="y)',
+        '\\<img src=x onerror=8> \\| \\# \\> \\[x\\](javascript:alert(1))',
+        '###### <a href="javascript:alert(1)">h6</a> ##'
+      ].join('\n\n');
+      const xssOut = F(xssMd);
+      assertInert(xssOut, 'Phase 4 markdown XSS');
+      // The done-task tick is the renderer's own fixed SVG; anything else svg-shaped came from the text.
+      const xssOutNoTick = xssOut.replace(/<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">[\s\S]*?<\/svg>/g, '');
+      assert.ok(!/<(?:img|svg|script|iframe|b)\b/i.test(xssOutNoTick), `Phase 4 markdown XSS: raw tag leaked, got: ${xssOut}`);
+
+      // Syntax colours: every family keeps the code's exact text, escapes hostile code, and emits only tk-* spans.
+      const hostileCode = '</span></code><img src=x onerror="window.__XSS=9"><script>alert(1)</script>"\'`${x}`<!-- --> & \n';
+      for (const fam of ['js', 'json', 'py', 'ps', 'sh', 'css', 'html', 'sql', 'diff']) {
+        const h = HL.toHtml(fam, hostileCode);
+        assert.ok(h, `highlight ${fam} must tokenize`);
+        assert.strictEqual(textOf(h), hostileCode, `highlight ${fam} must keep the code's text exactly`);
+        assert.ok(!/<(?!\/?span\b)[a-z/]/i.test(h.replace(/<span class="tk-[a-z]+">|<\/span>/g, '')), `highlight ${fam} leaked markup: ${h}`);
+        assert.ok(!/<span(?! class="tk-[a-z]+">)/.test(h), `highlight ${fam} emitted a span without a tk-* class: ${h}`);
+      }
+      const jsColours = new Set(
+        [...HL.toHtml('js', 'export function measureTabs(stripWidth, items) {\n  const total = items.reduce((acc, item) => acc + item.naturalWidth, 0);\n  return total <= stripWidth ? "natural" : "shrink";\n}').matchAll(/class="tk-([a-z]+)"/g)].map((m) => m[1])
+      );
+      assert.ok(jsColours.size >= 5, `highlight js must give the fixture block >= 5 token kinds, got ${[...jsColours].join(',')}`);
+      assert.strictEqual(HL.toHtml('js', 'a\n'.repeat(401)), '', 'blocks over 400 lines stay plain');
+      assert.strictEqual(HL.familyOf('rust'), '', 'an unknown language stays plain');
+      // The renderer marks a new block pending (data-hl) and paints a block it has coloured before from the cache.
+      chatVm.S.highlight = HL;
+      const fence = '```python\ndef total(rows):\n    return sum(r for r in rows)  # </code><img src=x onerror=10>\n```';
+      const pendingOut = F(fence);
+      assert.ok(/<code data-hl="py">/.test(pendingOut) && !pendingOut.includes('tk-'), `a new block renders plain with data-hl, got: ${pendingOut}`);
+      const openOut = F('```js\nconst half = 1;');
+      assert.ok(!/data-hl=/.test(openOut), `an open (still streaming) fence stays plain, got: ${openOut}`);
+      delete chatVm.S.highlight;
+
+      // Excerpts (hover card, Inbox, Home, Alerts): one line through the same inline path, never a literal mark.
+      const ex = X('## Summary\n\n- **Fixed** the `a_b` thing ~~old~~\n- [x] done\n\n```js\nconst x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |', { max: 200 });
+      assert.ok(
+        ex.includes('<strong>Fixed</strong>') && ex.includes('<code class="md-inline-code">a_b</code>') && ex.includes('<del>old</del>') && !/[#|]|\*\*|~~|\[x\]/.test(textOf(ex)),
+        `Phase 4 excerpt must render marks and drop block syntax, got: ${ex}`
+      );
+      const exCut = X('This is **a long bold run that is cut in the middle of the pair because it goes on and on** end', { max: 50 });
+      assert.ok(!textOf(exCut).includes('**') && textOf(exCut).includes('a long bold run'), `Phase 4 excerpt must drop a cut pair's mark, not its words, got: ${exCut}`);
+      assertInert(X('<img src=x onerror=11> **<svg onload=12>** [x](javascript:alert(1))'), 'Phase 4 excerpt XSS');
+
+      // Linear time on hostile shapes for the new constructs (lists, tables, brackets, escapes, emphasis runs).
+      const tLin1 = Date.now();
+      F('['.repeat(4000) + ']('.repeat(4000));
+      F(('  '.repeat(50) + '- a\n').repeat(400));
+      F('|'.repeat(5000) + '\n' + '|-'.repeat(2500) + '\n' + '|a'.repeat(2500));
+      F('\\*'.repeat(8000));
+      F('a *' + 'b '.repeat(10000));
+      F('_a ' + '_b '.repeat(5000));
+      F('~~' + 'x'.repeat(20000));
+      F('#'.repeat(6000) + ' x');
+      X('x'.repeat(30000) + ' **' + 'y '.repeat(5000), { max: 200 });
+      for (const fam of ['js', 'json', 'py', 'ps', 'sh', 'css', 'html', 'sql']) HL.toHtml(fam, ('`${' + '"\'/*<!--[a-').repeat(1500).slice(0, 60000));
+      // Red-team round 1 inputs: a failed JS regex literal rescanned per slash, a backtick run in an excerpt, link
+      // targets rescanned to the line end.
+      HL.toHtml('js', '(/['.repeat(21330));
+      HL.toHtml('js', '=/['.repeat(21330));
+      HL.toHtml('html', '<script>' + '(/['.repeat(21000) + '</script>');
+      X('`'.repeat(24000));
+      F('[a](h'.repeat(16000), { inline: true });
+      F('[a]('.repeat(8000));
+      F('[a](x/y'.repeat(8000));
+      const tLin1Ms = Date.now() - tLin1;
+      assert.ok(tLin1Ms < 600, `Phase 4 markdown and highlighting must stay linear on hostile inputs (took ${tLin1Ms}ms)`);
+      // Red-team round 1 regressions: a row that starts with inline code or an escape stays in its table; a target
+      // still holding a placeholder renders the label only; ** inside a code span survives an excerpt.
+      const tblRows = F('Term | Def\n--- | ---\n`a` | b\n\\| x | y');
+      assert.strictEqual((tblRows.match(/<td/g) || []).length, 4, `Phase 4 table rows that start with inline code or an escape must stay rows, got: ${tblRows}`);
+      const mathUrl = F('[x](https://e.com/$y$) [u](https://e.com/a\\_b)');
+      assert.ok(!/href="[^"]*</.test(mathUrl) && mathUrl.includes('href="https://e.com/a_b"'), `Phase 4 link targets with placeholders, got: ${mathUrl}`);
+      assert.ok(X('use `**` to bold').includes('<code class="md-inline-code">**</code>'), 'Phase 4 excerpt keeps ** inside a code span');
+      console.log(`[PASS] Static: Phase 4 markdown path (H1..H6, nested / task lists, aligned tables, strikethrough, emphasis, escapes, excerpts) + 9-family syntax colours, XSS-inert and linear (${tLin1Ms}ms)`);
+    }
 
     // Verify js/chat.js source emits .turn-cs-chip without data-preview-mode="diff" for deliverables and keeps diff mode for non-deliverables
     assert.ok(
@@ -3219,7 +3381,7 @@ async function main() {
     assert.strictEqual(v62DesktopResult.xssTriggered, false, 'v62 Negative #1: Hostile data-select-model-combo must never execute XSS');
     assert.strictEqual(v62DesktopResult.m319HeaderPill, 'Gemini 3.8 Flash (Medium)', 'MODEL_PLACEHOLDER_M319 must normalize to Gemini 3.8 Flash (Medium)');
     assert.strictEqual(v62DesktopResult.bgVisible, true, 'Running background tasks: status-bar count with the sidebar shown, #chat-live-bgtasks visible once the sidebar is collapsed');
-    assert.strictEqual(v62DesktopResult.bgWidthMatchesComposer, true, '#chat-live-bgtasks width and left edge must match #composer-box within <=2px (max 860px)');
+    assert.strictEqual(v62DesktopResult.bgWidthMatchesComposer, true, '#chat-live-bgtasks width and left edge must match #composer-box within <=2px (max 760px reading column)');
     assert.ok(v62DesktopResult.vectorChevCount >= 8, `Expected >=8 crisp vector .ui-chev SVGs in DOM, got ${v62DesktopResult.vectorChevCount}`);
     assert.strictEqual(v62DesktopResult.connTitleSingleLine, true, '#rail-conn-title ("Theo Laptop · WS 1ms") must stay on 1 line without wrapping');
     assert.strictEqual(v62DesktopResult.connSubHasDaemon, true, '#rail-conn-sub must indicate 24/7 Daemon continuity');
@@ -19364,7 +19526,7 @@ async function main() {
           assert.strictEqual(vpCheck.overflow, 0, `${vp.name}: horizontal overflow must be 0px even with 180-char code line (got ${vpCheck.overflow})`);
           assert.strictEqual(vpCheck.shortBubbleFits, true, `${vp.name}: short user bubble must size fit-content`);
           assert.strictEqual(vpCheck.shortBubbleRightAligned, true, `${vp.name}: short user bubble must align right`);
-          assert.strictEqual(vpCheck.shortColumnAligned, true, `${vp.name}: user turn row must align to 860px reading column right edge`);
+          assert.strictEqual(vpCheck.shortColumnAligned, true, `${vp.name}: user turn row must align to the 760px reading column right edge`);
           assert.strictEqual(vpCheck.shortFootBelow, true, `${vp.name}: user footer must sit strictly below bubble`);
           assert.strictEqual(vpCheck.compactFootBelow, true, `${vp.name}: /compact footer must sit strictly below pill`);
           assert.ok(vpCheck.compactTimeText && vpCheck.compactTimeText !== '—', `${vp.name}: numeric epoch /compact timestamp must render relative time (got "${vpCheck.compactTimeText}")`);

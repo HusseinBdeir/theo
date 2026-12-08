@@ -3074,12 +3074,9 @@
     const td = S.threadsCache[sid];
     const msgs = S.coalesceThreadMessages(td?.messages || []);
     const lastAsst = [...msgs].reverse().find((m) => m && m.role === 'assistant' && m.text);
-    const snippet = String(lastAsst?.text || r.preview || r.summary || '')
-      .replace(/```[\s\S]*?```/g, '[code]')
-      .replace(/[#*`_>\[\]]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
+    // Same markdown path as the transcript (Upgrade Plan Phase 4): bold, code and strikethrough render; underscores
+    // in names survive.
+    const snippetHtml = S.formatMarkdownExcerpt(String(lastAsst?.text || r.preview || r.summary || ''), { max: 180 });
     const { runningCount, totalCount } = S.getSessionBackgroundTasks(r, td);
     const qCnt = getSessionPendingQuestionCount(r);
     const relMark = getSessionReleaseMark(r);
@@ -3099,7 +3096,7 @@
           ? `<div class="hc-meta tabular">${qCnt > 0 ? `<span style="color:var(--amber)">? ${qCnt} Question${qCnt > 1 ? 's' : ''}</span>` : ''}${runningCount > 0 ? `<span style="color:var(--emerald)">● ${runningCount} Live Agent/Task</span>` : totalCount > 0 ? `<span>${totalCount} Side Agent/Task</span>` : ''}</div>`
           : ''
       }
-      ${snippet ? `<div class="hc-snippet">${S.esc(snippet)}</div>` : ''}
+      ${snippetHtml ? `<div class="hc-snippet">${snippetHtml}</div>` : ''}
     `;
     card.hidden = false;
     const rRect = rowEl.getBoundingClientRect();
@@ -4750,22 +4747,11 @@
     waiting: 'Waiting for reply'
   };
 
-  // A prompt cut for the list must not leave half a code span or bold run behind (B5: no literal markers).
-  function clipInlinePrompt(text, max = 220) {
-    let s = String(text || '').replace(/\s+/g, ' ').trim();
-    if (s.length <= max) return s;
-    s = s.slice(0, max);
-    const sp = s.lastIndexOf(' ');
-    if (sp > max * 0.6) s = s.slice(0, sp);
-    if ((s.match(/`/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('`'));
-    if ((s.match(/\*\*/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('**'));
-    return `${s.trimEnd()}…`;
-  }
-
   function inboxItemHtml(it, isSelected) {
     const pc = inboxPcName(it.deviceId);
     const age = shortSidebarAge(it.at);
-    const excerpt = it.kind === 'waiting' ? S.esc(it.prompt) : S.formatTurnMarkdown(clipInlinePrompt(it.prompt), { inline: true });
+    // One excerpt path (js/chat.js formatMarkdownExcerpt): never half a code span or bold run (B5).
+    const excerpt = it.kind === 'waiting' ? S.esc(it.prompt) : S.formatMarkdownExcerpt(it.prompt, { max: 220 });
     return `
       <div class="ide-inbox-item${isSelected ? ' is-selected' : ''}${it.answered ? ' is-answered' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-inbox-select="${S.esc(it.key)}">
         <span class="ide-dot ${it.answered ? 'open' : 'waiting'}"></span>

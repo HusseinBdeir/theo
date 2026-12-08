@@ -4657,7 +4657,8 @@
     return s;
   }
 
-  function renderCodeBlockHtml(rawInfo, rawCode) {
+  // `opts.open`: the fence is still being written (a live reply's last block); it stays plain until it closes.
+  function renderCodeBlockHtml(rawInfo, rawCode, opts = {}) {
     const cleanLang = normalizeCodeFenceLang(rawInfo);
     const trimmedCode = String(rawCode || '').replace(/\n$/, '');
     const codeKey = `${S.prefs?.selectedThreadId || 'doc'}:${cleanLang}:${trimmedCode.slice(0, 48)}`;
@@ -4669,9 +4670,29 @@
       }
     }
     const isWrapped = typeof wrappedCodeBlockKeys !== 'undefined' && wrappedCodeBlockKeys.has(codeKey);
-    return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code>${S.esc(trimmedCode)}</code></pre></div>`;
+    // Syntax colours (js/highlight.js): a block coloured before comes back coloured at once; a new one is drawn plain
+    // and coloured in idle time (code[data-hl]); blocks over the line limit and unknown languages stay plain.
+    const hl =
+      S.highlight && typeof S.highlight.renderCode === 'function'
+        ? S.highlight.renderCode(cleanLang, trimmedCode, { open: Boolean(opts && opts.open) })
+        : { html: S.esc(trimmedCode), family: '', pending: false };
+    const codeAttrs = hl.pending
+      ? ` data-hl="${S.esc(hl.family)}"`
+      : hl.family
+        ? ` class="is-hl" data-hl-fam="${S.esc(hl.family)}"`
+        : '';
+    return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code${codeAttrs}>${hl.html}</code></pre></div>`;
   }
 
+  // One markdown path for every surface that shows model text (Upgrade Plan Phase 4): the transcript and thinking,
+  // the Inbox, approvals, plan artifacts and question cards, and (through formatMarkdownExcerpt) hover cards and the
+  // Home / Inbox lists. Blocks: headings H1..H6 (H5 and H6 drawn as H4), rules, block quotes, nested ordered, bullet
+  // and task lists with continuation lines, GFM tables with column alignment, fenced code (coloured by
+  // js/highlight.js) and display math. Inline: code, bold, italic and bold-italic (* and _), strikethrough, links,
+  // backslash escapes, file chips and math. Every pattern stays linear on transcript text: no nested quantifiers,
+  // emphasis bodies are character classes that stop at their own delimiter, and the table, rule, heading and list
+  // checks are done by hand.
+  // Placeholders carry no "_", "*" or "~" so emphasis can never match inside one.
   function formatTurnMarkdown(rawText, opts = {}) {
     if (!rawText) return '';
     const isInlineMode = Boolean(opts && opts.inline);
@@ -4679,17 +4700,41 @@
       .replace(/\r\n/g, '\n')
       .replace(/<truncated\s+\d+\s+bytes>/gi, '…');
 
+    // A fence indented under a list item keeps the item's indentation on its placeholder line (so the block stays
+    // inside the item) and its code lines lose that indentation.
+    const fenceIndentAt = (whole, offset) => {
+      let k = offset - 1;
+      let width = 0;
+      while (k >= 0 && (whole[k] === ' ' || whole[k] === '\t')) {
+        width += whole[k] === '\t' ? 4 : 1;
+        k--;
+      }
+      return k < 0 || whole[k] === '\n' ? Math.min(width, 40) : 0;
+    };
+    const dedentCode = (code, width) =>
+      width
+        ? code
+            .split('\n')
+            .map((ln) => {
+              let k = 0;
+              while (k < width && k < ln.length && ln[k] === ' ') k++;
+              return ln.slice(k);
+            })
+            .join('\n')
+        : code;
     const codeBlocks = [];
     if (!isInlineMode) {
-      src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code) => {
+      src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, langInfo, code, offset, whole) => {
+        const width = fenceIndentAt(whole, offset);
         const idx = codeBlocks.length;
-        codeBlocks.push(renderCodeBlockHtml(langInfo, code));
-        return `\n\x00CODEBLOCK_${idx}\x00\n`;
+        codeBlocks.push(renderCodeBlockHtml(langInfo, dedentCode(code, width)));
+        return `\n${' '.repeat(width)}\x00CODEBLOCK${idx}\x00\n`;
       });
-      src = src.replace(/(^|\n)```([^\n`]*)\n([\s\S]+)$/, (_, lead, langInfo, code) => {
+      src = src.replace(/(^|\n)([ \t]{0,12})```([^\n`]*)\n([\s\S]+)$/, (_, lead, indent, langInfo, code) => {
+        const width = indent.length;
         const idx = codeBlocks.length;
-        codeBlocks.push(renderCodeBlockHtml(langInfo, code));
-        return `${lead}\n\x00CODEBLOCK_${idx}\x00\n`;
+        codeBlocks.push(renderCodeBlockHtml(langInfo, dedentCode(code, width), { open: true }));
+        return `${lead}\n${' '.repeat(width)}\x00CODEBLOCK${idx}\x00\n`;
       });
     }
 
@@ -4701,7 +4746,7 @@
           if (backtickSpan) return backtickSpan;
           const idx = inlineImages.length;
           inlineImages.push({ alt, targetUrl });
-          return `\x00INLINEIMG_${idx}\x00`;
+          return `\x00INLINEIMG${idx}\x00`;
         }
       );
     }
@@ -4710,18 +4755,20 @@
     const pushChip = (label, targetHref = '') => {
       const idx = chips.length;
       chips.push(renderFileChipHtml(label, targetHref));
-      return `\x00CHIP_${idx}\x00`;
+      return `\x00CHIP${idx}\x00`;
     };
 
     if (!isInlineMode) {
-      // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips, while skipping backtick spans
+      // Convert [label](file:///...) or [`label`](file:///...) or [label](conversation://...) (even if truncated mid-URL) into VS Code file chips, while skipping backtick spans.
+      // A label stops at the next bracket of either kind and a target at the next "[", so a run of "[" or of
+      // "[a](x" is scanned once (linear time).
       src = src.replace(
-        /(`[^`\n]+`)|\[`?([^`\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s]*)\)?/gi,
+        /(`[^`\n]+`)|\[`?([^`[\]\n]+)`?\]\(((?:file|conversation):\/\/[^)\s[]*)\)?/gi,
         (full, backtickSpan, label, targetUrl) => (backtickSpan ? backtickSpan : pushChip(label, targetUrl))
       );
       // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
       src = src.replace(
-        /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
+        /(`[^`\n]+`)|(^|[^!])\[`?([^`[\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s[]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
         (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
       );
       // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
@@ -4751,7 +4798,7 @@
       }
       const idx = inlineCodes.length;
       inlineCodes.push(`<code class="md-inline-code">${S.esc(code)}</code>`);
-      return `\x00INLINECODE_${idx}\x00`;
+      return `\x00INLINECODE${idx}\x00`;
     });
 
     // Protect escaped \$ and parse display/inline LaTeX math after inline backtick spans are already tokenized
@@ -4760,7 +4807,7 @@
     const pushMathDisp = (expr) => {
       const idx = mathDisplays.length;
       mathDisplays.push(`<div class="md-math-display">${renderLatexToHtml(expr)}</div>`);
-      return `\n\x00MATHDISP_${idx}\x00\n`;
+      return `\n\x00MATHDISP${idx}\x00\n`;
     };
     if (!isInlineMode) {
       src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMathDisp(expr));
@@ -4771,7 +4818,7 @@
     const pushMathInline = (expr) => {
       const idx = mathInlines.length;
       mathInlines.push(`<span class="md-math-inline">${renderLatexToHtml(expr)}</span>`);
-      return `\x00MATHINLINE_${idx}\x00`;
+      return `\x00MATHINLINE${idx}\x00`;
     };
     src = src.replace(/\\\(([^)\n]+?)\\\)/g, (_, expr) => pushMathInline(expr));
     src = src.replace(/\$(?!\s)([^$\n]+?\S|\S)\$(?!\d)/g, (full, expr, off, fullStr) => {
@@ -4790,29 +4837,69 @@
       );
     }
 
+    // Backslash escapes (CommonMark) only for the marks that would otherwise start emphasis, strikethrough, a table
+    // cell, a heading, a link or a quote: * _ ~ | # [ ] >. Any other backslash stays, so most Windows paths in prose
+    // keep theirs (C:\Users\.theo); a path segment that starts with one of those marks (C:\_tmp) loses it, as on
+    // GitHub. Paths in backticks are code and never change.
+    src = src.replace(/\\([*_~|#[\]>])/g, (_, ch) => `\x00ESC${ch.charCodeAt(0)}\x00`);
+
+    // Emphasis and strikethrough on escaped text. Italic runs before bold so a *word* inside **bold text** is taken
+    // first; each body is a class that stops at its own delimiter, so a scan never crosses one (linear time).
+    // Each pass runs only when its mark is present (most lines carry none).
+    const formatEmphasis = (html) => {
+      let s = html;
+      if (s.includes('*')) {
+        s = s
+          .replace(/\*\*\*(?![\s*])([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+          .replace(/(^|[\s([;])\*(?![\s*])([^*\n]*?[^\s*])\*(?=[\s.,;:!?)\]&]|$)/g, '$1<em>$2</em>')
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      }
+      if (s.includes('_')) {
+        s = s
+          .replace(/(^|[^\w])__(?![\s_])([^_\n]+?)__(?![A-Za-z0-9])/g, '$1<strong>$2</strong>')
+          .replace(/(^|[\s([;])_(?![\s_])([^_\n]*?[^\s_])_(?=[\s.,;:!?)\]&]|$)/g, '$1<em>$2</em>');
+      }
+      if (s.includes('~~')) s = s.replace(/~~(?![\s~])([^~\n]+?)~~/g, '<del>$1</del>');
+      return s;
+    };
+
+    const restoreInline = (html) =>
+      !html.includes('\x00')
+        ? html
+        : html
+        .replace(/\x00MATHINLINE(\d+)\x00/g, (_, i) => mathInlines[Number(i)] || '')
+        .replace(/\x00ESCAPEDDOLLAR\x00/g, '$')
+        .replace(/\x00INLINECODE(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || '')
+        .replace(/\x00CHIP(\d+)\x00/g, (_, i) => chips[Number(i)] || '')
+        .replace(/\x00INLINEIMG(\d+)\x00/g, (_, i) => {
+          const item = inlineImages[Number(i)];
+          return item ? renderInlineImageCardHtml(item.alt, item.targetUrl, false) : '';
+        })
+        .replace(/\x00ESC(\d+)\x00/g, (_, c) => S.esc(String.fromCharCode(Number(c))));
+
     const formatInline = (lineStr) => {
       let s = S.esc(lineStr);
-      s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-      s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
-      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, labelHtml, rawHref) => {
+      // Links are lifted out before emphasis so a "_" or "*" inside a URL is never read as a mark. A label stops at
+      // the next bracket of either kind and a target at the next "[", so runs of "[" or "[a](h" are scanned once.
+      const links = [];
+      if (s.includes('](')) s = s.replace(/\[([^[\]]+)\]\(([^)\s[]+)\)/g, (full, labelHtml, rawHref) => {
         const cleanHref = String(rawHref || '')
-          .replace(/\x00(?:INLINECODE|CHIP)_\d+\x00/g, '')
+          .replace(/\x00ESC(\d+)\x00/g, (_, c) => String.fromCharCode(Number(c)))
+          .replace(/\x00(?:INLINECODE|CHIP)\d+\x00/g, '')
           .replace(/&amp;/g, '&')
           .trim();
-        if (isInlineMode || !/^(https?:|mailto:)/i.test(cleanHref)) {
-          return labelHtml;
-        }
-        return `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
+        const label = formatEmphasis(labelHtml);
+        // A target still holding a placeholder (math, an image) is not a URL: the label alone.
+        const html =
+          isInlineMode || !/^(https?:|mailto:)/i.test(cleanHref) || cleanHref.includes('\x00')
+            ? label
+            : `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        links.push(html);
+        return `\x00LINK${links.length - 1}\x00`;
       });
-      s = s.replace(/\x00MATHINLINE_(\d+)\x00/g, (_, i) => mathInlines[Number(i)] || '');
-      s = s.replace(/\x00ESCAPEDDOLLAR\x00/g, '$');
-      s = s.replace(/\x00INLINECODE_(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || '');
-      s = s.replace(/\x00CHIP_(\d+)\x00/g, (_, i) => chips[Number(i)] || '');
-      s = s.replace(/\x00INLINEIMG_(\d+)\x00/g, (_, i) => {
-        const item = inlineImages[Number(i)];
-        return item ? renderInlineImageCardHtml(item.alt, item.targetUrl, false) : '';
-      });
-      return s;
+      s = formatEmphasis(s);
+      if (links.length) s = s.replace(/\x00LINK(\d+)\x00/g, (_, i) => links[Number(i)] || '');
+      return restoreInline(s);
     };
 
     if (isInlineMode) {
@@ -4833,20 +4920,161 @@
         .join('<br>');
     }
 
-    const splitTableRow = (rowLine) =>
-      rowLine
-        .trim()
-        .replace(/^\||\|$/g, '')
-        .split('|')
-        .map((c) => formatInline(c.trim()));
+    // ---- block helpers (hand-written, linear) -------------------------------------------------------------------
+    const indentWidth = (line) => {
+      let w = 0;
+      for (let k = 0; k < line.length; k++) {
+        if (line[k] === ' ') w++;
+        else if (line[k] === '\t') w += 4;
+        else break;
+      }
+      return w;
+    };
+    // Drop up to `width` columns of leading whitespace.
+    const dedentLine = (line, width) => {
+      let w = 0;
+      let k = 0;
+      while (k < line.length && w < width && (line[k] === ' ' || line[k] === '\t')) {
+        w += line[k] === '\t' ? 4 : 1;
+        k++;
+      }
+      return line.slice(k);
+    };
+    // A thematic break: three or more of one of - * _ with only spaces between.
+    const isRuleLine = (t) => {
+      if (t.length < 3) return false;
+      const ch = t[0];
+      if (ch !== '-' && ch !== '*' && ch !== '_') return false;
+      let count = 0;
+      for (let k = 0; k < t.length; k++) {
+        if (t[k] === ch) count++;
+        else if (t[k] !== ' ' && t[k] !== '\t') return false;
+      }
+      return count >= 3;
+    };
+    const HEADING_RE = /^(#{1,6})[ \t]+(\S.*)$/;
+    const stripClosingHashes = (text) => {
+      const t = text.trimEnd();
+      let k = t.length;
+      while (k > 0 && t[k - 1] === '#') k--;
+      if (k === t.length) return t;
+      if (k === 0) return t;
+      return t[k - 1] === ' ' || t[k - 1] === '\t' ? t.slice(0, k).trimEnd() : t;
+    };
+    const LIST_ITEM_RE = /^([ \t]*)([-*+•]|\d{1,9}[.)])([ \t]+)(\S.*)?$/;
+    const matchListItem = (line) => {
+      const m = LIST_ITEM_RE.exec(line);
+      if (!m) return null;
+      const ind = indentWidth(m[1]);
+      const marker = m[2];
+      const ordered = marker.length > 1 || (marker >= '0' && marker <= '9');
+      return {
+        ind,
+        ordered,
+        num: ordered ? Math.min(999999999, parseInt(marker, 10) || 0) : 0,
+        co: ind + marker.length + Math.min(Math.max(1, m[3].length), 4),
+        content: m[4] || ''
+      };
+    };
+    const TASK_RE = /^\[([ xX])\](?:[ \t]+(.*))?$/;
+    const MAX_LIST_DEPTH = 8;
 
-    const renderBlocks = (blockLines, depth = 0) => {
+    const splitTableCells = (rowLine) => {
+      let t = rowLine.trim();
+      if (t.startsWith('|')) t = t.slice(1);
+      if (t.endsWith('|')) t = t.slice(0, -1);
+      return t.split('|').map((c) => c.trim());
+    };
+    // GFM delimiter row ("| :--- | :---: | ---: |"); returns per-column alignment or null.
+    const parseTableDelimiter = (line) => {
+      if (!line || !line.includes('|') || !line.includes('-')) return null;
+      const cells = splitTableCells(line);
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-+:?$/.test(cell)) return null;
+        const left = cell.startsWith(':');
+        const right = cell.endsWith(':');
+        aligns.push(left && right ? 'c' : right ? 'r' : left ? 'l' : '');
+      }
+      return aligns.length ? aligns : null;
+    };
+    const isBlockPlaceholder = (t) => t.charCodeAt(0) === 0;
+    // Only a line that is wholly a block (code, display math, an image card) ends a table; a cell that starts with
+    // inline code, a chip, math or an escape is still a row.
+    const BLOCK_PLACEHOLDER_LINE_RE = /^\x00(?:CODEBLOCK|MATHDISP|INLINEIMG)\d+\x00$/;
+
+    const renderBlocks = (blockLines, depth = 0, listDepth = 0) => {
       const out = [];
       let paraBuf = [];
       const flushPara = () => {
         if (!paraBuf.length) return;
         out.push(`<p class="md-p">${paraBuf.join('<br>')}</p>`);
         paraBuf = [];
+      };
+
+      // A list run starting at `start`: items of one kind (ordered or bullet); deeper item lines and lines indented
+      // to the item's content belong to that item and are rendered as a sub-document (so nesting, code, quotes and
+      // paragraphs inside an item come from the same renderer). Returns the html and the first line not consumed.
+      const renderList = (start) => {
+        const first = matchListItem(blockLines[start]);
+        const ordered = first.ordered;
+        const items = [];
+        let i = start;
+        while (i < blockLines.length) {
+          const it = matchListItem(blockLines[i]);
+          if (!it || it.ordered !== ordered) break;
+          const body = [it.content];
+          let j = i + 1;
+          let blanks = 0;
+          while (j < blockLines.length) {
+            const line = blockLines[j];
+            if (!line.trim()) {
+              blanks++;
+              j++;
+              continue;
+            }
+            const sub = matchListItem(line);
+            if (sub && sub.ind <= it.ind) break;
+            const lw = indentWidth(line);
+            if (!sub && lw < Math.min(it.co, it.ind + 2)) break;
+            for (let b = 0; b < blanks; b++) body.push('');
+            blanks = 0;
+            body.push(dedentLine(line, Math.min(lw, it.co)));
+            j++;
+          }
+          items.push({ it, body });
+          // Blank lines between two items of the same list keep the list going.
+          let k = j;
+          while (k < blockLines.length && !blockLines[k].trim()) k++;
+          const next = k < blockLines.length ? matchListItem(blockLines[k]) : null;
+          if (next && next.ordered === ordered && next.ind <= it.ind + 3) {
+            i = k;
+            continue;
+          }
+          i = j;
+          break;
+        }
+        const startNum = ordered ? items[0].it.num : 0;
+        // Native list markers (bullets by depth, numbers from `start`) drawn by CSS ::marker: one node per item, a
+        // hanging indent for wrapped lines, and markers that are not copied with the text.
+        const itemsHtml = items
+          .map(({ body }) => {
+            const task = TASK_RE.exec(body[0]);
+            if (task) body[0] = task[2] || '';
+            while (body.length > 1 && !body[body.length - 1].trim()) body.pop();
+            // A body of more than one line is a sub-document (paragraphs, code, quotes, deeper lists); past
+            // MAX_LIST_DEPTH its item lines read as paragraphs, so the recursion stops but code still renders.
+            const bodyHtml = body.length === 1 ? formatInline(body[0]) : renderBlocks(body, depth, listDepth + 1);
+            if (task) {
+              const done = task[1] !== ' ';
+              return `<li class="md-task-item${done ? ' is-done' : ''}"><span class="md-task-box" role="img" aria-label="${done ? 'Done' : 'Not done'}"></span>${bodyHtml}</li>`;
+            }
+            return `<li>${bodyHtml}</li>`;
+          })
+          .join('');
+        const tag = ordered ? 'ol' : 'ul';
+        const startAttr = ordered && startNum !== 1 ? ` start="${startNum}"` : '';
+        return { html: `<${tag} class="md-list${ordered ? ' md-ol' : ''}"${startAttr}>${itemsHtml}</${tag}>`, next: i };
       };
 
       for (let i = 0; i < blockLines.length; i++) {
@@ -4858,31 +5086,31 @@
           continue;
         }
 
-        const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
-        if (cbMatch) {
-          flushPara();
-          out.push(codeBlocks[Number(cbMatch[1])] || '');
-          continue;
-        }
-
-        const mdDispMatch = trimmed.match(/^\x00MATHDISP_(\d+)\x00$/);
-        if (mdDispMatch) {
-          flushPara();
-          out.push(mathDisplays[Number(mdDispMatch[1])] || '');
-          continue;
-        }
-
-        const imgBlockMatch = trimmed.match(/^\x00INLINEIMG_(\d+)\x00$/);
-        if (imgBlockMatch) {
-          flushPara();
-          const item = inlineImages[Number(imgBlockMatch[1])];
-          if (item) {
-            out.push(renderInlineImageCardHtml(item.alt, item.targetUrl, true));
+        if (isBlockPlaceholder(trimmed)) {
+          const cbMatch = trimmed.match(/^\x00CODEBLOCK(\d+)\x00$/);
+          if (cbMatch) {
+            flushPara();
+            out.push(codeBlocks[Number(cbMatch[1])] || '');
+            continue;
           }
-          continue;
+          const mdDispMatch = trimmed.match(/^\x00MATHDISP(\d+)\x00$/);
+          if (mdDispMatch) {
+            flushPara();
+            out.push(mathDisplays[Number(mdDispMatch[1])] || '');
+            continue;
+          }
+          const imgBlockMatch = trimmed.match(/^\x00INLINEIMG(\d+)\x00$/);
+          if (imgBlockMatch) {
+            flushPara();
+            const item = inlineImages[Number(imgBlockMatch[1])];
+            if (item) {
+              out.push(renderInlineImageCardHtml(item.alt, item.targetUrl, true));
+            }
+            continue;
+          }
         }
 
-        if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+        if (isRuleLine(trimmed)) {
           flushPara();
           out.push('<hr class="md-hr">');
           continue;
@@ -4898,7 +5126,7 @@
           }
           i--;
           if (depth < 4) {
-            out.push(`<blockquote class="md-blockquote">${renderBlocks(innerLines, depth + 1)}</blockquote>`);
+            out.push(`<blockquote class="md-blockquote">${renderBlocks(innerLines, depth + 1, listDepth)}</blockquote>`);
           } else {
             const flat = innerLines
               .map((l) => {
@@ -4914,35 +5142,36 @@
           continue;
         }
 
-        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        const hMatch = trimmed.charCodeAt(0) === 35 ? HEADING_RE.exec(trimmed) : null;
         if (hMatch) {
           flushPara();
           const lvl = hMatch[1].length;
-          const cls = lvl <= 2 ? 'md-h2' : lvl === 3 ? 'md-h3' : 'md-h4';
-          const tag = lvl <= 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
-          out.push(`<${tag} class="${cls}">${formatInline(hMatch[2])}</${tag}>`);
+          const cls = `md-h${Math.min(lvl, 4)}`;
+          out.push(`<h${lvl} class="${cls}">${formatInline(stripClosingHashes(hMatch[2]))}</h${lvl}>`);
           continue;
         }
 
-        // Markdown table detection
-        if (
-          trimmed.includes('|') &&
-          i + 1 < blockLines.length &&
-          /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(blockLines[i + 1]) &&
-          blockLines[i + 1].includes('-')
-        ) {
+        // GFM table: a header row with a pipe, then a delimiter row that sets each column's alignment.
+        const tableAligns = trimmed.includes('|') && i + 1 < blockLines.length ? parseTableDelimiter(blockLines[i + 1].trim()) : null;
+        if (tableAligns) {
           flushPara();
-          const headers = splitTableRow(trimmed);
-          i += 2; // skip header + separator
+          const headers = splitTableCells(trimmed);
+          const cols = headers.length;
+          const alignCls = (k) => (tableAligns[k] === 'c' ? ' class="md-al-c"' : tableAligns[k] === 'r' ? ' class="md-al-r"' : '');
+          i += 2; // skip header + delimiter
           const bodyRows = [];
-          while (i < blockLines.length && blockLines[i].trim().includes('|')) {
-            bodyRows.push(splitTableRow(blockLines[i]));
+          while (i < blockLines.length) {
+            const rowTrim = blockLines[i].trim();
+            if (!rowTrim || !rowTrim.includes('|') || BLOCK_PLACEHOLDER_LINE_RE.test(rowTrim)) break;
+            const cells = splitTableCells(rowTrim);
+            while (cells.length < cols) cells.push('');
+            bodyRows.push(cells.slice(0, cols));
             i++;
           }
           i--; // step back so outer loop increments properly
-          const thHtml = headers.map((h) => `<th>${h}</th>`).join('');
+          const thHtml = headers.map((h, k) => `<th${alignCls(k)}>${formatInline(h)}</th>`).join('');
           const tbHtml = bodyRows
-            .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+            .map((r) => `<tr>${r.map((c, k) => `<td${alignCls(k)}>${formatInline(c)}</td>`).join('')}</tr>`)
             .join('');
           out.push(
             `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`
@@ -4950,23 +5179,11 @@
           continue;
         }
 
-        const ulMatch = rawLine.match(/^(\s*)[-*•]\s+(.+)$/);
-        if (ulMatch) {
+        if (listDepth < MAX_LIST_DEPTH && matchListItem(rawLine)) {
           flushPara();
-          const isNested = (ulMatch[1] || '').length >= 2;
-          out.push(
-            `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet">•</span><div class="md-list-body">${formatInline(ulMatch[2])}</div></div>`
-          );
-          continue;
-        }
-
-        const olMatch = rawLine.match(/^(\s*)(\d+\.)\s+(.+)$/);
-        if (olMatch) {
-          flushPara();
-          const isNested = (olMatch[1] || '').length >= 2;
-          out.push(
-            `<div class="md-list-item${isNested ? ' nested' : ''}"><span class="md-bullet tabular">${S.esc(olMatch[2])}</span><div class="md-list-body">${formatInline(olMatch[3])}</div></div>`
-          );
+          const list = renderList(i);
+          out.push(list.html);
+          i = list.next - 1;
           continue;
         }
 
@@ -4976,7 +5193,80 @@
       return out.join('');
     };
 
-    return renderBlocks(src.split('\n'), 0);
+    return renderBlocks(src.split('\n'), 0, 0);
+  }
+
+  // A one-line rendered excerpt of model text for lists and hover cards (Inbox, Home, the session hover card): fenced
+  // code becomes an ellipsis, block marks (quotes, headings, bullets, task boxes, table pipes, rules) are dropped, the
+  // text is clipped on a word without splitting a code span or an emphasis pair, then drawn by formatTurnMarkdown's
+  // inline mode, so an excerpt shows the same bold, code and strikethrough as the transcript.
+  function formatMarkdownExcerpt(rawText, opts = {}) {
+    const max = Math.max(40, Math.min(600, Number(opts && opts.max) || 220));
+    let src = String(rawText || '').replace(/\r\n?/g, '\n');
+    if (src.length > 24000) src = src.slice(0, 24000);
+    // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
+    src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
+    const parts = [];
+    let total = 0;
+    for (const raw of src.split('\n')) {
+      let line = raw.trim();
+      if (!line) continue;
+      while (line.charCodeAt(0) === 62) line = line.slice(1).trimStart();
+      if (line.charCodeAt(0) === 35) {
+        let k = 0;
+        while (k < 6 && line[k] === '#') k++;
+        if (line[k] === ' ' || line[k] === '\t') line = line.slice(k).trimStart();
+      }
+      const lead = /^(?:[-*+•]|\d{1,9}[.)])[ \t]+/.exec(line);
+      if (lead) line = line.slice(lead[0].length);
+      const box = /^\[[ xX]\][ \t]+/.exec(line);
+      if (box) line = line.slice(box[0].length);
+      if (line.includes('|')) {
+        const cells = line.split('|').map((c) => c.trim()).filter(Boolean);
+        if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+        line = cells.join(' · ');
+      }
+      let ruleChars = 0;
+      for (const ch of line) if (ch === '-' || ch === '*' || ch === '_' || ch === ' ') ruleChars++;
+      if (line.length >= 3 && ruleChars === line.length) continue;
+      if (!line) continue;
+      parts.push(line);
+      total += line.length + 1;
+      if (total > max * 2) break;
+    }
+    let s = parts.join(' ').replace(/\s+/g, ' ').trim();
+    const clipped = s.length > max;
+    if (clipped) {
+      s = s.slice(0, max);
+      const sp = s.lastIndexOf(' ');
+      if (sp > max * 0.6) s = s.slice(0, sp);
+    }
+    // A pair cut in half (here, or by whoever sliced the text before) loses its opening mark, not the words after it.
+    // Backticks first; ** ~~ __ are counted only outside code spans, where they are marks.
+    const dropUnpaired = (text, mark, outsideCode) => {
+      let count = 0;
+      let last = -1;
+      let inCode = false;
+      for (let k = 0; k < text.length; ) {
+        if (outsideCode && text[k] === '`') {
+          inCode = !inCode;
+          k++;
+          continue;
+        }
+        if (!inCode && text.startsWith(mark, k)) {
+          count++;
+          last = k;
+          k += mark.length;
+          continue;
+        }
+        k++;
+      }
+      return count % 2 ? text.slice(0, last) + text.slice(last + mark.length) : text;
+    };
+    s = dropUnpaired(s, '`', false);
+    for (const mark of ['**', '~~', '__']) s = dropUnpaired(s, mark, true);
+    if (clipped) s = `${s.trimEnd()}…`;
+    return s ? formatTurnMarkdown(s, { inline: true }) : '';
   }
 
   function formatUserTurnMarkdown(rawText) {
@@ -13255,6 +13545,8 @@
       parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
       parent.normalize();
     }
+    // Code blocks put back to plain text for the marks are coloured again (js/highlight.js idle pass).
+    if (marks.length && rootEl.querySelector('code[data-hl]')) S.highlight?.scheduleIdle?.();
   }
 
   function clearChatSearchHighlight() {
@@ -13395,6 +13687,14 @@
     const terms = q.length >= 2 ? [escRe(q), ...tokens.filter((t) => t !== q.toLowerCase()).map(escRe)] : tokens.map(escRe);
     if (terms.length > 0) {
       const rx = new RegExp(`(${terms.join('|')})`, 'gi');
+      // Syntax colours split code into many text nodes; a coloured block that holds a match goes back to plain
+      // text (one node) so the match can be marked. It is coloured again once the marks are gone.
+      if (S.highlight && typeof S.highlight.unpaint === 'function') {
+        for (const codeEl of streamEl.querySelectorAll('code.is-hl[data-hl-fam]')) {
+          rx.lastIndex = 0;
+          if (rx.test(codeEl.textContent || '')) S.highlight.unpaint(codeEl);
+        }
+      }
       const walker = document.createTreeWalker(streamEl, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
           if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -14806,6 +15106,7 @@
     cycleAntigravityComposerMode,
     extractQuestionsStepIndex,
     flushComposerDraftSave,
+    formatMarkdownExcerpt,
     formatTurnMarkdown,
     formatUserTurnMarkdown,
     getActiveChatSearchJump: () => activeChatSearchJump,

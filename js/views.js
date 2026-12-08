@@ -51,7 +51,7 @@
               <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${S.esc(it.id || it.tag)}">
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
-                  ${it.body ? `<div class="notif-item-sub">${S.esc(it.body)}</div>` : ''}
+                  ${it.body ? `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 160 })}</div>` : ''}
                   <div class="notif-item-meta tabular">${S.timeAgo(it.ts)} · ${it.checked ? '✓ Checked' : '● Unchecked (on Home Screen badge)'}</div>
                 </div>
                 ${
@@ -3402,16 +3402,6 @@
     }
   }
 
-  function clipHomeInlinePrompt(text, max = 140) {
-    let s = String(text || '').replace(/\s+/g, ' ').trim();
-    if (s.length <= max) return s;
-    s = s.slice(0, max);
-    const sp = s.lastIndexOf(' ');
-    if (sp > max * 0.6) s = s.slice(0, sp);
-    if ((s.match(/`/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('`'));
-    if ((s.match(/\*\*/g) || []).length % 2) s = s.slice(0, s.lastIndexOf('**'));
-    return `${s.trimEnd()}…`;
-  }
 
   function renderHomeWorkbenchStream(streamEl, { provKey = 'antigravity', modelCfg = null } = {}) {
     if (!streamEl) return;
@@ -3530,7 +3520,7 @@
             const age = it.at ? S.timeAgo(it.at) : '';
             const excerpt = it.kind === 'waiting'
               ? S.esc(it.prompt || 'Waiting for your reply')
-              : S.formatTurnMarkdown(clipHomeInlinePrompt(it.prompt), { inline: true });
+              : S.formatMarkdownExcerpt(it.prompt, { max: 140 });
             return DP.setOuterHtml(
               el,
               `<button type="button" class="wb-home-row" data-home-inbox-key="${S.esc(it.key)}" data-session-id="${S.esc(it.sessionId)}" data-session-prov="${S.esc(it.provider)}">
@@ -3607,9 +3597,10 @@
           create: () => document.createElement('button'),
           update: (el, r) => {
             const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
-            const sub = r.lastAssistantText
-              ? clipHomeInlinePrompt(r.lastAssistantText, 96)
-              : String(r.folder || 'Finished');
+            // The reply's last words through the same markdown path as the transcript (no literal ** or backticks).
+            const subHtml = r.lastAssistantText
+              ? S.formatMarkdownExcerpt(r.lastAssistantText, { max: 96 })
+              : S.esc(String(r.folder || 'Finished'));
             const age = r.at ? S.timeAgo(r.at) : '';
             return DP.setOuterHtml(
               el,
@@ -3618,7 +3609,7 @@
                 <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[prov] || ''}</span>
                 <span class="wb-home-row-copy">
                   <span class="wb-home-row-title">${S.esc(r.title || 'Untitled Session')}</span>
-                  <span class="wb-home-row-sub">${S.esc(sub)}</span>
+                  <span class="wb-home-row-sub">${subHtml}</span>
                 </span>
                 <span class="wb-home-row-age tabular">${S.esc(age)}</span>
               </button>`.trim()

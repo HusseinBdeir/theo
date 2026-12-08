@@ -31,6 +31,7 @@ const EXPECTED_JS_ORDER = [
   'endpoints.js',
   'models.js',
   'dom-patch.js',
+  'highlight.js',
   'transport.js',
   'sidebar.js',
   'inspector.js',

@@ -5,7 +5,9 @@
  *
  * Seeds the 12-session / 4-tab / 2-account / 1-question / 1-bg-task / rich-markdown workbench fixture
  * across 1707x930@1.5 and 1366x768@1 (dark and light), prints the 13-row scorecard (B1..B13),
- * enforces Phase 1 pass marks (B5 markdown/options, B6 dynamic tab widths, B10 Home tab), and runs
+ * enforces the pass marks of Phases 1 to 4 (B5 markdown/options, B6 tab widths, B10 Home, Phase 2 sidebar/Inbox,
+ * Phase 3 shell, Phase 4 reading-pane metrics, syntax colours, hover-only turn actions, idle-pass guard,
+ * render-200), and runs
  * a planted-regression self-check so broken detectors fail loudly.
  */
 
@@ -41,6 +43,13 @@ const MIME_TYPES = {
 // status-bar lists through js/dom-patch.js; the budget only goes down from here (Phase 5 moves #chat-stream).
 const STATIC_INNER_HTML_BUDGET = 154;
 
+// Upgrade Plan Phase 4 pass mark (render-200): measured with measureRender200 on 035817f (v155.18.0, before Phase 4),
+// 2026-12-08: median of 18 runs in 3 sessions, each interleaved with the Phase 4 build on one browser (2.845..3.295).
+// Phase 4 in its worst case (every block's colours cached, as after reading the whole thread): median 3.203 against
+// that session's 3.113 (+3%), range 3.024..3.292. The budget is the baseline plus 10%.
+const RENDER_200_BASELINE_RATIO = 3.105;
+const RENDER_200_RATIO_BUDGET = Math.round(RENDER_200_BASELINE_RATIO * 1.1 * 1000) / 1000;
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, Math.max(100, ms)));
 }
@@ -58,17 +67,32 @@ function buildWorkbenchFixture(now = Date.now()) {
     }
   ];
 
+  // Upgrade Plan Phase 4: the thread holds every construct the reading pane draws (H1..H4, emphasis variants,
+  // strikethrough, nested ordered + bullet lists, task items, an aligned table, a rule, a fenced js block, a quote).
   const richAssistantMarkdown = [
+    '# Reading Pane Review',
+    '',
     '## Workbench Audit Summary',
     '',
-    '1. Verify `formatTurnMarkdown` handles nested inline spans and `js/sidebar.js` tab layout.',
-    '2. Keep `dom-patch` reconciliation deterministic across state frames.',
+    'This pass keeps **bold**, *italic*, ***both***, ~~struck~~ and `inline code` on one markdown path.',
     '',
-    '| Surface | Target | Status |',
-    '|---|---|---|',
-    '| Markdown | Blockquotes & options | Ready |',
-    '| Tabs | `96px..320px` shrink | Ready |',
-    '| Unselected | `Home` tab fallback | Ready |',
+    '### Steps',
+    '',
+    '1. Verify `formatTurnMarkdown` handles nested inline spans and `js/sidebar.js` tab layout.',
+    '2. Keep `dom-patch` reconciliation deterministic across state frames:',
+    '   - keyed rows patch in place',
+    '   - a held press waits for the pointer',
+    '',
+    '#### Checklist',
+    '',
+    '- [x] Nested and task lists',
+    '- [ ] Syntax colours on idle',
+    '',
+    '| Surface | Target | Width |',
+    '|:---|:---:|---:|',
+    '| Markdown | Blockquotes & options | 760 px |',
+    '| Tabs | `96px..320px` shrink | 320 px |',
+    '| Unselected | `Home` tab fallback | 96 px |',
     '',
     '```js',
     'export function measureTabs(stripWidth, items) {',
@@ -76,6 +100,8 @@ function buildWorkbenchFixture(now = Date.now()) {
     '  return total <= stripWidth ? "natural" : "shrink";',
     '}',
     '```',
+    '',
+    '---',
     '',
     '> **Note:** Quote blocks render cleanly without literal `>` prefixes or dropped inline `code`.'
   ].join('\n');
@@ -595,7 +621,7 @@ function buildPageMeasurementExpr() {
 
     // B5: Unrendered markdown markers in transcript prose & question cards/options
     const badMarkers = [];
-    const proseSel = '#chat-stream .turn-text .md-p, #chat-stream .turn-text .md-blockquote, #chat-stream .turn-text .md-list-body, #chat-stream .turn-text .md-table th, #chat-stream .turn-text .md-table td, #chat-stream .turn-text .md-h2, #chat-stream .turn-text .md-h3, #chat-stream .turn-text .md-h4';
+    const proseSel = '#chat-stream .turn-text .md-p, #chat-stream .turn-text .md-blockquote, #chat-stream .turn-text .md-list > li, #chat-stream .turn-text .md-table th, #chat-stream .turn-text .md-table td, #chat-stream .turn-text .md-h1, #chat-stream .turn-text .md-h2, #chat-stream .turn-text .md-h3, #chat-stream .turn-text .md-h4';
     const checkElementTextForMarkers = (el, ctxLabel) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
         acceptNode(n) {
@@ -613,6 +639,10 @@ function buildPageMeasurementExpr() {
       if (/\\*\\*/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-**');
       if (/\`/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-backtick');
       if (/^\\s*>/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-gt');
+      // Phase 4: strikethrough, heading hashes and task boxes are markdown marks too.
+      if (/~~/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-~~');
+      if (/^\\s*#{1,6}\\s/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-#');
+      if (/\\[[ xX]\\]/.test(trimmed)) badMarkers.push(ctxLabel + ':literal-task-box');
     };
     document.querySelectorAll(proseSel).forEach((el, i) => checkElementTextForMarkers(el, 'prose-' + i));
     const qContainers = [
@@ -664,6 +694,40 @@ function buildPageMeasurementExpr() {
     // B9: Turn actions & timestamps visible at rest
     const b9Footers = Array.from(document.querySelectorAll('#chat-stream .turn-actions, #chat-stream .turn-foot')).filter(isVisibleRect).length;
 
+    // Phase 4 reading pane: computed metrics of the fixture reply against the Phase 1 reference table, syntax
+    // colours of its js block, table alignment and the block constructs it must draw.
+    const rp = (() => {
+      const turnText = document.querySelector('#chat-stream .turn-bubble.assistant .turn-text.md-rich');
+      const num = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+      const css = (el) => (el ? getComputedStyle(el) : null);
+      const out = { found: Boolean(turnText) };
+      if (!turnText) return out;
+      const pEl = turnText.querySelector(':scope > .md-p');
+      out.proseFs = num(css(pEl)?.fontSize);
+      out.proseLh = num(css(pEl)?.lineHeight);
+      out.paraGap = num(getComputedStyle(turnText).rowGap);
+      out.columnW = Math.round(turnText.getBoundingClientRect().width);
+      for (const h of ['h1', 'h2', 'h3', 'h4']) {
+        const c = css(turnText.querySelector('.md-' + h));
+        out[h] = c ? { fs: num(c.fontSize), lh: num(c.lineHeight), fw: c.fontWeight } : null;
+      }
+      out.inlineCodeFs = num(css(turnText.querySelector('.md-p code.md-inline-code'))?.fontSize);
+      const pre = turnText.querySelector('.md-code-block[data-code-lang="javascript"] pre');
+      out.blockCodeFs = num(css(pre)?.fontSize);
+      out.blockCodeLh = num(css(pre)?.lineHeight);
+      const codeEl = pre ? pre.querySelector('code') : null;
+      out.codeHighlighted = Boolean(codeEl && codeEl.classList.contains('is-hl'));
+      out.codeColors = codeEl ? new Set([codeEl, ...codeEl.querySelectorAll('span')].map((s) => getComputedStyle(s).color)).size : 0;
+      out.thFs = num(css(turnText.querySelector('.md-table th'))?.fontSize);
+      out.tdFs = num(css(turnText.querySelector('.md-table td'))?.fontSize);
+      out.tdAlign = Array.from(turnText.querySelectorAll('.md-table tbody tr:first-child td')).map((c) => getComputedStyle(c).textAlign);
+      out.nestedLists = turnText.querySelectorAll('.md-list .md-list').length;
+      out.taskItems = turnText.querySelectorAll('.md-task-item').length;
+      out.strike = turnText.querySelectorAll('del').length;
+      out.rules = turnText.querySelectorAll('hr.md-hr').length;
+      return out;
+    })();
+
     // B11: Sidebar footer buttons that carry a text label (badges and counts are not labels)
     const b11FooterBtns = Array.from(document.querySelectorAll('#ide-sidebar-footer .ide-foot-btn')).filter((b) => {
       if (!isVisibleRect(b)) return false;
@@ -704,9 +768,348 @@ function buildPageMeasurementExpr() {
       totalTextEls,
       b8BorderedEls: borderedEls,
       b9Footers,
-      b11FooterBtns
+      b11FooterBtns,
+      rp
     };
   })()`;
+}
+
+// Phase 1 reading-pane reference (Upgrade Plan section 5) that Phase 4 sets the PWA to, within 1 px.
+const READING_REFERENCE = {
+  proseFs: 13,
+  proseLh: 20.15,
+  paraGap: 8,
+  headings: { h1: 20, h2: 16, h3: 14, h4: 13 },
+  headingLh: 1.35,
+  codeFs: 12,
+  codeLh: 18,
+  tableFs: 13,
+  column: 760
+};
+
+// The colours that the fixture's js block needs before the gate measures it (highlighting runs in idle time).
+async function waitForHighlight(cdp, sessionId, timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const r = await cdp
+      .send(
+        'Runtime.evaluate',
+        {
+          expression: `Boolean(document.querySelector('#chat-stream .md-code-block[data-code-lang="javascript"] code.is-hl'))`,
+          returnByValue: true
+        },
+        sessionId
+      )
+      .then((x) => Boolean(x?.result?.value))
+      .catch(() => false);
+    if (r) return true;
+    await sleep(120);
+  }
+  return false;
+}
+
+function assertReadingPane(label, rp) {
+  const near = (a, b, tol = 1) => Math.abs(Number(a) - Number(b)) <= tol;
+  const R = READING_REFERENCE;
+  assert.ok(rp && rp.found, `${label} Phase 4: the fixture reply must render`);
+  assert.ok(near(rp.proseFs, R.proseFs) && near(rp.proseLh, R.proseLh), `${label} Phase 4 prose ${rp.proseFs}/${rp.proseLh}px must be ${R.proseFs}/${R.proseLh}px (+-1)`);
+  assert.ok(near(rp.paraGap, R.paraGap), `${label} Phase 4 paragraph gap ${rp.paraGap}px must be ${R.paraGap}px (+-1)`);
+  for (const [h, fs] of Object.entries(R.headings)) {
+    const got = rp[h];
+    assert.ok(got && near(got.fs, fs) && near(got.lh, fs * R.headingLh) && got.fw === '600', `${label} Phase 4 ${h} ${JSON.stringify(got)} must be ${fs}px / ${fs * R.headingLh}px / 600`);
+  }
+  assert.ok(near(rp.inlineCodeFs, R.codeFs) && near(rp.blockCodeFs, R.codeFs) && near(rp.blockCodeLh, R.codeLh), `${label} Phase 4 code ${rp.inlineCodeFs} / ${rp.blockCodeFs} / ${rp.blockCodeLh}px must be ${R.codeFs} / ${R.codeFs} / ${R.codeLh}px`);
+  assert.ok(near(rp.thFs, R.tableFs) && near(rp.tdFs, R.tableFs), `${label} Phase 4 table ${rp.thFs}/${rp.tdFs}px must be ${R.tableFs}px`);
+  assert.ok(near(rp.columnW, R.column), `${label} Phase 4 reading column ${rp.columnW}px must be ${R.column}px`);
+  assert.ok(['start', 'left'].includes(rp.tdAlign[0]) && rp.tdAlign[1] === 'center' && rp.tdAlign[2] === 'right', `${label} Phase 4 table alignment ${rp.tdAlign.join(',')} must be left,center,right`);
+  assert.ok(rp.codeHighlighted && rp.codeColors >= 5, `${label} Phase 4 js block must show >= 5 token colours (got ${rp.codeColors}, coloured=${rp.codeHighlighted})`);
+  assert.ok(rp.nestedLists >= 1 && rp.taskItems >= 2 && rp.strike >= 1 && rp.rules >= 1, `${label} Phase 4 constructs (nested ${rp.nestedLists}, tasks ${rp.taskItems}, strike ${rp.strike}, rules ${rp.rules})`);
+}
+
+const P4_PREFS = {
+  theme: 'dark',
+  themeUserSet: true,
+  palette: 'graphite',
+  sound: false,
+  activeTab: 'chat',
+  desktopWorkbenchBootV92: true,
+  sidebarCollapsed: false,
+  composerMode: 'reply',
+  collapsedQuotaCards: {},
+  collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
+};
+
+const VISIBLE_FEET_EXPR = `Array.from(document.querySelectorAll('#chat-stream .turn-foot')).filter((f) => {
+  const cs = getComputedStyle(f);
+  const r = f.getBoundingClientRect();
+  return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.5 && r.width > 0 && r.height > 0;
+}).length`;
+
+// B9 (Phase 4): with a mouse, a reply's actions and time appear while the pointer is over it and go when it leaves;
+// on a touch screen (no hover) they show at rest.
+async function checkFooterReveal({ cdp, sessionId, baseUrl, fixture }) {
+  const evalValue = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await sleep(250);
+  const atRest = await evalValue(VISIBLE_FEET_EXPR);
+  const target = await evalValue(`(() => {
+    const t = Array.from(document.querySelectorAll('#chat-stream .turn-bubble.assistant')).find((b) => b.querySelector(':scope > .turn-foot'));
+    if (!t) return null;
+    t.scrollIntoView({ block: 'center' });
+    const r = t.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height / 2, 40)) };
+  })()`);
+  assert.ok(target, 'Phase 4 B9: the fixture must hold an assistant reply with a footer');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.x, y: target.y }, sessionId);
+  await sleep(250);
+  const onHover = await evalValue(VISIBLE_FEET_EXPR);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await sleep(250);
+  const afterLeave = await evalValue(VISIBLE_FEET_EXPR);
+  const onFocus = await evalValue(`(async () => {
+    const btn = document.querySelector('#chat-stream .turn-bubble.assistant > .turn-foot .turn-copy-btn');
+    if (!btn) return -1;
+    btn.focus();
+    await new Promise((r) => setTimeout(r, 250));
+    const n = ${VISIBLE_FEET_EXPR};
+    btn.blur();
+    return n;
+  })()`);
+
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId);
+  let onTouch = -1;
+  try {
+    await seedAndLoadPage(cdp, sessionId, baseUrl, {
+      cachePayload: fixture.cachePayload,
+      prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+    });
+    onTouch = await evalValue(VISIBLE_FEET_EXPR);
+  } finally {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId);
+  }
+  return { atRest, onHover, afterLeave, onFocus, onTouch };
+}
+
+// Standing rule (Phase 4): the idle colouring pass never replaces a code block under a text selection, a held press
+// or a find mark; it colours the block once the block is free. Each case builds a fresh pending block (unique code,
+// so no cached colours), makes it busy in the same task, then asks for a pass.
+async function checkIdleGuard({ cdp, sessionId, baseUrl, fixture }) {
+  const evalValue = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-sess-run-1', openEditorTabs: [...fixture.openTabs] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await waitForHighlight(cdp, sessionId);
+  const addBlock = (tag, inner) => `(() => {
+    const host = document.querySelector('#chat-stream .turn-bubble.assistant .turn-text');
+    const wrap = document.createElement('div');
+    wrap.className = 'md-code-block';
+    wrap.id = 'p4-guard-${tag}';
+    wrap.innerHTML = '<pre><code data-hl="js">' + ${JSON.stringify(inner)} + '</code></pre>';
+    host.appendChild(wrap);
+    wrap.scrollIntoView({ block: 'center' });
+    return wrap.querySelector('code');
+  })()`;
+  const state = (tag) => `(() => {
+    const c = document.querySelector('#p4-guard-${tag} code');
+    return c ? { pending: c.hasAttribute('data-hl'), spans: c.querySelectorAll('span').length, coloured: c.classList.contains('is-hl'), text: c.textContent } : null;
+  })()`;
+  const waitColoured = async (tag) => {
+    for (let k = 0; k < 15; k++) {
+      await sleep(120);
+      const s = await evalValue(state(tag));
+      if (s && s.coloured && s.spans > 0) return s;
+    }
+    return evalValue(state(tag));
+  };
+  const out = {};
+
+  // (1) A selection inside the block holds it plain, the selection intact; cleared, the block is coloured.
+  const selSetup = await evalValue(`(() => {
+    const code = ${addBlock('sel', 'const guardSelection = 1; // selection')};
+    getSelection().selectAllChildren(code);
+    window.__theoHighlight.scheduleIdle();
+    return getSelection().toString();
+  })()`);
+  await sleep(1200);
+  out.selHeld = await evalValue(`(() => { const s = ${state('sel')}; return { ...s, selKept: getSelection().toString() === s.text && s.text.length > 0 }; })()`);
+  await evalValue(`(() => { getSelection().removeAllRanges(); return true; })()`);
+  out.selAfter = await waitColoured('sel');
+  out.selSetupText = selSetup;
+
+  // (2) A press held on the block holds it plain; released, the block is coloured.
+  await evalValue(`(() => { ${addBlock('press', 'const guardPress = 2; // press')}; return true; })()`);
+  const pt = await evalValue(`(() => { const r = document.querySelector('#p4-guard-press code').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + r.height / 2) }; })()`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }, sessionId);
+  await evalValue(`(() => { window.__theoHighlight.scheduleIdle(); return true; })()`);
+  await sleep(1200);
+  out.pressHeld = await evalValue(state('press'));
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await evalValue(`(() => { getSelection().removeAllRanges(); window.__theoHighlight.scheduleIdle(); return true; })()`);
+  out.pressAfter = await waitColoured('press');
+
+  // (3) A find mark inside the block holds it plain; unwrapped, the block is coloured.
+  await evalValue(`(() => {
+    const code = ${addBlock('mark', 'const guardMark = 3; // mark')};
+    const t = code.firstChild;
+    const r = document.createRange();
+    r.setStart(t, 6);
+    r.setEnd(t, 15);
+    const m = document.createElement('mark');
+    m.className = 'chat-search-mark';
+    r.surroundContents(m);
+    window.__theoHighlight.scheduleIdle();
+    return true;
+  })()`);
+  await sleep(1200);
+  out.markHeld = await evalValue(state('mark'));
+  await evalValue(`(() => {
+    const m = document.querySelector('#p4-guard-mark mark');
+    const p = m.parentNode;
+    p.replaceChild(document.createTextNode(m.textContent), m);
+    p.normalize();
+    window.__theoHighlight.scheduleIdle();
+    return true;
+  })()`);
+  out.markAfter = await waitColoured('mark');
+
+  // (4) unpaint (the find bar's way to mark text in a coloured block) gives back the exact text, pending again.
+  out.unpaint = await evalValue(`(() => {
+    const c = document.querySelector('#chat-stream .md-code-block[data-code-lang="javascript"] code.is-hl');
+    if (!c) return null;
+    const before = c.textContent;
+    const ok = window.__theoHighlight.unpaint(c);
+    return { ok, same: c.textContent === before, pending: c.hasAttribute('data-hl'), spans: c.querySelectorAll('span').length };
+  })()`);
+  return out;
+}
+
+// Upgrade Plan Phase 4 pass mark: a 200-message thread renders no slower than the baseline plus 10%. The render is
+// timed against a fixed calibration workload in the same page (static html of a similar shape, independent of the
+// app), interleaved with it, so machine load moves both; the gate compares their ratio with the baseline's.
+function buildRender200Payload(fixture) {
+  const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
+  const now = Date.now();
+  const assistantMd = fixture.cachePayload.threads['wb-sess-run-1'].messages[1].text;
+  const messages = [];
+  for (let i = 0; i < 200; i++) {
+    const isUser = i % 2 === 0;
+    messages.push({
+      id: `wb-r200-${i}`,
+      role: isUser ? 'user' : 'assistant',
+      createdAt: new Date(now - (200 - i) * 60000).toISOString(),
+      // A real thread does not repeat one block 100 times, so each reply's code differs (colours cached for one
+      // block never paint another).
+      text: isUser ? `Step ${i}: review \`js/file_${i}.js\` and report.` : assistantMd.replace('```js\n', `\`\`\`js\n// turn ${i}\n`)
+    });
+  }
+  payload.threads['wb-r200'] = { id: 'wb-r200', provider: 'claude', title: 'Render 200', messages };
+  payload.state.rows.unshift({
+    id: 'wb-r200',
+    key: 'claude:wb-r200',
+    title: 'Render 200',
+    provider: 'claude',
+    model: 'Claude Opus 5.5 (XHigh)',
+    folder: 'theo',
+    status: 'completed',
+    dot: 'idle',
+    open: true,
+    at: now - 1000,
+    lastWorkedAt: now - 1000
+  });
+  return payload;
+}
+
+async function measureRender200({ cdp, sessionId, baseUrl, fixture, runs = 21 }) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: buildRender200Payload(fixture),
+    prefs: { ...P4_PREFS, selectedThreadId: 'wb-r200', openEditorTabs: ['wb-r200'] }
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+  await sleep(1200);
+  const res = await cdp.send(
+    'Runtime.evaluate',
+    {
+      expression: `(async () => {
+        const T = window.__theoTestWs;
+        const stream = document.getElementById('chat-stream');
+        if (!T || typeof T.renderChatView !== 'function' || !stream) return { error: 'no render hook' };
+        // Worst case: the reader has scrolled through the whole thread, so every block's colours are cached (the
+        // redraw paints the ones seen lately). A build without js/highlight.js paints none.
+        const painted = window.__theoHighlight && typeof window.__theoHighlight.paintAll === 'function' ? window.__theoHighlight.paintAll(stream) : 0;
+        const cached = window.__theoHighlight ? window.__theoHighlight._cacheSize() : 0;
+        T.renderChatView(false);
+        await new Promise((r) => setTimeout(r, 300));
+        let cal = '';
+        for (let i = 0; i < 400; i++) {
+          cal += '<div class="cal"><p>Paragraph <b>' + i + '</b> with <code>code</code> and text text text text text.</p>' +
+            '<ul><li>a</li><li>b</li></ul><pre><code>' + 'line of code\\n'.repeat(6) + '</code></pre>' +
+            '<table><tr><td>a</td><td>b</td><td>c</td></tr></table></div>';
+        }
+        const host = document.createElement('div');
+        host.style.cssText = 'position:absolute;left:0;top:0;width:760px;visibility:hidden';
+        document.body.appendChild(host);
+        const renders = [];
+        const calib = [];
+        for (let i = 0; i < ${runs + 2}; i++) {
+          await new Promise((r) => setTimeout(r, 110));
+          let t0 = performance.now();
+          host.innerHTML = cal;
+          void host.offsetHeight;
+          calib.push(performance.now() - t0);
+          host.textContent = '';
+          await new Promise((r) => setTimeout(r, 110));
+          t0 = performance.now();
+          T.renderChatView(false);
+          void stream.offsetHeight;
+          renders.push(performance.now() - t0);
+        }
+        host.remove();
+        const med = (a) => {
+          const s = a.slice(2).sort((x, y) => x - y);
+          return s[Math.floor(s.length / 2)];
+        };
+        const renderMs = med(renders);
+        const calibMs = med(calib);
+        // Each render is paired with the calibration timed just before it (same moment, same load); the median of
+        // those pair ratios is what the budget reads.
+        const pairs = renders.map((r, k) => r / Math.max(0.1, calib[k]));
+        return {
+          turns: stream.querySelectorAll('.turn-bubble').length,
+          nodes: stream.querySelectorAll('*').length,
+          painted,
+          cached,
+          colouredAfter: stream.querySelectorAll('code.is-hl').length,
+          renderMs: Math.round(renderMs * 10) / 10,
+          calibMs: Math.round(calibMs * 10) / 10,
+          ratio: Math.round(med(pairs) * 1000) / 1000
+        };
+      })()`,
+      returnByValue: true,
+      awaitPromise: true
+    },
+    sessionId
+  );
+  if (res.exceptionDetails) throw new Error(`Render-200 eval: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+  return res.result.value;
 }
 
 async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs }) {
@@ -858,6 +1261,10 @@ async function runExperienceGate(opts = {}) {
           collapsedSessionGroups: { 'grp-track-a': false, 'grp-later': true, ungrouped: false }
         }
       });
+      // Phase 4: B9 is measured at rest, so the pointer is parked on the sidebar header, not over a turn; the js
+      // block is coloured in idle time, so the gate waits for it (2.5 s at most) before measuring.
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 }, sessionId);
+      await waitForHighlight(cdp, sessionId);
 
       const resEval = await cdp.send(
         'Runtime.evaluate',
@@ -897,7 +1304,10 @@ async function runExperienceGate(opts = {}) {
       assert.ok(m.b4Parts.includes('status-bar-item'), `${cell.label} B4 the running task must show in the status bar: ${m.b4Parts.join(', ')}`);
       assert.ok(m.b7SmallPct <= 75, `${cell.label} B7 small text ${m.b7SmallPct}% > 75%`);
       assert.ok(m.b8BorderedEls <= 115, `${cell.label} B8 bordered elements ${m.b8BorderedEls} > 115`);
-      assert.ok(m.b9Footers <= 4, `${cell.label} B9 turn footers ${m.b9Footers} > 4`);
+      // Phase 4 pass marks: actions and timestamps only on hover or focus (B9 = 0 at rest); reading-pane metrics
+      // within 1 px of the reference; >= 5 token colours in the js block; 0 literal markers (B5 above).
+      assert.strictEqual(m.b9Footers, 0, `${cell.label} B9 turn footers visible at rest must be 0, got ${m.b9Footers}`);
+      assertReadingPane(cell.label, m.rp);
       assert.strictEqual(m.b11FooterBtns, 0, `${cell.label} B11 labelled sidebar footer buttons must be 0, got ${m.b11FooterBtns}`);
       assert.ok(m.footerHeight > 0 && m.footerHeight <= 27, `${cell.label} sidebar status bar must be 26 px tall, got ${m.footerHeight}`);
 
@@ -907,6 +1317,46 @@ async function runExperienceGate(opts = {}) {
         fs.writeFileSync(screenshotWorkbench, Buffer.from(shot.data, 'base64'));
       }
     }
+
+    // ---------- Phase 4 sub-checks (1707x930@1.5 dark) ----------
+    // (a) B9: actions and time show on hover or keyboard focus and hide when the pointer leaves; always on touch.
+    const feet = await checkFooterReveal({ cdp, sessionId, baseUrl, fixture });
+    assert.strictEqual(feet.atRest, 0, `Phase 4 B9: no turn footer may show at rest (got ${feet.atRest})`);
+    assert.ok(feet.onHover >= 1, `Phase 4 B9: hovering a reply must show its footer (got ${feet.onHover})`);
+    assert.strictEqual(feet.afterLeave, 0, `Phase 4 B9: the footer must hide when the pointer leaves (got ${feet.afterLeave})`);
+    assert.ok(feet.onFocus >= 1, `Phase 4 B9: keyboard focus on a footer button must show its footer (got ${feet.onFocus})`);
+    assert.ok(feet.onTouch >= 2, `Phase 4 B9: on touch every footer shows at rest (got ${feet.onTouch})`);
+    // (b) The idle colouring pass never replaces a block under a selection, a held press or a find mark.
+    const guard = await checkIdleGuard({ cdp, sessionId, baseUrl, fixture });
+    assert.ok(
+      guard.selHeld && guard.selHeld.pending && guard.selHeld.spans === 0 && guard.selHeld.selKept,
+      `Phase 4 idle guard: a selected block must stay plain with its selection (got ${JSON.stringify(guard.selHeld)})`
+    );
+    assert.ok(guard.selAfter && guard.selAfter.coloured && guard.selAfter.spans > 0, `Phase 4 idle guard: a freed block must be coloured (got ${JSON.stringify(guard.selAfter)})`);
+    assert.ok(guard.pressHeld && guard.pressHeld.pending && guard.pressHeld.spans === 0, `Phase 4 idle guard: a pressed block must stay plain (got ${JSON.stringify(guard.pressHeld)})`);
+    assert.ok(guard.pressAfter && guard.pressAfter.coloured, `Phase 4 idle guard: a released block must be coloured (got ${JSON.stringify(guard.pressAfter)})`);
+    assert.ok(guard.markHeld && guard.markHeld.pending && guard.markHeld.spans === 0, `Phase 4 idle guard: a block holding a find mark must stay plain (got ${JSON.stringify(guard.markHeld)})`);
+    assert.ok(guard.markAfter && guard.markAfter.coloured, `Phase 4 idle guard: a block whose mark is gone must be coloured (got ${JSON.stringify(guard.markAfter)})`);
+    assert.ok(
+      guard.unpaint && guard.unpaint.ok && guard.unpaint.same && guard.unpaint.pending && guard.unpaint.spans === 0,
+      `Phase 4 unpaint must give back the exact plain text, pending (got ${JSON.stringify(guard.unpaint)})`
+    );
+    // (c) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
+    // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.
+    let r200 = await measureRender200({ cdp, sessionId, baseUrl, fixture });
+    if (!r200.error && r200.ratio > RENDER_200_RATIO_BUDGET) {
+      const again = await measureRender200({ cdp, sessionId, baseUrl, fixture });
+      if (!again.error && again.ratio < r200.ratio) r200 = { ...again, retried: true };
+    }
+    assert.ok(!r200.error && r200.turns >= 200, `Phase 4 render-200 must render the 200-message thread: ${JSON.stringify(r200)}`);
+    assert.ok(
+      r200.cached >= 100 && r200.colouredAfter >= 1 && r200.colouredAfter <= 30,
+      `Phase 4 render-200 must time the scrolled-through case (all 100 blocks coloured and cached, a redraw paints the recent ones): ${JSON.stringify(r200)}`
+    );
+    assert.ok(
+      r200.ratio <= RENDER_200_RATIO_BUDGET,
+      `Phase 4 render-200 ratio ${r200.ratio} (render ${r200.renderMs}ms / calibration ${r200.calibMs}ms) exceeds ${RENDER_200_RATIO_BUDGET} (baseline ${RENDER_200_BASELINE_RATIO} + 10%); rerun when the machine is idle before treating it as a regression`
+    );
 
     // ---------- Phase 2 sub-checks (1707x930@1.5 dark) ----------
     const evalValue = async (expression, label) => {
@@ -1635,16 +2085,72 @@ async function runExperienceGate(opts = {}) {
           const fakeTab = document.createElement('div');
           fakeTab.textContent = 'Session';
           const badB10 = fakeTab.textContent.trim() === 'Session';
-          return { badB5, badB6, badB10 };
+          // Phase 4: a footer forced visible at rest must count (the pre-Phase 4 always-on footer), and a plain
+          // code block must show fewer than 5 colours.
+          let badB9 = false;
+          const foot = document.querySelector('#chat-stream .turn-foot');
+          const footHost = foot ? foot.parentElement : document.querySelector('#chat-stream .turn-bubble') || document.getElementById('chat-stream');
+          if (footHost) {
+            const f = foot ? foot.cloneNode(true) : document.createElement('div');
+            if (!foot) {
+              f.className = 'turn-foot turn-foot-assistant';
+              f.textContent = 'now';
+            }
+            f.style.opacity = '1';
+            footHost.appendChild(f);
+            const fcs = getComputedStyle(f);
+            badB9 = fcs.opacity !== '0' && fcs.display !== 'none' && f.getBoundingClientRect().height > 0;
+            f.remove();
+          }
+          const pre = document.createElement('pre');
+          const plain = document.createElement('code');
+          plain.textContent = 'export function f(a) { return a + 1; }';
+          pre.appendChild(plain);
+          (document.querySelector('#chat-stream .md-code-block') || document.body).appendChild(pre);
+          const plainColours = new Set([plain, ...plain.querySelectorAll('span')].map((s) => getComputedStyle(s).color)).size;
+          pre.remove();
+          const badSyntax = plainColours < 5;
+          return { badB5, badB6, badB10, badB9, badSyntax };
         })()`,
         returnByValue: true
       },
       sessionId
     );
     assert.ok(
-      plantedSelf.result.value.badB5 && plantedSelf.result.value.badB6 && plantedSelf.result.value.badB10,
+      plantedSelf.result.value.badB5 &&
+        plantedSelf.result.value.badB6 &&
+        plantedSelf.result.value.badB10 &&
+        plantedSelf.result.value.badB9 &&
+        plantedSelf.result.value.badSyntax,
       `Planted regression self-check failed: ${JSON.stringify(plantedSelf.result.value)}`
     );
+    // Phase 4: plant literal ~~, a heading hash and a task box in the transcript's prose and run the real B5
+    // detector (buildPageMeasurementExpr); each must be reported.
+    {
+      const planted = await cdp.send(
+        'Runtime.evaluate',
+        {
+          expression: `(() => {
+            const host = document.querySelector('#chat-stream .turn-text') || document.getElementById('chat-stream');
+            const div = document.createElement('div');
+            div.className = 'turn-text md-rich p4-planted';
+            div.innerHTML = '<p class="md-p">~~struck~~ text</p><p class="md-p">## heading</p><p class="md-p">- [ ] box</p>';
+            host.appendChild(div);
+            return true;
+          })()`,
+          returnByValue: true
+        },
+        sessionId
+      );
+      assert.ok(planted.result && planted.result.value, 'Planted B5 Phase 4 markers must be inserted');
+      const plantedMeasure = await cdp.send('Runtime.evaluate', { expression: buildPageMeasurementExpr(), returnByValue: true }, sessionId);
+      await cdp.send('Runtime.evaluate', { expression: `document.querySelector('.p4-planted')?.remove()`, returnByValue: true }, sessionId);
+      const bad = plantedMeasure.result.value.b5BadMarkers.join(' ');
+      assert.ok(
+        /literal-~~/.test(bad) && /literal-#/.test(bad) && /literal-task-box/.test(bad),
+        `Planted Phase 4 B5 markers (~~, #, task box) must be caught by the real detector, got: ${bad}`
+      );
+    }
 
     // Print 13-row scorecard using 1707x930@1.5 dark as primary desktop column
     const p = cellResults[0].m;
@@ -1653,11 +2159,11 @@ async function runExperienceGate(opts = {}) {
       ['B2', 'Sidebar scroll containers', String(p.b2ScrollContainers), '= 1 (Phase 2 PASS)'],
       ['B3', 'Pending question surfaces', `${p.b3QuestionSurfaces} (${p.b3Detail.join(', ')})`, '<= 2 (Phase 2 PASS)'],
       ['B4', 'Running background task surfaces', `${p.b4BgSurfaces} (${p.b4Parts.join(', ')})`, '<= 2 (Phase 2 PASS)'],
-      ['B5', 'Unrendered markdown markers', String(p.b5BadMarkers.length), '0 (Phase 1 PASS)'],
+      ['B5', 'Unrendered markdown markers', String(p.b5BadMarkers.length), '0 (Phase 1 + Phase 4 PASS)'],
       ['B6', '26-char tab clip px (4 tabs)', `${p.b6TabClipPx}px (${p.b6MinWidth}..${p.b6MaxWidth})`, '0px (Phase 1 PASS)'],
       ['B7', 'Text nodes < 12px', `${p.b7SmallPct}% (${p.smallTextEls}/${p.totalTextEls})`, '<= 75% (Phase 6 <= 25%)'],
       ['B8', 'Visible bordered elements', String(p.b8BorderedEls), '<= 115 (Phase 6 <= 40)'],
-      ['B9', 'Always-visible turn footers', String(p.b9Footers), '<= 4 (Phase 4 = 0)'],
+      ['B9', 'Always-visible turn footers', `${p.b9Footers} (hover ${feet.onHover}, touch ${feet.onTouch})`, '0 at rest (Phase 4 PASS)'],
       ['B10', 'Unselected "Session" vs "Home" tabs', `Session=${sessionTabCount}, Home=${homeTab ? 1 : 0}`, 'Session=0, Home=1 (Phase 1 PASS)'],
       ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '0 (Phase 2 PASS)'],
       ['B12', 'Window/install/title-prefix gaps', String(staticMetrics.windowGaps), '0 (Phase 3 PASS)'],
@@ -1670,12 +2176,18 @@ async function runExperienceGate(opts = {}) {
     for (const [id, name, val, budget] of rowsScore) {
       console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
     }
+    const rpp = p.rp;
+    console.log('\n[READING PANE, Phase 4] 1707x930@1.5 dark against the Phase 1 reference (+-1 px)');
+    console.log(`prose ${rpp.proseFs}/${rpp.proseLh}px (13/20.15) | gap ${rpp.paraGap}px (8) | column ${rpp.columnW}px (760)`);
+    console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
+    console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
+    console.log(`render-200: ${r200.renderMs}ms / calibration ${r200.calibMs}ms = ${r200.ratio} (budget ${RENDER_200_RATIO_BUDGET} = baseline ${RENDER_200_BASELINE_RATIO} + 10%), ${r200.turns} turns, ${r200.nodes} nodes`);
     assert.strictEqual(staticMetrics.windowGaps, 0, `B12 window/install/title-prefix gaps must be 0, got ${staticMetrics.windowGaps}`);
     assert.ok(
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
-    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10) and Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame) pass marks, and planted self-check verified.');
+    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame) and Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200) pass marks, and planted self-check verified.');
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);
@@ -1683,7 +2195,16 @@ async function runExperienceGate(opts = {}) {
   }
 }
 
-module.exports = { runExperienceGate, buildWorkbenchFixture, startStaticServer, seedAndLoadPage, buildPageMeasurementExpr };
+module.exports = {
+  runExperienceGate,
+  buildWorkbenchFixture,
+  startStaticServer,
+  seedAndLoadPage,
+  buildPageMeasurementExpr,
+  buildRender200Payload,
+  measureRender200,
+  checkFooterReveal
+};
 
 if (require.main === module) {
   runExperienceGate({ fromCli: true }).catch((err) => {

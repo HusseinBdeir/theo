@@ -54,6 +54,7 @@ const CORE_SHELL = [
   './js/endpoints.js?v=155.26.0',
   './js/models.js?v=155.26.0',
   './js/dom-patch.js?v=155.26.0',
+  './js/highlight.js?v=155.26.0',
   './js/transport.js?v=155.26.0',
   './js/sidebar.js?v=155.26.0',
   './js/inspector.js?v=155.26.0',

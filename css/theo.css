@@ -43,6 +43,22 @@ html[data-theme="light"] {
   --crimson-soft: rgba(201, 55, 55, 0.12);
   --shadow-lg: 0 18px 42px rgba(18, 19, 23, 0.13), 0 2px 6px rgba(18, 19, 23, 0.06);
   --shadow-sm: 0 1px 3px rgba(18, 19, 23, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --syn-keyword: #0000FF;
+  --syn-control: #AF00DB;
+  --syn-string: #A31515;
+  --syn-number: #098658;
+  --syn-comment: #008000;
+  --syn-function: #795E26;
+  --syn-type: #267F99;
+  --syn-variable: #001080;
+  --syn-tag: #800000;
+  --syn-attr: #E50000;
+  --syn-punct: #800000;
+  --syn-selector: #800000;
+  --syn-regex: #811F3F;
+  --syn-inserted: #098658;
+  --syn-deleted: #CD3131;
+  --syn-meta: #0451A5;
 }
 
 /* Default Dark Palette: Graphite, the neutral greys of VS Code's own dark theme (v100).
@@ -97,6 +113,22 @@ html[data-theme="dark"] {
   --crimson-soft: rgba(188, 118, 122, 0.14);
   --shadow-lg: 0 22px 52px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.04);
   --shadow-sm: 0 2px 7px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --syn-keyword: #569CD6;
+  --syn-control: #C586C0;
+  --syn-string: #CE9178;
+  --syn-number: #B5CEA8;
+  --syn-comment: #6A9955;
+  --syn-function: #DCDCAA;
+  --syn-type: #4EC9B0;
+  --syn-variable: #9CDCFE;
+  --syn-tag: #569CD6;
+  --syn-attr: #9CDCFE;
+  --syn-punct: #808080;
+  --syn-selector: #D7BA7D;
+  --syn-regex: #D16969;
+  --syn-inserted: #89D185;
+  --syn-deleted: #F48771;
+  --syn-meta: #569CD6;
 }
 
 /* Preset 2: Obsidian Velvet (Deep OLED slate & cool silver-champagne) */
@@ -155,6 +187,22 @@ html[data-theme="dark"][data-palette="espresso"] {
   --claude-soft: rgba(201, 122, 94, 0.14);
   --emerald: #7EC896;
   --emerald-soft: rgba(110, 158, 130, 0.14);
+  --syn-keyword: #D4A359;
+  --syn-control: #D08770;
+  --syn-string: #A3BE8C;
+  --syn-number: #E0A39A;
+  --syn-comment: #8C8178;
+  --syn-function: #EBCB8B;
+  --syn-type: #C9B37E;
+  --syn-variable: #DDC7A1;
+  --syn-tag: #D08770;
+  --syn-attr: #DDC7A1;
+  --syn-punct: #A69D94;
+  --syn-selector: #EBCB8B;
+  --syn-regex: #E0A39A;
+  --syn-inserted: #A3BE8C;
+  --syn-deleted: #E07B6F;
+  --syn-meta: #D4A359;
 }
 
 /* @scales:start */
@@ -229,7 +277,7 @@ html[data-theme="dark"] {
   --sky: #4FC1FF;
 }
 /* @scales:end */
-/* @tokens-sha256: 072e5b47c19e770152c84c8ab5ccd7c3b397b5fdd2b51f19ea82078ac42f7e55 */
+/* @tokens-sha256: a867af3f2c1aa32b357a22eb61dae6ef288b8f46bac877a133c67530df5ea150 */
 /* END GENERATED DESIGN TOKENS */
 
 *, *::before, *::after {
@@ -21236,6 +21284,275 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
     color: var(--text-secondary);
   }
 }
+
+/* BEGIN UPGRADE PLAN PHASE 4 (reading pane content: one markdown path, syntax colours, reference metrics, hover-only turn actions) */
+/* Reading measure: 760 px (Phase 1 reference, between Antigravity's 768 and Claude Code's 702). The composer and
+   every strip above it follow the column so their edges line up with the text. Wide tables and code scroll inside. */
+#view-chat .chat-stream > *,
+#view-chat .composer-box,
+#view-chat .vs-checkpoint-divider,
+#view-chat .q-dock-card,
+#view-chat .chat-live-bgtasks,
+#view-chat .composer-git-strip,
+#view-chat .new-session-launchpad {
+  max-width: 760px;
+}
+
+#chat-primary-col > .ctx-Popover {
+  width: min(760px, calc(100% - 32px));
+}
+
+/* Prose: 13 px on a 1.55 line (20.15 px), 8 px between paragraphs and blocks. */
+.turn-text.md-rich,
+#view-chat .turn-text.md-rich {
+  gap: 8px;
+}
+
+#view-chat .turn-bubble.assistant .turn-text,
+#view-chat .turn-bubble.assistant .md-p,
+#view-chat .turn-bubble.assistant .md-list > li,
+#view-chat .ide-inbox-last-turn .md-p,
+#view-chat .vs-artifact-body .md-p {
+  font-size: var(--fs-md);
+  line-height: 1.55;
+}
+
+.turn-text.md-rich > .md-code-block,
+.turn-text.md-rich > .md-table-wrap,
+.turn-text.md-rich > .md-blockquote,
+.turn-text.md-rich > .md-list,
+.turn-text.md-rich > .md-hr,
+#view-chat .turn-text.md-rich > .md-code-block,
+#view-chat .turn-text.md-rich > .md-table-wrap,
+#view-chat .turn-text.md-rich > .md-blockquote,
+#view-chat .turn-text.md-rich > .md-list,
+#view-chat .turn-text.md-rich > .md-hr {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+/* Headings H1..H4: 20 / 16 / 14 / 13 px, weight 600, line 1.35; space above grows with the level. */
+.md-h1,
+.md-h2,
+.md-h3,
+.md-h4,
+#view-chat .md-h1,
+#view-chat .md-h2,
+#view-chat .md-h3,
+#view-chat .md-h4 {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--text-heading);
+}
+
+.md-h1,
+#view-chat .md-h1 {
+  font-size: var(--fs-2xl);
+  margin-top: 16px;
+}
+
+.md-h2,
+#view-chat .md-h2 {
+  font-size: var(--fs-xl);
+  margin-top: 12px;
+}
+
+.md-h3,
+#view-chat .md-h3 {
+  font-size: var(--fs-lg);
+  margin-top: 8px;
+}
+
+.md-h4,
+#view-chat .md-h4 {
+  font-size: var(--fs-md);
+  margin-top: 4px;
+}
+
+:is(.turn-text, .md-list-body, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child,
+#view-chat :is(.turn-text, .md-list-body, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child {
+  margin-top: 0;
+}
+
+/* Lists: real nested <ul>/<ol> with native markers (disc, circle, square by depth; numbers from `start`) in the
+   text's muted colour; wrapped lines hang under the first. */
+.md-list,
+#view-chat .md-list {
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: disc outside;
+}
+
+:is(ul, ol) ul.md-list {
+  list-style-type: circle;
+}
+
+:is(ul, ol) :is(ul, ol) ul.md-list {
+  list-style-type: square;
+}
+
+ol.md-list {
+  list-style-type: decimal;
+}
+
+.md-list > li {
+  margin: 0;
+  padding-left: 2px;
+}
+
+.md-list > li + li {
+  margin-top: 2px;
+}
+
+.md-list > li::marker {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-list > li > * + *,
+.md-blockquote > * + * {
+  margin-top: 6px;
+}
+
+.md-list > li > .md-list {
+  margin-top: 2px;
+}
+
+/* Task items: a 14 px box in the marker's place, filled with a tick when done. */
+.md-list > li.md-task-item {
+  position: relative;
+  list-style: none;
+}
+
+.md-task-box {
+  position: absolute;
+  left: -19px;
+  top: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.md-task-item.is-done > .md-task-box {
+  background: var(--steel);
+  border-color: var(--steel);
+}
+
+.md-task-item.is-done > .md-task-box::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* Strikethrough and rules. */
+.md-rich del,
+.vs-q-opt-text del,
+.wb-home-row-sub del,
+.ide-inbox-item-prompt del,
+.hc-snippet del {
+  color: var(--text-secondary);
+  text-decoration-color: color-mix(in srgb, var(--text-secondary) 78%, transparent);
+}
+
+.md-hr,
+#view-chat .md-hr {
+  height: 0;
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Tables: column alignment from the delimiter row; wide tables scroll inside the column. */
+.md-table-wrap,
+#view-chat .md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+#view-chat .md-table {
+  line-height: 1.5;
+}
+
+.md-table .md-al-c {
+  text-align: center;
+}
+
+.md-table .md-al-r {
+  text-align: right;
+}
+
+/* Fenced code: 12 px on a 1.5 line, scrolls sideways inside the column. */
+.md-code-block > pre,
+.turn-text .md-code-block > pre {
+  overscroll-behavior-x: contain;
+}
+
+/* Syntax colours (js/highlight.js tokens, --syn-* from theo-hub/tokens.json). */
+.md-code-block .tk-kw { color: var(--syn-keyword); }
+.md-code-block .tk-ctl { color: var(--syn-control); }
+.md-code-block .tk-str { color: var(--syn-string); }
+.md-code-block .tk-re { color: var(--syn-regex); }
+.md-code-block .tk-num { color: var(--syn-number); }
+.md-code-block .tk-com { color: var(--syn-comment); }
+.md-code-block .tk-fn { color: var(--syn-function); }
+.md-code-block .tk-type { color: var(--syn-type); }
+.md-code-block .tk-var,
+.md-code-block .tk-prop { color: var(--syn-variable); }
+.md-code-block .tk-tag { color: var(--syn-tag); }
+.md-code-block .tk-attr { color: var(--syn-attr); }
+.md-code-block .tk-pun { color: var(--syn-punct); }
+.md-code-block .tk-sel { color: var(--syn-selector); }
+.md-code-block .tk-meta { color: var(--syn-meta); font-weight: 600; }
+.md-code-block .tk-hunk { color: var(--syn-meta); }
+
+.md-code-block .tk-ins,
+.md-code-block .tk-del {
+  display: inline-block;
+  min-width: 100%;
+}
+
+.md-code-block .tk-ins {
+  color: var(--syn-inserted);
+  background: color-mix(in srgb, var(--syn-inserted) 8%, transparent);
+}
+
+.md-code-block .tk-del {
+  color: var(--syn-deleted);
+  background: color-mix(in srgb, var(--syn-deleted) 8%, transparent);
+}
+
+/* B9: message actions and timestamps appear on hover or keyboard focus where there is a mouse; on touch they stay.
+   Opacity, not display, so the turn never shifts when they appear. */
+@media (hover: hover) and (pointer: fine) {
+  #view-chat #chat-stream .turn-foot {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  #view-chat #chat-stream .turn-bubble:hover > .turn-foot,
+  #view-chat #chat-stream .turn-bubble:focus-within > .turn-foot,
+  #view-chat #chat-stream .user-turn-row:hover > .turn-foot,
+  #view-chat #chat-stream .user-turn-row:focus-within > .turn-foot {
+    opacity: 1;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
+  #view-chat #chat-stream .turn-foot {
+    transition: none;
+  }
+}
+/* END UPGRADE PLAN PHASE 4 */
 
 
 @media (display-mode: window-controls-overlay) {
