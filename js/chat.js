@@ -10196,6 +10196,8 @@
     recentGroupingFills.push(prompt.trim());
     while (recentGroupingFills.length > GROUPING_RECENT_FILLS_MAX) recentGroupingFills.shift();
     filled?.dispatchEvent(new Event('input', { bubbles: true }));
+    // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
+    flushComposerDraftSave();
     return true;
   }
 
