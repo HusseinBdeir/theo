@@ -29602,6 +29602,15 @@ async function main() {
               'Session A = #2 + #3 side by side. Session B = #1 alone.',
               '#2 + #3 together; #4 when there is time.'
             ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
+            // Red-team round 5: inside a session's own part, a word can never set one idea of its list apart.
+            r5: [
+              'Session A = #2 + #3 and #1 alone.',
+              'Session A = #2 + #3 together and #1 alone.',
+              'Session A = #2 + #3 first and #1.',
+              'Session A = #2 + #3 on Opus and #1 on Carbon.',
+              'Session A = #1 + #2 alone.',
+              'Session B = #1 alone on Opus 5.5 Extra High.'
+            ].map((g) => brief(G.parse(sugg + 'Recommended grouping: ' + g))),
             hostileLineMax,
             hostile: hostile.map((h) => h.r),
             hostileMs: hostile.map((h) => Math.round(h.ms)),
@@ -29672,6 +29681,7 @@ async function main() {
           [null, null, null, 'A=#2+#3', 'A=#2+#3', 'A=#2+#3', null, null, 'A=#2+#3 | B=#1', null],
           `round-4 wording: ${JSON.stringify(rules77.r4)}`
         );
+        assert.deepStrictEqual(rules77.r5, [null, null, null, null, null, 'B=#1'], `round-5 wording: ${JSON.stringify(rules77.r5)}`);
         assert.ok(rules77.hostileMs.every((ms) => ms < 100) && rules77.ms < 250, `hostile grouping text must stay linear: ${JSON.stringify(rules77.hostileMs)}`);
 
         // 2. The reply shows one bar with two buttons; the quoted example and the user's own text show none.

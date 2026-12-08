@@ -9936,7 +9936,14 @@
       const neg = GROUPING_NEG_RE.test(major.text);
       const other = GROUPING_LABEL_MENTION_RE.test(major.text);
       if (!group) {
-        if (!inMajor.length || neg || other || !groupingIsAllowed(major.text)) return null;
+        if (!inMajor.length || neg || other) return null;
+        // Up to its last idea the part holds idea names and joining words only; the allowed words come after it, so a
+        // word can never set one idea of the list apart ("#2 + #3 together and #1 alone"). "Alone" fits one idea.
+        const last = inMajor[inMajor.length - 1];
+        const lastLen = (outside.slice(last.at).match(/^#?(?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H])/) || [''])[0].length;
+        const headEnd = last.at + Math.max(1, lastLen);
+        if (!groupingIsBare(outside.slice(major.start, headEnd)) || !groupingIsAllowed(outside.slice(headEnd, major.end))) return null;
+        if (inMajor.length > 1 && /\balone\b/i.test(major.text)) return null;
         group = inMajor.slice();
         groupText = major.text;
         continue;
