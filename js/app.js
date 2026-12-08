@@ -2331,7 +2331,7 @@
     );
     const entry = {
       id,
-      tag,
+      tag, kind: String(rawItem.kind || prev?.kind || (/^\S*\s*Question\b/.test(String(rawItem.title || prev?.title || '')) ? 'question' : '')),
       title: String(rawItem.title || prev?.title || 'THEO Workbench'),
       body: String(rawItem.body || prev?.body || ''),
       tab: String(rawItem.tab || prev?.tab || (rawItem.threadId ? 'chat' : 'pulse')),
@@ -3340,7 +3340,7 @@
       recordTheoNotification(
         {
           title: notifTitle,
-          body: notifBody,
+          body: notifBody, kind: isQ ? 'question' : 'approval',
           ...navTarget
         },
         { force: true, checked: false }

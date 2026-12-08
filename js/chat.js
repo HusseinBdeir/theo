@@ -945,6 +945,7 @@
     const selectedCount = countDraftSelections(draft, questions.length);
     const hasTotpCode = draftHasColdGateTotpCode(draft, questions);
     const anyMulti = questions.some((q) => q.isMultiSelect);
+    // A tool permission's prompt and options are drawn verbatim (questionTextHtml).
     const anyToolPerm = questions.some((q) => q.isToolPermission);
     const anyDialog = isDialogQuestionList(questions);
     const anyAnswerOnPc = isAnswerOnPcQuestionList(questions);
@@ -974,7 +975,7 @@
           return `
             <div class="vs-q-answered-item">
               ${questions.length > 1 ? `<span class="vs-q-answered-num tabular">Q${idx + 1}</span>` : ''}
-              <span class="vs-q-answered-qtext">${formatTurnMarkdown(qTitle, { inline: true })}</span>
+              <span class="vs-q-answered-qtext">${questionTextHtml(q?.isToolPermission, qTitle, true)}</span>
             </div>
           `;
         })
@@ -989,14 +990,14 @@
         <details class="vs-answered-q vs-question-card is-answered" data-q-card="${S.esc(cardKey)}" data-chat-detail-key="${S.esc(ansDetailKey)}" data-rendered-open="${isAnsOpen ? '1' : '0'}"${isAnsOpen ? ' open' : ''}>
           <summary>
             <span class="vs-answered-badge">${isSkipped ? 'Skipped' : anyToolPerm ? '✓ Resolved' : '✓ Answered'}</span>
-            <span style="font-weight:500;color:var(--text-heading);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${formatTurnMarkdown(questions.length > 1 ? `${questions.length} Questions · ${firstPrompt}` : firstPrompt, { inline: true })}</span>
-            ${summaryText ? `<span style="color:var(--text-muted);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%">${formatTurnMarkdown(summaryText, { inline: true })}</span>` : ''}
+            <span style="font-weight:500;color:var(--text-heading);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${questionTextHtml(anyToolPerm, questions.length > 1 ? `${questions.length} Questions · ${firstPrompt}` : firstPrompt, true)}</span>
+            ${summaryText ? `<span style="color:var(--text-muted);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%">${questionTextHtml(anyToolPerm, summaryText, true)}</span>` : ''}
             <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
           </summary>
           <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border-hairline)">
             ${sessionTitle ? `<div class="approval-title">${S.esc(sessionTitle)}</div>` : ''}
             ${promptsListHtml ? `<div class="vs-q-answered-prompts">${promptsListHtml}</div>` : ''}
-            ${showSummaryLine || summaryText ? `<div class="vs-q-answered-summary">${formatTurnMarkdown(summaryText, { inline: true })}</div>` : ''}
+            ${showSummaryLine || summaryText ? `<div class="vs-q-answered-summary">${questionTextHtml(anyToolPerm, summaryText, true)}</div>` : ''}
           </div>
         </details>
       `;
@@ -1059,10 +1060,10 @@
                 <span class="vs-q-num tabular">${oIdx + 1}</span>
                 <span class="vs-q-opt-body">
                   <span class="vs-q-opt-title-row">
-                    <span class="vs-q-opt-text">${formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>
+                    <span class="vs-q-opt-text">${questionTextHtml(q.isToolPermission, opt.cleanText || opt.text, true)}</span>
                     ${opt.isRecommended && !q.isToolPermission ? `<span class="vs-q-rec-badge">★ Recommended</span>` : ''}
                   </span>
-                  ${opt.description ? `<span class="vs-q-opt-desc">${formatTurnMarkdown(opt.description, { inline: true })}</span>` : ''}
+                  ${opt.description ? `<span class="vs-q-opt-desc">${questionTextHtml(q.isToolPermission, opt.description, true)}</span>` : ''}
                 </span>
               </button>
             `;
@@ -1072,11 +1073,11 @@
         return `
           <div class="vs-q-block" data-q-block="${qIdx}">
             <div class="vs-q-prompt-row">
-              <div class="vs-q-prompt">${formatTurnMarkdown(q.question || 'Question')}</div>
+              <div class="vs-q-prompt">${questionTextHtml(q.isToolPermission, q.question || 'Question')}</div>
               ${optionsList.length > 0 ? `<span class="vs-q-mode-pill">${S.esc(modeHint)}</span>` : ''}
             </div>
             ${q.codePreview ? `<pre class="code-step-snippet mono" style="margin:6px 0 4px;padding:8px 10px;border-radius:var(--r-md);white-space:pre-wrap;word-break:break-all">${S.esc(q.codePreview)}</pre>` : ''}
-            ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${formatTurnMarkdown(q.description)}</div>` : ''}
+            ${q.description ? `<div class="vs-q-opt-desc" style="margin-bottom:6px">${questionTextHtml(q.isToolPermission, q.description)}</div>` : ''}
             ${totpEntryHtml}
             ${optionsList.length > 0 ? `<div class="vs-q-options-list">${optionsHtml}</div>` : ''}
             ${
@@ -2118,7 +2119,7 @@
         return `
           <button type="button" class="q-dock-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}">
             <span class="q-dock-kbd">${oIdx + 1}</span>
-            <span style="min-width:0;flex:1">${formatTurnMarkdown(opt.cleanText || opt.text, { inline: true })}</span>
+            <span style="min-width:0;flex:1">${questionTextHtml(curQ?.isToolPermission, opt.cleanText || opt.text, true)}</span>
             ${opt.isRecommended && !curQ.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}
           </button>
         `;
@@ -2137,7 +2138,7 @@
         </div>
         <div data-q-block="${stepIdx}" style="display:flex;flex-direction:column;gap:6px">
           ${dockPreviewPath ? `<div class="vs-q-gate-preview q-dock-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', dockPreviewPath, true, sid)}</div>` : ''}
-          <div class="q-dock-prompt">${formatTurnMarkdown(curQ?.question || 'Select an option')}</div>
+          <div class="q-dock-prompt">${questionTextHtml(curQ?.isToolPermission, curQ?.question || 'Select an option')}</div>
           ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${formatTurnMarkdown(curQ.description)}</div>` : ''}
           ${
             isCurTotpQ
@@ -4823,7 +4824,20 @@
     };
     if (!isInlineMode) {
       src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMathDisp(expr));
-      src = src.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => pushMathDisp(expr));
+      // \[ ... \] by indexOf: once no closer follows a start, none follows a later one either (linear).
+      src = ((text) => {
+        let out = '';
+        let pos = 0;
+        for (;;) {
+          const i = text.indexOf('\\[', pos);
+          if (i < 0) break;
+          const j = text.indexOf('\\]', i + 3);
+          if (j < 0) break;
+          out += text.slice(pos, i) + pushMathDisp(text.slice(i + 2, j));
+          pos = j + 2;
+        }
+        return out + text.slice(pos);
+      })(src);
     }
 
     const mathInlines = [];
@@ -4832,7 +4846,29 @@
       mathInlines.push(`<span class="md-math-inline">${renderLatexToHtml(expr)}</span>`);
       return `\x00MATHINLINE${idx}\x00`;
     };
-    src = src.replace(/\\\(([^)\n]+?)\\\)/g, (_, expr) => pushMathInline(expr));
+    // \( ... \) on one line with no ")" inside: the first ")" or newline after a start decides it, and the scan
+    // position only moves forward, so the text is read once (the old lazy pattern rescanned per start).
+    src = ((text) => {
+      let out = '';
+      let pos = 0;
+      let scan = 0;
+      for (;;) {
+        const i = text.indexOf('\\(', pos);
+        if (i < 0) break;
+        if (scan < i + 2) scan = i + 2;
+        while (scan < text.length && text[scan] !== ')' && text[scan] !== '\n') scan++;
+        if (scan >= text.length) break;
+        if (text[scan] === ')' && text[scan - 1] === '\\' && scan - 1 > i + 2) {
+          out += text.slice(pos, i) + pushMathInline(text.slice(i + 2, scan - 1));
+          pos = scan + 1;
+          scan = pos;
+        } else {
+          out += text.slice(pos, i + 2);
+          pos = i + 2;
+        }
+      }
+      return out + text.slice(pos);
+    })(src);
     src = src.replace(/\$(?!\s)([^$\n]+?\S|\S)\$(?!\d)/g, (full, expr, off, fullStr) => {
       const prevChar = off > 0 ? fullStr[off - 1] : '';
       if (/\d/.test(prevChar)) return full;
@@ -4867,8 +4903,11 @@
           .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
       }
       if (s.includes('_')) {
+        // A single identifier between double underscores is a Python dunder (__init__, __pycache__), not bold.
         s = s
-          .replace(/(^|[^\w])__(?![\s_])([^_\n]+?)__(?![A-Za-z0-9])/g, '$1<strong>$2</strong>')
+          .replace(/(^|[^\w])__(?![\s_])([^_\n]+?)__(?![A-Za-z0-9])/g, (m, pre, inner) =>
+            /^[A-Za-z][A-Za-z0-9]*$/.test(inner) ? m : `${pre}<strong>${inner}</strong>`
+          )
           .replace(/(^|[\s([;])_(?![\s_])([^_\n]*?[^\s_])_(?=[\s.,;:!?)\]&]|$)/g, '$1<em>$2</em>');
       }
       if (s.includes('~~')) s = s.replace(/~~(?![\s~])([^~\n]+?)~~/g, '<del>$1</del>');
@@ -5220,6 +5259,15 @@
     return renderBlocks(src.split('\n'), 0, 0);
   }
 
+  // A tool permission names the file, command or rule being allowed (the host builds it from the tool's input):
+  // drawn exactly as sent, never through markdown, so `__init__.py`, `rm -rf __pycache__` and `C:\_tmp\*` read
+  // as they will run. Every other question text takes the markdown path.
+  function questionTextHtml(verbatim, text, inline = false) {
+    const s = String(text || '');
+    if (!verbatim) return formatTurnMarkdown(s, inline ? { inline: true } : {});
+    return inline ? S.esc(s) : `<span class="approval-verbatim">${S.esc(s)}</span>`;
+  }
+
   // A one-line rendered excerpt of model text for lists and hover cards (Inbox, Home, the session hover card): fenced
   // code becomes an ellipsis, block marks (quotes, headings, bullets, task boxes, table pipes, rules) are dropped, the
   // text is clipped on a word without splitting a code span or an emphasis pair, then drawn by formatTurnMarkdown's
@@ -5230,13 +5278,15 @@
     if (src.length > 24000) src = src.slice(0, 24000);
     // The info string cannot hold a backtick (as in formatTurnMarkdown), so a run of backticks is scanned once.
     src = src.replace(/```[^\n`]*\n[\s\S]*?(?:```|$)/g, '\n…\n');
+    // A link reads as its label, so a cut never leaves "[label](https://..." behind (classes stop at brackets: linear).
+    src = src.replace(/\[([^[\]\n]+)\]\([^)\s[]*\)/g, '$1');
     const parts = [];
     let total = 0;
     for (const raw of src.split('\n')) {
       let line = raw.trim();
       if (!line) continue;
       // A fence line left unpaired (a cut excerpt, a thought that ends on one) is code syntax, not text.
-      if (/^(?:`{3,}|~{3,})/.test(line)) continue;
+      if (/^(?:`{3,}[^`]*|~{3,}[^~]*)$/.test(line)) continue;
       while (line.charCodeAt(0) === 62) line = line.slice(1).trimStart();
       if (line.charCodeAt(0) === 35) {
         let k = 0;

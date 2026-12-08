@@ -4760,11 +4760,11 @@
     const pc = inboxPcName(it.deviceId);
     const age = shortSidebarAge(it.at);
     // One excerpt path for model text (js/chat.js formatMarkdownExcerpt): never half a code span or bold run (B5).
-    // An approval's line is the command it runs, shown verbatim.
+    // An approval's or a tool permission's line names the command, file or rule it allows, shown verbatim.
     const excerpt =
       it.kind === 'waiting'
         ? S.esc(it.prompt)
-        : it.kind === 'approval'
+        : it.kind === 'approval' || it.kind === 'permission'
           ? `<span class="mono">${S.esc(clipVerbatim(it.prompt, 220))}</span>`
           : S.formatMarkdownExcerpt(it.prompt, { max: 220 });
     return `

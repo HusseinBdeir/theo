@@ -1115,6 +1115,8 @@ async function checkFindInColouredCode({ cdp, sessionId, baseUrl, fixture }) {
 // Two lines: a second command on its own line must read as a second line (round 4).
 const APPROVAL_DETAIL = 'Remove-Item .\\dist\\* -Recurse -Force; del C:\\logs\\*.log\nrm -rf __pycache__ C:\\Users\\me\\_archive';
 const APPROVAL_DETAIL_ONE_LINE = APPROVAL_DETAIL.replace('\n', ' \u21B5 ');
+const PERMISSION_PROMPT = 'Make this edit to __init__.py?';
+const PERMISSION_RULE = 'Yes, allow rm -rf __pycache__ C:\\_tmp\\* for all projects';
 async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   const payload = JSON.parse(JSON.stringify(fixture.cachePayload));
   payload.state.approvals.push({
@@ -1128,6 +1130,22 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     toolName: 'Bash',
     title: 'Phase 4',
     detail: APPROVAL_DETAIL
+  });
+  // Round 5: a tool permission the host built from the tool's input (file, rule) reads verbatim too.
+  const permQ = { question: PERMISSION_PROMPT, isToolPermission: true, options: ['Yes', PERMISSION_RULE, 'No'] };
+  const vaultRow = payload.state.rows.find((r) => r.id === 'wb-sess-unread');
+  vaultRow.status = 'waiting';
+  vaultRow.pendingQuestion = { approvalId: 'wb-app-perm', questions: [permQ] };
+  payload.state.approvals.push({
+    id: 'wb-app-perm',
+    approvalId: 'wb-app-perm',
+    sessionId: 'wb-sess-unread',
+    provider: 'antigravity',
+    deviceId: 'wb-host-1',
+    kind: 'question',
+    isToolPermission: true,
+    title: 'Vault',
+    questions: [permQ]
   });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
   await seedAndLoadPage(cdp, sessionId, baseUrl, {
@@ -1148,6 +1166,23 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
     card: (document.querySelector('#ide-inbox-detail .ide-inbox-approval .approval-detail')?.innerText || '').trim(),
     styled: document.querySelectorAll('#ide-inbox-detail .ide-inbox-approval strong, #ide-inbox-detail .ide-inbox-approval em').length
   }))()`);
+  // The tool permission's Inbox row and card (prompt and options) read exactly as sent.
+  await ev(`(() => {
+    const item = Array.from(document.querySelectorAll('#ide-inbox-list .ide-inbox-item')).find((el) => (el.querySelector('.ide-inbox-item-title')?.textContent || '').trim() === 'Vault');
+    item?.click();
+    return Boolean(item);
+  })()`);
+  await sleep(200);
+  inbox.perm = await ev(`(() => {
+    const row = Array.from(document.querySelectorAll('#ide-inbox-list .ide-inbox-item')).find((el) => (el.querySelector('.ide-inbox-item-title')?.textContent || '').trim() === 'Vault');
+    const card = document.querySelector('#ide-inbox-detail .vs-question-card');
+    return {
+      row: (row?.querySelector('.ide-inbox-item-prompt')?.textContent || '').trim(),
+      prompt: (card?.querySelector('.vs-q-prompt')?.innerText || '').trim(),
+      options: Array.from(card ? card.querySelectorAll('.vs-q-opt-text') : []).map((o) => (o.textContent || '').trim()),
+      styled: card ? card.querySelectorAll('.vs-q-prompt strong, .vs-q-prompt em, .vs-q-opt-text strong, .vs-q-opt-text em, .vs-q-opt-text del').length : -1
+    };
+  })()`);
   // The notifications panel: an approval's entry body is the command, verbatim.
   const notif = await ev(`(() => {
     const key = 'theo_remote_notifications_v1';
@@ -1538,6 +1573,14 @@ async function runExperienceGate(opts = {}) {
         APPROVAL_DETAIL_ONE_LINE.startsWith(verbatim.home.replace(/…$/, '')) &&
         verbatim.home.length > 40,
       `Phase 4: an approval's command must be shown verbatim (card "${verbatim.card}", row "${verbatim.row}", alerts "${verbatim.notif}", home "${verbatim.home}", styled ${verbatim.styled})`
+    );
+    assert.ok(
+      verbatim.perm &&
+        verbatim.perm.row === PERMISSION_PROMPT &&
+        verbatim.perm.prompt === PERMISSION_PROMPT &&
+        verbatim.perm.options.includes(PERMISSION_RULE) &&
+        verbatim.perm.styled === 0,
+      `Phase 4: a tool permission's file and rule must be shown verbatim: ${JSON.stringify(verbatim.perm)}`
     );
     // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
     // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.

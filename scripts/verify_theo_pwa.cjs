@@ -988,7 +988,7 @@ async function main() {
     const chatChipStart = chatJsSrc.indexOf('  function renderFileChipHtml(');
     const chatChipEnd = chatJsSrc.indexOf('\n  function closeInlineImageLightbox(');
     assert.ok(chatChipStart > 0 && chatChipEnd > chatChipStart, 'renderFileChipHtml/formatTurnMarkdown slice must locate inside js/chat.js');
-    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt };';
+    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt, questionTextHtml };';
     const chatVm = {
       S: {
         esc: (s) =>
@@ -1113,12 +1113,13 @@ async function main() {
           (table.match(/<td/g) || []).length === 6,
         `Phase 4 GFM table alignment, escaped pipe and short-row padding, got: ${table}`
       );
-      const inl = F('A **bold *it* bold** and ***both*** and ~~struck~~ and __under__ and _em_ and snake_case_name and [x_y](https://example.com/a_b_c) and C:\\Users\\.theo and 2 * 3 * 4');
+      const inl = F('A **bold *it* bold** and ***both*** and ~~struck~~ and __under line__ and __init__.py and _em_ and snake_case_name and [x_y](https://example.com/a_b_c) and C:\\Users\\.theo and 2 * 3 * 4');
       assert.ok(
         inl.includes('<strong>bold <em>it</em> bold</strong>') &&
           inl.includes('<strong><em>both</em></strong>') &&
           inl.includes('<del>struck</del>') &&
-          inl.includes('<strong>under</strong>') &&
+          inl.includes('<strong>under line</strong>') &&
+          inl.includes('__init__.py') &&
           inl.includes('<em>em</em>') &&
           inl.includes('snake_case_name') &&
           inl.includes('href="https://example.com/a_b_c"') &&
@@ -1215,6 +1216,29 @@ async function main() {
       assert.ok(wideTblOut.length < 2000000 && wideTblOut2.length < 2000000, `Phase 4 table output must stay linear in its text (got ${wideTblOut.length} / ${wideTblOut2.length} chars)`);
       // Round 4: a fence line alone (a thought that ends on one) previews as nothing, not as backticks.
       assert.ok(X('```') === '' && X('```js') === '' && X('~~~') === '', 'Phase 4 excerpt of a bare fence line is empty');
+      // Round 5: a tool permission is drawn verbatim (file, command and rule exactly as they will run); a dunder is
+      // never bold; an excerpt cut never leaves link syntax; a line that only starts with ``` is still text; the
+      // math delimiters are scanned once.
+      const Qv = chatVm.__fmtApi.questionTextHtml;
+      const permPrompt = Qv(true, 'Make this edit to __init__.py?');
+      const permRule = Qv(true, 'Yes, allow rm -rf __pycache__ C:\\_tmp\\* for all projects', true);
+      assert.ok(
+        textOf(permPrompt) === 'Make this edit to __init__.py?' && textOf(permRule) === 'Yes, allow rm -rf __pycache__ C:\\_tmp\\* for all projects' && !/<(?:strong|em|del)\b/.test(permPrompt + permRule),
+        `Phase 4 tool permission text must be verbatim, got: ${permPrompt} | ${permRule}`
+      );
+      assert.ok(Qv(false, '**Pick** one').includes('<strong>Pick</strong>'), 'Phase 4 an ordinary question keeps markdown');
+      assert.ok(F('Edit pkg/__init__.py and __main__ now').includes('__init__.py') && !F('__pycache__ x').includes('<strong>'), 'Phase 4 dunders stay literal');
+      const linkCut = X('Please review the change at [the pull request](https://github.com/example/repo/pull/123456789) when you can, thanks again', { max: 50 });
+      assert.ok(!/\]\(|https?:/.test(textOf(linkCut)), `Phase 4 excerpt cut must not leave link syntax, got: ${linkCut}`);
+      assert.ok(textOf(X('```npm ci``` then run the tests')).includes('then run the tests'), 'Phase 4 excerpt keeps a line that only starts with ```');
+      const tMath = Date.now();
+      F('\\['.repeat(40000));
+      F('\\(a'.repeat(40000));
+      F('\\(a)'.repeat(20000) + '\\)');
+      const tMathMs = Date.now() - tMath;
+      assert.ok(tMathMs < 300, `Phase 4 math delimiters must scan linearly (took ${tMathMs}ms)`);
+      const mathOut = F('Inline \\(x^2\\) and display \\[a+b\\] stay math; \\(a) not\\) math.');
+      assert.ok(mathOut.includes('md-math-inline') && mathOut.includes('md-math-display'), `Phase 4 math still renders, got: ${mathOut}`);
       assert.ok(tLin1Ms < 600, `Phase 4 markdown and highlighting must stay linear on hostile inputs (took ${tLin1Ms}ms)`);
       // Red-team round 1 regressions: a row that starts with inline code or an escape stays in its table; a target
       // still holding a placeholder renders the label only; ** inside a code span survives an excerpt.

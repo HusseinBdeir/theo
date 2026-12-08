@@ -21543,6 +21543,14 @@ ol.md-list {
   overflow-wrap: anywhere;
 }
 
+/* In the Alerts panel a command is never clamped to two lines: every line shows, a long one scrolls in place. */
+.notif-item-sub.approval-verbatim {
+  display: block;
+  -webkit-line-clamp: unset;
+  max-height: 12em;
+  overflow: auto;
+}
+
 /* B9: message actions and timestamps appear on hover or keyboard focus where there is a mouse; on touch they stay.
    Opacity, not display, so the turn never shifts when they appear. */
 @media (hover: hover) and (pointer: fine) {
