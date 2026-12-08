@@ -29392,6 +29392,276 @@ async function main() {
       }
     }
 
+    // Adversarial #77: grouping buttons (owner 2026-12-08). A reply whose "Recommended grouping" line names sessions
+    // gets one button per session under it; a tap opens a new session linked to the reply's family, in its repo and
+    // provider, with those ideas' full text typed in. Nothing is sent. A second tap replaces a draft a button filled;
+    // text the owner typed is kept. A quoted example gets no buttons. Phone: the buttons fit 12..378 px.
+    {
+      const prevState77 = srv.mockStatePayload;
+      const prevThreadHandler77 = srv.mockThreadHandler;
+      const now77 = Date.now();
+      const reply77 = [
+        'Shipped the header fix.',
+        '',
+        '**Suggestions (not built):**',
+        '1. Company buttons show all-time figures in 5 industries. Impact: Moderate. Timing: Now. Build: M (company switch, 5 industries) <img src=x onerror="window.__XSS77=1">',
+        '2. Needs Attention gets cut off. Impact: Moderate. Timing: Now. Build: S (Daily Ops header layout)',
+        '3. Reset space in the top bar. Impact: Low. Timing: Now. Build: S (same header layout)',
+        '4. "Same Day Last Week" preset. Impact: Moderate. Timing: Park. Build: M (date picker)',
+        '',
+        'Recommended grouping: Session A = #2 + #3 (same header, one release). Session B = #1 alone. Park #4.',
+        '',
+        '**Memory (.md):** none'
+      ].join('\n');
+      const quoted77 = ['Here is how a grouping reads:', '', '> 1. a', '> 2. b', '>', '> **Recommended grouping:** Session A = #1 + #2.'].join('\n');
+      const baseRow77 = { provider: 'claude', folder: 'theo', model: 'Claude Opus 4.6', status: 'completed', dot: 'idle', group: 'grp77' };
+      const rows77 = [
+        { ...baseRow77, id: 'g77-root', title: 'Daily Ops plan', open: true, at: now77 - 90000 },
+        { ...baseRow77, id: 'g77-src', title: 'Header fixes', open: true, parentId: 'g77-root', parentUpdatedAt: now77 - 20000, at: now77 - 20000 }
+      ];
+      const thrMap77 = {
+        'g77-root': { id: 'g77-root', provider: 'claude', title: 'Daily Ops plan', model: 'Claude Opus 4.6', messages: [{ id: 'u77-r', role: 'user', text: 'Plan', toolCalls: [] }] },
+        'g77-src': {
+          id: 'g77-src',
+          provider: 'claude',
+          title: 'Header fixes',
+          model: 'Claude Opus 4.6',
+          messages: [
+            { id: 'u77-0', role: 'user', text: 'Explain the grouping line', toolCalls: [] },
+            { id: 'a77-0', role: 'assistant', text: quoted77, toolCalls: [] },
+            { id: 'u77-1', role: 'user', text: 'Fix the header. Recommended grouping: Session A = #1.', toolCalls: [] },
+            { id: 'a77-1', role: 'assistant', text: reply77, toolCalls: [] }
+          ]
+        }
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [{ id: 'grp77', name: 'Daily Ops' }],
+        groupOrder: ['grp77'],
+        rows: rows77,
+        workspaces: [
+          { id: 'w77-isabi', name: 'isabi-app', path: 'C:/x/bhfirms/isabi-app', branch: 'main', dirtyCount: 0 },
+          { id: 'w77-theo', name: 'theo', path: 'C:/x/bhfirms/theo', branch: 'main', dirtyCount: 0 }
+        ],
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap77[sp.get('id')] || null;
+      const waitCond77 = async (expr, label, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`JSON.stringify({ val: document.getElementById('composer-input')?.value || '', bars: document.querySelectorAll('.turn-grouping-bar').length, sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '' })`).catch(() => '');
+        throw new Error(`Adversarial #77 timeout: ${label} ${diag}`);
+      };
+      const openSrc77 = async (label) => {
+        await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
+        await waitCond77(
+          `(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src' && document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`,
+          label
+        );
+      };
+      const expectedA77 = [
+        'Build #2 and #3 from "Header fixes" (Session A of its recommended grouping: same header, one release).',
+        'Build both in this session and release them together.',
+        '',
+        '#2: Needs Attention gets cut off. Impact: Moderate. Timing: Now. Build: S (Daily Ops header layout)',
+        '',
+        '#3: Reset space in the top bar. Impact: Low. Timing: Now. Build: S (same header layout)',
+        '',
+        'Context: [Header fixes](conversation://g77-src)'
+      ].join('\n');
+      const expectedB77 = [
+        'Build #1 from "Header fixes" (Session B of its recommended grouping).',
+        '',
+        '#1: Company buttons show all-time figures in 5 industries. Impact: Moderate. Timing: Now. Build: M (company switch, 5 industries) <img src=x onerror="window.__XSS77=1">',
+        '',
+        'Context: [Header fixes](conversation://g77-src)'
+      ].join('\n');
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'g77-src',
+            openEditorTabs: ['g77-root', 'g77-src'],
+            composerRepoPrefix: 'isabi-app',
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap77)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond77(`Boolean(document.getElementById('mobile-sync-btn')) && Boolean(window.__theoGrouping)`, 'boot + grouping hook');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The line rules: labelled sessions, free-form clauses, phases from a table, examples and prose.
+        const rules77 = await evalJs(`(() => {
+          const G = window.__theoGrouping;
+          const brief = (r) => (r ? r.sessions.map((s) => (s.explicit ? s.label : '(' + s.label + ')') + '=' + s.items.map((i) => i.name).join('+')).join(' | ') : null);
+          const t0 = performance.now();
+          const hostile = brief(G.parse('1. x\\n'.repeat(3000) + 'Recommended grouping: Session A = ' + '#1 + '.repeat(300) + '#2 ' + '('.repeat(2000)))
+            + brief(G.parse('Recommended grouping: ' + 'build 1 and '.repeat(150) + ' '.repeat(50000)));
+          return {
+            freeForm: brief(G.parse('1. a\\n2. b\\n3. c\\n4. d\\n\\nRecommended grouping: build 1 and 2 together. Do 3 alone. Give #4 to the date-picker session.')),
+            separately: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping: build #1 and #2 separately.')),
+            phases: brief(G.parse('| # | Phase | Model |\\n|---|---|---|\\n| 0 | Measure | Carbon high |\\n| 1 | Label | Opus xhigh |\\n\\nRecommended grouping: Session A = Phase 0 alone (Carbon high). Session B = Phase 1.')),
+            nextLines: brief(G.parse('1. a\\n2. b\\n\\n**Recommended grouping:**\\n- Session A = #1\\n- Session B = #2 (own file)')),
+            missing: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping: Session A = #1 + #5. Session B = #2.')),
+            counts: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping: run 2 suites first.')),
+            quoted: brief(G.parse(${JSON.stringify(quoted77)})),
+            code: brief(G.parse('1. a\\n2. b\\n\`\`\`\\nRecommended grouping: Session A = #1 + #2\\n\`\`\`')),
+            prose: brief(G.parse('1. a\\n2. b\\n\\nRecommended grouping is a new line.')),
+            hostile,
+            ms: performance.now() - t0
+          };
+        })()`);
+        assert.strictEqual(rules77.freeForm, '(A)=#1+#2 | (B)=#3', JSON.stringify(rules77));
+        assert.strictEqual(rules77.separately, '(A)=#1 | (B)=#2', JSON.stringify(rules77));
+        assert.strictEqual(rules77.phases, 'A=Phase 0 | B=Phase 1', JSON.stringify(rules77));
+        assert.strictEqual(rules77.nextLines, 'A=#1 | B=#2', JSON.stringify(rules77));
+        assert.strictEqual(rules77.missing, 'B=#2', 'a session naming an idea the reply does not hold gets no button');
+        assert.strictEqual(rules77.counts, null, '"run 2 suites" is a count, not an idea');
+        assert.strictEqual(rules77.quoted, null, 'a grouping line in a quote is an example');
+        assert.strictEqual(rules77.code, null, 'a grouping line in a code block is an example');
+        assert.strictEqual(rules77.prose, null, 'without a colon the line is prose');
+        assert.ok(rules77.ms < 300, `hostile grouping text must stay linear: ${rules77.ms} ms`);
+
+        // 2. The reply shows one bar with two buttons; the quoted example and the user's own text show none.
+        await waitCond77(`document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`, 'grouping buttons under the reply');
+        const bar77 = await evalJs(`(() => {
+          const bars = document.querySelectorAll('#chat-stream .turn-grouping-bar');
+          const btns = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn'));
+          return {
+            bars: bars.length,
+            turn: bars[0]?.getAttribute('data-grouping-turn') || '',
+            labels: btns.map((b) => (b.textContent || '').trim()),
+            aria: btns[0]?.getAttribute('aria-label') || '',
+            title: btns.some((b) => b.hasAttribute('title')),
+            xss: Boolean(window.__XSS77)
+          };
+        })()`);
+        assert.deepStrictEqual(
+          bar77,
+          {
+            bars: 1,
+            turn: 'a77-1',
+            labels: ['Session A · #2 + #3', 'Session B · #1'],
+            aria: 'Open a new linked session to build #2 and #3, with the text typed in',
+            title: false,
+            xss: false
+          },
+          JSON.stringify(bar77)
+        );
+
+        // 3. Session A: a new Claude session linked to the family root, in the source's repo and group, with A's ideas
+        //    typed in. Nothing is sent.
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`(document.getElementById('composer-input')?.value || '').startsWith('Build #2 and #3')`, 'Session A fill');
+        const a77 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const store = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return {
+            val: document.getElementById('composer-input')?.value || '',
+            stored: store?.items?.['__new__']?.text || '',
+            sel: p.selectedThreadId,
+            mode: p.composerMode,
+            parent: p.newSessionParentId,
+            group: p.newSessionGroupId,
+            repo: p.composerRepoPrefix,
+            cmd: window.__theoLastQuarantinedCmd || null,
+            xss: Boolean(window.__XSS77)
+          };
+        })()`);
+        assert.strictEqual(a77.val, expectedA77, JSON.stringify(a77.val));
+        assert.deepStrictEqual(
+          { stored: a77.stored === expectedA77, sel: a77.sel, mode: a77.mode, parent: a77.parent, group: a77.group, repo: a77.repo, cmd: a77.cmd, xss: a77.xss },
+          { stored: true, sel: '__new__', mode: 'new-claude', parent: 'g77-root', group: 'grp77', repo: 'theo', cmd: null, xss: false },
+          JSON.stringify(a77)
+        );
+
+        // 4. Back in the source, Session B: the draft a button filled is replaced, not added to.
+        await openSrc77('source again for Session B');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[1]?.click(); return true; })()`);
+        await waitCond77(`(document.getElementById('composer-input')?.value || '').startsWith('Build #1 from')`, 'Session B fill');
+        const b77 = await evalJs(`document.getElementById('composer-input')?.value || ''`);
+        assert.strictEqual(b77, expectedB77, JSON.stringify(b77));
+
+        // 5. Text the owner typed in the new-session draft is kept; the ideas go below it. A second tap adds nothing.
+        await evalJs(`(() => {
+          const i = document.getElementById('composer-input');
+          i.value = 'My own note';
+          i.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 500));
+        await openSrc77('source again for the owner-text case');
+        await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`(document.getElementById('composer-input')?.value || '').includes('Build #2 and #3')`, 'fill below owner text');
+        await openSrc77('source again for the double tap');
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+        await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === '__new__'`, 'double tap new draft');
+        const own77 = await evalJs(`({ val: document.getElementById('composer-input')?.value || '', cmd: window.__theoLastQuarantinedCmd || null })`);
+        assert.strictEqual(own77.val, `My own note\n\n${expectedA77}`, JSON.stringify(own77));
+        assert.strictEqual(own77.cmd, null, 'a grouping button never sends');
+
+        // 6. Phone: the bar wraps inside the 12..378 px column with no sideways overflow.
+        await openSrc77('source for the phone check');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await waitCond77(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).some((b) => b.getClientRects().length > 0)`, 'phone buttons');
+        const mob77 = await evalJs(`(() => {
+          const rects = Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).filter((b) => b.getClientRects().length > 0).map((b) => b.getBoundingClientRect());
+          return {
+            n: rects.length,
+            left: Math.min(...rects.map((r) => r.left)),
+            right: Math.max(...rects.map((r) => r.right)),
+            height: Math.min(...rects.map((r) => r.height)),
+            coarse: Boolean(window.matchMedia('(pointer: coarse)').matches),
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mob77.n === 2 && mob77.left >= 12 && mob77.right <= 378 && !mob77.overflow, `phone grouping bar bounds: ${JSON.stringify(mob77)}`);
+        assert.ok(!mob77.coarse || mob77.height >= 30, `touch target: ${JSON.stringify(mob77)}`);
+        if (process.env.THEO_GROUPING_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_GROUPING_SHOT_DIR, { recursive: true });
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotMob77 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-buttons-phone.png'), Buffer.from(shotMob77.data, 'base64'));
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+          await waitCond77(`Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).some((b) => b.getClientRects().length > 0)`, 'desktop buttons for the shot');
+          await evalJs(`(() => { document.querySelector('#chat-stream .turn-grouping-bar')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shotDesk77 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-buttons-desktop.png'), Buffer.from(shotDesk77.data, 'base64'));
+        }
+
+        console.log('[PASS] Adversarial #77: Grouping buttons (one per "Recommended grouping" session, examples and prose skipped, linked new session in the source repo/group/provider with the ideas typed in, never sent, button fill replaced, owner text kept, phone 12..378 px, linear on hostile text) verified');
+      } finally {
+        srv.mockStatePayload = prevState77;
+        srv.mockThreadHandler = prevThreadHandler77;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

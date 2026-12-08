@@ -20710,6 +20710,75 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
 }
 /* END UPGRADE PLAN PHASE 2 */
 
+/* Grouping buttons: one per session a reply's "Recommended grouping" line asks for (js/chat.js
+   renderGroupingBarHtml). A tap opens a linked session with those ideas typed in; nothing is sent. */
+.turn-grouping-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.turn-grouping-kicker {
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.turn-grouping-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.turn-grouping-ico {
+  flex-shrink: 0;
+  color: var(--brass);
+}
+
+.turn-grouping-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-grouping-btn:focus-visible {
+  outline: 2px solid var(--steel);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .turn-grouping-btn:hover {
+    background: var(--chip-hover-bg);
+    border-color: color-mix(in srgb, var(--brass) 55%, transparent);
+    color: var(--text-heading);
+  }
+}
+
+@media (pointer: coarse) {
+  .turn-grouping-btn {
+    height: 30px;
+  }
+}
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

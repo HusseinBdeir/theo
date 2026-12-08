@@ -8,6 +8,8 @@
   const copyableTurnTextByKey = new Map();
   const copyableUserPromptByKey = new Map();
   const editableUserTurnByKey = new Map();
+  // Grouping buttons, rebuilt by every chat render: button key -> { sourceId, provider, session }.
+  const groupingStartByKey = new Map();
   const inFlightEditThreadIds = new Set();
   let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
@@ -3256,6 +3258,7 @@
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
       editableUserTurnByKey.clear();
+      groupingStartByKey.clear();
       hasUnseenOffscreenStream = false;
       const grpObj = S.prefs.newSessionGroupId
         ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
@@ -3352,6 +3355,7 @@
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
       editableUserTurnByKey.clear();
+      groupingStartByKey.clear();
       hasUnseenOffscreenStream = false;
       streamEl.innerHTML = `
         <div class="turn-bubble">
@@ -3379,6 +3383,7 @@
       copyableTurnTextByKey.clear();
       copyableUserPromptByKey.clear();
       editableUserTurnByKey.clear();
+      groupingStartByKey.clear();
       const userTurnMetaByIdx = new Map();
       let runningUserOrd = 0;
       for (let i = 0; i < messages.length; i += 1) {
@@ -3815,6 +3820,11 @@
             : cleanedText
               ? `<div class="turn-text md-rich">${formatTurnMarkdown(cleanedText)}</div>`
               : '';
+          // Grouping buttons: one per session the reply's "Recommended grouping" line asks for (finished replies only).
+          const groupingBarHtml =
+            !isLiveStreamingTurn && cleanedText
+              ? renderGroupingBarHtml(cleanedText, turnIdKey, S.prefs.selectedThreadId, provKey)
+              : '';
           const rawCopySource =
             m.finalReplyText && String(m.finalReplyText).trim()
               ? resolveQuestionsForTurn({ ...m, text: m.finalReplyText }, effectiveTurnApproval).cleanedText || cleanedText
@@ -3842,6 +3852,7 @@
               ${subagentsHtml}
               ${toolsHtml}
               ${streamTextHtml}
+              ${groupingBarHtml}
               ${artifactsHtml}
               ${questionCardHtml}
               ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
@@ -9663,6 +9674,531 @@
     return true;
   }
 
+  // Grouping buttons (owner 2026-12-08, idea backlog "one tap to start a grouping"). Hard Rule 18 handoffs close
+  // with one line such as "Recommended grouping: Session A = #2 + #3 (same header, one release). Session B = #1
+  // alone. Park #4." Each session in that line becomes a button under the reply. A tap opens a new session linked to
+  // the one the reply is in (its family, group, provider and repo) with the full text of those ideas typed in, so a
+  // grouping becomes a build without copying text between sessions. The tap is the owner's yes for those ideas (Hard
+  // Rule 18), and the draft is never sent by itself. Fixed line rules over the reply's own text, no model call (Hard
+  // Rule 15). A session gets a button only when every idea it names is found in the reply; a grouping line inside a
+  // quote or a code block is an example and gets none. Every regex fed reply text is anchored or bounded (linear).
+  const GROUPING_TEXT_MAX = 60000;
+  const GROUPING_LINE_MAX = 1200;
+  const GROUPING_BODY_MAX = 1600;
+  const GROUPING_MAX_SESSIONS = 6;
+  const GROUPING_MAX_REFS = 8;
+  const GROUPING_ITEM_MAX_CHARS = 1500;
+  const GROUPING_ITEM_MAX_LINES = 14;
+  const GROUPING_SCAN_BACK = 400;
+  const GROUPING_PARSE_CACHE_MAX = 40;
+  const GROUPING_RECENT_FILLS_MAX = 12;
+  const groupingParseCache = new Map();
+  // Drafts this page filled from a grouping button: a second tap replaces such a draft instead of adding to it.
+  const recentGroupingFills = [];
+  // "Session A = ...", "Session 2: ...", "Batch B - ..." (the separator is required: "in one session" is prose).
+  const GROUPING_LABEL_RE = /\b(?:[Ss]ession|[Bb]atch) ([A-H]|[1-9])\b ?(?:=|:|[–—]|-(?= ))/g;
+  const GROUPING_UNIT_RE =
+    /\b([Pp]hase|[Ww]ave|[Ss]tage|[Mm]ilestone|[Ss]print)s? ((?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H])(?: ?(?:\+|,|&|and) ?(?:\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H]))*)(?![\w.])/g;
+  const GROUPING_UNIT_ID_RE = /\d{1,2}(?:\.\d{1,2})?[a-z]?|[A-H]/g;
+  const GROUPING_HASH_RE = /(?:^|[^\w&])#(\d{1,2})(?!\w|\.\d)/g;
+  // A bare number counts only at the start of a clause or after a build verb or an idea word: "build 1 and 2
+  // together", "Do 2 now", "ideas 1 + 3". A unit after it ("run 2 suites", "3 hours") makes it a count.
+  const GROUPING_RUN_RE =
+    /(?:^|\b(?:[Bb]uild|[Dd]o|[Ss]hip|[Tt]ake|[Rr]un|[Ss]tart|[Ff]old|[Tt]hen|[Ii]deas?|[Ss]uggestions?|[Ii]mprovements?|[Rr]ecommendations?|[Ii]tems?|[Pp]oints?|[Nn]umbers?|[Ff]ix(?:es)?) )(#?\d{1,2}(?: ?(?:\+|,|&|and|with) ?#?\d{1,2})*)(?![\w%:/]|\.\d)(?! ?(?:h|hrs?|hours?|mins?|minutes?|days?|weeks?|x|files?|sessions?|releases?|times?|lines?|steps?|suites?|checks?|tests?|kb|mb)\b)/g;
+  // Clauses of a free-form grouping line that start nothing: parked, skipped, or handed to a session already running.
+  const GROUPING_SKIP_RE =
+    /\b(?:park(?:ed|s|ing)?|skip(?:ped|s)?|drop(?:ped|s)?|defer(?:red|s)?|declin\w*|hold off|leaves?|stays?|not now|no need|won['’]?t|don['’]?t|later)\b/i;
+  const GROUPING_HANDOFF_RE =
+    /\b(?:give|hand|pass|send|assign|move)\b[^.;]{0,80}?\bto (?:the |that |its |another |an? )?[\w-]{0,40} ?(?:session|chat|thread)\b|\b(?:owned|taken|handled) by\b|\bbelongs? (?:to|in)\b/i;
+  const GROUPING_SPLIT_RE = /\b(?:separate(?:ly)?|individually|one (?:session )?each|each (?:alone|on its own|in its own))\b/i;
+  // "1. text", "- 2) text", "**3.** text", "**4. Title** text" (number, then its text; a bold that opens before
+  // the number and closes after the title is kept whole).
+  const GROUPING_ITEM_RE = /^(?:[-*+] )?(\*\*|__)?(\d{1,2})[.)](\*\*|__)? (.*)$/;
+  const GROUPING_LABELLED_RE =
+    /^(?:[-*+] )?(\*\*|__)?(?:#|(?:[Ii]dea|[Ss]uggestion|[Ii]mprovement|[Rr]ecommendation|[Ii]tem|[Oo]ption|[Ff]ix) #?)(\d{1,2})(?![\w.])(\*\*|__)? ?([:)–—-]|\.(?= ))? ?(?:\*\*|__)? ?(.*)$/;
+  const GROUPING_HEADING_RE = /^(#{1,6}) /;
+
+  // The reply's lines: fenced code and over-long lines are blanked, quote markers stripped and noted, whitespace
+  // runs collapsed; `indent` is the line's own indent after the quote markers.
+  function groupingLines(text) {
+    const out = [];
+    let fence = '';
+    const src = String(text || '').slice(0, GROUPING_TEXT_MAX).replace(/\r\n?/g, '\n');
+    for (const raw of src.split('\n')) {
+      const fm = raw.match(/^ {0,3}(?:> ?){0,8}(```|~~~)/);
+      if (fm) {
+        if (!fence) fence = fm[1];
+        else if (fm[1] === fence) fence = '';
+        out.push({ text: '', code: true, quoted: false, indent: 0 });
+        continue;
+      }
+      if (fence || raw.length > GROUPING_LINE_MAX) {
+        out.push({ text: '', code: true, quoted: false, indent: 0 });
+        continue;
+      }
+      let s = raw;
+      let quoted = false;
+      for (let k = 0; k < 8; k += 1) {
+        const qm = s.match(/^ {0,3}> ?/);
+        if (!qm) break;
+        s = s.slice(qm[0].length);
+        quoted = true;
+      }
+      const indent = (s.match(/^[ \t]*/) || [''])[0].replace(/\t/g, '    ').length;
+      out.push({ text: s.trim().replace(/\s+/g, ' '), code: false, quoted, indent });
+    }
+    return out;
+  }
+
+  // "Recommended grouping: ...", "**Recommended grouping:** ...", "### Recommended grouping" (sessions on the next
+  // lines). Returns the text after the colon ('' when the sessions follow), or null. Without a colon the line is
+  // prose ("Recommended grouping is ...") unless it is a heading or a bold title on its own.
+  function groupingHeadBody(t) {
+    let s = String(t || '');
+    const isHeading = GROUPING_HEADING_RE.test(s);
+    s = s.replace(/^(?:#{1,6} |[-*+] )/, '').replace(/^(?:\*\*|__)/, '');
+    if (!/^recommended grouping\b/i.test(s)) return null;
+    s = s.slice('recommended grouping'.length).replace(/^ ?\([^()]{0,60}\)/, '');
+    const m = s.match(/^(\*\*|__)?( ?:)?(\*\*|__)? ?/);
+    const rest = s.slice(m ? m[0].length : 0);
+    if (m && m[2]) return rest;
+    return !rest && (isHeading || (m && (m[1] || m[3]))) ? '' : null;
+  }
+
+  // Where the first top-level clause from `from` ends: a full stop before a space, a semicolon or a line break,
+  // never inside brackets ("(both daily_ops.css, S + S)").
+  function groupingClauseEnd(s, from) {
+    let depth = 0;
+    for (let i = from; i < s.length; i += 1) {
+      const c = s[i];
+      if (c === '(') depth += 1;
+      else if (c === ')') depth = Math.max(0, depth - 1);
+      else if (c === '\n') return i;
+      else if (depth === 0 && (c === ';' || (c === '.' && (i + 1 >= s.length || s[i + 1] === ' ')))) return i;
+    }
+    return s.length;
+  }
+
+  function groupingSplitParens(seg) {
+    let depth = 0;
+    let outside = '';
+    let cur = '';
+    const notes = [];
+    for (const c of String(seg || '')) {
+      if (c === '(') {
+        if (depth > 0) cur += c;
+        else cur = '';
+        depth += 1;
+      } else if (c === ')' && depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          if (cur.trim()) notes.push(cur.trim());
+        } else {
+          cur += c;
+        }
+      } else if (depth > 0) {
+        cur += c;
+      } else {
+        outside += c;
+      }
+    }
+    return { outside: outside.replace(/\s+/g, ' ').trim(), notes };
+  }
+
+  // The ideas a clause names, in the order it names them: "#2", "Idea 3", "Phase 0" / "Phases 1 and 2", or a bare
+  // run after a build verb. `hashOnly` reads bracketed notes, where only "#N" names an idea ("S + S, 6 industries").
+  function groupingRefs(s, hashOnly = false) {
+    const text = String(s || '');
+    const found = [];
+    const seen = new Set();
+    const add = (kind, label, id, at) => {
+      const key = `${kind}:${label.toLowerCase()}:${id}`;
+      if (seen.has(key) || (kind === 'item' && Number(id) < 1)) return;
+      seen.add(key);
+      found.push({ kind, label, id, at });
+    };
+    for (const m of text.matchAll(GROUPING_HASH_RE)) add('item', '#', String(Number(m[1])), m.index);
+    if (!hashOnly) {
+      for (const m of text.matchAll(GROUPING_UNIT_RE)) {
+        const label = m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
+        const base = m.index + m[0].indexOf(m[2]);
+        for (const idm of m[2].matchAll(GROUPING_UNIT_ID_RE)) add('unit', label, idm[0], base + idm.index);
+      }
+      for (const m of text.matchAll(GROUPING_RUN_RE)) {
+        const base = m.index + m[0].indexOf(m[1]);
+        for (const d of m[1].matchAll(/\d{1,2}/g)) add('item', '#', String(Number(d[0])), base + d.index);
+      }
+    }
+    return found.sort((a, b) => a.at - b.at).slice(0, GROUPING_MAX_REFS);
+  }
+
+  function groupingClauseRefs(seg) {
+    const { outside, notes } = groupingSplitParens(seg);
+    let refs = groupingRefs(outside);
+    if (!refs.length) refs = groupingRefs(notes.join(' '), true);
+    return { refs, outside, notes };
+  }
+
+  // The sessions a grouping line asks for. Labelled form first ("Session A = #2 + #3 (note). Session B = #1"); text
+  // outside a labelled session ("Park #4.") starts nothing. A line without labels is read clause by clause ("build
+  // 1 and 2 together; do 3 alone"), skipping parked or handed-off clauses; those sessions are lettered in order.
+  function groupingSessionsFromBody(body) {
+    const plain = String(body || '').replace(/\*\*|__|`/g, '');
+    const out = [];
+    const labels = Array.from(plain.matchAll(GROUPING_LABEL_RE));
+    if (labels.length) {
+      labels.forEach((m, k) => {
+        const start = m.index + m[0].length;
+        const nextAt = k + 1 < labels.length ? labels[k + 1].index : plain.length;
+        const end = Math.min(nextAt, groupingClauseEnd(plain, start));
+        const { refs, notes } = groupingClauseRefs(plain.slice(start, end));
+        if (refs.length) out.push({ label: m[1].toUpperCase(), explicit: true, refs, note: notes.join('; ') });
+      });
+    } else {
+      let pos = 0;
+      while (pos < plain.length && out.length < GROUPING_MAX_SESSIONS * 2) {
+        const end = groupingClauseEnd(plain, pos);
+        const clause = plain.slice(pos, end).trim();
+        pos = end + 1;
+        if (!clause || GROUPING_SKIP_RE.test(clause) || GROUPING_HANDOFF_RE.test(clause)) continue;
+        const { refs, outside, notes } = groupingClauseRefs(clause);
+        if (!refs.length) continue;
+        if (refs.length > 1 && GROUPING_SPLIT_RE.test(outside) && !/\btogether\b/i.test(outside)) {
+          for (const r of refs) out.push({ explicit: false, refs: [r], note: '' });
+        } else {
+          out.push({ explicit: false, refs, note: notes.join('; ') || outside });
+        }
+      }
+    }
+    const kept = [];
+    const seenLabels = new Set();
+    const seenRefs = new Set();
+    for (const sess of out) {
+      const sig = sess.refs.map((r) => `${r.kind}:${r.label}:${r.id}`).join('|');
+      if (seenRefs.has(sig) || (sess.explicit && seenLabels.has(sess.label))) continue;
+      seenRefs.add(sig);
+      if (sess.explicit) seenLabels.add(sess.label);
+      kept.push(sess);
+      if (kept.length >= GROUPING_MAX_SESSIONS) break;
+    }
+    kept.forEach((sess, i) => {
+      if (!sess.explicit) sess.label = String.fromCharCode(65 + i);
+    });
+    return kept;
+  }
+
+  // The numbered list nearest above the grouping line, read upwards from its last item to 1. A shallower item
+  // above a nested list is the list that one hangs from; another list or a heading above ends it.
+  function groupingNumberedList(lines, before) {
+    const found = new Map();
+    let indent = -1;
+    let expect = 0;
+    let done = false;
+    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text) continue;
+      if (GROUPING_HEADING_RE.test(ln.text)) {
+        if (indent >= 0) break;
+        continue;
+      }
+      const m = ln.text.match(GROUPING_ITEM_RE);
+      if (!m) continue;
+      const num = Number(m[2]);
+      if (indent < 0 || ln.indent < indent - 1) {
+        indent = ln.indent;
+        found.clear();
+        expect = num;
+        done = false;
+      } else if (ln.indent > indent + 1) {
+        continue;
+      }
+      if (done || num !== expect) break;
+      found.set(num, i);
+      expect = num - 1;
+      if (expect < 1) done = true;
+    }
+    return { found, indent };
+  }
+
+  // A list-style entry's own text plus the lines that continue it: deeper lines, and lines that follow it directly.
+  // A blank line followed by a line no deeper than the entry, the next entry, a heading or `stopAt` ends it.
+  function groupingCollect(lines, at, first, baseIndent, stopAt) {
+    const parts = first ? [first] : [];
+    let chars = first.length;
+    let blank = false;
+    for (let i = at + 1; i < stopAt && parts.length < GROUPING_ITEM_MAX_LINES; i += 1) {
+      const ln = lines[i];
+      if (ln.code) break;
+      if (!ln.text) {
+        blank = true;
+        continue;
+      }
+      if (GROUPING_HEADING_RE.test(ln.text) || groupingHeadBody(ln.text) !== null) break;
+      if (ln.indent <= baseIndent + 1 && (GROUPING_ITEM_RE.test(ln.text) || GROUPING_LABELLED_RE.test(ln.text))) break;
+      if (blank && ln.indent <= baseIndent + 1) break;
+      parts.push(ln.text);
+      chars += ln.text.length;
+      blank = false;
+      if (chars > GROUPING_ITEM_MAX_CHARS) break;
+    }
+    return groupingClip(parts.join('\n'));
+  }
+
+  // A heading's own title plus its section, up to the next heading of the same or a higher level.
+  function groupingSection(lines, at, first, level, stopAt) {
+    const parts = first ? [first] : [];
+    let chars = first.length;
+    let blank = false;
+    for (let i = at + 1; i < stopAt && parts.length < GROUPING_ITEM_MAX_LINES; i += 1) {
+      const ln = lines[i];
+      if (ln.code) continue;
+      if (!ln.text) {
+        blank = parts.length > 0;
+        continue;
+      }
+      const hm = ln.text.match(GROUPING_HEADING_RE);
+      if ((hm && hm[1].length <= level) || groupingHeadBody(ln.text) !== null) break;
+      parts.push(blank ? `\n${ln.text}` : ln.text);
+      chars += ln.text.length;
+      blank = false;
+      if (chars > GROUPING_ITEM_MAX_CHARS) break;
+    }
+    return groupingClip(parts.join('\n'));
+  }
+
+  function groupingClip(s) {
+    const t = String(s || '').trim();
+    return t.length > GROUPING_ITEM_MAX_CHARS ? `${t.slice(0, GROUPING_ITEM_MAX_CHARS).trimEnd()}…` : t;
+  }
+
+  // "Idea 2: ...", "#2: ...", "**#2** ..." above the grouping line (the nearest one wins).
+  function groupingLabelledText(lines, before, n) {
+    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text) continue;
+      const m = ln.text.match(GROUPING_LABELLED_RE);
+      if (!m || Number(m[2]) !== n) continue;
+      const bold = Boolean(m[1] && m[3]);
+      if (!m[4] && !bold) continue;
+      const text = groupingCollect(lines, i, m[5] || '', ln.indent, before);
+      if (text) return text;
+    }
+    return '';
+  }
+
+  // A table row whose first cell names the idea or unit. Bare numbers count only in a table whose header names
+  // what the rows are ("| # | Phase | Model |").
+  function groupingTableText(lines, before, cellTest, headerRe) {
+    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text.startsWith('|')) continue;
+      const cells = ln.text.replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\*\*|__|`/g, '').trim());
+      const firstCell = cells[0] || '';
+      if (!cellTest(firstCell)) continue;
+      let top = i;
+      while (top > 0 && !lines[top - 1].code && lines[top - 1].text.startsWith('|')) top -= 1;
+      if (top === i) continue;
+      const header = lines[top].text;
+      if (!headerRe.test(header) && !/[a-z]/i.test(firstCell)) continue;
+      const rest = cells.slice(1).filter((c) => c && !/^:?-{2,}:?$/.test(c));
+      if (rest.length) return groupingClip(rest.join(' · '));
+    }
+    return '';
+  }
+
+  // "## Phase 2: Billing" (its section), "- **Phase 2:** ..." or "Phase 2: ..." (with what continues it). Prose
+  // that only mentions the unit ("Phase 1 shipped as v150") is not its text: a heading or a separator is needed.
+  function groupingUnitText(lines, before, ref) {
+    const id = ref.id.replace(/\./g, '\\.');
+    const re = new RegExp(
+      `^(#{1,6} )?(?:[-*+] |\\d{1,2}[.)] )?(?:\\*\\*|__)?${ref.label} ${id}(?![\\w.])(\\*\\*|__)? ?([:)–—-]|\\.(?= ))? ?(?:\\*\\*|__)? ?(.*)$`,
+      'i'
+    );
+    for (let i = before - 1; i >= Math.max(0, before - GROUPING_SCAN_BACK); i -= 1) {
+      const ln = lines[i];
+      if (ln.code || !ln.text) continue;
+      const m = ln.text.match(re);
+      if (!m || (!m[1] && !m[3] && !m[2])) continue;
+      const text = m[1]
+        ? groupingSection(lines, i, m[4] || '', m[1].trim().length, before)
+        : groupingCollect(lines, i, m[4] || '', ln.indent, before);
+      if (text) return text;
+    }
+    return groupingTableText(
+      lines,
+      before,
+      (c) => c === ref.id || c.toLowerCase() === `${ref.label} ${ref.id}`.toLowerCase(),
+      new RegExp(`\\b${ref.label}s?\\b`, 'i')
+    );
+  }
+
+  function groupingRefText(lines, at, ref, list) {
+    if (ref.kind === 'unit') return groupingUnitText(lines, at, ref);
+    const n = Number(ref.id);
+    if (list.found.has(n)) {
+      const i = list.found.get(n);
+      const m = lines[i].text.match(GROUPING_ITEM_RE);
+      const first = m ? `${m[1] && !m[3] ? m[1] : ''}${m[4]}` : lines[i].text;
+      const text = groupingCollect(lines, i, first, list.indent, at);
+      if (text) return text;
+    }
+    return (
+      groupingLabelledText(lines, at, n) ||
+      groupingTableText(
+        lines,
+        at,
+        (c) => c === String(n) || c === `#${n}`,
+        /\b(?:ideas?|suggestions?|improvements?|recommendations?)\b|\|\s*#\s*\|/i
+      )
+    );
+  }
+
+  function parseRecommendedGroupingUncached(src) {
+    const lines = groupingLines(src);
+    let at = -1;
+    let body = null;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const ln = lines[i];
+      if (ln.code || ln.quoted || !ln.text) continue;
+      const b = groupingHeadBody(ln.text);
+      if (b !== null) {
+        at = i;
+        body = b;
+        break;
+      }
+    }
+    if (at < 0) return null;
+    if (!body) {
+      const more = [];
+      for (let i = at + 1; i < lines.length && more.length < 8; i += 1) {
+        const ln = lines[i];
+        if (ln.code || GROUPING_HEADING_RE.test(ln.text)) break;
+        if (!ln.text) {
+          if (more.length) break;
+          continue;
+        }
+        more.push(ln.text.replace(/^(?:[-*+] |\d{1,2}[.)] )/, ''));
+      }
+      body = more.join('\n');
+    }
+    const plan = groupingSessionsFromBody(String(body || '').slice(0, GROUPING_BODY_MAX));
+    if (!plan.length) return null;
+    const list = groupingNumberedList(lines, at);
+    const sessions = [];
+    for (const sess of plan) {
+      const items = [];
+      for (const ref of sess.refs) {
+        const text = groupingRefText(lines, at, ref, list);
+        if (!text) break;
+        items.push({ kind: ref.kind, name: ref.kind === 'unit' ? `${ref.label} ${ref.id}` : `#${ref.id}`, text });
+      }
+      if (items.length && items.length === sess.refs.length) {
+        sessions.push({ label: sess.label, explicit: sess.explicit, note: sess.note, items });
+      }
+    }
+    return sessions.length ? { at, sessions } : null;
+  }
+
+  function parseRecommendedGrouping(text) {
+    const src = String(text || '');
+    if (!src || !/recommended grouping/i.test(src)) return null;
+    if (groupingParseCache.has(src)) return groupingParseCache.get(src);
+    const result = parseRecommendedGroupingUncached(src);
+    groupingParseCache.set(src, result);
+    while (groupingParseCache.size > GROUPING_PARSE_CACHE_MAX) {
+      groupingParseCache.delete(groupingParseCache.keys().next().value);
+    }
+    return result;
+  }
+
+  function groupingJoinNames(names) {
+    if (names.length <= 1) return names[0] || '';
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  // The draft a button writes. Each idea's own words, where they came from, and THEO's Context line.
+  function buildGroupingPrompt({ label, explicit, note, items, sourceTitle, sourceId }) {
+    const list = Array.isArray(items) ? items : [];
+    const names = list.map((it) => it.name);
+    const allUnits = list.length > 0 && list.every((it) => it.kind === 'unit');
+    const title = String(sourceTitle || 'Session').replace(/["[\]]/g, '').replace(/\s+/g, ' ').trim() || 'Session';
+    const cleanNote = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const where = explicit
+      ? `Session ${label} of its recommended grouping${cleanNote ? `: ${cleanNote}` : ''}`
+      : `from its recommended grouping${cleanNote ? `: ${cleanNote}` : ''}`;
+    const head = `${allUnits ? 'Run' : 'Build'} ${groupingJoinNames(names)} from "${title}" (${where}).`;
+    const together =
+      list.length > 1 && !allUnits
+        ? `\n${list.length === 2 ? 'Build both' : 'Build them'} in this session and release them together.`
+        : '';
+    const body = list.map((it) => `${it.name}: ${it.text}`).join('\n\n');
+    const ctx = sourceId ? `\n\nContext: [${title}](conversation://${sourceId})` : '';
+    return `${head}${together}\n\n${body}${ctx}`;
+  }
+
+  // The repo the source session ran in, as the composer's repo picker names it (its folder label is the last part
+  // of its working folder). A workspace on the same PC wins; none found leaves the picker as it is.
+  function groupingRepoForRow(row) {
+    const folder = String(row?.folder || '').trim();
+    if (!folder || /^(?:workspace|no workspace|claude desktop)$/i.test(folder)) return '';
+    const want = folder.toLowerCase();
+    const list = (Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : []).filter(Boolean);
+    const matches = (w) => {
+      const base = String(w.path || '').split(/[\\/]/).filter(Boolean).pop() || '';
+      return [w.name, w.id, base].some((v) => String(v || '').trim().toLowerCase() === want);
+    };
+    const hit =
+      list.find((w) => row?.deviceId && w.deviceId === row.deviceId && matches(w)) || list.find((w) => matches(w));
+    return hit ? String(hit.name || hit.id || '').trim() : '';
+  }
+
+  const GROUPING_PLUS_SVG =
+    '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+
+  // The row of buttons under a finished reply that ends with a grouping line, or ''.
+  function renderGroupingBarHtml(text, turnKey, sourceId, provider) {
+    const sid = String(sourceId || '').trim();
+    if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-new-')) return '';
+    const parsed = parseRecommendedGrouping(text);
+    if (!parsed) return '';
+    const btns = parsed.sessions.map((sess) => {
+      const key = `${turnKey}|${sess.label}`;
+      groupingStartByKey.set(key, { sourceId: sid, provider, session: sess });
+      const refs = sess.items.map((it) => it.name).join(' + ');
+      const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
+      const aria = `Open a new linked session to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(sess.items.map((it) => it.name))}, with the text typed in`;
+      return `<button type="button" class="turn-grouping-btn" data-grouping-start="${S.esc(key)}" data-micro-tip="New linked session with this text typed in" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
+    });
+    return `<div class="turn-grouping-bar" data-grouping-turn="${S.esc(turnKey)}"><span class="turn-grouping-kicker">New session</span>${btns.join('')}</div>`;
+  }
+
+  function startGroupingSession(key) {
+    const entry = groupingStartByKey.get(String(key || ''));
+    if (!entry || S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const srcRow = rows.find((r) => r && r.id === entry.sourceId) || null;
+    const title = srcRow?.title || S.threadsCache?.[entry.sourceId]?.title || 'Session';
+    const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle: title, sourceId: entry.sourceId });
+    const prov = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
+    // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
+    const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
+    const opts = { parentId: rootId };
+    const repo = groupingRepoForRow(srcRow);
+    if (repo) opts.repoPrefix = repo;
+    S.enterNewSessionMode(prov, opts);
+    const inp = S.$('composer-input');
+    if (!inp) return false;
+    // The new-session box may hold a draft: one this page filled from a grouping button is replaced (a second tap
+    // means the owner chose another session), anything else is kept and the ideas go below it.
+    const cur = String(inp.value || '').trim();
+    if (cur && recentGroupingFills.includes(cur)) inp.value = '';
+    const filled = insertComposerPrefill(prompt);
+    recentGroupingFills.push(prompt.trim());
+    while (recentGroupingFills.length > GROUPING_RECENT_FILLS_MAX) recentGroupingFills.shift();
+    filled?.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+
   // Phase handoff (v156). A linked phase session cannot open the conversation:// link its draft carries (no host
   // expands it, and Claude Code cannot follow it), so "+ Phase N" also writes into the draft, as plain text, the
   // plan's own words for that phase and what was left open. Both come from thread text this page loads anyway (the
@@ -11972,6 +12508,13 @@
         openUserTurnEdit(editBtn.getAttribute('data-edit-user-turn') || '');
         return;
       }
+      const groupingBtn = ev.target?.closest?.('[data-grouping-start]');
+      if (groupingBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startGroupingSession(groupingBtn.getAttribute('data-grouping-start') || '');
+        return;
+      }
       if (ev.target?.closest?.('[data-user-edit-cancel]')) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -12661,6 +13204,13 @@
         pickSource: (rootId, fromId) => pickPhaseHandoffSourceId(rootId, fromId, S.appState?.rows || []),
         insertBefore: insertIntoComposerDraftBefore,
         gen: () => phaseHandoffGen
+      };
+      // Grouping buttons: the line rules, the draft text and the repo lookup.
+      window.__theoGrouping = {
+        parse: (text) => parseRecommendedGroupingUncached(String(text || '')),
+        prompt: buildGroupingPrompt,
+        repo: groupingRepoForRow,
+        keys: () => Array.from(groupingStartByKey.keys())
       };
     } catch {}
   }
