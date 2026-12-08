@@ -1202,7 +1202,11 @@ async function main() {
       F('[a](h'.repeat(16000), { inline: true });
       F('[a]('.repeat(8000));
       F('[a](x/y'.repeat(8000));
+      // Red-team round 3: short rows under a very wide header must not multiply into rows x columns of cells.
+      const wideTblOut = F('|'.repeat(1000) + '\n' + '|-'.repeat(500) + '\n' + '|\n'.repeat(4000));
+      const wideTblOut2 = F('| ' + 'h | '.repeat(64) + '\n|' + '---|'.repeat(64) + '\n' + '|\n'.repeat(4000));
       const tLin1Ms = Date.now() - tLin1;
+      assert.ok(wideTblOut.length < 2000000 && wideTblOut2.length < 2000000, `Phase 4 table output must stay linear in its text (got ${wideTblOut.length} / ${wideTblOut2.length} chars)`);
       assert.ok(tLin1Ms < 600, `Phase 4 markdown and highlighting must stay linear on hostile inputs (took ${tLin1Ms}ms)`);
       // Red-team round 1 regressions: a row that starts with inline code or an escape stays in its table; a target
       // still holding a placeholder renders the label only; ** inside a code span survives an excerpt.

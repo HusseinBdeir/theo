@@ -1045,7 +1045,7 @@
 
     // The text a code element ends up holding: the HTML parser turns CR LF and a lone CR into LF, so keys built from
     // the source and from textContent agree.
-    const normalizeCode = (code) => String(code ?? '').replace(/\r\n?/g, '\n');
+    const normalizeCode = (code) => String(code ?? '').replace(/\r\n?/g, '\n').replace(/\x00/g, '');
 
     function toHtml(family, code) {
       const scan = SCANNERS[family];
@@ -1206,6 +1206,7 @@
       else if (S.domPatch?.setHtml) S.domPatch.setHtml(el, html);
       el.classList.add('is-hl');
       el.setAttribute('data-hl-fam', family);
+      el.__hlKey = key;
       touchRecent(key);
       stats.patched++;
       return true;
@@ -1226,8 +1227,12 @@
       let nearPending = 0;
       for (const el of pendingEls) if (isNearViewport(el)) nearPending++;
       recentCap = Math.max(RECENT_MAX, nearColoured.length + nearPending + 8);
-      // Blocks already coloured and near the screen stay among the recent ones, so a redraw keeps them coloured.
-      for (const el of nearColoured) touchRecent(cacheKey(el.getAttribute('data-hl-fam') || '', el.textContent || ''));
+      // Blocks already coloured and near the screen stay among the recent ones, so a redraw keeps them coloured. The
+      // key is kept on the element, so a long block's text is read once per drawing, not on every pass.
+      for (const el of nearColoured) {
+        if (!el.__hlKey) el.__hlKey = cacheKey(el.getAttribute('data-hl-fam') || '', el.textContent || '');
+        touchRecent(el.__hlKey);
+      }
       for (const el of pendingEls) {
         // Yield between blocks: to the idle deadline, or after PASS_BUDGET_MS where there is no idle callback.
         if (did > 0 && ((deadline && !deadline.didTimeout && deadline.timeRemaining() < 4) || now() - started > PASS_BUDGET_MS)) {

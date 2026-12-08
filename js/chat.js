@@ -1438,11 +1438,12 @@
     const firstLine = String(rawText || '')
       .replace(/```[\s\S]*?```/g, '')
       .split(/\r?\n/)
-      .map((l) => l.replace(/^[#>*\-\d.)\s`]+/, '').replace(/[*`_~]+/g, '').trim())
+      // Leading block marks only; inline marks stay for the excerpt path to render (user_id keeps its underscore).
+      .map((l) => l.replace(/^[#>*\-\d.)\s]+/, '').trim())
       .find((l) => l.length >= 4);
     if (!firstLine) return '';
-    const clause = firstLine.split(/(?<=[.!?])\s+|\s+—\s+|\s+-\s+/)[0] || firstLine;
-    return clause.length > 56 ? `${clause.slice(0, 54).trim()}…` : clause;
+    // The caller clips it through formatMarkdownExcerpt (56 characters), which keeps code spans and pairs whole.
+    return firstLine.split(/(?<=[.!?])\s+|\s+—\s+|\s+-\s+/)[0] || firstLine;
   }
 
   function cleanCheckpointPreview(rawText) {
@@ -1455,11 +1456,10 @@
       .replace(/This summary was generated at[^\r\n.]*\.?/gi, '')
       .replace(/^#+\s*(?:User Requests|Previous Session Summary|Task Overview|Progress|Active Context|Next Steps)\s*:?/gim, '')
       .replace(/<\/?summary>/gi, '')
-      .replace(/[*`#_>]+/g, ' ')
-      .replace(/\s+/g, ' ')
       .trim();
+    // The caller draws it through formatMarkdownExcerpt (76 characters): block marks dropped, inline marks rendered.
     if (!s || s.length < 3) return 'Context compacted';
-    return s.slice(0, 76);
+    return s.slice(0, 2000);
   }
 
   function stripClaudeInternalTags(raw) {
@@ -1738,11 +1738,10 @@
     const tools = Array.isArray(stepToolCalls) ? stepToolCalls : [];
     const lastTool = tools.length > 0 ? tools[tools.length - 1] : null;
     const rawThinking = String(m?.latestThinking || m?.thinking || '').trim();
-    const lastThoughtLine =
-      (rawThinking.replace(/```[\s\S]*?```/g, '').split(/\r?\n/).filter(Boolean).pop() || '')
-        .replace(/[*`#_>]+/g, '')
-        .trim()
-        .slice(0, 120);
+    // Drawn through formatMarkdownExcerpt (120 characters) where it is shown.
+    const lastThoughtLine = (rawThinking.replace(/```[\s\S]*?```/g, '').split(/\r?\n/).filter(Boolean).pop() || '')
+      .trim()
+      .slice(0, 600);
 
     let verb = srv?.active && srv?.verb ? String(srv.verb) : 'Thinking…';
     let target = srv?.active && srv?.target ? String(srv.target) : '';
@@ -1841,7 +1840,7 @@
         : '';
     const subPreview =
       !liveAct.file && !liveAct.target && liveAct.thoughtPreview
-        ? `<span class="vs-live-thought-sub">${S.esc(liveAct.thoughtPreview)}</span>`
+        ? `<span class="vs-live-thought-sub">${formatMarkdownExcerpt(liveAct.thoughtPreview, { max: 120 })}</span>`
         : '';
 
     return `
@@ -1895,10 +1894,9 @@
           : 'Thought process';
 
     const lastBlockTxt = String(rawBlocks[rawBlocks.length - 1]?.text || '').trim();
-    const previewLine = (lastBlockTxt.split(/\n+/).filter(Boolean).pop() || '')
-      .replace(/[*`#_>]+/g, '')
-      .trim()
-      .slice(0, 96);
+    // The summary line is the thought's last line through the excerpt path (marks rendered, names like user_id kept).
+    const previewLastLine = lastBlockTxt.split(/\n+/).filter(Boolean).pop() || '';
+    const previewHtml = previewLastLine ? formatMarkdownExcerpt(previewLastLine, { max: 96 }) : '';
 
     const stepsBodyHtml =
       rawBlocks.length > 1
@@ -1909,7 +1907,7 @@
                 <div class="vs-thought-step">
                   <div class="vs-thought-step-head">
                     <span class="vs-thought-step-dot" aria-hidden="true"></span>
-                    <span class="vs-thought-step-meta tabular">Step ${idx + 1}${stepTitle ? ` · ${S.esc(stepTitle)}` : ''}${b.durationSec ? ` · ${Math.round(Number(b.durationSec))}s` : ''}</span>
+                    <span class="vs-thought-step-meta tabular">Step ${idx + 1}${stepTitle ? ` · ${formatMarkdownExcerpt(stepTitle, { max: 56 })}` : ''}${b.durationSec ? ` · ${Math.round(Number(b.durationSec))}s` : ''}</span>
                   </div>
                   <div class="vs-thought-step-text md-rich"${idx === rawBlocks.length - 1 && isStreamingTurn ? ' data-stream-think-body="1"' : ''}>${formatTurnMarkdown(String(b.text || '').trim())}</div>
                 </div>
@@ -1928,7 +1926,7 @@
           }
           <span class="vs-thought-lbl tabular">${S.esc(labelTxt)}</span>
           ${rawBlocks.length > 1 ? `<span class="vs-thought-step-pill tabular">${rawBlocks.length} steps</span>` : ''}
-          ${previewLine ? `<span class="vs-thought-preview"${isStreamingTurn ? ' data-stream-think-preview="1"' : ''}>${S.esc(previewLine)}</span>` : ''}
+          ${previewHtml ? `<span class="vs-thought-preview"${isStreamingTurn ? ' data-stream-think-preview="1"' : ''}>${previewHtml}</span>` : ''}
           <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
         </summary>
         <div class="vs-thought-body">${stepsBodyHtml}</div>
@@ -3563,7 +3561,7 @@
                 <summary class="vs-checkpoint-summary">
                   <span class="vs-checkpoint-pill">
                     <span class="vs-compact-badge"><svg class="vs-compact-scissors" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M13.5 3.5L6.2 10.2M6.2 5.8l7.3 6.7"/></svg><span>compact</span></span>
-                    <span class="vs-checkpoint-topic">${S.esc(cpPreview)}</span>
+                    <span class="vs-checkpoint-topic">${formatMarkdownExcerpt(cpPreview, { max: 76 })}</span>
                     <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
                   </span>
                 </summary>
@@ -4696,7 +4694,10 @@
   function formatTurnMarkdown(rawText, opts = {}) {
     if (!rawText) return '';
     const isInlineMode = Boolean(opts && opts.inline);
+    // NUL never reaches the page as text (the HTML parser drops it), and here it marks placeholders: text cannot
+    // forge one, and a code block's text matches the colour cache's key.
     let src = String(rawText)
+      .replace(/\x00/g, '')
       .replace(/\r\n/g, '\n')
       .replace(/<truncated\s+\d+\s+bytes>/gi, '…');
 
@@ -4838,10 +4839,10 @@
     }
 
     // Backslash escapes (CommonMark) only for the marks that would otherwise start emphasis, strikethrough, a table
-    // cell, a heading, a link or a quote: * _ ~ | # [ ] >. Any other backslash stays, so most Windows paths in prose
-    // keep theirs (C:\Users\.theo); a path segment that starts with one of those marks (C:\_tmp) loses it, as on
-    // GitHub. Paths in backticks are code and never change.
-    src = src.replace(/\\([*_~|#[\]>])/g, (_, ch) => `\x00ESC${ch.charCodeAt(0)}\x00`);
+    // cell, a heading, a link, a quote or a list item: * _ ~ | # [ ] > - +. Any other backslash stays, so most
+    // Windows paths in prose keep theirs (C:\Users\.theo); a path segment that starts with one of those marks
+    // (C:\_tmp) loses it, as on GitHub. Paths in backticks are code and never change.
+    src = src.replace(/\\([*_~|#[\]>+-])/g, (_, ch) => `\x00ESC${ch.charCodeAt(0)}\x00`);
 
     // Emphasis and strikethrough on escaped text. Italic runs before bold so a *word* inside **bold text** is taken
     // first; each body is a class that stops at its own delimiter, so a scan never crosses one (linear time).
@@ -4978,6 +4979,7 @@
     };
     const TASK_RE = /^\[([ xX])\](?:[ \t]+(.*))?$/;
     const MAX_LIST_DEPTH = 8;
+    const MAX_TABLE_COLS = 64;
 
     const splitTableCells = (rowLine) => {
       let t = rowLine.trim();
@@ -5154,21 +5156,29 @@
           continue;
         }
 
-        // GFM table: a header row with a pipe, then a delimiter row that sets each column's alignment.
+        // GFM table: a header row with a pipe, then a delimiter row with the same number of cells that sets each
+        // column's alignment. Columns are capped at MAX_TABLE_COLS, and the empty cells added to short rows are capped
+        // by the size of the header and delimiter rows themselves, so output stays linear in the text (a few short
+        // rows under a very wide header cannot multiply into millions of cells).
         const tableAligns = trimmed.includes('|') && i + 1 < blockLines.length ? parseTableDelimiter(blockLines[i + 1].trim()) : null;
-        if (tableAligns) {
+        const tableHeaders = tableAligns ? splitTableCells(trimmed) : null;
+        if (tableAligns && tableHeaders.length === tableAligns.length) {
           flushPara();
-          const headers = splitTableCells(trimmed);
+          const headers = tableHeaders.slice(0, MAX_TABLE_COLS);
           const cols = headers.length;
           const alignCls = (k) => (tableAligns[k] === 'c' ? ' class="md-al-c"' : tableAligns[k] === 'r' ? ' class="md-al-r"' : '');
+          let padBudget = trimmed.length + blockLines[i + 1].length;
           i += 2; // skip header + delimiter
           const bodyRows = [];
           while (i < blockLines.length) {
             const rowTrim = blockLines[i].trim();
             if (!rowTrim || !rowTrim.includes('|') || BLOCK_PLACEHOLDER_LINE_RE.test(rowTrim)) break;
-            const cells = splitTableCells(rowTrim);
-            while (cells.length < cols) cells.push('');
-            bodyRows.push(cells.slice(0, cols));
+            const cells = splitTableCells(rowTrim).slice(0, cols);
+            while (cells.length < cols && padBudget > 0) {
+              cells.push('');
+              padBudget--;
+            }
+            bodyRows.push(cells);
             i++;
           }
           i--; // step back so outer loop increments properly

@@ -1121,11 +1121,37 @@ async function checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture }) {
   await sleep(200);
   await ev(`(() => { document.querySelector('#ide-inbox-list [data-inbox-select="a:wb-app-verbatim"]')?.click(); return true; })()`);
   await sleep(200);
-  return ev(`(() => ({
+  const inbox = await ev(`(() => ({
     row: (document.querySelector('#ide-inbox-list [data-inbox-select="a:wb-app-verbatim"] .ide-inbox-item-prompt')?.textContent || '').trim(),
     card: (document.querySelector('#ide-inbox-detail .ide-inbox-approval .approval-detail')?.textContent || '').trim(),
     styled: document.querySelectorAll('#ide-inbox-detail .ide-inbox-approval strong, #ide-inbox-detail .ide-inbox-approval em').length
   }))()`);
+  // The notifications panel: an approval's entry body is the command, verbatim.
+  const notif = await ev(`(() => {
+    const key = 'theo_remote_notifications_v1';
+    const log = JSON.parse(localStorage.getItem(key) || '[]').filter((x) => x && x.tag !== 'theo-app-wb-app-verbatim');
+    log.unshift({ id: 'theo-app-wb-app-verbatim', tag: 'theo-app-wb-app-verbatim', title: 'Approval needed', body: ${JSON.stringify(APPROVAL_DETAIL)}, ts: Date.now(), checked: false });
+    localStorage.setItem(key, JSON.stringify(log));
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-push-act', 'header-bell');
+    document.body.appendChild(b);
+    b.click();
+    b.remove();
+    const row = document.querySelector('#notif-modal-body [data-notif-open="theo-app-wb-app-verbatim"] .notif-item-sub');
+    const text = (row?.textContent || '').trim();
+    const modal = document.getElementById('notif-modal');
+    if (modal) modal.hidden = true;
+    return text;
+  })()`);
+  // The Home tab's Needs-you row.
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: payload,
+    prefs: { ...P4_PREFS, selectedThreadId: '__home__', openEditorTabs: [...fixture.openTabs] }
+  });
+  await sleep(300);
+  const home = await ev(`(document.querySelector('#wb-home [data-home-inbox-key="a:wb-app-verbatim"] .wb-home-row-sub')?.textContent || '').trim()`);
+  return { ...inbox, notif, home };
 }
 
 // Upgrade Plan Phase 4 pass mark: a 200-message thread renders no slower than the baseline plus 10%. The render is
@@ -1481,8 +1507,13 @@ async function runExperienceGate(opts = {}) {
     // (d) An approval's command reads exactly as it will run (Inbox card and list row).
     const verbatim = await checkApprovalVerbatim({ cdp, sessionId, baseUrl, fixture });
     assert.ok(
-      verbatim.card === APPROVAL_DETAIL && verbatim.row === APPROVAL_DETAIL && verbatim.styled === 0,
-      `Phase 4: an approval's command must be shown verbatim (card "${verbatim.card}", row "${verbatim.row}", styled ${verbatim.styled})`
+      verbatim.card === APPROVAL_DETAIL &&
+        verbatim.row === APPROVAL_DETAIL &&
+        verbatim.styled === 0 &&
+        verbatim.notif === APPROVAL_DETAIL &&
+        APPROVAL_DETAIL.startsWith(verbatim.home.replace(/…$/, '')) &&
+        verbatim.home.length > 40,
+      `Phase 4: an approval's command must be shown verbatim (card "${verbatim.card}", row "${verbatim.row}", alerts "${verbatim.notif}", home "${verbatim.home}", styled ${verbatim.styled})`
     );
     // (e) 200-message thread render against the in-page calibration, every block's colours cached (worst case).
     // A load spike only ever slows a run, so a run over budget is measured once more and the better one counts.

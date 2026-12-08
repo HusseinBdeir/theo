@@ -51,7 +51,14 @@
               <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${S.esc(it.id || it.tag)}">
                 <div class="notif-item-body">
                   <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
-                  ${it.body ? `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>` : ''}
+                  ${
+                    // A reply's words through the excerpt path; an approval's body is the command it runs, verbatim.
+                    it.body
+                      ? String(it.tag || it.id || '').startsWith('theo-app-')
+                        ? `<div class="notif-item-sub mono">${S.esc(String(it.body).slice(0, 600))}</div>`
+                        : `<div class="notif-item-sub">${S.formatMarkdownExcerpt(it.body, { max: 600 })}</div>`
+                      : ''
+                  }
                   <div class="notif-item-meta tabular">${S.timeAgo(it.ts)} · ${it.checked ? '✓ Checked' : '● Unchecked (on Home Screen badge)'}</div>
                 </div>
                 ${

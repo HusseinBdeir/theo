@@ -21372,8 +21372,8 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
   margin-top: 4px;
 }
 
-:is(.turn-text, .md-list-body, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child,
-#view-chat :is(.turn-text, .md-list-body, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child {
+:is(.turn-text, .md-list > li, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child,
+#view-chat :is(.turn-text, .md-list > li, .md-blockquote, .vs-artifact-body, .ide-inbox-last-turn) > :is(.md-h1, .md-h2, .md-h3, .md-h4):first-child {
   margin-top: 0;
 }
 
@@ -21516,7 +21516,7 @@ ol.md-list {
 .md-code-block .tk-attr { color: var(--syn-attr); }
 .md-code-block .tk-pun { color: var(--syn-punct); }
 .md-code-block .tk-sel { color: var(--syn-selector); }
-.md-code-block .tk-meta { color: var(--syn-meta); font-weight: 600; }
+.md-code-block .tk-meta { color: var(--syn-meta); }
 .md-code-block .tk-hunk { color: var(--syn-meta); }
 
 .md-code-block .tk-ins,

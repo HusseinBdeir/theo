@@ -2261,7 +2261,10 @@
             .split(/\n+/)
             .filter(Boolean)
             .pop() || '';
-          thinkPrev.textContent = lastLine.replace(/[*`#_>]+/g, '').trim().slice(0, 96);
+          // Same excerpt path as the finished card (marks rendered, names like user_id kept).
+          const prevHtml = S.formatMarkdownExcerpt ? S.formatMarkdownExcerpt(lastLine, { max: 96 }) : S.esc(lastLine.slice(0, 96));
+          if (S.domPatch?.setHtml) S.domPatch.setHtml(thinkPrev, prevHtml);
+          else thinkPrev.textContent = lastLine.slice(0, 96);
         }
       } else {
         thinkWrap.hidden = true;
