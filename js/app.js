@@ -3277,6 +3277,29 @@
     }
   }
 
+  // Turn-end notice words (owner, 2026-12-10: "many times it shows task complete when it's not even live or
+  // complete"). The PC reads the whole reply and each row carries its kind (theo-hub data.js classifyTurnOutcome,
+  // `row.turnOutcome`); the phone only maps the kind to the same words the PC's push uses (TURN_OUTCOME_TITLES there).
+  // A row from a PC without the field reads as a question when it ends in "?", else as a plain reply: never "complete".
+  const TURN_OUTCOME_TITLES = Object.freeze({
+    question: '❓ Question from THEO',
+    not_live: '⏳ Not live yet',
+    not_done: '⏸ Not done',
+    working: '⏳ Still working',
+    live: '✓ Live',
+    done: '✓ Done',
+    reply: '💬 Reply from THEO'
+  });
+  function turnEndKindOf(row, lastText) {
+    const k = row && typeof row.turnOutcome === 'string' ? row.turnOutcome : '';
+    if (k && Object.prototype.hasOwnProperty.call(TURN_OUTCOME_TITLES, k)) {
+      // A session held in the release line is not live, whatever its reply says (the PC sends no push for it).
+      return row.releaseHold && (k === 'live' || k === 'done' || k === 'reply') ? 'not_live' : k;
+    }
+    if (/\?\s*["')*\]]*\s*$/.test(String(lastText || ''))) return 'question';
+    return row && row.releaseHold ? 'not_live' : 'reply';
+  }
+
   function checkLiveStateNotifications(nextState) {
     if (!nextState) return;
     const nf = Object.assign({ ...DEFAULT_NOTIF }, prefs.notif || {});
@@ -3444,7 +3467,8 @@
         Date.now() - curAt < 90000;
 
       if ((transitionedFromWorking || fastTurnCompleted) && !newlyNotifiedSessions.has(r.id)) {
-        const endsWithQ = /\?\s*["')*\]]*\s*$/.test(lastText);
+        const turnKind = turnEndKindOf(r, lastText);
+        const endsWithQ = turnKind === 'question';
         const doneId = `done-${r.id}-${curStep || curAt || Date.now()}`;
         const tag = `theo-done-${r.id}`;
         const existingLog = loadNotifLog();
@@ -3466,9 +3490,7 @@
           sessionTitle: r.title || 'Session',
           url: `./?tab=chat&thread=${encodeURIComponent(r.id)}&provider=${encodeURIComponent(r.provider || 'antigravity')}`
         };
-        const notifTitle = endsWithQ
-          ? `❓ Question from THEO — ${r.title || 'Session'}`
-          : `✓ Task Complete — ${r.title || 'Session'}`;
+        const notifTitle = `${TURN_OUTCOME_TITLES[turnKind]} — ${r.title || 'Session'}`;
         const notifBody = lastText
           ? lastText.slice(0, 160)
           : `${r.title || 'Session'} (${r.folder || 'Workspace'}) finished running. Tap to inspect.`;
@@ -3491,7 +3513,7 @@
         showToast(
           endsWithQ
             ? `❓ Question (${r.title || 'Session'}): ${lastText.slice(0, 95)}`
-            : `✓ Task Complete (${r.title || 'Session'})${lastText ? ': ' + lastText.slice(0, 80) : ''}`,
+            : `${TURN_OUTCOME_TITLES[turnKind]} (${r.title || 'Session'})${lastText ? ': ' + lastText.slice(0, 80) : ''}`,
           navTarget
         );
         if (
