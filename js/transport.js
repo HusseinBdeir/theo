@@ -2067,9 +2067,9 @@
     }
     const cached = S.threadsCache?.[cleanId] || null;
     const msgs = Array.isArray(cached?.messages) ? cached.messages : [];
-    // The cache can keep a stale partial after the final answer (`mergeRemoteThreads` keeps a streaming message the
-    // PC's text does not match): a finished reply before a streaming one means answered, unless the PC still said
-    // the run was working (a finished tool step inside a run that goes on).
+    // The cache can still hold a stale partial after the final answer (`mergeRemoteThreads` ends it only on a fresh PC
+    // answer saying the run is over; a cloud copy keeps it): a finished reply before a streaming one means answered,
+    // unless the PC still said the run was working (a finished tool step inside a run that goes on).
     const runWasWorking = cached?.status === 'working';
     let startedAt = 0;
     let sawStreaming = false;
@@ -3532,12 +3532,38 @@
     });
   }
 
+  // A streaming partial outlives its run when the run's end never reached this page (asleep, a dropped socket, a
+  // reload): the PC's history holds the final answer, and the kept partial would sit under it with a typing cursor
+  // (the chat folds it into the answer's turn). A fresh answer from the PC that says the run is not working ends
+  // the stream, unless this page heard that PC's run still working after the answer was asked for (or, for an answer
+  // the PC pushed with no request time, within the last 45 s). A cloud copy, the relay's saved copy (`cached`, sent
+  // while the PC is away) or a PC that sends no status ends nothing.
+  function remoteThreadEndsStream(tid, remoteThread, opts, nowMs) {
+    if (!opts || !opts.markFresh || opts.cached || !remoteThread || typeof remoteThread !== 'object') return false;
+    const status = String(remoteThread.status || '').trim();
+    if (!status || status === 'working') return false;
+    const live = liveStreamsByThreadId.get(tid);
+    if (!live || live.status !== 'working') return true;
+    const liveDev = String(live.deviceId || '').trim();
+    const answerDev = String(remoteThread.deviceId || '').trim();
+    if (liveDev && answerDev && liveDev !== answerDev) return false;
+    const heardAt = Number(live.receivedAt || 0);
+    const askedAt = Number(opts.requestedAt || 0);
+    return askedAt > 0 ? heardAt < askedAt : nowMs - heardAt >= 45000;
+  }
+
   function mergeRemoteThreads(incomingThreads, opts = {}) {
     if (!incomingThreads || typeof incomingThreads !== 'object') return;
     const now = Date.now();
     const markFresh = Boolean(opts && opts.markFresh);
     for (const [tid, remoteThread] of Object.entries(incomingThreads)) {
       if (!remoteThread || typeof remoteThread !== 'object') continue;
+      const streamEnded = remoteThreadEndsStream(tid, remoteThread, opts, now);
+      if (streamEnded && liveStreamsByThreadId.get(tid)?.status === 'working') {
+        // The PC says the run is over after the last word this page heard from it: its live entry would otherwise
+        // keep the row "Streaming Live" and the rowless wait going for up to 45 s more.
+        liveStreamsByThreadId.delete(tid);
+      }
       const existing = S.threadsCache[tid];
       const remoteMsgs = Array.isArray(remoteThread.messages) ? [...remoteThread.messages] : [];
       const optEditMsg =
@@ -3583,6 +3609,7 @@
         const optimisticMsgs = existing.messages.filter((m) => {
           if (!m) return false;
           if (m.isStreaming) {
+            if (streamEnded) return false;
             const streamTxt = String(m.text || '').trim();
             const alreadyInRemote =
               streamTxt &&
@@ -4110,7 +4137,8 @@
       return S.threadsCache[threadId] || null;
     }
     if ((S.isHeadlessBrowser && !allowHeadlessMock) || !threadId) return null;
-    S.setBoundedMap(lastThreadDetailFetchAtById, threadId, Date.now());
+    const requestedAt = Date.now();
+    S.setBoundedMap(lastThreadDetailFetchAtById, threadId, requestedAt);
     const matchedRow = (S.appState?.rows || []).find((r) => r && r.id === threadId);
     const rowDeviceId = String(opts?.deviceId || matchedRow?.deviceId || '').trim();
     const isRemoteDeviceSession = Boolean(
@@ -4130,7 +4158,8 @@
           ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
           : '';
 
-    const applyLoadedThread = (threadObj) => {
+    // `cached`: the relay answered from its saved copy because the PC is away (never proof that a run ended).
+    const applyLoadedThread = (threadObj, cached = false) => {
       if (!threadObj || typeof threadObj !== 'object' || (threadObj.error && !Array.isArray(threadObj.messages))) {
         return null;
       }
@@ -4145,7 +4174,7 @@
       if (!wantWindow) {
         historicalThreadWindowById.delete(threadId);
       }
-      mergeRemoteThreads({ [threadId]: threadObj }, { markFresh: true });
+      mergeRemoteThreads({ [threadId]: threadObj }, { markFresh: true, requestedAt, cached });
       persistCache();
       if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === threadId || S.isThreadVisibleInChat?.(threadId))) {
         S.renderChatView(!hadAnyCachedTurns);
@@ -4191,7 +4220,7 @@
           rpcOut?.thread ||
           (Array.isArray(rpcOut?.result?.messages) ? rpcOut.result : null);
         if (threadObj) {
-          return applyLoadedThread(threadObj);
+          return applyLoadedThread(threadObj, Boolean(rpcOut?.cached));
         }
       } catch {}
     }

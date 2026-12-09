@@ -35003,6 +35003,240 @@ async function main() {
       console.log('[PASS] Adversarial #85: a rowless open session waiting for a reply loads its history from the PC its row named (3 s, then 10 s, up to 30 min; a reply last seen streaming still awaited; never with a row, answered, draft, historical, headless, hidden or an unknown PC among several)');
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #86: a streaming partial outlives its run when the run's end never reached the page (asleep,
+    // a dropped socket, a reload). The PC's history then holds the final answer, and the kept partial sat under it
+    // with a typing cursor (the chat folds it into the answer's turn). A fresh answer from the PC that says the run
+    // is over now ends the stream, unless the page heard that PC's run working after the answer was asked for (or,
+    // for a pushed answer, within 45 s); a cloud copy or a PC sending no status ends nothing. Part 1 runs
+    // mergeRemoteThreads itself (vm); part 2 is the page: a partial saved in the cache, then the PC's history.
+    // -------------------------------------------------------------------------
+    {
+      const vm = require('vm');
+      const tpText86 = fs.readFileSync(path.join(__dirname, '..', 'js', 'transport.js'), 'utf8');
+      const mStart = tpText86.indexOf('  // A streaming partial outlives its run');
+      const mEnd = tpText86.indexOf('\n  // Grouping starts (v155.19.0', mStart);
+      assert.ok(mStart !== -1 && mEnd > mStart, '#86 merge helpers found in transport.js');
+      assert.ok(
+        /mergeRemoteThreads\(\{ \[threadId\]: threadObj \}, \{ markFresh: true, requestedAt, cached \}\);/.test(tpText86),
+        '#86 a fetched answer carries the time it was asked for and whether the relay answered from its saved copy'
+      );
+      assert.ok(
+        /return applyLoadedThread\(threadObj, Boolean\(rpcOut\?\.cached\)\);/.test(tpText86),
+        '#86 the relay\'s saved copy (rpc_res cached: true) is marked as such'
+      );
+      assert.ok(
+        /mergeRemoteThreads\(\{ \[tid\]: tObj \}, \{ markFresh: true \}\);/.test(tpText86),
+        '#86 a pushed answer is fresh but has no request time'
+      );
+      assert.ok(/mergeRemoteThreads\(store\.threads\);/.test(tpText86), '#86 the cloud copy is never fresh');
+
+      let now86 = 50_000_000;
+      const box86 = {
+        S: { threadsCache: {} },
+        liveStreamsByThreadId: new Map(),
+        pendingThreadRequests: new Map(),
+        Date: { now: () => now86, parse: (s) => Date.parse(s) },
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Math
+      };
+      vm.runInNewContext(`${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;`, box86);
+      const q86 = { id: 'u1', role: 'user', text: 'is it live', createdAt: '2026-12-09T15:00:00.000Z' };
+      const final86 = { id: 'a1', role: 'assistant', text: 'Yes. The release is live and its checks passed.', createdAt: '2026-12-09T15:01:00.000Z' };
+      const partial86 = () => ({ id: 'stream-run-86', role: 'assistant', text: 'Yes. The release is live', isStreaming: true, createdAt: '2026-12-09T15:00:30.000Z' });
+      const seed86 = (msgs) => {
+        box86.S.threadsCache.s86 = { id: 's86', provider: 'claude', status: 'working', deviceId: 'pc-86', messages: msgs };
+      };
+      const answer86 = (status, extra = {}) => ({ s86: { id: 's86', provider: 'claude', deviceId: 'pc-86', status, messages: [q86, final86], ...extra } });
+      // Array.from: the merged list is the vm context's array, which deepStrictEqual never equals to one made here.
+      const shape86 = () => Array.from(box86.S.threadsCache.s86.messages, (m) => `${m.role}:${m.isStreaming ? 'streaming' : 'done'}:${m.text}`);
+      const answered86 = ['user:done:is it live', `assistant:done:${final86.text}`];
+      const kept86 = [...answered86, 'assistant:streaming:Yes. The release is live'];
+      const live86 = (receivedAt, deviceId = 'pc-86') => box86.liveStreamsByThreadId.set('s86', { status: 'working', deviceId, receivedAt });
+
+      // The incident: the page came back with the partial saved; the PC's history holds the answer and says idle.
+      seed86([q86, partial86()]);
+      box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86 });
+      assert.deepStrictEqual(shape86(), answered86, '#86 the final answer stands alone, no partial under it');
+      for (const st of ['completed', 'waiting', 'failed', 'CASCADE_RUN_STATUS_IDLE']) {
+        seed86([q86, partial86()]);
+        box86.__merge86(answer86(st), { markFresh: true, requestedAt: now86 });
+        assert.deepStrictEqual(shape86(), answered86, `#86 status ${st} ends the stream`);
+      }
+
+      // The end of the stream was missed while the page stayed open: its last word came before the answer was asked.
+      seed86([q86, partial86()]);
+      live86(now86 - 5000);
+      box86.__merge86(answer86('completed'), { markFresh: true, requestedAt: now86 - 1000 });
+      assert.deepStrictEqual(shape86(), answered86, '#86 a missed end of stream');
+      assert.strictEqual(box86.liveStreamsByThreadId.has('s86'), false, '#86 its stale live entry goes too (no 45 s of "Streaming Live")');
+
+      // Kept: the PC says the run is working (a finished step while the run goes on), as before.
+      seed86([q86, partial86()]);
+      box86.__merge86(answer86('working'), { markFresh: true, requestedAt: now86 });
+      assert.deepStrictEqual(shape86(), kept86, '#86 a working run keeps its partial');
+      // Kept: the page heard the run working after the answer was asked for (the answer may predate it).
+      seed86([q86, partial86()]);
+      live86(now86 - 200);
+      box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86 - 1000 });
+      assert.deepStrictEqual(shape86(), kept86, '#86 a word heard after the ask keeps the partial');
+      assert.strictEqual(box86.liveStreamsByThreadId.get('s86')?.status, 'working', '#86 and its live entry');
+      // A pushed answer has no request time: kept within 45 s of the last word, ended after.
+      seed86([q86, partial86()]);
+      live86(now86 - 10_000);
+      box86.__merge86(answer86('idle'), { markFresh: true });
+      assert.deepStrictEqual(shape86(), kept86, '#86 a pushed answer within 45 s of the last word keeps it');
+      seed86([q86, partial86()]);
+      live86(now86 - 46_000);
+      box86.__merge86(answer86('idle'), { markFresh: true });
+      assert.deepStrictEqual(shape86(), answered86, '#86 a pushed answer 46 s after the last word ends it');
+      // Kept: the live stream is another PC's.
+      seed86([q86, partial86()]);
+      live86(now86 - 60_000, 'pc-other');
+      box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86 });
+      assert.deepStrictEqual(shape86(), kept86, '#86 an answer from another PC ends nothing');
+      box86.liveStreamsByThreadId.clear();
+      // Kept: a cloud copy (never fresh), and a PC that sends no status.
+      seed86([q86, partial86()]);
+      box86.__merge86(answer86('idle'));
+      assert.deepStrictEqual(shape86(), kept86, '#86 a cloud copy ends nothing');
+      seed86([q86, partial86()]);
+      box86.__merge86(answer86(''), { markFresh: true, requestedAt: now86 });
+      assert.deepStrictEqual(shape86(), kept86, '#86 an answer without a status ends nothing');
+      // Kept: the relay's saved copy, sent while the PC is away, with its live entry left alone.
+      seed86([q86, partial86()]);
+      live86(now86 - 60_000);
+      box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86, cached: true });
+      assert.deepStrictEqual(shape86(), kept86, '#86 the relay\'s saved copy ends nothing');
+      assert.strictEqual(box86.liveStreamsByThreadId.has('s86'), true, '#86 nor removes the live entry');
+      box86.liveStreamsByThreadId.clear();
+      // An unsent question of the owner's stays while the stream ends.
+      seed86([q86, { role: 'user', text: 'and the next one?', optimistic: true, optimisticAt: now86 - 2000 }, partial86()]);
+      box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86 });
+      assert.deepStrictEqual(shape86(), [...answered86, 'user:done:and the next one?'], '#86 the unsent question stays');
+
+      // Part 2: the page. The partial saved in the cache shows with a typing cursor (the leftover the owner saw);
+      // the PC's history, fetched, replaces it with the final answer alone.
+      const prevMock86 = srv.mockStatePayload;
+      const prevThread86 = srv.mockThreadHandler;
+      const sleep86 = (ms) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const nowMs86 = Date.now();
+        const iso86 = (ms) => new Date(ms).toISOString();
+        const finalText86 = 'The release is live: v155.37.0 passed its gates and the speed check is queued.';
+        const partialText86 = 'The release is live: v155.37.0 passed';
+        const user86 = { id: 'sp86-u', role: 'user', createdAt: iso86(nowMs86 - 60000), text: 'is the release live?' };
+        const stale86 = {
+          id: 'sp86',
+          title: 'Stale Partial',
+          provider: 'claude',
+          status: 'working',
+          deviceId: 'pc86',
+          messages: [user86, { id: 'stream-run86', role: 'assistant', createdAt: iso86(nowMs86 - 30000), text: partialText86, isStreaming: true }]
+        };
+        const pc86 = {
+          id: 'sp86',
+          title: 'Stale Partial',
+          provider: 'claude',
+          status: 'completed',
+          deviceId: 'pc86',
+          messages: [user86, { id: 'sp86-a', role: 'assistant', createdAt: iso86(nowMs86 - 20000), text: finalText86 }]
+        };
+        const state86 = {
+          generatedAt: iso86(nowMs86),
+          device: { id: 'pc86', name: 'Host86', online: true },
+          providers: { claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] } },
+          groups: [],
+          rows: [{ id: 'sp86', title: 'Stale Partial', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: nowMs86 - 10000, deviceId: 'pc86' }]
+        };
+        srv.mockStatePayload = state86;
+        srv.mockThreadHandler = (sp) => (sp.get('id') === 'sp86' ? pc86 : null);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep86(200);
+        await evalJs(`((bridgeOrigin, st, thr) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'sp86',
+            openEditorTabs: ['sp86'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: st, snapshot: st, threads: { sp86: thr }, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(state86)}, ${JSON.stringify(stale86)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const read86 = `(() => {
+          const stream = document.getElementById('chat-stream');
+          const txt = stream ? stream.innerText : '';
+          const count = (s) => txt.split(s).length - 1;
+          return {
+            assistants: stream ? stream.querySelectorAll('.turn-bubble.assistant').length : -1,
+            streaming: stream ? stream.querySelectorAll('.turn-bubble.assistant.is-streaming').length : -1,
+            cursors: stream ? stream.querySelectorAll('.stream-cursor').length : -1,
+            partialSeen: count(${JSON.stringify(partialText86)}),
+            finalSeen: count('the speed check is queued')
+          };
+        })()`;
+        let before86 = null;
+        for (let i = 0; i < 50; i++) {
+          await sleep86(100);
+          before86 = await evalJs(read86).catch(() => null);
+          if (before86 && before86.assistants > 0) break;
+        }
+        assert.deepStrictEqual(
+          before86,
+          { assistants: 1, streaming: 1, cursors: 1, partialSeen: 1, finalSeen: 0 },
+          `#86 the saved partial shows with a typing cursor before the PC answers: ${JSON.stringify(before86)}`
+        );
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot86a = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'stale-partial-before.png'), Buffer.from(shot86a.data, 'base64'));
+        }
+        const after86 = await evalJs(`(async () => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+          try {
+            await window.__theoTestWs.fetchThreadDetail('sp86', 'claude');
+          } finally {
+            window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          }
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return ${read86};
+        })()`);
+        assert.deepStrictEqual(
+          after86,
+          { assistants: 1, streaming: 0, cursors: 0, partialSeen: 1, finalSeen: 1 },
+          `#86 the final answer alone, no repeated partial and no cursor: ${JSON.stringify(after86)}`
+        );
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot86b = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'stale-partial-after.png'), Buffer.from(shot86b.data, 'base64'));
+        }
+      } finally {
+        srv.mockStatePayload = prevMock86;
+        srv.mockThreadHandler = prevThread86;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+      console.log('[PASS] Adversarial #86: a streaming partial whose run ended out of sight leaves once a fresh PC answer says the run is over (fetched after the last word, or pushed 45 s after it); kept while the run works, for another PC\'s stream, a cloud copy or an answer without status; the page shows the final answer alone');
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

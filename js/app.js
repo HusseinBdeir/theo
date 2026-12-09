@@ -8757,6 +8757,7 @@
           renderCommandOutputHtml: (raw, opts) => S.renderCommandOutputHtml?.(raw, opts),
           renderHomePaneIfActive: () => S.renderHomePaneIfActive?.(),
           getThreadsCache: () => S.threadsCache,
+          fetchThreadDetail: (tid, prov, opts) => S.fetchThreadDetail?.(tid, prov, opts),
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),
