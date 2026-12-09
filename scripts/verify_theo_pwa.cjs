@@ -35771,27 +35771,36 @@ async function main() {
               }
             : r
         );
-        await seed86({ snap: snapQ87 });
-        await evalJs(`(() => {
-          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-          p.selectedThreadId = ${JSON.stringify(tid87)};
-          p.openEditorTabs = [${JSON.stringify(tid87)}];
-          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
-          return true;
-        })()`);
-        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
-        await new Promise((r) => setTimeout(r, 550));
-        await evalJs(`(() => {
-          window.__theoLastQuarantinedCmd = null;
-          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } };
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.setAttribute('data-queued-act', 'send-now');
-          document.body.appendChild(b);
-          b.click();
-          b.remove();
-          return true;
-        })()`);
+        // The PC's own state serves the queued message (the page takes the local bridge's state over the cache).
+        const prevMock87 = srv.mockStatePayload;
+        srv.mockStatePayload = snapQ87;
+        try {
+          await seed86({ snap: snapQ87 });
+          await evalJs(`(() => {
+            const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            p.selectedThreadId = ${JSON.stringify(tid87)};
+            p.openEditorTabs = [${JSON.stringify(tid87)}];
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+            return true;
+          })()`);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+          await new Promise((r) => setTimeout(r, 550));
+          await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+          let stripReady87 = false;
+          for (let i = 0; i < 100 && !stripReady87; i += 1) {
+            stripReady87 = await evalJs(`Boolean(document.querySelector('#composer-queued-strip [data-queued-act="send-now"]'))`);
+            if (!stripReady87) await new Promise((r) => setTimeout(r, 50));
+          }
+          assert.ok(stripReady87, '#87 the queued message shows with its Send now');
+          await evalJs(`(() => {
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } };
+            document.querySelector('#composer-queued-strip [data-queued-act="send-now"]')?.click();
+            return true;
+          })()`);
+        } finally {
+          srv.mockStatePayload = prevMock87;
+        }
         let sendNow87 = null;
         for (let i = 0; i < 100 && !sendNow87; i += 1) {
           sendNow87 = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', prompt: c.prompt || '', force: Boolean(c.forceInterrupt) } : null; })()`);
