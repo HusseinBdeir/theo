@@ -35741,7 +35741,7 @@ async function main() {
           const deadline = Date.now() + 5000;
           let cmd = null;
           while (Date.now() < deadline) {
-            cmd = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', id: c.id || '', expectOwnFolder: Boolean(c.expectOwnFolder) } : null; })()`);
+            cmd = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', id: c.threadId || '', expectOwnFolder: Boolean(c.expectOwnFolder) } : null; })()`);
             if (cmd) break;
             await new Promise((r) => setTimeout(r, 50));
           }
