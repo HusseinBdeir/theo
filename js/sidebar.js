@@ -71,6 +71,32 @@
     return false;
   }
 
+  // vNEXT: a tab whose session is missing from the PC's list keeps its place only while that session is live: running,
+  // or with a message in the last 30 minutes. A session just sent has its real id before its row arrives, and a list
+  // can come back short (v155.36.1). An archived session the list left out (the cloud copy carries only 20 archived
+  // rows) has been idle for a day before the PC archives it, so its tab still goes.
+  const ROWLESS_TAB_KEEP_MS = 30 * 60 * 1000;
+  const toActivityMs = (v) => (typeof v === 'string' ? Date.parse(v) || Number(v) || 0 : Number(v) || 0);
+
+  function isRowlessTabLive(id) {
+    const clean = String(id || '').trim();
+    if (!clean || clean.startsWith('draft-new-')) return false;
+    const td = S.threadsCache[clean];
+    if (!isRealCachedThread(td)) return false;
+    if (S.isSessionActivelyRunning?.(clean)) return true;
+    const msgs = Array.isArray(td.messages) ? td.messages : [];
+    const nowMs = Date.now();
+    let newest = 0;
+    for (let i = msgs.length - 1; i >= 0 && i >= msgs.length - 8; i -= 1) {
+      const m = msgs[i];
+      if (!m || typeof m !== 'object') continue;
+      const t = Math.max(toActivityMs(m.createdAt), toActivityMs(m.at), toActivityMs(m.optimisticAt));
+      // A clock running ahead must not keep a tab for ever.
+      if (t > newest && t <= nowMs + 5 * 60 * 1000) newest = t;
+    }
+    return newest > 0 && nowMs - newest < ROWLESS_TAB_KEEP_MS;
+  }
+
   function isEditorTabProtectedFromEviction(id, rowById = null) {
     const clean = String(id || '').trim();
     if (!clean) return false;
@@ -79,7 +105,8 @@
     if (!r && Array.isArray(S.appState?.rows)) {
       r = S.appState.rows.find((item) => item && item.id === clean) || null;
     }
-    if (!r || r.archived) return false;
+    if (!r) return isRowlessTabLive(clean);
+    if (r.archived) return false;
     if (getRawSessionReleaseMark(r) || isProtectedByReleaseQueueFallback(r)) return true;
     const effBgRunning = Number(
       S.getSessionBackgroundTasks?.(r, S.threadsCache?.[clean])?.runningCount ??
@@ -309,10 +336,10 @@
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
         if (r) return !r.archived;
-        // vNEXT: a session missing from the PC's list keeps its tab while this page holds its history. A session
-        // just sent has its real id before its row arrives, and a list can come back short (v155.36.1); keeping
-        // only the selected one closed the new session's tab as soon as another tab was clicked.
-        return isRealCachedThread(S.threadsCache[id]);
+        // vNEXT: a live session missing from the PC's list keeps its tab (isRowlessTabLive); keeping only the selected
+        // one closed a just-sent session's tab as soon as another tab was clicked.
+        if (isRowlessTabLive(id)) return true;
+        return Boolean(id === S.prefs.selectedThreadId && isRealCachedThread(S.threadsCache[id]));
       });
     }
 
@@ -2710,7 +2737,8 @@
     const victims = curTabs.filter((id) => {
       if (!id || id === '__new__' || id === curActive) return false;
       const r = rowById.get(id);
-      if (!r) return true;
+      // A just-sent session not on the PC's list yet is not an idle read tab.
+      if (!r) return !isRowlessTabLive(id);
       if (S.isRowPinned(r) || isRowActivelyWorkedOn(r) || isRowNeedsInputInGroup(r) || r.unread) {
         return false;
       }

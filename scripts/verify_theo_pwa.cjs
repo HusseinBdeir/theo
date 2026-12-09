@@ -21147,8 +21147,46 @@ async function main() {
           tab('p53-new-real')?.click();
           await sleep(60);
           out.rowlessBack = rowlessTab();
+          // "Close Read Tabs" from B's tab menu leaves the running sent session alone (A is marked unread so it stays
+          // for the later blocks, which click its tab).
+          const t53 = window.__theoTestWs;
+          const st53 = t53.getState();
+          const rowA53 = st53.rows.find((r) => r.id === 'p53-a');
+          rowA53.unread = true;
           tab('p53-b').click();
           await sleep(60);
+          const bRect = tab('p53-b').getBoundingClientRect();
+          tab('p53-b').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bRect.left + 10, clientY: bRect.top + 10 }));
+          await sleep(60);
+          const closeReadBtn = document.querySelector('[data-ctx-menu-act="close-read-tabs"]');
+          out.closeReadMenu = Boolean(closeReadBtn);
+          closeReadBtn?.click();
+          await sleep(80);
+          out.rowlessAfterCloseRead = rowlessTab().present;
+          delete rowA53.unread;
+          // Rowless tabs that are not live still go: no history at all, or history last touched two days ago (an
+          // archived session the PC's list left out). A recent one stays, and goes once its row arrives archived.
+          const prefs53 = t53.getModelRecommenderApi().getPrefs();
+          const cache53 = t53.getThreadsCache();
+          const oldIso53 = new Date(Date.now() - 2 * 86400000).toISOString();
+          cache53['p53-stale'] = { id: 'p53-stale', title: 'Archived elsewhere', provider: 'antigravity', messages: [{ id: 'p53-stale-u1', role: 'user', createdAt: oldIso53, at: Date.parse(oldIso53), text: 'Old prompt' }] };
+          cache53['p53-fresh'] = { id: 'p53-fresh', title: 'Fresh rowless', provider: 'antigravity', messages: [{ id: 'p53-fresh-u1', role: 'user', createdAt: new Date().toISOString(), at: Date.now(), text: 'Recent prompt' }] };
+          prefs53.openEditorTabs.push('p53-ghost', 'p53-stale', 'p53-fresh');
+          t53.renderAll();
+          await sleep(60);
+          out.rowlessMixed = {
+            ghost: Boolean(tab('p53-ghost')),
+            stale: Boolean(tab('p53-stale')),
+            fresh: Boolean(tab('p53-fresh')),
+            saved: prefs53.openEditorTabs.filter((id) => /^p53-(ghost|stale|fresh)$/.test(id))
+          };
+          st53.rows.push({ id: 'p53-fresh', title: 'Fresh rowless', provider: 'antigravity', folder: 'theo', status: 'completed', archived: true, at: Date.now() });
+          t53.renderAll();
+          await sleep(60);
+          out.freshArchivedGone = !tab('p53-fresh');
+          st53.rows = st53.rows.filter((r) => r.id !== 'p53-fresh');
+          delete cache53['p53-stale'];
+          delete cache53['p53-fresh'];
           document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
@@ -21212,6 +21250,14 @@ async function main() {
           `#53 a sent session not yet on the PC's list must keep its tab when another tab is clicked: ${JSON.stringify(flow53.rowlessAway)}`
         );
         assert.deepStrictEqual(flow53.rowlessBack, { present: true, active: true }, `#53 the kept tab must open the sent session again: ${JSON.stringify(flow53.rowlessBack)}`);
+        assert.strictEqual(flow53.closeReadMenu, true, '#53 the tab menu must offer Close Read Tabs');
+        assert.strictEqual(flow53.rowlessAfterCloseRead, true, '#53 Close Read Tabs must not close a just-sent session that is not on the PC list yet');
+        assert.deepStrictEqual(
+          flow53.rowlessMixed,
+          { ghost: false, stale: false, fresh: true, saved: ['p53-fresh'] },
+          `#53 only a live rowless tab may stay (no history and two-day-old history go): ${JSON.stringify(flow53.rowlessMixed)}`
+        );
+        assert.strictEqual(flow53.freshArchivedGone, true, '#53 a kept rowless tab must go once its row arrives archived');
         assert.deepStrictEqual(
           flow53.rowlessClosed,
           { present: false, active: false, bActive: true },
