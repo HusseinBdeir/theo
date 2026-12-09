@@ -1354,6 +1354,14 @@
       const effFromPhasePlan = Boolean(
         fromPhasePlanModel || (preserveDraftOverride && S.newDraftModelOverride?.fromPhasePlanModel)
       );
+      // A standby staged to start this chat in its own folder (the owner was told the active account stays) keeps
+      // that promise while the same account stays staged; js/chat.js sends it as expectOwnFolder.
+      const keepOwnFolder = Boolean(
+        effDraftAcctId &&
+          S.newDraftModelOverride?.ownFolder === true &&
+          S.newDraftModelOverride.provider === cleanProv &&
+          S.newDraftModelOverride.accountId === effDraftAcctId
+      );
       S.newDraftModelOverride = {
         provider: cleanProv,
         modelId:
@@ -1366,6 +1374,7 @@
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
         effort: nextEffort,
         ...(effDraftAcctId ? { accountId: effDraftAcctId } : {}),
+        ...(keepOwnFolder ? { ownFolder: true } : {}),
         ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {})
       };
     } else {
@@ -2448,6 +2457,7 @@
         }
       }
       setSessionModelConfig({ provider: prov, persistProviderDefault: false, accountId: acct.id });
+      markDraftOwnFolder(ownFolder, acct.id);
       if (modPop) {
         modPop.hidden = false;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
@@ -2685,6 +2695,14 @@
         !acct.active &&
         (acct.startsInOwnFolder === true || acct.raw?.startsInOwnFolder === true)
     );
+  }
+
+  // Records on the new-chat draft that its staged account was promised its own folder (no switch). Cleared by
+  // setSessionModelConfig when another account is staged.
+  function markDraftOwnFolder(ownFolder, accountId) {
+    const ov = S.newDraftModelOverride;
+    if (!ownFolder || !ov || /*parity:start_on_chosen_account*/ ov.provider !== 'claude' || ov.accountId !== accountId) return;
+    ov.ownFolder = true;
   }
 
   function resolveAccountHostDeviceId(targetDeviceId = '') {
@@ -4072,6 +4090,7 @@
       persistProviderDefault: false,
       accountId: willStageAcct ? target.accountId : ''
     });
+    markDraftOwnFolder(ownFolder && willStageAcct, target.accountId);
 
     const startsInOwnFolder = Boolean(ownFolder && willStageAcct);
     const deferredReason =
@@ -4347,6 +4366,7 @@
       persistProviderDefault: false,
       accountId: route.isStandbyAccount ? route.accountId : ''
     });
+    markDraftOwnFolder(route.switchMode === 'own_folder', route.accountId);
     const inp = S.$?.('composer-input');
     if (inp) {
       if (route.hint) inp.placeholder = route.hint;

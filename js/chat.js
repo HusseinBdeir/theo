@@ -14932,11 +14932,12 @@
     const expectOwnFolder = Boolean(
       isNew &&
         stagedAccountId &&
-        S.canStartOnChosenAccount?.(
-          provider,
-          (S.getSignedInProviderAccounts?.(provider) || []).find((a) => a && a.id === stagedAccountId),
-          true
-        )
+        ((prevNewDraftModelOverride?.ownFolder === true && prevNewDraftModelOverride.accountId === stagedAccountId) ||
+          S.canStartOnChosenAccount?.(
+            provider,
+            (S.getSignedInProviderAccounts?.(provider) || []).find((a) => a && a.id === stagedAccountId),
+            true
+          ))
     );
     const isRunningReply = Boolean(
       !submitOpts?.forceSend &&
@@ -14981,9 +14982,15 @@
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
+        // The account picked for this chat goes with the queued message (theo-hub sends it when the turn ends).
+        ...(pickedExistingAccountId ? { accountId: pickedExistingAccountId } : {}),
         prompt: text,
         attachments: preparedFileAttachments
       });
+      if (pickedExistingAccountId && existingModelCfg && !(qRes && qRes.ok === false)) {
+        delete existingModelCfg.accountPickedAt;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
       if (qRes && qRes.ok === false) {
         localQueuedFollowUpsBySession.delete(targetId);
         if (targetRow) {
@@ -15243,7 +15250,8 @@
       if (S.threadsCache[targetId]) delete S.threadsCache[targetId].queuedFollowUp;
     }
 
-    // The pick goes with this message only (a queued follow-up above keeps it for the next one).
+    // The pick goes with this message only; a failed send puts it back below.
+    const pickedAtSent = pickedExistingAccountId ? Number(existingModelCfg?.accountPickedAt || 0) : 0;
     if (pickedExistingAccountId && existingModelCfg) {
       delete existingModelCfg.accountPickedAt;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -15279,6 +15287,14 @@
         setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId);
       }
       mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
+      // The account picked for this chat goes with the resend: the message never ran.
+      if (pickedExistingAccountId && targetId) {
+        const cfgNow = S.prefs.threadModelConfig?.[targetId];
+        if (cfgNow && cfgNow.provider === provider && String(cfgNow.accountId || '') === pickedExistingAccountId) {
+          cfgNow.accountPickedAt = pickedAtSent || Date.now();
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+      }
       updateComposerActionButton();
       if (isNew && draftId) {
         S.pendingNewSessionBind = null;
