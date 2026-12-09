@@ -35800,9 +35800,13 @@ async function main() {
             if (!stripReady87) await new Promise((r) => setTimeout(r, 50));
           }
           assert.ok(stripReady87, '#87 the queued message shows with its Send now');
+          // Every command is recorded: a delivered Send now is followed at once by the queue's own clear.
           await evalJs(`(() => {
-            window.__theoLastQuarantinedCmd = null;
-            window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } };
+            window.__cmds87 = [];
+            window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+              window.__cmds87.push(cmd);
+              return { ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } };
+            };
             document.querySelector('#composer-queued-strip [data-queued-act="send-now"]')?.click();
             return true;
           })()`);
@@ -35811,7 +35815,7 @@ async function main() {
         }
         let sendNow87 = null;
         for (let i = 0; i < 100 && !sendNow87; i += 1) {
-          sendNow87 = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', prompt: c.prompt || '', force: Boolean(c.forceInterrupt) } : null; })()`);
+          sendNow87 = await evalJs(`(() => { const c = (window.__cmds87 || []).find((x) => x && x.type === 'send'); return c ? { accountId: c.accountId || '', prompt: c.prompt || '', force: Boolean(c.forceInterrupt) } : null; })()`);
           if (!sendNow87) await new Promise((r) => setTimeout(r, 50));
         }
         assert.deepStrictEqual(
