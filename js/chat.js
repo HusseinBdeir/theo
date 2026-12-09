@@ -2868,13 +2868,18 @@
       const targetDev = String(S.prefs.composerTargetDevice || 'auto').trim();
       const devEntry = targetDev !== 'auto' ? fleetDevices.find((d) => d && d.id === targetDev) : null;
       const devName = devEntry?.name || (targetDev !== 'auto' ? targetDev : '');
+      const sessFolder = String(activeRow?.folder || '').trim();
+      const hasCustomDevice = Boolean(targetDev && targetDev !== 'auto');
+      const hasCustomRepo = isNewDraft
+        ? Boolean(curRepo)
+        : Boolean(curRepo && (!sessFolder || curRepo.toLowerCase() !== sessFolder.toLowerCase()));
+      const isCustomRoute = hasCustomDevice || hasCustomRepo;
       let nextRouteLbl = 'Route';
       if (isNewDraft) {
         if (curRepo && devName) nextRouteLbl = `${devName} · ${curRepo}`;
         else if (curRepo) nextRouteLbl = curRepo;
         else if (devName) nextRouteLbl = devName;
       } else {
-        const sessFolder = String(activeRow?.folder || '').trim();
         if (sessFolder && !/^workspace$/i.test(sessFolder)) {
           nextRouteLbl = sessFolder;
         } else if (curRepo) {
@@ -2884,6 +2889,10 @@
       if (routeLblEl.textContent !== nextRouteLbl) routeLblEl.textContent = nextRouteLbl;
       if (routeToggleBtn) {
         routeToggleBtn.dataset.routeGeneric = nextRouteLbl === 'Route' ? '1' : '0';
+        routeToggleBtn.dataset.routeCustom = isCustomRoute ? '1' : '0';
+        const routeExpanded = Boolean(S.prefs.composerRouteExpanded);
+        routeToggleBtn.hidden = !(routeExpanded || isCustomRoute);
+        routeToggleBtn.classList.toggle('active', routeExpanded || isCustomRoute);
       }
     }
   }
@@ -4173,19 +4182,51 @@
       editableUserTurnByKey.clear();
       groupingStartByKey.clear();
       hasUnseenOffscreenStream = false;
+      const isOfflineEmpty = Boolean(S.isSurfaceOffline?.() && !isNewDraft);
+      const threadErr = String(threadDetail?.loadError || threadDetail?.error || '').trim();
+      const emptyStateHtml = threadErr
+        ? S.renderSurfaceStateHtml({
+            kind: 'error',
+            title: 'Unable to load transcript',
+            detail: threadErr,
+            actionLabel: 'Retry',
+            actionAttrs: 'data-ui-state-act="retry-thread"'
+          })
+        : isOfflineEmpty
+          ? S.renderSurfaceStateHtml({
+              kind: 'offline',
+              title: 'Offline · transcript not cached',
+              detail: 'Reconnect to pull the live conversation from your PC.',
+              actionLabel: 'Reconnect',
+              actionAttrs: 'data-ui-state-act="reconnect"'
+            })
+          : isSyncingThread || (!S.appState && !isNewDraft)
+            ? S.renderSurfaceStateHtml({
+                kind: 'loading',
+                skeletonRows: 3,
+                title: `Requesting live transcript for ${activeRow?.title || 'Untitled Session'}...`
+              })
+            : S.renderSurfaceStateHtml({
+                kind: 'empty',
+                title: 'No messages in this session yet.',
+                detail: 'Type a prompt below to begin.',
+                actionLabel: 'Write prompt',
+                actionAttrs: 'data-ui-state-act="focus-composer"'
+              });
+      const emptyHeadRight = threadErr
+        ? 'Error'
+        : isOfflineEmpty
+          ? 'Offline'
+          : isSyncingThread
+            ? 'Cloud Relay'
+            : 'Ready';
       const emptyHtml = `
         <div class="turn-bubble" data-dp-key="view:empty">
           <div class="turn-head">
             <span class="turn-role">${isSyncingThread ? 'Syncing Transcript…' : S.esc(activeRow?.title || 'Untitled Session')}</span>
-            <span>${isSyncingThread ? 'Cloud Relay' : 'Ready'}</span>
+            <span>${emptyHeadRight}</span>
           </div>
-          <div class="turn-text">
-            ${
-              isSyncingThread
-                ? `Requesting live transcript for <strong>${S.esc(activeRow?.title || 'Untitled Session')}</strong> from the PC…`
-                : 'No messages in this session yet. Type a prompt below to begin.'
-            }
-          </div>
+          <div class="turn-text">${emptyStateHtml}</div>
         </div>
       `;
       const emptySpecs = [
@@ -9018,6 +9059,7 @@
     const lbl = tx ? 'Transcribing voice audio' : on ? 'Stop voice dictation' : 'Voice dictation';
     btn.setAttribute('aria-label', lbl);
     btn.setAttribute('data-micro-tip', lbl);
+    updateComposerActionButton({ skipRecSync: true });
     syncComposerPromptSuggestions();
   }
 
@@ -13599,8 +13641,12 @@
       routingRow.hidden = !routeExpanded;
     }
     if (routeToggleBtn) {
-      routeToggleBtn.hidden = false;
-      routeToggleBtn.classList.toggle('active', routeExpanded);
+      const isCustomRoute =
+        routeToggleBtn.dataset.routeCustom === '1' ||
+        Boolean(String(S.prefs.composerTargetDevice || 'auto').trim() !== 'auto') ||
+        (S.isNewSessionMode() && Boolean(String(S.prefs.composerRepoPrefix || '').trim()));
+      routeToggleBtn.hidden = !(routeExpanded || isCustomRoute);
+      routeToggleBtn.classList.toggle('active', routeExpanded || isCustomRoute);
       routeToggleBtn.setAttribute('aria-expanded', routeExpanded ? 'true' : 'false');
     }
     if (plusRouteBtn) {
@@ -13611,9 +13657,19 @@
     if (stopHdrBtn) {
       stopHdrBtn.hidden = !(running && !shouldShowStop);
     }
+    const voiceBtn = S.$('btn-composer-voice');
+    const voiceActive = Boolean(
+      voiceBtn && (voiceBtn.classList.contains('is-recording') || voiceBtn.classList.contains('is-transcribing'))
+    );
+    const showSendBtn = Boolean(hasDraft || shouldShowStop || shouldShowQueue);
+    const showVoiceBtn = Boolean(voiceActive || !hasDraft);
+    if (voiceBtn) {
+      voiceBtn.hidden = !showVoiceBtn;
+    }
     const btn = S.$('composer-send-btn');
     if (btn) {
       const shouldBrighten = !shouldShowStop && !shouldShowQueue && hasDraft;
+      btn.hidden = !showSendBtn;
       btn.classList.toggle('is-stop', shouldShowStop);
       btn.classList.toggle('is-queue', shouldShowQueue);
       btn.classList.toggle('is-ready', shouldBrighten);

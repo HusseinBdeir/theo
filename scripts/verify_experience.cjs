@@ -713,10 +713,14 @@ function buildPageMeasurementExpr() {
     const tabCs = targetTab ? getComputedStyle(targetTab) : null;
     const tabClipPx = targetTitleEl ? Math.max(0, Math.round(targetTitleEl.scrollWidth - targetTitleEl.clientWidth)) : 999;
 
-    // B7 & B8: Text size distribution and bordered element count
+    // B7 & B8: Text size distribution, non-badge <=10px check, bordered element count, and Phase 6 control transitions
+    const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const BADGE_10PX_SELECTOR =
+      '.ide-fchip-cnt, .fchip-cnt, .ide-side-count, .ide-group-pill, .ide-row-pill, .pill-count, .push-count-badge, .search-hit-count, .ide-status-cnt, .ide-prov-count, .ide-active-count, .ide-tabs-overflow-badge, .vs-thought-step-pill, .rail-badge';
     let totalTextEls = 0;
     let smallTextEls = 0;
     let borderedEls = 0;
+    const b7NonBadge10px = [];
     for (const el of document.querySelectorAll('body *')) {
       if (!isVisibleRect(el)) continue;
       if (el.closest('svg')) continue;
@@ -737,6 +741,35 @@ function buildPageMeasurementExpr() {
         totalTextEls += 1;
         const fs = parseFloat(cs.fontSize) || 13;
         if (fs < 12) smallTextEls += 1;
+        if (Math.round(fs) <= 10 && !el.closest(BADGE_10PX_SELECTOR) && b7NonBadge10px.length < 15) {
+          b7NonBadge10px.push(
+            (el.tagName || '').toLowerCase() +
+              (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '') +
+              '@' +
+              Math.round(fs) +
+              ':' +
+              directText.trim().slice(0, 24)
+          );
+        }
+      }
+    }
+    const p6NoTransitionControls = [];
+    if (!reducedMotion) {
+      for (const el of document.querySelectorAll('button, [role="button"], [role="tab"], summary')) {
+        if (el.disabled || !isVisibleRect(el) || el.closest('#chat-stream .turn-foot')) continue;
+        const cs = getComputedStyle(el);
+        const durs = String(cs.transitionDuration || '0s')
+          .split(',')
+          .map((s) => {
+            const t = s.trim();
+            return t.endsWith('ms') ? parseFloat(t) || 0 : (parseFloat(t) || 0) * 1000;
+          });
+        const maxDur = Math.max(0, ...durs);
+        if (maxDur <= 0 || maxDur > 200) {
+          if (p6NoTransitionControls.length < 15) {
+            p6NoTransitionControls.push((el.id || el.className || el.tagName) + ':' + cs.transitionDuration);
+          }
+        }
       }
     }
     const b7SmallPct = totalTextEls > 0 ? Math.round((smallTextEls / totalTextEls) * 100) : 0;
@@ -822,10 +855,14 @@ function buildPageMeasurementExpr() {
       b6FlexShrink: tabCs ? tabCs.flexShrink : '',
       b6OverflowHidden: Boolean(document.getElementById('btn-editor-tabs-overflow')?.hidden),
       docTitle: String(document.title || ''),
+      appliedTheme: String(document.documentElement.dataset.theme || ''),
+      appliedPalette: String(document.documentElement.dataset.palette || ''),
       b7SmallPct,
       smallTextEls,
       totalTextEls,
+      b7NonBadge10px,
       b8BorderedEls: borderedEls,
+      p6NoTransitionControls,
       b9Footers,
       b11FooterBtns,
       rp
@@ -1050,6 +1087,7 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
         }
       }
       const selectedBefore = String(window.getSelection()?.toString() || '');
+      const tailAppendsBefore = Number(window.__theoDomPatch?.stats?.tailAppends || 0);
       let fullText = 'Streaming base paragraph LIVE_SEL_KEEP_TARGET';
       const toolSteps = [];
       for (let d = 1; d <= 30; d++) {
@@ -1104,6 +1142,7 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
         await waitRaf();
       }
       const liveSelAfter60 = String(window.getSelection()?.toString() || '');
+      const tailAppendsAfter = Number(window.__theoDomPatch?.stats?.tailAppends || 0);
       const scrollAfter60 = Math.round(streamEl.scrollTop);
       const jumpBtn = document.getElementById('btn-chat-jump-bottom');
       const jumpLbl = document.getElementById('chat-jump-label');
@@ -1111,6 +1150,49 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
       jumpBtn?.click();
       await waitRaf();
       const distAfterJump = Math.max(0, Math.round(streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight));
+
+      // Folded Phase 5 Idea #1 fidelity verification across mixed markdown & trailing spaces
+      const mixedChunks = [
+        'Hello ',
+        'world',
+        ' with **bold',
+        ' text**',
+        ' and ',
+        '\\x60code\\x60',
+        ' plus report.pd',
+        'f and:\\u000a1. first',
+        ' item\\u000a\\u000aPlain',
+        ' tail ',
+        'fast',
+        ' path'
+      ];
+      let mixedAcc = '';
+      let mixedTailBefore = Number(window.__theoDomPatch?.stats?.tailAppends || 0);
+      const mixedMismatches = [];
+      for (const ch of mixedChunks) {
+        mixedAcc += ch;
+        window.__theoHandleStreamDelta({
+          threadId: 'p5-stream-thread',
+          provider: 'claude',
+          status: 'working',
+          fullText: mixedAcc,
+          toolSteps: [],
+          activeTool: ''
+        });
+        await waitRaf();
+      }
+      const mixedTailDelta = Number(window.__theoDomPatch?.stats?.tailAppends || 0) - mixedTailBefore;
+      const mixedLiveEl = streamEl.querySelector('[data-streaming-turn="1"] [data-stream-text-body]');
+      const cloneLive = mixedLiveEl ? mixedLiveEl.cloneNode(true) : null;
+      if (cloneLive) cloneLive.querySelectorAll('.stream-cursor').forEach((n) => n.remove());
+      const tmpExp = document.createElement('div');
+      tmpExp.innerHTML = window.__theoTestWs.formatTurnMarkdown(mixedAcc);
+      const normalizeDomText = (node) => (node ? node.innerHTML.replace(/\\s+/g, ' ').trim() : '');
+      const mixedLiveHtml = normalizeDomText(cloneLive);
+      const mixedExpectedHtml = normalizeDomText(tmpExp);
+      if (mixedLiveHtml !== mixedExpectedHtml) {
+        mixedMismatches.push({ live: mixedLiveHtml, expected: mixedExpectedHtml });
+      }
       return {
         writes,
         turn2TopBefore,
@@ -1121,6 +1203,9 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
         selectedAfter30,
         liveSelBefore,
         liveSelAfter60,
+        tailAppendsDelta: tailAppendsAfter - tailAppendsBefore,
+        mixedTailDelta,
+        mixedMismatches,
         pillShown,
         distAfterJump,
         jumpHiddenAfterClick: Boolean(jumpBtn?.hidden)
@@ -1140,6 +1225,9 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
   assert.strictEqual(streamBench.selectedAfter30, 'ALPHA_1_SELECT_TOKEN', `Earlier-turn text selection lost during streaming: "${streamBench.selectedAfter30}"`);
   assert.strictEqual(streamBench.liveSelBefore, 'LIVE_SEL_KEEP_TARGET');
   assert.strictEqual(streamBench.liveSelAfter60, 'LIVE_SEL_KEEP_TARGET', `Live-paragraph text selection lost during Text.appendData streaming: "${streamBench.liveSelAfter60}"`);
+  assert.ok(streamBench.tailAppendsDelta >= 55, `Folded Idea #1 O(1) tailAppends delta must be >= 55 across 60 deltas, got ${streamBench.tailAppendsDelta}`);
+  assert.ok(streamBench.mixedTailDelta >= 3, `Folded Idea #1 must hit O(1) fast path on trailing plain prose after mixed markdown (got ${streamBench.mixedTailDelta})`);
+  assert.strictEqual(streamBench.mixedMismatches.length, 0, `Folded Idea #1 mixed-markdown DOM mismatch: ${JSON.stringify(streamBench.mixedMismatches)}`);
   assert.strictEqual(streamBench.pillShown, true, `Jump to latest pill must appear while scrolled up during live stream`);
   assert.ok(streamBench.distAfterJump <= 2 && streamBench.jumpHiddenAfterClick, `Clicking Jump to latest pill must jump to bottom (dist=${streamBench.distAfterJump})`);
   // Red-team Finding #4: (1) 1-to-2 step growth preserving step-0 card & inner cmd-term-more fold,
@@ -1256,6 +1344,282 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
   assert.strictEqual(stepGrowth.homeAfterRoundTrip, true, `Home -> Thread -> Home left #chat-stream stuck off #wb-home: ${JSON.stringify(stepGrowth)}`);
 
   return { agentWork, streamBench, stepGrowth };
+}
+
+async function checkPhase6Finish({ cdp, sessionId, baseUrl, fixture }) {
+  const ev = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) {
+      throw new Error(`Phase 6 eval error: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    }
+    return r.result.value;
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1707, height: 930, deviceScaleFactor: 1.5, mobile: false }, sessionId);
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: {
+      ...P4_PREFS,
+      selectedThreadId: 'wb-sess-unread',
+      openEditorTabs: [...fixture.openTabs]
+    }
+  });
+
+  // 1. Composer 4-control rest bar + voice/send swap + conditional routing trigger
+  const composerRes = await ev(`(async () => {
+    const waitRaf = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    const isVis = (el) => {
+      if (!el || el.hidden) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    await waitRaf();
+    const visibleAtRest = Array.from(document.querySelectorAll('[data-composer-control]')).filter(isVis).map((el) => el.dataset.composerControl);
+    const routeToggle = document.getElementById('btn-toggle-composer-route');
+    const voiceBtn = document.getElementById('btn-composer-voice');
+    const sendBtn = document.getElementById('composer-send-btn');
+    const inputEl = document.getElementById('composer-input');
+    const restSnapshot = {
+      controls: visibleAtRest,
+      routeHidden: Boolean(routeToggle?.hidden),
+      voiceVisible: isVis(voiceBtn),
+      sendHidden: Boolean(sendBtn?.hidden)
+    };
+    inputEl.value = 'Draft prompt';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitRaf();
+    const typedSnapshot = {
+      voiceHidden: Boolean(voiceBtn?.hidden),
+      sendVisible: isVis(sendBtn)
+    };
+    inputEl.value = '';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitRaf();
+    const clearedSnapshot = {
+      voiceVisible: isVis(voiceBtn),
+      sendHidden: Boolean(sendBtn?.hidden)
+    };
+    routeToggle.hidden = false;
+    document.getElementById('btn-composer-plus-route')?.click();
+    await waitRaf();
+    const expandedRouteVisible = isVis(document.getElementById('btn-toggle-composer-route'));
+    document.getElementById('btn-toggle-composer-route')?.click();
+    await waitRaf();
+    const collapsedRouteHidden = Boolean(document.getElementById('btn-toggle-composer-route')?.hidden);
+    return { restSnapshot, typedSnapshot, clearedSnapshot, expandedRouteVisible, collapsedRouteHidden };
+  })()`);
+
+  assert.deepStrictEqual(
+    composerRes.restSnapshot.controls,
+    ['attach', 'mode-model', 'context', 'action'],
+    `Phase 6 composer at rest must expose 4 control groups (got ${JSON.stringify(composerRes.restSnapshot)})`
+  );
+  assert.strictEqual(composerRes.restSnapshot.routeHidden, true, 'Composer routing pill must be hidden by default at rest');
+  assert.strictEqual(composerRes.restSnapshot.voiceVisible, true, 'Composer voice button must be visible at rest');
+  assert.strictEqual(composerRes.restSnapshot.sendHidden, true, 'Composer send button must be hidden on idle empty draft');
+  assert.strictEqual(composerRes.typedSnapshot.voiceHidden && composerRes.typedSnapshot.sendVisible, true, 'Typing must swap voice -> send');
+  assert.strictEqual(composerRes.clearedSnapshot.voiceVisible && composerRes.clearedSnapshot.sendHidden, true, 'Clearing draft must restore voice and hide send');
+  assert.strictEqual(composerRes.expandedRouteVisible, true, 'Expanding routing must reveal routing pill');
+  assert.strictEqual(composerRes.collapsedRouteHidden, true, 'Collapsing default routing must hide routing pill again');
+
+  // 2. Motion timings + list row enter/exit + prefers-reduced-motion
+  let motionRes;
+  try {
+    motionRes = await ev(`(async () => {
+      const waitRaf = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const btn = document.getElementById('btn-composer-attach');
+      const tab = document.querySelector('#ide-editor-tabs .ide-editor-tab');
+      const btnDur = getComputedStyle(btn).transitionDuration;
+      const tabDur = getComputedStyle(tab).transitionDuration;
+      document.getElementById('composer-model-btn')?.click();
+      await waitRaf();
+      const pop = document.querySelector('#model-picker-popover:not([hidden]), .vs-model-menu-popover:not([hidden]), .composer-slash-popover:not([hidden])');
+      const popAnim = pop ? getComputedStyle(pop).animationName + ':' + getComputedStyle(pop).animationDuration : 'none';
+      window.__theoTestWs.closeFloatingUiMenus?.();
+
+      // List row enter/exit animations on #ide-inbox-list
+      const inboxBtn = document.getElementById('ide-needs-you-row');
+      inboxBtn?.click();
+      await waitRaf();
+      const inboxList = document.getElementById('ide-inbox-list');
+      const dp = window.__theoDomPatch;
+      dp.patchKeyed(inboxList, [{ key: 'p6-a' }, { key: 'p6-b' }], {
+        key: (it) => it.key,
+        create: () => document.createElement('div'),
+        update: (el, it) => { el.className = 'ide-inbox-item'; el.textContent = it.key; }
+      });
+      await waitRaf();
+      dp.patchKeyed(inboxList, [{ key: 'p6-b' }, { key: 'p6-c' }], {
+        key: (it) => it.key,
+        create: () => document.createElement('div'),
+        update: (el, it) => { el.className = 'ide-inbox-item'; el.textContent = it.key; }
+      });
+      const enterPresent = Boolean(inboxList.querySelector('.dp-row-enter'));
+      const exitGhostPresent = Boolean(document.querySelector('.dp-row-exit-ghost'));
+      await new Promise((r) => setTimeout(r, 200));
+      const exitGhostCleaned = !document.querySelector('.dp-row-exit-ghost');
+
+      const hasScaleInPopoverKeyframes = Array.from(document.styleSheets).some((ss) => {
+        try {
+          return Array.from(ss.cssRules || []).some(
+            (r) => r.name === 'theoPopoverIn160' && /scale\\(/i.test(r.cssText || '')
+          );
+        } catch {
+          return false;
+        }
+      });
+      return { btnDur, tabDur, popAnim, enterPresent, exitGhostPresent, exitGhostCleaned, hasScaleInPopoverKeyframes };
+    })()`);
+
+    assert.strictEqual(motionRes.btnDur, '0.12s', `Interactive transition must be 120ms, got ${motionRes.btnDur}`);
+    assert.strictEqual(motionRes.tabDur, '0.1s', `Tab transition must be 100ms, got ${motionRes.tabDur}`);
+    assert.ok(motionRes.popAnim.includes('theoPopoverIn160') && motionRes.popAnim.includes('0.16s'), `Popover animation must be theoPopoverIn160 0.16s, got ${motionRes.popAnim}`);
+    assert.strictEqual(motionRes.hasScaleInPopoverKeyframes, false, 'Popover animation must not use scale transform');
+    assert.strictEqual(motionRes.enterPresent, true, 'List row enter animation class must apply on keyed insert');
+    assert.strictEqual(motionRes.exitGhostPresent, true, 'List row exit ghost must appear on keyed removal');
+    assert.strictEqual(motionRes.exitGhostCleaned, true, 'List row exit ghost must clean up after animation');
+
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
+    const reducedRes = await ev(`(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      const btnDur = getComputedStyle(document.getElementById('btn-composer-attach')).transitionDuration;
+      const inboxList = document.getElementById('ide-inbox-list');
+      window.__theoDomPatch.patchKeyed(inboxList, [{ key: 'p6-d' }], {
+        key: (it) => it.key,
+        create: () => document.createElement('div'),
+        update: (el, it) => { el.className = 'ide-inbox-item'; el.textContent = it.key; }
+      });
+      const ghostWhileReduced = Boolean(document.querySelector('.dp-row-exit-ghost'));
+      return { btnDur, ghostWhileReduced };
+    })()`);
+    assert.strictEqual(reducedRes.btnDur, '0s', `prefers-reduced-motion must zero transitions, got ${reducedRes.btnDur}`);
+    assert.strictEqual(reducedRes.ghostWhileReduced, false, 'prefers-reduced-motion must suppress row exit ghosts');
+  } finally {
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] }, sessionId).catch(() => {});
+  }
+
+  // 3. Designed loading / empty / offline / error states + planted detectors
+  await seedAndLoadPage(cdp, sessionId, baseUrl, {
+    cachePayload: fixture.cachePayload,
+    prefs: { ...P4_PREFS, selectedThreadId: '__home__', openEditorTabs: [...fixture.openTabs] }
+  });
+  const statesRes = await ev(`(async () => {
+    const waitRaf = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    const stBackup = window.__theoTestWs.getState();
+
+    // Home empty + loading
+    window.__theoTestWs.setAppStateForTest({ ...stBackup, rows: [], approvals: [], workspaces: [] });
+    window.__theoTestWs.openHomeTab();
+    await waitRaf();
+    const homeEmptyActCnt = document.querySelectorAll('#home-state-banner .ui-state-action').length;
+    const homeEmptyKind = document.querySelector('#home-state-banner [data-ui-state]')?.dataset.uiState || '';
+
+    // Sidebar filter empty (1 action) + loading (skeletons)
+    document.getElementById('ide-sidebar-search').value = 'zzzz_no_such_session_p6';
+    document.getElementById('ide-sidebar-search').dispatchEvent(new Event('input', { bubbles: true }));
+    await waitRaf();
+    const sideEmptyKind = document.querySelector('#ide-sidebar-tree [data-ui-state]')?.dataset.uiState || '';
+    const sideEmptyActCnt = document.querySelectorAll('#ide-sidebar-tree .ui-state-action').length;
+    document.getElementById('ide-sidebar-search').value = '';
+    document.getElementById('ide-sidebar-search').dispatchEvent(new Event('input', { bubbles: true }));
+
+    // Inbox empty (1 action) + fault error boundary
+    document.getElementById('ide-needs-you-row')?.click();
+    await waitRaf();
+    const inboxDetailState = document.querySelector('#ide-inbox-detail [data-ui-state]')?.dataset.uiState || '';
+    const inboxDetailActCnt = document.querySelectorAll('#ide-inbox-detail .ui-state-action').length;
+    window.__theoTestWs.setRenderFault('inbox', 'Synthetic inbox failure');
+    window.__theoTestWs.renderInboxPane?.();
+    await waitRaf();
+    const inboxErrState = document.querySelector('#ide-inbox-detail [data-ui-state="error"]') ? 'error' : '';
+    window.__theoTestWs.setRenderFault('inbox', null);
+
+    // Loading state when appState is null
+    window.__theoTestWs.setAppStateForTest(null);
+    window.__theoTestWs.renderSidebar();
+    window.__theoTestWs.openHomeTab();
+    await waitRaf();
+    const sideLoadSkels = document.querySelectorAll('#ide-sidebar-tree .ui-skeleton-row').length;
+    const homeLoadSkels = document.querySelectorAll('#home-state-banner .ui-skeleton-row').length;
+
+    // Chat error + Inspector empty state
+    window.__theoTestWs.setAppStateForTest(stBackup);
+    const thCache = window.__theoTestWs.getThreadsCache();
+    thCache['p6-err-thread'] = { id: 'p6-err-thread', title: 'Err Session', messages: [], loadError: 'Synthetic transcript read error' };
+    window.__theoTestWs.renderSidebar();
+    stBackup.rows.push({ id: 'p6-err-thread', provider: 'claude', group: 'grp-track-a', title: 'Err Session', open: true, status: 'idle', at: Date.now() });
+    window.__theoTestWs.renderAll();
+    document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p6-err-thread"]')?.click();
+    await waitRaf();
+    const chatErrState = document.querySelector('#chat-stream [data-ui-state="error"] .ui-state-action')?.textContent?.trim() || '';
+    window.__theoTestWs.setInspectorOpen(true, 'files');
+    await waitRaf();
+    const inspEmptyState = document.querySelector('#ide-inspector-body [data-ui-state="empty"]')?.dataset.uiState || '';
+    const inspActCnt = document.querySelectorAll('#ide-inspector-body .ui-state-action').length;
+
+    return {
+      homeEmptyKind,
+      homeEmptyActCnt,
+      sideEmptyKind,
+      sideEmptyActCnt,
+      inboxDetailState,
+      inboxDetailActCnt,
+      inboxErrState,
+      sideLoadSkels,
+      homeLoadSkels,
+      chatErrState,
+      inspEmptyState,
+      inspActCnt
+    };
+  })()`);
+
+  assert.strictEqual(statesRes.homeEmptyKind, 'empty', `Home quiet state failed: ${JSON.stringify(statesRes)}`);
+  assert.ok(statesRes.homeEmptyActCnt <= 1, 'Home quiet state must have <= 1 action');
+  assert.strictEqual(statesRes.sideEmptyKind, 'empty', 'Sidebar filter empty state must render ui-state empty');
+  assert.strictEqual(statesRes.sideEmptyActCnt, 1, 'Sidebar empty state must render 1 action');
+  assert.strictEqual(statesRes.inboxDetailState, 'empty', 'Inbox empty detail must render ui-state empty');
+  assert.strictEqual(statesRes.inboxDetailActCnt, 1, 'Inbox empty detail must render 1 action');
+  assert.strictEqual(statesRes.inboxErrState, 'error', 'Inbox boundary fault must render error state');
+  assert.ok(statesRes.sideLoadSkels >= 3 && statesRes.homeLoadSkels >= 2, `Loading states must render skeleton rows: ${JSON.stringify(statesRes)}`);
+  assert.strictEqual(statesRes.chatErrState, 'Retry', `Chat transcript load error must expose Retry button (got "${statesRes.chatErrState}")`);
+  assert.strictEqual(statesRes.inspEmptyState, 'empty', 'Inspector empty state must render ui-state empty');
+  assert.ok(statesRes.inspActCnt <= 1, 'Inspector empty state must render <= 1 action');
+
+  // 4. Planted regression detectors for Phase 6 metrics (10px non-badge, >40 borders, no transition)
+  const planted = await ev(`(() => {
+    const host = document.createElement('div');
+    host.id = 'p6-planted-box';
+    const smallLbl = document.createElement('span');
+    smallLbl.style.fontSize = '10px';
+    smallLbl.textContent = 'PlantedSmall10';
+    host.appendChild(smallLbl);
+    const deadBtn = document.createElement('button');
+    deadBtn.type = 'button';
+    deadBtn.textContent = 'NoMotion';
+    deadBtn.style.setProperty('transition', 'none', 'important');
+    host.appendChild(deadBtn);
+    for (let i = 0; i < 45; i++) {
+      const b = document.createElement('div');
+      b.style.border = '1px solid var(--border-subtle)';
+      b.style.width = '4px';
+      b.style.height = '4px';
+      host.appendChild(b);
+    }
+    document.body.appendChild(host);
+    const measured = ${buildPageMeasurementExpr()};
+    host.remove();
+    return {
+      nonBadgeLen: measured.b7NonBadge10px.length,
+      bordered: measured.b8BorderedEls,
+      noTransLen: measured.p6NoTransitionControls.length
+    };
+  })()`);
+  assert.ok(planted.nonBadgeLen >= 1, 'Planted 10px non-badge check must trip');
+  assert.ok(planted.bordered > 40, `Planted >40 bordered elements check must trip (got ${planted.bordered})`);
+  assert.ok(planted.noTransLen >= 1, 'Planted transition:none button check must trip');
+
+  return { composerRes, motionRes, statesRes, planted };
 }
 
 const P4_PREFS = {
@@ -2335,10 +2699,14 @@ async function runExperienceGate(opts = {}) {
     );
 
     const matrix = [
-      { width: 1707, height: 930, dpr: 1.5, theme: 'dark', label: '1707x930@1.5 dark' },
-      { width: 1707, height: 930, dpr: 1.5, theme: 'light', label: '1707x930@1.5 light' },
-      { width: 1366, height: 768, dpr: 1, theme: 'dark', label: '1366x768@1 dark' },
-      { width: 1366, height: 768, dpr: 1, theme: 'light', label: '1366x768@1 light' }
+      { width: 1707, height: 930, dpr: 1.5, theme: 'dark', palette: 'graphite', label: '1707x930@1.5 graphite dark' },
+      { width: 1707, height: 930, dpr: 1.5, theme: 'light', palette: 'daylight', label: '1707x930@1.5 daylight light' },
+      { width: 1707, height: 930, dpr: 1.5, theme: 'dark', palette: 'velvet', label: '1707x930@1.5 velvet dark' },
+      { width: 1707, height: 930, dpr: 1.5, theme: 'dark', palette: 'espresso', label: '1707x930@1.5 espresso dark' },
+      { width: 1366, height: 768, dpr: 1, theme: 'dark', palette: 'graphite', label: '1366x768@1 graphite dark' },
+      { width: 1366, height: 768, dpr: 1, theme: 'light', palette: 'daylight', label: '1366x768@1 daylight light' },
+      { width: 1366, height: 768, dpr: 1, theme: 'dark', palette: 'velvet', label: '1366x768@1 velvet dark' },
+      { width: 1366, height: 768, dpr: 1, theme: 'dark', palette: 'espresso', label: '1366x768@1 espresso dark' }
     ];
 
     // B3 baseline (Phase 2): the same workbench without the pending question, so the title prefix and the Alerts
@@ -2392,7 +2760,7 @@ async function runExperienceGate(opts = {}) {
         prefs: {
           theme: cell.theme,
           themeUserSet: true,
-          palette: 'graphite',
+          palette: cell.palette,
           sound: false,
           activeTab: 'chat',
           desktopWorkbenchBootV92: true,
@@ -2445,8 +2813,12 @@ async function runExperienceGate(opts = {}) {
       assert.ok(m.b3Detail.includes('needs-you-row'), `${cell.label} B3 the pending question must reach the Needs-you row: ${m.b3Detail.join(', ')}`);
       assert.ok(m.b4BgSurfaces <= 2, `${cell.label} B4 bg task surfaces ${m.b4BgSurfaces} > 2: ${m.b4Parts.join(', ')}`);
       assert.ok(m.b4Parts.includes('status-bar-item'), `${cell.label} B4 the running task must show in the status bar: ${m.b4Parts.join(', ')}`);
-      assert.ok(m.b7SmallPct <= 75, `${cell.label} B7 small text ${m.b7SmallPct}% > 75%`);
-      assert.ok(m.b8BorderedEls <= 115, `${cell.label} B8 bordered elements ${m.b8BorderedEls} > 115`);
+      assert.strictEqual(m.appliedTheme, cell.theme, `${cell.label} data-theme mismatch: got ${m.appliedTheme}`);
+      assert.strictEqual(m.appliedPalette, cell.palette, `${cell.label} data-palette mismatch: got ${m.appliedPalette}`);
+      assert.ok(m.b7SmallPct <= 25, `${cell.label} Phase 6 B7 small text ${m.b7SmallPct}% > 25%`);
+      assert.strictEqual(m.b7NonBadge10px.length, 0, `${cell.label} Phase 6 B7 non-badge <=10px nodes: ${m.b7NonBadge10px.join(', ')}`);
+      assert.ok(m.b8BorderedEls <= 40, `${cell.label} Phase 6 B8 bordered elements ${m.b8BorderedEls} > 40`);
+      assert.strictEqual(m.p6NoTransitionControls.length, 0, `${cell.label} Phase 6 controls missing transition: ${m.p6NoTransitionControls.join(', ')}`);
       // Phase 4 pass marks: actions and timestamps only on hover or focus (B9 = 0 at rest); reading-pane metrics
       // within 1 px of the reference; >= 5 token colours in the js block; 0 literal markers (B5 above).
       assert.strictEqual(m.b9Footers, 0, `${cell.label} B9 turn footers visible at rest must be 0, got ${m.b9Footers}`);
@@ -2454,7 +2826,7 @@ async function runExperienceGate(opts = {}) {
       assert.strictEqual(m.b11FooterBtns, 0, `${cell.label} B11 labelled sidebar footer buttons must be 0, got ${m.b11FooterBtns}`);
       assert.ok(m.footerHeight > 0 && m.footerHeight <= 27, `${cell.label} sidebar status bar must be 26 px tall, got ${m.footerHeight}`);
 
-      if (screenshotWorkbench && cell.width === 1707 && cell.theme === 'dark') {
+      if (screenshotWorkbench && cell.width === 1707 && cell.palette === 'graphite' && cell.theme === 'dark') {
         fs.mkdirSync(path.dirname(screenshotWorkbench), { recursive: true });
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
         fs.writeFileSync(screenshotWorkbench, Buffer.from(shot.data, 'base64'));
@@ -2518,6 +2890,7 @@ async function runExperienceGate(opts = {}) {
       `Phase 4: a tool permission's file and rule, and a host alert body, must be shown verbatim: ${JSON.stringify({ perm: verbatim.perm, permAlert: verbatim.permAlert, plainAlert: verbatim.plainAlert })}`
     );
     const p5Res = await checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture });
+    const p6Res = await checkPhase6Finish({ cdp, sessionId, baseUrl, fixture });
     // (e) 200-message thread render against commit 035817f (v155.18.0) measured side-by-side on this PC, every
     // block's colours cached (worst case). If the 16-pair median sits above budget, add 16 more pairs and take the
     // combined 32-pair median so neither build gets a second-try cherry-pick.
@@ -3477,15 +3850,16 @@ async function runExperienceGate(opts = {}) {
 
     // Print 13-row scorecard using 1707x930@1.5 dark as primary desktop column
     const p = cellResults[0].m;
+    const p1366 = cellResults.find((x) => x.cell.width === 1366 && x.cell.palette === 'graphite')?.m || cellResults[2].m;
     const rowsScore = [
-      ['B1', 'Session rows visible on load', `${p.b1VisibleRows} / ${cellResults[2].m.b1VisibleRows} @1366`, '>= 16 / >= 10 (Phase 2 PASS)'],
+      ['B1', 'Session rows visible on load', `${p.b1VisibleRows} / ${p1366.b1VisibleRows} @1366`, '>= 16 / >= 10 (Phase 2 PASS)'],
       ['B2', 'Sidebar scroll containers', String(p.b2ScrollContainers), '= 1 (Phase 2 PASS)'],
       ['B3', 'Pending question surfaces', `${p.b3QuestionSurfaces} (${p.b3Detail.join(', ')})`, '<= 2 (Phase 2 PASS)'],
       ['B4', 'Running background task surfaces', `${p.b4BgSurfaces} (${p.b4Parts.join(', ')})`, '<= 2 (Phase 2 PASS)'],
       ['B5', 'Unrendered markdown markers', String(p.b5BadMarkers.length), '0 (Phase 1 + Phase 4 PASS)'],
       ['B6', '26-char tab clip px (4 tabs)', `${p.b6TabClipPx}px (${p.b6MinWidth}..${p.b6MaxWidth})`, '0px (Phase 1 PASS)'],
-      ['B7', 'Text nodes < 12px', `${p.b7SmallPct}% (${p.smallTextEls}/${p.totalTextEls})`, '<= 75% (Phase 6 <= 25%)'],
-      ['B8', 'Visible bordered elements', String(p.b8BorderedEls), '<= 115 (Phase 6 <= 40)'],
+      ['B7', 'Text nodes < 12px', `${p.b7SmallPct}% (${p.smallTextEls}/${p.totalTextEls})`, '<= 25%, 0 non-badge 10px (Phase 6)'],
+      ['B8', 'Visible bordered elements', String(p.b8BorderedEls), '<= 40 (Phase 6 PASS)'],
       ['B9', 'Always-visible turn footers', `${p.b9Footers} (hover ${feet.onHover}, touch ${feet.onTouch})`, '0 at rest (Phase 4 PASS)'],
       ['B10', 'Unselected "Session" vs "Home" tabs', `Session=${sessionTabCount}, Home=${homeTab ? 1 : 0}`, 'Session=0, Home=1 (Phase 1 PASS)'],
       ['B11', 'Labelled sidebar footer buttons', String(p.b11FooterBtns), '0 (Phase 2 PASS)'],
@@ -3493,16 +3867,17 @@ async function runExperienceGate(opts = {}) {
       ['B13', 'Tree/Inbox rebuilds across frames', `${b13.writes.tree + b13.writes.inbox} (static js/ writes ${staticMetrics.innerHtmlWrites})`, `0 (Phase 2 PASS); static <= ${STATIC_INNER_HTML_BUDGET}`]
     ];
 
-    console.log('\n[EXPERIENCE SCORECARD] 1707x930@1.5 & 1366x768@1 (dark + light)');
+    console.log('\n[EXPERIENCE SCORECARD] 1707x930@1.5 & 1366x768@1 (4 palettes x 2 viewports = 8 cells)');
     console.log('ID  | Measure                            | Measured                  | Budget');
     console.log('----+------------------------------------+---------------------------+-----------------------------');
     for (const [id, name, val, budget] of rowsScore) {
       console.log(`${id.padEnd(3)} | ${name.padEnd(34)} | ${val.padEnd(25)} | ${budget}`);
     }
     const rpp = p.rp;
-    console.log('\n[READING PANE, Phase 4 & 5] 1707x930@1.5 dark against the Phase 1 reference (+-1 px)');
+    console.log('\n[READING PANE, Phase 4, 5 & 6] 1707x930@1.5 graphite dark');
     console.log(`prose ${rpp.proseFs}/${rpp.proseLh}px (13/20.15) | gap ${rpp.paraGap}px (8) | turnGap ${rpp.turnGap}px (16) | stepH ${p5Res.agentWork.heads[0].h}px (26) | column ${rpp.columnW}px (760)`);
-    console.log(`60-delta stream: innerHTML rebuilds ${p5Res.streamBench.writes.stream + p5Res.streamBench.writes.steps} (0) | shift ${p5Res.streamBench.turn2TopAfter30 - p5Res.streamBench.turn2TopBefore}px (0) | drift ${p5Res.streamBench.scrollAfter60 - 140}px (0) | selection kept=true`);
+    console.log(`60-delta stream: innerHTML rebuilds ${p5Res.streamBench.writes.stream + p5Res.streamBench.writes.steps} (0) | O(1) tailAppends ${p5Res.streamBench.tailAppendsDelta}/60 | shift ${p5Res.streamBench.turn2TopAfter30 - p5Res.streamBench.turn2TopBefore}px (0) | drift ${p5Res.streamBench.scrollAfter60 - 140}px (0) | selection kept=true`);
+    console.log(`Phase 6 Finish: controls@rest=${p6Res.composerRes.restSnapshot.controls.join(',')} | btn=${p6Res.motionRes.btnDur} tab=${p6Res.motionRes.tabDur} pop=${p6Res.motionRes.popAnim} | planted(10px=${p6Res.planted.nonBadgeLen}, b8=${p6Res.planted.bordered}, noTrans=${p6Res.planted.noTransLen})`);
     console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
     console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
     console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (budget <= ${RENDER_200_RATIO_BUDGET}x = baseline + 10%; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
@@ -3511,7 +3886,7 @@ async function runExperienceGate(opts = {}) {
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
-    console.log('[PASS] Experience gate: 4/4 viewport-theme cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200) and Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream) verified.');
+    console.log('[PASS] Experience gate: 8/8 viewport-palette cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200), Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream + O(1) tail append), and Phase 6 (B7<=25%/B8<=40/4-ctrl composer/motion/states/planted) verified.');
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);

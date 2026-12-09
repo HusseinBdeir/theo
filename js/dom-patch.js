@@ -16,7 +16,99 @@
   // nodes are matched against the live ones.
   window.__theoRegisterModule('domPatch', (S) => {
     const KEY_ATTR = 'data-dp-key';
-    const stats = { keyedPatches: 0, created: 0, moved: 0, removed: 0, morphs: 0, morphSkips: 0, deferred: 0 };
+    const MOTION_LIST_SELECTOR =
+      '#ide-sidebar-tree .ide-tree-group-items, #ide-inbox-list, .wb-home-list, #ide-sidebar-bgtasks, #bg-tasks-popover-list';
+    const PLAIN_STREAM_SUFFIX_RE = /^[A-Za-z0-9 ,;?']+$/;
+    const STREAM_BLOCK_LEAD_RE = /^(?:#{1,6}|[-*+•]|\d{1,9}[.)]?|>|\|)/;
+    const STREAM_TAIL_DELIM_RE = /[.:/<\\*_`~$[\]()!#|]/;
+    const STREAM_DP_HTML_TAIL = '</p><span class="stream-cursor"></span>';
+    const stats = {
+      keyedPatches: 0,
+      created: 0,
+      moved: 0,
+      removed: 0,
+      morphs: 0,
+      morphSkips: 0,
+      deferred: 0,
+      tailAppends: 0
+    };
+
+    function prefersReducedMotion() {
+      return Boolean(
+        typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    }
+
+    function isSurfaceOffline() {
+      return Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || S.connMode === 'offline');
+    }
+
+    function escHtmlText(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function renderSurfaceStateHtml(opts = {}) {
+      const kind = ['loading', 'empty', 'error', 'offline'].includes(opts.kind) ? opts.kind : 'empty';
+      const extraClass = opts.extraClass ? ` ${escHtmlText(opts.extraClass)}` : '';
+      if (kind === 'loading') {
+        const count = Math.max(1, Math.min(6, Number(opts.skeletonRows || 3)));
+        const rowsHtml = Array.from({ length: count }, (_, idx) => {
+          const wCls = idx % 2 === 0 ? ' is-wide' : ' is-mid';
+          return `<div class="ui-skeleton-row" aria-hidden="true"><span class="ui-skel-dot"></span><span class="ui-skel-body"><span class="ui-skel-line is-title${wCls}"></span><span class="ui-skel-line is-meta"></span></span></div>`;
+        }).join('');
+        const capHtml =
+          opts.title || opts.titleHtml
+            ? `<span class="ui-state-caption">${opts.titleHtml ? String(opts.titleHtml) : escHtmlText(opts.title)}</span>`
+            : '';
+        return `<div class="ui-state-block is-loading${extraClass}" data-ui-state="loading" role="status" aria-busy="true">${rowsHtml}${capHtml}</div>`;
+      }
+      const titleHtml = opts.titleHtml ? String(opts.titleHtml) : escHtmlText(opts.title || '');
+      const detailHtml = opts.detailHtml
+        ? String(opts.detailHtml)
+        : opts.detail
+          ? `<span class="ui-state-detail">${escHtmlText(opts.detail)}</span>`
+          : '';
+      const actionHtml = opts.actionLabel
+        ? `<button type="button" class="btn-ghost-sm ui-state-action" ${String(opts.actionAttrs || '').trim()}>${escHtmlText(opts.actionLabel)}</button>`
+        : '';
+      const roleAttr = kind === 'error' ? ' role="alert"' : '';
+      return `<div class="ui-state-block is-${kind}${extraClass}" data-ui-state="${kind}"${roleAttr}><div class="ui-state-copy">${titleHtml ? `<span class="ui-state-title">${titleHtml}</span>` : ''}${detailHtml}</div>${actionHtml}</div>`;
+    }
+
+    function spawnExitRowGhost(container, node) {
+      if (!node || node.nodeType !== 1 || !document.body) return;
+      if (document.querySelectorAll('.dp-row-exit-ghost').length >= 6) return;
+      const rect = node.getBoundingClientRect();
+      const cRect = container.getBoundingClientRect();
+      if (rect.height <= 0 || rect.height > 96 || rect.bottom <= cRect.top || rect.top >= cRect.bottom) return;
+      const lbl = (
+        node.querySelector?.('.ide-tree-title, .ide-inbox-item-title, .wb-home-row-title, .ide-bg-title')?.textContent ||
+        node.textContent ||
+        ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 90);
+      const ghost = document.createElement('div');
+      ghost.className = 'dp-row-exit-ghost';
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.left = `${Math.round(rect.left)}px`;
+      ghost.style.top = `${Math.round(rect.top)}px`;
+      ghost.style.width = `${Math.round(rect.width)}px`;
+      ghost.style.height = `${Math.round(rect.height)}px`;
+      ghost.textContent = lbl;
+      document.body.appendChild(ghost);
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        ghost.remove();
+      };
+      ghost.addEventListener('animationend', cleanup, { once: true });
+      setTimeout(cleanup, 160);
+    }
 
     // Move a node that is already in `parent` before `ref`. moveBefore (Chromium 133+) keeps focus, selection and
     // running transitions on the moved node; insertBefore (removal then insertion) drops a focused button's focus.
@@ -133,6 +225,8 @@
     // key wherever they sit; everything else is matched by position and kind. `toParent`'s nodes may be moved
     // into the live tree (it is a throwaway template fragment).
     function morphChildren(fromParent, toParent) {
+      if (fromParent && '__fastStreamText' in fromParent) delete fromParent.__fastStreamText;
+      if (fromParent && '__dpHtml' in fromParent) delete fromParent.__dpHtml;
       const toNodes = Array.from(toParent.childNodes);
       const oldKeyed = new Map();
       for (let n = fromParent.firstChild; n; n = n.nextSibling) {
@@ -195,8 +289,72 @@
         stats.morphSkips += 1;
         return false;
       }
+      delete el.__fastStreamText;
       morphInner(el, next);
       el.__dpHtml = next;
+      return true;
+    }
+
+    // O(1) plain-text tail append for live streaming replies: appends directly onto the trailing .md-p text
+    // node when the delta adds only plain prose without markdown syntax, HTML specials, or newlines. Fails closed
+    // to false on any ambiguity so the caller falls back to full formatTurnMarkdown + setHtml.
+    function appendStreamingPlainTail(container, prevText, nextText) {
+      if (!container || typeof prevText !== 'string' || prevText.length === 0 || typeof nextText !== 'string') {
+        return false;
+      }
+      if (nextText.length <= prevText.length || !nextText.startsWith(prevText)) {
+        return false;
+      }
+      const suffix = nextText.slice(prevText.length);
+      if (!PLAIN_STREAM_SUFFIX_RE.test(suffix)) {
+        return false;
+      }
+      const prevLastLine = prevText.slice(prevText.lastIndexOf('\n') + 1);
+      if (!prevLastLine || /^[ \t]/.test(prevLastLine)) {
+        return false;
+      }
+      const prevR = prevLastLine.trimEnd();
+      if (!prevR || prevR.includes('<') || prevR.includes('\x00') || prevR.includes('|')) {
+        return false;
+      }
+      if (STREAM_BLOCK_LEAD_RE.test(prevR)) {
+        return false;
+      }
+      const tailIdx = prevR.search(/\S+$/);
+      const tailWord = tailIdx >= 0 ? prevR.slice(tailIdx) : '';
+      if (tailWord && STREAM_TAIL_DELIM_RE.test(tailWord)) {
+        return false;
+      }
+      const nextR = (prevLastLine + suffix).trimEnd();
+      if (!nextR.startsWith(prevR)) {
+        return false;
+      }
+      const domSuffix = nextR.slice(prevR.length);
+      if (domSuffix && !PLAIN_STREAM_SUFFIX_RE.test(domSuffix)) {
+        return false;
+      }
+      const cursorEl = container.lastChild;
+      if (!cursorEl || cursorEl.nodeType !== 1 || cursorEl.tagName !== 'SPAN' || !cursorEl.classList.contains('stream-cursor')) {
+        return false;
+      }
+      const lastBlock = cursorEl.previousSibling;
+      if (!lastBlock || lastBlock.nodeType !== 1 || lastBlock.tagName !== 'P' || !lastBlock.classList.contains('md-p')) {
+        return false;
+      }
+      const lastText = lastBlock.lastChild;
+      if (!lastText || lastText.nodeType !== 3 || !lastText.data || typeof lastText.appendData !== 'function') {
+        return false;
+      }
+      if (domSuffix) {
+        lastText.appendData(domSuffix);
+        if (typeof container.__dpHtml === 'string' && container.__dpHtml.endsWith(STREAM_DP_HTML_TAIL)) {
+          container.__dpHtml =
+            container.__dpHtml.slice(0, -STREAM_DP_HTML_TAIL.length) + escHtmlText(domSuffix) + STREAM_DP_HTML_TAIL;
+        } else {
+          delete container.__dpHtml;
+        }
+      }
+      stats.tailAppends += 1;
       return true;
     }
 
@@ -215,6 +373,7 @@
         to.__dpOuter = next;
         return to;
       }
+      delete el.__fastStreamText;
       stats.morphs += 1;
       morphNode(el, to);
       el.__dpOuter = next;
@@ -223,6 +382,7 @@
 
     function clear(el) {
       if (!el) return;
+      delete el.__fastStreamText;
       while (el.firstChild) el.removeChild(el.firstChild);
       el.__dpHtml = '';
     }
@@ -254,6 +414,14 @@
       const used = new Set();
       const desired = [];
       const list = Array.isArray(items) ? items : [];
+      const animateListRows = Boolean(
+        existing.size > 0 &&
+          container.isConnected &&
+          container.clientHeight > 0 &&
+          !prefersReducedMotion() &&
+          typeof container.matches === 'function' &&
+          container.matches(MOTION_LIST_SELECTOR)
+      );
       if (!container.firstChild && existing.size === 0 && typeof opts.html === 'function' && list.length > 4) {
         const frag = parseHtml(list.map((it, idx) => String(opts.html(it, idx) || '')).join(''));
         const kids = Array.from(frag.children);
@@ -280,6 +448,7 @@
           if (aliasEl && !used.has(aliasEl) && !list.some((x) => String(keyOf(x) ?? '') === ak)) el = aliasEl;
         }
         if (el && used.has(el)) el = null;
+        const isCreated = !el;
         if (!el) {
           el = create(item, key);
           stats.created += 1;
@@ -293,12 +462,19 @@
             el = replaced;
           }
         }
+        if (isCreated && animateListRows && el.nodeType === 1) {
+          el.classList.add('dp-row-enter');
+          const cleanEnter = () => el.classList.remove('dp-row-enter');
+          el.addEventListener('animationend', cleanEnter, { once: true });
+          setTimeout(cleanEnter, 160);
+        }
         used.add(el);
         desired.push(el);
       }
       for (let n = container.firstChild; n; ) {
         const next = n.nextSibling;
         if (!used.has(n)) {
+          if (animateListRows && n.nodeType === 1) spawnExitRowGhost(container, n);
           if (typeof opts.onRemove === 'function' && n.nodeType === 1) opts.onRemove(n);
           container.removeChild(n);
           stats.removed += 1;
@@ -395,14 +571,17 @@
       setOuterHtml,
       clear,
       elementFromHtml,
+      appendStreamingPlainTail,
       isPointerHeldWithin,
       runWhenPointerFree,
       cancelDeferred
     };
     S.domPatch = domPatch;
+    S.renderSurfaceStateHtml = renderSurfaceStateHtml;
+    S.isSurfaceOffline = isSurfaceOffline;
     if (S.isHeadlessBrowser) {
       try {
-        window.__theoDomPatch = { stats, setHtml, patchKeyed, isPointerHeldWithin };
+        window.__theoDomPatch = { stats, setHtml, patchKeyed, isPointerHeldWithin, appendStreamingPlainTail };
       } catch {}
     }
   });

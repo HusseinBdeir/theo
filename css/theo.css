@@ -21902,6 +21902,657 @@ ol.md-list {
 }
 /* END UPGRADE PLAN PHASE 5 */
 
+/* ============================================================================
+   UPGRADE PLAN PHASE 6 (Finish pass: type floor, border diet, states,
+   4-control composer rest bar, 100ms-160ms motion + reduced-motion)
+   ============================================================================ */
+
+/* 1. Type floor: primary prose/rows 13px (--fs-md), secondary 12px (--fs-sm),
+   meta 11px (--fs-xs); 10px (--fs-2xs) reserved strictly for count badges. */
+#view-chat .turn-text,
+.ide-tree-row,
+.ide-tree-title,
+.wb-home-row-title,
+.ide-inbox-item-title,
+.md-table th,
+.md-table td {
+  font-size: var(--fs-md);
+}
+
+#view-chat .code-wrap-btn,
+#view-chat .code-copy-btn,
+#view-chat .code-lang-lbl,
+#view-chat .ide-step-filter-pill,
+#view-chat .ide-steps-toggle-all,
+#view-chat .ide-step-mention-btn,
+#view-chat .code-step-summary,
+#view-chat .code-step-meta,
+#view-chat .code-step-kv-val,
+#view-chat .vs-live-target-path,
+#view-chat .vs-live-target-chip,
+#view-chat .vs-file-chip,
+#view-chat .turn-cs-chip,
+#view-chat .turn-cs-kicker,
+#view-chat .turn-cs-add,
+#view-chat .turn-cs-del,
+#view-chat .turn-cs-stat,
+#view-chat .vs-thought-step-meta,
+#view-chat .composer-route-toggle-pill,
+#view-chat .composer-claude-mode-pill,
+#view-chat .composer-agy-mode-pill,
+#view-chat .composer-model-pill,
+#view-chat .ctx-window-pill,
+#view-chat .composer-git-branch,
+#view-chat .composer-git-ws,
+#view-chat .composer-git-review-btn,
+#view-chat .udiff-ln,
+#view-chat .udiff-txt,
+#view-chat .udiff-fold-sum,
+#view-chat .cmd-term-more-sum,
+.ide-link-pill,
+.insp-mini-btn,
+.insp-sub-path-txt,
+.ide-provider-tab {
+  font-size: var(--fs-sm);
+}
+
+.ide-provider-bar .ide-provider-tab {
+  height: 24px;
+  min-height: 24px;
+  line-height: 1;
+}
+
+#ide-sidebar-filters .ide-fchip,
+#ide-sidebar-filters .ide-fchip > span:not(.ide-fchip-cnt),
+.ide-filter-strip .ide-fchip,
+html[data-theme] .md-chip-ico,
+#view-chat .md-chip-ico,
+#view-chat .turn-foot-time,
+#view-chat .vs-live-step-count,
+#view-chat .vs-live-elapsed,
+.ide-fchip,
+.ide-active-toggle-btn,
+.ide-smart-fold-label,
+.ide-group-act-btn,
+.ide-bgtasks-unpin-btn,
+.ide-bgtasks-stop-btn,
+.ide-acct-role,
+.ide-acct-use-btn,
+.ide-acct-tag,
+.ide-acct-pill,
+.ide-acct-live-pill,
+.ide-acct-chev,
+.ide-acct-bar-lbl,
+.ide-acct-bar-val,
+.ide-acct-bar-reset,
+.ide-acct-foot,
+.ide-acct-updated,
+.ide-acct-err,
+.ide-acct-mini-pct,
+.ide-plan-tag,
+.ide-tree-chev,
+.ide-chevron,
+.ide-chevron-sm,
+.ide-bg-age,
+.ide-bg-sub,
+.ide-tree-age,
+.wb-home-row-age,
+.ide-inbox-item-age,
+.ide-inbox-keys kbd,
+.search-hit-age,
+.search-hit-dev,
+.ide-side-head,
+.ide-explorer-sidebar .conn-sub,
+.ide-sidebar-footer .ide-foot-lbl,
+.ide-status-bar,
+.ide-status-item,
+.code-step-kv-key,
+.vs-live-target-verb,
+.vs-live-range,
+.vs-tn-badge,
+.vs-tn-id,
+.vs-tn-time,
+.bgc-out-line,
+.bgc-out-label,
+.bgc-more,
+.turn-grouping-kicker,
+.user-turn-time,
+#view-chat .turn-bubble.user .turn-foot,
+#view-chat .turn-head,
+.slash-pop-sec,
+.ctx-menu-tab-sub,
+.insp-pill-lbl,
+.insp-ln,
+.insp-quote-line-btn,
+.insp-outline-kicker,
+.insp-doc-fm-pill,
+.studio-lens-title,
+.meta-timestamp,
+.outbox-indicator,
+#view-chat .composer-git-dirty,
+.composer-attach-meta,
+.composer-queued-badge,
+#view-chat .lp-scope-dirty,
+.plan-strip-lbl,
+.plan-strip-inherited,
+.plan-item-st,
+.link-parent-item-main small,
+.link-parent-current-pill,
+.brand-rev-pill,
+.brand-sub,
+.repo-tile-group,
+.conn-stat-lbl,
+.kpi-lbl,
+.sessions-toolbar .eyebrow,
+.dock-btn,
+.route-pill-lbl,
+.ide-health-sub,
+.vs-model-quota-pct,
+.vs-model-group-hdr,
+.vs-model-menu-kicker,
+.vs-model-menu-title,
+.vs-model-menu-tag,
+.vs-model-item-tag,
+.vs-model-rec-selected,
+.rec-card-intent-pill,
+.rec-acct-status,
+.lp-opus-pool-tag,
+.wco-titlebar-search kbd,
+.ui-state-caption,
+.ui-state-detail {
+  font-size: var(--fs-xs);
+}
+
+/* Preserve verify_theo_pwa #34 (99/99/99 single-row fit in 300px sidebar) and
+   verify_vscode_parity.cjs bar/pill heights after lifting label sizes. */
+#ide-sidebar-filters {
+  gap: 2px;
+  padding-inline: 6px;
+}
+
+#ide-sidebar-filters .ide-fchip {
+  padding: 2px 4px;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.ide-sidebar-accounts .ide-acct-role,
+.ide-sidebar-accounts .ide-acct-use-btn {
+  height: 16px;
+  min-height: 16px;
+  padding-block: 0;
+  line-height: 1;
+}
+
+.ide-status-bar {
+  height: 26px;
+}
+
+/* Strictly reserve --fs-2xs (10px) for count badges only */
+.ide-fchip-cnt,
+.fchip-cnt,
+.ide-side-count,
+.ide-group-pill,
+.ide-row-pill,
+.pill-count,
+.push-count-badge,
+.search-hit-count,
+.ide-status-cnt,
+.ide-prov-count,
+.ide-active-count,
+.ide-tabs-overflow-badge,
+.vs-thought-step-pill,
+.rail-badge {
+  font-size: var(--fs-2xs);
+}
+
+/* 2. Border diet (B8 <= 40): separate cards, code blocks, tables, step boxes,
+   and badges by surface step instead of hairline stroke; keep input & button
+   borders plus the active editor top accent. */
+html[data-theme][data-palette] #view-chat .md-table-wrap,
+html[data-theme][data-palette] #view-chat .md-table,
+html[data-theme][data-palette] #view-chat .md-table th,
+html[data-theme][data-palette] #view-chat .md-table td,
+.md-table-wrap,
+.md-table,
+.md-table th,
+.md-table td {
+  border: none;
+}
+
+.md-table-wrap {
+  background: var(--bg-ink);
+  border-radius: var(--r-md);
+}
+
+.md-table thead th {
+  background: var(--bg-plate);
+}
+
+.md-table tbody tr:nth-child(even) td {
+  background: var(--surface-raise);
+}
+
+html[data-theme][data-palette] #view-chat .md-code-block,
+html[data-theme][data-palette] #view-chat .md-code-head,
+html[data-theme][data-palette] #view-chat .md-code-block code,
+html[data-theme][data-palette] #view-chat .md-inline-code,
+.md-code-block,
+.md-code-head,
+.md-code-block code,
+.md-inline-code {
+  border: none;
+}
+
+.md-code-block {
+  background: var(--bg-ink);
+}
+
+.md-code-head {
+  background: var(--bg-plate);
+}
+
+.md-inline-code {
+  background: var(--code-inline-bg);
+}
+
+#view-chat .code-step-detail-box,
+#view-chat .cmd-term-block,
+#view-chat .code-step-udiff-wrap,
+#view-chat .udiff-view,
+#view-chat .udiff-row,
+#view-chat .cmd-term-more-sum,
+#view-chat .udiff-fold-sum,
+#view-chat .vs-thought-body,
+#view-chat .code-steps-stack,
+#view-chat .ide-step-filter-pill,
+#view-chat .ide-step-mention-btn,
+.code-step-detail-box,
+.cmd-term-block,
+.code-step-udiff-wrap,
+.udiff-view,
+.udiff-row,
+.cmd-term-more-sum,
+.udiff-fold-sum,
+.vs-thought-body,
+.code-steps-stack {
+  border: none;
+}
+
+.code-step-detail-box,
+.cmd-term-block,
+.code-step-udiff-wrap {
+  background: var(--bg-plate);
+}
+
+#view-chat .turn-bubble.user {
+  border: none;
+  background: var(--bg-card-hover);
+}
+
+#view-chat .turn-changeset-strip,
+.turn-cs-chip,
+.turn-cs-pulse,
+.vs-live-activity-bar,
+#view-chat .composer-git-strip {
+  border: none;
+  background: var(--bg-plate);
+}
+
+.wb-home-sec,
+.wb-home-install,
+.fleet-strip,
+.ide-acct-card,
+.ide-host-card,
+.ide-inbox-card,
+.inline-question-card,
+.session-approval-banner,
+.ledger-panel,
+.studio-lens-section,
+.insp-agent-card {
+  border: none;
+  background: var(--bg-card);
+}
+
+.ide-sidebar-top,
+.ide-side-section,
+.ide-provider-bar,
+.ide-explorer-sidebar .rail-launchers,
+.rail-launchers,
+.ide-editor-tab:not(.active) {
+  border: none;
+}
+
+.ide-editor-tab.active {
+  border-top: 1px solid var(--accent-line, var(--brass));
+}
+
+#ide-sidebar-filters .ide-fchip-cnt,
+.ide-explorer-sidebar .ide-row-pill,
+.ide-fchip-cnt,
+.fchip-cnt,
+.ide-side-count,
+.ide-group-pill,
+.ide-row-pill,
+.pill-count,
+.push-count-badge,
+.search-hit-count,
+.vs-thought-step-pill,
+.ide-prov-count,
+.ide-active-count,
+.ide-tabs-overflow-badge {
+  border: none;
+}
+
+/* 3. Composer 4-control rest bar (attach, mode+model capsule, context, action) */
+#view-chat .composer-mode-model-group {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  gap: 2px;
+  padding: 1px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-plate));
+}
+
+#view-chat .composer-mode-model-group > button {
+  border-color: transparent;
+}
+
+#view-chat .composer-mode-model-group > button:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+#view-chat .composer-action-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#btn-toggle-composer-route[hidden],
+#btn-composer-voice[hidden],
+#composer-send-btn[hidden] {
+  display: none !important;
+}
+
+/* 4. Designed empty / loading / offline / error state blocks */
+.ui-state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-raise);
+}
+
+.ui-state-block.is-error {
+  background: var(--crimson-soft);
+}
+
+.ui-state-block.is-offline {
+  background: var(--amber-soft);
+}
+
+.ui-state-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ui-state-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.ui-state-detail,
+.ui-state-caption {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ui-state-action {
+  margin-top: 2px;
+}
+
+.ui-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 0;
+}
+
+.ui-skel-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  animation: theoSkelPulse 1.2s ease-in-out infinite;
+}
+
+.ui-skel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-skel-line {
+  display: block;
+  height: 9px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  animation: theoSkelPulse 1.2s ease-in-out infinite;
+}
+
+.ui-skel-line.is-title.is-wide {
+  width: 72%;
+}
+
+.ui-skel-line.is-title.is-mid {
+  width: 54%;
+}
+
+.ui-skel-line.is-meta {
+  width: 36%;
+  height: 7px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+@keyframes theoSkelPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+/* 5. Motion: 120ms hover/press, 100ms tab switches, 160ms menus/popovers (no scale),
+   120ms row enter/exit, all disabled cleanly under prefers-reduced-motion. */
+button,
+[role="button"],
+[role="tab"],
+summary,
+.rail-btn,
+.ide-provider-tab,
+.ide-fchip,
+.ide-tree-row,
+.ide-tree-group-hdr,
+.ide-editor-tab,
+.ide-inbox-item,
+.wb-home-row,
+.vs-file-chip,
+.turn-cs-chip,
+.insp-mini-btn,
+.insp-tab-btn,
+.insp-outline-item,
+.repo-item-btn,
+.composer-icon-pill,
+.composer-send-btn,
+.composer-model-pill,
+.composer-claude-mode-pill,
+.composer-agy-mode-pill,
+.composer-route-toggle-pill,
+.ctx-window-pill,
+.btn-ghost-sm,
+.btn-brass-sm {
+  transition-property: background-color, color, border-color, opacity;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+#chat-stream .turn-bubble:not(:hover):not(:focus-within) .turn-foot button {
+  transition: none;
+}
+
+.ide-editor-tab,
+.ide-provider-tab,
+.insp-tab-btn,
+[role="tab"] {
+  transition-duration: 100ms;
+}
+
+@keyframes theoPopoverIn160 {
+  from {
+    opacity: 0.85;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.composer-popover:not([hidden]),
+.composer-plus-menu:not([hidden]),
+.composer-slash-popover:not([hidden]),
+.model-picker-popover:not([hidden]),
+.vs-model-menu-popover:not([hidden]),
+.ctx-Popover:not([hidden]),
+.ctx-popover:not([hidden]),
+.bg-tasks-popover:not([hidden]),
+.ide-context-menu:not([hidden]),
+.ide-ctx-menu:not([hidden]),
+.theme-palette-popover:not([hidden]),
+.ide-status-popover:not([hidden]),
+.tab-overflow-menu:not([hidden]),
+.chat-more-menu:not([hidden]),
+.sess-filter-popover:not([hidden]),
+.chat-plan-family-menu:not([hidden]) {
+  animation: theoPopoverIn160 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dpRowEnter120 {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dpRowExit120 {
+  from {
+    opacity: 0.75;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.dp-row-enter {
+  animation: dpRowEnter120 120ms ease-out;
+}
+
+.dp-row-exit-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  padding-inline: 10px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-card) 78%, transparent);
+  border-radius: var(--r-sm);
+  animation: dpRowExit120 120ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  [role="button"],
+  [role="tab"],
+  summary,
+  .rail-btn,
+  .ide-provider-tab,
+  .ide-fchip,
+  .ide-tree-row,
+  .ide-tree-group-hdr,
+  .ide-editor-tab,
+  .ide-inbox-item,
+  .wb-home-row,
+  .vs-file-chip,
+  .turn-cs-chip,
+  .insp-mini-btn,
+  .insp-tab-btn,
+  .insp-outline-item,
+  .repo-item-btn,
+  .composer-icon-pill,
+  .composer-send-btn,
+  .composer-model-pill,
+  .composer-claude-mode-pill,
+  .composer-agy-mode-pill,
+  .composer-route-toggle-pill,
+  .ctx-window-pill,
+  .btn-ghost-sm,
+  .btn-brass-sm {
+    transition-duration: 0ms !important;
+  }
+
+  .composer-popover:not([hidden]),
+  .composer-plus-menu:not([hidden]),
+  .composer-slash-popover:not([hidden]),
+  .model-picker-popover:not([hidden]),
+  .vs-model-menu-popover:not([hidden]),
+  .ctx-Popover:not([hidden]),
+  .ctx-popover:not([hidden]),
+  .bg-tasks-popover:not([hidden]),
+  .ide-context-menu:not([hidden]),
+  .ide-ctx-menu:not([hidden]),
+  .theme-palette-popover:not([hidden]),
+  .ide-status-popover:not([hidden]),
+  .tab-overflow-menu:not([hidden]),
+  .chat-more-menu:not([hidden]),
+  .sess-filter-popover:not([hidden]),
+  .chat-plan-family-menu:not([hidden]),
+  .dp-row-enter,
+  .dp-row-exit-ghost,
+  .ui-skel-dot,
+  .ui-skel-line {
+    animation: none !important;
+  }
+}
+
+/* END UPGRADE PLAN PHASE 6 */
+
 
 @media (display-mode: window-controls-overlay) {
   :root {
@@ -22015,7 +22666,7 @@ ol.md-list {
 
   .wco-titlebar-search kbd {
     font-family: var(--font-ui);
-    font-size: var(--fs-2xs);
+    font-size: var(--fs-xs);
     color: var(--text-muted);
   }
 

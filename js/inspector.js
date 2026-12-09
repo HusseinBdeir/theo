@@ -1707,7 +1707,28 @@
       if (!parsed.filePath) {
         paneEl.classList.remove('is-deliverable-wide', 'is-full-stage');
         if (subbarEl) subbarEl.hidden = true;
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Click any file chip in the conversation, change-set strip, or Git tab to inspect deliverables (PDF, Word, PPTX, Excel/CSV, Markdown, HTML, SVG/Images), view source with <code class="md-inline-code">@L</code> line quoting, or review diffs.</div>`;
+        const offlineEmpty = Boolean(S.isSurfaceOffline?.() && !touchedFiles.length);
+        const stateHtml = offlineEmpty
+          ? S.renderSurfaceStateHtml({
+              kind: 'offline',
+              title: 'Bridge offline',
+              detail: 'Reconnect to inspect deliverables, source, and diffs.',
+              actionLabel: 'Reconnect',
+              actionAttrs: 'data-ui-state-act="reconnect"'
+            })
+          : S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: 'No file selected',
+              detail:
+                'Click any file chip in the conversation, change-set strip, or Git tab to preview deliverables, source, or diffs.',
+              ...(touchedFiles[0]
+                ? {
+                    actionLabel: `Open ${touchedFiles[0].displayBase}`,
+                    actionAttrs: `data-preview-file="${S.esc(touchedFiles[0].target)}"`
+                  }
+                : {})
+            });
+        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${stateHtml}</div>`;
         return;
       }
 
@@ -1785,7 +1806,11 @@
 
       if (effectiveMode === 'preview' && deliverableKind) {
         if (!delivCached) {
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Rendering <span class="mono">${S.esc(displayPath)}</span>…</div>`;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.renderSurfaceStateHtml({
+            kind: 'loading',
+            skeletonRows: 3,
+            title: `Rendering ${displayPath}...`
+          })}</div>`;
           return;
         }
         const docMeta = deliverablePreviewCache.get(cacheKey);
@@ -1793,7 +1818,13 @@
           !delivCached.ok &&
           !(docMeta && docMeta.ok && (deliverableKind === 'pdf' || deliverableKind === 'pptx' || deliverableKind === 'docx'))
         ) {
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.esc(delivCached.error || 'Unable to preview deliverable.')}</div>`;
+          const isOff = Boolean(S.isSurfaceOffline?.());
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.renderSurfaceStateHtml({
+            kind: isOff ? 'offline' : 'error',
+            title: delivCached.error || 'Unable to preview deliverable.',
+            actionLabel: isOff ? 'Reconnect' : 'Retry',
+            actionAttrs: isOff ? 'data-ui-state-act="reconnect"' : 'data-ui-state-act="retry-inspector"'
+          })}</div>`;
           return;
         }
         const canOpenBridgeApp = Boolean(
@@ -2031,13 +2062,30 @@
         ) {
           // Allow instant Source view from already-loaded deliverable
         } else {
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">Loading preview for <span class="mono">${S.esc(displayPath)}</span>…</div>`;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.renderSurfaceStateHtml({
+            kind: 'loading',
+            skeletonRows: 4,
+            title: `Loading preview for ${displayPath}...`
+          })}</div>`;
           return;
         }
       }
 
       if (cached && (!cached.ok || cached.isBinary) && !hasDiff) {
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.esc(cached.isBinary ? 'Binary file — open in Preview or external app instead of raw source.' : cached.error || 'Unable to preview this file path.')}</div>`;
+        const isOff = Boolean(!cached.isBinary && S.isSurfaceOffline?.());
+        const errStateHtml = cached.isBinary
+          ? S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: 'Binary file',
+              detail: 'Open in Preview or external app instead of raw source.'
+            })
+          : S.renderSurfaceStateHtml({
+              kind: isOff ? 'offline' : 'error',
+              title: cached.error || 'Unable to preview this file path.',
+              actionLabel: isOff ? 'Reconnect' : 'Retry',
+              actionAttrs: isOff ? 'data-ui-state-act="reconnect"' : 'data-ui-state-act="retry-inspector"'
+            });
+        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${errStateHtml}</div>`;
         return;
       }
 
@@ -2138,7 +2186,11 @@
             `
             )
             .join('')
-        : `<div class="meta-timestamp">Working tree clean — zero uncommitted files.</div>`;
+        : S.renderSurfaceStateHtml({
+            kind: 'empty',
+            title: 'Working tree clean',
+            detail: 'Zero uncommitted files.'
+          });
 
       const commitsHtml = commits.length
         ? commits
@@ -2153,7 +2205,12 @@
             `
             )
             .join('')
-        : `<div class="meta-timestamp">Connect to workstation bridge to inspect commit history.</div>`;
+        : S.renderSurfaceStateHtml({
+            kind: S.isSurfaceOffline?.() ? 'offline' : 'empty',
+            title: S.isSurfaceOffline?.() ? 'Bridge offline' : 'No recent commits loaded',
+            detail: 'Connect to workstation bridge to inspect commit history.',
+            ...(S.isSurfaceOffline?.() ? { actionLabel: 'Reconnect', actionAttrs: 'data-ui-state-act="reconnect"' } : {})
+          });
 
       bodyEl.innerHTML = `
         <div class="studio-lens-section">
@@ -2225,7 +2282,11 @@
     }
 
     const outlineHtml = outlineItems.length === 0
-      ? `<div class="meta-timestamp">Prompts, <code class="md-inline-code">/compact</code> checkpoints, and artifacts appear here for 1-click navigation.</div>`
+      ? S.renderSurfaceStateHtml({
+          kind: 'empty',
+          title: 'No outline markers yet',
+          detail: 'Prompts, /compact checkpoints, and artifacts appear here for 1-click navigation.'
+        })
       : outlineItems
           .map(
             (it) => `
@@ -2239,7 +2300,14 @@
 
     const agentsHtml =
       allTasks.length === 0
-        ? `<div class="meta-timestamp">No Side Agents or background tasks recorded in this session yet.</div>`
+        ? S.renderSurfaceStateHtml({
+            kind: S.isSurfaceOffline?.() ? 'offline' : 'empty',
+            title: S.isSurfaceOffline?.() ? 'Bridge offline' : 'No side agents or tasks',
+            detail: S.isSurfaceOffline?.()
+              ? 'Reconnect to inspect background tasks for this session.'
+              : 'No Side Agents or background tasks recorded in this session yet.',
+            ...(S.isSurfaceOffline?.() ? { actionLabel: 'Reconnect', actionAttrs: 'data-ui-state-act="reconnect"' } : {})
+          })
         : allTasks
             .map((t) => {
               const stInfo = S.getBgStateBadgeInfo(t.state, t);

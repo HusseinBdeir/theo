@@ -1849,7 +1849,7 @@
         </div>
         <input type="text" class="ide-add-tray-input" id="${targetMode === 'modal' ? 'acct-modal-add-label' : 'ide-add-tray-label'}" placeholder="Optional label (e.g. Work, Personal)" value="${S.esc(st.label || '')}" maxlength="32" autocomplete="off">
         <div class="ide-add-tray-actions">
-          <span class="meta-timestamp" style="margin-right:auto;font-size:var(--fs-2xs)">${S.esc(hostTxt)}</span>
+          <span class="meta-timestamp" style="margin-right:auto">${S.esc(hostTxt)}</span>
           <button type="button" class="btn-ghost-sm" data-add-tray-cancel="1">Cancel</button>
           <button type="submit" class="btn-brass-sm" ${host ? '' : 'disabled'}>Sign In</button>
         </div>
@@ -3983,6 +3983,10 @@
       showHeader && contentHits.length > 0
         ? `<div class="search-band-header"><span>Mentioned in conversation</span><span class="ide-group-pill tabular">${contentHits.length}</span></div>`
         : '';
+    const loadingHtml =
+      loading && contentHits.length === 0 && typeof S.renderSurfaceStateHtml === 'function'
+        ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 2, title: 'Searching conversations...' })
+        : '';
     const pillLabel = includeOutput ? '✓ Including command output' : '+ Search command output too';
     const footerHtml = `
       <div class="search-band-footer">
@@ -3990,7 +3994,7 @@
         ${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}
       </div>
     `;
-    return `${headerHtml}${rowsHtml}${footerHtml}`;
+    return `${headerHtml}${rowsHtml}${loadingHtml}${footerHtml}`;
   }
 
   // Unsent-draft mark (v147): a passive pencil left of the name, like the pin, on sidebar rows, editor tabs and
@@ -4318,8 +4322,13 @@
   function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null, extras = {}) {
     const DP = S.domPatch;
     const nodes = [];
-    if (extras.emptyText) {
-      nodes.push({ key: 'tree:empty', kind: 'empty', text: extras.emptyText });
+    if (extras.emptyHtml || extras.emptyText) {
+      nodes.push({
+        key: 'tree:empty',
+        kind: 'empty',
+        html: String(extras.emptyHtml || ''),
+        text: String(extras.emptyText || '')
+      });
     } else if (groupSpecs) {
       for (const spec of groupSpecs) nodes.push({ key: `grp:${spec.key}`, kind: 'group', spec });
     } else if (Array.isArray(flatRows) && flatRows.length > 0) {
@@ -4344,7 +4353,8 @@
       },
       update: (el, n) => {
         if (n.kind === 'empty') {
-          if (el.textContent !== n.text) el.textContent = n.text;
+          if (n.html) DP.setHtml(el, n.html);
+          else if (el.textContent !== n.text) el.textContent = n.text;
         } else if (n.kind === 'band') {
           DP.setHtml(el, n.html);
         } else if (n.kind === 'flat') {
@@ -5055,7 +5065,14 @@
 
   function inboxDetailHtml(it) {
     if (!it) {
-      return `<div class="ide-inbox-empty" data-dp-key="detail:empty"><span class="ide-inbox-empty-title">Nothing needs you</span><span class="ide-inbox-empty-sub">Questions, approvals and sessions waiting for a reply show up here.</span></div>`;
+      const inner = S.renderSurfaceStateHtml({
+        kind: 'empty',
+        title: 'Nothing needs you',
+        detail: 'Questions, approvals and sessions waiting for a reply show up here.',
+        actionLabel: 'Open Home',
+        actionAttrs: 'data-ui-state-act="open-home"'
+      });
+      return `<div class="ide-inbox-empty" data-dp-key="detail:empty">${inner}</div>`;
     }
     const pc = inboxPcName(it.deviceId);
     let body = '';
@@ -5100,6 +5117,7 @@
   // The whole pane redraws at once, from the state of the moment it runs: while a press is held inside the pane the
   // redraw waits for its release (a held redraw is replaced by the newest, never replayed stale).
   function renderInboxPane() {
+    return S.runViewBoundary('inbox', 'Inbox', { elId: 'ide-inbox-detail', mode: 'replace', whenVisibleOnly: isInboxActive }, () => {
     const pane = S.$('ide-inbox-pane');
     const listEl = S.$('ide-inbox-list');
     const detailEl = S.$('ide-inbox-detail');
@@ -5125,13 +5143,45 @@
         const txt = live.length === 1 ? '1 waiting' : `${live.length} waiting`;
         if (countEl.textContent !== txt) countEl.textContent = txt;
       }
-      DP.patchKeyed(listEl, all, {
-        key: (it) => it.key,
-        create: () => document.createElement('div'),
-        update: (el, it) => DP.setOuterHtml(el, inboxItemHtml(it, it.key === inboxSelectedKey).trim())
-      });
-      DP.setHtml(detailEl, inboxDetailHtml(all.find((i) => i.key === inboxSelectedKey) || null));
+      if (all.length === 0) {
+        const isOffline = Boolean(S.isSurfaceOffline?.());
+        const isLoading = !S.appState && !isOffline;
+        const listStateHtml = isOffline
+          ? S.renderSurfaceStateHtml({
+              kind: 'offline',
+              title: 'Bridge offline',
+              detail: 'Live questions and approvals need a connection.',
+              actionLabel: 'Reconnect',
+              actionAttrs: 'data-ui-state-act="reconnect"'
+            })
+          : isLoading
+            ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 3, title: 'Checking requests...' })
+            : S.renderSurfaceStateHtml({
+                kind: 'empty',
+                title: 'Queue clear',
+                detail: 'No sessions are waiting on input.'
+              });
+        const detailStateHtml = isOffline
+          ? `<div class="ide-inbox-empty" data-dp-key="detail:offline">${listStateHtml}</div>`
+          : isLoading
+            ? `<div class="ide-inbox-empty" data-dp-key="detail:loading">${S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 2, title: 'Loading request detail...' })}</div>`
+            : inboxDetailHtml(null);
+        DP.patchKeyed(listEl, [{ key: 'inbox:state', stateHtml: listStateHtml }], {
+          key: (it) => it.key,
+          create: () => document.createElement('div'),
+          update: (el, it) => DP.setOuterHtml(el, `<div class="ide-inbox-list-state">${it.stateHtml}</div>`)
+        });
+        DP.setHtml(detailEl, detailStateHtml);
+      } else {
+        DP.patchKeyed(listEl, all, {
+          key: (it) => it.key,
+          create: () => document.createElement('div'),
+          update: (el, it) => DP.setOuterHtml(el, inboxItemHtml(it, it.key === inboxSelectedKey).trim())
+        });
+        DP.setHtml(detailEl, inboxDetailHtml(all.find((i) => i.key === inboxSelectedKey) || null));
+      }
       S.reconcileIdeMicroTip?.();
+    });
     });
   }
 
@@ -6013,9 +6063,15 @@
           create: () => document.createElement('div'),
           update: (el, x) => {
             if (!x.task) {
+              const bgEmptyInner = S.renderSurfaceStateHtml({
+                kind: 'empty',
+                title: 'No side agents or tasks in pinned session.',
+                actionLabel: 'Show all',
+                actionAttrs: 'data-bg-side-act="unpin"'
+              });
               return S.domPatch.setOuterHtml(
                 el,
-                '<div class="ide-tree-empty ide-bg-empty">No side agents or tasks in pinned session.</div>'
+                `<div class="ide-tree-empty ide-bg-empty">${bgEmptyInner}</div>`
               );
             }
             const { row, task } = x;
@@ -6248,8 +6304,38 @@
                     ? 'No unsent drafts here · Other providers, hosts or hidden Desktop chats hold some.'
                     : 'No unsent drafts.'
                   : 'No matching sessions.';
+      const isOfflineEmpty = allRows.length === 0 && Boolean(S.isSurfaceOffline?.());
+      const isLoadingEmpty = !S.appState && !isOfflineEmpty;
+      const hasResettableFilter = Boolean(
+        q ||
+          S.prefs.sidebarFilter !== 'all' ||
+          provScope !== 'all' ||
+          activeOnlySide ||
+          draftsFilterOn ||
+          (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all')
+      );
+      const emptyStateHtml = isOfflineEmpty
+        ? S.renderSurfaceStateHtml({
+            kind: 'offline',
+            title: 'Bridge offline',
+            detail: 'Cached sessions will appear once reconnected.',
+            actionLabel: 'Reconnect',
+            actionAttrs: 'data-ui-state-act="reconnect"'
+          })
+        : isLoadingEmpty
+          ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 4, title: 'Loading sessions...' })
+          : S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: emptyTxt,
+              ...(smartFoldActive && S.prefs.sidebarFilter === 'all' && !activeOnlySide && !draftsFilterOn && !q
+                ? { actionLabel: 'Show all sessions', actionAttrs: 'data-toggle-smart-fold="1"' }
+                : hasResettableFilter
+                  ? { actionLabel: 'Reset filters', actionAttrs: 'data-ui-state-act="reset-side-filters"' }
+                  : { actionLabel: 'New session', actionAttrs: 'data-ui-state-act="new-session"' })
+            });
       reconcileIdeTreeDOM(treeEl, null, null, curSelected, null, {
         emptyText: emptyTxt,
+        emptyHtml: emptyStateHtml,
         searchBandHtml: showContentSearch
           ? buildSearchBandHtml({ query: q, contentHits: [], showHeader: true, variant: 'ide' })
           : ''

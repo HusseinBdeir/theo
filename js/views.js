@@ -1642,7 +1642,12 @@
 
     const prevScroll = popList.scrollTop;
     if (allTasks.length === 0) {
-      popList.innerHTML = `<div class="meta-timestamp" style="padding:8px 4px">No background tasks or subagents recorded in this session.</div>`;
+      const isOff = Boolean(S.isSurfaceOffline?.());
+      popList.innerHTML = S.renderSurfaceStateHtml({
+        kind: isOff ? 'offline' : 'empty',
+        title: isOff ? 'Offline · live task status unavailable.' : 'No background tasks or subagents recorded in this session.',
+        ...(isOff ? { actionLabel: 'Reconnect', actionAttrs: 'data-ui-state-act="reconnect"' } : {})
+      });
       return;
     }
 
@@ -2901,23 +2906,43 @@
       const footerOnlyHtml = showContentSearch
         ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
         : '';
+      const totalOpenCount = rows.filter((r) => !r.archived).length;
+      const isOffSess = Boolean(rows.length === 0 && S.isSurfaceOffline?.());
+      const isLoadSess = !S.appState && !isOffSess;
+      const emptyBlockHtml = isOffSess
+        ? S.renderSurfaceStateHtml({
+            kind: 'offline',
+            title: 'Bridge offline',
+            detail: 'Reconnect to sync live sessions from your PC.',
+            actionLabel: 'Reconnect',
+            actionAttrs: 'id="btn-empty-sync-now" data-ui-state-act="reconnect"'
+          })
+        : isLoadSess
+          ? S.renderSurfaceStateHtml({
+              kind: 'loading',
+              skeletonRows: 4,
+              title: 'Syncing live sessions from your PC...'
+            })
+          : S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: emptyLabel,
+              ...(smartFoldActive
+                ? {
+                    actionLabel: `Turn Off Smart Fold (Show All ${totalOpenCount} Sessions)`,
+                    actionAttrs: 'data-toggle-smart-fold="1"'
+                  }
+                : hasActiveFilters
+                  ? {
+                      actionLabel: `Reset Filters (Show All ${totalOpenCount} Sessions)`,
+                      actionAttrs: 'id="btn-reset-sess-filters"'
+                    }
+                  : {
+                      actionLabel: 'Sync now',
+                      actionAttrs: 'id="btn-empty-sync-now"'
+                    })
+            });
       container.innerHTML = `${unpairedBannerHtml}
-        <div class="ledger-panel sess-empty-panel">
-          <div class="meta-timestamp">${emptyLabel}</div>
-          <div class="sess-empty-actions">
-            ${
-              smartFoldActive
-                ? `<button type="button" class="btn-ghost-sm" data-toggle-smart-fold="1">Turn Off Smart Fold (Show All ${rows.filter((r) => !r.archived).length} Sessions)</button>`
-                : ''
-            }
-            ${
-              hasActiveFilters
-                ? `<button type="button" class="btn-ghost-sm" id="btn-reset-sess-filters">Reset Filters (Show All ${rows.filter((r) => !r.archived).length} Sessions)</button>`
-                : ''
-            }
-            <button type="button" class="btn-brass-sm" id="btn-empty-sync-now">↻ Sync now</button>
-          </div>
-        </div>
+        <div class="ledger-panel sess-empty-panel">${emptyBlockHtml}</div>
         ${footerOnlyHtml}
       `;
       S.reconcileIdeMicroTip();
@@ -3225,7 +3250,24 @@
 
     const workspaces = S.appState?.workspaces || [];
     if (!workspaces.length) {
-      listEl.innerHTML = `<div class="meta-timestamp">Loading repositories…</div>`;
+      const isOffRepo = Boolean(S.isSurfaceOffline?.());
+      const repoEmptyHtml = isOffRepo
+        ? S.renderSurfaceStateHtml({
+            kind: 'offline',
+            title: 'Bridge offline',
+            detail: 'Reconnect to load connected repositories.',
+            actionLabel: 'Reconnect',
+            actionAttrs: 'data-ui-state-act="reconnect"'
+          })
+        : !S.appState
+          ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 3, title: 'Loading repositories...' })
+          : S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: 'No repositories reported yet.',
+              actionLabel: 'Reconnect',
+              actionAttrs: 'data-ui-state-act="reconnect"'
+            });
+      S.domPatch.setHtml(listEl, repoEmptyHtml);
       return;
     }
 
@@ -3235,9 +3277,11 @@
       S.prefs.selectedRepoId = preferredDefault.id;
     }
 
-    listEl.innerHTML = workspaces
-      .map(
-        (w) => `
+    S.domPatch.setHtml(
+      listEl,
+      workspaces
+        .map(
+          (w) => `
         <button type="button" class="repo-item-btn ${w.id === S.prefs.selectedRepoId ? 'active' : ''}" data-select-repo="${S.esc(w.id)}">
           <div>
             <div style="font-weight:700;font-size:var(--fs-md)">${S.esc(w.name)}</div>
@@ -3248,8 +3292,9 @@
           </span>
         </button>
       `
-      )
-      .join('');
+        )
+        .join('')
+    );
 
     const reqSeq = ++S.wsRenderSeq;
     const requestedRepoId = S.prefs.selectedRepoId;
@@ -3434,6 +3479,7 @@
           <div class="wb-home" id="wb-home" data-dp-key="wb-home">
             <div class="fleet-strip wb-home-fleet" id="home-fleet-strip" data-home-section="fleet" hidden></div>
             <div class="wb-home-install" id="home-install-card" data-home-section="install" hidden></div>
+            <div class="wb-home-state" id="home-state-banner" data-home-section="state" hidden></div>
             <div class="wb-home-grid">
               <section class="wb-home-sec" id="home-needs-sec" data-home-section="needs-you" hidden>
                 <div class="wb-home-sec-head">
@@ -3692,6 +3738,49 @@
             );
           }
         });
+      }
+
+      const stateBannerEl = homeEl.querySelector('#home-state-banner');
+      if (stateBannerEl) {
+        const isOffHome = Boolean(S.isSurfaceOffline?.());
+        if (!S.appState && !isOffHome) {
+          stateBannerEl.hidden = false;
+          DP.setHtml(
+            stateBannerEl,
+            S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 3, title: 'Loading workbench overview...' })
+          );
+        } else if (isOffHome && allRows.length === 0) {
+          stateBannerEl.hidden = false;
+          DP.setHtml(
+            stateBannerEl,
+            S.renderSurfaceStateHtml({
+              kind: 'offline',
+              title: 'Bridge offline',
+              detail: 'Reconnect to load active sessions and requests from your PC.',
+              actionLabel: 'Reconnect',
+              actionAttrs: 'data-ui-state-act="reconnect"'
+            })
+          );
+        } else if (
+          allRows.length === 0 &&
+          inboxItems.length === 0 &&
+          runningRows.length === 0 &&
+          finishedRows.length === 0 &&
+          planRows.length === 0
+        ) {
+          stateBannerEl.hidden = false;
+          DP.setHtml(
+            stateBannerEl,
+            S.renderSurfaceStateHtml({
+              kind: 'empty',
+              title: 'All quiet across your hosts',
+              detail: 'Start a session below when you are ready.'
+            })
+          );
+        } else {
+          stateBannerEl.hidden = true;
+          DP.clear(stateBannerEl);
+        }
       }
 
       const lpSlot = homeEl.querySelector('#home-launchpad-slot');

@@ -2317,10 +2317,23 @@
       }
     }
     if (textWrap) {
-      const rendered = live.fullText ? S.formatTurnMarkdown(live.fullText) : '';
-      const cursor = live.status === 'working' ? '<span class="stream-cursor"></span>' : '';
-      S.domPatch.setHtml(textWrap, rendered + cursor);
-      S.hydrateChatInlineImages?.(turnEl);
+      const nextText = String(live.fullText || '');
+      const isWorkingStream = live.status === 'working';
+      if (isWorkingStream && nextText && textWrap.__fastStreamText === nextText && textWrap.firstChild) {
+        // Unchanged fullText on a tool/status-only delta: O(1) skip.
+      } else if (
+        isWorkingStream &&
+        nextText &&
+        S.domPatch?.appendStreamingPlainTail?.(textWrap, textWrap.__fastStreamText, nextText)
+      ) {
+        textWrap.__fastStreamText = nextText;
+      } else {
+        const rendered = nextText ? S.formatTurnMarkdown(nextText) : '';
+        const cursor = isWorkingStream ? '<span class="stream-cursor"></span>' : '';
+        S.domPatch.setHtml(textWrap, rendered + cursor);
+        textWrap.__fastStreamText = isWorkingStream ? nextText : '';
+        S.hydrateChatInlineImages?.(turnEl);
+      }
     }
     if (statusLbl) {
       if (live.status === 'working') {

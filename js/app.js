@@ -3910,7 +3910,7 @@
       const target = cfg.elId ? $(cfg.elId) : null;
       if (!target) return;
       const cardHtml = `
-        <div class="render-boundary-card" data-render-boundary="${esc(surfaceId)}" role="alert">
+        <div class="render-boundary-card ui-state-block is-error" data-render-boundary="${esc(surfaceId)}" data-ui-state="error" role="alert">
           <div class="render-boundary-head">
             <strong class="render-boundary-title">${esc(label)} unavailable</strong>
             <span class="pill-count amber">Isolated</span>
@@ -4404,8 +4404,43 @@
         else if (surface === 'workspaces') S.renderWorkspacesView();
         else if (surface === 'analytics') S.renderAnalyticsView();
         else if (surface === 'sidebar') S.renderIdeSidebar();
+        else if (surface === 'inbox') S.renderInboxPane?.();
         else if (surface === 'inspector' || surface === 'split-watch' || surface === 'chat') {
           S.renderChatView(false);
+        }
+        return;
+      }
+      const uiStateActBtn = e.target.closest('[data-ui-state-act]');
+      if (uiStateActBtn) {
+        e.preventDefault();
+        const act = String(uiStateActBtn.dataset.uiStateAct || '').trim();
+        if (act === 'reconnect') {
+          if (typeof S.syncData === 'function') S.syncData({ toast: true });
+          else $('rail-fleet-btn')?.click();
+        } else if (act === 'new-session') {
+          $('ide-editor-tabs-add')?.click();
+        } else if (act === 'reset-side-filters') {
+          prefs.sidebarFilter = 'all';
+          prefs.sidebarProvider = 'all';
+          prefs.sideActiveOnly = false;
+          prefs.selectedDeviceFilter = 'all';
+          const inp = $('ide-sidebar-search');
+          if (inp) inp.value = '';
+          saveJson(STORAGE_KEYS.PREFS, prefs);
+          S.scheduleTranscriptSearch?.('');
+          S.renderIdeSidebar();
+        } else if (act === 'focus-composer') {
+          $('composer-input')?.focus();
+        } else if (act === 'open-home') {
+          openHomeTab();
+        } else if (act === 'retry-thread') {
+          const tid = prefs.selectedThreadId;
+          if (tid && tid !== '__home__' && tid !== '__new__' && typeof S.fetchThreadDetail === 'function') {
+            const rowProv = (appState?.rows || []).find((r) => r && r.id === tid)?.provider;
+            S.fetchThreadDetail(tid, rowProv || pinnedNavProvider || '').catch(() => {});
+          }
+        } else if (act === 'retry-inspector') {
+          S.setInspectorOpen?.(true, '', { forceRefresh: true });
         }
         return;
       }
@@ -8651,8 +8686,15 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          setAppStateForTest: (st) => {
+            appState = st;
+            S.appState = st;
+          },
           openHomeTab: () => openHomeTab(),
           renderChatView: (scroll) => S.renderChatView?.(scroll),
+          renderInboxPane: () => S.renderInboxPane?.(),
+          setInspectorOpen: (o, t, opts) => S.setInspectorOpen?.(o, t, opts),
+          formatTurnMarkdown: (raw, opts) => S.formatTurnMarkdown?.(raw, opts),
           renderCommandOutputHtml: (raw, opts) => S.renderCommandOutputHtml?.(raw, opts),
           renderHomePaneIfActive: () => S.renderHomePaneIfActive?.(),
           getThreadsCache: () => S.threadsCache,
