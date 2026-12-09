@@ -35704,7 +35704,55 @@ async function main() {
           `#87 recommender stages the standby: ${JSON.stringify(rec86)}`
         );
         assert.ok(!rec86.sent.includes('accountSwitch'), '#87 the recommender sends no switch');
-        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; never on an active-account or Antigravity chat) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; without the PC mark the old guard holds');
+
+        // An account picked for an existing chat goes with its next message once: it survives a reload, comes back
+        // after a failed send, and the message after a delivered one names no account.
+        const tid87 = '86000000-0000-4000-8000-000000000002';
+        await seed86({ snap: snap86(true) });
+        await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.selectedThreadId = ${JSON.stringify(tid87)};
+          p.openEditorTabs = [${JSON.stringify(tid87)}];
+          p.threadModelConfig = { ${JSON.stringify(tid87)}: { modelId: 'claude-opus-5-5', effort: 'high', provider: 'claude', accountId: 'claude:two@example.com', accountPickedAt: Date.now() - 1000, updatedAt: Date.now() - 1000 } };
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          return true;
+        })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 550));
+        const pickedAt87 = () =>
+          evalJs(`Number((JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').threadModelConfig || {})[${JSON.stringify(tid87)}]?.accountPickedAt || 0)`);
+        assert.ok((await pickedAt87()) > 0, '#87 the pick survives a reload');
+        const send87 = async (resLiteral, text) => {
+          await evalJs(`(() => {
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = ${resLiteral};
+            const inp = document.getElementById('composer-input');
+            inp.value = ${JSON.stringify(text)};
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            document.getElementById('composer-send-btn')?.click();
+            return true;
+          })()`);
+          const deadline = Date.now() + 5000;
+          let cmd = null;
+          while (Date.now() < deadline) {
+            cmd = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', id: c.id || '', expectOwnFolder: Boolean(c.expectOwnFolder) } : null; })()`);
+            if (cmd) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          assert.ok(cmd, `#87 the send was dispatched (${text})`);
+          await new Promise((r) => setTimeout(r, 150));
+          return cmd;
+        };
+        const failed87 = await send87(`{ ok: false, error: 'Simulated send failure' }`, 'First try');
+        assert.deepStrictEqual(failed87, { accountId: 'claude:two@example.com', id: tid87, expectOwnFolder: false }, '#87 the picked account goes with the message');
+        assert.ok((await pickedAt87()) > 0, '#87 a failed send keeps the pick for the resend');
+        const ok87 = await send87(`{ ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } }`, 'Second try');
+        assert.strictEqual(ok87.accountId, 'claude:two@example.com', '#87 the resend still names the account');
+        assert.strictEqual(await pickedAt87(), 0, '#87 a delivered message uses the pick up');
+        const next87 = await send87(`{ ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } }`, 'Third message');
+        assert.strictEqual(next87.accountId, '', '#87 the next message names no account (the PC keeps the chat where it ran)');
+        await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; window.__theoLastQuarantinedCmd = null; return true; })()`);
+        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; never on an active-account or Antigravity chat) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; without the PC mark the old guard holds; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
       } finally {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
