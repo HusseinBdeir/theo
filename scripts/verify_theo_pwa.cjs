@@ -37312,6 +37312,72 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #92: a turn-end notice says what the reply says, never "Task Complete" (owner 2026-12-10:
+    // "many times it shows task complete when it's not even live or complete"). The PC reads each session's whole last
+    // reply and sends its kind on the row (theo-hub data.js classifyTurnOutcome, row.turnOutcome); the phone maps it to
+    // words (js/app.js TURN_OUTCOME_TITLES, turnEndKindOf). A working -> completed turn end is logged with that title;
+    // a session held in the release line never reads live; a row from a PC without the field reads as a question when
+    // its text ends in "?", else as a plain reply; an unknown kind falls back the same way.
+    // -------------------------------------------------------------------------
+    {
+      const ids92 = {
+        notLive: '92000000-0000-4000-8000-000000000001',
+        held: '92000000-0000-4000-8000-000000000002',
+        old: '92000000-0000-4000-8000-000000000003',
+        bogus: '92000000-0000-4000-8000-000000000004',
+        working: '92000000-0000-4000-8000-000000000005'
+      };
+      const turns92 = [
+        [ids92.notLive, { turnOutcome: 'not_live', lastAssistantText: 'The fix is committed. Nothing is pushed yet.' }, /^⏳ Not live yet — Turn92-notLive$/],
+        [ids92.held, { turnOutcome: 'live', releaseHold: 'waiting', lastAssistantText: 'It is live in v1.2.3.' }, /^⏳ Not live yet — Turn92-held$/],
+        [ids92.old, { lastAssistantText: 'Done.' }, /^💬 Reply from THEO — Turn92-old$/],
+        [ids92.bogus, { turnOutcome: 'bogus', lastAssistantText: 'Which one do you want?' }, /^❓ Question from THEO — Turn92-bogus$/],
+        [ids92.working, { turnOutcome: 'working', lastAssistantText: 'Fixed. Still waiting on the red-team review.' }, /^⏳ Still working — Turn92-working$/]
+      ];
+      const label92 = (id) => `Turn92-${Object.keys(ids92).find((k) => ids92[k] === id)}`;
+      const row92 = (id, extra) => ({
+        id,
+        key: id,
+        title: label92(id),
+        provider: 'claude',
+        folder: 'theo',
+        stepCount: extra.status === 'completed' ? 12 : 10,
+        at: Date.now() - (extra.status === 'completed' ? 1000 : 60000),
+        turnComplete: extra.status === 'completed',
+        ...extra
+      });
+      try {
+        const run92 = (rows) =>
+          evalJs(`((rows) => {
+            window.__theoTestWs.checkLiveStateNotifications({ rows, approvals: [], workspaces: [] });
+            return true;
+          })(${JSON.stringify(rows)})`);
+        await run92(turns92.map(([id]) => row92(id, { status: 'working' })));
+        await run92(turns92.map(([id, extra]) => row92(id, { status: 'completed', ...extra })));
+        const log92 = await evalJs(`(() => {
+          const ids = ${JSON.stringify(Object.values(ids92))};
+          const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]');
+          return log.filter((x) => x && ids.includes(x.threadId)).map((x) => ({ threadId: x.threadId, title: x.title, tag: x.tag }));
+        })()`);
+        for (const [id, , want] of turns92) {
+          const got = log92.filter((x) => x.threadId === id);
+          assert.strictEqual(got.length, 1, `#92 one turn-end notice for ${label92(id)}: ${JSON.stringify(log92)}`);
+          assert.ok(want.test(got[0].title), `#92 ${label92(id)} title: want ${want}, got "${got[0].title}"`);
+          assert.ok(!/Task Complete/.test(got[0].title), `#92 no "Task Complete": ${got[0].title}`);
+          assert.strictEqual(got[0].tag, `theo-done-${id}`, `#92 ${label92(id)} keeps the turn-end tag`);
+        }
+        console.log('[PASS] Adversarial #92: a turn-end notice takes its title from the row\'s turnOutcome (Not live yet, Still working), a release-held session never reads live, and a row without a kind (or with an unknown one) reads as a question when it ends in "?", else as a plain reply; never "Task Complete"');
+      } finally {
+        await evalJs(`(() => {
+          const ids = ${JSON.stringify(Object.values(ids92))};
+          const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]');
+          localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log.filter((x) => !(x && ids.includes(x.threadId)))));
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

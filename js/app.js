@@ -8755,6 +8755,7 @@
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
+          checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
           scrollIdeTreeRowIntoView: (sid, opts) => S.scrollIdeTreeRowIntoView?.(sid, opts),
