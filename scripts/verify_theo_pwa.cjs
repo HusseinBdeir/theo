@@ -26263,8 +26263,11 @@ async function main() {
           document.querySelector('.ide-tree-row[data-ide-open-session="l64-off"] .ide-tree-acts [data-sess-act="stop"]')?.click();
           return true;
         })()`);
+        // The PC is named as its row names it (a host snapshot with no device name names its rows by the device id,
+        // here primary-host), so the wording is checked, not one fallback name: queued, ends the wait on pickup, and
+        // never "offline".
         await waitCond64(
-          `${lastToast64} === ${JSON.stringify('■ Stop queued: The PC holding it ends the wait when it picks it up')}`,
+          `/^■ Stop queued: .+ ends the wait when it picks it up$/.test(${lastToast64}) && !/offline/.test(${lastToast64})`,
           'a cloud-queued Stop says the PC ends the wait when it picks it up'
         );
         await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
