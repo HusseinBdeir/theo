@@ -6,14 +6,12 @@
   let lastRenderedActiveTabId = '';
   const closedEditorTabIds = new Set();
   let lastSyncedClosedPrefRef = null;
-  let lastKnownReleaseQueue = null;
   const closedTabHistory = [];
   let mruCycleOrder = [];
   let mruCycleIdx = 0;
   let draggingEditorTabId = '';
   let tabsResizeObserver = null;
   let tabsScrollRaf = 0;
-  const RELEASE_SHIPPED_KEEP_MS = 24 * 60 * 60 * 1000;
 
   function syncClosedEditorTabIds() {
     const arr = Array.isArray(S.prefs?.closedEditorTabIds) ? S.prefs.closedEditorTabIds : null;
@@ -38,37 +36,6 @@
     const nextArr = Array.from(closedEditorTabIds);
     S.prefs.closedEditorTabIds = nextArr;
     lastSyncedClosedPrefRef = nextArr;
-  }
-
-  function isProtectedByReleaseQueueFallback(r, nowMs = Date.now()) {
-    if (!r?.id || r.archived || S.appState?.releaseQueue || !lastKnownReleaseQueue) return false;
-    const pfx = String(r.id).slice(0, 8).toLowerCase();
-    if (!/^[0-9a-f]{8}$/.test(pfx)) return false;
-    const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
-    const matchEntry = (e) => {
-      const s = e?.session;
-      if (!s || !/^[0-9a-f]{8}$/.test(String(s.idPrefix || ''))) return false;
-      const eProv = s.provider === 'claude' ? 'claude' : 'antigravity';
-      return eProv === prov && String(s.idPrefix).toLowerCase() === pfx;
-    };
-    const q = lastKnownReleaseQueue;
-    for (const stage of ['releasing', 'waiting', 'leftOut', 'stale']) {
-      if ((Array.isArray(q[stage]) ? q[stage] : []).some(matchEntry)) return true;
-    }
-    for (const e of Array.isArray(q.shipped) ? q.shipped : []) {
-      if (!matchEntry(e)) continue;
-      const speed = String(e.speed || e.speedCheck?.state || '').toLowerCase();
-      const shippedMs = Number(e.shippedAt || 0);
-      if (
-        speed === 'waiting' ||
-        speed === 'pending' ||
-        speed === 'running' ||
-        (shippedMs > 0 && nowMs - shippedMs < RELEASE_SHIPPED_KEEP_MS)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   // v155.36.3: a tab whose session is missing from the PC's list keeps its place only while that session is live: a reply
@@ -117,54 +84,10 @@
     return hasRecentCachedActivity(td, nowMs);
   }
 
-  function isEditorTabProtectedFromEviction(id, rowById = null) {
-    const clean = String(id || '').trim();
-    if (!clean) return false;
-    if (clean.startsWith('draft-new-')) return Boolean(S.threadsCache[clean]);
-    let r = rowById instanceof Map ? rowById.get(clean) : null;
-    if (!r && Array.isArray(S.appState?.rows)) {
-      r = S.appState.rows.find((item) => item && item.id === clean) || null;
-    }
-    if (!r) return isRowlessTabLive(clean);
-    if (r.archived) return false;
-    if (getRawSessionReleaseMark(r) || isProtectedByReleaseQueueFallback(r)) return true;
-    const effBgRunning = Number(
-      S.getSessionBackgroundTasks?.(r, S.threadsCache?.[clean])?.runningCount ??
-        r.bgRunningCount ??
-        0
-    );
-    if (
-      r.status === 'working' ||
-      r.status === 'waiting' ||
-      Boolean(r.unread) ||
-      Boolean(r.pinned) ||
-      Boolean(r.pendingQuestion) ||
-      effBgRunning > 0 ||
-      S.isSessionActivelyRunning?.(clean)
-    ) {
-      return true;
-    }
-    return false;
-  }
-
-  function trimOpenEditorTabsList(list, { keepIds = [], rowById = null, maxTabs = 12 } = {}) {
-    if (!Array.isArray(list) || list.length <= maxTabs) return list;
-    const keepSet = new Set(
-      (Array.isArray(keepIds) ? keepIds : [keepIds]).map((x) => String(x || '').trim()).filter(Boolean)
-    );
-    const out = [...list];
-    let idx = 0;
-    while (out.length > maxTabs && idx < out.length) {
-      const cand = out[idx];
-      if (keepSet.has(cand) || isEditorTabProtectedFromEviction(cand, rowById)) {
-        idx += 1;
-      } else {
-        out.splice(idx, 1);
-      }
-    }
-    return out;
-  }
-
+  // vNEXT (owner 2026-12-09: "sessions are closing by themselves ... this problem is not on vs code"): a tab closes only
+  // when the owner closes it (its x, Close Others, Close Read Tabs) or its session is archived, as in VS Code. The strip
+  // used to trim itself to 12 tabs on every redraw, so with more than 12 open, a session that had finished and been read
+  // lost its tab as soon as another tab was selected. Many tabs scroll, and #btn-editor-tabs-overflow lists them all.
   function ensureEditorTabOpen(tid) {
     const clean = String(tid || '').trim();
     if (!clean || clean === '__new__' || clean === '__home__') return;
@@ -175,13 +98,6 @@
     let changed = wasClosed;
     if (!S.prefs.openEditorTabs.includes(clean)) {
       S.prefs.openEditorTabs.push(clean);
-      const hasHydratedRows = Array.isArray(S.appState?.rows) && S.appState.rows.length > 0;
-      if (hasHydratedRows && S.prefs.openEditorTabs.length > 12) {
-        S.prefs.openEditorTabs = trimOpenEditorTabsList(S.prefs.openEditorTabs, {
-          keepIds: [clean, S.prefs.selectedThreadId],
-          maxTabs: 12
-        });
-      }
       changed = true;
     }
     if (changed) {
@@ -378,9 +294,6 @@
     const tabsEl = S.$('ide-editor-tabs');
     if (!tabsEl) return;
     syncClosedEditorTabIds();
-    if (S.appState?.releaseQueue && typeof S.appState.releaseQueue === 'object') {
-      lastKnownReleaseQueue = S.appState.releaseQueue;
-    }
     const prevSerialized = JSON.stringify(S.prefs.openEditorTabs || []);
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft);
     const rowById = new Map(rows.map((r) => [r.id, r]));
@@ -443,13 +356,7 @@
       }
     }
 
-    if (rows.length > 0 && list.length > 12) {
-      list = trimOpenEditorTabsList(list, {
-        keepIds: ensureShownIds,
-        rowById,
-        maxTabs: 12
-      });
-    }
+    // No tab-count cap here (vNEXT, see ensureEditorTabOpen): a redraw never closes a tab.
     S.prefs.openEditorTabs = list;
     if (JSON.stringify(list) !== prevSerialized) {
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -1350,10 +1257,6 @@
   const drawnReleaseMarks = new WeakMap();
   function getRawSessionReleaseMark(r) {
     if (!r?.id || r.archived) return null;
-    const q = releaseQueueWithShipNext(S.appState?.releaseQueue) || null;
-    if (q && typeof q === 'object') {
-      lastKnownReleaseQueue = q;
-    }
     const m = r.releaseMark;
     if (!m || typeof m !== 'object') return null;
     if (drawnReleaseMarks.has(m)) return drawnReleaseMarks.get(m);

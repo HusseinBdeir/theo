@@ -13076,8 +13076,8 @@ async function main() {
 
         // v124 (user 2026-12-02: "i want when something is done to show live and the session does not close
         // but when the session closes the live button stops showing"):
-        // (a) inactive Live tab at eviction slot 0 (with r.open=false) survives >12 openEditorTabs trimming while
-        //     3 plain idle tabs are evicted down to 12;
+        // (a) inactive Live tab at slot 0 (with r.open=false) stays open across a reload with 15 tabs open, and since
+        //     vNEXT (owner 2026-12-09: "sessions are closing by themselves") so does every plain idle tab: no 12-tab cap;
         // (b) closing an open shipped session (even while host reports r.open=true) persists closedEditorTabIds
         //     across page reloads so Live stays hidden until reopened.
         const v123IdleIds = Array.from({ length: 14 }, (_, idx) => `1111${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
@@ -13129,13 +13129,13 @@ async function main() {
           return {
             tabLen: tabs.length,
             liveKept: tabs.includes('0000aaaa-aaaa-bbbb-cccc-dddddddddddd'),
-            firstIdleEvicted: !tabs.includes('11110001-aaaa-bbbb-cccc-dddddddddddd'),
+            firstIdleKept: tabs.includes('11110001-aaaa-bbbb-cccc-dddddddddddd'),
             livePill
           };
         })()`);
-        assert.strictEqual(v123EvictRes.tabLen, 12, `v123: 15 tabs with 1 protected Live + 14 idle must trim to 12 (got ${v123EvictRes.tabLen})`);
-        assert.strictEqual(v123EvictRes.liveKept, true, 'v123: inactive Live tab at eviction slot 0 must never be auto-closed');
-        assert.strictEqual(v123EvictRes.firstIdleEvicted, true, 'v123: oldest unprotected idle tab must be evicted instead');
+        assert.strictEqual(v123EvictRes.tabLen, 15, `vNEXT: 15 open tabs (1 Live + 14 idle) must all stay open after a reload (got ${v123EvictRes.tabLen})`);
+        assert.strictEqual(v123EvictRes.liveKept, true, 'v123: inactive Live tab at slot 0 must never be auto-closed');
+        assert.strictEqual(v123EvictRes.firstIdleKept, true, 'vNEXT: the oldest idle tab must stay open too; only the owner closes a tab');
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
 
         // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
@@ -21553,7 +21553,7 @@ async function main() {
           for (const id of rowlessIds53) delete cache53[id];
           t53.renderAll();
           await sleep(60);
-          // Second set (kept apart so the 12-tab cap stays out of it): stamps in seconds, a PC stamp two hours ahead
+          // Second set: stamps in seconds, a PC stamp two hours ahead
           // beside a good local one on the same message, and a reply streaming now or a minute ago.
           const secs53 = (ms) => Math.floor(ms / 1000);
           const nowMs53b = Date.now();
@@ -21575,7 +21575,8 @@ async function main() {
           for (const id of rowlessIds53b) delete cache53[id];
           t53.renderAll();
           await sleep(60);
-          // The 12-tab trim passes over a live rowless tab and takes idle read tabs instead (A unread, B open).
+          // vNEXT (owner 2026-12-09: "sessions are closing by themselves"): more than 12 tabs open, the owner reads a
+          // finished session, then clicks another tab. Every tab stays; the strip used to trim itself to 12 on each redraw.
           rowA53.unread = true;
           cache53['p53-fresh2'] = thrAt53('p53-fresh2', Date.now());
           // 14 tabs: fresh2 (live rowless), A (unread), B (open), the sent session (live) and 10 idle read rows.
@@ -21584,9 +21585,19 @@ async function main() {
           prefs53.openEditorTabs = ['p53-fresh2', 'p53-a', 'p53-b', 'p53-new-real', ...idle53];
           t53.renderAll();
           await sleep(60);
+          tab('p53-idle-1')?.click();
+          await sleep(60);
+          const readActive53 = Boolean(tab('p53-idle-1')?.classList.contains('active'));
+          tab('p53-b')?.click();
+          await sleep(60);
+          t53.renderAll();
+          await sleep(60);
           out.trim53 = {
             fresh2: Boolean(tab('p53-fresh2')),
-            idleEvicted: idle53.filter((id) => !prefs53.openEditorTabs.includes(id)),
+            readActive: readActive53,
+            readKept: Boolean(tab('p53-idle-1')),
+            bActive: Boolean(tab('p53-b')?.classList.contains('active')),
+            idleClosed: idle53.filter((id) => !prefs53.openEditorTabs.includes(id) || !tab(id)),
             count: prefs53.openEditorTabs.length
           };
           st53.rows = st53.rows.filter((r) => !idle53.includes(r.id));
@@ -21698,8 +21709,8 @@ async function main() {
         );
         assert.deepStrictEqual(
           flow53.trim53,
-          { fresh2: true, idleEvicted: ['p53-idle-1', 'p53-idle-2'], count: 12 },
-          `#53 the 12-tab trim must pass over a live rowless tab: ${JSON.stringify(flow53.trim53)}`
+          { fresh2: true, readActive: true, readKept: true, bActive: true, idleClosed: [], count: 14 },
+          `#53 with 14 tabs open, a read finished session must keep its tab after another tab is clicked, and no tab may close by itself: ${JSON.stringify(flow53.trim53)}`
         );
         assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
         assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);
