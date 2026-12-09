@@ -211,6 +211,8 @@
   let sseSource = null;
   let localWs = null;
   let localWsAuthed = false;
+  // Counts local links made, so the open-tab list goes again over each new one (a frame has no answer).
+  let pwaTabsLinkEpoch = 0;
   let localWsRttMs = 0;
   let localWsDevice = null;
   let localWsPingTimer = null;
@@ -3124,6 +3126,7 @@
           const msg = JSON.parse(ev.data);
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'welcome' || msg.type === 'auth_ok') {
+            if (!localWsAuthed) pwaTabsLinkEpoch += 1;
             localWsAuthed = true;
             localWsReconnectAttempts = 0;
             connMode = 'local';
@@ -3732,6 +3735,218 @@
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Open tabs for the PCs' auto-archive (v155.41.0): every PC archives an idle ungrouped session a day after it began
+  // unless something keeps it (theo-hub data.js collectAutoArchiveCandidates). A tab open in VS Code keeps it, and so
+  // does a tab open here: this page writes the sessions it has open as tabs to the THEO Store doc
+  // `pwa_tabs:<this device's id>`, which every PC reads on its poll. A page with no store key (the loopback page) sends
+  // the list over its local link and that PC copies it to the store. Written within about 7 s of a change, at once when
+  // the page is put away, and again every 12 hours while the app is in use; a PC holds a list 30 days, so a phone left
+  // shut for weeks keeps its tabs. Two windows of the app write one union (collectDevicePwaTabIds), never each other's
+  // list in turn. Automated browsers never write unless a check sets __THEO_TEST_PWA_TABS_PUBLISH.
+  const PWA_TABS_DOC_PREFIX = 'pwa_tabs:';
+  const PWA_TABS_SENT_KEY = 'theo_pwa_tabs_sent_v1';
+  const PWA_TABS_WINDOWS_KEY = 'theo_pwa_tabs_windows_v1';
+  const PWA_TABS_HEARTBEAT_MS = 12 * 3600 * 1000;
+  const PWA_TABS_DEBOUNCE_MS = 2000;
+  const PWA_TABS_RETRY_MS = 60 * 1000;
+  const PWA_TABS_WINDOW_LIVE_MS = 24 * 3600 * 1000;
+  const PWA_TABS_STALL_MS = 15 * 1000;
+  const PWA_TABS_WINDOW_BEAT_MS = 60 * 1000;
+  const PWA_TABS_MAX_IDS = 200;
+  const PWA_TABS_DEVICE_MAX_IDS = 400;
+  const PWA_TABS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}$/;
+  const pwaTabsWindowId = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  let pwaTabsTimer = null;
+  // When the write in flight began (0: none). A keepalive write left pending across a suspend stops counting after
+  // 15 s, so it never holds the next one back.
+  let pwaTabsInFlightAt = 0;
+  let pwaTabsRetryAt = 0;
+  // The local link (pwaTabsLinkEpoch) this window last sent its list over.
+  let pwaTabsLinkEpochSent = -1;
+  const pwaTabsBusy =() => pwaTabsInFlightAt > 0 && Date.now() - pwaTabsInFlightAt < PWA_TABS_STALL_MS;
+
+  function pwaTabsReporterAllowed() {
+    return !S.isHeadlessBrowser || window.__THEO_TEST_PWA_TABS_PUBLISH === true;
+  }
+
+  // The id this page already uses for its push registration (app.js getDeviceId); made the same way when missing.
+  function getPwaTabsDeviceId() {
+    let id = String(S.loadJson(S.STORAGE_KEYS.DEVID, '') || '').trim();
+    if (!id) {
+      id = `theo_dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      S.saveJson(S.STORAGE_KEYS.DEVID, id);
+    }
+    return /^[A-Za-z0-9_-]{1,80}$/.test(id) ? id : '';
+  }
+
+  // The sessions open in this page: the strip's tabs, the open session and both split panes. Sorted; at most 200
+  // (the open session and the panes first, then the strip from its right end, where new tabs land).
+  function collectPwaOpenTabIds() {
+    const prefs = S.prefs || {};
+    const picked = [];
+    const seen = new Set();
+    const add = (raw) => {
+      const id = cleanTargetThreadId(raw);
+      if (!id || seen.has(id) || !PWA_TABS_ID_RE.test(id) || id.startsWith('draft-')) return;
+      seen.add(id);
+      picked.push(id);
+    };
+    add(prefs.selectedThreadId);
+    if (prefs.splitViewOpen) {
+      add(prefs.splitLeftThreadId);
+      add(prefs.splitRightThreadId);
+    }
+    if (prefs.splitWatchOpen) add(prefs.splitWatchThreadId);
+    const strip = Array.isArray(prefs.openEditorTabs) ? prefs.openEditorTabs : [];
+    for (let i = strip.length - 1; i >= 0; i--) add(strip[i]);
+    return picked.slice(0, PWA_TABS_MAX_IDS).sort();
+  }
+
+  // The device's list: every window's set plus the saved prefs (the tabs the app reopens with). Windows of one app
+  // share the device id but not their tabs (prefs are read once per page), so each window keeps its own set in
+  // localStorage, refreshed each minute while it runs, and every window reports the same union instead of overwriting
+  // the others'. A window leaves the union when it closes or reloads (pagehide); one that never said so (killed while
+  // suspended) leaves after 24 hours, since a minimized or sleeping window may not run for long stretches.
+  function collectDevicePwaTabIds(nowMs = Date.now()) {
+    const own = collectPwaOpenTabIds();
+    const stored = S.loadJson(PWA_TABS_WINDOWS_KEY, null);
+    const wins = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+    const next = {};
+    for (const [wid, e] of Object.entries(wins)) {
+      const at = Number(e?.at) || 0;
+      if (wid === pwaTabsWindowId || !Array.isArray(e?.ids) || at > nowMs + 60000 || nowMs - at >= PWA_TABS_WINDOW_LIVE_MS) continue;
+      next[wid] = { ids: e.ids.filter((x) => typeof x === 'string' && PWA_TABS_ID_RE.test(x)).slice(0, PWA_TABS_MAX_IDS), at };
+    }
+    const mine = wins[pwaTabsWindowId];
+    const mineFresh =
+      Array.isArray(mine?.ids) && mine.ids.join('\n') === own.join('\n') && nowMs - (Number(mine.at) || 0) < PWA_TABS_WINDOW_BEAT_MS;
+    next[pwaTabsWindowId] = mineFresh ? mine : { ids: own, at: nowMs };
+    if (!mineFresh || Object.keys(next).length !== Object.keys(wins).length) S.saveJson(PWA_TABS_WINDOWS_KEY, next);
+    const all = new Set(own);
+    for (const e of Object.values(next)) for (const id of e.ids) all.add(id);
+    const saved = S.loadJson(S.STORAGE_KEYS.PREFS, null) || {};
+    for (const raw of [saved.selectedThreadId, ...(Array.isArray(saved.openEditorTabs) ? saved.openEditorTabs : [])]) {
+      const id = cleanTargetThreadId(raw);
+      if (id && PWA_TABS_ID_RE.test(id) && !id.startsWith('draft-')) all.add(id);
+    }
+    return Array.from(all).sort().slice(0, PWA_TABS_DEVICE_MAX_IDS);
+  }
+
+  // What to write now, or null when the PCs already hold this set (and it is under 12 hours old) or there is no way
+  // to reach them. An empty set is written only to replace a list that had tabs.
+  function planPwaTabsPublish(nowMs = Date.now()) {
+    if (!pwaTabsReporterAllowed()) return null;
+    refreshCloudConfig();
+    const viaStore = Boolean(cloudCfg.url && cloudCfg.key);
+    const viaLink = !viaStore && Boolean(localWs && localWsAuthed && localWs.readyState === 1);
+    if (!viaStore && !viaLink) return null;
+    const devId = getPwaTabsDeviceId();
+    if (!devId) return null;
+    const ids = collectDevicePwaTabIds(nowMs);
+    // What was sent is kept per route (shared by the app's windows), so a window on the store and one on a link never
+    // undo each other's record. A link frame has no answer, so each window also sends once on every new link it makes.
+    const route = viaStore ? `store|${cloudCfg.url}` : 'link';
+    const sig = sha256HexSync(`${route}\n${devId}\n${ids.join('\n')}`).slice(0, 24);
+    const stored = S.loadJson(PWA_TABS_SENT_KEY, null);
+    const sent = stored && typeof stored === 'object' && stored[route] && typeof stored[route] === 'object' ? stored[route] : {};
+    const sentAt = Number(sent.at) || 0;
+    const fresh = sentAt > 0 && sentAt <= nowMs && nowMs - sentAt < PWA_TABS_HEARTBEAT_MS;
+    const linkCovered = viaStore || pwaTabsLinkEpochSent === pwaTabsLinkEpoch;
+    if (sent.sig === sig && linkCovered && (fresh || ids.length === 0)) return null;
+    if (ids.length === 0 && !(Number(sent.n) > 0)) return null;
+    return { viaStore, devId, ids, sig, route, linkEpoch: pwaTabsLinkEpoch };
+  }
+
+  async function publishPwaOpenTabs({ keepalive = false } = {}) {
+    if (pwaTabsBusy()) return false;
+    const plan = planPwaTabsPublish();
+    if (!plan) return false;
+    const startedAt = Date.now();
+    pwaTabsInFlightAt = startedAt;
+    const doc = { v: 1, ids: plan.ids, updatedAt: Date.now() };
+    const ctrl = keepalive ? null : new AbortController();
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+    let ok = false;
+    try {
+      if (plan.viaStore) {
+        const res = await fetch(cloudCfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({ key: cloudCfg.key, op: 'patch', ackOnly: true, patch: { [PWA_TABS_DOC_PREFIX + plan.devId]: doc } }),
+          ...(keepalive ? { keepalive: true } : { signal: ctrl.signal })
+        });
+        if (res.status === 401) await maybeHandleEdgeHttpAuthError(res);
+        const json = res.ok ? await res.json().catch(() => null) : null;
+        ok = Boolean(json && json.ok !== false);
+      } else {
+        localWs.send(JSON.stringify({ type: 'pwa_open_tabs', deviceId: plan.devId, ids: doc.ids, updatedAt: doc.updatedAt }));
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (pwaTabsInFlightAt === startedAt) pwaTabsInFlightAt = 0;
+    }
+    if (ok) {
+      pwaTabsRetryAt = 0;
+      if (!plan.viaStore) pwaTabsLinkEpochSent = plan.linkEpoch;
+      const stored = S.loadJson(PWA_TABS_SENT_KEY, null);
+      const routes = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+      const kept = {};
+      for (const [r, v] of Object.entries(routes)) {
+        if (r !== plan.route && v && typeof v === 'object' && doc.updatedAt - (Number(v.at) || 0) < 30 * 86400 * 1000) kept[r] = v;
+      }
+      kept[plan.route] = { sig: plan.sig, at: doc.updatedAt, n: plan.ids.length };
+      S.saveJson(PWA_TABS_SENT_KEY, kept);
+    } else {
+      pwaTabsRetryAt = Date.now() + PWA_TABS_RETRY_MS;
+    }
+    return ok;
+  }
+
+  // Run every 5 s and when the page shows; cheap when nothing changed (one hash of the ids, no request).
+  function checkPwaOpenTabs() {
+    if (pwaTabsTimer || pwaTabsBusy() || Date.now() < pwaTabsRetryAt) return;
+    if (!planPwaTabsPublish()) return;
+    pwaTabsTimer = setTimeout(() => {
+      pwaTabsTimer = null;
+      publishPwaOpenTabs().catch(() => {});
+    }, PWA_TABS_DEBOUNCE_MS);
+  }
+
+  // A change not yet written when the page is put away goes now (keepalive): a phone may not run this page for days.
+  function flushPwaOpenTabs() {
+    if (pwaTabsTimer) {
+      clearTimeout(pwaTabsTimer);
+      pwaTabsTimer = null;
+    }
+    if (Date.now() < pwaTabsRetryAt) return;
+    publishPwaOpenTabs({ keepalive: true }).catch(() => {});
+  }
+
+  // A window that closes or reloads leaves the shared window list once its last change is on its way (the list it
+  // sent stays with the PCs; a reloaded window enters again under a new id).
+  function leavePwaTabsWindows() {
+    flushPwaOpenTabs();
+    const stored = S.loadJson(PWA_TABS_WINDOWS_KEY, null);
+    if (stored && typeof stored === 'object' && !Array.isArray(stored) && stored[pwaTabsWindowId]) {
+      const { [pwaTabsWindowId]: _gone, ...rest } = stored;
+      S.saveJson(PWA_TABS_WINDOWS_KEY, rest);
+    }
+  }
+
+  function startPwaOpenTabsReporter() {
+    if (!pwaTabsReporterAllowed()) return;
+    setTimeout(checkPwaOpenTabs, 4000);
+    setInterval(checkPwaOpenTabs, 5000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushPwaOpenTabs();
+      else checkPwaOpenTabs();
+    });
+    window.addEventListener('pagehide', leavePwaTabsWindows);
   }
 
   function maybePollCloudClaudeModeBackstop() {
@@ -8067,10 +8282,24 @@
   });
 
   refreshCloudConfig();
+  startPwaOpenTabsReporter();
   window.__theoWsDeltaStats = wsDeltaStats;
   if (S.isHeadlessBrowser) {
     try {
       window.__theoDescribeVsCodeOpenReply = describeVsCodeOpenReply;
+      // Open tabs reported to the PCs' auto-archive (#93).
+      window.__theoPwaOpenTabs = {
+        collect: collectPwaOpenTabIds,
+        collectDevice: collectDevicePwaTabIds,
+        windowId: pwaTabsWindowId,
+        plan: planPwaTabsPublish,
+        publish: publishPwaOpenTabs,
+        flush: flushPwaOpenTabs,
+        leave: leavePwaTabsWindows,
+        resetRetry: () => {
+          pwaTabsRetryAt = 0;
+        }
+      };
     } catch {}
   }
   // The automated browser check reads the wording for each kind of reply without a PC behind it.

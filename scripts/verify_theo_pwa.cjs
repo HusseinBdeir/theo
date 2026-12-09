@@ -37378,6 +37378,391 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #93: the PCs spare a session open as a PWA tab from auto-archive (owner 2026-12-09: "sessions
+    // are closing by themselves ... not on vs code"; theo-hub data.js collectAutoArchiveCandidates reads what this page
+    // reports). The page writes the sessions it has open as tabs (strip, open session, split panes; never __new__, a
+    // draft or a command id) to the THEO Store doc pwa_tabs:<its device id> with its derived store key: once per change
+    // and not again while unchanged (12 h), the list without a tab after its x, at once with keepalive when the page is
+    // put away, an empty list only to replace one that had tabs. Two windows of the app report the union of their sets
+    // (kept per window in localStorage) instead of overwriting each other. A page with no store key sends the list over
+    // its local link instead; with neither it sends nothing. An automated browser writes nothing unless allowed.
+    // fetch is stubbed, so no request leaves the page.
+    // -------------------------------------------------------------------------
+    {
+      const nodeCrypto89 = require('crypto');
+      const now89 = Date.now();
+      const id89 = (n) => `93000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+      const num89 = (id) => Number(String(id || '').slice(-2));
+      // 4 is archived, so closing the last of tabs 1 to 3 opens no fallback session (it only fills a split pane or
+      // another window's set below).
+      const row89 = (n) => ({
+        id: id89(n),
+        title: `Tab89 ${n}`,
+        provider: 'claude',
+        status: 'completed',
+        statusLabel: 'Completed',
+        dot: 'idle',
+        updatedAt: Math.floor(now89 / 1000) - 60 * n,
+        lastWorkedAt: now89 - 60000 * n,
+        deviceId: 'pc89',
+        ...(n === 4 ? { archived: true } : {})
+      });
+      const snap89 = {
+        generatedAt: now89,
+        device: { id: 'pc89', name: 'Host89', role: 'host' },
+        devices: [{ id: 'pc89', name: 'Host89', online: true, local: true, sessionCount: 4, lastSeen: now89 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: [1, 2, 3, 4].map(row89)
+      };
+      const threads89 = {};
+      for (const n of [1, 2, 3, 4]) {
+        threads89[id89(n)] = {
+          id: id89(n),
+          provider: 'claude',
+          title: `Tab89 ${n}`,
+          messages: [{ id: `${id89(n)}-a`, role: 'assistant', createdAt: new Date(now89 - 120000).toISOString(), text: 'Done.' }]
+        };
+      }
+      const edgeKey89 = 'c'.repeat(64);
+      const storeKey89 = nodeCrypto89.createHash('sha256').update(`theo-edge-v1:${edgeKey89}`).digest('hex');
+      const devId89 = 'theo_dev_test89_abcde';
+      const boot89 = async ({ tabs, selected, store }) => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, threads, tabs, selected, store, edgeKey, devId) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_pwa_tabs_sent_v1');
+          localStorage.removeItem('theo_pwa_tabs_windows_v1');
+          localStorage.setItem('theo_remote_devid_v1', JSON.stringify(devId));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: selected,
+            lastReplyThreadId: selected,
+            openEditorTabs: tabs,
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false,
+            ...(store ? { edgeAccessKey: edgeKey, edgeRelayUrl: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws' } : {})
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap89)}, ${JSON.stringify(threads89)}, ${JSON.stringify(tabs)}, ${JSON.stringify(selected)}, ${store}, ${JSON.stringify(edgeKey89)}, ${JSON.stringify(devId89)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const realTabs = tabs.filter((t) => String(t).startsWith('93000000')).length;
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const n = await evalJs(`document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="93000000"]').length`).catch(() => 0);
+          if (n >= realTabs && (await evalJs(`Boolean(window.__theoPwaOpenTabs)`).catch(() => false))) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        // Only this check's store writes are answered here; every other request goes through as before.
+        await evalJs(`(() => {
+          const orig = window.fetch.bind(window);
+          window.__tabsPosts89 = [];
+          window.fetch = async (url, init) => {
+            let body = null;
+            try { body = init && typeof init.body === 'string' ? JSON.parse(init.body) : null; } catch {}
+            if (body && body.op === 'patch' && body.patch && Object.keys(body.patch).some((k) => k.startsWith('pwa_tabs:'))) {
+              window.__tabsPosts89.push({ url: String(url), body, keepalive: Boolean(init && init.keepalive) });
+              return new Response(JSON.stringify({ ok: true, serverTime: new Date().toISOString() }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return orig(url, init);
+          };
+          return true;
+        })()`);
+      };
+      const posts89 = () =>
+        evalJs(`(() => {
+          const out = (window.__tabsPosts89 || []).map((p) => {
+            const keys = Object.keys(p.body.patch || {});
+            const doc = p.body.patch[keys[0]] || {};
+            return { url: p.url, key: p.body.key, op: p.body.op, ackOnly: p.body.ackOnly === true, keys, v: doc.v, ids: (doc.ids || []).map((x) => Number(String(x).slice(-2))), age: Date.now() - Number(doc.updatedAt || 0), keepalive: p.keepalive };
+          });
+          window.__tabsPosts89 = [];
+          return out;
+        })()`);
+      const planIds89 = () => evalJs(`(() => { const p = window.__theoPwaOpenTabs.plan(); return p ? { via: p.viaStore ? 'store' : 'link', ids: p.ids.map((x) => Number(String(x).slice(-2))) } : null; })()`);
+      const publish89 = (opts = {}) => evalJs(`window.__theoPwaOpenTabs.publish(${JSON.stringify(opts)})`);
+      const tabX89 = (n) =>
+        evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id89(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
+      const settle89 = () => new Promise((r) => setTimeout(r, 160));
+
+      // A minimal local PC link: answers auth and keeps the open-tab frames it gets.
+      const linkFrames89 = [];
+      const linkSockets89 = new Set();
+      const sendWs89 = (sock, obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const len = payload.length;
+        let header;
+        if (len < 126) header = Buffer.from([0x81, len]);
+        else {
+          header = Buffer.allocUnsafe(4);
+          header[0] = 0x81;
+          header[1] = 126;
+          header.writeUInt16BE(len, 2);
+        }
+        if (!sock.destroyed && sock.writable) sock.write(Buffer.concat([header, payload]));
+      };
+      const linkSrv89 = http.createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+      });
+      linkSrv89.on('upgrade', (req, socket) => {
+        const key = req.headers['sec-websocket-key'];
+        if (!key) return socket.destroy();
+        const accept = nodeCrypto89.createHash('sha1').update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+        linkSockets89.add(socket);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let offset = 2;
+            if (len === 126) {
+              if (buf.length < 4) return;
+              len = buf.readUInt16BE(2);
+              offset = 4;
+            } else if (len === 127) {
+              if (buf.length < 10) return;
+              len = Number(buf.readBigUInt64BE(2));
+              offset = 10;
+            }
+            const total = offset + (masked ? 4 : 0) + len;
+            if (buf.length < total) return;
+            const mask = masked ? buf.subarray(offset, offset + 4) : null;
+            const start = offset + (masked ? 4 : 0);
+            const data = Buffer.from(buf.subarray(start, start + len));
+            buf = buf.subarray(total);
+            if (mask) for (let i = 0; i < data.length; i += 1) data[i] ^= mask[i % 4];
+            if (opcode === 0x8) {
+              try { socket.end(); } catch {}
+              return;
+            }
+            if (opcode !== 0x1) continue;
+            let m;
+            try { m = JSON.parse(data.toString('utf8')); } catch { continue; }
+            if (m && (m.type === 'auth' || m.type === 'auth_client')) {
+              sendWs89(socket, {
+                type: 'auth_ok',
+                role: 'client',
+                device: { id: 'pc89', name: 'Host89', role: 'host' },
+                devices: [{ id: 'pc89', name: 'Host89', online: true, local: true }],
+                state: snap89
+              });
+            } else if (m && m.type === 'ping') {
+              sendWs89(socket, { type: 'pong', echoTs: m.ts });
+            } else if (m && m.type === 'pwa_open_tabs') {
+              linkFrames89.push(m);
+            }
+          }
+        });
+        socket.on('close', () => linkSockets89.delete(socket));
+        socket.on('error', () => linkSockets89.delete(socket));
+      });
+      await new Promise((resolve, reject) => {
+        linkSrv89.listen(0, '127.0.0.1', resolve);
+        linkSrv89.on('error', reject);
+      });
+      const linkPort89 = linkSrv89.address().port;
+
+      try {
+        // The store route: three tabs and three ids that are not sessions.
+        await boot89({ tabs: [id89(1), id89(2), '__new__', 'draft-new-89', 'cmd-89', id89(3)], selected: id89(3), store: true });
+        assert.strictEqual(await planIds89(), null, '#93 an automated browser writes nothing unless the check allows it');
+        await evalJs(`(() => { window.__THEO_TEST_PWA_TABS_PUBLISH = true; return true; })()`);
+        assert.deepStrictEqual(
+          await evalJs(`window.__theoPwaOpenTabs.collect().map((x) => Number(String(x).slice(-2)))`),
+          [1, 2, 3],
+          '#93 the strip and the open session, never __new__, a draft or a command id'
+        );
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [1, 2, 3] }, '#93 a page with a store key writes to the store');
+        assert.strictEqual(await publish89(), true, '#93 the write is taken');
+        const first89 = await posts89();
+        assert.strictEqual(first89.length, 1, `#93 one write: ${JSON.stringify(first89)}`);
+        assert.deepStrictEqual(
+          { ...first89[0], age: first89[0].age >= 0 && first89[0].age < 10000 },
+          {
+            url: 'https://theo-edge-relay.husseinbdeir.workers.dev/store',
+            key: storeKey89,
+            op: 'patch',
+            ackOnly: true,
+            keys: [`pwa_tabs:${devId89}`],
+            v: 1,
+            ids: [1, 2, 3],
+            age: true,
+            keepalive: false
+          },
+          '#93 the doc pwa_tabs:<device id> with the store key derived from the edge key'
+        );
+        assert.strictEqual(await planIds89(), null, '#93 an unchanged set is not written again');
+        assert.strictEqual(await publish89(), false);
+        assert.deepStrictEqual(await posts89(), [], '#93 nothing sent for an unchanged set');
+
+        // A tab's x: the list without it.
+        assert.strictEqual(await tabX89(2), 'ok', '#93 tab 2 has its x');
+        await settle89();
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [1, 3] }, '#93 a closed tab leaves the list');
+        assert.strictEqual(await publish89(), true);
+        assert.deepStrictEqual((await posts89()).map((p) => p.ids), [[1, 3]], '#93 the list without tab 2 is written');
+
+        // Split panes count as open.
+        const split89 = await evalJs(`(() => {
+          const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          const keep = { open: p.splitViewOpen, right: p.splitRightThreadId };
+          p.splitViewOpen = true;
+          p.splitRightThreadId = ${JSON.stringify(id89(4))};
+          const ids = window.__theoPwaOpenTabs.collect().map((x) => Number(String(x).slice(-2)));
+          p.splitViewOpen = keep.open;
+          p.splitRightThreadId = keep.right;
+          return ids;
+        })()`);
+        assert.deepStrictEqual(split89, [1, 3, 4], '#93 a session open in a split pane counts');
+
+        // 12 hours on, the same list is written again (the PCs hold a list 30 days).
+        await evalJs(`(() => {
+          const s = JSON.parse(localStorage.getItem('theo_pwa_tabs_sent_v1') || '{}');
+          for (const r of Object.values(s)) r.at = Date.now() - 13 * 3600 * 1000;
+          localStorage.setItem('theo_pwa_tabs_sent_v1', JSON.stringify(s));
+          return true;
+        })()`);
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [1, 3] }, '#93 the same list again after 12 hours');
+        assert.strictEqual(await publish89(), true);
+        assert.strictEqual((await posts89()).length, 1);
+
+        // Two windows of the app share the device doc: each keeps its own set in localStorage and both report the
+        // union, so they never overwrite each other; a window gone 3 minutes leaves the union.
+        const seedWin89 = (ids, agoMs) =>
+          evalJs(`((ids, agoMs) => {
+            const w = JSON.parse(localStorage.getItem('theo_pwa_tabs_windows_v1') || '{}');
+            w.wOther89 = { ids, at: Date.now() - agoMs };
+            localStorage.setItem('theo_pwa_tabs_windows_v1', JSON.stringify(w));
+            return true;
+          })(${JSON.stringify(ids)}, ${agoMs})`);
+        await seedWin89([id89(4)], 1000);
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [1, 3, 4] }, '#93 another live window adds its tabs');
+        assert.strictEqual(await publish89(), true);
+        assert.deepStrictEqual((await posts89()).map((p) => p.ids), [[1, 3, 4]]);
+        assert.strictEqual(await planIds89(), null, '#93 the union is written once (the other window computes the same list)');
+        const winKeys89 = await evalJs(`Object.keys(JSON.parse(localStorage.getItem('theo_pwa_tabs_windows_v1') || '{}')).sort()`);
+        const ownWin89 = await evalJs(`window.__theoPwaOpenTabs.windowId`);
+        assert.deepStrictEqual(winKeys89, [ownWin89, 'wOther89'].sort(), '#93 each window keeps its own entry');
+        // A minimized or sleeping window may not run for long: 10 minutes silent it still counts.
+        await seedWin89([id89(4)], 10 * 60 * 1000);
+        assert.strictEqual(await planIds89(), null, '#93 a window silent 10 minutes still counts (no shorter list is written)');
+        // One that never said it closed (killed while suspended) leaves after 24 hours.
+        await seedWin89([id89(4)], 25 * 3600 * 1000);
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [1, 3] }, '#93 a window silent 24 hours leaves the union');
+        assert.deepStrictEqual(
+          await evalJs(`Object.keys(JSON.parse(localStorage.getItem('theo_pwa_tabs_windows_v1') || '{}'))`),
+          [ownWin89],
+          '#93 and its entry is dropped'
+        );
+        assert.strictEqual(await publish89(), true);
+        assert.deepStrictEqual((await posts89()).map((p) => p.ids), [[1, 3]]);
+
+        // Put away with a change not yet written: it goes at once, with keepalive.
+        assert.strictEqual(await tabX89(1), 'ok');
+        await settle89();
+        await evalJs(`(() => { window.__theoPwaOpenTabs.flush(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 120));
+        const flushed89 = await posts89();
+        assert.deepStrictEqual(flushed89.map((p) => [p.ids, p.keepalive]), [[[3], true]], `#93 the change goes with keepalive when the page is put away: ${JSON.stringify(flushed89)}`);
+
+        // The last tab closed: an empty list replaces the one that had tabs, then nothing more.
+        assert.strictEqual(await tabX89(3), 'ok');
+        await settle89();
+        assert.deepStrictEqual(await planIds89(), { via: 'store', ids: [] }, '#93 an empty list replaces one with tabs');
+        assert.strictEqual(await publish89(), true);
+        assert.deepStrictEqual((await posts89()).map((p) => p.ids), [[]]);
+        assert.strictEqual(await planIds89(), null, '#93 nothing more once the empty list is written');
+        await evalJs(`(() => { localStorage.removeItem('theo_pwa_tabs_sent_v1'); return true; })()`);
+        assert.strictEqual(await planIds89(), null, '#93 an empty list is never the first write');
+        // A window that closes or reloads leaves the window list (its last list stays with the PCs).
+        await evalJs(`(() => { window.__theoPwaOpenTabs.leave(); return true; })()`);
+        assert.deepStrictEqual(
+          await evalJs(`Object.keys(JSON.parse(localStorage.getItem('theo_pwa_tabs_windows_v1') || '{}'))`),
+          [],
+          '#93 a closing window leaves the window list'
+        );
+        assert.deepStrictEqual(await posts89(), [], '#93 and sends nothing when nothing changed');
+
+        // The link route: no store key, so nothing to write until a local PC link is up; then the list goes over it.
+        await boot89({ tabs: [id89(1), id89(2)], selected: id89(2), store: false });
+        await evalJs(`(() => { window.__THEO_TEST_PWA_TABS_PUBLISH = true; return true; })()`);
+        assert.strictEqual(await planIds89(), null, '#93 no store key and no link: nothing to write');
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_MOCK_WS = true;
+          window.__THEO_MOCK_BRIDGE_TOKEN = 'test-token-hex';
+          window.__theoTestWs.connectLocalWs('http://127.0.0.1:${linkPort89}', { wsPath: '/ws' });
+          return true;
+        })()`);
+        let linkPlan89 = null;
+        for (let i = 0; i < 100 && !linkPlan89; i += 1) {
+          linkPlan89 = await planIds89();
+          if (!linkPlan89) await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.deepStrictEqual(linkPlan89, { via: 'link', ids: [1, 2] }, '#93 a page with no store key uses its local link');
+        assert.strictEqual(await publish89(), true);
+        for (let i = 0; i < 60 && !linkFrames89.length; i += 1) await new Promise((r) => setTimeout(r, 50));
+        assert.strictEqual(linkFrames89.length, 1, `#93 one frame on the link: ${JSON.stringify(linkFrames89)}`);
+        assert.deepStrictEqual(
+          { deviceId: linkFrames89[0].deviceId, ids: linkFrames89[0].ids.map(num89), fresh: Date.now() - Number(linkFrames89[0].updatedAt) < 10000 },
+          { deviceId: devId89, ids: [1, 2], fresh: true },
+          '#93 the frame names the device and the open sessions'
+        );
+        assert.deepStrictEqual(await posts89(), [], '#93 no store write on the link route');
+        assert.strictEqual(await planIds89(), null, '#93 the same list is not sent again over the same link');
+        // Another window's sends (the same list over its own link, or a list to the store) never start this window
+        // sending again: what was sent is kept per route, and each window sends once per link it makes.
+        await evalJs(`(() => {
+          const s = JSON.parse(localStorage.getItem('theo_pwa_tabs_sent_v1') || '{}');
+          s.link.at = Date.now();
+          s['store|https://theo-edge-relay.husseinbdeir.workers.dev/store'] = { sig: 'another-window', at: Date.now(), n: 3 };
+          localStorage.setItem('theo_pwa_tabs_sent_v1', JSON.stringify(s));
+          return true;
+        })()`);
+        assert.strictEqual(await planIds89(), null, '#93 another window\'s sends do not start this one sending');
+        // A frame has no answer, so each new link gets the list again.
+        for (const s of linkSockets89) {
+          try { s.destroy(); } catch {}
+        }
+        let relinkPlan89 = null;
+        for (let i = 0; i < 120 && !relinkPlan89; i += 1) {
+          await evalJs(`(() => { window.__theoTestWs.connectLocalWs('http://127.0.0.1:${linkPort89}', { wsPath: '/ws' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 50));
+          relinkPlan89 = await planIds89();
+        }
+        assert.deepStrictEqual(relinkPlan89, { via: 'link', ids: [1, 2] }, '#93 a new link gets the list again');
+        assert.strictEqual(await publish89(), true);
+        for (let i = 0; i < 60 && linkFrames89.length < 2; i += 1) await new Promise((r) => setTimeout(r, 50));
+        assert.strictEqual(linkFrames89.length, 2, '#93 the list went over the new link');
+        console.log('[PASS] Adversarial #93: the page reports the sessions it has open as tabs (strip, open session, split panes; never __new__, a draft or a command id) for the PCs\' auto-archive: to the store doc pwa_tabs:<device id> with its derived key, once per change, again after 12 hours, at once with keepalive when put away, an empty list only to replace one with tabs; two windows report one union (a window leaves it when it closes, or after 24 hours silent, never after minutes); over the local link when it has no store key, again on each new link; nothing without either or from an automated browser');
+      } finally {
+        for (const s of linkSockets89) {
+          try { s.destroy(); } catch {}
+        }
+        await new Promise((r) => linkSrv89.close(r));
+        await evalJs(`(() => {
+          window.__THEO_TEST_PWA_TABS_PUBLISH = false;
+          window.__THEO_ALLOW_MOCK_WS = false;
+          localStorage.removeItem('theo_pwa_tabs_sent_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
