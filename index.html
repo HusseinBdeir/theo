@@ -58,6 +58,12 @@
         if (p && p.activeTab === 'chat') {
           d.classList.add('chat-tab-active');
         }
+        // Sidebar width set by dragging its edge (js/sidebar.js bindSidebarResizer); last, so nothing above can be skipped.
+        const sw = p && typeof p.sidebarWidth === 'number' ? Math.round(p.sidebarWidth) : 0;
+        if (sw >= 240 && sw <= 600 && sw !== 300) {
+          d.style.setProperty('--ide-sidebar-w', sw + 'px');
+          if (sw < 300) d.classList.add('sidebar-narrow');
+        }
       } catch (e) {}
     })();
   </script>
@@ -330,6 +336,8 @@
           </div>
         </footer>
       </div>
+      <!-- Drag to resize the sidebar; a click without a drag puts it back to 300 px (js/sidebar.js bindSidebarResizer) -->
+      <div class="ide-sidebar-resizer" id="ide-sidebar-resizer" role="separator" aria-orientation="vertical" aria-controls="ide-explorer-sidebar" aria-label="Resize sidebar: drag to resize, click to reset" aria-valuemin="240" aria-valuemax="600" aria-valuenow="300" tabindex="0"></div>
     </aside>
 
     <!-- Main Content Viewport -->

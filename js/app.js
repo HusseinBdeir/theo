@@ -177,6 +177,7 @@
     palette: 'graphite',
     lastDarkPalette: 'graphite',
     sidebarCollapsed: false,
+    sidebarWidth: 0,
     sidebarFilter: 'all',
     sidebarProvider: 'all',
     openEditorTabs: [],
@@ -359,6 +360,9 @@
     prefs.palette = prefs.lastDarkPalette || 'graphite';
   }
   prefs.sidebarCollapsed = Boolean(prefs.sidebarCollapsed);
+  // Sidebar width in px set by dragging its edge (js/sidebar.js bindSidebarResizer); 0 = the 300 px default.
+  const rawSidebarWidth = typeof prefs.sidebarWidth === 'number' ? Math.round(prefs.sidebarWidth) : 0;
+  prefs.sidebarWidth = rawSidebarWidth >= 240 && rawSidebarWidth <= 600 && rawSidebarWidth !== 300 ? rawSidebarWidth : 0;
   prefs.inspectorOpen = Boolean(prefs.inspectorOpen);
   const rawInspTab = String(prefs.inspectorTab || '');
   prefs.inspectorTab = normalizeInspectorTab(rawInspTab);
@@ -795,6 +799,7 @@
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
       if (pk === 'groupOrderUpdatedAt' && !Number.isFinite(Number(pv))) continue;
+      if (pk === 'sidebarWidth' && (typeof pv !== 'number' || !Number.isFinite(pv))) continue;
       out[pk] = stripProtoDeep(pv);
     }
     return out;
@@ -7654,6 +7659,7 @@
     });
 
     S.bindEditorTabEnhancements?.($('ide-editor-tabs'));
+    S.bindSidebarResizer?.();
 
     S.bindComposerControls?.();
 

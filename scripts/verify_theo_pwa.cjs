@@ -36989,6 +36989,329 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #91: the desktop sidebar resizes with the mouse (owner 2026-12-10, "the sidebar should allow us to
+    // expand and shrink using the mouse and if i click it was reset to default size"). Real mouse input on
+    // #ide-sidebar-resizer: a drag sets the width (saved as prefs.sidebarWidth, back before first paint after a reload),
+    // a press released in place (or moved under 3 px) puts the 300 px default back and saves 0; the width stops at
+    // 240 px and at 600 px or half the window; keys move it (Arrow 16 px, Home resets). At 240 px nothing in the
+    // sidebar runs past its edge: the filter chips wrap, the provider tabs keep glyph and count (names stay for screen
+    // readers), and account rows keep their percentage and Use button. A stored width out of range boots at 300; the
+    // handle is gone with the sidebar collapsed and on a phone.
+    // -------------------------------------------------------------------------
+    {
+      const now90 = Date.now();
+      const acct90 = (prov, n, label, plan, pct, active) => ({
+        id: `${prov}:owner${n}@example.com`,
+        email: `owner${n}@example.com`,
+        label,
+        plan,
+        active,
+        collapsed: true,
+        usage: { limits: [{ label: 'Session (5hr)', pct, usedPercent: pct, reset: now90 + 7200000 }] }
+      });
+      const snap90 = {
+        generatedAt: now90,
+        device: { id: 'pc90', name: 'Host90', role: 'host' },
+        devices: [{ id: 'pc90', name: 'Host90', online: true, local: true, sessionCount: 2, lastSeen: now90 }],
+        accountOrder: ['antigravity:owner1@example.com', 'claude:owner2@example.com', 'claude:owner3@example.com', 'claude:owner4@example.com'],
+        providers: {
+          antigravity: { signedIn: true, accounts: [acct90('antigravity', 1, 'Work', 'Google AI Ultra', 48, true)] },
+          claude: {
+            signedIn: true,
+            accounts: [
+              acct90('claude', 2, 'hbdeir-main', 'Claude Max 20x', 18, true),
+              acct90('claude', 3, 'standby-one', 'Claude Max 20x', 100, false),
+              acct90('claude', 4, 'standby-two', 'Claude Max 20x', 100, false)
+            ]
+          }
+        },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: [1, 2].map((n) => ({
+          id: `90000000-0000-4000-8000-0000000000${n}0`,
+          title: `Resize90 session ${n} with a long enough title to fill the row`,
+          provider: n === 1 ? 'claude' : 'antigravity',
+          status: 'completed',
+          statusLabel: 'Completed',
+          dot: 'idle',
+          updatedAt: Math.floor(now90 / 1000) - 60 * n,
+          lastWorkedAt: now90 - 60000 * n,
+          deviceId: 'pc90'
+        }))
+      };
+      const boot90 = async (prefsExtra = {}, { width = 1440, height = 900, mobile = false } = {}) => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, extra) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(Object.assign({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          }, extra)));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap90)}, ${JSON.stringify(prefsExtra)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const ok = await evalJs(`document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="90000000"]')) && document.getElementById('ide-sidebar-resizer')?.dataset.resizeBound === '1'`).catch(() => false);
+          if (ok || mobile) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await new Promise((r) => setTimeout(r, mobile ? 600 : 150));
+      };
+      const look90 = () =>
+        evalJs(`(() => {
+          const d = document.documentElement;
+          const side = document.getElementById('ide-explorer-sidebar');
+          const h = document.getElementById('ide-sidebar-resizer');
+          const sr = side.getBoundingClientRect();
+          const hr = h.getBoundingClientRect();
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            width: Math.round(sr.width),
+            sideRight: Math.round(sr.right),
+            handleShown: getComputedStyle(h).display !== 'none' && hr.width > 0,
+            handleX: hr.left + hr.width / 2,
+            handleSpansEdge: hr.left < sr.right && hr.right > sr.right,
+            handleY: Math.round(sr.top + sr.height / 2),
+            cssVar: d.style.getPropertyValue('--ide-sidebar-w'),
+            narrow: d.classList.contains('sidebar-narrow'),
+            resizing: d.classList.contains('is-sidebar-resizing'),
+            saved: prefs.sidebarWidth,
+            aria: [h.getAttribute('role'), h.getAttribute('aria-orientation'), h.getAttribute('aria-valuenow'), h.getAttribute('aria-valuemax')],
+            titleAttr: h.hasAttribute('title')
+          };
+        })()`);
+      const mouse90 = (type, x, y) =>
+        cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, sessionId);
+      const drag90 = async (dx) => {
+        const at = await look90();
+        const x0 = at.handleX;
+        const y = at.handleY;
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y }, sessionId);
+        await mouse90('mousePressed', x0, y);
+        const steps = 8;
+        for (let i = 1; i <= steps; i++) {
+          await mouse90('mouseMoved', x0 + (dx * i) / steps, y);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        const mid = await look90();
+        await mouse90('mouseReleased', x0 + dx, y);
+        await new Promise((r) => setTimeout(r, 80));
+        return { mid, after: await look90() };
+      };
+      const clickHandle90 = async (jitter = 0, jitterY = 0) => {
+        const at = await look90();
+        await mouse90('mousePressed', at.handleX, at.handleY);
+        if (jitter || jitterY) await mouse90('mouseMoved', at.handleX + jitter, at.handleY + jitterY);
+        await mouse90('mouseReleased', at.handleX + jitter, at.handleY + jitterY);
+        await new Promise((r) => setTimeout(r, 80));
+        return look90();
+      };
+      // What the pre-paint script alone set: recorded when the parser adds the handle, before js/*.js has run
+      // (bound must still be false), so a broken pre-paint script cannot hide behind bindSidebarResizer.
+      const preWatch90 = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => {
+          window.__pre90 = null;
+          const take = () => {
+            if (window.__pre90) return true;
+            const h = document.getElementById('ide-sidebar-resizer');
+            if (!h) return false;
+            const d = document.documentElement;
+            window.__pre90 = { w: d.style.getPropertyValue('--ide-sidebar-w'), narrow: d.classList.contains('sidebar-narrow'), bound: h.dataset.resizeBound === '1' };
+            return true;
+          };
+          const mo = new MutationObserver(() => { if (take()) mo.disconnect(); });
+          mo.observe(document, { childList: true, subtree: true });
+        })();`
+      }, sessionId);
+      const pre90 = () => evalJs(`window.__pre90`);
+      try {
+        // 1. Default: 300 px, a separator handle on the sidebar's right edge, nothing saved.
+        await boot90();
+        const def90 = await look90();
+        assert.strictEqual(def90.width, 300, `#91 default sidebar width: ${JSON.stringify(def90)}`);
+        assert.strictEqual(def90.handleShown, true, '#91 the resize handle is shown on the desktop');
+        assert.strictEqual(def90.handleSpansEdge, true, `#91 the handle straddles the sidebar edge: ${JSON.stringify(def90)}`);
+        assert.deepStrictEqual(def90.aria.slice(0, 3), ['separator', 'vertical', '300'], '#91 the handle is a vertical separator at 300');
+        assert.strictEqual(def90.titleAttr, false, '#91 no native title tooltip');
+        assert.strictEqual(def90.cssVar, '', '#91 no width override at the default');
+
+        // 2. A drag widens it live and saves the width once released.
+        const wide90 = await drag90(150);
+        assert.strictEqual(wide90.mid.resizing, true, '#91 the page is in resize mode during the drag');
+        assert.ok(wide90.mid.width > 300, `#91 the width follows the pointer during the drag: ${JSON.stringify(wide90.mid)}`);
+        assert.strictEqual(wide90.after.width, 450, `#91 a 150 px drag makes it 450: ${JSON.stringify(wide90.after)}`);
+        assert.strictEqual(wide90.after.saved, 450, '#91 the width is saved');
+        assert.strictEqual(wide90.after.resizing, false, '#91 resize mode ends on release');
+        assert.strictEqual(wide90.after.narrow, false, '#91 wider than the default is not narrow');
+
+        // 3. A reload brings it back, set by the pre-paint script before the app's code runs.
+        await cdp.send('Page.reload', { ignoreCache: false }, sessionId);
+        const reloadDeadline90 = Date.now() + 8000;
+        while (Date.now() < reloadDeadline90) {
+          const ok = await evalJs(`document.readyState === 'complete' && document.getElementById('ide-sidebar-resizer')?.dataset.resizeBound === '1'`).catch(() => false);
+          if (ok) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const reload90 = await look90();
+        assert.strictEqual(reload90.width, 450, `#91 the width survives a reload: ${JSON.stringify(reload90)}`);
+        assert.deepStrictEqual(await pre90(), { w: '450px', narrow: false, bound: false }, '#91 the pre-paint script sets the saved width before any app code (no flash at 300)');
+
+        // 4. A click without a drag puts the default back and saves 0; so does a press that moves under 3 px.
+        const click90 = await clickHandle90();
+        assert.strictEqual(click90.width, 300, `#91 a click resets to 300: ${JSON.stringify(click90)}`);
+        assert.strictEqual(click90.saved, 0, '#91 the reset saves the default (0)');
+        assert.strictEqual(click90.cssVar, '', '#91 the reset drops the override');
+        await drag90(100);
+        const jitter90 = await clickHandle90(2);
+        assert.strictEqual(jitter90.width, 300, `#91 a 2 px wobble is still a click: ${JSON.stringify(jitter90)}`);
+        // A press that wanders 10 px up or down is not a click: the width stays.
+        await drag90(100);
+        const vert90 = await clickHandle90(0, 10);
+        assert.deepStrictEqual([vert90.width, vert90.saved], [400, 400], `#91 a vertical wander keeps the width: ${JSON.stringify(vert90)}`);
+
+        // A drag whose release never reaches the page ends anyway: the window losing focus puts the saved width back;
+        // a move with no button down ends the drag where it is.
+        {
+          const at = await look90();
+          await mouse90('mousePressed', at.handleX, at.handleY);
+          for (let i = 1; i <= 4; i++) await mouse90('mouseMoved', at.handleX + 15 * i, at.handleY);
+          await new Promise((r) => setTimeout(r, 60));
+          const midBlur = await look90();
+          await evalJs(`window.dispatchEvent(new Event('blur')), true`);
+          await new Promise((r) => setTimeout(r, 60));
+          const blur90 = await look90();
+          await mouse90('mouseReleased', at.handleX + 60, at.handleY);
+          await new Promise((r) => setTimeout(r, 60));
+          const afterBlur = await look90();
+          assert.strictEqual(midBlur.resizing, true, '#91 the drag was under way before the blur');
+          assert.deepStrictEqual([blur90.resizing, blur90.width, blur90.saved], [false, 400, 400], `#91 a blur mid-drag ends it and keeps the saved width: ${JSON.stringify(blur90)}`);
+          assert.deepStrictEqual([afterBlur.width, afterBlur.saved], [400, 400], `#91 the late release changes nothing: ${JSON.stringify(afterBlur)}`);
+        }
+        {
+          const at = await look90();
+          await mouse90('mousePressed', at.handleX, at.handleY);
+          for (let i = 1; i <= 4; i++) await mouse90('mouseMoved', at.handleX - 10 * i, at.handleY);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.handleX - 41, y: at.handleY, button: 'none', buttons: 0 }, sessionId);
+          await new Promise((r) => setTimeout(r, 60));
+          const lost90 = await look90();
+          await mouse90('mouseReleased', at.handleX - 40, at.handleY);
+          await new Promise((r) => setTimeout(r, 60));
+          assert.deepStrictEqual([lost90.resizing, lost90.width, lost90.saved], [false, 360, 360], `#91 a move with no button down ends the drag at its width: ${JSON.stringify(lost90)}`);
+          const after90 = await look90();
+          assert.deepStrictEqual([after90.width, after90.saved], [360, 360], `#91 the late release changes nothing: ${JSON.stringify(after90)}`);
+        }
+        const reset90 = await clickHandle90();
+        assert.strictEqual(reset90.width, 300, '#91 a click resets again');
+
+        // 5. Narrow end: 240 px at most, and the sidebar still fits.
+        const thin90 = (await drag90(-120)).after;
+        assert.strictEqual(thin90.width, 240, `#91 the minimum is 240: ${JSON.stringify(thin90)}`);
+        assert.strictEqual(thin90.narrow, true, '#91 below the default the sidebar is narrow');
+        // The pointer leaves the sidebar, so no row is hovered (hover-only row buttons sit off the edge at rest).
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1300, y: 820 }, sessionId);
+        await new Promise((r) => setTimeout(r, 200));
+        const fit90 = await evalJs(`(() => {
+          const side = document.getElementById('ide-explorer-sidebar');
+          const sr = side.getBoundingClientRect();
+          const shown = (el) => { for (let e = el; e && e !== side; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false; } return true; };
+          const past = [];
+          for (const el of side.querySelectorAll('*')) {
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height || !shown(el)) continue;
+            if (r.right > sr.right + 0.5) past.push((el.id || String(el.className?.baseVal ?? el.className)) + ' ' + Math.round(r.right));
+          }
+          const clipped = [...side.querySelectorAll('.ide-provider-tab, .ide-acct-toggle, #ide-sidebar-filters .ide-fchip')]
+            .filter((el) => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1)
+            .map((el) => (el.id || el.className) + ' ' + el.scrollWidth + '>' + el.clientWidth);
+          const chips = [...document.querySelectorAll('#ide-sidebar-filters .ide-fchip')].filter((c) => c.getClientRects().length);
+          const provNames = [...side.querySelectorAll('.ide-provider-tab .prov-glyph + span')].map((s) => ({ text: s.textContent.trim(), w: Math.round(s.getBoundingClientRect().width) }));
+          const useBtns = [...side.querySelectorAll('.ide-acct-use-btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().right));
+          const worst = [...side.querySelectorAll('.ide-acct-worst')].filter((b) => b.getClientRects().length).map((b) => b.scrollWidth <= b.clientWidth + 1);
+          return { past, clipped, chipsInside: chips.every((c) => c.getBoundingClientRect().right <= sr.right + 0.5), chipCount: chips.length, provNames, useBtns, worst, sideOverflowX: side.scrollWidth > side.clientWidth };
+        })()`);
+        assert.deepStrictEqual(fit90.past, [], `#91 nothing runs past the 240 px sidebar: ${JSON.stringify(fit90)}`);
+        assert.deepStrictEqual(fit90.clipped, [], `#91 no provider tab, account row or filter chip is cut at 240 px: ${JSON.stringify(fit90)}`);
+        assert.strictEqual(fit90.sideOverflowX, false, '#91 no horizontal scroll in the sidebar');
+        assert.ok(fit90.chipCount >= 6 && fit90.chipsInside, `#91 every filter chip is inside the sidebar (they wrap): ${JSON.stringify(fit90)}`);
+        assert.deepStrictEqual(fit90.provNames.map((p) => p.text), ['Antigravity', 'Claude'], '#91 the provider names stay in the page for screen readers');
+        assert.ok(fit90.provNames.every((p) => p.w <= 1), `#91 the provider names are hidden from view when narrow: ${JSON.stringify(fit90.provNames)}`);
+        assert.strictEqual(fit90.useBtns.length, 2, `#91 both standby accounts keep their Use button: ${JSON.stringify(fit90)}`);
+        assert.ok(fit90.useBtns.every((r) => r <= thin90.sideRight), `#91 the Use buttons stay inside: ${JSON.stringify(fit90)}`);
+        assert.ok(fit90.worst.length >= 4 && fit90.worst.every(Boolean), `#91 every account percentage is whole: ${JSON.stringify(fit90)}`);
+
+        // 6. Wide end: 600 px (half of 1440 is 720).
+        const max90 = (await drag90(800)).after;
+        assert.strictEqual(max90.width, 600, `#91 the maximum is 600: ${JSON.stringify(max90)}`);
+        assert.strictEqual(max90.saved, 600, '#91 the maximum is saved');
+
+        // 7. Keys: ArrowLeft takes 16 px, Home puts the default back.
+        const keys90 = await evalJs(`(() => {
+          const h = document.getElementById('ide-sidebar-resizer');
+          const side = document.getElementById('ide-explorer-sidebar');
+          h.focus();
+          const key = (k) => h.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+          key('ArrowLeft');
+          const afterLeft = Math.round(side.getBoundingClientRect().width);
+          key('Home');
+          const afterHome = Math.round(side.getBoundingClientRect().width);
+          const saved = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').sidebarWidth;
+          return { focused: document.activeElement === h, afterLeft, afterHome, saved };
+        })()`);
+        assert.deepStrictEqual(keys90, { focused: true, afterLeft: 584, afterHome: 300, saved: 0 }, `#91 keyboard resize and reset: ${JSON.stringify(keys90)}`);
+
+        // 8. A smaller window caps a saved width at half of it (the saved width stays for a wider window).
+        await boot90({ sidebarWidth: 600 }, { width: 1100, height: 800 });
+        const half90 = await look90();
+        assert.strictEqual(half90.width, 550, `#91 a 600 px sidebar takes half of a 1100 px window: ${JSON.stringify(half90)}`);
+        assert.strictEqual(half90.saved, 600, '#91 the saved width is kept for a wider window');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await new Promise((r) => setTimeout(r, 200));
+        const regrow90 = await look90();
+        assert.strictEqual(regrow90.width, 600, `#91 the window widens again and the sidebar is 600 again: ${JSON.stringify(regrow90)}`);
+
+        // 9. A stored width out of range boots at the default; the pre-paint script and the app agree.
+        for (const bad of [5000, 120, -1, 'wide', '400', { valueOf: 1 }, 300]) {
+          await boot90({ sidebarWidth: bad });
+          const b = await look90();
+          assert.strictEqual(b.width, 300, `#91 a stored ${JSON.stringify(bad)} boots at 300: ${JSON.stringify(b)}`);
+          assert.strictEqual(b.cssVar, '', `#91 a stored ${JSON.stringify(bad)} sets no override`);
+          assert.strictEqual(b.narrow, false, `#91 a stored ${JSON.stringify(bad)} is not narrow`);
+          assert.deepStrictEqual(await pre90(), { w: '', narrow: false, bound: false }, `#91 the pre-paint script ignores a stored ${JSON.stringify(bad)}`);
+        }
+        await boot90({ sidebarWidth: 260 });
+        const pre260 = await look90();
+        assert.deepStrictEqual([pre260.width, pre260.narrow], [260, true], `#91 a stored 260 boots narrow at 260: ${JSON.stringify(pre260)}`);
+        assert.deepStrictEqual(await pre90(), { w: '260px', narrow: true, bound: false }, '#91 the pre-paint script sets 260 and narrow before any app code');
+
+        // 10. Collapsed sidebar and phone: no handle.
+        await boot90({ sidebarWidth: 420, sidebarCollapsed: true });
+        const coll90 = await evalJs(`getComputedStyle(document.getElementById('ide-sidebar-resizer')).display === 'none' || document.getElementById('ide-sidebar-resizer').getBoundingClientRect().width === 0`);
+        assert.strictEqual(coll90, true, '#91 no handle with the sidebar collapsed');
+        await boot90({ sidebarWidth: 420 }, { width: 390, height: 844, mobile: true });
+        const phone90 = await evalJs(`(() => ({ hidden: document.getElementById('ide-sidebar-resizer').getBoundingClientRect().width === 0, overflow: document.documentElement.scrollWidth > window.innerWidth }))()`);
+        assert.deepStrictEqual(phone90, { hidden: true, overflow: false }, `#91 no handle and no overflow on a phone: ${JSON.stringify(phone90)}`);
+        console.log('[PASS] Adversarial #91: the desktop sidebar resizes with the mouse (drag 300 to 450 live, saved, back before first paint after a reload), a click or a press moved under 3 px resets it to 300 and saves 0, 240 to 600 px or half the window, Arrow and Home keys; at 240 px nothing runs past the edge (filter chips wrap, provider tabs keep glyph and count, account rows keep percentage and Use); out-of-range widths boot at 300; no handle collapsed or on a phone');
+      } finally {
+        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: preWatch90.identifier }, sessionId).catch(() => {});
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

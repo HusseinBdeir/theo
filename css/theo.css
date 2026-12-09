@@ -23284,6 +23284,112 @@ summary,
 
 /* END UPGRADE PLAN PHASE 7 UNIT 2 */
 
+/* BEGIN SIDEBAR RESIZE (owner 2026-12-10: "the sidebar should allow us to expand and shrink using the mouse and if
+   i click it was reset to default size"). A handle on the sidebar's right edge: drag sets the width (240 to 600 px,
+   never past half the window), a click without a drag goes back to the 300 px default. js/sidebar.js
+   bindSidebarResizer sets --ide-sidebar-w on <html>; the pre-paint script in index.html sets it before first paint. */
+.ide-sidebar-resizer {
+  display: none;
+}
+
+@media (min-width: 1025px) {
+  .ink-rail {
+    position: relative;
+  }
+
+  .ide-explorer-sidebar,
+  html .ide-explorer-sidebar {
+    width: min(var(--ide-sidebar-w, 300px), 50vw);
+  }
+
+  /* 6 px wide: 1 px over the sidebar (its session list's scrollbar keeps all but 1 px), the 1 px border, 4 px over
+     the workbench. The line drawn is the border itself. */
+  .ide-sidebar-resizer {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -5px;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 4;
+    outline: none;
+  }
+
+  .ide-sidebar-resizer::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 1px;
+    width: 1px;
+    background: transparent;
+    transition: background-color 120ms ease, width 120ms ease, left 120ms ease;
+  }
+
+  .ide-sidebar-resizer:hover::before,
+  .ide-sidebar-resizer:focus-visible::before,
+  html.is-sidebar-resizing .ide-sidebar-resizer::before {
+    left: 0;
+    width: 3px;
+    background: var(--steel);
+  }
+
+  .ide-sidebar-resizer:hover::before {
+    transition-delay: 150ms;
+  }
+
+  html.is-sidebar-resizing,
+  html.is-sidebar-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+
+  html.is-sidebar-resizing iframe {
+    pointer-events: none;
+  }
+
+  /* A sidebar narrower than its filter chips puts the last ones on a second row instead of cutting them off;
+     at the 300 px default they stay on one row (verify_theo_pwa #34). */
+  #ide-sidebar-filters {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  /* Below the default width (html.sidebar-narrow) the three equal provider tabs are too narrow for "Antigravity 14":
+     Antigravity and Claude show their glyph and count; the name stays for screen readers. */
+  html.sidebar-narrow .ide-provider-tab .prov-glyph + span:not(.ide-prov-count) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ... and an account row's usage bars, then its plan name (ellipsis), give up width before its percentage and
+     Use button do. */
+  html.sidebar-narrow .ide-acct-micro {
+    flex: 0 1 44px;
+    min-width: 14px;
+  }
+
+  html.sidebar-narrow .ide-acct-card .ide-acct-plan,
+  html.sidebar-narrow .ide-acct-card.is-compact .ide-acct-plan {
+    flex-shrink: 0.2;
+    min-width: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ide-sidebar-resizer::before {
+    transition: none;
+  }
+}
+
+/* END SIDEBAR RESIZE */
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

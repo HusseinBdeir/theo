@@ -856,6 +856,144 @@
     return true;
   }
 
+  // Sidebar resize (owner 2026-12-10: "the sidebar should allow us to expand and shrink using the mouse and if i click
+  // it was reset to default size"). Dragging #ide-sidebar-resizer sets the width; a press released without moving is a
+  // click and puts the 300 px default back. The width rides on --ide-sidebar-w (<html>), which the pre-paint script in
+  // index.html also sets, and is saved as prefs.sidebarWidth (0 = default). CSS caps it at half the window as well.
+  const SIDEBAR_W_DEFAULT = 300;
+  const SIDEBAR_W_MIN = 240;
+  const SIDEBAR_W_MAX = 600;
+  const SIDEBAR_W_CLICK_SLOP = 3;
+  const SIDEBAR_W_SNAP = 8;
+
+  // The widest the sidebar can be in this window (CSS caps it at 50vw too).
+  function getSidebarWidthMax() {
+    const half = Math.floor((window.innerWidth || 0) / 2);
+    return Math.max(SIDEBAR_W_MIN, Math.min(SIDEBAR_W_MAX, half));
+  }
+
+  // A width to keep: 240..600 px, within 8 px of the default snaps to it. With fitWindow, also no wider than this
+  // window allows (a drag); a kept width is not cut to the window, so it comes back when the window is wider again.
+  function clampSidebarWidth(px, fitWindow = false) {
+    const n = Math.round(Number(px));
+    if (!Number.isFinite(n)) return SIDEBAR_W_DEFAULT;
+    const max = fitWindow ? getSidebarWidthMax() : SIDEBAR_W_MAX;
+    const w = Math.min(max, Math.max(SIDEBAR_W_MIN, n));
+    return Math.abs(w - SIDEBAR_W_DEFAULT) <= SIDEBAR_W_SNAP ? SIDEBAR_W_DEFAULT : w;
+  }
+
+  function applySidebarWidth(px) {
+    const w = Number(px) > 0 ? clampSidebarWidth(px) : SIDEBAR_W_DEFAULT;
+    const root = document.documentElement;
+    if (w === SIDEBAR_W_DEFAULT) root.style.removeProperty('--ide-sidebar-w');
+    else root.style.setProperty('--ide-sidebar-w', `${w}px`);
+    // Narrower than the default: the provider tabs drop their names (css: html.sidebar-narrow).
+    root.classList.toggle('sidebar-narrow', w < SIDEBAR_W_DEFAULT);
+    const handle = S.$('ide-sidebar-resizer');
+    if (handle) {
+      const max = getSidebarWidthMax();
+      handle.setAttribute('aria-valuenow', String(Math.min(w, max)));
+      handle.setAttribute('aria-valuemax', String(max));
+    }
+    return w;
+  }
+
+  function setSidebarWidth(px) {
+    const w = applySidebarWidth(px);
+    const saved = w === SIDEBAR_W_DEFAULT ? 0 : w;
+    if (S.prefs.sidebarWidth !== saved) {
+      S.prefs.sidebarWidth = saved;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    return w;
+  }
+
+  function resetSidebarWidth() {
+    return setSidebarWidth(0);
+  }
+
+  function bindSidebarResizer() {
+    const handle = S.$('ide-sidebar-resizer');
+    if (!handle || handle.dataset.resizeBound === '1') return;
+    handle.dataset.resizeBound = '1';
+    applySidebarWidth(S.prefs.sidebarWidth);
+    const root = document.documentElement;
+    let drag = null;
+    const sideWidthNow = () => S.$('ide-explorer-sidebar')?.getBoundingClientRect().width || SIDEBAR_W_DEFAULT;
+    // Ends the press: 'release' keeps a drag's width (a press that never moved is a click: the default comes back),
+    // 'cancel' keeps the saved width and never resets. A null event (window blur) ends whichever press is held.
+    const endDrag = (ev, how) => {
+      if (!drag || (ev && ev.pointerId !== drag.pointerId)) return;
+      const d = drag;
+      drag = null;
+      if (d.raf) cancelAnimationFrame(d.raf);
+      try {
+        if (handle.hasPointerCapture?.(d.pointerId)) handle.releasePointerCapture(d.pointerId);
+      } catch {}
+      root.classList.remove('is-sidebar-resizing');
+      if (!d.moved) {
+        if (how === 'release') resetSidebarWidth();
+        return;
+      }
+      if (how === 'release') setSidebarWidth(d.nextW);
+      else applySidebarWidth(S.prefs.sidebarWidth);
+    };
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || S.isPinLocked?.()) return;
+      // A press left over from a release the page never saw (the window lost focus mid-drag) ends first.
+      if (drag) endDrag(null, 'cancel');
+      ev.preventDefault();
+      const startW = sideWidthNow();
+      drag = { pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, startW, nextW: startW, moved: false, raf: 0 };
+      try {
+        handle.setPointerCapture?.(ev.pointerId);
+      } catch {}
+    });
+    handle.addEventListener('pointermove', (ev) => {
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      // No button down any more: the release happened out of sight; the drag ends where it is.
+      if (ev.buttons === 0) {
+        endDrag(ev, drag.moved ? 'release' : 'cancel');
+        return;
+      }
+      const dx = ev.clientX - drag.startX;
+      if (!drag.moved) {
+        // Any wobble of 3 px or more (either way) makes it a drag, never a click that resets.
+        if (Math.hypot(dx, ev.clientY - drag.startY) < SIDEBAR_W_CLICK_SLOP) return;
+        drag.moved = true;
+        root.classList.add('is-sidebar-resizing');
+      }
+      drag.nextW = clampSidebarWidth(drag.startW + dx, true);
+      if (!drag.raf) {
+        drag.raf = requestAnimationFrame(() => {
+          if (!drag) return;
+          drag.raf = 0;
+          applySidebarWidth(drag.nextW);
+        });
+      }
+    });
+    handle.addEventListener('pointerup', (ev) => endDrag(ev, 'release'));
+    handle.addEventListener('pointercancel', (ev) => endDrag(ev, 'cancel'));
+    handle.addEventListener('lostpointercapture', (ev) => endDrag(ev, 'cancel'));
+    window.addEventListener('blur', () => endDrag(null, 'cancel'));
+    handle.addEventListener('keydown', (ev) => {
+      // Alt/Ctrl/Meta combinations (Alt+Left is the browser's Back) are left to the browser and the app.
+      if (S.isPinLocked?.() || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const step = ev.shiftKey ? 48 : 16;
+      // Handled keys stop here, so the app-wide arrow and Enter shortcuts (app.js) never act on them too.
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const cur = sideWidthNow();
+        setSidebarWidth(clampSidebarWidth(ev.key === 'ArrowLeft' ? cur - step : cur + step, true));
+      } else if (ev.key === 'Home' || ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        resetSidebarWidth();
+      }
+    });
+  }
+
   function bindEditorTabEnhancements(tabsEl = S.$('ide-editor-tabs')) {
     if (!tabsEl || tabsEl.dataset.tabsBound === '1') return;
     tabsEl.dataset.tabsBound = '1';
@@ -8148,6 +8286,9 @@
     activateEditorTabById,
     switchMruEditorTab,
     bindEditorTabEnhancements,
+    bindSidebarResizer,
+    resetSidebarWidth,
+    setSidebarWidth,
     handleEditorTabKeydown,
     handleEditorTabKeyup,
     noteIdeTreeClick,
