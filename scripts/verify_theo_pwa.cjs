@@ -13077,7 +13077,7 @@ async function main() {
         // v124 (user 2026-12-02: "i want when something is done to show live and the session does not close
         // but when the session closes the live button stops showing"):
         // (a) inactive Live tab at slot 0 (with r.open=false) stays open across a reload with 70 tabs open, and since
-        //     v155.38.3 (owner 2026-12-09: "sessions are closing by themselves") so does every plain idle tab: no 12-tab cap,
+        //     v155.38.4 (owner 2026-12-09: "sessions are closing by themselves") so does every plain idle tab: no 12-tab cap,
         //     and the boot clean-up (js/app.js) keeps up to 200, past the 64 it used to keep;
         // (b) closing an open shipped session (even while host reports r.open=true) persists closedEditorTabIds
         //     across page reloads so Live stays hidden until reopened.
@@ -13134,12 +13134,12 @@ async function main() {
             livePill
           };
         })()`);
-        assert.strictEqual(v123EvictRes.tabLen, 70, `v155.38.3: 70 open tabs (1 Live + 69 idle) must all stay open after a reload (got ${v123EvictRes.tabLen})`);
+        assert.strictEqual(v123EvictRes.tabLen, 70, `v155.38.4: 70 open tabs (1 Live + 69 idle) must all stay open after a reload (got ${v123EvictRes.tabLen})`);
         assert.strictEqual(v123EvictRes.liveKept, true, 'v123: inactive Live tab at slot 0 must never be auto-closed');
-        assert.strictEqual(v123EvictRes.firstIdleKept, true, 'v155.38.3: the oldest idle tab must stay open too; only the owner closes a tab');
+        assert.strictEqual(v123EvictRes.firstIdleKept, true, 'v155.38.4: the oldest idle tab must stay open too; only the owner closes a tab');
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
 
-        // v155.38.3 boot storage guard (js/app.js, red-team round 2): past 200 saved tabs the leftmost go first, in
+        // v155.38.4 boot storage guard (js/app.js, red-team round 2): past 200 saved tabs the leftmost go first, in
         // order, and the selected tab stays even at the far left; with a selected id that is not open, the right-most 200 in strip order.
         const v38LiveId = '0000aaaa-aaaa-bbbb-cccc-dddddddddddd';
         const v38Ids = Array.from({ length: 200 }, (_, idx) => `2222${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
@@ -13182,27 +13182,27 @@ async function main() {
             await new Promise((r) => setTimeout(r, 100));
             ready = await evalJs(`!window.__p35v38Boot && document.readyState === 'complete' && Boolean(document.querySelector('#ide-editor-tabs .ide-editor-tab'))`).catch(() => false);
           }
-          assert.strictEqual(ready, true, `v155.38.3: reload onto 201 saved tabs (selected ${selectedId}) must complete`);
+          assert.strictEqual(ready, true, `v155.38.4: reload onto 201 saved tabs (selected ${selectedId}) must complete`);
           return evalJs(`(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return Array.isArray(p.openEditorTabs) ? p.openEditorTabs : []; })()`);
         };
         const v38SelTabs = await v38BootTabs(v38LiveId);
-        assert.strictEqual(v38SelTabs.length, 200, `v155.38.3: 201 saved tabs keep 200 at boot (got ${v38SelTabs.length})`);
-        assert.strictEqual(v38SelTabs[0], v38LiveId, 'v155.38.3: the selected tab stays at boot even as the leftmost of 201');
-        assert.strictEqual(v38SelTabs.includes(v38Ids[0]), false, 'v155.38.3: the leftmost unselected tab is the one dropped');
+        assert.strictEqual(v38SelTabs.length, 200, `v155.38.4: 201 saved tabs keep 200 at boot (got ${v38SelTabs.length})`);
+        assert.strictEqual(v38SelTabs[0], v38LiveId, 'v155.38.4: the selected tab stays at boot even as the leftmost of 201');
+        assert.strictEqual(v38SelTabs.includes(v38Ids[0]), false, 'v155.38.4: the leftmost unselected tab is the one dropped');
         assert.strictEqual(
           JSON.stringify(v38SelTabs),
           JSON.stringify([v38LiveId, ...v38Ids.slice(1)]),
-          'v155.38.3: the boot guard keeps strip order'
+          'v155.38.4: the boot guard keeps strip order'
         );
         // A fallback tab the app may open for the unknown selection is added at the end, so only the seeded ids are
         // compared, and the leftmost slot shows the dropped tab is gone from where it stood.
         const v38NoSelRaw = await v38BootTabs('9999zzzz-aaaa-bbbb-cccc-dddddddddddd');
-        assert.strictEqual(v38NoSelRaw[0], v38Ids[0], `v155.38.3: with no open selected tab, the leftmost seeded tab is the one dropped (first ${v38NoSelRaw[0]})`);
+        assert.strictEqual(v38NoSelRaw[0], v38Ids[0], `v155.38.4: with no open selected tab, the leftmost seeded tab is the one dropped (first ${v38NoSelRaw[0]})`);
         const v38NoSelTabs = v38NoSelRaw.filter((id) => v38Ids.includes(id));
         assert.strictEqual(
           JSON.stringify(v38NoSelTabs),
           JSON.stringify(v38Ids),
-          `v155.38.3: with a selected id that is not open, the boot guard keeps the right-most 200 in strip order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
+          `v155.38.4: with a selected id that is not open, the boot guard keeps the right-most 200 in strip order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
         );
 
         // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
@@ -21642,7 +21642,7 @@ async function main() {
           for (const id of rowlessIds53b) delete cache53[id];
           t53.renderAll();
           await sleep(60);
-          // v155.38.3 (owner 2026-12-09: "sessions are closing by themselves"): more than 12 tabs open, the owner reads a
+          // v155.38.4 (owner 2026-12-09: "sessions are closing by themselves"): more than 12 tabs open, the owner reads a
           // finished session, then clicks another tab. Every tab stays; the strip used to trim itself to 12 on each redraw.
           rowA53.unread = true;
           cache53['p53-fresh2'] = thrAt53('p53-fresh2', Date.now());

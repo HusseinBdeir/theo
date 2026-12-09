@@ -15413,7 +15413,7 @@ html[data-theme="dark"] .btn-approve {
   min-width: 0;
 }
 
-/* v155.38.3: with no tab cap the overflow tab list can outgrow the window; it scrolls, rows keep their height. */
+/* v155.38.4: with no tab cap the overflow tab list can outgrow the window; it scrolls, rows keep their height. */
 .ide-context-menu:has(.ctx-menu-tab-row) {
   max-height: calc(var(--tab-menu-max-h, 100vh) - env(safe-area-inset-bottom, 0px));
   overflow-y: auto;

@@ -84,7 +84,7 @@
     return hasRecentCachedActivity(td, nowMs);
   }
 
-  // v155.38.3 (owner 2026-12-09: "sessions are closing by themselves ... this problem is not on vs code"): a tab closes only
+  // v155.38.4 (owner 2026-12-09: "sessions are closing by themselves ... this problem is not on vs code"): a tab closes only
   // when the owner closes it (its x, Close Others, Close Read Tabs) or its session is archived, as in VS Code. The strip
   // used to trim itself to 12 tabs on every redraw, so with more than 12 open, a session that had finished and been read
   // lost its tab as soon as another tab was selected. Many tabs scroll, and #btn-editor-tabs-overflow lists them all.
@@ -356,7 +356,7 @@
       }
     }
 
-    // No tab-count cap here (v155.38.3, see ensureEditorTabOpen): a redraw never closes a tab.
+    // No tab-count cap here (v155.38.4, see ensureEditorTabOpen): a redraw never closes a tab.
     S.prefs.openEditorTabs = list;
     if (JSON.stringify(list) !== prevSerialized) {
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -5625,7 +5625,7 @@
           : '';
         menuEl.innerHTML = rowsHtml + reopenRow;
         const rect = tabsOverflowBtn.getBoundingClientRect();
-        // v155.38.3: with no tab cap the list can be taller than the window. It opens just below the button and scrolls
+        // v155.38.4: with no tab cap the list can be taller than the window. It opens just below the button and scrolls
         // within the space left there (css: --tab-menu-max-h on the tab-row menu only), so it never covers the title
         // bar, the phone's status bar or the tab strip, and the open tab is scrolled into view.
         menuEl.style.setProperty('--tab-menu-max-h', `${Math.max(120, Math.floor(window.innerHeight - rect.bottom - 12))}px`);
