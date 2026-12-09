@@ -188,7 +188,9 @@
     const waiting = list('waiting');
     const stale = list('stale');
     const leftOut = list('leftOut');
-    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
+    // App releases (owner 2026-12-09): THEO, Planner and the other PWAs, drawn by the sidebar's reader (sidebar.js).
+    const apps = typeof S.getAppReleaseRows === 'function' ? S.getAppReleaseRows(q) : [];
+    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
       return '';
     }
     // v155.26.0: what a row says beyond its place (a hold, an auto-wake waiting for the owner, the batch a left-out
@@ -202,10 +204,19 @@
     const asideCount = (Array.isArray(q.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now()).length;
     const leftOutMarks = leftOut.map((e) => entryMark(e, 'wake', 'wait'));
     const attentionCount = leftOutMarks.filter((m) => m?.kind === 'wake').length;
-    const tone = attentionCount > 0 || mainRed || noTicketCount > 0 ? 'is-partial' : releasing.length ? 'is-ready' : '';
+    const appsReleasing = apps.filter((e) => e.stage === 'releasing').length;
+    const appsLeftOut = apps.filter((e) => e.stage === 'left_out').length;
+    const appsSlow = apps.filter((e) => e.speed === 'slower').length;
+    const appsChecking = apps.filter((e) => e.speed === 'waiting' || e.speed === 'running').length;
+    const tone =
+      attentionCount > 0 || mainRed || noTicketCount > 0 || appsSlow > 0
+        ? 'is-partial'
+        : releasing.length || appsReleasing
+          ? 'is-ready'
+          : '';
     const open =
       S.pulseReleaseCardOpen === null
-        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0)
+        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0 || appsReleasing || appsLeftOut || appsSlow)
         : Boolean(S.pulseReleaseCardOpen);
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
@@ -285,10 +296,14 @@
       const quiet = h >= 24 ? `${Math.floor(h / 24)}d+ quiet` : h ? `${h}h+ quiet` : 'quiet';
       pushRow(e, 'is-stale', 'Stale', quiet, 'relStale');
     }
+    if (apps.length && typeof S.renderAppReleaseRowsHtml === 'function') parts.push(S.renderAppReleaseRowsHtml(q));
     const subParts = [];
     if (mainRed) subParts.push('main fails a check');
-    if (releasing.length) subParts.push(`${releasing.length} releasing`);
+    if (releasing.length + appsReleasing) subParts.push(`${releasing.length + appsReleasing} releasing`);
     if (waitingTotal) subParts.push(`${waitingTotal} waiting`);
+    if (appsSlow) subParts.push(`${appsSlow} slow`);
+    if (appsLeftOut) subParts.push(`${appsLeftOut} app${appsLeftOut > 1 ? 's' : ''} left out`);
+    if (appsChecking) subParts.push(`${appsChecking} speed check${appsChecking > 1 ? 's' : ''}`);
     if (noTicketCount) subParts.push(`${noTicketCount} without a ticket`);
     if (asideCount) subParts.push(`${asideCount} check${asideCount > 1 ? 's' : ''} set aside`);
     if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
@@ -311,12 +326,16 @@
       subParts.push(sw.statusLine);
       parts.push(`<div class="ide-rl-caption" data-stopwatch-subline="1"><span>${S.esc(sw.statusLine)}</span></div>`);
     }
-    const sub = subParts.length ? subParts.join(' · ') : 'Release lock active';
+    const sub = subParts.length
+      ? subParts.join(' · ')
+      : q.lock
+        ? 'Release lock active'
+        : `${apps.length} app release${apps.length > 1 ? 's' : ''}`;
     return `
       <div class="pwa-ready-card pulse-release-card ${tone} ${open ? 'is-open' : ''}" id="pulse-release-line-card">
         <button type="button" class="pwa-ready-head" data-pulse-rel-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-release-line-body">
           <span class="pwa-ready-head-main">
-            <span class="pwa-ready-title">ISABI Release Line</span>
+            <span class="pwa-ready-title">Release Line</span>
             <span class="meta-timestamp">${S.esc(sub)}</span>
           </span>
           <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
@@ -334,7 +353,8 @@
       list('releasing').length ||
       list('waiting').length ||
       list('stale').length ||
-      list('leftOut').length
+      list('leftOut').length ||
+      (typeof S.getAppReleaseRows === 'function' && S.getAppReleaseRows(q).length)
     );
   }
 

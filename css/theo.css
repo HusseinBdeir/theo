@@ -10206,6 +10206,18 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: var(--amber-soft);
 }
 
+/* App releases on the line (2026-12-09): a live app is green; its speed check rides as a pill. */
+.ide-rl-row.is-live .ide-rl-pos {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+}
+
+/* A slow release is live: red badge, its name not dimmed like a left-out one. */
+.ide-rl-row.is-slow .ide-rl-pos {
+  color: var(--crimson);
+  background: var(--crimson-soft);
+}
+
 .ide-rl-row.is-stale .ide-bg-title,
 .ide-rl-row.is-left .ide-bg-title {
   color: var(--text-secondary);
@@ -15634,6 +15646,12 @@ html[data-theme="dark"] .btn-approve {
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--text-muted) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
+.ide-rl-wake-pill.is-sky {
+  color: var(--sky);
+  background: var(--sky-soft);
+  border: 1px solid var(--sky-line);
 }
 
 .ide-rl-retry-btn {

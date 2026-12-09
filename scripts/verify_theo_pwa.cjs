@@ -13772,6 +13772,80 @@ async function main() {
         assert.strictEqual(mob119.overflow, false, 'v119: Mobile Pulse card must cause 0px horizontal overflow');
         assert.strictEqual(mob119.xss, 0, 'v119: nothing executes on the phone either');
         assert.strictEqual(mob119.rawEls, 0, 'v119: no markup reaches the Pulse card');
+
+        // App releases on the line (owner 2026-12-09: "a line that tracks them like how background tasks tracks
+        // background tasks"): the Pulse card lists THEO, Planner and the other PWAs, each releasing, left out, or live
+        // with its speed check, in the host's words (compat/release-marks.cjs); nothing overflows at 390px.
+        const appsPayload = withHostReleaseMarks({
+          ...p35Payload,
+          releaseQueue: {
+            v: 1, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], leftOut: [], shipped: [],
+            apps: [
+              { id: 'app:theo@155.31.0', app: 'theo', label: 'THEO v155.31.0', version: '155.31.0', stage: 'releasing', at: now35 - 60000, startedAt: now35 - 60000, pc: 'Theo' },
+              { id: 'app:fitness@14.8.0', app: 'fitness', label: 'Fitness v14.8.0', version: '14.8.0', stage: 'live', at: now35 - 3600000, speed: 'slower', speedNote: 'render-200 1.18x (budget 1.1x)', ratio: 1.18, budget: 1.1 },
+              { id: 'app:auth@1.2.0', app: 'auth', label: 'Authenticator v1.2.0 <img src=x onerror="window.__XSSAPP=1">', version: '1.2.0', stage: 'left_out', at: now35 - 900000, why: 'a check failed <b onmouseover="window.__XSSAPP=2">x</b>' },
+              { id: 'app:command@3.4.1', app: 'command', label: 'Planner v3.4.1', version: '3.4.1', stage: 'live', at: now35 - 600000, speed: 'waiting' }
+            ]
+          }
+        });
+        srv.mockStatePayload = appsPayload;
+        await evalJs(`((snapJson) => {
+          const snap = JSON.parse(snapJson);
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          try { sessionStorage.clear(); } catch {}
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          prefs.activeTab = 'pulse';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+          window.__p35MobAppsOld = true;
+          location.reload();
+          return true;
+        })(${JSON.stringify(JSON.stringify(appsPayload))})`);
+        let mobAppsOk = false;
+        for (let i = 0; i < 60 && !mobAppsOk; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          mobAppsOk = await evalJs(`(() => {
+            if (window.__p35MobAppsOld || document.readyState !== 'complete') return false;
+            if (!document.getElementById('view-pulse')?.classList.contains('active')) {
+              document.querySelector('[data-tab="pulse"]')?.click();
+            }
+            return document.querySelectorAll('#pulse-release-line-card .ide-rl-row').length === 4;
+          })()`).catch(() => false);
+        }
+        assert.strictEqual(mobAppsOk, true, 'App releases: Mobile Pulse #pulse-release-line-card must list the four app releases');
+        const mobApps = await evalJs(`(() => {
+          const card = document.getElementById('pulse-release-line-card');
+          const rows = Array.from(card.querySelectorAll('.ide-rl-row'));
+          return {
+            title: (card.querySelector('.pwa-ready-title')?.textContent || '').trim(),
+            sub: (card.querySelector('.meta-timestamp')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            open: card.classList.contains('is-open'),
+            tone: card.classList.contains('is-partial'),
+            badges: rows.map((r) => (r.querySelector('.ide-rl-pos')?.getAttribute('aria-label') || '').trim()),
+            classes: rows.map((r) => ['is-releasing', 'is-live', 'is-slow', 'is-left', 'is-crimson'].filter((c) => r.classList.contains(c)).join(' ')),
+            pills: Array.from(card.querySelectorAll('.ide-rl-wake-pill')).map((p) => p.className.replace('ide-rl-wake-pill', '').trim() + ':' + p.textContent.trim()),
+            titles: rows.map((r) => (r.querySelector('.ide-bg-title')?.textContent || '').trim()),
+            caption: Array.from(card.querySelectorAll('.ide-rl-caption')).map((c) => Array.from(c.children).map((s) => s.textContent.replace(/\\s+/g, ' ').trim()).join(' ')),
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            xss: window.__XSSAPP || 0,
+            rawEls: card.querySelectorAll('img, b').length
+          };
+        })()`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shotApps = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-line-apps-mobile-pulse.png'), Buffer.from(shotApps.data, 'base64'));
+        }
+        assert.strictEqual(mobApps.title, 'Release Line', 'App releases: the card is the release line, not ISABI alone');
+        assert.strictEqual(mobApps.sub, '1 releasing · 1 slow · 1 app left out · 1 speed check', `App releases: the heading counts them (got ${mobApps.sub})`);
+        assert.strictEqual(mobApps.open, true, 'App releases: a release in flight opens the card');
+        assert.strictEqual(mobApps.tone, true, 'App releases: a slow release takes the attention tone');
+        assert.deepStrictEqual(mobApps.badges, ['Releasing', 'Slow', 'Left out', 'Live'], `App releases: host order and words (got ${JSON.stringify(mobApps.badges)})`);
+        assert.deepStrictEqual(mobApps.classes, ['is-releasing', 'is-slow', 'is-left', 'is-live'], `App releases: row classes, a slow release not drawn as left out (got ${JSON.stringify(mobApps.classes)})`);
+        assert.deepStrictEqual(mobApps.pills, ['is-crimson:Slow 1.18x', 'is-wait:Speed check waiting'], `App releases: the speed check pills (got ${JSON.stringify(mobApps.pills)})`);
+        assert.deepStrictEqual(mobApps.titles.slice(0, 3), ['THEO v155.31.0', 'Fitness v14.8.0', 'Authenticator v1.2.0 <img src=x onerror="window.__XSSAPP=1">'], 'App releases: each row names its release, host text as text');
+        assert.ok(mobApps.caption.includes('App releases 4'), `App releases: their caption (got ${JSON.stringify(mobApps.caption)})`);
+        assert.strictEqual(mobApps.overflow, false, 'App releases: Mobile Pulse card must cause 0px horizontal overflow');
+        assert.strictEqual(mobApps.xss, 0, 'App releases: nothing executes');
+        assert.strictEqual(mobApps.rawEls, 0, 'App releases: no markup reaches the card');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
         // v123: leftOut entry waiting on an active blocking batch (waitBatchVer + waitBatchKind) renders calmly without Retry or attention tone

@@ -1189,6 +1189,77 @@
       check: m.kind === 'hold' && m.check === true
     };
   }
+  // A standalone app's release on the line (owner 2026-12-09: "a line that tracks them like how background tasks
+  // tracks background tasks"): THEO, Planner, Fitness and the other PWAs, each releasing, left out, or live with the
+  // speed check the service runs after the release. theo-hub compat/release-marks.cjs decides the words and sends
+  // them on each `q.apps` entry as `e.mark` { kind: 'app', label, cls, glyph, tip, pill?: { label, tone } }; this
+  // only draws them, keeping the classes and tones css/theo.css styles.
+  const APP_ROW_CLASSES = new Set(['is-releasing', 'is-left', 'is-live', 'is-slow', 'is-crimson', 'is-amber']);
+  const APP_PILL_TONES = new Set(['wait', 'sky', 'crimson', 'amber']);
+  function getAppReleaseMark(e) {
+    const m = e?.mark;
+    if (!m || typeof m !== 'object' || m.kind !== 'app' || typeof m.label !== 'string' || !m.label) return null;
+    const pill =
+      m.pill && typeof m.pill === 'object' && typeof m.pill.label === 'string' && m.pill.label
+        ? { label: m.pill.label, tone: APP_PILL_TONES.has(m.pill.tone) ? m.pill.tone : 'wait' }
+        : null;
+    return {
+      label: m.label,
+      cls: String(m.cls || '')
+        .split(/\s+/)
+        .filter((c) => APP_ROW_CLASSES.has(c))
+        .join(' '),
+      icon: Object.prototype.hasOwnProperty.call(RELEASE_GLYPH_ICONS, m.glyph) ? RELEASE_GLYPH_ICONS[m.glyph] : 'relQueue',
+      tip: typeof m.tip === 'string' ? m.tip : '',
+      pill
+    };
+  }
+  function getAppReleaseRows(q) {
+    return (Array.isArray(q?.apps) ? q.apps : []).filter((e) => e && typeof e === 'object' && getAppReleaseMark(e));
+  }
+  // The app rows with their caption, for the release line popover and the Pulse card alike ('' when there are none).
+  function renderAppReleaseRowsHtml(q) {
+    const apps = getAppReleaseRows(q);
+    if (!apps.length) return '';
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const findRow = (hint) => {
+      if (!hint || !/^[0-9a-f]{8}$/.test(String(hint.idPrefix || ''))) return null;
+      return (
+        rows.find(
+          (r) =>
+            r &&
+            r.id &&
+            String(r.id).toLowerCase().startsWith(hint.idPrefix) &&
+            (r.provider === 'claude' ? 'claude' : 'antigravity') === hint.provider
+        ) || null
+      );
+    };
+    const parts = [`<div class="ide-rl-caption"><span>App releases</span><span class="tabular">${apps.length}</span></div>`];
+    for (const e of apps) {
+      const m = getAppReleaseMark(e);
+      const linked = findRow(e.session);
+      const prov = e.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      const since = e.stage === 'releasing' ? Number(e.startedAt) || Number(e.at) || 0 : Number(e.at) || 0;
+      const openAttrs = linked
+        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linked.id)}" data-session-prov="${prov}"`
+        : '';
+      const tip = [m.tip, e.pc ? `on ${e.pc}` : '', linked?.title ? `from ${linked.title}` : ''].filter(Boolean).join(' · ');
+      const sub = [m.label, linked?.title || ''].filter(Boolean).join(' · ');
+      const pill = m.pill ? `<span class="ide-rl-wake-pill is-${m.pill.tone}">${S.esc(m.pill.label)}</span>` : '';
+      parts.push(`
+        <div class="ide-bg-row ide-rl-row ${m.cls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
+          ${renderReleaseBadgeHtml(m.label, m.icon)}
+          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          <span class="ide-bg-copy">
+            <span class="ide-bg-title">${S.esc(e.label || e.app || '')}</span>
+            <span class="ide-bg-sub">${S.esc(sub)}</span>
+          </span>
+          <span class="ide-bg-right tabular">${pill}<span class="ide-bg-age">${S.esc(since ? shortSidebarAge(since) : '')}</span></span>
+        </div>
+      `);
+    }
+    return parts.join('');
+  }
   // What stops or thins the line on the PC that releases: main itself failing a check, and checks set aside because
   // they fail on unchanged main. Captions for the release line section and the Pulse card.
   function renderReleaseHoldCaptionsHtml(q) {
@@ -4617,7 +4688,8 @@
     const waiting = list('waiting');
     const stale = list('stale');
     const leftOut = list('leftOut');
-    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length)) {
+    const apps = getAppReleaseRows(q);
+    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
       if (!secEl.hidden) secEl.hidden = true;
       if (statusBtn) {
         if (!statusBtn.hidden) statusBtn.hidden = true;
@@ -4628,16 +4700,28 @@
       return;
     }
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
-    const countTxt = releasing.length ? `${releasing.length} releasing · ${waitingTotal} waiting` : `${waitingTotal} waiting`;
+    // App releases count beside the ISABI changes: releasing, slow, left out, a speed check still to come.
+    const appsReleasing = apps.filter((e) => e.stage === 'releasing').length;
+    const appsLeftOut = apps.filter((e) => e.stage === 'left_out').length;
+    const appsSlow = apps.filter((e) => e.speed === 'slower').length;
+    const appsChecking = apps.filter((e) => e.speed === 'waiting' || e.speed === 'running').length;
+    const isabiShown = Boolean(q.lock || releasing.length || waiting.length || stale.length || leftOut.length);
+    const relCount = releasing.length + appsReleasing;
+    const countWords = [];
+    if (relCount) countWords.push(`${relCount} releasing`);
+    if (isabiShown) countWords.push(`${waitingTotal} waiting`);
+    if (appsSlow) countWords.push(`${appsSlow} slow`);
+    if (appsChecking) countWords.push(`${appsChecking} speed check${appsChecking > 1 ? 's' : ''}`);
+    const countTxt = countWords.length ? countWords.join(' · ') : `${apps.length} app release${apps.length > 1 ? 's' : ''}`;
     if (countEl && countEl.textContent !== countTxt) countEl.textContent = countTxt;
     if (statusBtn) {
       if (statusBtn.hidden) statusBtn.hidden = false;
-      const n = releasing.length + waitingTotal + stale.length + leftOut.length;
+      const n = releasing.length + waitingTotal + stale.length + leftOut.length + apps.length;
       const cntEl = statusBtn.querySelector('.ide-status-cnt');
       if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
-      statusBtn.classList.toggle('is-releasing', releasing.length > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
-      statusBtn.classList.toggle('is-attention', leftOut.length > 0 || stale.length > 0);
-      const tip = `Release line · ${countTxt}${leftOut.length ? ` · ${leftOut.length} left out` : ''}${stale.length ? ` · ${stale.length} stale` : ''}`;
+      statusBtn.classList.toggle('is-releasing', relCount > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
+      statusBtn.classList.toggle('is-attention', leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0);
+      const tip = `Release line · ${countTxt}${leftOut.length + appsLeftOut ? ` · ${leftOut.length + appsLeftOut} left out` : ''}${stale.length ? ` · ${stale.length} stale` : ''}`;
       if (statusBtn.dataset.microTip !== tip) statusBtn.dataset.microTip = tip;
       statusBtn.setAttribute('aria-label', `${tip}. Show the line`);
       statusBtn.setAttribute('aria-expanded', secEl.hidden ? 'false' : 'true');
@@ -4771,6 +4855,8 @@
         parts.push(rowHtml(e, 'is-stale', 'Stale', quiet, 'no heartbeat from its session for 3h or more', 'relStale'));
       }
     }
+    const appRowsHtml = renderAppReleaseRowsHtml(q);
+    if (appRowsHtml) parts.push(appRowsHtml);
     const html = parts.join('');
     if (lastReleaseLineHtml !== html || !bodyEl.firstChild) {
       S.domPatch.runWhenPointerFree(bodyEl, 'release-line', () => S.domPatch.setHtml(bodyEl, html));
@@ -7914,6 +8000,8 @@
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
     getReleaseEntryMark,
+    getAppReleaseRows,
+    renderAppReleaseRowsHtml,
     renderReleaseHoldCaptionsHtml,
     formatSearchOfflineNote,
     formatSearchSnippetHtml,
