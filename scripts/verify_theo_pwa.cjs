@@ -36150,13 +36150,16 @@ async function main() {
     // -------------------------------------------------------------------------
     // Adversarial Check #88: closing a session's tab marks it read (owner 2026-12-09, "\new file improvements is not
     // closing it is still red"), as closing its VS Code tab does on the PC. The x and Close Tab (tab menu and sidebar
-    // row menu) on an unread tab send Mark as Read's command (unread false) for that session only, and its sidebar row
-    // loses the unread dot and bold title; closing a read tab sends nothing; Close Read Tabs still keeps unread tabs
-    // open and sends nothing; Close Others marks each unread tab it closes, not the kept one.
+    // row menu) on an unread tab send Mark as Read's command (unread false) to the session's PC, and its sidebar row
+    // loses the unread dot and bold title; closing a read tab or a rowless tab sends nothing; Close Read Tabs still
+    // keeps unread tabs open and sends nothing; Close Others marks each unread tab it closes with one command per PC,
+    // not the kept tab, and one per row naming no PC. A PC snapshot from before the close keeps the row read; once the
+    // PC agrees, a new turn shows unread again. Each command names its first session as id (a THEO-service PC passes
+    // only that on to VS Code, which clears Claude Code's own mark) and no workspace (the composer folder is not used).
     // -------------------------------------------------------------------------
     {
       const now88 = Date.now();
-      const id88 = (n) => `88000000-0000-4000-8000-00000000000${n}`;
+      const id88 = (n) => `88000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
       const row88 = (n, extra = {}) => ({
         id: id88(n),
         title: `Tab88 ${n}`,
@@ -36171,33 +36174,42 @@ async function main() {
         ...extra
       });
       const unread88 = { unread: true, dot: 'unread' };
+      // 8 is a rowless tab (a cached thread only); 9 lives on a second PC; 11 names no PC.
+      const rows88 = [
+        row88(1),
+        row88(2, { ...unread88, releaseMark: { text: 'Live', cls: 'rel-live', glyph: 'live', tip: 'Live' } }),
+        row88(3, unread88),
+        row88(4, unread88),
+        row88(5, unread88),
+        row88(6),
+        row88(7, unread88),
+        row88(9, { ...unread88, deviceId: 'pc89' }),
+        row88(10, unread88),
+        row88(11, { ...unread88, deviceId: '' })
+      ];
       const snap88 = {
         generatedAt: now88,
         device: { id: 'pc88', name: 'Host88', role: 'host' },
-        devices: [{ id: 'pc88', name: 'Host88', online: true, local: true, sessionCount: 7, lastSeen: now88 }],
+        devices: [
+          { id: 'pc88', name: 'Host88', online: true, local: true, sessionCount: 8, lastSeen: now88 },
+          { id: 'pc89', name: 'Host89', online: true, sessionCount: 1, lastSeen: now88 }
+        ],
         providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
         groups: [],
         workspaces: [],
         approvals: [],
-        rows: [
-          row88(1),
-          row88(2, { ...unread88, releaseMark: { text: 'Live', cls: 'rel-live', glyph: 'live', tip: 'Live' } }),
-          row88(3, unread88),
-          row88(4, unread88),
-          row88(5, unread88),
-          row88(6),
-          row88(7, unread88)
-        ]
+        rows: rows88
       };
       const threads88 = {};
-      for (const r of snap88.rows) {
-        threads88[r.id] = {
-          id: r.id,
+      for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+        threads88[id88(n)] = {
+          id: id88(n),
           provider: 'claude',
-          title: r.title,
-          messages: [{ id: `${r.id}-a`, role: 'assistant', createdAt: new Date(now88 - 120000).toISOString(), text: 'Done.' }]
+          title: `Tab88 ${n}`,
+          messages: [{ id: `${id88(n)}-a`, role: 'assistant', createdAt: new Date(now88 - 120000).toISOString(), text: 'Done.' }]
         };
       }
+      const tabs88 = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 7].map(id88);
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
@@ -36210,6 +36222,8 @@ async function main() {
             selectedThreadId: tabs[tabs.length - 1],
             lastReplyThreadId: tabs[tabs.length - 1],
             openEditorTabs: tabs,
+            // A composer folder: a command that does not say workspace '' would carry it (and count it as used).
+            composerRepoPrefix: 'theo88',
             theme: 'dark',
             themeUserSet: true,
             desktopWorkbenchBootV92: true,
@@ -36217,9 +36231,14 @@ async function main() {
           }));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
           return true;
-        })(${JSON.stringify(snap88)}, ${JSON.stringify(threads88)}, ${JSON.stringify([1, 2, 3, 4, 5, 6, 7].map(id88))})`);
+        })(${JSON.stringify(snap88)}, ${JSON.stringify(threads88)}, ${JSON.stringify(tabs88)})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
-        await new Promise((r) => setTimeout(r, 650));
+        const bootDeadline88 = Date.now() + 8000;
+        while (Date.now() < bootDeadline88) {
+          const n = await evalJs(`document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="88000000"]').length`).catch(() => 0);
+          if (n >= tabs88.length) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
         await evalJs(`(() => {
           window.__sent88 = [];
           window.__THEO_TEST_QUARANTINE_RES = async (cmd) => { window.__sent88.push(cmd); return { ok: true, mode: 'quarantined' }; };
@@ -36228,21 +36247,32 @@ async function main() {
         const look88 = () =>
           evalJs(`(() => {
             window.__theoTestWs?.renderSidebar?.();
-            const tabs = [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="88000000"]')].map((t) => t.dataset.editorTabId.slice(-1));
-            const rowOf = (n) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="88000000-0000-4000-8000-00000000000' + n + '"]');
-            const unreadRows = [1, 2, 3, 4, 5, 6, 7].filter((n) => {
-              const row = rowOf(n);
-              return Boolean(row && (row.classList.contains('is-unread') || row.querySelector('.ide-dot.unread')));
-            });
+            const num = (id) => Number(String(id || '').slice(-2));
+            const tabs = [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="88000000"]')].map((t) => num(t.dataset.editorTabId));
+            const unreadRows = [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="88000000"]')]
+              .filter((row) => row.classList.contains('is-unread') || row.querySelector('.ide-dot.unread'))
+              .map((row) => num(row.dataset.ideOpenSession))
+              .sort((a, b) => a - b);
             const sent = (window.__sent88 || [])
               .filter((c) => c && c.type === 'sessionAction' && c.action === 'unread')
-              .map((c) => ({ id: String(c.threadId || '').slice(-1), subAction: c.subAction, value: c.value, provider: c.provider, to: c.targetDeviceId || '' }));
+              .map((c) => ({
+                ids: (Array.isArray(c.ids) ? c.ids : [c.threadId]).map(num),
+                to: c.targetDeviceId || '',
+                value: c.value,
+                subAction: c.subAction,
+                provider: c.provider,
+                workspace: c.workspace === undefined ? null : c.workspace,
+                usedRepo: Number(window.__theoTestWs?.getModelRecommenderApi?.()?.getPrefs?.()?.freqUsage?.repos?.theo88 || 0),
+                id: num(c.threadId)
+              }));
             window.__sent88 = [];
             return { tabs, unreadRows, sent };
           })()`);
+        // The first session named as id; no workspace (the composer's folder is neither sent nor counted).
+        const cmd88 = (ids, to) => ({ ids, to, value: false, subAction: 'unread', provider: 'claude', workspace: null, usedRepo: 0, id: ids[0] });
         const tabMenu88 = (n, act) =>
           evalJs(`(() => {
-            const tab = document.querySelector('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id="88000000-0000-4000-8000-00000000000${n}"]');
+            const tab = document.querySelector('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id="${id88(n)}"]');
             if (!tab) return 'no tab';
             const r = tab.getBoundingClientRect();
             tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8, button: 2 }));
@@ -36251,34 +36281,35 @@ async function main() {
             btn.click();
             return 'ok';
           })()`);
+        const tabX88 = (n) =>
+          evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id88(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
         const settle88 = () => new Promise((r) => setTimeout(r, 160));
 
         const boot88 = await look88();
-        assert.deepStrictEqual(boot88.tabs, ['1', '2', '3', '4', '5', '6', '7'], `#88 seven tabs at boot: ${JSON.stringify(boot88)}`);
-        assert.deepStrictEqual(boot88.unreadRows, ['2', '3', '4', '5', '7'].map(Number), `#88 five unread rows at boot: ${JSON.stringify(boot88)}`);
+        assert.deepStrictEqual(boot88.tabs, [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 7], `#88 eleven tabs at boot: ${JSON.stringify(boot88)}`);
+        assert.deepStrictEqual(boot88.unreadRows, [2, 3, 4, 5, 7, 9, 10, 11], `#88 eight unread rows at boot: ${JSON.stringify(boot88)}`);
 
         // The x on a read tab: it closes and nothing is sent.
-        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id88(1)}"]')?.click(); return true; })()`);
+        assert.strictEqual(await tabX88(1), 'ok', '#88 the read tab has its x');
         await settle88();
         const x188 = await look88();
-        assert.ok(!x188.tabs.includes('1'), `#88 the read tab closed: ${JSON.stringify(x188)}`);
+        assert.ok(!x188.tabs.includes(1), `#88 the read tab closed: ${JSON.stringify(x188)}`);
         assert.deepStrictEqual(x188.sent, [], '#88 closing a read tab sends nothing');
 
-        // Tab menu Close Tab on the unread Live tab: closed, read on this screen, one command to the PC.
+        // Tab menu Close Tab on the unread Live tab: closed, read on this screen, one command to its PC.
         assert.strictEqual(await tabMenu88(2, 'close-tab'), 'ok', '#88 Close Tab is in the tab menu');
         await settle88();
         const c288 = await look88();
-        assert.ok(!c288.tabs.includes('2'), `#88 the unread tab closed: ${JSON.stringify(c288)}`);
-        assert.ok(!c288.unreadRows.includes(2), `#88 its sidebar row is read: ${JSON.stringify(c288)}`);
-        assert.deepStrictEqual(c288.unreadRows, [3, 4, 5, 7], '#88 no other row changed');
-        assert.deepStrictEqual(c288.sent, [{ id: '2', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 Mark as Read is sent for that session only');
+        assert.ok(!c288.tabs.includes(2), `#88 the unread tab closed: ${JSON.stringify(c288)}`);
+        assert.deepStrictEqual(c288.unreadRows, [3, 4, 5, 7, 9, 10, 11], `#88 its sidebar row is read, no other row changed: ${JSON.stringify(c288)}`);
+        assert.deepStrictEqual(c288.sent, [cmd88([2], 'pc88')], '#88 Mark as Read goes to its PC for that session only');
 
         // The x on an unread tab does the same.
-        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id88(3)}"]')?.click(); return true; })()`);
+        assert.strictEqual(await tabX88(3), 'ok', '#88 the unread tab has its x');
         await settle88();
         const x388 = await look88();
-        assert.ok(!x388.tabs.includes('3') && !x388.unreadRows.includes(3), `#88 the x closes and reads an unread tab: ${JSON.stringify(x388)}`);
-        assert.deepStrictEqual(x388.sent, [{ id: '3', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 the x sends Mark as Read');
+        assert.ok(!x388.tabs.includes(3) && !x388.unreadRows.includes(3), `#88 the x closes and reads an unread tab: ${JSON.stringify(x388)}`);
+        assert.deepStrictEqual(x388.sent, [cmd88([3], 'pc88')], '#88 the x sends Mark as Read');
 
         // The sidebar row menu's Close Tab does the same.
         const rowMenu88 = await evalJs(`(() => {
@@ -36294,25 +36325,68 @@ async function main() {
         assert.strictEqual(rowMenu88, 'ok', '#88 Close Tab is in the sidebar row menu');
         await settle88();
         const r488 = await look88();
-        assert.ok(!r488.tabs.includes('4') && !r488.unreadRows.includes(4), `#88 the row menu closes and reads it: ${JSON.stringify(r488)}`);
-        assert.deepStrictEqual(r488.sent, [{ id: '4', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 the row menu sends Mark as Read');
+        assert.ok(!r488.tabs.includes(4) && !r488.unreadRows.includes(4), `#88 the row menu closes and reads it: ${JSON.stringify(r488)}`);
+        assert.deepStrictEqual(r488.sent, [cmd88([4], 'pc88')], '#88 the row menu sends Mark as Read');
 
-        // Close Read Tabs keeps unread tabs (5, 7) and the active one (7), and sends nothing.
+        // A rowless tab (a cached thread the PC's list does not carry) closes and sends nothing.
+        assert.strictEqual(await tabX88(8), 'ok', '#88 the rowless tab has its x');
+        await settle88();
+        const x888 = await look88();
+        assert.ok(!x888.tabs.includes(8), `#88 the rowless tab closed: ${JSON.stringify(x888)}`);
+        assert.deepStrictEqual(x888.sent, [], '#88 a rowless tab sends nothing');
+
+        // Close Read Tabs keeps unread tabs and the active one (7), and sends nothing.
         assert.strictEqual(await tabMenu88(7, 'close-read-tabs'), 'ok', '#88 Close Read Tabs is in the tab menu');
         await settle88();
         const crt88 = await look88();
-        assert.deepStrictEqual(crt88.tabs, ['5', '7'], `#88 Close Read Tabs closes only the read tab 6: ${JSON.stringify(crt88)}`);
-        assert.deepStrictEqual(crt88.unreadRows, [5, 7], '#88 Close Read Tabs reads nothing');
+        assert.deepStrictEqual(crt88.tabs, [5, 9, 10, 11, 7], `#88 Close Read Tabs closes only the read tab 6: ${JSON.stringify(crt88)}`);
+        assert.deepStrictEqual(crt88.unreadRows, [5, 7, 9, 10, 11], '#88 Close Read Tabs reads nothing');
         assert.deepStrictEqual(crt88.sent, [], '#88 Close Read Tabs sends nothing');
 
-        // Close Others on the active unread tab 7: tab 5 closes and is read; the kept tab 7 stays unread.
+        // Close Others on the active unread tab 7: 5, 9, 10 and 11 close and are read, one command per PC and one for
+        // the row naming no PC (routed by its own row); 7 stays unread.
         assert.strictEqual(await tabMenu88(7, 'close-others'), 'ok', '#88 Close Others is in the tab menu');
         await settle88();
         const co88 = await look88();
-        assert.deepStrictEqual(co88.tabs, ['7'], `#88 Close Others keeps one tab: ${JSON.stringify(co88)}`);
-        assert.deepStrictEqual(co88.unreadRows, [7], '#88 the closed unread tab is read, the kept one is not');
-        assert.deepStrictEqual(co88.sent, [{ id: '5', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 Close Others sends Mark as Read for the unread tab it closed');
-        console.log('[PASS] Adversarial #88: closing a session tab marks it read like VS Code (x, tab menu and sidebar row menu Close Tab, Close Others: one Mark as Read per closed unread tab, sidebar dot and bold cleared); a read tab sends nothing; Close Read Tabs still keeps unread tabs and sends nothing');
+        assert.deepStrictEqual(co88.tabs, [7], `#88 Close Others keeps one tab: ${JSON.stringify(co88)}`);
+        assert.deepStrictEqual(co88.unreadRows, [7], '#88 the closed unread tabs are read, the kept one is not');
+        assert.deepStrictEqual(
+          co88.sent,
+          [cmd88([5, 10], 'pc88'), cmd88([9], 'pc89'), cmd88([11], '')],
+          '#88 Close Others sends one Mark as Read per PC, and one per row naming no PC'
+        );
+
+        // A snapshot the PC sent before it applied the closes still says unread: the rows stay read here.
+        const ingest88 = (patch) =>
+          evalJs(`((rows, patch) => {
+            const now = Date.now();
+            const pcRows = rows.filter((r) => r.deviceId === 'pc88').map((r) => (patch[r.id] ? { ...r, ...patch[r.id] } : r));
+            window.__theoIngestHostState({
+              device: { id: 'pc88', name: 'Host88', online: true }, deviceId: 'pc88', deviceName: 'Host88', online: true,
+              generatedAt: now, groups: [], workspaces: [], approvals: [], rows: pcRows
+            }, 'pc88');
+            return true;
+          })(${JSON.stringify(rows88)}, ${JSON.stringify(patch)})`);
+        await ingest88({});
+        await settle88();
+        const stale88 = await look88();
+        assert.ok([2, 3, 4, 5, 10].every((n) => !stale88.unreadRows.includes(n)), `#88 a PC snapshot from before the close keeps the rows read: ${JSON.stringify(stale88)}`);
+        assert.ok(stale88.unreadRows.includes(7), `#88 the kept tab is still unread: ${JSON.stringify(stale88)}`);
+        assert.deepStrictEqual(stale88.sent, [], '#88 the stale snapshot sends nothing');
+
+        // The PC agrees, then a new turn finishes on 2: it shows unread again (the close does not hide later news).
+        const read88 = {};
+        for (const n of [2, 3, 4, 5, 10]) read88[id88(n)] = { unread: false, dot: 'idle' };
+        await ingest88(read88);
+        await settle88();
+        const agreed88 = await look88();
+        assert.ok([2, 3, 4, 5, 10].every((n) => !agreed88.unreadRows.includes(n)), `#88 the PC agrees: ${JSON.stringify(agreed88)}`);
+        await ingest88({ ...read88, [id88(2)]: { unread: true, dot: 'unread', updatedAt: Math.floor(Date.now() / 1000), lastWorkedAt: Date.now() } });
+        await settle88();
+        const news88 = await look88();
+        assert.ok(news88.unreadRows.includes(2), `#88 a new turn after the close shows unread again: ${JSON.stringify(news88)}`);
+        assert.ok([3, 4, 5, 10].every((n) => !news88.unreadRows.includes(n)), `#88 only the session with news: ${JSON.stringify(news88)}`);
+        console.log('[PASS] Adversarial #88: closing a session tab marks it read like VS Code (x, tab menu and sidebar row menu Close Tab, Close Others with one Mark as Read per PC and one per row naming no PC, each naming its first session; sidebar dot and bold cleared, composer folder not sent or counted); a read or rowless tab sends nothing; Close Read Tabs still keeps unread tabs and sends nothing; a PC snapshot from before the close keeps the rows read, and news after it shows again');
       } finally {
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;

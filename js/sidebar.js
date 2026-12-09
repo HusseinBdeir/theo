@@ -269,31 +269,45 @@
   // Closing a session's tab marks it read, as closing its VS Code tab does on the PC (theo-hub hub.js tab sync)
   // (owner 2026-12-09: "\new file improvements is not closing it is still red"). It sends the command Mark as Read
   // sends, so the PC's seen time moves to now and a reply or a ship before it no longer draws the unread dot.
+  // One command per PC (Close Others can close many tabs; the Cloud Relay queue keeps only the newest 15 commands),
+  // sent to the PC on the row; a row naming no PC gets its own command, routed by its row. A draft, a special tab, a
+  // rowless tab or an archived row sends nothing. Each command also names its first session as `id`: a PC running the
+  // THEO service passes only that id on to its VS Code window, which clears Claude Code's own unread mark with it.
   function markClosedTabSessionsRead(ids) {
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-    let changed = false;
+    const byPc = new Map();
     for (const rawId of Array.isArray(ids) ? ids : [ids]) {
       const id = String(rawId || '').trim();
       if (!id || id.startsWith('__') || id.startsWith('draft-new-')) continue;
       const r = rows.find((x) => x && x.id === id);
       if (!r || !r.unread || r.archived) continue;
+      // Before the row reads as read, so this turn is remembered as checked (bell and app badge).
+      S.markNotificationsCheckedForSession?.(id);
       r.unread = false;
       if (r.dot === 'unread') r.dot = r.open ? 'idle' : null;
       noteRowOverride(id, { unread: false });
-      S.markNotificationsCheckedForSession?.(id);
-      changed = true;
+      const pc = String(r.deviceId || '').trim();
+      const key = pc ? `pc:${pc}` : `row:${id}`;
+      if (!byPc.has(key)) byPc.set(key, { pc, ids: [], provider: r.provider || 'antigravity' });
+      byPc.get(key).ids.push(id);
+    }
+    if (!byPc.size) return;
+    S.persistCache?.();
+    for (const grp of byPc.values()) {
       Promise.resolve(
         S.dispatchRemoteCommand?.({
           type: 'sessionAction',
           action: 'unread',
           subAction: 'unread',
-          id,
-          provider: r.provider || 'antigravity',
+          id: grp.ids[0],
+          ...(grp.pc ? { targetDeviceId: grp.pc } : {}),
+          ids: grp.ids,
+          provider: grp.provider,
+          workspace: '',
           value: false
         })
       ).catch(() => {});
     }
-    if (changed) S.persistCache?.();
   }
 
   function closeEditorTab(tid) {
