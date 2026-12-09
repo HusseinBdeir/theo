@@ -14719,12 +14719,14 @@
     localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
     S.persistCache?.();
     updateComposerActionButton();
+    // Put the pick back before the round trip, so a message sent meanwhile (Edit puts the text back in the box)
+    // still names the account. If the clear fails the queued copy names the same account: no harm.
+    restorePickFromQueuedEntry(sid, clearedQueued);
     const res = await S.cancelQueuedFollowUpPrompt({ id: sid, threadId: sid });
     if (res && res.ok === false) {
       S.showToast?.(res.error || 'Failed to clear queued follow-up');
       return res;
     }
-    restorePickFromQueuedEntry(sid, clearedQueued);
     S.showToast?.('Queued follow-up cleared');
     return res;
   }
