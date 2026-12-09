@@ -14671,7 +14671,10 @@
           S.stoppedSessionsById.delete(tid);
           const cur = (S.appState?.rows || []).find((r) => r && r.id === tid);
           if (cur && !cur.limitWait && prevPausedRow) Object.assign(cur, prevPausedRow);
+          S.persistCache();
           S.renderAll();
+          // The PC's own state replaces the put-back row as soon as it comes (it may have moved on meanwhile).
+          S.syncData?.()?.catch?.(() => {});
         }
         S.showToast(String(info.reply?.error || stopRes?.error || 'Could not reach the PC holding that session to stop it'));
       } else if (info.mode === 'queued') {

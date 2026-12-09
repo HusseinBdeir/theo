@@ -25705,7 +25705,7 @@ async function main() {
         await waitCond64(`window.__theoLastQuarantinedCmd?.subAction === 'interrupt'`, 'Stop on a paused row dispatches');
         await waitCond64(`!document.querySelector('${pillSel64('l64-switch')}')`, 'the pill goes on Stop');
         await waitCond64(
-          `/Stop queued/.test(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '')`,
+          `/Stop queued: .* is offline and ends the wait/.test(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '')`,
           'a Stop only queued for an offline PC says so'
         );
         await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
@@ -25775,6 +25775,18 @@ async function main() {
           );
           assert.ok(await evalJs(pausedBack64), `no stop override left after a refused Stop (${variant.toast})`);
         }
+        // A Stop that went to the cloud queue because this device had no live link to that PC (it may be online and
+        // pick it up in seconds) does not claim the PC is offline.
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'cloud' };
+          document.querySelector('.ide-tree-row[data-ide-open-session="l64-off"] .ide-tree-acts [data-sess-act="stop"]')?.click();
+          return true;
+        })()`);
+        await waitCond64(
+          `${lastToast64} === ${JSON.stringify('■ Stop queued: The PC holding it ends the wait when it picks it up')}`,
+          'a cloud-queued Stop says the PC ends the wait when it picks it up'
+        );
+        await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
 
         // 4. Phone Sessions card: the same pill, inside the 12..378 px column, no sideways overflow.
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
