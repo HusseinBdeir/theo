@@ -25695,14 +25695,20 @@ async function main() {
         })()`);
         assert.ok(stopOffer64.has && /cancel the automatic resume/.test(stopOffer64.tip), JSON.stringify(stopOffer64));
         assert.ok(!stopOffer64.plainStop, 'a plain idle row has no Stop');
+        // The PC holding it is asleep: this PC's bridge took the Stop and queued it in the cloud (red-team round 2).
         await evalJs(`(() => {
-          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local', out: { ok: true, queued: true } };
           window.__theoLastQuarantinedCmd = null;
           document.querySelector('${stopSel64}')?.click();
           return true;
         })()`);
         await waitCond64(`window.__theoLastQuarantinedCmd?.subAction === 'interrupt'`, 'Stop on a paused row dispatches');
         await waitCond64(`!document.querySelector('${pillSel64('l64-switch')}')`, 'the pill goes on Stop');
+        await waitCond64(
+          `/Stop queued/.test(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '')`,
+          'a Stop only queued for an offline PC says so'
+        );
+        await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`);
         const stopped64 = await evalJs(`(() => ({
           cmd: window.__theoLastQuarantinedCmd,
           dotLimit: Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-switch"] .ide-dot.limit')),
@@ -25720,6 +25726,24 @@ async function main() {
         assert.ok(
           await evalJs(`!document.querySelector('${pillSel64('l64-switch')}') && Boolean(document.querySelector('${pillSel64('l64-off')}'))`),
           'a stale snapshot of the stopped wait stays hidden; other waits stay'
+        );
+        // The phone card of the stopped session shows no pill while the stale wait is held back.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond64(`Boolean(document.querySelector('.session-card[data-session-id="l64-switch"]'))`, 'phone card of the stopped session');
+        assert.ok(
+          await evalJs(`!document.querySelector('.session-card[data-session-id="l64-switch"] .limit-pill')`),
+          'the stopped session has no pill on its phone card either'
+        );
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
+        // A limit stop that began after the Stop (the session ran again since) shows its pill and amber dot again.
+        const switchRow64 = rows64.find((r) => r.id === 'l64-switch');
+        switchRow64.limitWait = { ...switchRow64.limitWait, since: Date.now() + 5000 };
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond64(
+          `Boolean(document.querySelector('${pillSel64('l64-switch')}')) && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-switch"] .ide-dot.limit'))`,
+          'a newer limit stop shows again'
         );
 
         // 4. Phone Sessions card: the same pill, inside the 12..378 px column, no sideways overflow.
@@ -25741,19 +25765,18 @@ async function main() {
         })()`);
         assert.ok(mob64.cardLimit && mob64.dotLimit && mob64.text === 'Limit', JSON.stringify(mob64));
         assert.ok(mob64.left >= 12 && mob64.right <= 378 && !mob64.overflow, `phone pill bounds: ${JSON.stringify(mob64)}`);
-        // The phone card of a paused session has Stop too; a plain finished one does not; the stopped one shows no pill.
+        // The phone card of a paused session has Stop too; a plain finished one does not.
         const mobStop64 = await evalJs(`(() => {
           const btn = document.querySelector('.session-card[data-session-id="l64-noclock"] [data-sess-act="stop"]');
           const r = btn ? btn.getBoundingClientRect() : null;
           return {
             text: (btn?.textContent || '').trim(),
             right: r ? r.right : -1,
-            plainStop: Boolean(document.querySelector('.session-card[data-session-id="l64-plain"] [data-sess-act="stop"]')),
-            stoppedPill: Boolean(document.querySelector('.session-card[data-session-id="l64-switch"] .limit-pill'))
+            plainStop: Boolean(document.querySelector('.session-card[data-session-id="l64-plain"] [data-sess-act="stop"]'))
           };
         })()`);
         assert.ok(mobStop64.text === '■ Stop' && mobStop64.right <= 378, JSON.stringify(mobStop64));
-        assert.ok(!mobStop64.plainStop && !mobStop64.stoppedPill, JSON.stringify(mobStop64));
+        assert.ok(!mobStop64.plainStop, JSON.stringify(mobStop64));
         if (process.env.THEO_LIMIT_PILL_SHOT_DIR) {
           const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_LIMIT_PILL_SHOT_DIR, 'limit-pill-mobile.png'), Buffer.from(shotMob.data, 'base64'));

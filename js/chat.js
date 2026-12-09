@@ -14616,6 +14616,7 @@
     // now; applyStoppedSessionOverrides keeps that wait hidden while a peer's copy catches up). Read before the stop
     // record below, which makes the session read as not running.
     const wasLimitPaused = Boolean(row && row.limitWait && !S.isSessionActivelyRunning(tid));
+    const prevLimitWait = wasLimitPaused ? row.limitWait : null;
     S.stoppedSessionsById.set(tid, {
       at: Date.now(),
       msgCount: msgs.length,
@@ -14656,11 +14657,24 @@
       provider
     }).catch(() => null);
     // A paused session's Stop says what it did: only a PC that got it ends the wait now. One that is offline gets it
-    // from the queue when it is back, so the pill may show again on this screen until then.
+    // from the queue when it is back (the pill may show again on this screen until then); a Stop that never left, or
+    // that the PC refused, puts the wait back.
     if (wasLimitPaused) {
-      const queued = !stopRes || stopRes.mode === 'cloud' || stopRes.mode === 'queued';
+      const info = S.readDirectPcReply(stopRes);
       const pcName = String(row?.deviceName || '').trim() || 'The PC holding it';
-      S.showToast(queued ? `■ Stop queued: ${pcName} is offline and ends the wait when it is back` : '■ Stopped: THEO will not resume it');
+      if (!stopRes || stopRes.ok === false || info.reply?.ok === false) {
+        S.stoppedSessionsById.delete(tid);
+        const cur = (S.appState?.rows || []).find((r) => r && r.id === tid);
+        if (cur && !cur.limitWait && prevLimitWait) cur.limitWait = prevLimitWait;
+        S.renderAll();
+        S.showToast(String(info.reply?.error || stopRes?.error || 'Could not reach the PC holding that session to stop it'));
+      } else if (info.mode === 'queued') {
+        S.showToast('■ Stop saved: this device is offline and sends it once it is back online');
+      } else if (info.mode === 'cloud' || info.queuedOnAnotherPc) {
+        S.showToast(`■ Stop queued: ${pcName} is offline and ends the wait when it is back`);
+      } else {
+        S.showToast('■ Stopped: THEO will not resume it');
+      }
     }
   }
 
