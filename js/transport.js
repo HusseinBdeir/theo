@@ -243,7 +243,7 @@
   const fleetDevicesMap = new Map();
   const liveStreamsByThreadId = new Map();
   let streamDomRafId = 0;
-  let streamDomTargetTid = '';
+  const streamDomPendingTids = new Set();
   const pendingThreadRequests = new Map();
   const lastThreadDetailFetchAtById = new Map();
   const lastThreadDetailReceivedAtById = new Map();
@@ -2139,10 +2139,14 @@
     S.renderAll();
 
     if (!S.isHeadlessBrowser) {
-      const watchedIds = [
+      const splitPeers = S.isSplitViewLayoutActive?.()
+        ? [S.prefs.splitLeftThreadId, S.prefs.splitRightThreadId]
+        : [];
+      const watchedIds = Array.from(new Set([
         S.prefs.selectedThreadId,
+        ...splitPeers,
         S.prefs.splitWatchOpen ? S.prefs.splitWatchThreadId : ''
-      ].filter((id) => id && id !== '__new__' && !String(id).startsWith('draft-new-'));
+      ].filter((id) => id && id !== '__new__' && id !== '__home__' && !String(id).startsWith('draft-new-'))));
       const nowMs = Date.now();
       for (const tid of watchedIds) {
         const row = (nextState.rows || []).find((r) => r && r.id === tid);
@@ -2192,7 +2196,7 @@
     S.setBoundedMap(lastThreadDetailReceivedAtById, tid, Date.now());
     mergeRemoteThreads({ [tid]: tObj }, { markFresh: true });
     persistCache();
-    if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === tid) {
+    if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === tid || S.isThreadVisibleInChat?.(tid))) {
       S.renderChatView(false);
     } else if (
       S.prefs.activeTab === 'chat' &&
@@ -2204,76 +2208,27 @@
     return true;
   }
 
-  function patchLiveStreamingDom(tid) {
+  function flushLiveStreamingDomPatches() {
     streamDomRafId = 0;
-    if (S.prefs.activeTab !== 'chat' || S.prefs.selectedThreadId !== tid) {
+    const tids = Array.from(streamDomPendingTids);
+    streamDomPendingTids.clear();
+    for (const tid of tids) {
+      patchLiveStreamingDom(tid);
+    }
+  }
+
+  function patchLiveStreamingDom(tid) {
+    if (S.prefs.activeTab !== 'chat' || (S.prefs.selectedThreadId !== tid && !S.isThreadVisibleInChat?.(tid))) {
       return;
     }
-    const streamEl = S.$('chat-stream');
-    if (!streamEl) return;
-    const turnEl = streamEl.querySelector('[data-streaming-turn="1"]');
+    const containers = (
+      S.getChatStreamContainersForThread?.(tid) || [{ pane: 'left', streamEl: S.$('chat-stream') }]
+    ).filter((c) => c && c.streamEl);
+    if (!containers.length) return;
     const live = liveStreamsByThreadId.get(tid);
-    if (!turnEl || !live) {
+    if (!live || live.status !== 'working' || containers.some((c) => !c.streamEl.querySelector('[data-streaming-turn="1"]'))) {
       S.renderChatView(false);
       return;
-    }
-    const prevScrollTop = streamEl.scrollTop;
-    const wasNearBottom = streamEl.scrollHeight - prevScrollTop - streamEl.clientHeight <= 120;
-    const thinkWrap = turnEl.querySelector('[data-stream-think-wrap]');
-    const thinkBody = turnEl.querySelector('[data-stream-think-body]');
-    const focusSlot = turnEl.querySelector('[data-stream-focus-slot]');
-    const stepsSlot = turnEl.querySelector('[data-stream-steps-slot]');
-    const textWrap = turnEl.querySelector('[data-stream-text-body]');
-    const toolSlot = turnEl.querySelector('[data-stream-tool-slot]');
-    const statusLbl = turnEl.querySelector('[data-stream-status-lbl]');
-
-    if (focusSlot && typeof S.renderLiveFocusBannerHtml === 'function') {
-      const nextFocusHtml = S.renderLiveFocusBannerHtml(
-        live.status === 'working' ? live.focusText || '' : '',
-        live.status === 'working'
-      );
-      if (focusSlot.dataset.focusSig !== nextFocusHtml) {
-        focusSlot.dataset.focusSig = nextFocusHtml;
-        S.domPatch.setHtml(focusSlot, nextFocusHtml);
-        focusSlot.hidden = !nextFocusHtml;
-      }
-    }
-    if (stepsSlot && typeof S.renderStepsChecklistCardHtml === 'function') {
-      const nextStepsHtml = S.renderStepsChecklistCardHtml(
-        Array.isArray(live.stepsChecklist) ? live.stepsChecklist : [],
-        `stream-${tid}`,
-        live.status === 'working'
-      );
-      if (stepsSlot.dataset.stepsSig !== nextStepsHtml) {
-        stepsSlot.dataset.stepsSig = nextStepsHtml;
-        S.domPatch.setHtml(stepsSlot, nextStepsHtml);
-        stepsSlot.hidden = !nextStepsHtml;
-      }
-    }
-
-    if (thinkWrap && thinkBody) {
-      if (live.fullThinking) {
-        thinkWrap.hidden = false;
-        S.domPatch.setHtml(thinkBody, S.formatTurnMarkdown(live.fullThinking));
-        const thinkPrev = turnEl.querySelector('[data-stream-think-preview]');
-        if (thinkPrev) {
-          const lastLine = String(live.fullThinking)
-            .trim()
-            .split(/\n+/)
-            .filter(Boolean)
-            .pop() || '';
-          // Same excerpt path as the finished card (marks rendered, names like user_id kept); never swapped under a
-          // press held on the card's summary (the newest preview runs on release).
-          const prevHtml = S.formatMarkdownExcerpt ? S.formatMarkdownExcerpt(lastLine, { max: 96 }) : S.esc(lastLine.slice(0, 96));
-          if (S.domPatch?.setHtml && S.domPatch.runWhenPointerFree) {
-            S.domPatch.runWhenPointerFree(thinkPrev.closest('summary') || thinkPrev, 'stream-think-preview', () => S.domPatch.setHtml(thinkPrev, prevHtml));
-          } else {
-            thinkPrev.textContent = lastLine.slice(0, 96);
-          }
-        }
-      } else {
-        thinkWrap.hidden = true;
-      }
     }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
     const hStr = S.fastHashStr || ((v) => String(v ?? '').length);
@@ -2288,78 +2243,124 @@
         return `${ts?.name || ''}:${ts?.label || ''}:${hStr(ts?.summary || '')}:${hStr(ts?.command || '')}:${ts?.state || ''}:${ts?.exitCode ?? ''}:${ts?.addedLines ?? ts?.added ?? ''}:${ts?.removedLines ?? ts?.removed ?? ''}:${ts?.durationMs ?? ''}:${ts?.matchCount ?? ''}:${hStr(outVal)}:${hStr(diffVal)}:${hStr(argsVal)}`;
       })
     ].join('|');
-    if (turnEl.dataset.streamToolsSig !== nextToolsSig) {
-      const activeInStream =
-        document.activeElement &&
-        streamEl.contains(document.activeElement) &&
-        document.activeElement.matches('input, textarea, select');
-      if (!activeInStream) {
-        if (typeof S.patchLiveTurnAgentWorkDom === 'function') {
-          S.patchLiveTurnAgentWorkDom(turnEl, live, tid);
-          turnEl.dataset.streamToolsSig = nextToolsSig;
-        } else {
-          S.renderChatView(false);
-          const refreshedTurn = S.$('chat-stream')?.querySelector?.('[data-streaming-turn="1"]');
-          if (refreshedTurn) refreshedTurn.dataset.streamToolsSig = nextToolsSig;
-          return;
+
+    for (const { pane, streamEl } of containers) {
+      const turnEl = streamEl.querySelector('[data-streaming-turn="1"]');
+      if (!turnEl) continue;
+      const prevScrollTop = streamEl.scrollTop;
+      const wasNearBottom = streamEl.scrollHeight - prevScrollTop - streamEl.clientHeight <= 120;
+      const thinkWrap = turnEl.querySelector('[data-stream-think-wrap]');
+      const thinkBody = turnEl.querySelector('[data-stream-think-body]');
+      const focusSlot = turnEl.querySelector('[data-stream-focus-slot]');
+      const stepsSlot = turnEl.querySelector('[data-stream-steps-slot]');
+      const textWrap = turnEl.querySelector('[data-stream-text-body]');
+      const toolSlot = turnEl.querySelector('[data-stream-tool-slot]');
+      const statusLbl = turnEl.querySelector('[data-stream-status-lbl]');
+
+      if (focusSlot && typeof S.renderLiveFocusBannerHtml === 'function') {
+        const nextFocusHtml = S.renderLiveFocusBannerHtml(live.focusText || '', true);
+        if (focusSlot.dataset.focusSig !== nextFocusHtml) {
+          focusSlot.dataset.focusSig = nextFocusHtml;
+          S.domPatch.setHtml(focusSlot, nextFocusHtml);
+          focusSlot.hidden = !nextFocusHtml;
         }
       }
-    }
-    if (toolSlot) {
-      if (live.activeTool && live.status === 'working') {
-        const bAct = S.formatBrowserToolFallbackClient
-          ? S.formatBrowserToolFallbackClient(String(live.activeTool), '')
-          : { isBrowser: false, label: String(live.activeTool) };
-        toolSlot.hidden = false;
-        toolSlot.textContent = `⚡ ${bAct.isBrowser ? bAct.label : live.activeTool}`;
-      } else {
-        toolSlot.hidden = true;
+      if (stepsSlot && typeof S.renderStepsChecklistCardHtml === 'function') {
+        const nextStepsHtml = S.renderStepsChecklistCardHtml(
+          Array.isArray(live.stepsChecklist) ? live.stepsChecklist : [],
+          `stream-${tid}`,
+          true
+        );
+        if (stepsSlot.dataset.stepsSig !== nextStepsHtml) {
+          stepsSlot.dataset.stepsSig = nextStepsHtml;
+          S.domPatch.setHtml(stepsSlot, nextStepsHtml);
+          stepsSlot.hidden = !nextStepsHtml;
+        }
       }
-    }
-    if (textWrap) {
-      const nextText = String(live.fullText || '');
-      const isWorkingStream = live.status === 'working';
-      if (isWorkingStream && nextText && textWrap.__fastStreamText === nextText && textWrap.firstChild) {
-        // Unchanged fullText on a tool/status-only delta: O(1) skip.
-      } else if (
-        isWorkingStream &&
-        nextText &&
-        S.domPatch?.appendStreamingPlainTail?.(textWrap, textWrap.__fastStreamText, nextText)
-      ) {
-        textWrap.__fastStreamText = nextText;
-      } else {
-        const rendered = nextText ? S.formatTurnMarkdown(nextText) : '';
-        const cursor = isWorkingStream ? '<span class="stream-cursor"></span>' : '';
-        S.domPatch.setHtml(textWrap, rendered + cursor);
-        textWrap.__fastStreamText = isWorkingStream ? nextText : '';
-        S.hydrateChatInlineImages?.(turnEl);
+
+      if (thinkWrap && thinkBody) {
+        if (live.fullThinking) {
+          thinkWrap.hidden = false;
+          S.domPatch.setHtml(thinkBody, S.formatTurnMarkdown(live.fullThinking));
+          const thinkPrev = turnEl.querySelector('[data-stream-think-preview]');
+          if (thinkPrev) {
+            const lastLine = String(live.fullThinking)
+              .trim()
+              .split(/\n+/)
+              .filter(Boolean)
+              .pop() || '';
+            const prevHtml = S.formatMarkdownExcerpt ? S.formatMarkdownExcerpt(lastLine, { max: 96 }) : S.esc(lastLine.slice(0, 96));
+            if (S.domPatch?.setHtml && S.domPatch.runWhenPointerFree) {
+              S.domPatch.runWhenPointerFree(thinkPrev.closest('summary') || thinkPrev, 'stream-think-preview', () => S.domPatch.setHtml(thinkPrev, prevHtml));
+            } else {
+              thinkPrev.textContent = lastLine.slice(0, 96);
+            }
+          }
+        } else {
+          thinkWrap.hidden = true;
+        }
       }
-    }
-    if (statusLbl) {
-      if (live.status === 'working') {
+
+      if (turnEl.dataset.streamToolsSig !== nextToolsSig) {
+        const activeInStream =
+          document.activeElement &&
+          streamEl.contains(document.activeElement) &&
+          document.activeElement.matches('input, textarea, select');
+        if (!activeInStream) {
+          if (typeof S.patchLiveTurnAgentWorkDom === 'function') {
+            S.patchLiveTurnAgentWorkDom(turnEl, live, tid);
+            turnEl.dataset.streamToolsSig = nextToolsSig;
+          } else {
+            S.renderChatView(false);
+            const refreshedTurn = streamEl.querySelector('[data-streaming-turn="1"]');
+            if (refreshedTurn) refreshedTurn.dataset.streamToolsSig = nextToolsSig;
+            return;
+          }
+        }
+      }
+      if (toolSlot) {
+        if (live.activeTool) {
+          const bAct = S.formatBrowserToolFallbackClient
+            ? S.formatBrowserToolFallbackClient(String(live.activeTool), '')
+            : { isBrowser: false, label: String(live.activeTool) };
+          toolSlot.hidden = false;
+          toolSlot.textContent = `⚡ ${bAct.isBrowser ? bAct.label : live.activeTool}`;
+        } else {
+          toolSlot.hidden = true;
+        }
+      }
+      if (textWrap) {
+        const nextText = String(live.fullText || '');
+        if (nextText && textWrap.__fastStreamText === nextText && textWrap.firstChild) {
+          // Unchanged fullText on a tool/status-only delta: O(1) skip.
+        } else if (
+          nextText &&
+          S.domPatch?.appendStreamingPlainTail?.(textWrap, textWrap.__fastStreamText, nextText)
+        ) {
+          textWrap.__fastStreamText = nextText;
+        } else {
+          const rendered = nextText ? S.formatTurnMarkdown(nextText) : '';
+          S.domPatch.setHtml(textWrap, rendered + '<span class="stream-cursor"></span>');
+          textWrap.__fastStreamText = nextText;
+          S.hydrateChatInlineImages?.(turnEl, pane);
+        }
+      }
+      if (statusLbl) {
         statusLbl.textContent = `⚡ Live Stream${live.deviceName ? ` · ${live.deviceName}` : ''}`;
-      } else if (live.status === 'failed' || live.status === 'error') {
-        statusLbl.textContent = `⚠️ Stream Failed${live.error ? `: ${String(live.error).slice(0, 90)}` : ''}`;
-      } else if (live.status === 'cancelled' || live.status === 'stopped') {
-        statusLbl.textContent = '⏹ Stream Stopped';
-      } else {
-        statusLbl.textContent = '✓ Stream Complete';
       }
+      if (wasNearBottom) {
+        streamEl.scrollTop = streamEl.scrollHeight;
+        S.markOffscreenStreamActivity?.(false, pane);
+      } else {
+        if (streamEl.scrollTop !== prevScrollTop) streamEl.scrollTop = prevScrollTop;
+        S.markOffscreenStreamActivity?.(true, pane);
+      }
+      S.syncChatJumpToBottomUi?.(pane);
     }
-    if (live.status !== 'working') {
-      S.renderChatView(false);
-      return;
+    if (S.prefs.selectedThreadId === tid) {
+      S.updateComposerActionButton();
+      S.syncComposerPromptSuggestions?.();
     }
-    if (wasNearBottom) {
-      streamEl.scrollTop = streamEl.scrollHeight;
-      S.markOffscreenStreamActivity?.(false);
-    } else if (live.status === 'working') {
-      if (streamEl.scrollTop !== prevScrollTop) streamEl.scrollTop = prevScrollTop;
-      S.markOffscreenStreamActivity?.(true);
-    }
-    S.syncChatJumpToBottomUi?.();
-    S.updateComposerActionButton();
-    S.syncComposerPromptSuggestions?.();
   }
 
   function handleStreamDelta(rawDelta) {
@@ -2562,10 +2563,10 @@
       }, 450);
     }
 
-    if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === tid) {
-      streamDomTargetTid = tid;
+    if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === tid || S.isThreadVisibleInChat?.(tid))) {
+      streamDomPendingTids.add(tid);
       if (!streamDomRafId) {
-        streamDomRafId = requestAnimationFrame(() => patchLiveStreamingDom(streamDomTargetTid));
+        streamDomRafId = requestAnimationFrame(flushLiveStreamingDomPatches);
       }
     } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === tid) {
       S.renderSplitWatchPane();
@@ -3918,9 +3919,20 @@
             if (store?.state?.workspacesDetail && typeof store.state.workspacesDetail === 'object') {
               S.workspacesDetailCache = { ...S.workspacesDetailCache, ...store.state.workspacesDetail };
             }
-            if (!S.hasExplicitBootUrlNav && S.pinnedNavThreadId && Date.now() < S.pinnedNavUntil) {
+            const focusedSplitTid = S.prefs.splitViewOpen
+              ? S.prefs.splitFocusedPane === 'right'
+                ? S.prefs.splitRightThreadId
+                : S.prefs.splitLeftThreadId
+              : '';
+            const keepFocusedSplit = Boolean(
+              S.prefs.splitViewOpen &&
+                focusedSplitTid &&
+                (S.prefs.selectedThreadId || '__home__') === focusedSplitTid
+            );
+            if (!S.hasExplicitBootUrlNav && S.pinnedNavThreadId && Date.now() < S.pinnedNavUntil && !keepFocusedSplit) {
               S.prefs.selectedThreadId = S.pinnedNavThreadId;
               S.prefs.activeTab = 'chat';
+              S.noteSplitActiveThreadSelected?.(S.pinnedNavThreadId);
             }
             persistCache();
             S.renderAll();
@@ -4022,7 +4034,7 @@
       S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
       if (threadObj.isHistoricalWindow) {
         S.setBoundedMap(historicalThreadWindowById, threadId, threadObj, 12);
-        if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
+        if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === threadId || S.isThreadVisibleInChat?.(threadId))) {
           S.renderChatView(false);
         }
         return threadObj;
@@ -4032,7 +4044,7 @@
       }
       mergeRemoteThreads({ [threadId]: threadObj }, { markFresh: true });
       persistCache();
-      if (S.prefs.activeTab === 'chat' && S.prefs.selectedThreadId === threadId) {
+      if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === threadId || S.isThreadVisibleInChat?.(threadId))) {
         S.renderChatView(!hadAnyCachedTurns);
       } else if (S.prefs.activeTab === 'chat' && S.prefs.splitWatchOpen && S.prefs.splitWatchThreadId === threadId) {
         S.renderSplitWatchPane();

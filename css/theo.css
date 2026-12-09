@@ -11642,13 +11642,15 @@ html[data-theme="light"] .sb-q-btn.primary {
 }
 
 #view-chat > .ctx-Popover,
-#chat-primary-col > .ctx-Popover {
+#chat-primary-col > .ctx-Popover,
+#chat-composer-dock > .ctx-Popover {
   flex-shrink: 0;
   max-height: 52dvh;
   overflow-y: auto;
 }
 
-#chat-primary-col > .ctx-Popover {
+#chat-primary-col > .ctx-Popover,
+#chat-composer-dock > .ctx-Popover {
   width: min(860px, calc(100% - 32px));
   margin: 0 auto 6px;
 }
@@ -16166,24 +16168,29 @@ mark.chat-search-mark.is-current {
 }
 
 /* v133 + v139 Phase 2: Tap-to-copy inline code pills in assistant and user turns (subtle in-place flash, 0px shift) */
-#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code) {
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code),
+#view-chat #chat-split-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code) {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: color 0.14s ease, background-color 0.14s ease;
 }
 
 @media (hover: hover) {
-  #view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover {
+  #view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover,
+  #view-chat #chat-split-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):hover {
     background: var(--tint-1);
   }
 }
 
-#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active {
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active,
+#view-chat #chat-split-stream .turn-bubble .turn-text .md-inline-code:not(a .md-inline-code):not(button .md-inline-code):not(summary .md-inline-code):active {
   background: var(--tint-2);
 }
 
 #view-chat #chat-stream .turn-bubble .turn-text .md-inline-code.is-copied,
-#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code.is-copied:hover {
+#view-chat #chat-stream .turn-bubble .turn-text .md-inline-code.is-copied:hover,
+#view-chat #chat-split-stream .turn-bubble .turn-text .md-inline-code.is-copied,
+#view-chat #chat-split-stream .turn-bubble .turn-text .md-inline-code.is-copied:hover {
   color: var(--emerald);
   background: var(--emerald-soft);
 }
@@ -21298,7 +21305,8 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
   max-width: 760px;
 }
 
-#chat-primary-col > .ctx-Popover {
+#chat-primary-col > .ctx-Popover,
+#chat-composer-dock > .ctx-Popover {
   width: min(760px, calc(100% - 32px));
 }
 
@@ -21554,7 +21562,8 @@ ol.md-list {
 /* B9: message actions and timestamps appear on hover or keyboard focus where there is a mouse; on touch they stay.
    Opacity, not display, so the turn never shifts when they appear. */
 @media (hover: hover) and (pointer: fine) {
-  #view-chat #chat-stream .turn-foot {
+  #view-chat #chat-stream .turn-foot,
+  #view-chat #chat-split-stream .turn-foot {
     opacity: 0;
     transition: opacity 120ms ease;
   }
@@ -21562,13 +21571,18 @@ ol.md-list {
   #view-chat #chat-stream .turn-bubble:hover > .turn-foot,
   #view-chat #chat-stream .turn-bubble:focus-within > .turn-foot,
   #view-chat #chat-stream .user-turn-row:hover > .turn-foot,
-  #view-chat #chat-stream .user-turn-row:focus-within > .turn-foot {
+  #view-chat #chat-stream .user-turn-row:focus-within > .turn-foot,
+  #view-chat #chat-split-stream .turn-bubble:hover > .turn-foot,
+  #view-chat #chat-split-stream .turn-bubble:focus-within > .turn-foot,
+  #view-chat #chat-split-stream .user-turn-row:hover > .turn-foot,
+  #view-chat #chat-split-stream .user-turn-row:focus-within > .turn-foot {
     opacity: 1;
   }
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
-  #view-chat #chat-stream .turn-foot {
+  #view-chat #chat-stream .turn-foot,
+  #view-chat #chat-split-stream .turn-foot {
     transition: none;
   }
 }
@@ -21577,7 +21591,9 @@ ol.md-list {
 /* UPGRADE PLAN PHASE 5 (reading pane, agent work & press scroll hold) */
 #ide-sidebar-tree.is-press-held,
 #view-chat #chat-stream .turn-bubble.is-streaming,
-#view-chat #chat-stream .turn-bubble.is-live-working {
+#view-chat #chat-stream .turn-bubble.is-live-working,
+#view-chat #chat-split-stream .turn-bubble.is-streaming,
+#view-chat #chat-split-stream .turn-bubble.is-live-working {
   overflow-anchor: none;
 }
 
@@ -22411,7 +22427,8 @@ summary,
   transition-timing-function: ease-out;
 }
 
-#chat-stream .turn-bubble:not(:hover):not(:focus-within) .turn-foot button {
+#chat-stream .turn-bubble:not(:hover):not(:focus-within) .turn-foot button,
+#chat-split-stream .turn-bubble:not(:hover):not(:focus-within) .turn-foot button {
   transition: none;
 }
 
@@ -22552,6 +22569,284 @@ summary,
 }
 
 /* END UPGRADE PLAN PHASE 6 */
+
+/* UPGRADE PLAN PHASE 7 UNIT 1: SPLIT VIEW */
+.chat-split-panes-host {
+  display: contents;
+}
+
+.chat-composer-dock {
+  display: contents;
+}
+
+.chat-split-btn.active {
+  color: var(--steel);
+  background: var(--tint-1);
+}
+
+.split-pane-head,
+.chat-split-resizer,
+.chat-secondary-col {
+  display: none;
+}
+
+.ide-editor-tab.is-split-peer:not(.active) {
+  box-shadow: inset 0 -2px 0 0 var(--steel);
+  color: var(--text-primary);
+}
+
+.plan-strip-start.is-split-pane-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-strip-start.is-split-pane-btn .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (min-width: 769px) {
+  .chat-split-panes-host.is-split-active {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, var(--split-left-fr, 50fr)) 6px minmax(0, var(--split-right-fr, 50fr));
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+
+  .chat-split-panes-host.is-split-active.is-resizing {
+    user-select: none;
+    cursor: col-resize;
+  }
+
+  .chat-split-panes-host.is-split-active > .chat-primary-col,
+  .chat-split-panes-host.is-split-active > .chat-secondary-col {
+    display: contents;
+  }
+
+  .chat-split-panes-host.is-split-active #split-pane-head-left {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .chat-split-panes-host.is-split-active #split-pane-head-right {
+    display: block;
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .chat-split-panes-host.is-split-active #chat-split-resizer {
+    display: block;
+    grid-column: 2;
+    grid-row: 1 / 5;
+    position: relative;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+    background: transparent;
+    z-index: 6;
+  }
+
+  .chat-split-panes-host.is-split-active #chat-split-resizer::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--border-subtle);
+    transition: background-color 120ms ease, width 120ms ease, left 120ms ease;
+  }
+
+  .chat-split-panes-host.is-split-active #chat-split-resizer:hover::before,
+  .chat-split-panes-host.is-split-active #chat-split-resizer:focus-visible::before,
+  .chat-split-panes-host.is-split-active.is-resizing #chat-split-resizer::before {
+    left: 2px;
+    width: 2px;
+    background: var(--steel);
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="left"] #chat-search-nav-bar {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="left"] #chat-stream-stage {
+    grid-column: 1;
+    grid-row: 3;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="left"] #chat-composer-dock {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    grid-column: 1;
+    grid-row: 4;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="left"] #chat-split-stream-stage {
+    grid-column: 3;
+    grid-row: 2 / 5;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="right"] #chat-stream-stage {
+    grid-column: 1;
+    grid-row: 2 / 5;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="right"] #chat-search-nav-bar {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="right"] #chat-split-stream-stage {
+    grid-column: 3;
+    grid-row: 3;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-panes-host.is-split-active[data-split-focus="right"] #chat-composer-dock {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    grid-column: 3;
+    grid-row: 4;
+  }
+
+  .split-pane-head {
+    min-width: 0;
+    height: 30px;
+    background: var(--bg-plate);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .split-pane-head.is-focused {
+    background: var(--bg-canvas);
+    box-shadow: inset 0 2px 0 0 var(--steel);
+  }
+
+  .split-pane-head-inner {
+    height: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px;
+    cursor: pointer;
+  }
+
+  .split-pane-id {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .split-pane-id .prov-glyph,
+  .split-pane-id .prov-glyph .ui-icon {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+
+  .split-pane-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .split-pane-head.is-focused .split-pane-title {
+    color: var(--text-heading);
+    font-weight: 600;
+  }
+
+  .split-pane-draft-mark,
+  .split-pane-draft-mark .ui-icon {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+    color: var(--amber);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .split-pane-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .split-pane-btn {
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color 100ms ease, color 100ms ease;
+  }
+
+  .split-pane-btn:hover {
+    background: var(--tint-2);
+    color: var(--text-heading);
+  }
+
+  .split-pane-btn .ui-icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  #view-chat .chat-split-panes-host.is-split-active .chat-stream,
+  .chat-split-panes-host.is-split-active .chat-stream {
+    padding: 12px 14px 16px;
+  }
+
+  .chat-split-panes-host.is-split-active .chat-composer {
+    padding: 4px 12px 10px;
+  }
+
+  .chat-split-panes-host.is-split-active #chat-composer-dock > .ctx-Popover {
+    width: calc(100% - 24px);
+    margin: 0 auto 6px;
+  }
+}
+
+@media (max-width: 768px) {
+  #btn-split-editor,
+  #btn-more-split-view,
+  .is-split-pane-btn,
+  #split-pane-head-left,
+  #chat-split-resizer,
+  #chat-secondary-col {
+    display: none !important;
+  }
+}
+
+/* END UPGRADE PLAN PHASE 7 UNIT 1 */
 
 
 @media (display-mode: window-controls-overlay) {

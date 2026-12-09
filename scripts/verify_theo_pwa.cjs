@@ -21375,7 +21375,366 @@ async function main() {
           return { staleKept: Boolean(items['p53-stale']), aLen: (items['p53-a']?.text || '').length, clearedOnEmpty: !after['p53-a'] };
         })()`);
         assert.deepStrictEqual(prune53, { staleKept: false, aLen: 32000, clearedOnEmpty: true }, `#53 draft storage must stay bounded: ${JSON.stringify(prune53)}`);
-        console.log('[PASS] Adversarial #53: v144 Unsent drafts per session (switch, return, race guard, own-send clear, failed send back to its session, draft-id migration, new-session box, reload, bounded storage)');
+
+        // 11. Phase 7 Unit 1: Split view (Open to the side, draggable divider, reload + session switch without draft crossing, Phase Strip 1-click split, swap/close & PIN guard)
+        const thr53c = thr53('p53-c', 'Draft Session Gamma');
+        const thr53Plan = {
+          id: 'p53-plan',
+          title: 'Upgrade Master Plan',
+          provider: 'antigravity',
+          status: 'completed',
+          messages: [
+            { id: 'p53-plan-u1', role: 'user', at: now53 - 90000, text: 'Draft upgrade phases' },
+            { id: 'p53-plan-a1', role: 'assistant', at: now53 - 85000, text: 'Phase 1 done. Phase 2 Split view ready.' }
+          ]
+        };
+        const planMeta53 = {
+          sig: 'plan53-v1',
+          label: 'Phase',
+          total: 2,
+          finished: 1,
+          current: null,
+          next: { id: '2', title: 'Split view' },
+          items: [
+            { id: '1', title: 'Setup', st: 'done' },
+            { id: '2', title: 'Split view', st: 'open' }
+          ]
+        };
+        srv.mockStatePayload = {
+          generatedAt: new Date(now53).toISOString(),
+          device: { id: 'host-53', name: 'Build PC', online: true },
+          providers: {
+            antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] }
+          },
+          groups: [],
+          rows: [
+            { id: 'p53-a', title: 'Draft Session Alpha', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 20000 },
+            { id: 'p53-b', title: 'Draft Session Beta', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 30000 },
+            { id: 'p53-c', title: 'Draft Session Gamma', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 35000 },
+            { id: 'p53-plan', title: 'Upgrade Master Plan', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 40000, phasePlan: planMeta53 }
+          ]
+        };
+        srv.mockThreadHandler = (sp) => {
+          const id = sp.get('id');
+          if (id === 'p53-a') return thr53('p53-a', 'Draft Session Alpha');
+          if (id === 'p53-b') return thr53('p53-b', 'Draft Session Beta');
+          if (id === 'p53-c') return thr53c;
+          if (id === 'p53-plan') return thr53Plan;
+          return null;
+        };
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await evalJs(`sessionStorage.removeItem('__theo_test_keep_drafts')`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((bridgeOrigin, snap, tA, tB, tC, tP) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_phase_plan_dismissed_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'p53-a',
+            openEditorTabs: ['p53-a', 'p53-b', 'p53-c', 'p53-plan'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+            state: snap,
+            snapshot: snap,
+            threads: { 'p53-a': tA, 'p53-b': tB, 'p53-c': tC, 'p53-plan': tP },
+            workspacesDetail: {},
+            updatedAt: Date.now()
+          }));
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thr53('p53-a', 'Draft Session Alpha'))}, ${JSON.stringify(thr53('p53-b', 'Draft Session Beta'))}, ${JSON.stringify(thr53c)}, ${JSON.stringify(thr53Plan)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 450));
+        const openSplit53 = await evalJs(`(async () => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-b"]')) await new Promise((r) => setTimeout(r, 40));
+          const tabB = document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-b"]');
+          tabB?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 360, clientY: 60 }));
+          await new Promise((r) => setTimeout(r, 40));
+          const sideMenuBtn = document.querySelector('#ide-context-menu [data-ctx-menu-act="open-to-side"][data-id="p53-b"]');
+          if (!sideMenuBtn) return { missingMenuBtn: true };
+          sideMenuBtn.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const host = document.getElementById('chat-split-panes-host');
+          const res = document.getElementById('chat-split-resizer');
+          const leftEl = document.getElementById('chat-stream');
+          const rightEl = document.getElementById('chat-split-stream');
+          const compEl = document.getElementById('chat-composer-form');
+          const lr = leftEl.getBoundingClientRect();
+          const rr = rightEl.getBoundingClientRect();
+          const dr = res.getBoundingClientRect();
+          const cr = compEl.getBoundingClientRect();
+          const inp = document.getElementById('composer-input');
+          inp.focus();
+          inp.value = 'Split pane draft B';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          document.getElementById('split-pane-head-left').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 80));
+          const leftBound = window.__theoComposerDrafts?.boundKey?.();
+          const leftValAfterFocus = inp.value;
+          inp.value = 'Split pane draft A';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('split-pane-head-right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            splitActive: host?.classList.contains('is-split-active'),
+            focusSide: host?.dataset.splitFocus,
+            leftHasA: leftEl.innerText.includes('Draft Session Alpha'),
+            rightHasB: rightEl.innerText.includes('Draft Session Beta'),
+            sideBySide: lr.right <= dr.left + 1 && dr.right <= rr.left + 1,
+            compOnRight: cr.left >= dr.left - 2,
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            leftBound,
+            leftValAfterFocus,
+            rightRestoredVal: inp.value,
+            rightRestoredBound: window.__theoComposerDrafts?.boundKey?.()
+          };
+        })()`);
+        assert.strictEqual(openSplit53.splitActive, true, `#53 split must activate: ${JSON.stringify(openSplit53)}`);
+        assert.strictEqual(openSplit53.leftHasA && openSplit53.rightHasB, true, `#53 panes must render both sessions: ${JSON.stringify(openSplit53)}`);
+        assert.strictEqual(openSplit53.sideBySide && openSplit53.compOnRight && !openSplit53.overflow, true, `#53 split geometry: ${JSON.stringify(openSplit53)}`);
+        assert.strictEqual(openSplit53.leftBound, 'p53-a', JSON.stringify(openSplit53));
+        assert.strictEqual(openSplit53.leftValAfterFocus, '', '#53 focusing Left must not leak Right draft');
+        assert.strictEqual(openSplit53.rightRestoredVal, 'Split pane draft B', JSON.stringify(openSplit53));
+        assert.strictEqual(openSplit53.rightRestoredBound, 'p53-b', JSON.stringify(openSplit53));
+
+        // Drag divider to ~60%, verify reload preserves split view, ratio, and both drafts with zero crossing
+        const dragSplit53 = await evalJs(`(async () => {
+          const host = document.getElementById('chat-split-panes-host');
+          const res = document.getElementById('chat-split-resizer');
+          const hr = host.getBoundingClientRect();
+          const targetX = hr.left + hr.width * 0.62;
+          res.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: hr.left + hr.width * 0.5, button: 0, pointerId: 1 }));
+          res.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: targetX, button: 0, pointerId: 1 }));
+          res.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: targetX, button: 0, pointerId: 1 }));
+          await new Promise((r) => setTimeout(r, 80));
+          sessionStorage.setItem('__theo_test_keep_drafts', '1');
+          return {
+            pct: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').splitDividerPct || 0,
+            leftW: document.getElementById('chat-stream').getBoundingClientRect().width,
+            rightW: document.getElementById('chat-split-stream').getBoundingClientRect().width
+          };
+        })()`);
+        assert.ok(dragSplit53.pct >= 58 && dragSplit53.leftW > dragSplit53.rightW * 1.25, `#53 divider drag: ${JSON.stringify(dragSplit53)}`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 450));
+        const reloadSplit53 = await evalJs(`(async () => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !document.getElementById('chat-split-panes-host')?.classList.contains('is-split-active')) await new Promise((r) => setTimeout(r, 40));
+          const host = document.getElementById('chat-split-panes-host');
+          const inp = document.getElementById('composer-input');
+          const rightAfterReload = inp.value;
+          const rightBound = window.__theoComposerDrafts?.boundKey?.();
+          document.getElementById('split-pane-head-left').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 80));
+          const leftAfterReload = inp.value;
+          const leftBound = window.__theoComposerDrafts?.boundKey?.();
+          document.getElementById('split-pane-head-right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 60));
+          // Switch Right pane to 3rd session p53-c
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-c"]')?.click();
+          await new Promise((r) => setTimeout(r, 100));
+          const cVal = inp.value;
+          const cBound = window.__theoComposerDrafts?.boundKey?.();
+          const leftStillA = document.getElementById('chat-stream').innerText.includes('Draft Session Alpha');
+          // Clicking p53-a tab focuses Left without duplicating A in both panes
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-a"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const prefsAfterSwitch = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return {
+            splitActive: host?.classList.contains('is-split-active'),
+            pct: prefsAfterSwitch.splitDividerPct,
+            rightAfterReload,
+            rightBound,
+            leftAfterReload,
+            leftBound,
+            cVal,
+            cBound,
+            leftStillA,
+            leftIdAfterTab: prefsAfterSwitch.splitLeftThreadId,
+            rightIdAfterTab: prefsAfterSwitch.splitRightThreadId,
+            focusAfterTab: host?.dataset.splitFocus,
+            leftFinalVal: inp.value
+          };
+        })()`);
+        assert.strictEqual(reloadSplit53.splitActive, true, JSON.stringify(reloadSplit53));
+        assert.ok(reloadSplit53.pct >= 58, JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.rightAfterReload, 'Split pane draft B', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.leftAfterReload, 'Split pane draft A', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.cVal, '', '#53 switching Right pane to C must have empty composer');
+        assert.strictEqual(reloadSplit53.cBound, 'p53-c', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.leftStillA, true, JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.leftIdAfterTab, 'p53-a', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.rightIdAfterTab, 'p53-c', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.focusAfterTab, 'left', JSON.stringify(reloadSplit53));
+        assert.strictEqual(reloadSplit53.leftFinalVal, 'Split pane draft A', JSON.stringify(reloadSplit53));
+
+        // 1-click Phase Strip split + swap + PIN-lock guard + close
+        const planSplit53 = await evalJs(`(async () => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-plan"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          document.querySelector('#split-pane-head-right [data-split-pane-act="close"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const splitBtn = document.querySelector('#composer-plan-strip [data-plan-start-split]');
+          if (!splitBtn) return { missingPlanSplitBtn: true };
+          splitBtn.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const host = document.getElementById('chat-split-panes-host');
+          const splitActiveBeforeClose = Boolean(host?.classList.contains('is-split-active'));
+          const inp = document.getElementById('composer-input');
+          const phaseDraftVal = inp.value;
+          const prefsAfterPlanSplit = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          document.getElementById('split-pane-head-left').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 80));
+          const planPaneVal = inp.value;
+          document.getElementById('split-pane-head-right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 80));
+          const restoredPhaseVal = inp.value;
+          document.querySelector('#split-pane-head-right [data-split-pane-act="swap"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const prefsAfterSwap = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          // PIN-lock guard: swap/close/split actions are blocked while PIN-locked
+          const pinOverlay = document.getElementById('pin-overlay');
+          if (pinOverlay) pinOverlay.hidden = false;
+          document.querySelector('#split-pane-head-left [data-split-pane-act="swap"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const lockedLeft = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').splitLeftThreadId;
+          if (pinOverlay) pinOverlay.hidden = true;
+          document.querySelector('#split-pane-head-left [data-split-pane-act="close"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            splitActive: splitActiveBeforeClose,
+            leftId: prefsAfterPlanSplit.splitLeftThreadId,
+            rightId: prefsAfterPlanSplit.splitRightThreadId,
+            focus: prefsAfterPlanSplit.splitFocusedPane,
+            phaseDraftVal,
+            planPaneVal,
+            restoredPhaseVal,
+            swappedLeft: prefsAfterSwap.splitLeftThreadId,
+            swappedRight: prefsAfterSwap.splitRightThreadId,
+            swappedFocus: prefsAfterSwap.splitFocusedPane,
+            pinBlockedSwap: lockedLeft === prefsAfterSwap.splitLeftThreadId,
+            closedClean: !host?.classList.contains('is-split-active')
+          };
+        })()`);
+        assert.strictEqual(planSplit53.splitActive, true, JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.leftId, 'p53-plan', JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.rightId, '__new__', JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.focus, 'right', JSON.stringify(planSplit53));
+        assert.ok(planSplit53.phaseDraftVal.includes('Commence Phase 2'), JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.planPaneVal, '', JSON.stringify(planSplit53));
+        assert.ok(planSplit53.restoredPhaseVal.includes('Commence Phase 2'), JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.swappedLeft, '__new__', JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.swappedRight, 'p53-plan', JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.swappedFocus, 'left', JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.pinBlockedSwap, true, JSON.stringify(planSplit53));
+        assert.strictEqual(planSplit53.closedClean, true, JSON.stringify(planSplit53));
+
+        // Edge checks: (1) reload within 45s with theo_pinned_nav_v1 preserves split view,
+        // (2) closing focused split tab keeps surviving pane & its draft,
+        // (3) activateEditorTabById (MRU/Cmd+Tab) to unfocused peer keeps split view,
+        // (4) ArrowUp in empty composer when Left focused opens .user-edit-textarea in #chat-stream (Left) only,
+        // (5) narrow desktop (820x900) with Split View + Inspector keeps 0px horizontal overflow.
+        await evalJs(`(async () => {
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-a"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-b"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true }));
+          await new Promise((r) => setTimeout(r, 100));
+          return true;
+        })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 450));
+        const edgeSplit53 = await evalJs(`(async () => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !document.getElementById('chat-split-panes-host')?.classList.contains('is-split-active')) await new Promise((r) => setTimeout(r, 40));
+          const pAfterPinnedReload = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const inp = document.getElementById('composer-input');
+          // Type draft in p53-b (Right), focus p53-a (Left), close p53-a tab
+          inp.focus();
+          inp.value = 'Surviving beta draft';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          document.getElementById('split-pane-head-left')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-a"]')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const pAfterCloseLeft = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const betaDraftKept = inp.value;
+
+          // Seed MRU with p53-b, Alt+Click p53-c to open split (Left = p53-b, Right = p53-c), then Alt+Backquote to MRU-activate p53-b
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-b"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-c"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true }));
+          await new Promise((r) => setTimeout(r, 100));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '\`', code: 'Backquote', altKey: true, bubbles: true, cancelable: true }));
+          document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 100));
+          const pAfterMru = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+
+          // ArrowUp in empty composer when Left (p53-b) is focused opens edit textarea in Left stream only
+          inp.focus();
+          inp.value = '';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 80));
+          const leftEditCnt = document.querySelectorAll('#chat-stream .user-edit-textarea').length;
+          const rightEditCnt = document.querySelectorAll('#chat-split-stream .user-edit-textarea').length;
+          const editTa = document.querySelector('#chat-stream .user-edit-textarea');
+          editTa?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 50));
+          return {
+            reloadSplitOpen: Boolean(pAfterPinnedReload.splitViewOpen),
+            reloadLeft: pAfterPinnedReload.splitLeftThreadId,
+            reloadRight: pAfterPinnedReload.splitRightThreadId,
+            reloadSel: pAfterPinnedReload.selectedThreadId,
+            closeSurvivingSel: pAfterCloseLeft.selectedThreadId,
+            closeSplitOff: !pAfterCloseLeft.splitViewOpen,
+            betaDraftKept,
+            mruSplitOpen: Boolean(pAfterMru.splitViewOpen),
+            mruFocus: pAfterMru.splitFocusedPane,
+            mruSel: pAfterMru.selectedThreadId,
+            leftEditCnt,
+            rightEditCnt
+          };
+        })()`);
+        assert.strictEqual(edgeSplit53.reloadSplitOpen, true, JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.reloadLeft, 'p53-a', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.reloadRight, 'p53-b', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.reloadSel, 'p53-b', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.closeSurvivingSel, 'p53-b', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.closeSplitOff, true, JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.betaDraftKept, 'Surviving beta draft', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.mruSplitOpen, true, JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.mruFocus, 'left', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.mruSel, 'p53-b', JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.leftEditCnt, 1, JSON.stringify(edgeSplit53));
+        assert.strictEqual(edgeSplit53.rightEditCnt, 0, JSON.stringify(edgeSplit53));
+
+        // Narrow desktop (820x900) with Split View + Inspector open keeps 0px overflow & right pane within host
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 820, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await new Promise((r) => setTimeout(r, 120));
+        const narrowSplit53 = await evalJs(`(() => {
+          document.getElementById('btn-toggle-inspector')?.click();
+          const host = document.getElementById('chat-split-panes-host');
+          const rightEl = document.getElementById('chat-split-stream');
+          const hr = host?.getBoundingClientRect();
+          const rr = rightEl?.getBoundingClientRect();
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            rightVisible: Boolean(rr && rr.width > 0),
+            rightWithinHost: Boolean(hr && rr && rr.right <= hr.right + 2)
+          };
+        })()`);
+        assert.strictEqual(narrowSplit53.overflow, false, JSON.stringify(narrowSplit53));
+        assert.strictEqual(narrowSplit53.rightVisible && narrowSplit53.rightWithinHost, true, JSON.stringify(narrowSplit53));
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+        console.log('[PASS] Adversarial #53: v144 Unsent drafts per session & Phase 7 Unit 1 Split view (open-to-side, divider drag + reload, session switch without draft crossing, Phase Strip 1-click split, swap/close, PIN/pinnedNav/close-tab/MRU/ArrowUp/narrow guards)');
       } finally {
         srv.mockStatePayload = null;
         srv.mockThreadHandler = null;
@@ -26114,16 +26473,17 @@ async function main() {
         },
         liveStreamsByThreadId: new Map(),
         pendingThreadRequests: new Map(),
-        streamDomTargetTid: '',
+        streamDomPendingTids: new Set(),
         streamDomRafId: 0,
         fetchThreadDetail: async () => {
           draftFetchCount67 += 1;
           return { title: 'Session', messages: [] };
         },
         requestAnimationFrame: () => 1,
-        patchLiveStreamingDom: () => {},
+        flushLiveStreamingDomPatches: () => {},
         Date,
         Map,
+        Set,
         Array,
         String,
         Number,

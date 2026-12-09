@@ -2,6 +2,30 @@
   'use strict';
 
   window.__theoRegisterModule('chat', (S) => {
+  const splitPaneStates = {
+    left: {
+      side: 'left',
+      lastRenderedThreadId: '',
+      lastRenderedMsgCount: 0,
+      hasUnseenOffscreenStream: false,
+      scrollRafId: 0,
+      copyTurns: new Map(),
+      copyPrompts: new Map(),
+      editTurns: new Map(),
+      groupingStarts: new Map()
+    },
+    right: {
+      side: 'right',
+      lastRenderedThreadId: '',
+      lastRenderedMsgCount: 0,
+      hasUnseenOffscreenStream: false,
+      scrollRafId: 0,
+      copyTurns: new Map(),
+      copyPrompts: new Map(),
+      editTurns: new Map(),
+      groupingStarts: new Map()
+    }
+  };
   let lastRenderedThreadId = '';
   let lastRenderedMsgCount = 0;
   const stepKindFilterByTurnKey = new Map();
@@ -10,6 +34,14 @@
   const editableUserTurnByKey = new Map();
   // Grouping buttons, rebuilt by every chat render: button key -> { sourceId, provider, session }.
   const groupingStartByKey = new Map();
+  const directSinglePaneActionMaps = {
+    copyTurns: copyableTurnTextByKey,
+    copyPrompts: copyableUserPromptByKey,
+    editTurns: editableUserTurnByKey,
+    groupingStarts: groupingStartByKey
+  };
+  let splitHostListenersBound = false;
+  let lastSyncedSplitActive = null;
   const inFlightEditThreadIds = new Set();
   let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
@@ -79,16 +111,111 @@
     return ms > 0 ? S.timeAgo(ms) : '';
   }
 
-  function refreshVisibleTurnTimestamps() {
-    const streamEl = S.$('chat-stream');
-    if (!streamEl || S.prefs.activeTab !== 'chat') return;
-    streamEl.querySelectorAll('.turn-foot-time[data-turn-ts]').forEach((el) => {
-      const ms = Number(el.getAttribute('data-turn-ts') || 0);
-      if (ms > 0) {
-        const nextLbl = S.timeAgo(ms);
-        if (el.textContent !== nextLbl) el.textContent = nextLbl;
+  function getSplitPaneState(side = 'left') {
+    return side === 'right' ? splitPaneStates.right : splitPaneStates.left;
+  }
+
+  function clearPaneActionMaps(paneState) {
+    paneState.copyTurns.clear();
+    paneState.copyPrompts.clear();
+    paneState.editTurns.clear();
+    paneState.groupingStarts.clear();
+  }
+
+  function syncUnionTurnMaps() {
+    const activeOrder = isSplitViewLayoutActive()
+      ? [splitPaneStates.left, splitPaneStates.right]
+      : [splitPaneStates.left];
+    copyableTurnTextByKey.clear();
+    copyableUserPromptByKey.clear();
+    editableUserTurnByKey.clear();
+    groupingStartByKey.clear();
+    for (const ps of activeOrder) {
+      for (const [k, v] of ps.copyTurns) copyableTurnTextByKey.set(k, v);
+      for (const [k, v] of ps.copyPrompts) copyableUserPromptByKey.set(k, v);
+      for (const [k, v] of ps.editTurns) editableUserTurnByKey.set(k, v);
+      for (const [k, v] of ps.groupingStarts) groupingStartByKey.set(k, v);
+    }
+  }
+
+  function paneSideForTarget(target) {
+    const el = target && typeof target.closest === 'function' ? target.closest('[data-split-pane]') : null;
+    if (el && el.dataset.splitPane === 'right') return 'right';
+    return 'left';
+  }
+
+  function isSplitViewportWideEnough() {
+    return typeof window === 'undefined' || window.innerWidth >= 769;
+  }
+
+  function isSplitViewLayoutActive() {
+    return Boolean(S.prefs?.splitViewOpen && !S.isInboxActive?.() && isSplitViewportWideEnough());
+  }
+
+  function getFocusedSplitPaneSide() {
+    if (!S.prefs?.splitViewOpen) return 'left';
+    return S.prefs.splitFocusedPane === 'right' ? 'right' : 'left';
+  }
+
+  function currentActiveThreadToken() {
+    return S.isNewSessionMode?.() ? '__new__' : String(S.prefs?.selectedThreadId || '__home__').trim() || '__home__';
+  }
+
+  function getSplitPaneThreadId(side = 'left') {
+    if (!S.prefs?.splitViewOpen) {
+      return side === 'left' ? currentActiveThreadToken() : '';
+    }
+    return side === 'right'
+      ? String(S.prefs.splitRightThreadId || '').trim()
+      : String(S.prefs.splitLeftThreadId || '').trim();
+  }
+
+  function isThreadVisibleInChat(tid) {
+    const clean = String(tid || '').trim();
+    if (!clean) return false;
+    if (S.prefs?.selectedThreadId === clean) return true;
+    if (!isSplitViewLayoutActive()) return false;
+    return S.prefs.splitLeftThreadId === clean || S.prefs.splitRightThreadId === clean;
+  }
+
+  function getChatStreamContainersForThread(tid) {
+    const clean = String(tid || '').trim();
+    const out = [];
+    if (!clean) return out;
+    const leftEl = S.$('chat-stream');
+    if (isSplitViewLayoutActive()) {
+      if (leftEl && getSplitPaneThreadId('left') === clean) {
+        out.push({ pane: 'left', streamEl: leftEl });
       }
-    });
+      const rightEl = S.$('chat-split-stream');
+      if (rightEl && getSplitPaneThreadId('right') === clean) {
+        out.push({ pane: 'right', streamEl: rightEl });
+      }
+    } else if (leftEl && S.prefs?.selectedThreadId === clean && !S.isNewSessionMode?.()) {
+      out.push({ pane: 'left', streamEl: leftEl });
+    }
+    return out;
+  }
+
+  function getFocusedChatStreamEl() {
+    if (isSplitViewLayoutActive() && getFocusedSplitPaneSide() === 'right') {
+      return S.$('chat-split-stream') || S.$('chat-stream');
+    }
+    return S.$('chat-stream');
+  }
+
+  function refreshVisibleTurnTimestamps() {
+    if (S.prefs.activeTab !== 'chat') return;
+    const streams = [S.$('chat-stream'), isSplitViewLayoutActive() ? S.$('chat-split-stream') : null].filter(Boolean);
+    for (const streamEl of streams) {
+      streamEl.querySelectorAll('.turn-foot-time[data-turn-ts]').forEach((el) => {
+        const ms = Number(el.getAttribute('data-turn-ts') || 0);
+        if (ms > 0) {
+          const nextLbl = S.timeAgo(ms);
+          if (el.textContent !== nextLbl) el.textContent = nextLbl;
+        }
+      });
+    }
   }
 
   function getChatStreamDistFromBottom(streamEl) {
@@ -96,14 +223,22 @@
     return Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
   }
 
-  function syncChatJumpToBottomUi() {
-    const btn = S.$('btn-chat-jump-bottom');
-    const dot = S.$('chat-jump-live-dot');
-    const lbl = S.$('chat-jump-label');
-    const streamEl = S.$('chat-stream');
+  function syncChatJumpToBottomUi(pane = 'left') {
+    const side = pane === 'right' ? 'right' : 'left';
+    const isRight = side === 'right';
+    const btn = S.$(isRight ? 'btn-split-jump-bottom' : 'btn-chat-jump-bottom');
+    const dot = S.$(isRight ? 'split-jump-live-dot' : 'chat-jump-live-dot');
+    const lbl = S.$(isRight ? 'split-jump-label' : 'chat-jump-label');
+    const streamEl = S.$(isRight ? 'chat-split-stream' : 'chat-stream');
+    const ps = getSplitPaneState(side);
     if (!btn || !streamEl) return;
-    if (S.isNewSessionMode() || S.prefs.activeTab !== 'chat') {
-      hasUnseenOffscreenStream = false;
+    const paneTid = getSplitPaneThreadId(side);
+    const hiddenByMode = isRight
+      ? !isSplitViewLayoutActive() || paneTid === '__new__' || S.prefs.activeTab !== 'chat'
+      : (isSplitViewLayoutActive() ? paneTid === '__new__' : S.isNewSessionMode()) || S.prefs.activeTab !== 'chat';
+    if (hiddenByMode) {
+      ps.hasUnseenOffscreenStream = false;
+      if (!isRight) hasUnseenOffscreenStream = false;
       btn.hidden = true;
       btn.classList.remove('has-unseen-stream', 'is-live-pill');
       if (dot) dot.hidden = true;
@@ -113,7 +248,8 @@
     }
     const dist = getChatStreamDistFromBottom(streamEl);
     if (dist <= CHAT_JUMP_BOTTOM_THRESHOLD_PX) {
-      hasUnseenOffscreenStream = false;
+      ps.hasUnseenOffscreenStream = false;
+      if (!isRight) hasUnseenOffscreenStream = false;
       btn.hidden = true;
       btn.classList.remove('has-unseen-stream', 'is-live-pill');
       if (dot) dot.hidden = true;
@@ -121,41 +257,51 @@
       S.reconcileIdeMicroTip?.();
       return;
     }
-    const showLivePill = Boolean(hasUnseenOffscreenStream);
+    const unseen = Boolean(ps.hasUnseenOffscreenStream);
     btn.hidden = false;
-    btn.classList.toggle('has-unseen-stream', hasUnseenOffscreenStream);
-    btn.classList.toggle('is-live-pill', showLivePill);
-    if (dot) dot.hidden = !hasUnseenOffscreenStream;
-    if (lbl) lbl.hidden = !showLivePill;
+    btn.classList.toggle('has-unseen-stream', unseen);
+    btn.classList.toggle('is-live-pill', unseen);
+    if (dot) dot.hidden = !unseen;
+    if (lbl) lbl.hidden = !unseen;
     btn.setAttribute(
       'data-micro-tip',
-      hasUnseenOffscreenStream ? 'New streaming output below' : showLivePill ? 'Jump to latest' : 'Jump to bottom'
+      unseen ? 'New streaming output below' : 'Jump to bottom'
     );
     btn.setAttribute(
       'aria-label',
-      hasUnseenOffscreenStream ? 'Jump to latest (new streaming output)' : showLivePill ? 'Jump to latest' : 'Jump to bottom'
+      unseen ? 'Jump to latest (new streaming output)' : 'Jump to bottom'
     );
   }
 
-  function markOffscreenStreamActivity(activeBool) {
-    hasUnseenOffscreenStream = Boolean(activeBool);
-    syncChatJumpToBottomUi();
+  function markOffscreenStreamActivity(activeBool, pane = 'left') {
+    const side = pane === 'right' ? 'right' : 'left';
+    const ps = getSplitPaneState(side);
+    ps.hasUnseenOffscreenStream = Boolean(activeBool);
+    if (side === 'left') hasUnseenOffscreenStream = Boolean(activeBool);
+    syncChatJumpToBottomUi(side);
   }
 
-  function onChatStreamScroll() {
-    if (chatScrollRafId) return;
-    chatScrollRafId = requestAnimationFrame(() => {
-      chatScrollRafId = 0;
-      syncChatJumpToBottomUi();
+  function onChatStreamScroll(pane = 'left') {
+    const side = pane === 'right' ? 'right' : 'left';
+    const ps = getSplitPaneState(side);
+    if (ps.scrollRafId) return;
+    ps.scrollRafId = requestAnimationFrame(() => {
+      ps.scrollRafId = 0;
+      if (side === 'left') chatScrollRafId = 0;
+      syncChatJumpToBottomUi(side);
     });
+    if (side === 'left') chatScrollRafId = ps.scrollRafId;
   }
 
-  function jumpChatStreamToBottom() {
-    const streamEl = S.$('chat-stream');
+  function jumpChatStreamToBottom(pane = 'left') {
+    const side = pane === 'right' ? 'right' : 'left';
+    const ps = getSplitPaneState(side);
+    const streamEl = S.$(side === 'right' ? 'chat-split-stream' : 'chat-stream');
     if (!streamEl) return;
-    hasUnseenOffscreenStream = false;
+    ps.hasUnseenOffscreenStream = false;
+    if (side === 'left') hasUnseenOffscreenStream = false;
     streamEl.scrollTop = streamEl.scrollHeight;
-    syncChatJumpToBottomUi();
+    syncChatJumpToBottomUi(side);
   }
 
   function unwrapSingleCodeCopyText(raw) {
@@ -3709,10 +3855,674 @@
     return true;
   }
 
+  function renderSplitPaneHeadHtml(side, meta) {
+    if (!meta) return '';
+    const focused = getFocusedSplitPaneSide() === side;
+    const tid = meta.tid || '';
+    const isNew = Boolean(meta.isNewDraft);
+    const isHome = Boolean(meta.isHomeSelected);
+    const provKey = meta.provKey === 'claude' ? 'claude' : 'antigravity';
+    const iconHtml = isHome
+      ? S.UI_ICONS.home
+      : S.PROVIDER_ICONS[provKey] || '';
+    const titleText = isNew
+      ? String(meta.activeRow?.title || 'New Session')
+      : isHome
+        ? 'Home'
+        : String(meta.activeRow?.title || 'Untitled Session');
+    const isWorking = Boolean(!isNew && !isHome && tid && isSessionActivelyRunning(tid));
+    const qCnt = !isNew && !isHome && meta.matchedRow
+      ? Number(meta.matchedRow.pendingQuestionCount || (meta.matchedRow.status === 'waiting' ? 1 : 0))
+      : 0;
+    const dotCls = isWorking ? 'working' : qCnt > 0 ? 'waiting' : meta.matchedRow?.unread ? 'unread' : '';
+    const hasDraft = Boolean(
+      !isHome &&
+      (isNew
+        ? S.sessionHasComposerDraft?.('__new__')
+        : tid && S.sessionHasComposerDraft?.(tid))
+    );
+    const draftHtml = hasDraft
+      ? `<span class="split-pane-draft-mark" aria-hidden="true">${S.UI_ICONS.pencil}</span>`
+      : '';
+    return `<div class="split-pane-head-inner${focused ? ' is-focused' : ''}">` +
+      `<div class="split-pane-id">` +
+        `<span class="prov-glyph">${iconHtml}</span>` +
+        `${dotCls ? `<span class="ide-dot ${dotCls}" aria-hidden="true"></span>` : ''}` +
+        `<span class="split-pane-title">${S.esc(titleText)}</span>` +
+        `${draftHtml}` +
+      `</div>` +
+      `<div class="split-pane-actions">` +
+        `<button type="button" class="split-pane-btn" data-split-pane-act="swap" data-micro-tip="Swap panes" aria-label="Swap left and right panes">${S.UI_ICONS.swap}</button>` +
+        `<button type="button" class="split-pane-btn" data-split-pane-act="close" data-pane="${side}" data-micro-tip="Close pane" aria-label="Close ${side} pane">${S.UI_ICONS.close}</button>` +
+      `</div>` +
+    `</div>`;
+  }
+
+  function applySplitDividerPctCss(pctValue) {
+    const host = S.$('chat-split-panes-host');
+    if (!host) return;
+    const pct = Math.min(72, Math.max(28, Number(pctValue) || 50));
+    host.style.setProperty('--split-left-fr', `${pct.toFixed(1)}fr`);
+    host.style.setProperty('--split-right-fr', `${(100 - pct).toFixed(1)}fr`);
+    const resizer = S.$('chat-split-resizer');
+    if (resizer) resizer.setAttribute('aria-valuenow', String(Math.round(pct)));
+  }
+
+  function bindSplitViewHostListeners() {
+    if (splitHostListenersBound || typeof document === 'undefined') return;
+    const host = S.$('chat-split-panes-host');
+    if (!host) return;
+    splitHostListenersBound = true;
+    if (host.dataset.splitBound === '1') return;
+    host.dataset.splitBound = '1';
+
+    host.addEventListener('pointerdown', (ev) => {
+      if (!isSplitViewLayoutActive() || S.isPinLocked?.()) return;
+      if (ev.target?.closest?.('#chat-split-resizer, [data-split-pane-act], #chat-composer-dock')) return;
+      if (!ev.target?.closest?.('.split-pane-head')) return;
+      const paneEl = ev.target?.closest?.('[data-split-pane]');
+      const side = paneEl?.dataset?.splitPane;
+      if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
+        focusSplitPane(side);
+      }
+    }, true);
+
+    host.addEventListener('focusin', (ev) => {
+      if (!isSplitViewLayoutActive() || S.isPinLocked?.()) return;
+      if (ev.target?.closest?.('#chat-split-resizer, [data-split-pane-act], #chat-composer-dock')) return;
+      const paneEl = ev.target?.closest?.('[data-split-pane]');
+      const side = paneEl?.dataset?.splitPane;
+      if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
+        focusSplitPane(side);
+      }
+    });
+
+    host.addEventListener('click', (ev) => {
+      const actBtn = ev.target?.closest?.('[data-split-pane-act]');
+      if (actBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (S.isPinLocked?.()) return;
+        const act = actBtn.dataset.splitPaneAct;
+        if (act === 'swap') {
+          swapSplitPanes();
+        } else if (act === 'close') {
+          closeSplitPane(actBtn.dataset.pane || 'right');
+        }
+        return;
+      }
+      if (!isSplitViewLayoutActive() || S.isPinLocked?.() || ev.defaultPrevented) return;
+      if (ev.target?.closest?.('#chat-split-resizer, #chat-composer-dock, .split-pane-head')) return;
+      if (String(window.getSelection?.()?.toString() || '').trim()) return;
+      const paneEl = ev.target?.closest?.('[data-split-pane]');
+      const side = paneEl?.dataset?.splitPane;
+      if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
+        focusSplitPane(side);
+      }
+    });
+
+    const resizer = S.$('chat-split-resizer');
+    if (resizer && resizer.dataset.resizeBound !== '1') {
+      resizer.dataset.resizeBound = '1';
+      let dragging = false;
+      const commitPct = (pctVal, save = false) => {
+        const clamped = Math.min(72, Math.max(28, Math.round(pctVal * 10) / 10));
+        S.prefs.splitDividerPct = clamped;
+        applySplitDividerPctCss(clamped);
+        if (save) S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      };
+      resizer.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 || S.isPinLocked?.() || !isSplitViewLayoutActive()) return;
+        ev.preventDefault();
+        dragging = true;
+        host.classList.add('is-resizing');
+        try {
+          resizer.setPointerCapture?.(ev.pointerId);
+        } catch {}
+      });
+      resizer.addEventListener('pointermove', (ev) => {
+        if (!dragging) return;
+        const rect = host.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return;
+        const nextPct = ((ev.clientX - rect.left) / rect.width) * 100;
+        commitPct(nextPct, false);
+      });
+      const stopDrag = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        host.classList.remove('is-resizing');
+        try {
+          if (resizer.hasPointerCapture?.(ev.pointerId)) resizer.releasePointerCapture(ev.pointerId);
+        } catch {}
+        const rect = host.getBoundingClientRect();
+        if (rect && rect.width > 0 && Number.isFinite(ev.clientX) && ev.clientX > 0) {
+          const nextPct = ((ev.clientX - rect.left) / rect.width) * 100;
+          commitPct(nextPct, true);
+        } else {
+          commitPct(S.prefs.splitDividerPct || 50, true);
+        }
+      };
+      resizer.addEventListener('pointerup', stopDrag);
+      resizer.addEventListener('pointercancel', stopDrag);
+      resizer.addEventListener('dblclick', (ev) => {
+        if (S.isPinLocked?.() || !isSplitViewLayoutActive()) return;
+        ev.preventDefault();
+        commitPct(50, true);
+      });
+      resizer.addEventListener('keydown', (ev) => {
+        if (S.isPinLocked?.() || !isSplitViewLayoutActive()) return;
+        const cur = Number(S.prefs.splitDividerPct) || 50;
+        if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          commitPct(cur - 2, true);
+        } else if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          commitPct(cur + 2, true);
+        } else if (ev.key === 'Home') {
+          ev.preventDefault();
+          commitPct(50, true);
+        }
+      });
+    }
+  }
+
+  function syncSplitViewLayoutDom(leftMeta = null, rightMeta = null) {
+    bindSplitViewHostListeners();
+    const splitActive = isSplitViewLayoutActive();
+    if (!splitActive && lastSyncedSplitActive === false) return;
+    lastSyncedSplitActive = splitActive;
+    const host = S.$('chat-split-panes-host');
+    const headLeft = S.$('split-pane-head-left');
+    const headRight = S.$('split-pane-head-right');
+    const resizer = S.$('chat-split-resizer');
+    const secCol = S.$('chat-secondary-col');
+    const focusedSide = splitActive ? getFocusedSplitPaneSide() : 'left';
+    if (host) {
+      host.classList.toggle('is-split-active', splitActive);
+      if (host.dataset.splitFocus !== focusedSide) host.dataset.splitFocus = focusedSide;
+      if (splitActive) applySplitDividerPctCss(S.prefs.splitDividerPct || 50);
+    }
+    if (headLeft) headLeft.hidden = !splitActive;
+    if (resizer) resizer.hidden = !splitActive;
+    if (secCol) secCol.hidden = !splitActive;
+
+    const topBtn = S.$('btn-split-editor');
+    if (topBtn) {
+      topBtn.classList.toggle('active', splitActive);
+      topBtn.setAttribute('aria-pressed', splitActive ? 'true' : 'false');
+      const tip = splitActive ? 'Close split pane' : 'Split editor right';
+      topBtn.setAttribute('data-micro-tip', tip);
+      topBtn.setAttribute('aria-label', tip);
+    }
+    const moreSplitLbl = S.$('btn-more-split-view-label');
+    if (moreSplitLbl) moreSplitLbl.textContent = splitActive ? 'Close Split Pane' : 'Split Editor Right';
+    const moreSplitSt = S.$('chat-more-split-view-state');
+    if (moreSplitSt) moreSplitSt.textContent = splitActive ? 'On' : 'Off';
+
+    if (splitActive && S.domPatch?.setHtml) {
+      if (headLeft && leftMeta) {
+        headLeft.classList.toggle('is-focused', focusedSide === 'left');
+        S.domPatch.setHtml(headLeft, renderSplitPaneHeadHtml('left', leftMeta));
+      }
+      if (headRight && rightMeta) {
+        headRight.classList.toggle('is-focused', focusedSide === 'right');
+        S.domPatch.setHtml(headRight, renderSplitPaneHeadHtml('right', rightMeta));
+      }
+    }
+  }
+
+  function reconcileSplitViewPrefs(rows = []) {
+    if (!S.prefs?.splitViewOpen) return false;
+    const activeToken = currentActiveThreadToken();
+    const isUsableSplitId = (id) => {
+      const clean = String(id || '').trim();
+      if (!clean) return false;
+      if (clean === '__new__' || clean === '__home__') return true;
+      if (clean.startsWith('draft-new-')) return Boolean(S.threadsCache[clean]);
+      if (rows.length === 0) return true;
+      const row = rows.find((r) => r && r.id === clean);
+      if (row) return !row.archived;
+      return Boolean(S.threadsCache[clean] || (S.pinnedNavThreadId === clean && Date.now() < S.pinnedNavUntil) || clean === activeToken);
+    };
+    let left = isUsableSplitId(S.prefs.splitLeftThreadId) ? S.prefs.splitLeftThreadId : '';
+    let right = isUsableSplitId(S.prefs.splitRightThreadId) ? S.prefs.splitRightThreadId : '';
+    let focus = S.prefs.splitFocusedPane === 'right' ? 'right' : 'left';
+    let changed = false;
+    if (focus === 'right' && right !== activeToken) {
+      right = activeToken;
+      changed = true;
+    } else if (focus === 'left' && left !== activeToken) {
+      left = activeToken;
+      changed = true;
+    }
+    if (!left || !right || left === right) {
+      S.prefs.splitViewOpen = false;
+      S.prefs.splitLeftThreadId = '';
+      S.prefs.splitRightThreadId = '';
+      S.prefs.splitFocusedPane = 'left';
+      S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      return true;
+    }
+    if (S.prefs.splitLeftThreadId !== left || S.prefs.splitRightThreadId !== right || S.prefs.splitFocusedPane !== focus) {
+      S.prefs.splitLeftThreadId = left;
+      S.prefs.splitRightThreadId = right;
+      S.prefs.splitFocusedPane = focus;
+      S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      return true;
+    }
+    return changed;
+  }
+
+  function noteSplitActiveThreadSelected(tid) {
+    if (!S.prefs?.splitViewOpen) return false;
+    const clean = String(tid || '').trim() || '__home__';
+    if (S.prefs.splitLeftThreadId === clean) {
+      S.prefs.splitFocusedPane = 'left';
+    } else if (S.prefs.splitRightThreadId === clean) {
+      S.prefs.splitFocusedPane = 'right';
+    } else if (getFocusedSplitPaneSide() === 'right') {
+      S.prefs.splitRightThreadId = clean;
+    } else {
+      S.prefs.splitLeftThreadId = clean;
+    }
+    return true;
+  }
+
+  function noteSplitEnteredNewSessionMode(nextMode, _opts = {}) {
+    if (!S.prefs?.splitViewOpen) return false;
+    S.prefs.splitNewPaneMode = nextMode;
+    const focus = getFocusedSplitPaneSide();
+    const otherSide = focus === 'right' ? 'left' : 'right';
+    const otherId = otherSide === 'right' ? S.prefs.splitRightThreadId : S.prefs.splitLeftThreadId;
+    if (otherId === '__new__') {
+      S.prefs.splitFocusedPane = otherSide;
+    } else if (focus === 'right') {
+      S.prefs.splitRightThreadId = '__new__';
+    } else {
+      S.prefs.splitLeftThreadId = '__new__';
+    }
+    S.clearPinnedNav?.();
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    return true;
+  }
+
+  function noteSplitExitedNewSessionMode(candidateId) {
+    if (!S.prefs?.splitViewOpen) return false;
+    const clean = String(candidateId || '').trim();
+    const hasNewLeft = S.prefs.splitLeftThreadId === '__new__';
+    const hasNewRight = S.prefs.splitRightThreadId === '__new__';
+    if (!hasNewLeft && !hasNewRight) return false;
+    const newSide = hasNewRight ? 'right' : 'left';
+    const otherId = newSide === 'right' ? S.prefs.splitLeftThreadId : S.prefs.splitRightThreadId;
+    if (!clean || clean === otherId) {
+      S.prefs.splitViewOpen = false;
+      S.prefs.splitLeftThreadId = '';
+      S.prefs.splitRightThreadId = '';
+      S.prefs.splitFocusedPane = 'left';
+      return true;
+    }
+    if (newSide === 'right') S.prefs.splitRightThreadId = clean;
+    else S.prefs.splitLeftThreadId = clean;
+    S.prefs.splitFocusedPane = newSide;
+    return true;
+  }
+
+  function replaceSplitPaneThreadId(fromId, toId) {
+    if (!S.prefs?.splitViewOpen || !fromId || !toId) return false;
+    let changed = false;
+    if (S.prefs.splitLeftThreadId === fromId) {
+      S.prefs.splitLeftThreadId = toId;
+      changed = true;
+    }
+    if (S.prefs.splitRightThreadId === fromId) {
+      S.prefs.splitRightThreadId = toId;
+      changed = true;
+    }
+    if (changed) S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    return changed;
+  }
+
+  function handleSplitMemberRemoved(removedSet) {
+    if (!S.prefs?.splitViewOpen || !removedSet || !removedSet.size) return false;
+    const leftRm = S.prefs.splitLeftThreadId && removedSet.has(S.prefs.splitLeftThreadId);
+    const rightRm = S.prefs.splitRightThreadId && removedSet.has(S.prefs.splitRightThreadId);
+    if (!leftRm && !rightRm) return false;
+    if (leftRm && rightRm) {
+      S.prefs.splitViewOpen = false;
+      S.prefs.splitLeftThreadId = '';
+      S.prefs.splitRightThreadId = '';
+      S.prefs.splitFocusedPane = 'left';
+      S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      return true;
+    }
+    const keepSide = leftRm ? 'right' : 'left';
+    const keepId = keepSide === 'right' ? S.prefs.splitRightThreadId : S.prefs.splitLeftThreadId;
+    if (getFocusedSplitPaneSide() !== keepSide && keepId) {
+      focusSplitPane(keepSide, { skipRender: true });
+    } else if (keepId === '__new__' || keepId === '__home__') {
+      S.clearPinnedNav?.();
+    } else if (keepId) {
+      const kRow = (S.appState?.rows || []).find((r) => r && r.id === keepId);
+      S.setPinnedNav?.({ threadId: keepId, provider: kRow?.provider || '', durationMs: 45000 });
+    }
+    S.prefs.splitViewOpen = false;
+    S.prefs.splitLeftThreadId = '';
+    S.prefs.splitRightThreadId = '';
+    S.prefs.splitFocusedPane = 'left';
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncSplitViewLayoutDom(null, null);
+    return true;
+  }
+
+  let splitNewPaneMeta = { parentId: '', groupId: '', modelOverride: null };
+
+  function saveCurrentSplitNewPaneMeta() {
+    if (!S.isNewSessionMode?.()) return;
+    S.prefs.splitNewPaneMode = S.prefs.composerMode;
+    splitNewPaneMeta = {
+      parentId: String(S.prefs.newSessionParentId || '').trim(),
+      groupId: String(S.prefs.newSessionGroupId || '').trim(),
+      modelOverride: S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null
+    };
+    if (splitNewPaneMeta.parentId || splitNewPaneMeta.groupId || splitNewPaneMeta.modelOverride) {
+      newDraftSavedLink = { ...newDraftSavedLink, ...splitNewPaneMeta };
+    }
+  }
+
+  function applySplitTargetSelectionPrefs(targetTid) {
+    const clean = String(targetTid || '').trim() || '__home__';
+    if (clean === '__new__') {
+      const savedLink = getSavedNewDraftLinkMeta();
+      const restoredMode =
+        S.prefs.splitNewPaneMode ||
+        (S.hasSignedInProviderRemote?.('antigravity') === false ? 'new-claude' : 'new-antigravity');
+      S.prefs.composerMode = restoredMode;
+      S.prefs.selectedThreadId = '__new__';
+      S.prefs.newSessionParentId = savedLink?.parentId || splitNewPaneMeta.parentId || '';
+      S.prefs.newSessionGroupId = savedLink?.groupId || splitNewPaneMeta.groupId || '';
+      const modOv = savedLink?.modelOverride || splitNewPaneMeta.modelOverride;
+      S.newDraftModelOverride = modOv ? { ...modOv } : null;
+      S.clearPinnedNav?.();
+    } else if (clean === '__home__') {
+      S.prefs.composerMode = 'reply';
+      S.prefs.selectedThreadId = '__home__';
+      S.prefs.newSessionParentId = '';
+      S.prefs.newSessionGroupId = '';
+      S.newDraftModelOverride = null;
+      S.clearPinnedNav?.();
+    } else {
+      S.prefs.composerMode = 'reply';
+      S.prefs.selectedThreadId = clean;
+      S.prefs.lastReplyThreadId = clean;
+      S.prefs.newSessionParentId = '';
+      S.prefs.newSessionGroupId = '';
+      S.newDraftModelOverride = null;
+      const pRow = (S.appState?.rows || []).find((r) => r && r.id === clean);
+      S.setPinnedNav?.({ threadId: clean, provider: pRow?.provider || '', durationMs: 45000 });
+      S.ensureEditorTabOpen?.(clean);
+      S.markNotificationsCheckedForSession?.(clean);
+    }
+  }
+
+  function focusSplitPane(side = 'left', opts = {}) {
+    if (S.isPinLocked?.() || !S.prefs?.splitViewOpen) return false;
+    const nextSide = side === 'right' ? 'right' : 'left';
+    const targetTid = nextSide === 'right' ? S.prefs.splitRightThreadId : S.prefs.splitLeftThreadId;
+    if (!targetTid) return false;
+    flushComposerDraftSave();
+    saveCurrentSplitNewPaneMeta();
+    S.prefs.splitFocusedPane = nextSide;
+    applySplitTargetSelectionPrefs(targetTid);
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncComposerDraftBinding();
+    S.updateComposerModePills?.();
+    if (targetTid !== '__new__' && targetTid !== '__home__') {
+      S.recordFreqUsage?.('threads', targetTid);
+      const tRow = (S.appState?.rows || []).find((r) => r && r.id === targetTid);
+      if (!S.threadsCache[targetTid]) S.fetchThreadDetail?.(targetTid, tRow?.provider || '').catch(() => {});
+    }
+    if (!opts.skipRender) {
+      renderChatView(false);
+      S.renderIdeSidebar?.();
+    }
+    return true;
+  }
+
+  function focusSplitPaneForThread(tid) {
+    if (!isSplitViewLayoutActive()) return false;
+    if (S.prefs.splitLeftThreadId === tid) return focusSplitPane('left');
+    if (S.prefs.splitRightThreadId === tid) return focusSplitPane('right');
+    return false;
+  }
+
+  function pickDefaultSplitPeerThread(excludeId) {
+    const cleanEx = String(excludeId || '').trim();
+    const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
+    const isUsable = (id) => {
+      const c = String(id || '').trim();
+      if (!c || c === cleanEx || c === '__new__' || c === '__home__') return false;
+      const r = rows.find((x) => x && x.id === c);
+      return Boolean(r || S.threadsCache[c]);
+    };
+    const mru = Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : [];
+    const tabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
+    const pick =
+      mru.find(isUsable) ||
+      tabs.find(isUsable) ||
+      rows.find((r) => r && r.id !== cleanEx && r.open)?.id ||
+      rows.find((r) => r && r.id !== cleanEx)?.id ||
+      '__new__';
+    return pick;
+  }
+
+  function openSessionToSide(targetId, opts = {}) {
+    if (S.isPinLocked?.()) return false;
+    const rawTarget = String(targetId || '').trim();
+    if (!rawTarget) return false;
+    flushComposerDraftSave();
+    saveCurrentSplitNewPaneMeta();
+    S.prefs.splitWatchOpen = false;
+    S.deactivateInbox?.();
+    const curToken = currentActiveThreadToken();
+    let leftId = String(opts.leftThreadId || '').trim();
+    let rightId = rawTarget;
+    if (!leftId) {
+      if (S.prefs.splitViewOpen) {
+        if (S.prefs.splitLeftThreadId === rightId) {
+          focusSplitPane('left');
+          return true;
+        }
+        if (S.prefs.splitRightThreadId === rightId) {
+          focusSplitPane('right');
+          return true;
+        }
+        leftId = S.prefs.splitLeftThreadId || curToken;
+      } else if (curToken === rightId) {
+        leftId = curToken;
+        rightId = pickDefaultSplitPeerThread(leftId);
+      } else {
+        leftId = curToken;
+      }
+    }
+    if (!leftId || leftId === rightId) {
+      rightId = pickDefaultSplitPeerThread(leftId || rightId);
+    }
+    if (leftId !== '__new__' && leftId !== '__home__') S.ensureEditorTabOpen?.(leftId);
+    if (rightId !== '__new__' && rightId !== '__home__') S.ensureEditorTabOpen?.(rightId);
+    S.prefs.splitViewOpen = true;
+    S.prefs.splitLeftThreadId = leftId;
+    S.prefs.splitRightThreadId = rightId;
+    S.prefs.splitFocusedPane = 'right';
+    applySplitTargetSelectionPrefs(rightId);
+    if (rightId === '__new__' && !S.prefs.splitNewPaneMode) {
+      S.prefs.splitNewPaneMode = S.prefs.composerMode;
+    }
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    if (S.prefs.activeTab !== 'chat') S.switchTab?.('chat');
+    syncComposerDraftBinding();
+    S.updateComposerModePills?.();
+    renderChatView(true);
+    S.renderIdeSidebar?.();
+    for (const tid of [leftId, rightId]) {
+      if (tid && tid !== '__new__' && tid !== '__home__') {
+        const row = (S.appState?.rows || []).find((r) => r && r.id === tid);
+        S.fetchThreadDetail?.(tid, opts.provider || row?.provider || '').catch(() => {});
+      }
+    }
+    return true;
+  }
+
+  function swapSplitPanes() {
+    if (S.isPinLocked?.() || !S.prefs?.splitViewOpen) return false;
+    const prevLeft = S.prefs.splitLeftThreadId;
+    const prevRight = S.prefs.splitRightThreadId;
+    if (!prevLeft || !prevRight) return false;
+    flushComposerDraftSave();
+    S.prefs.splitLeftThreadId = prevRight;
+    S.prefs.splitRightThreadId = prevLeft;
+    S.prefs.splitFocusedPane = S.prefs.splitFocusedPane === 'right' ? 'left' : 'right';
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    renderChatView(false);
+    S.syncAndRenderEditorTabs?.();
+    return true;
+  }
+
+  function closeSplitPane(sideToClose = 'right') {
+    if (S.isPinLocked?.() || !S.prefs?.splitViewOpen) return false;
+    const closeSide = sideToClose === 'left' ? 'left' : 'right';
+    const keepSide = closeSide === 'left' ? 'right' : 'left';
+    const keepId = keepSide === 'right' ? S.prefs.splitRightThreadId : S.prefs.splitLeftThreadId;
+    flushComposerDraftSave();
+    if (getFocusedSplitPaneSide() !== keepSide && keepId) {
+      focusSplitPane(keepSide, { skipRender: true });
+    } else if (keepId === '__new__' || keepId === '__home__') {
+      S.clearPinnedNav?.();
+    } else if (keepId) {
+      const kRow = (S.appState?.rows || []).find((r) => r && r.id === keepId);
+      S.setPinnedNav?.({ threadId: keepId, provider: kRow?.provider || '', durationMs: 45000 });
+    }
+    S.prefs.splitViewOpen = false;
+    S.prefs.splitLeftThreadId = '';
+    S.prefs.splitRightThreadId = '';
+    S.prefs.splitFocusedPane = 'left';
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    renderChatView(false);
+    S.renderIdeSidebar?.();
+    return true;
+  }
+
+  function toggleSplitViewFromHeader() {
+    if (S.isPinLocked?.()) return false;
+    if (S.prefs?.splitViewOpen) {
+      const sideToClose = getFocusedSplitPaneSide() === 'right' ? 'left' : 'right';
+      return closeSplitPane(sideToClose);
+    }
+    const curToken = currentActiveThreadToken();
+    const peerId = pickDefaultSplitPeerThread(curToken);
+    return openSessionToSide(peerId, { leftThreadId: curToken });
+  }
+
+  function resolveStreamSessionMeta(targetToken, rows = [], fallbackNewMode = 'new-antigravity') {
+    const clean = String(targetToken || '').trim();
+    const isNewDraft = clean === '__new__';
+    const effMode = isNewDraft ? (fallbackNewMode || S.prefs.composerMode || 'new-antigravity') : 'reply';
+    const newProv = /*parity:provider_filter*/ effMode === 'new-claude' ? 'claude' : 'antigravity';
+    const isHomeSelected = !isNewDraft && (!clean || clean === '__home__');
+    const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(clean) || null : null;
+    const threadDetail = isNewDraft || isHomeSelected ? null : historicalWindow || S.threadsCache[clean] || null;
+    const matchedRow = isNewDraft || isHomeSelected ? null : rows.find((r) => r && r.id === clean) || null;
+    const hasRealSelectedThread =
+      !isHomeSelected &&
+      Boolean(
+        matchedRow ||
+          (threadDetail &&
+            ((Array.isArray(threadDetail.messages) && threadDetail.messages.length > 0) ||
+              (threadDetail.title && threadDetail.title !== 'Session')))
+      );
+    const initialDraftModelCfg = isNewDraft ? S.getEffectiveSessionModelConfig(null, newProv, true) : null;
+    const activeRow = isNewDraft
+      ? {
+          id: '__new__',
+          title: `New ${/*parity:provider_filter*/ newProv === 'claude' ? 'Claude Code' : 'Antigravity'} Session`,
+          provider: newProv,
+          folder: S.prefs.composerRepoPrefix
+            ? `Scope: ${S.prefs.composerRepoPrefix}`
+            : 'Workspace',
+          model: initialDraftModelCfg.displayLabel,
+          effort: initialDraftModelCfg.effort,
+          status: 'idle',
+          at: Date.now()
+        }
+      : isHomeSelected || (!hasRealSelectedThread && !(S.pinnedNavThreadId && S.pinnedNavThreadId === clean))
+        ? null
+        : matchedRow ||
+          (clean
+            ? {
+                id: clean,
+                title:
+                  (threadDetail?.title && threadDetail.title !== 'Session' ? threadDetail.title : '') ||
+                  (S.pinnedNavTitle && S.pinnedNavTitle !== 'Session' ? S.pinnedNavTitle : '') ||
+                  'Task Session',
+                provider: threadDetail?.provider || S.pinnedNavProvider || 'antigravity',
+                folder: threadDetail?.folder || '',
+                model: threadDetail?.model || '',
+                modelUpdatedAt: Number(threadDetail?.modelUpdatedAt || 0),
+                status: 'done',
+                at: Date.now()
+              }
+            : null);
+    const provKey = isNewDraft
+      ? newProv
+      : /*parity:composer_mode_pill*/ (threadDetail?.provider || activeRow?.provider) === 'claude'
+        ? 'claude'
+        : 'antigravity';
+    const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
+    const rawCtx = threadDetail?.contextWindow || {};
+    const effectiveRowForModel =
+      !isEffectiveDraftModel &&
+      activeRow &&
+      (!activeRow.model || /^gemini$/i.test(String(activeRow.model).trim())) &&
+      (rawCtx.modelLabel || threadDetail?.model)
+        ? { ...activeRow, model: rawCtx.modelLabel || threadDetail.model }
+        : activeRow;
+    const modelCfg = S.getEffectiveSessionModelConfig(effectiveRowForModel, provKey, isEffectiveDraftModel);
+    const messages = isEffectiveDraftModel ? [] : coalesceThreadMessages(threadDetail?.messages || []);
+    const sessionApprovals = isEffectiveDraftModel
+      ? []
+      : (S.appState?.approvals || []).filter((a) => a && a.sessionId === clean);
+    const matchingQuestionApproval = sessionApprovals.find(
+      (a) =>
+        a.kind === 'question' ||
+        Boolean(a.isToolPermission) ||
+        Boolean(a.isDialog) ||
+        /question/i.test(String(a.toolName || '')) ||
+        (Array.isArray(a.questions) && a.questions.length > 0) ||
+        (Array.isArray(a.options) && a.options.length > 0)
+    );
+    return {
+      tid: isNewDraft ? '__new__' : isHomeSelected ? '__home__' : clean,
+      isNewDraft,
+      newProv,
+      isHomeSelected,
+      historicalWindow,
+      threadDetail,
+      matchedRow,
+      activeRow,
+      provKey,
+      isEffectiveDraftModel,
+      modelCfg,
+      messages,
+      sessionApprovals,
+      matchingQuestionApproval
+    };
+  }
+
   // VIEW 3: Render Live Chat Workbench
   function renderChatView(forceScroll = false) {
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
+    const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft);
+    reconcileSplitViewPrefs(rows);
     if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) {
       if (S.isPinLocked?.()) {
         stopVoiceDictation({ abortImmediately: true });
@@ -3736,59 +4546,25 @@
     S.syncAndRenderEditorTabs();
     updateComposerModePills();
     if (activeChatSearchJump && activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
-      activeChatSearchJump = null;
+      clearChatSearchHighlight();
     }
-    const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft);
-    const isNewDraft = S.isNewSessionMode();
-    const newProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
-    const isHomeSelected = !isNewDraft && (!S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__home__');
-    const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(S.prefs.selectedThreadId) || null : null;
-    const threadDetail = isNewDraft || isHomeSelected ? null : historicalWindow || S.threadsCache[S.prefs.selectedThreadId] || null;
-    const matchedRow = isNewDraft || isHomeSelected ? null : rows.find((r) => r.id === S.prefs.selectedThreadId);
-    const hasRealSelectedThread =
-      !isHomeSelected &&
-      Boolean(
-        matchedRow ||
-          (threadDetail &&
-            ((Array.isArray(threadDetail.messages) && threadDetail.messages.length > 0) ||
-              (threadDetail.title && threadDetail.title !== 'Session')))
-      );
+    const splitActive = isSplitViewLayoutActive();
+    const focusedSide = splitActive ? getFocusedSplitPaneSide() : 'left';
+    const focusedMeta = resolveStreamSessionMeta(currentActiveThreadToken(), rows, S.prefs.composerMode);
+    const {
+      isNewDraft,
+      newProv,
+      threadDetail,
+      matchedRow,
+      activeRow,
+      provKey,
+      isEffectiveDraftModel,
+      modelCfg,
+      messages,
+      matchingQuestionApproval
+    } = focusedMeta;
     syncComposerRoutingSelectors(matchedRow, isNewDraft);
-    const initialDraftModelCfg = S.getEffectiveSessionModelConfig(null, newProv, true);
-    const activeRow = isNewDraft
-      ? {
-          id: '__new__',
-          title: `New ${newProv === 'claude' ? 'Claude Code' : 'Antigravity'} Session`,
-          provider: newProv,
-          folder: S.prefs.composerRepoPrefix
-            ? `Scope: ${S.prefs.composerRepoPrefix}`
-            : 'Workspace',
-          model: initialDraftModelCfg.displayLabel,
-          effort: initialDraftModelCfg.effort,
-          status: 'idle',
-          at: Date.now()
-        }
-      : isHomeSelected || (!hasRealSelectedThread && !S.pinnedNavThreadId)
-        ? null
-        : matchedRow ||
-          (S.prefs.selectedThreadId
-            ? {
-                id: S.prefs.selectedThreadId,
-                title:
-                  (threadDetail?.title && threadDetail.title !== 'Session' ? threadDetail.title : '') ||
-                  (S.pinnedNavTitle && S.pinnedNavTitle !== 'Session' ? S.pinnedNavTitle : '') ||
-                  'Task Session',
-                provider:
-                  threadDetail?.provider ||
-                  S.pinnedNavProvider ||
-                  'antigravity',
-                folder: threadDetail?.folder || '',
-                model: threadDetail?.model || '',
-                modelUpdatedAt: Number(threadDetail?.modelUpdatedAt || 0),
-                status: 'done',
-                at: Date.now()
-              }
-            : null);
+    const rawCtx = threadDetail?.contextWindow || {};
 
     const titleEl = S.$('chat-session-title');
     const editingHeaderTitle = Boolean(
@@ -3812,12 +4588,6 @@
     if (moreRenameBtn) {
       moreRenameBtn.hidden = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
     }
-
-    const provKey = isNewDraft
-      ? newProv
-      : /*parity:composer_mode_pill*/ (threadDetail?.provider || activeRow?.provider) === 'claude'
-        ? 'claude'
-        : 'antigravity';
 
     const badgeEl = S.$('chat-prov-badge');
     if (badgeEl) {
@@ -3870,16 +4640,6 @@
       ctxCompactBtn.innerHTML = isCompacting ? 'Compacting…' : 'Run <code>/compact</code>';
     }
 
-    const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
-    const rawCtx = threadDetail?.contextWindow || {};
-    const effectiveRowForModel =
-      !isEffectiveDraftModel &&
-      activeRow &&
-      (!activeRow.model || /^gemini$/i.test(String(activeRow.model).trim())) &&
-      (rawCtx.modelLabel || threadDetail?.model)
-        ? { ...activeRow, model: rawCtx.modelLabel || threadDetail.model }
-        : activeRow;
-    const modelCfg = S.getEffectiveSessionModelConfig(effectiveRowForModel, provKey, isEffectiveDraftModel);
     const resolvedModelLabel = modelCfg.displayLabel;
     const compModelEl = S.$('composer-model-label');
     if (compModelEl) {
@@ -3899,7 +4659,6 @@
     }
     S.renderModelPickerPopover(provKey, modelCfg);
 
-    // Context Window Pill & Popover (512k / 840k on Antigravity, 1M / 200k on Claude Code)
     const activeTidForOv = !isEffectiveDraftModel ? activeRow?.id || S.prefs.selectedThreadId || '' : '';
     const savedHeaderOv = !isEffectiveDraftModel && activeTidForOv ? S.prefs.threadModelConfig?.[activeTidForOv] : null;
     const hasThreadModelOverride = Boolean(
@@ -4006,20 +4765,6 @@
     }
     syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isEffectiveDraftModel);
 
-    const messages = isEffectiveDraftModel ? [] : coalesceThreadMessages(threadDetail?.messages || []);
-    const sessionApprovals = isEffectiveDraftModel
-      ? []
-      : (S.appState?.approvals || []).filter((a) => a && a.sessionId === S.prefs.selectedThreadId);
-    const matchingQuestionApproval = sessionApprovals.find(
-      (a) =>
-        a.kind === 'question' ||
-        Boolean(a.isToolPermission) ||
-        Boolean(a.isDialog) ||
-        /question/i.test(String(a.toolName || '')) ||
-        (Array.isArray(a.questions) && a.questions.length > 0) ||
-        (Array.isArray(a.options) && a.options.length > 0)
-    );
-
     try {
       renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isEffectiveDraftModel);
     } catch (err) {
@@ -4028,32 +4773,100 @@
     S.renderSplitWatchPane();
     S.renderSplitInspector(activeRow, threadDetail, messages, provKey, isEffectiveDraftModel);
 
-    // Conversation Stream
+    // Conversation Stream (Single or Side-by-Side Split View)
     syncComposerPlaceholder(isNewDraft);
-    const streamEl = S.$('chat-stream');
-    if (!streamEl) return;
-    if (activeUserTurnEdit && activeUserTurnEdit.threadId !== S.prefs.selectedThreadId) {
+    const leftStreamEl = S.$('chat-stream');
+    if (!leftStreamEl) return;
+    if (!splitActive) {
+      syncSplitViewLayoutDom(null, null);
+      renderSingleStreamPane({
+        pane: 'left',
+        streamEl: leftStreamEl,
+        meta: focusedMeta,
+        forceScroll,
+        isFocusedPane: true,
+        splitActive: false
+      });
+    } else {
+      const leftTid = getSplitPaneThreadId('left');
+      const rightTid = getSplitPaneThreadId('right');
+      const leftMeta =
+        leftTid === focusedMeta.tid
+          ? focusedMeta
+          : resolveStreamSessionMeta(leftTid, rows, S.prefs.splitNewPaneMode || S.prefs.composerMode);
+      const rightMeta =
+        rightTid === focusedMeta.tid
+          ? focusedMeta
+          : resolveStreamSessionMeta(rightTid, rows, S.prefs.splitNewPaneMode || S.prefs.composerMode);
+      syncSplitViewLayoutDom(leftMeta, rightMeta);
+      renderSingleStreamPane({
+        pane: 'left',
+        streamEl: leftStreamEl,
+        meta: leftMeta,
+        forceScroll: Boolean(forceScroll && focusedSide === 'left'),
+        isFocusedPane: focusedSide === 'left',
+        splitActive: true
+      });
+      const rightStreamEl = S.$('chat-split-stream');
+      if (rightStreamEl) {
+        renderSingleStreamPane({
+          pane: 'right',
+          streamEl: rightStreamEl,
+          meta: rightMeta,
+          forceScroll: Boolean(forceScroll && focusedSide === 'right'),
+          isFocusedPane: focusedSide === 'right',
+          splitActive: true
+        });
+      }
+      syncUnionTurnMaps();
+    }
+    lastRenderedThreadId = splitPaneStates[focusedSide]?.lastRenderedThreadId || '';
+    lastRenderedMsgCount = splitPaneStates[focusedSide]?.lastRenderedMsgCount || 0;
+    hasUnseenOffscreenStream = Boolean(splitPaneStates[focusedSide]?.hasUnseenOffscreenStream);
+    updateComposerActionButton();
+    });
+  }
+
+  function renderSingleStreamPane({ pane = 'left', streamEl, meta, forceScroll = false, isFocusedPane = true, splitActive = false }) {
+    if (!streamEl || !meta) return;
+    const paneState = getSplitPaneState(pane);
+    const actionMaps = splitActive ? paneState : directSinglePaneActionMaps;
+    if (!splitActive && (paneState.copyTurns.size || paneState.copyPrompts.size || paneState.editTurns.size || paneState.groupingStarts.size)) {
+      clearPaneActionMaps(paneState);
+    }
+    const paneTid = meta.tid;
+    const {
+      isNewDraft,
+      threadDetail,
+      activeRow,
+      provKey,
+      modelCfg,
+      messages,
+      sessionApprovals,
+      matchingQuestionApproval
+    } = meta;
+    if (isFocusedPane && activeUserTurnEdit && activeUserTurnEdit.threadId !== paneTid) {
       const boundFromDraft = Boolean(
         String(activeUserTurnEdit.threadId || '').startsWith('draft-new-') &&
           !isNewDraft &&
-          S.prefs.selectedThreadId &&
-          !String(S.prefs.selectedThreadId).startsWith('draft-new-') &&
-          (S.threadsCache[S.prefs.selectedThreadId] || lastRenderedThreadId === activeUserTurnEdit.threadId)
+          paneTid &&
+          !String(paneTid).startsWith('draft-new-') &&
+          (S.threadsCache[paneTid] || paneState.lastRenderedThreadId === activeUserTurnEdit.threadId)
       );
       if (boundFromDraft) {
-        activeUserTurnEdit.threadId = S.prefs.selectedThreadId;
+        activeUserTurnEdit.threadId = paneTid;
       } else {
         activeUserTurnEdit = null;
       }
     }
     if (isNewDraft) {
-      copyableTurnTextByKey.clear();
-      copyableUserPromptByKey.clear();
-      editableUserTurnByKey.clear();
-      groupingStartByKey.clear();
-      hasUnseenOffscreenStream = false;
-      const grpObj = S.prefs.newSessionGroupId
-        ? (S.appState?.groups || []).find((g) => g && g.id === S.prefs.newSessionGroupId)
+      clearPaneActionMaps(actionMaps);
+      paneState.hasUnseenOffscreenStream = false;
+      const targetGrpId = isFocusedPane
+        ? S.prefs.newSessionGroupId
+        : getSavedNewDraftLinkMeta()?.groupId || splitNewPaneMeta.groupId || '';
+      const grpObj = targetGrpId
+        ? (S.appState?.groups || []).find((g) => g && g.id === targetGrpId)
         : null;
       const lpHtml = `<div class="launchpad-stream-slot" data-dp-key="view:launchpad">${renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj)}</div>`;
       S.domPatch.patchKeyed(streamEl, [{ key: 'view:launchpad', html: lpHtml }], {
@@ -4070,20 +4883,18 @@
           return nextEl;
         }
       });
-      lastRenderedThreadId = '__new__';
-      lastRenderedMsgCount = 0;
-      syncChatJumpToBottomUi();
-      updateComposerActionButton();
+      paneState.lastRenderedThreadId = '__new__';
+      paneState.lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi(pane);
       return;
     }
     if (
       !forceScroll &&
       activeUserTurnEdit &&
-      activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
+      activeUserTurnEdit.threadId === paneTid &&
       !activeUserTurnEdit.submitting &&
       streamEl.querySelector('.user-edit-textarea')
     ) {
-      updateComposerActionButton();
       return;
     }
     if (
@@ -4091,25 +4902,24 @@
       streamEl.contains(document.activeElement) &&
       document.activeElement.matches('[data-q-writein-input]')
     ) {
-      updateComposerActionButton();
       return;
     }
-    if (S.prefs.selectedThreadId !== lastRenderedThreadId) {
-      hasUnseenOffscreenStream = false;
+    if (paneTid !== paneState.lastRenderedThreadId) {
+      paneState.hasUnseenOffscreenStream = false;
     }
     const prevScrollTop = streamEl.scrollTop;
     const wasNearBottom = getChatStreamDistFromBottom(streamEl) <= CHAT_JUMP_BOTTOM_THRESHOLD_PX;
     const isSyncingThread =
       S.connMode === 'cloud' &&
-      S.prefs.selectedThreadId &&
-      S.pendingThreadRequests.has(S.prefs.selectedThreadId);
+      paneTid &&
+      S.pendingThreadRequests.has(paneTid);
     let questionRenderedInTurn = false;
 
     const buildSessionApprovalItems = (skipQuestionApprovals = false) => {
       const items = [];
       sessionApprovals.forEach((a, idx) => {
         const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
-        const baseKey = `appr:${S.prefs.selectedThreadId || ''}:${a.approvalId || a.id || idx}`;
+        const baseKey = `appr:${paneTid || ''}:${a.approvalId || a.id || idx}`;
         const isQ =
           a.kind === 'question' ||
           Boolean(a.isToolPermission) ||
@@ -4122,10 +4932,10 @@
           const qList = resolveQuestionsForApproval(a, messages);
           if (qList.length > 0) {
             const html = renderInteractiveQuestionCardHtml({
-              cardKey: `q-chat-${S.prefs.selectedThreadId}-${a.approvalId || 'active'}`,
-              sessionId: S.prefs.selectedThreadId,
+              cardKey: `q-chat-${paneTid}-${a.approvalId || 'active'}`,
+              sessionId: paneTid,
               provider: aProv,
-              approvalId: a.approvalId || S.prefs.selectedThreadId,
+              approvalId: a.approvalId || paneTid,
               selector: a.selector || '',
               previewImagePath: a.previewImagePath || '',
               questions: qList
@@ -4164,24 +4974,18 @@
     };
 
     if (!isNewDraft && !activeRow) {
-      copyableTurnTextByKey.clear();
-      copyableUserPromptByKey.clear();
-      editableUserTurnByKey.clear();
-      hasUnseenOffscreenStream = false;
+      clearPaneActionMaps(actionMaps);
+      paneState.hasUnseenOffscreenStream = false;
       S.renderHomeWorkbenchStream?.(streamEl, { provKey, modelCfg });
-      lastRenderedThreadId = '__home__';
-      lastRenderedMsgCount = 0;
-      syncChatJumpToBottomUi();
-      updateComposerActionButton();
+      paneState.lastRenderedThreadId = '__home__';
+      paneState.lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi(pane);
       return;
     }
 
     if (messages.length === 0) {
-      copyableTurnTextByKey.clear();
-      copyableUserPromptByKey.clear();
-      editableUserTurnByKey.clear();
-      groupingStartByKey.clear();
-      hasUnseenOffscreenStream = false;
+      clearPaneActionMaps(actionMaps);
+      paneState.hasUnseenOffscreenStream = false;
       const isOfflineEmpty = Boolean(S.isSurfaceOffline?.() && !isNewDraft);
       const threadErr = String(threadDetail?.loadError || threadDetail?.error || '').trim();
       const emptyStateHtml = threadErr
@@ -4247,17 +5051,14 @@
           return nextEl;
         }
       });
-      lastRenderedThreadId = S.prefs.selectedThreadId;
-      lastRenderedMsgCount = 0;
-      syncChatJumpToBottomUi();
+      paneState.lastRenderedThreadId = paneTid;
+      paneState.lastRenderedMsgCount = 0;
+      syncChatJumpToBottomUi(pane);
     } else {
-      const savedOpenMap = S.getThreadOpenDetailsMap(S.prefs.selectedThreadId, false);
+      const savedOpenMap = S.getThreadOpenDetailsMap(paneTid, false);
       const sessionBgTasks = S.getSessionBackgroundTasks(activeRow, threadDetail);
-      const isThreadActivelyWorking = isSessionActivelyRunning(S.prefs.selectedThreadId);
-      copyableTurnTextByKey.clear();
-      copyableUserPromptByKey.clear();
-      editableUserTurnByKey.clear();
-      groupingStartByKey.clear();
+      const isThreadActivelyWorking = isSessionActivelyRunning(paneTid);
+      clearPaneActionMaps(actionMaps);
       const userTurnMetaByIdx = new Map();
       let runningUserOrd = 0;
       for (let i = 0; i < messages.length; i += 1) {
@@ -4365,12 +5166,12 @@
             turnOrdinal: -1
           };
           if (!uParts.isCompactCmd && uParts.cleanPromptText) {
-            copyableUserPromptByKey.set(turnIdKey, uParts.cleanPromptText);
+            actionMaps.copyPrompts.set(turnIdKey, uParts.cleanPromptText);
           }
           const hasLaterActivity = msgIdx < messages.length - 1 || isThreadActivelyWorking;
           if (uMeta.editable) {
-            editableUserTurnByKey.set(turnIdKey, {
-              threadId: S.prefs.selectedThreadId,
+            actionMaps.editTurns.set(turnIdKey, {
+              threadId: paneTid,
               turnKey: turnIdKey,
               messageId: String(m.id || ''),
               turnOrdinal: uMeta.turnOrdinal,
@@ -4383,7 +5184,7 @@
           const isEditingThisTurn = Boolean(
             uMeta.editable &&
               activeUserTurnEdit &&
-              activeUserTurnEdit.threadId === S.prefs.selectedThreadId &&
+              activeUserTurnEdit.threadId === paneTid &&
               activeUserTurnEdit.turnKey === turnIdKey
           );
           if (isEditingThisTurn) {
@@ -4443,7 +5244,7 @@
         const subagentsHtml = renderInlineSubagentsHtml(
           toolCalls,
           sessionBgTasks,
-          S.prefs.selectedThreadId,
+          paneTid,
           provKey
         );
         const toolCount = Number(m.totalTurnTools || stepToolCalls.length);
@@ -4499,7 +5300,7 @@
                 ? savedOpenMap.get(artKey) === true
                 : needsPlanFeedback;
             const feedbackBarHtml = needsPlanFeedback
-              ? `<div class="vs-artifact-actions" data-artifact-actions-key="${S.esc(artKey)}"><button type="button" class="vs-art-btn is-primary" data-artifact-proceed="${S.esc(artKey)}" data-sess-id="${S.esc(S.prefs.selectedThreadId || '')}" data-prov="${S.esc(provKey)}">${PLAN_PROCEED_SVG}<span>Proceed</span></button><button type="button" class="vs-art-btn" data-artifact-changes="${S.esc(artKey)}">${PLAN_REVISE_SVG}<span>Request Changes</span></button></div>`
+              ? `<div class="vs-artifact-actions" data-artifact-actions-key="${S.esc(artKey)}"><button type="button" class="vs-art-btn is-primary" data-artifact-proceed="${S.esc(artKey)}" data-sess-id="${S.esc(paneTid || '')}" data-prov="${S.esc(provKey)}">${PLAN_PROCEED_SVG}<span>Proceed</span></button><button type="button" class="vs-art-btn" data-artifact-changes="${S.esc(artKey)}">${PLAN_REVISE_SVG}<span>Request Changes</span></button></div>`
               : '';
             return `
               <details class="vs-artifact-card${needsPlanFeedback ? ' is-needs-feedback' : ''}" data-chat-detail-key="${S.esc(artKey)}" data-rendered-open="${isArtOpen ? '1' : '0'}"${isArtOpen ? ' open' : ''}>
@@ -4535,7 +5336,7 @@
         const hasTurnQuestions = turnQuestions.length > 0;
         const turnAnsweredState = hasTurnQuestions
           ? lookupAnsweredQuestionState({
-              sessionId: S.prefs.selectedThreadId,
+              sessionId: paneTid,
               approvalId: effectiveTurnApproval?.approvalId || '',
               turnId: turnIdKey,
               questions: turnQuestions,
@@ -4630,12 +5431,12 @@
           ? renderInteractiveQuestionCardHtml({
               cardKey:
                 isLastTurn && effectiveTurnApproval
-                  ? `q-chat-${S.prefs.selectedThreadId}-${effectiveTurnApproval.approvalId || 'active'}`
-                  : `q-turn-${S.prefs.selectedThreadId}-${turnIdKey}`,
-              sessionId: S.prefs.selectedThreadId,
+                  ? `q-chat-${paneTid}-${effectiveTurnApproval.approvalId || 'active'}`
+                  : `q-turn-${paneTid}-${turnIdKey}`,
+              sessionId: paneTid,
               provider: provKey,
               approvalId:
-                (isLastTurn && effectiveTurnApproval?.approvalId) || S.prefs.selectedThreadId,
+                (isLastTurn && effectiveTurnApproval?.approvalId) || paneTid,
               turnId: turnIdKey,
               stepIndex: effectiveTurnApproval?.stepIndex ?? null,
               selector: (isLastTurn && effectiveTurnApproval?.selector) || '',
@@ -4661,7 +5462,7 @@
           ? `<div class="turn-live-focus-slot" data-dp-key="turn-focus" data-stream-focus-slot="1" data-focus-sig="" ${liveFocusBanner ? '' : 'hidden'}>${liveFocusBanner}</div>`
           : '';
         const stepsCardHtml = isLiveStreamingTurn
-          ? `<div class="vs-steps-slot" data-dp-key="turn-steps-slot" data-stream-steps-slot="1" data-steps-sig="" ${Array.isArray(m.stepsChecklist) && m.stepsChecklist.length ? '' : 'hidden'}>${renderStepsChecklistCardHtml(m.stepsChecklist, `stream-${S.prefs.selectedThreadId || ''}`, true)}</div>`
+          ? `<div class="vs-steps-slot" data-dp-key="turn-steps-slot" data-stream-steps-slot="1" data-steps-sig="" ${Array.isArray(m.stepsChecklist) && m.stepsChecklist.length ? '' : 'hidden'}>${renderStepsChecklistCardHtml(m.stepsChecklist, `stream-${paneTid || ''}`, true)}</div>`
           : renderStepsChecklistCardHtml(
               m.stepsChecklist,
               `${turnIdKey}:checklist`,
@@ -4682,7 +5483,7 @@
         // not while the session is still working on its last turn).
         const groupingBarHtml =
           !isLiveStreamingTurn && cleanedText && !(isLastTurn && isThreadActivelyWorking)
-            ? renderGroupingBarHtml(cleanedText, turnIdKey, S.prefs.selectedThreadId, provKey)
+            ? renderGroupingBarHtml(cleanedText, turnIdKey, paneTid, provKey, actionMaps.groupingStarts)
             : '';
         const rawCopySource =
           m.finalReplyText && String(m.finalReplyText).trim()
@@ -4693,7 +5494,7 @@
             ? unwrapSingleCodeCopyText(rawCopySource || cleanedText)
             : '';
         if (turnCopyPayload) {
-          copyableTurnTextByKey.set(turnIdKey, turnCopyPayload);
+          actionMaps.copyTurns.set(turnIdKey, turnCopyPayload);
         }
         const copyBtnHtml = turnCopyPayload
           ? `<button type="button" class="turn-copy-btn" data-copy-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy response" aria-label="Copy response">${COPY_TURN_SVG}</button>`
@@ -4773,8 +5574,8 @@
           return targetEl;
         }
       });
-      hydrateChatInlineImages(streamEl);
-      if (activeUserTurnEdit && activeUserTurnEdit.threadId === S.prefs.selectedThreadId) {
+      hydrateChatInlineImages(streamEl, pane);
+      if (isFocusedPane && activeUserTurnEdit && activeUserTurnEdit.threadId === paneTid) {
         const editTa = streamEl.querySelector('.user-edit-textarea');
         if (editTa) {
           editTa.style.height = 'auto';
@@ -4794,31 +5595,31 @@
       }
 
       const isActiveSearchJumpHere = Boolean(
-        activeChatSearchJump && activeChatSearchJump.sessionId === S.prefs.selectedThreadId
+        isFocusedPane && activeChatSearchJump && activeChatSearchJump.sessionId === paneTid
       );
       if (isActiveSearchJumpHere) {
         applyActiveChatSearchHighlight();
       } else {
-        const navBar = S.$('chat-search-nav-bar');
-        if (navBar) navBar.hidden = true;
-        const threadSwitched = S.prefs.selectedThreadId !== lastRenderedThreadId;
-        const initialHydration = lastRenderedMsgCount === 0 && messages.length > 0;
+        if (isFocusedPane) {
+          const navBar = S.$('chat-search-nav-bar');
+          if (navBar) navBar.hidden = true;
+        }
+        const threadSwitched = paneTid !== paneState.lastRenderedThreadId;
+        const initialHydration = paneState.lastRenderedMsgCount === 0 && messages.length > 0;
         if (forceScroll || threadSwitched || initialHydration || wasNearBottom) {
-          hasUnseenOffscreenStream = false;
+          paneState.hasUnseenOffscreenStream = false;
           streamEl.scrollTop = streamEl.scrollHeight;
         } else {
           streamEl.scrollTop = prevScrollTop;
-          if (messages.length > lastRenderedMsgCount || isThreadActivelyWorking) {
-            hasUnseenOffscreenStream = true;
+          if (messages.length > paneState.lastRenderedMsgCount || isThreadActivelyWorking) {
+            paneState.hasUnseenOffscreenStream = true;
           }
         }
       }
-      lastRenderedThreadId = S.prefs.selectedThreadId;
-      lastRenderedMsgCount = messages.length;
-      syncChatJumpToBottomUi();
+      paneState.lastRenderedThreadId = paneTid;
+      paneState.lastRenderedMsgCount = messages.length;
+      syncChatJumpToBottomUi(pane);
     }
-    updateComposerActionButton();
-    });
   }
 
   function renderFileChipHtml(rawLabel, rawTargetHref = '') {
@@ -6806,12 +7607,13 @@
     document.body.appendChild(wrap);
   }
 
-  function hydrateChatInlineImages(containerEl = null) {
+  function hydrateChatInlineImages(containerEl = null, pane = 'left') {
     const root = containerEl || S.$('chat-stream');
     if (!root || !S.fetchInlineImagePreview) return;
     const cards = root.querySelectorAll('[data-inline-img-src]:not([data-img-hydrated="1"])');
     if (!cards.length) return;
-    const sid = S.cleanTargetThreadId ? S.cleanTargetThreadId(S.prefs.selectedThreadId || '') : String(S.prefs.selectedThreadId || '');
+    const paneTid = getSplitPaneThreadId(pane) || S.prefs.selectedThreadId || '';
+    const sid = S.cleanTargetThreadId ? S.cleanTargetThreadId(paneTid) : String(paneTid);
     for (const card of cards) {
       card.setAttribute('data-img-hydrated', '1');
       const rawSrc = card.getAttribute('data-inline-img-src') || '';
@@ -6829,7 +7631,7 @@
           if (out && out.ok && out.url && img) {
             img.src = out.url;
             img.hidden = false;
-            img.addEventListener('load', () => syncChatJumpToBottomUi(), { once: true });
+            img.addEventListener('load', () => syncChatJumpToBottomUi(pane), { once: true });
             if (skel) skel.hidden = true;
             if (fb) fb.hidden = true;
             if (btn) btn.hidden = false;
@@ -7006,7 +7808,8 @@
         ev.preventDefault();
         ev.stopPropagation();
         const key = reuseUserBtn.getAttribute('data-reuse-user-turn') || '';
-        const promptVal = copyableUserPromptByKey.get(key) || '';
+        const panePs = getSplitPaneState(paneSideForTarget(reuseUserBtn));
+        const promptVal = panePs.copyPrompts.get(key) || copyableUserPromptByKey.get(key) || '';
         const inp = S.$('composer-input');
         if (!promptVal || !inp) return;
         insertComposerPrefill(promptVal);
@@ -7044,7 +7847,7 @@
       const copyCodeBtn = !copyTurnBtn && !copyUserBtn ? ev.target?.closest?.('[data-copy-code-block]') : null;
       const btn = copyTurnBtn || copyUserBtn || copyCodeBtn;
       if (!btn) {
-        const inlineCodeEl = ev.target?.closest?.('#chat-stream .turn-bubble .turn-text .md-inline-code');
+        const inlineCodeEl = ev.target?.closest?.('#view-chat .chat-stream .turn-bubble .turn-text .md-inline-code');
         if (!inlineCodeEl) return;
         if (inlineCodeEl.closest('a, button, summary, [role="button"]')) return;
         const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
@@ -7079,11 +7882,13 @@
       let resetLabel = 'Copy response';
       if (copyTurnBtn) {
         const key = copyTurnBtn.getAttribute('data-copy-turn') || '';
-        payload = copyableTurnTextByKey.get(key) || '';
+        const panePs = getSplitPaneState(paneSideForTarget(copyTurnBtn));
+        payload = panePs.copyTurns.get(key) || copyableTurnTextByKey.get(key) || '';
       } else if (copyUserBtn) {
         resetLabel = 'Copy prompt';
         const key = copyUserBtn.getAttribute('data-copy-user-turn') || '';
-        payload = copyableUserPromptByKey.get(key) || '';
+        const panePs = getSplitPaneState(paneSideForTarget(copyUserBtn));
+        payload = panePs.copyPrompts.get(key) || copyableUserPromptByKey.get(key) || '';
       } else if (copyCodeBtn) {
         resetLabel = 'Copy code';
         const codeEl = copyCodeBtn.closest('.md-code-block')?.querySelector('pre > code');
@@ -8912,7 +9717,7 @@
   function isSessionActivelyRunning(tid) {
     const cleanId = String(tid || S.prefs.selectedThreadId || '').trim();
     if (!cleanId) return false;
-    const row = (S.appState?.rows || []).find((r) => r.id === cleanId);
+    const row = (S.appState?.rows || []).find((r) => r && r.id === cleanId);
     const detail = S.threadsCache[cleanId] || null;
     const msgs = coalesceThreadMessages(detail?.messages || []);
     const nonOptMsgs = msgs.filter((m) => !m.optimistic);
@@ -11196,7 +12001,25 @@
     return null;
   }
 
+  function findPhaseUnitLinkedChildId(ownerId, plan, unit) {
+    if (!ownerId || !unit || typeof S.getDirectChildRows !== 'function') return '';
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const rootId = S.getEffectiveParentIdOrSelf?.(ownerId, rows) || ownerId;
+    const kids = S.getDirectChildRows(rootId).filter((r) => r && r.id && !r.archived && r.id !== ownerId);
+    if (!kids.length) return '';
+    const unitRaw = String(unit.id || '').trim();
+    const escRe = (v) => String(v || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lbl = escRe(String(plan?.label || 'Phase').trim());
+    const pat = unitRaw ? new RegExp(`\\b${lbl}\\s*${escRe(unitRaw)}\\b`, 'i') : null;
+    const matched = kids.find((k) => {
+      if (k.phaseUnitId && String(k.phaseUnitId).trim() === unitRaw) return true;
+      return Boolean(pat && pat.test(String(k.title || '')));
+    });
+    return matched ? matched.id : '';
+  }
+
   function renderPlanStripHtml(plan, ctx = null) {
+    if (!plan || !plan.total) return '';
     const total = Math.max(0, Number(plan.total) || 0);
     const finished = Math.min(total, Math.max(0, Number(plan.finished) || 0));
     const label = String(plan.label || 'Phase');
@@ -11205,6 +12028,7 @@
     const ownerId = String(ctx?.ownerId || S.prefs.selectedThreadId || '').trim();
     const nxtModel = nxt ? resolvePhaseUnitModelSpec(plan, nxt.id) : null;
     const nxtModelLbl = nxtModel ? formatPhaseModelShortLabel(nxtModel) : '';
+    const curChildId = cur ? findPhaseUnitLinkedChildId(ownerId, plan, cur) : '';
     // Spaces between the parts are real text so the line reads "Up next Phase 3 Title" to a screen reader;
     // a flex container ignores them for layout.
     const unitHtml = (u) =>
@@ -11222,13 +12046,16 @@
               const itModelLbl = itModel ? formatPhaseModelShortLabel(itModel) : '';
               const stText = baseSt && itModelLbl ? `${baseSt} · ${itModelLbl}` : baseSt || itModelLbl;
               const itemPrompt = st === 'open' || isNext ? phasePlanUnitPrompt(plan, it) : '';
+              const unitChildId = findPhaseUnitLinkedChildId(ownerId, plan, it);
               const itemLinkedAria = itModelLbl
                 ? `Open new linked session for ${phasePlanUnitName(plan, it)} (${itModelLbl})`
                 : `Open new linked session for ${phasePlanUnitName(plan, it)}`;
               const itemLinkedTip = itModelLbl ? ` data-micro-tip="${S.esc(`New linked session · ${itModelLbl}`)}"` : '';
               const itemActsHtml = itemPrompt
-                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}"${itemLinkedTip} aria-label="${S.esc(itemLinkedAria)}">+ New</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
-                : '';
+                ? `<span class="plan-item-acts"><button type="button" class="plan-item-act" data-plan-start-linked="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}"${itemLinkedTip} aria-label="${S.esc(itemLinkedAria)}">+ New</button><button type="button" class="plan-item-act is-secondary is-split-pane-btn" data-plan-start-split="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" data-micro-tip="Plan on left, phase on right" aria-label="${S.esc(`Open plan on left and ${phasePlanUnitName(plan, it)} on right`)}">Split</button><button type="button" class="plan-item-act is-secondary" data-plan-start="${S.esc(itemPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(it.id)}" aria-label="${S.esc(`Fill this chat with: ${itemPrompt}`)}">Here</button></span>`
+                : unitChildId
+                  ? `<span class="plan-item-acts"><button type="button" class="plan-item-act is-secondary is-split-pane-btn" data-plan-open-split-child="${S.esc(unitChildId)}" data-plan-owner="${S.esc(ownerId)}" data-micro-tip="Plan on left, phase on right" aria-label="${S.esc(`Open plan on left and ${phasePlanUnitName(plan, it)} on right`)}">Split</button></span>`
+                  : '';
               return `<li class="plan-item is-${st}${isNext ? ' is-next' : ''}"><span class="plan-item-mark" aria-hidden="true"></span><span class="plan-item-name tabular">${S.esc(`${label} ${it.id}`)}</span> <span class="plan-item-title">${S.esc(it.title || '')}</span>${stText ? ` <span class="plan-item-st">${S.esc(stText)}</span>` : ''}${itemActsHtml}</li>`;
             })
             .join('')}</ol>`
@@ -11254,10 +12081,15 @@
           nxt && startPrompt
             ? `<div class="plan-strip-split" role="group" aria-label="Start next phase">
                 <button type="button" class="plan-strip-start is-primary" data-plan-start-linked="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}"${nxtLinkedTip} aria-label="${S.esc(nxtLinkedAria)}">+ <span class="plan-strip-start-unit">${S.esc(phasePlanUnitName(plan, nxt))}</span><span class="plan-strip-start-short">Start</span></button>
+                <button type="button" class="plan-strip-start is-secondary is-split-pane-btn" data-plan-start-split="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}" data-micro-tip="Plan on left, phase on right" aria-label="${S.esc(`Open plan on left and ${phasePlanUnitName(plan, nxt)} on right`)}">${S.UI_ICONS.splitCols}<span>Split</span></button>
                 <button type="button" class="plan-strip-start is-secondary" data-plan-start="${S.esc(startPrompt)}" data-plan-owner="${S.esc(ownerId)}" data-plan-unit="${S.esc(nxt.id)}" aria-label="${S.esc(`Fill this chat with: ${startPrompt}`)}">Here</button>
                 <button type="button" class="plan-strip-start is-split-chev" data-plan-toggle="1" aria-expanded="${planStripOpen ? 'true' : 'false'}" aria-label="Show phase start options">${S.CHEVRON_DOWN_SVG}</button>
               </div>`
-            : ''
+            : curChildId
+              ? `<div class="plan-strip-split" role="group" aria-label="Open current phase in split view">
+                  <button type="button" class="plan-strip-start is-secondary is-split-pane-btn" data-plan-open-split-child="${S.esc(curChildId)}" data-plan-owner="${S.esc(ownerId)}" data-micro-tip="Plan on left, phase on right" aria-label="Open plan on left and active phase on right">${S.UI_ICONS.splitCols}<span>Split</span></button>
+                </div>`
+              : ''
         }
         <button type="button" class="plan-strip-dismiss" data-plan-dismiss="1" aria-label="Hide until the plan moves on">${SUGGEST_DISMISS_SVG}</button>
       </div>
@@ -11457,6 +12289,39 @@
       }).catch(() => {});
     }
     return true;
+  }
+
+  function startPhaseInSplitView(prompt, ownerId = '', unitId = '') {
+    if (S.isPinLocked?.()) return false;
+    const clean = sanitizeClientSuggestedPrompt(prompt);
+    if (!clean) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const fallbackId = String(S.prefs.selectedThreadId || '').trim();
+    const rootId =
+      S.getEffectiveParentIdOrSelf?.(ownerId || S.prefs.newSessionParentId || fallbackId, rows) ||
+      String(ownerId || S.prefs.newSessionParentId || fallbackId || '').trim();
+    const planOwnerRow = rows.find((r) => r && r.id === (ownerId || rootId)) || null;
+    const existingChild = findPhaseUnitLinkedChildId(ownerId || rootId, planOwnerRow?.phasePlan, { id: unitId });
+    if (existingChild) {
+      return openSessionToSide(existingChild, { leftThreadId: rootId });
+    }
+    flushComposerDraftSave();
+    S.prefs.splitWatchOpen = false;
+    S.deactivateInbox?.();
+    if (rootId && rootId !== '__new__' && rootId !== '__home__') {
+      S.ensureEditorTabOpen?.(rootId);
+    }
+    S.prefs.splitViewOpen = true;
+    S.prefs.splitLeftThreadId = rootId || '__home__';
+    S.prefs.splitRightThreadId = '__new__';
+    S.prefs.splitFocusedPane = 'right';
+    S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    const ok = startPhaseInLinkedSession(prompt, ownerId || rootId, unitId);
+    if (rootId && rootId !== '__new__' && rootId !== '__home__' && !S.threadsCache[rootId]) {
+      const rRow = rows.find((r) => r && r.id === rootId);
+      S.fetchThreadDetail?.(rootId, rRow?.provider || '').catch(() => {});
+    }
+    return ok;
   }
 
   // Grouping buttons (owner 2026-12-08, idea backlog "one tap to start a grouping"). Hard Rule 18 handoffs close
@@ -12857,18 +13722,21 @@
 
   // Grouping bars on screen follow a start the moment it is known, patched in place (a press on the button waits).
   function refreshGroupingBars() {
-    const stream = S.$?.('chat-stream');
-    if (!stream) return;
-    for (const btn of Array.from(stream.querySelectorAll('.turn-grouping-btn[data-grouping-key]'))) {
-      const key = btn.getAttribute('data-grouping-key') || '';
-      const entry = groupingStartByKey.get(key);
-      if (!entry) continue;
-      const html = renderGroupingButtonHtml(key, entry);
-      const apply = () => {
-        if (btn.isConnected) S.domPatch?.setOuterHtml(btn, html);
-      };
-      if (S.domPatch?.runWhenPointerFree) S.domPatch.runWhenPointerFree(btn, `grouping:${key}`, apply);
-      else apply();
+    const streams = [S.$?.('chat-stream'), isSplitViewLayoutActive() ? S.$?.('chat-split-stream') : null].filter(Boolean);
+    for (const stream of streams) {
+      const side = paneSideForTarget(stream);
+      const paneMap = getSplitPaneState(side).groupingStarts;
+      for (const btn of Array.from(stream.querySelectorAll('.turn-grouping-btn[data-grouping-key]'))) {
+        const key = btn.getAttribute('data-grouping-key') || '';
+        const entry = paneMap.get(key) || groupingStartByKey.get(key);
+        if (!entry) continue;
+        const html = renderGroupingButtonHtml(key, entry);
+        const apply = () => {
+          if (btn.isConnected) S.domPatch?.setOuterHtml(btn, html);
+        };
+        if (S.domPatch?.runWhenPointerFree) S.domPatch.runWhenPointerFree(btn, `grouping:${key}`, apply);
+        else apply();
+      }
     }
   }
 
@@ -12973,15 +13841,17 @@
   }
 
   // The row of buttons under a finished reply that ends with a grouping line, or ''.
-  function renderGroupingBarHtml(text, turnKey, sourceId, provider) {
+  function renderGroupingBarHtml(text, turnKey, sourceId, provider, targetMap = groupingStartByKey) {
     const sid = String(sourceId || '').trim();
     if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-new-')) return '';
     const parsed = parseRecommendedGrouping(text);
     if (!parsed) return '';
+    const mapToWrite = targetMap || groupingStartByKey;
     const btns = parsed.sessions.map((sess) => {
       const key = `${turnKey}|${sess.label}`;
       const entry = { sourceId: sid, provider, session: sess, startKey: groupingSessionStartKey(sid, sess) };
-      groupingStartByKey.set(key, entry);
+      mapToWrite.set(key, entry);
+      if (mapToWrite !== groupingStartByKey) groupingStartByKey.set(key, entry);
       return renderGroupingButtonHtml(key, entry);
     });
     // Starts made on another device show up here within the refresh time (never during the render itself); sends that
@@ -12995,8 +13865,9 @@
 
   // Returns 'started' when the ideas turned out to be started already (the bar is redrawn; the caller opens that
   // session with a fresh click), true when a new draft was filled, false otherwise.
-  function startGroupingSession(key) {
-    const entry = groupingStartByKey.get(String(key || ''));
+  function startGroupingSession(key, paneSide = 'left') {
+    const paneMap = getSplitPaneState(paneSide).groupingStarts;
+    const entry = paneMap.get(String(key || '')) || groupingStartByKey.get(String(key || ''));
     if (!entry || S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
     // Ideas this page already knows were started (or sent) never get a second draft: the bar may not have been
     // redrawn since the start was learned.
@@ -14189,12 +15060,14 @@
         }
       }
       S.ensureEditorTabOpen(draftId);
+      replaceSplitPaneThreadId('__new__', draftId);
       S.prefs.selectedThreadId = draftId;
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
       S.prefs.newSessionParentId = '';
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;
+      splitNewPaneMeta = { parentId: '', groupId: '', modelOverride: null };
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.persistCache();
       updateComposerModePills();
@@ -14318,6 +15191,7 @@
         S.prefs.composerMode = prevComposerMode;
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
         S.prefs.newSessionParentId = prevNewSessionParentId;
+        replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
         S.newDraftModelOverride = prevNewDraftModelOverride;
@@ -14435,8 +15309,8 @@
 
   function clearChatSearchHighlight() {
     activeChatSearchJump = null;
-    const streamEl = S.$('chat-stream');
-    unwrapChatSearchMarks(streamEl);
+    unwrapChatSearchMarks(S.$('chat-stream'));
+    unwrapChatSearchMarks(S.$('chat-split-stream'));
     const navBar = S.$('chat-search-nav-bar');
     if (navBar) {
       navBar.hidden = true;
@@ -14558,9 +15432,10 @@
   }
 
   function applyActiveChatSearchHighlight() {
-    const streamEl = S.$('chat-stream');
+    const streamEl = getFocusedChatStreamEl();
     if (!streamEl) return;
-    unwrapChatSearchMarks(streamEl);
+    unwrapChatSearchMarks(S.$('chat-stream'));
+    unwrapChatSearchMarks(S.$('chat-split-stream'));
     if (!activeChatSearchJump || activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
       renderChatSearchNavBar();
       return;
@@ -14722,6 +15597,7 @@
     S.prefs.composerMode = 'reply';
     S.prefs.newSessionGroupId = '';
     S.prefs.newSessionParentId = '';
+    S.noteSplitActiveThreadSelected?.(sid);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.switchTab?.('chat');
     S.renderIdeSidebar?.();
@@ -14850,6 +15726,7 @@
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
       S.prefs.newSessionParentId = '';
+      S.noteSplitActiveThreadSelected?.(sid);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.markNotificationsCheckedForSession?.(sid);
       S.switchTab?.('chat');
@@ -14961,8 +15838,16 @@
       triggerActiveSessionCompact().catch(() => {});
       return true;
     }
+    if (e.target.closest('#btn-more-split-view')) {
+      const menu = S.$('chat-more-menu');
+      if (menu) menu.hidden = true;
+      S.$('btn-chat-more')?.setAttribute('aria-expanded', 'false');
+      toggleSplitViewFromHeader();
+      return true;
+    }
     if (e.target.closest('#btn-split-watch')) {
       S.prefs.splitWatchOpen = !S.prefs.splitWatchOpen;
+      if (S.prefs.splitWatchOpen) S.prefs.splitViewOpen = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       const menu = S.$('chat-more-menu');
       if (menu) menu.hidden = true;
@@ -15073,7 +15958,7 @@
     tabsEl.addEventListener('scroll', cancelTabHold, { passive: true });
   }
 
-  function openUserTurnEdit(explicitTurnKey = '') {
+  function openUserTurnEdit(explicitTurnKey = '', explicitPaneSide = '') {
     if (S.isPinLocked?.()) return false;
     if (
       activeUserTurnEdit &&
@@ -15084,6 +15969,14 @@
     if (S.prefs.selectedThreadId && inFlightEditThreadIds.has(S.prefs.selectedThreadId)) {
       return false;
     }
+    const splitOn = isSplitViewLayoutActive();
+    const targetSide =
+      splitOn && (explicitPaneSide === 'left' || explicitPaneSide === 'right')
+        ? explicitPaneSide
+        : splitOn
+          ? getFocusedSplitPaneSide()
+          : 'left';
+    const editMap = splitOn ? getSplitPaneState(targetSide).editTurns : editableUserTurnByKey;
     if (
       !explicitTurnKey &&
       activeUserTurnEdit &&
@@ -15095,13 +15988,16 @@
     }
     let meta = null;
     if (explicitTurnKey) {
-      meta = editableUserTurnByKey.get(explicitTurnKey) || null;
+      meta = editMap.get(explicitTurnKey) || (!splitOn ? editableUserTurnByKey.get(explicitTurnKey) : null) || null;
     } else {
-      for (const entry of editableUserTurnByKey.values()) {
+      for (const entry of editMap.values()) {
         if (entry) meta = entry;
       }
     }
     if (!meta) return false;
+    if (splitOn && explicitTurnKey && targetSide !== getFocusedSplitPaneSide()) {
+      focusSplitPane(targetSide, { skipRender: true });
+    }
     const targetTid = meta.threadId || S.prefs.selectedThreadId;
     if (targetTid && inFlightEditThreadIds.has(targetTid)) return false;
     if (
@@ -15146,8 +16042,8 @@
 
   async function submitEditedUserTurn() {
     if (!activeUserTurnEdit || activeUserTurnEdit.submitting) return false;
-    const streamEl = S.$('chat-stream');
-    const ta = streamEl?.querySelector('.user-edit-textarea') || null;
+    const streamEl = getFocusedChatStreamEl() || S.$('chat-stream');
+    const ta = streamEl?.querySelector('.user-edit-textarea') || document.querySelector('#view-chat .user-edit-textarea') || null;
     const nextText = String(ta ? ta.value : activeUserTurnEdit.draftText || '').trim();
     if (!nextText) {
       S.showToast?.('Message cannot be empty');
@@ -15407,14 +16303,14 @@
       if (editBtn) {
         ev.preventDefault();
         ev.stopPropagation();
-        openUserTurnEdit(editBtn.getAttribute('data-edit-user-turn') || '');
+        openUserTurnEdit(editBtn.getAttribute('data-edit-user-turn') || '', paneSideForTarget(editBtn));
         return;
       }
       const groupingBtn = ev.target?.closest?.('[data-grouping-start]');
       if (groupingBtn) {
         ev.preventDefault();
         ev.stopPropagation();
-        if (startGroupingSession(groupingBtn.getAttribute('data-grouping-start') || '') === 'started') {
+        if (startGroupingSession(groupingBtn.getAttribute('data-grouping-start') || '', paneSideForTarget(groupingBtn)) === 'started') {
           // Already started: the button was redrawn in place. This click must not also reach the app's session
           // opener (it would open twice); one fresh click on the redrawn button opens that session once.
           ev.stopImmediatePropagation();
@@ -15477,6 +16373,25 @@
             startLinkedBtn.getAttribute('data-plan-start-linked') || '',
             startLinkedBtn.getAttribute('data-plan-owner') || '',
             startLinkedBtn.getAttribute('data-plan-unit') || ''
+          );
+          return;
+        }
+        const startSplitBtn = ev.target.closest('[data-plan-start-split]');
+        if (startSplitBtn) {
+          ev.preventDefault();
+          startPhaseInSplitView(
+            startSplitBtn.getAttribute('data-plan-start-split') || '',
+            startSplitBtn.getAttribute('data-plan-owner') || '',
+            startSplitBtn.getAttribute('data-plan-unit') || ''
+          );
+          return;
+        }
+        const openSplitChildBtn = ev.target.closest('[data-plan-open-split-child]');
+        if (openSplitChildBtn) {
+          ev.preventDefault();
+          openSessionToSide(
+            openSplitChildBtn.getAttribute('data-plan-open-split-child') || '',
+            { leftThreadId: openSplitChildBtn.getAttribute('data-plan-owner') || '' }
           );
           return;
         }
@@ -15960,14 +16875,26 @@
       if (voiceRecInstance || voiceDrainingRec || voiceMediaRecorder) stopVoiceDictation({ abortImmediately: true });
       flushComposerDraftSave();
     });
+    let lastSplitWide = isSplitViewportWideEnough();
     window.addEventListener(
       'resize',
       () => {
         syncComposerPlaceholder(S.isNewSessionMode?.());
+        const nowWide = isSplitViewportWideEnough();
+        if (nowWide !== lastSplitWide) {
+          lastSplitWide = nowWide;
+          if (S.prefs?.splitViewOpen && S.prefs.activeTab === 'chat') {
+            renderChatView(false);
+          } else {
+            syncSplitViewLayoutDom(null, null);
+          }
+          if (S.prefs?.splitViewOpen) S.syncAndRenderEditorTabs?.();
+        }
       },
       { passive: true }
     );
     syncComposerPlaceholder(S.isNewSessionMode?.());
+    bindSplitViewHostListeners();
   }
 
   function handleChatStreamDelegatedClick(e) {
@@ -16008,12 +16935,14 @@
       const sid = openAgentBtn.dataset.sessId || prefs.selectedThreadId || '';
       const prov = openAgentBtn.dataset.sessionProv || '';
       if (sid && sid !== prefs.selectedThreadId) {
+        S.flushComposerDraftSave?.();
         S.recentResumeUntil = 0;
         S.ensureEditorTabOpen(sid);
         S.setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
         prefs.selectedThreadId = sid;
         prefs.lastReplyThreadId = sid;
         prefs.composerMode = 'reply';
+        S.noteSplitActiveThreadSelected?.(sid);
         S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
         S.fetchThreadDetail(sid, prov).catch(() => {});
       }
@@ -16051,7 +16980,7 @@
       e.stopPropagation();
       const anchor = outlineJumpBtn.dataset.outlineJump || '';
       const detailKey = outlineJumpBtn.dataset.outlineDetail || '';
-      const streamEl = S.$('chat-stream');
+      const streamEl = getFocusedChatStreamEl();
       if (streamEl && anchor) {
         const candidates = Array.from(streamEl.querySelectorAll('[data-turn-anchor]'));
         const targetEl = candidates.find((el) => el.dataset.turnAnchor === anchor);
@@ -16124,7 +17053,8 @@
       if (stack) {
         const detailsList = Array.from(stack.querySelectorAll('details.code-step-card'));
         const anyClosed = detailsList.some((d) => !d.open);
-        const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+        const paneTid = getSplitPaneThreadId(paneSideForTarget(t)) || prefs.selectedThreadId;
+        const openMap = S.getThreadOpenDetailsMap(paneTid, true);
         detailsList.forEach((d) => {
           const key = d.dataset.chatDetailKey || '';
           d.dataset.renderedOpen = anyClosed ? '1' : '0';
@@ -16167,7 +17097,8 @@
         const parentTools = stack.closest('details.tools-details[data-chat-detail-key]');
         if (parentTools && !parentTools.open) {
           parentTools.open = true;
-          const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+          const paneTid = getSplitPaneThreadId(paneSideForTarget(t)) || prefs.selectedThreadId;
+          const openMap = S.getThreadOpenDetailsMap(paneTid, true);
           if (openMap && parentTools.dataset.chatDetailKey) {
             parentTools.dataset.renderedOpen = '1';
             openMap.set(parentTools.dataset.chatDetailKey, true);
@@ -16186,7 +17117,8 @@
         const thinkEl = turnBubble.querySelector('details.vs-thought-card');
         const toolsEl = turnBubble.querySelector('details.tools-details');
         const anyClosed = Boolean((thinkEl && !thinkEl.open) || (toolsEl && !toolsEl.open));
-        const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
+        const paneTid = getSplitPaneThreadId(paneSideForTarget(t)) || prefs.selectedThreadId;
+        const openMap = S.getThreadOpenDetailsMap(paneTid, true);
         for (const d of [thinkEl, toolsEl]) {
           if (!d) continue;
           d.open = anyClosed;
@@ -16263,6 +17195,22 @@
     enterNewSessionCarryingDraft,
     hideComposerRecommendCard,
     isHostVsCodeOpenForSession,
+    isSplitViewLayoutActive,
+    isThreadVisibleInChat,
+    getChatStreamContainersForThread,
+    getSplitPaneThreadId,
+    openSessionToSide,
+    focusSplitPane,
+    focusSplitPaneForThread,
+    swapSplitPanes,
+    closeSplitPane,
+    toggleSplitViewFromHeader,
+    noteSplitActiveThreadSelected,
+    noteSplitEnteredNewSessionMode,
+    noteSplitExitedNewSessionMode,
+    replaceSplitPaneThreadId,
+    handleSplitMemberRemoved,
+    startPhaseInSplitView,
     isNonSubstantiveUserTurn,
     isSessionActivelyRunning,
     isVoiceDictationActive,

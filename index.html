@@ -595,6 +595,12 @@
                   </svg>
                   <span id="bg-tasks-pill-label">0</span>
                 </button>
+                <button type="button" class="ide-mini-icon-btn chat-split-btn" id="btn-split-editor" data-micro-tip="Split editor right" aria-label="Split editor right" aria-pressed="false">
+                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="2.5" width="12" height="11" rx="1.6"/>
+                    <path d="M8 2.5v11"/>
+                  </svg>
+                </button>
                 <button type="button" class="inspector-toggle-pill tabular" id="btn-toggle-inspector" aria-label="Toggle Split Inspector (⌘I)" aria-expanded="false" aria-controls="ide-inspector-pane">
                   <svg class="insp-pill-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="1.5" y="2.5" width="13" height="11" rx="1.6"/>
@@ -617,6 +623,10 @@
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
                       <span>Rename Session</span>
                       <span class="meta-timestamp">F2</span>
+                    </button>
+                    <button type="button" class="ctx-menu-item" id="btn-more-split-view" role="menuitem">
+                      <span id="btn-more-split-view-label">Split Editor Right</span>
+                      <span class="meta-timestamp" id="chat-more-split-view-state">Off</span>
                     </button>
                     <button type="button" class="ctx-menu-item split-watch-btn" id="btn-split-watch" role="menuitemcheckbox" aria-checked="false" aria-pressed="false">
                       <span>Parallel Split-Watch</span>
@@ -686,47 +696,50 @@
             <div class="bg-popover-list" id="bg-tasks-popover-list"></div>
           </div>
 
-          <!-- Split Workbench Body: Primary Conversation Column + Collapsible Right-Hand IDE Inspector -->
+          <!-- Split Workbench Body: Primary/Secondary Split Conversation Panes + Collapsible Right-Hand IDE Inspector -->
           <div class="chat-workbench-split" id="chat-workbench-split">
-            <div class="chat-primary-col" id="chat-primary-col">
-              <div class="chat-search-nav-bar" id="chat-search-nav-bar" hidden></div>
-              <!-- Conversation Stream + Floating Jump-to-Bottom Pill -->
-              <div class="chat-stream-stage" id="chat-stream-stage">
-                <div class="chat-stream" id="chat-stream"></div>
-                <button type="button" class="chat-jump-bottom-btn" id="btn-chat-jump-bottom" hidden data-micro-tip="Jump to bottom" aria-label="Jump to bottom">
-                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v9.6M4.2 9l3.8 3.8L11.8 9"/></svg>
-                  <span class="chat-jump-label" id="chat-jump-label" hidden>Jump to latest</span>
-                  <span class="chat-jump-live-dot" id="chat-jump-live-dot" hidden aria-hidden="true"></span>
-                </button>
-              </div>
-
-              <!-- Docked Active Multi-Question Stepper Bar -->
-              <div class="chat-question-dock" id="chat-question-dock" hidden></div>
-
-              <!-- Live Active Background Tasks Strip -->
-              <div class="chat-live-bgtasks" id="chat-live-bgtasks" hidden></div>
-
-              <!-- Context Window Popover Drawer (anchored above composer capsule) -->
-              <div class="ctx-Popover" id="ctx-popover" hidden>
-                <div class="ctx-popover-head">
-                  <div>
-                    <h3 id="ctx-popover-title">Context Window</h3>
-                  </div>
-                  <button type="button" class="icon-btn-sm" id="btn-close-ctx"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
-                </div>
-                <div class="ctx-meter-summary tabular" id="ctx-meter-summary"></div>
-                <div class="ctx-overrun-banner tabular" id="ctx-overrun-banner" hidden></div>
-                <div class="ctx-stacked-bar" id="ctx-stacked-bar"></div>
-                <div class="ctx-breakdown-list tabular" id="ctx-breakdown-list"></div>
-                <div class="ctx-popover-actions">
-                  <button type="button" class="btn-brass-sm" id="btn-ctx-compact">
-                    Run <code>/compact</code>
+            <div class="chat-split-panes-host" id="chat-split-panes-host" data-split-focus="left">
+              <div class="chat-primary-col" id="chat-primary-col" data-split-pane="left">
+                <div class="split-pane-head" id="split-pane-head-left" data-split-pane="left" hidden></div>
+                <div class="chat-search-nav-bar" id="chat-search-nav-bar" hidden></div>
+                <!-- Conversation Stream + Floating Jump-to-Bottom Pill -->
+                <div class="chat-stream-stage" id="chat-stream-stage" data-split-pane="left">
+                  <div class="chat-stream" id="chat-stream"></div>
+                  <button type="button" class="chat-jump-bottom-btn" id="btn-chat-jump-bottom" hidden data-micro-tip="Jump to bottom" aria-label="Jump to bottom">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v9.6M4.2 9l3.8 3.8L11.8 9"/></svg>
+                    <span class="chat-jump-label" id="chat-jump-label" hidden>Jump to latest</span>
+                    <span class="chat-jump-live-dot" id="chat-jump-live-dot" hidden aria-hidden="true"></span>
                   </button>
                 </div>
-              </div>
 
-              <!-- Floating VS Code Command Capsule Composer -->
-              <form class="chat-composer" id="chat-composer-form">
+                <div class="chat-composer-dock" id="chat-composer-dock">
+                  <!-- Docked Active Multi-Question Stepper Bar -->
+                  <div class="chat-question-dock" id="chat-question-dock" hidden></div>
+
+                  <!-- Live Active Background Tasks Strip -->
+                  <div class="chat-live-bgtasks" id="chat-live-bgtasks" hidden></div>
+
+                  <!-- Context Window Popover Drawer (anchored above composer capsule) -->
+                  <div class="ctx-Popover" id="ctx-popover" hidden>
+                    <div class="ctx-popover-head">
+                      <div>
+                        <h3 id="ctx-popover-title">Context Window</h3>
+                      </div>
+                      <button type="button" class="icon-btn-sm" id="btn-close-ctx"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                    </div>
+                    <div class="ctx-meter-summary tabular" id="ctx-meter-summary"></div>
+                    <div class="ctx-overrun-banner tabular" id="ctx-overrun-banner" hidden></div>
+                    <div class="ctx-stacked-bar" id="ctx-stacked-bar"></div>
+                    <div class="ctx-breakdown-list tabular" id="ctx-breakdown-list"></div>
+                    <div class="ctx-popover-actions">
+                      <button type="button" class="btn-brass-sm" id="btn-ctx-compact">
+                        Run <code>/compact</code>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Floating VS Code Command Capsule Composer -->
+                  <form class="chat-composer" id="chat-composer-form">
                 <div class="composer-plan-strip" id="composer-plan-strip" role="region" aria-label="Plan progress" hidden></div>
                 <div class="composer-git-strip tabular" id="composer-git-strip" hidden></div>
                 <div class="composer-recommend-card" id="composer-recommend-card" role="region" aria-label="Account and model recommendation" hidden></div>
@@ -827,6 +840,22 @@
                   </div>
                 </div>
               </form>
+                </div>
+              </div>
+
+              <div class="chat-split-resizer" id="chat-split-resizer" role="separator" aria-orientation="vertical" aria-label="Resize split panes" aria-valuemin="28" aria-valuemax="72" aria-valuenow="50" tabindex="0" hidden></div>
+
+              <div class="chat-secondary-col" id="chat-secondary-col" data-split-pane="right" hidden>
+                <div class="split-pane-head" id="split-pane-head-right" data-split-pane="right"></div>
+                <div class="chat-stream-stage" id="chat-split-stream-stage" data-split-pane="right">
+                  <div class="chat-stream" id="chat-split-stream" aria-live="polite"></div>
+                  <button type="button" class="chat-jump-bottom-btn" id="btn-split-jump-bottom" hidden data-micro-tip="Jump to bottom" aria-label="Jump to bottom">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v9.6M4.2 9l3.8 3.8L11.8 9"/></svg>
+                    <span class="chat-jump-label" id="split-jump-label" hidden>Jump to latest</span>
+                    <span class="chat-jump-live-dot" id="split-jump-live-dot" hidden aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <!-- Parallel Split-Watch Secondary Session Monitor -->

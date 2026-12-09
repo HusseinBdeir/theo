@@ -183,12 +183,13 @@
     if (S.pinnedNavThreadId && rmSet.has(S.pinnedNavThreadId)) {
       S.clearPinnedNav?.();
     }
-    const activeWasRemoved = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
-    const removedIdx = activeWasRemoved ? curList.indexOf(S.prefs.selectedThreadId) : -1;
+    const removedIdx = curList.indexOf(S.prefs.selectedThreadId);
     const nextList = curList.filter((id) => id && !rmSet.has(id));
     S.prefs.openEditorTabs = nextList;
+    S.handleSplitMemberRemoved?.(rmSet);
+    const stillNeedsAdvance = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
 
-    if (advanceIfActive && activeWasRemoved) {
+    if (advanceIfActive && stillNeedsAdvance) {
       const smartFoldOn = isSmartFoldEnabled();
       const nonArchived = (S.appState?.rows || []).filter(
         (r) => r && r.id && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
@@ -226,6 +227,12 @@
       return;
     }
     if (clean === '__new__') {
+      if (S.prefs.splitViewOpen && (S.prefs.splitLeftThreadId === '__new__' || S.prefs.splitRightThreadId === '__new__')) {
+        S.closeSplitPane?.(S.prefs.splitRightThreadId === '__new__' ? 'right' : 'left');
+        renderIdeSidebar();
+        S.renderSessionsView();
+        return;
+      }
       exitNewSessionModeToReply('', { allowResurrectClosed: false });
       renderIdeSidebar();
       S.renderSessionsView();
@@ -294,17 +301,25 @@
     }
 
     const curTid = String(S.prefs.selectedThreadId || '').trim();
-    if (!isNewDraft && curTid && curTid !== '__new__' && curTid !== '__home__') {
-      const curRow = rowById.get(curTid);
-      const hasRealCur = Boolean((curRow && !curRow.archived) || isRealCachedThread(S.threadsCache[curTid]));
-      if (hasRealCur && !list.includes(curTid)) {
-        list.push(curTid);
+    const splitOn = Boolean(S.isSplitViewLayoutActive?.());
+    const splitIds = splitOn
+      ? [String(S.prefs.splitLeftThreadId || '').trim(), String(S.prefs.splitRightThreadId || '').trim()]
+      : [];
+    const ensureShownIds = [
+      !isNewDraft ? curTid : '',
+      ...splitIds
+    ].filter((id) => id && id !== '__new__' && id !== '__home__');
+    for (const reqId of ensureShownIds) {
+      const reqRow = rowById.get(reqId);
+      const hasRealReq = Boolean((reqRow && !reqRow.archived) || isRealCachedThread(S.threadsCache[reqId]));
+      if (hasRealReq && !list.includes(reqId)) {
+        list.push(reqId);
       }
     }
 
     if (rows.length > 0 && list.length > 12) {
       list = trimOpenEditorTabsList(list, {
-        keepIds: [curTid],
+        keepIds: ensureShownIds,
         rowById,
         maxTabs: 12
       });
@@ -321,13 +336,18 @@
       return isRealCachedThread(S.threadsCache[id]);
     });
 
-    const newDraftProv = S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+    const splitHasNew = Boolean(splitOn && splitIds.includes('__new__'));
+    const splitHasHome = Boolean(splitOn && splitIds.includes('__home__'));
+    const newDraftSourceMode = isNewDraft ? S.prefs.composerMode : (S.prefs.splitNewPaneMode || S.prefs.composerMode);
+    const newDraftProv = /*parity:provider_filter*/ newDraftSourceMode === 'new-claude' ? 'claude' : 'antigravity';
     const inboxActive = syncInboxView();
     const sessionTabActive = (id) => !isNewDraft && id === curTid;
+    const isSplitPeerTab = (id) => Boolean(splitOn && !inboxActive && splitIds.includes(id) && !sessionTabActive(id));
     const tabSpecs = renderList.map((id) => {
       const r = rowById.get(id) || S.threadsCache[id] || { id, title: 'Untitled Session', provider: 'antigravity' };
       const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
       const isActive = sessionTabActive(id) && !inboxActive;
+      const isSplitPeer = isSplitPeerTab(id);
       const isRunningNow = S.isSessionActivelyRunning(id);
       const qCnt = getSessionPendingQuestionCount(r);
       const stCls = isRunningNow
@@ -346,6 +366,7 @@
         isHome: false,
         isDraft: false,
         isActive,
+        isSplitPeer,
         unread: Boolean(r.unread),
         provKey,
         stCls,
@@ -356,12 +377,14 @@
         closeLabel: `Close ${rawTitle}`
       };
     });
-    if (!isNewDraft && (curTid === '__home__' || !curTid || !renderList.some((id) => sessionTabActive(id)))) {
+    if ((!isNewDraft && (curTid === '__home__' || !curTid || !renderList.some((id) => sessionTabActive(id)))) || splitHasHome) {
+      const homeActive = !isNewDraft && curTid === '__home__' && !inboxActive;
       tabSpecs.unshift({
         id: '__home__',
         isHome: true,
         isDraft: true,
-        isActive: !inboxActive,
+        isActive: !splitHasHome ? !inboxActive : homeActive,
+        isSplitPeer: Boolean(splitHasHome && !homeActive && !inboxActive),
         unread: false,
         provKey: 'home',
         stCls: '',
@@ -380,6 +403,7 @@
         isInbox: true,
         isDraft: true,
         isActive: inboxActive,
+        isSplitPeer: false,
         unread: false,
         provKey: 'inbox',
         stCls: '',
@@ -390,16 +414,17 @@
         closeLabel: 'Close Inbox'
       });
     }
-    if (isNewDraft) {
+    if (isNewDraft || splitHasNew) {
       tabSpecs.push({
         id: '__new__',
         isHome: false,
         isDraft: true,
-        isActive: !inboxActive,
+        isActive: isNewDraft && !inboxActive,
+        isSplitPeer: Boolean(splitHasNew && !isNewDraft && !inboxActive),
         unread: false,
         provKey: newDraftProv,
         stCls: '',
-        rawTitle: `New ${newDraftProv === 'claude' ? 'Claude' : 'Antigravity'} Session`,
+        rawTitle: `New ${/*parity:provider_filter*/ newDraftProv === 'claude' ? 'Claude' : 'Antigravity'} Session`,
         folder: String(S.prefs.composerRepoPrefix || '').trim(),
         qCnt: 0,
         bgInfo: null,
@@ -449,7 +474,7 @@
         tabEl.append(provEl, titleEl, closeBtn);
       }
 
-      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}${spec.isInbox ? ' is-inbox' : ''}`;
+      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.isSplitPeer ? ' is-split-peer' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}${spec.isInbox ? ' is-inbox' : ''}`;
       if (tabEl.className !== nextCls) tabEl.className = nextCls;
       const nextAriaSel = spec.isActive ? 'true' : 'false';
       if (tabEl.getAttribute('aria-selected') !== nextAriaSel) tabEl.setAttribute('aria-selected', nextAriaSel);
@@ -689,6 +714,7 @@
     const prov = provHint || (row?.provider === 'claude' ? 'claude' : 'antigravity');
     deactivateInbox();
     S.recentResumeUntil = 0;
+    S.flushComposerDraftSave?.();
     ensureEditorTabOpen(clean);
     S.recordFreqUsage?.('threads', clean);
     S.setPinnedNav?.({ threadId: clean, provider: prov, durationMs: 45000 });
@@ -699,6 +725,7 @@
       newSessionGroupId: '',
       newSessionParentId: ''
     });
+    S.noteSplitActiveThreadSelected?.(clean);
     if (!opts.skipMru) noteActiveEditorTabMru(clean);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.markNotificationsCheckedForSession?.(clean);
@@ -2565,6 +2592,9 @@
     const hasOthers = openTabs.some((id) => id !== tabId);
     const isPinned = Boolean(r && S.isRowPinned(r));
     menuEl.innerHTML = `
+      <button type="button" class="ctx-menu-item" data-ctx-menu-act="open-to-side" data-id="${S.esc(tabId)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.splitCols}</span><span>Open to the Side</span></span><span class="meta-timestamp">Alt+Click</span>
+      </button>
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="close-tab" data-id="${S.esc(tabId)}" data-prov="${provKey}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.close}</span><span>Close Tab</span></span>
       </button>
@@ -2609,9 +2639,11 @@
     }
     removeEditorTabIds(victims, false);
     if (S.prefs.selectedThreadId !== cleanKeep) {
+      S.flushComposerDraftSave?.();
       S.prefs.selectedThreadId = cleanKeep;
       S.prefs.lastReplyThreadId = cleanKeep;
       S.prefs.composerMode = 'reply';
+      S.noteSplitActiveThreadSelected?.(cleanKeep);
       ensureEditorTabOpen(cleanKeep);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.fetchThreadDetail(cleanKeep).catch(() => {});
@@ -2669,6 +2701,9 @@
     menuEl.innerHTML = `
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="open" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span>Open in Workbench</span><span class="meta-timestamp">↵</span>
+      </button>
+      <button type="button" class="ctx-menu-item" data-ctx-menu-act="open-to-side" data-id="${S.esc(r.id)}" data-prov="${provKey}">
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.splitCols}</span><span>Open to the Side</span></span><span class="meta-timestamp">Alt+Click</span>
       </button>
       ${
         !r.archived
@@ -6616,10 +6651,12 @@
     ) {
       S.prefs.lastReplyThreadId = S.prefs.selectedThreadId;
     }
-    S.prefs.composerMode = prov === 'claude' ? 'new-claude' : 'new-antigravity';
+    const nextMode = /*parity:provider_filter*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
+    S.prefs.composerMode = nextMode;
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
     S.prefs.newSessionParentId = nextParentId;
+    S.noteSplitEnteredNewSessionMode?.(nextMode, opts);
     if (nextParentId || nextGroupId) {
       S.setSavedNewDraftLinkMeta?.(nextParentId, nextGroupId);
     } else if (explicitClearParent) {
@@ -6698,6 +6735,7 @@
     S.prefs.lastReplyThreadId = candidateId;
     S.prefs.newSessionGroupId = '';
     S.prefs.newSessionParentId = '';
+    S.noteSplitExitedNewSessionMode?.(candidateId);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.updateComposerModePills();
     S.renderChatView(true);
@@ -6785,11 +6823,22 @@
       }
     }
     ensureEditorTabOpen(cleanReal);
+    if (draftId && draftId !== cleanReal) {
+      S.replaceSplitPaneThreadId?.(draftId, cleanReal);
+    }
+    const splitHoldingOtherFocus = Boolean(
+      S.prefs.splitViewOpen &&
+        S.prefs.selectedThreadId &&
+        S.prefs.selectedThreadId !== draftId &&
+        S.prefs.selectedThreadId !== '__new__' &&
+        S.prefs.selectedThreadId !== '__home__'
+    );
     if (
-      !S.prefs.selectedThreadId ||
-      S.prefs.selectedThreadId === draftId ||
-      S.prefs.selectedThreadId === '__new__' ||
-      S.prefs.selectedThreadId === '__home__'
+      !splitHoldingOtherFocus &&
+      (!S.prefs.selectedThreadId ||
+        S.prefs.selectedThreadId === draftId ||
+        S.prefs.selectedThreadId === '__new__' ||
+        S.prefs.selectedThreadId === '__home__')
     ) {
       S.prefs.selectedThreadId = cleanReal;
       S.prefs.lastReplyThreadId = cleanReal;

@@ -190,6 +190,12 @@
     inspectorFullStage: false,
     splitWatchOpen: false,
     splitWatchThreadId: '',
+    splitViewOpen: false,
+    splitLeftThreadId: '',
+    splitRightThreadId: '',
+    splitFocusedPane: 'left',
+    splitDividerPct: 50,
+    splitNewPaneMode: '',
     composerRouteExpanded: false,
     pinnedBgSessionId: '',
     sound: true,
@@ -265,7 +271,8 @@
     relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>'),
     quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
     home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>'),
-    inbox: uiIcon('<path d="M2.2 9.2l1.7-5a1 1 0 0 1 .95-.7h6.3a1 1 0 0 1 .95.7l1.7 5V12.5a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M2.2 9.2h3.3l.9 1.6h3.2l.9-1.6h3.3"/>')
+    inbox: uiIcon('<path d="M2.2 9.2l1.7-5a1 1 0 0 1 .95-.7h6.3a1 1 0 0 1 .95.7l1.7 5V12.5a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M2.2 9.2h3.3l.9 1.6h3.2l.9-1.6h3.3"/>'),
+    splitCols: uiIcon('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M8 2.5v11"/>')
   };
 
   function isQuotaCardCollapsed(collapseKey, acctId, multi, isActive) {
@@ -362,6 +369,19 @@
   prefs.splitWatchOpen = Boolean(prefs.splitWatchOpen);
   prefs.splitWatchThreadId =
     typeof prefs.splitWatchThreadId === 'string' ? prefs.splitWatchThreadId.trim() : '';
+  prefs.splitViewOpen = Boolean(prefs.splitViewOpen);
+  prefs.splitLeftThreadId =
+    typeof prefs.splitLeftThreadId === 'string' ? prefs.splitLeftThreadId.trim() : '';
+  prefs.splitRightThreadId =
+    typeof prefs.splitRightThreadId === 'string' ? prefs.splitRightThreadId.trim() : '';
+  prefs.splitFocusedPane = prefs.splitFocusedPane === 'right' ? 'right' : 'left';
+  const rawSplitDividerPct = Number(prefs.splitDividerPct);
+  prefs.splitDividerPct = Number.isFinite(rawSplitDividerPct)
+    ? Math.min(72, Math.max(28, Math.round(rawSplitDividerPct * 10) / 10))
+    : 50;
+  prefs.splitNewPaneMode = ['new-antigravity', 'new-claude'].includes(prefs.splitNewPaneMode)
+    ? prefs.splitNewPaneMode
+    : '';
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
     typeof prefs.pinnedBgSessionId === 'string' ? prefs.pinnedBgSessionId.trim() : '';
@@ -4099,6 +4119,23 @@
       ) {
         S.fetchThreadDetail(prefs.selectedThreadId, pinnedNavProvider || '');
       }
+      if (prefs.splitViewOpen) {
+        const rowsList = Array.isArray(appState?.rows) ? appState.rows : [];
+        for (const pid of [prefs.splitLeftThreadId, prefs.splitRightThreadId]) {
+          if (
+            pid &&
+            pid !== prefs.selectedThreadId &&
+            pid !== '__new__' &&
+            pid !== '__home__' &&
+            !String(pid).startsWith('draft-new-') &&
+            !S.threadsCache?.[pid] &&
+            !S.historicalThreadWindowById?.has?.(pid)
+          ) {
+            const peerRow = rowsList.find((r) => r && r.id === pid);
+            S.fetchThreadDetail(pid, peerRow?.provider || '').catch(() => {});
+          }
+        }
+      }
       const sideQ = $('ide-sidebar-search')?.value || '';
       if (
         sideQ.trim().length >= 3 &&
@@ -4125,6 +4162,7 @@
     S.flushComposerDraftSave?.();
     S.newDraftModelOverride = null;
     Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    S.noteSplitActiveThreadSelected?.(tid);
   }
   function openHomeTab() {
     S.flushComposerDraftSave?.();
@@ -4133,6 +4171,7 @@
     clearPinnedNav();
     S.deactivateInbox?.();
     Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    S.noteSplitActiveThreadSelected?.('__home__');
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (prefs.activeTab !== 'chat') switchTab('chat');
     else S.renderChatView(true);
@@ -4998,6 +5037,10 @@
           S.openNewLinkedSession?.(sid, prov);
           return;
         }
+        if (cAct === 'open-to-side') {
+          S.openSessionToSide?.(sid, { provider: prov });
+          return;
+        }
         if (cAct === 'open' || cAct === 'inspect-outline') {
           recentResumeUntil = 0;
           S.ensureEditorTabOpen(sid);
@@ -5270,7 +5313,12 @@
         }
         // A click on another tab ends the Inbox's turn as the shown editor (Upgrade Plan Phase 2).
         const leftInbox = S.deactivateInbox();
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && window.innerWidth >= 769 && tid !== '__new__' && tid !== '__home__') {
+          S.openSessionToSide?.(tid, { provider: editorTabEl.dataset.sessionProv || '' });
+          return;
+        }
         if (tid === '__new__') {
+          if (S.focusSplitPaneForThread?.('__new__')) return;
           if (leftInbox) S.renderChatView(false);
           return;
         }
@@ -5284,6 +5332,11 @@
             S.renderChatView(false);
             S.renderIdeSidebar();
           }
+          return;
+        }
+        if (S.isSplitViewLayoutActive?.() && (prefs.splitLeftThreadId === tid || prefs.splitRightThreadId === tid)) {
+          S.focusSplitPane?.(prefs.splitLeftThreadId === tid ? 'left' : 'right');
+          if (leftInbox) S.renderChatView(false);
           return;
         }
         recentResumeUntil = 0;
@@ -5330,6 +5383,10 @@
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && window.innerWidth >= 769) {
+          S.openSessionToSide?.(sid, { provider: prov });
+          return;
+        }
         if (ideOpenRow.closest('#ide-sidebar-tree')) S.noteIdeTreeClick?.();
         // Opening a session (from the tree, the Inbox or a status-bar list) ends the Inbox's turn as the shown
         // editor and closes the status-bar popovers (Upgrade Plan Phase 2).
@@ -7377,37 +7434,43 @@
       const activeRow = (appState?.rows || []).find((r) => r.id === prefs.selectedThreadId);
       await S.cancelAllSessionBgTasks(prefs.selectedThreadId, activeRow?.provider || 'antigravity');
     });
-    $('chat-stream')?.addEventListener('scroll', () => S.onChatStreamScroll?.(), { passive: true });
-    $('btn-chat-jump-bottom')?.addEventListener('click', () => { if (!isPinLocked()) S.jumpChatStreamToBottom?.(); });
-    $('chat-stream')?.addEventListener(
-      'toggle',
-      (ev) => {
-        const det = ev.target;
-        if (!det || det.tagName !== 'DETAILS' || !det.dataset?.chatDetailKey) return;
-        if (isPinLocked()) {
-          det.open = det.dataset.renderedOpen === '1';
-          return;
+    $('chat-stream')?.addEventListener('scroll', () => S.onChatStreamScroll?.('left'), { passive: true });
+    $('chat-split-stream')?.addEventListener('scroll', () => S.onChatStreamScroll?.('right'), { passive: true });
+    $('btn-chat-jump-bottom')?.addEventListener('click', () => { if (!isPinLocked()) S.jumpChatStreamToBottom?.('left'); });
+    $('btn-split-jump-bottom')?.addEventListener('click', () => { if (!isPinLocked()) S.jumpChatStreamToBottom?.('right'); });
+    $('btn-split-editor')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isPinLocked()) S.toggleSplitViewFromHeader?.();
+    });
+    const onStreamDetailsToggle = (ev, paneSide) => {
+      const det = ev.target;
+      if (!det || det.tagName !== 'DETAILS' || !det.dataset?.chatDetailKey) return;
+      if (isPinLocked()) {
+        det.open = det.dataset.renderedOpen === '1';
+        return;
+      }
+      const key = det.dataset.chatDetailKey;
+      const paneTid = S.getSplitPaneThreadId?.(paneSide) || prefs.selectedThreadId;
+      const openMap = S.getThreadOpenDetailsMap(paneTid, false);
+      const renderedOpen = det.dataset.renderedOpen === '1';
+      if (det.open === renderedOpen && !openMap?.has(key)) return;
+      det.dataset.renderedOpen = det.open ? '1' : '0';
+      const targetMap = openMap || S.getThreadOpenDetailsMap(paneTid, true);
+      if (targetMap) {
+        targetMap.set(key, det.open);
+      }
+      const stack = det.closest('.code-steps-stack');
+      if (stack && det.classList.contains('code-step-card')) {
+        const btn = stack.querySelector('[data-toggle-all-steps]');
+        if (btn) {
+          const allOpen = Array.from(stack.querySelectorAll('details.code-step-card')).every((d) => d.open);
+          btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
         }
-        const key = det.dataset.chatDetailKey;
-        const openMap = S.getThreadOpenDetailsMap(prefs.selectedThreadId, false);
-        const renderedOpen = det.dataset.renderedOpen === '1';
-        if (det.open === renderedOpen && !openMap?.has(key)) return;
-        det.dataset.renderedOpen = det.open ? '1' : '0';
-        const targetMap = openMap || S.getThreadOpenDetailsMap(prefs.selectedThreadId, true);
-        if (targetMap) {
-          targetMap.set(key, det.open);
-        }
-        const stack = det.closest('.code-steps-stack');
-        if (stack && det.classList.contains('code-step-card')) {
-          const btn = stack.querySelector('[data-toggle-all-steps]');
-          if (btn) {
-            const allOpen = Array.from(stack.querySelectorAll('details.code-step-card')).every((d) => d.open);
-            btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
-          }
-        }
-      },
-      true
-    );
+      }
+    };
+    $('chat-stream')?.addEventListener('toggle', (ev) => onStreamDetailsToggle(ev, 'left'), true);
+    $('chat-split-stream')?.addEventListener('toggle', (ev) => onStreamDetailsToggle(ev, 'right'), true);
 
     $('bg-tasks-popover-list')?.addEventListener(
       'toggle',
@@ -8038,10 +8101,12 @@
     });
 
     if (threadId) {
+      S.flushComposerDraftSave?.();
       S.ensureEditorTabOpen(threadId);
       prefs.selectedThreadId = threadId;
       prefs.lastReplyThreadId = threadId;
       prefs.composerMode = 'reply';
+      S.noteSplitActiveThreadSelected?.(threadId);
       prefs.activeTab = 'chat';
       saveJson(STORAGE_KEYS.PREFS, prefs);
       switchTab('chat');
@@ -8260,6 +8325,7 @@
             );
             // If the app is backgrounded when the push arrives (and not in a new-session draft), pre-stage the session
             if (navTarget && navTarget.threadId && document.hidden && !inNewSessionFlow && !isInboxTarget && !isShellNavigationBlocked()) {
+              S.flushComposerDraftSave?.();
               setPinnedNav({
                 threadId: navTarget.threadId,
                 provider: navTarget.provider || '',
@@ -8268,6 +8334,7 @@
               });
               prefs.selectedThreadId = navTarget.threadId;
               prefs.composerMode = 'reply';
+              S.noteSplitActiveThreadSelected?.(navTarget.threadId);
               prefs.activeTab = 'chat';
               saveJson(STORAGE_KEYS.PREFS, prefs);
               switchTab('chat');
@@ -8467,6 +8534,16 @@
 
       const navBlocked = isShellNavigationBlocked();
       const handledUrlNav = !navBlocked && routeLaunchUrlParams(urlParams, false);
+      const focusedSplitTid = prefs.splitViewOpen
+        ? prefs.splitFocusedPane === 'right'
+          ? prefs.splitRightThreadId
+          : prefs.splitLeftThreadId
+        : '';
+      const keepFocusedSplit = Boolean(
+        prefs.splitViewOpen &&
+          focusedSplitTid &&
+          (prefs.selectedThreadId || '__home__') === focusedSplitTid
+      );
       if (handledUrlNav) {
         // Already navigated via ?inbox= or ?thread=
       } else if (!navBlocked && (newParam === 'antigravity' || newParam === 'claude')) {
@@ -8476,9 +8553,10 @@
         } finally {
           suppressHistoryPush = false;
         }
-      } else if (!navBlocked && !hasExplicitBootUrlNav && pinnedNavThreadId && Date.now() < pinnedNavUntil) {
+      } else if (!navBlocked && !hasExplicitBootUrlNav && pinnedNavThreadId && Date.now() < pinnedNavUntil && !keepFocusedSplit) {
         prefs.selectedThreadId = pinnedNavThreadId;
         prefs.composerMode = 'reply';
+        S.noteSplitActiveThreadSelected?.(pinnedNavThreadId);
         prefs.activeTab = 'chat';
         saveJson(STORAGE_KEYS.PREFS, prefs);
         suppressHistoryPush = true;
@@ -8569,7 +8647,7 @@
         setInterval(() => {
           if (document.hidden || prefs.activeTab !== 'chat') return;
           const nowMs = Date.now();
-          document.querySelectorAll('#chat-stream [data-live-elapsed-start]').forEach((el) => {
+          document.querySelectorAll('#view-chat .chat-stream [data-live-elapsed-start]').forEach((el) => {
             const startMs = Number(el.dataset.liveElapsedStart || 0);
             if (startMs > 0 && nowMs >= startMs) {
               const sec = Math.max(1, Math.round((nowMs - startMs) / 1000));
