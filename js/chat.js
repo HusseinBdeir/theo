@@ -14643,9 +14643,9 @@
     S.persistCache();
     updateComposerActionButton();
     S.renderAll();
-    S.showToast(wasLimitPaused ? '■ Stopped: THEO will not resume it' : '■ Stopped session');
+    if (!wasLimitPaused) S.showToast('■ Stopped session');
 
-    await S.dispatchRemoteCommand({
+    const stopRes = await S.dispatchRemoteCommand({
       type: 'sessionAction',
       action: 'interrupt',
       subAction: 'interrupt',
@@ -14654,7 +14654,14 @@
       draftThreadId: isDraftNew ? tid : undefined,
       targetDeviceId: boundTargetDev || row?.deviceId || undefined,
       provider
-    });
+    }).catch(() => null);
+    // A paused session's Stop says what it did: only a PC that got it ends the wait now. One that is offline gets it
+    // from the queue when it is back, so the pill may show again on this screen until then.
+    if (wasLimitPaused) {
+      const queued = !stopRes || stopRes.mode === 'cloud' || stopRes.mode === 'queued';
+      const pcName = String(row?.deviceName || '').trim() || 'The PC holding it';
+      S.showToast(queued ? `■ Stop queued: ${pcName} is offline and ends the wait when it is back` : '■ Stopped: THEO will not resume it');
+    }
   }
 
   function updateComposerModePills() {

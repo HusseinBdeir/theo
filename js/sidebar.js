@@ -7735,6 +7735,11 @@
         stoppedSessionsById.delete(r.id);
         continue;
       }
+      // A usage-limit stop that began after the Stop means the session ran again since: the Stop is history.
+      if (r.limitWait && typeof r.limitWait === 'object' && Number(r.limitWait.since || 0) > stopRec.at) {
+        stoppedSessionsById.delete(r.id);
+        continue;
+      }
       r.status = 'completed';
       r.statusLabel = 'Stopped';
       r.dot = r.open ? 'idle' : null;
@@ -7748,10 +7753,8 @@
         r.bgTasks = r.bgTasks.map((t) => (t && t.state === 'running' ? { ...t, state: 'cancelled' } : t));
       }
       // The usage-limit wait the owner stopped (it began before the Stop) stays gone while the PC's, or a peer's
-      // relayed, copy catches up; a new limit stop after it shows as usual.
-      if (r.limitWait && typeof r.limitWait === 'object' && Number(r.limitWait.since || 0) <= stopRec.at) {
-        r.limitWait = null;
-      }
+      // relayed, copy catches up.
+      if (r.limitWait) r.limitWait = null;
     }
   }
 
