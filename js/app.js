@@ -536,7 +536,7 @@
   const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
-  // vNEXT: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
+  // v155.38.3: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
   // the oldest go first and the selected tab always stays.
   const BOOT_TAB_STORE_CAP = 200;
   if (rawOpenEditorTabs.length > BOOT_TAB_STORE_CAP) {
@@ -8285,7 +8285,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.38.2', { updateViaCache: 'none' })
+        .register('sw.js?v=155.38.3', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
