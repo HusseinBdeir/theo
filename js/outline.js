@@ -308,6 +308,8 @@
           const want = other === stop ? 0 : -1;
           if (other.tabIndex !== want) other.tabIndex = want;
         }
+        // In a tick column too long for its pane (it scrolls), the reading-position tick stays in sight.
+        if (t) revealInList(rail?.querySelector('.outline-rail-ticks'), t, 2);
       }
     }
 
@@ -317,7 +319,9 @@
       const streamEl = $(IDS[side].stream);
       if (!streamEl) return;
       if (st.items.some((it) => !it.target.isConnected)) {
-        scheduleSync(side, true);
+        // A render replaced some targets. While a press is held in the pane the rebuild would be held anyway, so do
+        // not queue a scan every frame of a drag; the release (or the next render) rebuilds once.
+        if (!S.domPatch?.isPointerHeldWithin?.($(IDS[side].stage))) scheduleSync(side, true);
         return;
       }
       const key = computeActiveKey(st, streamEl);
@@ -605,6 +609,26 @@
         applyActive(side, panes[side].activeKey);
       });
       rail.addEventListener('pointerenter', () => centerActiveRow(side));
+      // The rail sits beside the stream, not inside it, so a wheel over it would scroll nothing: pass it on to the
+      // pane's stream, unless the list under the pointer (the panel rows or a scrolling tick column) can still
+      // scroll that way itself.
+      rail.addEventListener(
+        'wheel',
+        (ev) => {
+          if (ev.ctrlKey) return;
+          const streamEl = $(IDS[side].stream);
+          if (!streamEl) return;
+          const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaMode === 2 ? ev.deltaY * streamEl.clientHeight : ev.deltaY;
+          if (!dy) return;
+          const scroller = ev.target?.closest?.('.outline-rail-list, .outline-rail-ticks');
+          if (scroller && rail.contains(scroller) && scroller.scrollHeight > scroller.clientHeight + 1) {
+            const canScroll = dy < 0 ? scroller.scrollTop > 0 : scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+            if (canScroll) return;
+          }
+          streamEl.scrollBy({ top: dy, behavior: 'instant' });
+        },
+        { passive: true }
+      );
     }
 
     function bindListeners() {

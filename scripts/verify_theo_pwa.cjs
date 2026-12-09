@@ -34095,6 +34095,13 @@ async function main() {
           const rail = document.getElementById('chat-outline-rail').getBoundingClientRect();
           return { vis: getComputedStyle(panel).visibility, opacity: Number(getComputedStyle(panel).opacity), leftOfRail: r.right <= rail.left + 1, inView: r.top >= 0 && r.bottom <= window.innerHeight };
         })()`);
+        // A wheel over the rail scrolls the conversation (the rail sits beside the stream, not inside it).
+        const wheelBefore84 = await evalJs(`(() => { const s = document.getElementById('chat-stream'); s.scrollTop = 0; return s.scrollTop; })()`);
+        await sleep84(60);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: base84.hoverPoint.x, y: base84.hoverPoint.y, deltaX: 0, deltaY: 240 }, sessionId);
+        await sleep84(160);
+        const wheelAfter84 = await evalJs(`document.getElementById('chat-stream').scrollTop`);
+        assert.ok(wheelAfter84 - wheelBefore84 >= 120, `#84 a wheel over the rail scrolls the stream (${wheelBefore84} -> ${wheelAfter84})`);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 300 }, sessionId);
         await sleep84(320);
         const unhover84 = await evalJs(`getComputedStyle(document.querySelector('#chat-outline-rail .outline-rail-panel')).visibility`);
@@ -34353,14 +34360,20 @@ async function main() {
           const focusAfterRight = host.dataset.splitFocus;
           const rightLand = landing(right, 'h:o84-b-a0:2');
           const leftUnmoved = Math.abs(left.scrollTop - leftTop) <= 1;
-          // A rail click in the other (unfocused) pane jumps there and then focuses that pane.
+          // A rail click in the other (unfocused) pane jumps there and then focuses that pane, even with text selected
+          // in the focused pane (a rail press never touches the selection).
+          const rightTurnText = right.querySelector('.turn-bubble.assistant .turn-text');
+          if (rightTurnText) window.getSelection().selectAllChildren(rightTurnText);
+          const hadSelection = String(window.getSelection().toString() || '').trim().length > 0;
           const leftRow = Array.from(L.querySelectorAll('.outline-row')).find((b) => b.dataset.outlineKey === 'h:o84-a-a0:1');
           leftRow?.click();
           await frames(); await frames();
+          window.getSelection().removeAllRanges();
           return {
             split: host.classList.contains('is-split-active'),
             focus: focusAfterRight,
             focusAfterLeft: host.dataset.splitFocus,
+            hadSelection,
             leftLand: landing(left, 'h:o84-a-a0:1'),
             boundAfterLeft: window.__theoComposerDrafts?.boundKey?.() || '',
             leftShown: !L.hidden,
@@ -34379,7 +34392,7 @@ async function main() {
         assert.ok(Math.abs(split84.rightLand.delta) <= 20 || (split84.rightLand.atMax && split84.rightLand.visible), `#84 right-pane jump: ${JSON.stringify(split84)}`);
         assert.strictEqual(split84.leftUnmoved, true, '#84 a jump in the right pane leaves the left pane in place');
         assert.strictEqual(split84.focus, 'right', '#84 a rail click in the focused pane keeps its focus');
-        assert.deepStrictEqual([split84.focusAfterLeft, split84.boundAfterLeft], ['left', 'o84-a'], `#84 a rail click in the unfocused pane focuses that pane: ${JSON.stringify(split84)}`);
+        assert.deepStrictEqual([split84.hadSelection, split84.focusAfterLeft, split84.boundAfterLeft], [true, 'left', 'o84-a'], `#84 a rail click in the unfocused pane focuses that pane, selection or not: ${JSON.stringify(split84)}`);
         assert.ok(Math.abs(split84.leftLand.delta) <= 20 || (split84.leftLand.atMax && split84.leftLand.visible), `#84 left-pane jump after the focus move: ${JSON.stringify(split84)}`);
         assert.deepStrictEqual(split84.gutters, [true, true], '#84 narrow split panes keep a gutter beside the rail');
         assert.strictEqual(split84.clearL && split84.clearR && split84.overflow === 0, true, `#84 ticks never sit on text: ${JSON.stringify(split84)}`);

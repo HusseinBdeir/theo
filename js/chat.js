@@ -3972,7 +3972,9 @@
       }
       if (!isSplitViewLayoutActive() || S.isPinLocked?.() || ev.defaultPrevented) return;
       if (ev.target?.closest?.('#chat-split-resizer, #chat-composer-dock, .split-pane-head')) return;
-      if (String(window.getSelection?.()?.toString() || '').trim()) return;
+      // A text selection means the press was a selection drag, not a pick, except on the outline rail: its presses
+      // never touch the selection, so a rail pick focuses its pane whatever text is selected elsewhere.
+      if (!ev.target?.closest?.('.chat-outline-rail') && String(window.getSelection?.()?.toString() || '').trim()) return;
       const paneEl = ev.target?.closest?.('[data-split-pane]');
       const side = paneEl?.dataset?.splitPane;
       if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
