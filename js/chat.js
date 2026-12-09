@@ -14616,12 +14616,16 @@
     // now; applyStoppedSessionOverrides keeps that wait hidden while a peer's copy catches up). Read before the stop
     // record below, which makes the session read as not running.
     const wasLimitPaused = Boolean(row && row.limitWait && !S.isSessionActivelyRunning(tid));
-    const prevLimitWait = wasLimitPaused ? row.limitWait : null;
-    S.stoppedSessionsById.set(tid, {
+    // What a refused Stop puts back on a paused row (only while this Stop's own record still stands).
+    const prevPausedRow = wasLimitPaused
+      ? { limitWait: row.limitWait, status: row.status, statusLabel: row.statusLabel, dot: row.dot, category: row.category }
+      : null;
+    const stopRecord = {
       at: Date.now(),
       msgCount: msgs.length,
       lastMsgId: lastMsg?.id || ''
-    });
+    };
+    S.stoppedSessionsById.set(tid, stopRecord);
     S.liveStreamsByThreadId.delete(tid);
 
     if (row) {
@@ -14656,22 +14660,26 @@
       targetDeviceId: boundTargetDev || row?.deviceId || undefined,
       provider
     }).catch(() => null);
-    // A paused session's Stop says what it did: only a PC that got it ends the wait now. One that is offline gets it
-    // from the queue when it is back (the pill may show again on this screen until then); a Stop that never left, or
-    // that the PC refused, puts the wait back.
+    // A paused session's Stop says what it did: only a PC that got it ends the wait now. One that has not picked it
+    // up yet gets it from the queue (the pill may show again on this screen until then); a Stop that never left, or
+    // that the PC refused, puts the paused row back, unless a newer send or Stop replaced this one meanwhile.
     if (wasLimitPaused) {
       const info = S.readDirectPcReply(stopRes);
       const pcName = String(row?.deviceName || '').trim() || 'The PC holding it';
       if (!stopRes || stopRes.ok === false || info.reply?.ok === false) {
-        S.stoppedSessionsById.delete(tid);
-        const cur = (S.appState?.rows || []).find((r) => r && r.id === tid);
-        if (cur && !cur.limitWait && prevLimitWait) cur.limitWait = prevLimitWait;
-        S.renderAll();
+        if (S.stoppedSessionsById.get(tid) === stopRecord) {
+          S.stoppedSessionsById.delete(tid);
+          const cur = (S.appState?.rows || []).find((r) => r && r.id === tid);
+          if (cur && !cur.limitWait && prevPausedRow) Object.assign(cur, prevPausedRow);
+          S.renderAll();
+        }
         S.showToast(String(info.reply?.error || stopRes?.error || 'Could not reach the PC holding that session to stop it'));
       } else if (info.mode === 'queued') {
         S.showToast('■ Stop saved: this device is offline and sends it once it is back online');
-      } else if (info.mode === 'cloud' || info.queuedOnAnotherPc) {
+      } else if (info.queuedOnAnotherPc) {
         S.showToast(`■ Stop queued: ${pcName} is offline and ends the wait when it is back`);
+      } else if (info.mode === 'cloud') {
+        S.showToast(`■ Stop queued: ${pcName} ends the wait when it picks it up`);
       } else {
         S.showToast('■ Stopped: THEO will not resume it');
       }

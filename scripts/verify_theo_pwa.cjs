@@ -25721,8 +25721,13 @@ async function main() {
         );
         assert.ok(!stopped64.dotLimit, 'no amber dot after the Stop');
         assert.strictEqual(stopped64.selected, 'l64-plain', 'Stop never opens the session');
+        // A marker in the next snapshot proves it landed before the stale wait is judged (no fixed sleep).
+        rows64.find((r) => r.id === 'l64-off').title = 'Twice re-stopped job (synced)';
         await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-        await new Promise((r) => setTimeout(r, 600));
+        await waitCond64(
+          `(document.querySelector('.ide-tree-row[data-ide-open-session="l64-off"] .ide-tree-title')?.textContent || '').includes('(synced)')`,
+          'the snapshot still carrying the stopped wait has landed'
+        );
         assert.ok(
           await evalJs(`!document.querySelector('${pillSel64('l64-switch')}') && Boolean(document.querySelector('${pillSel64('l64-off')}'))`),
           'a stale snapshot of the stopped wait stays hidden; other waits stay'
@@ -25745,6 +25750,31 @@ async function main() {
           `Boolean(document.querySelector('${pillSel64('l64-switch')}')) && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-switch"] .ide-dot.limit'))`,
           'a newer limit stop shows again'
         );
+
+        // 3d. (red-team round 3) A Stop the PC refuses, or that never leaves this device, puts the paused row back
+        //     (pill, amber dot) with the PC's reason, and leaves no override behind for the next snapshot.
+        const noclockStop64 = `.ide-tree-row[data-ide-open-session="l64-noclock"] .ide-tree-acts [data-sess-act="stop"]`;
+        const lastToast64 = `(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '').trim()`;
+        const pausedBack64 = `Boolean(document.querySelector('${pillSel64('l64-noclock')}')) && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-noclock"] .ide-dot.limit'))`;
+        for (const variant of [
+          { set: `{ ok: false, mode: 'local_ws', error: 'Refused by the PC', out: { ok: false, error: 'Refused by the PC' } }`, toast: 'Refused by the PC' },
+          { set: `async () => { throw new Error('x'); }`, toast: 'Could not reach the PC holding that session to stop it' }
+        ]) {
+          await evalJs(`(() => {
+            window.__THEO_TEST_QUARANTINE_RES = ${variant.set};
+            document.querySelector('${noclockStop64}')?.click();
+            return true;
+          })()`);
+          await waitCond64(`${lastToast64} === ${JSON.stringify(variant.toast)}`, `refused Stop says why (${variant.toast})`);
+          await waitCond64(pausedBack64, `refused Stop puts the paused row back (${variant.toast})`);
+          rows64.find((r) => r.id === 'l64-off').title = `Twice re-stopped job (${variant.toast.length})`;
+          await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+          await waitCond64(
+            `(document.querySelector('.ide-tree-row[data-ide-open-session="l64-off"] .ide-tree-title')?.textContent || '').includes('(${variant.toast.length})')`,
+            'next snapshot landed'
+          );
+          assert.ok(await evalJs(pausedBack64), `no stop override left after a refused Stop (${variant.toast})`);
+        }
 
         // 4. Phone Sessions card: the same pill, inside the 12..378 px column, no sideways overflow.
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
