@@ -2465,6 +2465,7 @@
               ${!r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : ''}
               ${relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
+              ${!r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : ''}
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
               ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}
               <span>${S.esc(displayModel)}</span>

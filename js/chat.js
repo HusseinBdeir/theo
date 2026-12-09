@@ -14909,10 +14909,35 @@
         : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
+    // An existing Claude chat whose account the owner picked in its own model picker since its last message sends
+    // that account once (owner 2026-12-09, "build ideas #1 and #2"): the PC then runs it there instead of on the
+    // account the chat was started on. One message only; after it the chat follows where that message ran.
+    const existingModelCfg =
+      !isNew && targetId && S.prefs.threadModelConfig && typeof S.prefs.threadModelConfig === 'object'
+        ? S.prefs.threadModelConfig[targetId]
+        : null;
+    const pickedExistingAccountId =
+      /*parity:start_on_chosen_account*/ provider === 'claude' &&
+      existingModelCfg &&
+      existingModelCfg.provider === provider &&
+      Number(existingModelCfg.accountPickedAt || 0) > 0
+        ? String(existingModelCfg.accountId || '').trim().slice(0, 120)
+        : '';
     const stagedAccountId =
       isNew && prevNewDraftModelOverride && prevNewDraftModelOverride.provider === provider
         ? String(prevNewDraftModelOverride.accountId || '').trim()
-        : '';
+        : pickedExistingAccountId;
+    // A new chat staged on a standby the PC says can take it in its own folder was promised "the active account stays":
+    // the PC refuses rather than switch if that folder turns out not to be ready.
+    const expectOwnFolder = Boolean(
+      isNew &&
+        stagedAccountId &&
+        S.canStartOnChosenAccount?.(
+          provider,
+          (S.getSignedInProviderAccounts?.(provider) || []).find((a) => a && a.id === stagedAccountId),
+          true
+        )
+    );
     const isRunningReply = Boolean(
       !submitOpts?.forceSend &&
         !isNew &&
@@ -15218,6 +15243,11 @@
       if (S.threadsCache[targetId]) delete S.threadsCache[targetId].queuedFollowUp;
     }
 
+    // The pick goes with this message only (a queued follow-up above keeps it for the next one).
+    if (pickedExistingAccountId && existingModelCfg) {
+      delete existingModelCfg.accountPickedAt;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
     const res = await S.dispatchRemoteCommand({
       type: 'send',
       id: targetId,
@@ -15230,6 +15260,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+      ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
       prompt: text,
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
@@ -15340,6 +15371,7 @@
               effort: modelCfg.effort,
               displayModel: modelCfg.displayLabel,
               ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+              ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
               prompt: text,
               group: targetGroupId || undefined,
               groupName: targetGroupName || undefined,

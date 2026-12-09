@@ -273,6 +273,8 @@
     // Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live" while the live build is still
     // to be timed or being timed, amber when it came out slow or could not be timed. Same path as theo-hub hub.js.
     relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>'),
+    // The account a chat runs on when it is not the active one (head and shoulders). Same path as theo-hub hub.js.
+    acct: uiIcon('<circle cx="8" cy="5.4" r="2.5"/><path d="M3.4 13.2a4.6 4.6 0 0 1 9.2 0"/>'),
     quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
     home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>'),
     inbox: uiIcon('<path d="M2.2 9.2l1.7-5a1 1 0 0 1 .95-.7h6.3a1 1 0 0 1 .95.7l1.7 5V12.5a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M2.2 9.2h3.3l.9 1.6h3.2l.9-1.6h3.3"/>'),
@@ -523,6 +525,8 @@
         effort: String(cfg.effort).toLowerCase(),
         provider: prov,
         ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+        // An account the owner picked for this chat and has not sent with yet survives a reload (js/chat.js).
+        ...(stagedAccountId && Number(cfg.accountPickedAt) > 0 ? { accountPickedAt: Number(cfg.accountPickedAt) } : {}),
         ...(cfg.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {}),
         updatedAt: Number(cfg.updatedAt || Date.now())
       };
@@ -8729,6 +8733,7 @@
             resolveBestOpusPoolRoute: S.resolveBestOpusPoolRoute,
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,
+            canStartOnChosenAccount: S.canStartOnChosenAccount,
             switchAccountFromUi: S.switchAccountFromUi,
             removeAccountFromUi: S.removeAccountFromUi,
             withMockRemoteDispatchForTest: async (fn, impl) => {

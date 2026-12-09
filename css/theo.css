@@ -13862,6 +13862,35 @@ html[data-theme="light"] .sb-q-btn.primary {
   padding: 0 7px;
 }
 
+/* Account pill (owner 2026-12-09): the account a Claude chat runs on when it is not the active one. Passive and
+   neutral like a waiting release pill. On a narrow row it shrinks toward its glyph well before the session name gives
+   way; it never folds on hover (the hover slot is kept at rest, so nothing to its right moves under the pointer). */
+.ide-row-pill.acct-pill {
+  flex-shrink: 8;
+  min-width: 22px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
+.ide-row-pill.acct-pill .ui-icon {
+  flex-shrink: 0;
+  stroke-width: 1.6;
+}
+
+.ide-row-pill.acct-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-card .ide-row-pill.acct-pill {
+  max-width: 100%;
+}
+
 .ide-dot.limit {
   display: inline-block;
   width: 7px;

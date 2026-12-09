@@ -1356,6 +1356,35 @@
     return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span>${watch}</span>`;
   }
 
+  // Account pill (owner 2026-12-09, "build ideas #1 and #2"): each Claude account has its own login folder on the PC
+  // and a chat keeps the one it started in, so chats on two accounts can run side by side. The PC stamps
+  // `row.accountMark` { label, email?, exact } on a chat that runs on an account other than its active one (theo-hub
+  // claude-homes.js accountMarksForProcesses: a folder it knows, never a guess) and this only draws it, a passive pill
+  // beside the name, same words as the VS Code sidebar. Host text is escaped where it is drawn.
+  const drawnAccountMarks = new WeakMap();
+  function getSessionAccountMark(r) {
+    if (!r?.id || r.archived) return null;
+    const m = r.accountMark;
+    if (!m || typeof m !== 'object') return null;
+    if (drawnAccountMarks.has(m)) return drawnAccountMarks.get(m);
+    let drawn = null;
+    const label = typeof m.label === 'string' ? Array.from(m.label.trim()).slice(0, 40).join('') : '';
+    if (label) {
+      const who = typeof m.email === 'string' && m.email && m.email !== label ? `${label} (${m.email})` : label;
+      drawn = {
+        label,
+        tip: `Runs on ${who}, not the active account${m.exact ? '' : ' (from when the chat started)'}. Switching accounts does not move it.`
+      };
+    }
+    drawnAccountMarks.set(m, drawn);
+    return drawn;
+  }
+
+  function renderAccountPillHtml(mark) {
+    if (!mark) return '';
+    return `<span class="ide-row-pill acct-pill" data-micro-tip="${S.esc(mark.tip)}" aria-label="${S.esc(mark.tip)}">${S.UI_ICONS.acct || ''}<span>${S.esc(mark.label)}</span></span>`;
+  }
+
   // Usage-limit pill (v155.4.0): a session that stopped on a usage limit and waits for THEO to resume it carries
   // row.limitWait (theo-hub compat/resume-ledger.cjs, projected by data.js). Amber pause bars, the hue of a stage
   // paused for the owner: "Limit · 07:00" (when THEO resumes it), then "Resuming" once the owner pressed it, which
@@ -4332,6 +4361,7 @@
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
           : ''
       }
+      ${isArc ? '' : renderAccountPillHtml(getSessionAccountMark(r))}
       ${isArc ? '' : renderLimitPillHtml(r)}
       ${
         relMark
@@ -4402,6 +4432,7 @@
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
     const limMark = isArc ? null : getSessionLimitMark(r);
+    const acctMark = isArc ? null : getSessionAccountMark(r);
     const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
     const hitGroup =
       qCur.length >= 3 &&
@@ -4413,7 +4444,7 @@
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
     // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
     const hasEndPill = Boolean(
-      bgInfo || relMark || limMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+      bgInfo || relMark || limMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
     );
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
@@ -4436,6 +4467,7 @@
 
     const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
     const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
+    const acctSig = acctMark ? `${acctMark.label}:${acctMark.tip}` : '';
     const subSig = subMeta
       ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.orphanParentTitle || ''}`
       : '';
@@ -4443,7 +4475,7 @@
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${inChatCount}|${subSig}`;
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${acctSig}|${inChatCount}|${subSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -8014,6 +8046,8 @@
     getRawSessionReleaseMark,
     getSessionReleaseMark,
     getSessionLimitMark,
+    getSessionAccountMark,
+    renderAccountPillHtml,
     renderLimitPillHtml,
     resumeLimitWaitNow,
     isLimitPausedRow,

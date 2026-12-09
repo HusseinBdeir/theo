@@ -1395,12 +1395,20 @@
           ? String(S.prefs.threadModelConfig[targetTid]?.accountId || '').trim()
           : '';
       const effThreadAcctId = cleanAcctId || prevThreadAcctId;
+      // An account picked for this chat now (picker, recommendation) goes with its next message once
+      // (js/chat.js pickedExistingAccountId); a model change alone keeps an unsent pick.
+      const prevPickedAt =
+        S.prefs.threadModelConfig[targetTid]?.provider === cleanProv
+          ? Number(S.prefs.threadModelConfig[targetTid]?.accountPickedAt || 0)
+          : 0;
+      const effPickedAt = cleanAcctId ? nowAt : prevPickedAt;
       S.prefs.threadModelConfig[targetTid] = {
         modelId: nextModelId,
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
         effort: nextEffort,
         provider: cleanProv,
         ...(effThreadAcctId ? { accountId: effThreadAcctId } : {}),
+        ...(effThreadAcctId && effPickedAt > 0 ? { accountPickedAt: effPickedAt } : {}),
         ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {}),
         updatedAt: nowAt
       };
@@ -1611,8 +1619,10 @@
       const pct = primaryPool?.remainingPct ?? null;
       const provShort = acct.provider === 'claude' ? 'Claude' : 'AGY';
       const provFull = acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const ownFolder = canStartOnChosenAccount(acct.provider, acct, isNewDraft);
       const isBusy = Boolean(
         !acct.active &&
+          !ownFolder &&
           ((/*parity:account_switch_busy_guard*/ acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
             (/*parity:account_switch_busy_guard*/ acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
       );
@@ -1673,7 +1683,9 @@
           ? `${acct.displayName} (${provFull}): standby quota unprobed`
           : isBusy
             ? `${acct.displayName} (${provFull}): busy chat running on host`
-            : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
+            : ownFolder
+              ? `Start this chat on ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}); the active account stays as it is`
+              : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
       return { pct, provShort, isBusy, isUnprobedStandby, resetMins, pillText, toneCls, tipText };
     };
 
@@ -2397,25 +2409,35 @@
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
       if (!isNewDraft && activeRow && activeRow.provider !== prov) return true;
+      const ownFolder = canStartOnChosenAccount(prov, acct, isNewDraft);
       if (!acct.active) {
         const failover = inspectAccountFailoverLimits(acct);
         const liveBusy = inspectHostBusySessions();
         if (failover.overFailoverThreshold) {
-          S.showToast?.('Cannot switch: standby account is at failover limit');
+          S.showToast?.(
+            ownFolder
+              ? `Cannot start on ${acct.displayName}: it is at its usage limit`
+              : 'Cannot switch: standby account is at failover limit'
+          );
           return true;
         }
         if (acct.unprobed || !failover.known) {
-          S.showToast?.('Cannot switch: standby quota unprobed (tap Probe now first)');
+          S.showToast?.(
+            ownFolder
+              ? `Cannot start on ${acct.displayName}: its quota is unprobed (tap Probe now first)`
+              : 'Cannot switch: standby quota unprobed (tap Probe now first)'
+          );
           return true;
         }
         if (
-          (/*parity:account_switch_busy_guard*/ prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
-          (/*parity:account_switch_busy_guard*/ prov === 'antigravity' && liveBusy.antigravitySwitchDeferred)
+          !ownFolder &&
+          ((/*parity:account_switch_busy_guard*/ prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
+            (/*parity:account_switch_busy_guard*/ prov === 'antigravity' && liveBusy.antigravitySwitchDeferred))
         ) {
           S.showToast?.('Cannot switch standby account while another chat is running');
           return true;
         }
-        applyAccountSwitchOptimistically(prov, acct.id, liveBusy.deviceId);
+        if (!ownFolder) applyAccountSwitchOptimistically(prov, acct.id, liveBusy.deviceId);
       }
       if (isNewDraft) {
         S.activeOpusRouteWorkload = '';
@@ -2432,7 +2454,11 @@
         positionModelPickerPopover(S.$('composer-model-btn'));
       }
       S.syncComposerRecommendationUi?.();
-      S.showToast?.(`Switched to ${acct.displayName} (${prov === 'claude' ? 'Claude Code' : 'Antigravity'})`);
+      S.showToast?.(
+        ownFolder
+          ? `This chat starts on ${acct.displayName} (Claude Code); the active account stays as it is`
+          : `Switched to ${acct.displayName} (${prov === 'claude' ? 'Claude Code' : 'Antigravity'})`
+      );
       return true;
     }
     const newChatRecBtn = e?.target?.closest?.('[data-picker-newchat-rec]');
@@ -2628,6 +2654,8 @@
           tierId,
           planMultiplier: inferAccountPlanMultiplier(plan, tierId),
           active: isActive,
+          // The PC can start a new chat in this standby account's own folder without switching (theo-hub).
+          startsInOwnFolder: Boolean(!isActive && a.startsInOwnFolder === true),
           limits,
           unprobed,
           sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
@@ -2641,6 +2669,22 @@
         return ia !== ib ? ia - ib : a._origIdx - b._origIdx;
       })
       .map(({ _origIdx, ...rest }) => rest);
+  }
+
+  // A new Claude chat can start on a standby account without switching the active one (owner 2026-12-09, "build
+  // ideas #1 and #2"): each Claude account has its own login folder on the PC, and a chat keeps the folder it started
+  // in. The PC marks a standby account whose folder is ready (`startsInOwnFolder`, theo-hub claude-homes.js
+  // checkChosenAccountHome); picking it for a new chat then stages it on the send instead of switching, so nothing
+  // else running moves and the busy guard does not apply. The PC decides again at send time and switches the old
+  // way if the folder cannot be used. An existing chat, or an Antigravity account, still switches.
+  function canStartOnChosenAccount(provider, acct, isNewChat) {
+    return Boolean(
+      /*parity:start_on_chosen_account*/ provider === 'claude' &&
+        isNewChat &&
+        acct &&
+        !acct.active &&
+        (acct.startsInOwnFolder === true || acct.raw?.startsInOwnFolder === true)
+    );
   }
 
   function resolveAccountHostDeviceId(targetDeviceId = '') {
@@ -3444,7 +3488,11 @@
         const pools = extractAccountPoolSnapshot(acct, nowMs);
         const failover = inspectAccountFailoverLimits(acct, nowMs);
         const isStandby = !acct.active;
-        const switchBlockedByBusy = Boolean(isStandby && /*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked);
+        // A new chat on a Claude standby whose folder is ready needs no switch, so a busy host does not hold it.
+        const startsInOwnFolder = canStartOnChosenAccount(provKey, acct, isNewDraft || provKey !== activeRow?.provider);
+        const switchBlockedByBusy = Boolean(
+          isStandby && !startsInOwnFolder && /*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked
+        );
         const switchDeferredByBusy = Boolean(isStandby && /*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
 
         for (const modelEntry of cat) {
@@ -3500,6 +3548,7 @@
             accountPlan: acct.plan,
             planMultiplier: acct.planMultiplier,
             isStandbyAccount: isStandby,
+            ...(startsInOwnFolder ? { startsInOwnFolder: true } : {}),
             unprobedStandby: Boolean(isStandby && (pool.remainingPct === null || !failover.known)),
             atFailoverLimit,
             eligibleSwitchTarget: failover.eligibleSwitchTarget,
@@ -3961,13 +4010,15 @@
       target.unprobedStandby || (target.isStandbyAccount && liveFailover && !liveFailover.known)
     );
     const targetBlockedByFailover = isAtFailover || isUnprobed;
+    // A new Claude chat on a standby whose folder is ready is staged for the send, never switched to.
+    const ownFolder = canStartOnChosenAccount(cleanProv, matchedAcct, curIsNew || needNewSession);
     const explicitBlockedReason =
       target.isStandbyAccount && opts.requireAccountSwitch
         ? isAtFailover
           ? 'limit'
           : isUnprobed
             ? 'unprobed'
-            : providerBusyNow
+            : providerBusyNow && !ownFolder
               ? 'busy'
               : ''
         : '';
@@ -4004,6 +4055,7 @@
     const immediateSwitch = Boolean(
       target.isStandbyAccount &&
         target.accountId &&
+        !ownFolder &&
         !providerBusyNow &&
         !targetBlockedByFailover &&
         allowsImmediateSwitch
@@ -4021,8 +4073,9 @@
       accountId: willStageAcct ? target.accountId : ''
     });
 
+    const startsInOwnFolder = Boolean(ownFolder && willStageAcct);
     const deferredReason =
-      target.isStandbyAccount && !immediateSwitch
+      target.isStandbyAccount && !immediateSwitch && !startsInOwnFolder
         ? isAtFailover
           ? 'limit'
           : isUnprobed
@@ -4038,6 +4091,7 @@
       switchedAccountImmediately: immediateSwitch,
       accountSwitchBlockedReason: deferredReason,
       stagedAccountId: willStageAcct ? target.accountId : '',
+      ...(startsInOwnFolder ? { startsInOwnFolder: true } : {}),
       openedNewSession: Boolean(needNewSession && !curIsNew)
     };
   }
@@ -4072,6 +4126,9 @@
       fmt?.targetSummary ||
       opts.targetLabel ||
       modelLabel;
+    if (applied.startsInOwnFolder) {
+      return `${applied.openedNewSession ? 'Opened new chat' : 'This chat starts'} on ${summary}; the active account stays as it is`;
+    }
     return applied.openedNewSession
       ? `Opened new chat on ${summary}`
       : `Switched to ${summary}`;
@@ -4096,10 +4153,13 @@
       let best = null;
       for (const acct of accts) {
         const isStandby = !acct.active;
+        // The route always opens a new chat: a Claude standby whose folder is ready takes it without a switch.
+        const ownFolder = canStartOnChosenAccount(provKey, acct, true);
         // Phase 1 has no send-time consumer for staged accounts yet, so never route Opus
         // onto a standby account that cannot be switched immediately.
         if (
           isStandby &&
+          !ownFolder &&
           ((/*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked) ||
             (/*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred))
         ) {
@@ -4129,7 +4189,7 @@
         const activeBonus = acct.active ? 2 : 0;
         const rank = effRem + expiryBonus + planBonus + activeBonus;
         if (!best || rank > best.rank) {
-          best = { acct, pool, rem, effRem, rank, isStandby };
+          best = { acct, pool, rem, effRem, rank, isStandby, ownFolder };
         }
       }
       return best;
@@ -4165,7 +4225,9 @@
 
     const MIN_OPUS_HEADROOM = 8;
     const effAgyRem = bestAgy ? bestAgy.effRem - (bestAgy.isStandby && hostBusy.antigravitySwitchDeferred ? 8 : 0) : -1;
-    const effClRem = bestCl ? bestCl.effRem - (bestCl.isStandby && hostBusy.claudeSwitchBlocked ? 25 : 0) : -1;
+    const effClRem = bestCl
+      ? bestCl.effRem - (bestCl.isStandby && !bestCl.ownFolder && hostBusy.claudeSwitchBlocked ? 25 : 0)
+      : -1;
 
     let provider = 'antigravity';
     if (!bestAgy && bestCl) {
@@ -4200,16 +4262,21 @@
     const isStandbyAccount = Boolean(winner?.isStandby);
     const accountId = winner?.acct?.id || '';
     const accountLabel = winner?.acct?.displayName || '';
+    const ownFolderRoute = Boolean(isStandbyAccount && winner?.ownFolder);
     const switchBlockedByBusy = Boolean(
       isStandbyAccount &&
+        !ownFolderRoute &&
         ((/*parity:account_switch_busy_guard*/ provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
           (/*parity:account_switch_busy_guard*/ provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
     );
+    // 'own_folder': the new chat starts on the standby account's own folder; nothing is switched.
     const switchMode = !isStandbyAccount
       ? 'none'
-      : switchBlockedByBusy
-        ? 'stage_on_send'
-        : 'immediate';
+      : ownFolderRoute
+        ? 'own_folder'
+        : switchBlockedByBusy
+          ? 'stage_on_send'
+          : 'immediate';
 
     const poolShort = /*parity:model_recommendation*/ provider === 'claude' ? 'Wk' : '3P';
     const baseBadge = remainingPct !== null ? `${poolShort} ${remainingPct}%` : /*parity:model_recommendation*/ provider === 'claude' ? 'XHigh' : '3P';
@@ -4297,6 +4364,7 @@
     OPUS_WORKLOAD_ROUTES,
     applyModelRecommendation,
     applyOpusWorkloadRoute,
+    canStartOnChosenAccount,
     classifyPromptIntent,
     extractAccountPoolSnapshot,
     formatModelApplyToast,

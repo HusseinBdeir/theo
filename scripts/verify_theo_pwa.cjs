@@ -35485,6 +35485,236 @@ async function main() {
       console.log('[PASS] Adversarial #86: a streaming partial whose run ended out of sight leaves once a fresh PC answer says the run is over (fetched after the last word, or pushed 45 s after it); kept while the run works, for another PC\'s stream, a cloud copy or an answer without status; the page shows the final answer alone');
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #87: chats on two Claude accounts (owner 2026-12-09, "build ideas #1 and #2"). The PC stamps
+    // row.accountMark on a chat that runs on an account other than its active one: the tree row and the phone card
+    // draw it (escaped, passive, the hover slot kept), never on an Antigravity row. A standby the PC marks
+    // startsInOwnFolder takes a new Claude chat with no switch: the picker and the recommender stage it, send no
+    // accountSwitch, and a busy Claude chat does not block it. Without the mark both behave as before.
+    // -------------------------------------------------------------------------
+    {
+      const now86 = Date.now();
+      const acct86 = (email, active, extra = {}) => ({
+        id: `claude:${email}`,
+        provider: 'claude',
+        active,
+        nickname: '',
+        account: { available: true, email, plan: 'Claude Max' },
+        usage: {
+          limits: [
+            { label: 'Session (5hr)', pct: 10, usedPercent: 10, reset: now86 + 3600000 },
+            { label: 'Weekly (7 day)', pct: 20, usedPercent: 20, reset: now86 + 86400000 }
+          ]
+        },
+        ...extra
+      });
+      const evil86 = 'Work<img src=x onerror="window.__xss86=1">';
+      const snap86 = (standbyOwnFolder) => ({
+        generatedAt: now86,
+        device: { id: 'pc86', name: 'Host86', role: 'host' },
+        devices: [{ id: 'pc86', name: 'Host86', online: true, local: true, sessionCount: 3, lastSeen: now86 }],
+        providers: {
+          antigravity: { signedIn: false, accounts: [] },
+          claude: {
+            signedIn: true,
+            accounts: [
+              acct86('one@example.com', true),
+              acct86('two@example.com', false, standbyOwnFolder ? { startsInOwnFolder: true } : {})
+            ]
+          }
+        },
+        groups: [],
+        workspaces: [{ id: 'ws-theo', name: 'theo', path: 'c:\\bhfirms\\theo', branch: 'main', dirtyCount: 0 }],
+        approvals: [],
+        rows: [
+          {
+            id: '86000000-0000-4000-8000-000000000001',
+            title: 'Runs on the second account',
+            provider: 'claude',
+            status: 'working',
+            dot: 'running',
+            updatedAt: Math.floor(now86 / 1000) - 5,
+            lastWorkedAt: now86 - 5000,
+            deviceId: 'pc86',
+            accountMark: { label: evil86, email: 'two@example.com', exact: true }
+          },
+          {
+            id: '86000000-0000-4000-8000-000000000002',
+            title: 'A chat on the active account',
+            provider: 'claude',
+            status: 'completed',
+            updatedAt: Math.floor(now86 / 1000) - 60,
+            lastWorkedAt: now86 - 60000,
+            deviceId: 'pc86'
+          },
+          {
+            id: '86000000-0000-4000-8000-000000000003',
+            title: 'An Antigravity chat',
+            provider: 'antigravity',
+            status: 'completed',
+            updatedAt: Math.floor(now86 / 1000) - 90,
+            lastWorkedAt: now86 - 90000,
+            deviceId: 'pc86',
+            accountMark: { label: 'Never drawn', exact: true }
+          }
+        ]
+      });
+      const seed86 = async ({ snap, tab = 'chat', width = 1440, height = 900, newClaude = false }) => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width <= 640 }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: ${JSON.stringify(tab)},
+            composerMode: ${JSON.stringify(newClaude ? 'new-claude' : 'reply')},
+            ${newClaude ? "selectedThreadId: '__new__'," : ''}
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false,
+            edgeAccessKey: 'a'.repeat(64),
+            edgeRelayUrl: 'wss://theo-edge-relay.husseinbdeir.workers.dev/ws'
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 550));
+      };
+      try {
+        // Desktop tree: one pill, on the chat that runs on the other account, escaped, hover slot kept.
+        await seed86({ snap: snap86(true) });
+        const tree86 = await evalJs(`(() => {
+          window.__theoTestWs?.renderSidebar?.();
+          const pills = [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row .acct-pill')];
+          const rowOf = (id) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + id + '"]');
+          const row1 = rowOf('86000000-0000-4000-8000-000000000001');
+          const pill = row1 ? row1.querySelector('.acct-pill') : null;
+          const pr = pill ? pill.getBoundingClientRect() : null;
+          const title = row1 ? row1.querySelector('.ide-tree-title') : null;
+          return {
+            count: pills.length,
+            text: pill ? pill.textContent : '',
+            tip: pill ? pill.getAttribute('data-micro-tip') : '',
+            hasTitleAttr: pill ? pill.hasAttribute('title') : true,
+            injected: document.querySelectorAll('#ide-sidebar-tree .acct-pill img').length + (window.__xss86 ? 1 : 0),
+            endPill: row1 ? row1.classList.contains('has-end-pill') : false,
+            afterTitle: Boolean(pill && title && (title.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            onPlain: rowOf('86000000-0000-4000-8000-000000000002')?.querySelector('.acct-pill') ? 1 : 0,
+            onAgy: rowOf('86000000-0000-4000-8000-000000000003')?.querySelector('.acct-pill') ? 1 : 0,
+            pillWidth: pr ? Math.round(pr.width) : 0
+          };
+        })()`);
+        assert.strictEqual(tree86.count, 1, `#87 one account pill on the tree: ${JSON.stringify(tree86)}`);
+        assert.strictEqual(tree86.text, evil86, '#87 the host label is drawn as text');
+        assert.strictEqual(tree86.injected, 0, '#87 the label never becomes markup');
+        assert.ok(/^Runs on Work.* \(two@example\.com\), not the active account\. Switching accounts does not move it\.$/.test(tree86.tip), `#87 tip: ${tree86.tip}`);
+        assert.strictEqual(tree86.hasTitleAttr, false, '#87 no native title tooltip');
+        assert.strictEqual(tree86.endPill, true, '#87 the row keeps its hover slot at rest');
+        assert.strictEqual(tree86.afterTitle, true, '#87 the pill sits after the name');
+        assert.strictEqual(tree86.onPlain + tree86.onAgy, 0, '#87 no pill on a chat on the active account or on Antigravity');
+        assert.ok(tree86.pillWidth > 0, '#87 the pill is laid out');
+
+        // Phone card: the pill shows and the page does not overflow.
+        await seed86({ snap: snap86(true), tab: 'sessions', width: 390, height: 844 });
+        const card86 = await evalJs(`(() => {
+          const pills = [...document.querySelectorAll('.session-card .acct-pill')];
+          const rights = pills.map((p) => Math.round(p.getBoundingClientRect().right));
+          return { count: pills.length, rights, scrollW: document.documentElement.scrollWidth, text: pills[0] ? pills[0].textContent : '' };
+        })()`);
+        assert.strictEqual(card86.count, 1, `#87 one account pill on the phone cards: ${JSON.stringify(card86)}`);
+        assert.strictEqual(card86.text, evil86);
+        assert.ok(card86.rights.every((r) => r <= 378), `#87 the pill stays inside the card on a phone: ${JSON.stringify(card86)}`);
+        assert.ok(card86.scrollW <= 390, `#87 no horizontal overflow: ${card86.scrollW}`);
+
+        // A new Claude chat: the picker stages a ready standby with no switch, even with a Claude chat running.
+        const pick86 = async () =>
+          evalJs(`(async () => {
+            const api = window.__theoTestWs.getModelRecommenderApi();
+            const sent = [];
+            await api.withMockRemoteDispatchForTest(async () => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.setAttribute('data-picker-select-account', 'claude:two@example.com');
+              b.setAttribute('data-picker-acct-prov', 'claude');
+              document.body.appendChild(b);
+              b.click();
+              b.remove();
+              await new Promise((r) => setTimeout(r, 60));
+            }, async (cmd) => { sent.push(cmd && (cmd.subAction || cmd.type)); return { ok: true }; });
+            const two = api.getSignedInProviderAccounts('claude').find((a) => a.id === 'claude:two@example.com');
+            return {
+              sent,
+              staged: api.getNewDraftModelOverride()?.accountId || '',
+              busy: api.inspectHostBusySessions().claudeSwitchBlocked,
+              can: api.canStartOnChosenAccount('claude', two, true),
+              canExisting: api.canStartOnChosenAccount('claude', two, false),
+              canAgy: api.canStartOnChosenAccount('antigravity', two, true),
+              activeId: (window.__theoTestWs.getModelRecommenderApi().getSignedInProviderAccounts('claude').find((a) => a.active) || {}).id
+            };
+          })()`);
+        await seed86({ snap: snap86(true), newClaude: true });
+        const own86 = await pick86();
+        assert.strictEqual(own86.busy, true, `#87 a Claude chat runs (the busy guard would refuse a switch): ${JSON.stringify(own86)}`);
+        assert.deepStrictEqual([own86.can, own86.canExisting, own86.canAgy], [true, false, false], '#87 only a new Claude chat on a ready standby');
+        assert.ok(!own86.sent.includes('accountSwitch'), `#87 no account switch is sent: ${JSON.stringify(own86.sent)}`);
+        assert.strictEqual(own86.staged, 'claude:two@example.com', '#87 the standby is staged for the send');
+        assert.strictEqual(own86.activeId, 'claude:one@example.com', '#87 the active account stays');
+
+        // Without the PC's mark: the busy guard refuses as before and nothing is staged.
+        await seed86({ snap: snap86(false), newClaude: true });
+        const old86 = await pick86();
+        assert.strictEqual(old86.can, false);
+        assert.deepStrictEqual(old86.sent, [], '#87 a busy PC: no switch is sent');
+        assert.strictEqual(old86.staged, '', '#87 and nothing is staged');
+
+        // The recommender: a ready standby target is staged, never switched to, with the busy chat running.
+        await seed86({ snap: snap86(true), newClaude: true });
+        const rec86 = await evalJs(`(async () => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const sent = [];
+          let applied = null;
+          await api.withMockRemoteDispatchForTest(async () => {
+            applied = api.applyModelRecommendation({
+              provider: 'claude',
+              accountId: 'claude:two@example.com',
+              isStandbyAccount: true,
+              modelId: 'claude-opus-5-5',
+              effort: 'high',
+              switchMode: 'immediate'
+            });
+            await new Promise((r) => setTimeout(r, 60));
+          }, async (cmd) => { sent.push(cmd && (cmd.subAction || cmd.type)); return { ok: true }; });
+          return {
+            sent,
+            applied: applied && {
+              applied: applied.applied,
+              own: applied.startsInOwnFolder === true,
+              switched: applied.switchedAccountImmediately,
+              reason: applied.accountSwitchBlockedReason,
+              staged: applied.stagedAccountId
+            }
+          };
+        })()`);
+        assert.deepStrictEqual(
+          rec86.applied,
+          { applied: true, own: true, switched: false, reason: '', staged: 'claude:two@example.com' },
+          `#87 recommender stages the standby: ${JSON.stringify(rec86)}`
+        );
+        assert.ok(!rec86.sent.includes('accountSwitch'), '#87 the recommender sends no switch');
+        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; never on an active-account or Antigravity chat) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; without the PC mark the old guard holds');
+      } finally {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
