@@ -35765,9 +35765,17 @@ async function main() {
           r.id === tid87
             ? {
                 ...r,
-                status: 'working',
-                dot: 'running',
-                queuedFollowUp: { prompt: 'Queued step', provider: 'claude', accountId: 'claude:two@example.com', updatedAt: Date.now() + 1000 }
+                // Send now is offered on a paused queued message (the chat waits for the owner), as in #58.
+                status: 'waiting',
+                category: 'needs_input',
+                queuedFollowUp: {
+                  prompt: 'Queued step',
+                  provider: 'claude',
+                  accountId: 'claude:two@example.com',
+                  paused: true,
+                  pauseReason: 'needs_input',
+                  updatedAt: Date.now() + 1000
+                }
               }
             : r
         );
