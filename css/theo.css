@@ -23302,15 +23302,15 @@ summary,
     width: min(var(--ide-sidebar-w, 300px), 50vw);
   }
 
-  /* 6 px wide: 1 px over the sidebar (its session list's scrollbar keeps all but 1 px), the 1 px border, 4 px over
-     the workbench. The line drawn is the border itself. */
+  /* 5 px wide, centred on the border as VS Code's sash is: 2 px over the sidebar (its session list's scrollbar),
+     the 1 px border, 2 px over the workbench (the first editor tab). The line drawn is the border itself. */
   .ide-sidebar-resizer {
     display: block;
     position: absolute;
     top: 0;
     bottom: 0;
-    right: -5px;
-    width: 6px;
+    right: -3px;
+    width: 5px;
     cursor: col-resize;
     touch-action: none;
     z-index: 4;
@@ -23322,7 +23322,7 @@ summary,
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 1px;
+    left: 2px;
     width: 1px;
     background: transparent;
     transition: background-color 120ms ease, width 120ms ease, left 120ms ease;
@@ -23331,7 +23331,7 @@ summary,
   .ide-sidebar-resizer:hover::before,
   .ide-sidebar-resizer:focus-visible::before,
   html.is-sidebar-resizing .ide-sidebar-resizer::before {
-    left: 0;
+    left: 1px;
     width: 3px;
     background: var(--steel);
   }
