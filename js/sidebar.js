@@ -266,6 +266,36 @@
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
   }
 
+  // Closing a session's tab marks it read, as closing its VS Code tab does on the PC (theo-hub hub.js tab sync)
+  // (owner 2026-12-09: "\new file improvements is not closing it is still red"). It sends the command Mark as Read
+  // sends, so the PC's seen time moves to now and a reply or a ship before it no longer draws the unread dot.
+  function markClosedTabSessionsRead(ids) {
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    let changed = false;
+    for (const rawId of Array.isArray(ids) ? ids : [ids]) {
+      const id = String(rawId || '').trim();
+      if (!id || id.startsWith('__') || id.startsWith('draft-new-')) continue;
+      const r = rows.find((x) => x && x.id === id);
+      if (!r || !r.unread || r.archived) continue;
+      r.unread = false;
+      if (r.dot === 'unread') r.dot = r.open ? 'idle' : null;
+      noteRowOverride(id, { unread: false });
+      S.markNotificationsCheckedForSession?.(id);
+      changed = true;
+      Promise.resolve(
+        S.dispatchRemoteCommand?.({
+          type: 'sessionAction',
+          action: 'unread',
+          subAction: 'unread',
+          id,
+          provider: r.provider || 'antigravity',
+          value: false
+        })
+      ).catch(() => {});
+    }
+    if (changed) S.persistCache?.();
+  }
+
   function closeEditorTab(tid) {
     const clean = String(tid || '').trim();
     if (!clean || clean === '__home__') return;
@@ -293,6 +323,7 @@
       S.renderSessionsView();
       return;
     }
+    markClosedTabSessionsRead([clean]);
     removeEditorTabIds([clean], true);
     S.renderChatView(true);
     renderIdeSidebar();
@@ -2835,6 +2866,7 @@
       S.showToast?.('No other open tabs to close');
       return;
     }
+    markClosedTabSessionsRead(victims);
     removeEditorTabIds(victims, false);
     if (S.prefs.selectedThreadId !== cleanKeep) {
       S.flushComposerDraftSave?.();

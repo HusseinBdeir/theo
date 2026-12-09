@@ -36147,6 +36147,184 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #88: closing a session's tab marks it read (owner 2026-12-09, "\new file improvements is not
+    // closing it is still red"), as closing its VS Code tab does on the PC. The x and Close Tab (tab menu and sidebar
+    // row menu) on an unread tab send Mark as Read's command (unread false) for that session only, and its sidebar row
+    // loses the unread dot and bold title; closing a read tab sends nothing; Close Read Tabs still keeps unread tabs
+    // open and sends nothing; Close Others marks each unread tab it closes, not the kept one.
+    // -------------------------------------------------------------------------
+    {
+      const now88 = Date.now();
+      const id88 = (n) => `88000000-0000-4000-8000-00000000000${n}`;
+      const row88 = (n, extra = {}) => ({
+        id: id88(n),
+        title: `Tab88 ${n}`,
+        provider: 'claude',
+        status: 'completed',
+        statusLabel: 'Completed',
+        dot: 'idle',
+        open: true,
+        updatedAt: Math.floor(now88 / 1000) - 60 * n,
+        lastWorkedAt: now88 - 60000 * n,
+        deviceId: 'pc88',
+        ...extra
+      });
+      const unread88 = { unread: true, dot: 'unread' };
+      const snap88 = {
+        generatedAt: now88,
+        device: { id: 'pc88', name: 'Host88', role: 'host' },
+        devices: [{ id: 'pc88', name: 'Host88', online: true, local: true, sessionCount: 7, lastSeen: now88 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: [
+          row88(1),
+          row88(2, { ...unread88, releaseMark: { text: 'Live', cls: 'rel-live', glyph: 'live', tip: 'Live' } }),
+          row88(3, unread88),
+          row88(4, unread88),
+          row88(5, unread88),
+          row88(6),
+          row88(7, unread88)
+        ]
+      };
+      const threads88 = {};
+      for (const r of snap88.rows) {
+        threads88[r.id] = {
+          id: r.id,
+          provider: 'claude',
+          title: r.title,
+          messages: [{ id: `${r.id}-a`, role: 'assistant', createdAt: new Date(now88 - 120000).toISOString(), text: 'Done.' }]
+        };
+      }
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, threads, tabs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: tabs[tabs.length - 1],
+            lastReplyThreadId: tabs[tabs.length - 1],
+            openEditorTabs: tabs,
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap88)}, ${JSON.stringify(threads88)}, ${JSON.stringify([1, 2, 3, 4, 5, 6, 7].map(id88))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 650));
+        await evalJs(`(() => {
+          window.__sent88 = [];
+          window.__THEO_TEST_QUARANTINE_RES = async (cmd) => { window.__sent88.push(cmd); return { ok: true, mode: 'quarantined' }; };
+          return true;
+        })()`);
+        const look88 = () =>
+          evalJs(`(() => {
+            window.__theoTestWs?.renderSidebar?.();
+            const tabs = [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="88000000"]')].map((t) => t.dataset.editorTabId.slice(-1));
+            const rowOf = (n) => document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="88000000-0000-4000-8000-00000000000' + n + '"]');
+            const unreadRows = [1, 2, 3, 4, 5, 6, 7].filter((n) => {
+              const row = rowOf(n);
+              return Boolean(row && (row.classList.contains('is-unread') || row.querySelector('.ide-dot.unread')));
+            });
+            const sent = (window.__sent88 || [])
+              .filter((c) => c && c.type === 'sessionAction' && c.action === 'unread')
+              .map((c) => ({ id: String(c.threadId || '').slice(-1), subAction: c.subAction, value: c.value, provider: c.provider, to: c.targetDeviceId || '' }));
+            window.__sent88 = [];
+            return { tabs, unreadRows, sent };
+          })()`);
+        const tabMenu88 = (n, act) =>
+          evalJs(`(() => {
+            const tab = document.querySelector('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id="88000000-0000-4000-8000-00000000000${n}"]');
+            if (!tab) return 'no tab';
+            const r = tab.getBoundingClientRect();
+            tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8, button: 2 }));
+            const btn = document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="${act}"]');
+            if (!btn) return 'no ${act}';
+            btn.click();
+            return 'ok';
+          })()`);
+        const settle88 = () => new Promise((r) => setTimeout(r, 160));
+
+        const boot88 = await look88();
+        assert.deepStrictEqual(boot88.tabs, ['1', '2', '3', '4', '5', '6', '7'], `#88 seven tabs at boot: ${JSON.stringify(boot88)}`);
+        assert.deepStrictEqual(boot88.unreadRows, ['2', '3', '4', '5', '7'].map(Number), `#88 five unread rows at boot: ${JSON.stringify(boot88)}`);
+
+        // The x on a read tab: it closes and nothing is sent.
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id88(1)}"]')?.click(); return true; })()`);
+        await settle88();
+        const x188 = await look88();
+        assert.ok(!x188.tabs.includes('1'), `#88 the read tab closed: ${JSON.stringify(x188)}`);
+        assert.deepStrictEqual(x188.sent, [], '#88 closing a read tab sends nothing');
+
+        // Tab menu Close Tab on the unread Live tab: closed, read on this screen, one command to the PC.
+        assert.strictEqual(await tabMenu88(2, 'close-tab'), 'ok', '#88 Close Tab is in the tab menu');
+        await settle88();
+        const c288 = await look88();
+        assert.ok(!c288.tabs.includes('2'), `#88 the unread tab closed: ${JSON.stringify(c288)}`);
+        assert.ok(!c288.unreadRows.includes(2), `#88 its sidebar row is read: ${JSON.stringify(c288)}`);
+        assert.deepStrictEqual(c288.unreadRows, [3, 4, 5, 7], '#88 no other row changed');
+        assert.deepStrictEqual(c288.sent, [{ id: '2', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 Mark as Read is sent for that session only');
+
+        // The x on an unread tab does the same.
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id88(3)}"]')?.click(); return true; })()`);
+        await settle88();
+        const x388 = await look88();
+        assert.ok(!x388.tabs.includes('3') && !x388.unreadRows.includes(3), `#88 the x closes and reads an unread tab: ${JSON.stringify(x388)}`);
+        assert.deepStrictEqual(x388.sent, [{ id: '3', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 the x sends Mark as Read');
+
+        // The sidebar row menu's Close Tab does the same.
+        const rowMenu88 = await evalJs(`(() => {
+          const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${id88(4)}"]');
+          if (!row) return 'no row';
+          const r = row.getBoundingClientRect();
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 6, button: 2 }));
+          const btn = document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="close-tab"]');
+          if (!btn) return 'no close-tab';
+          btn.click();
+          return 'ok';
+        })()`);
+        assert.strictEqual(rowMenu88, 'ok', '#88 Close Tab is in the sidebar row menu');
+        await settle88();
+        const r488 = await look88();
+        assert.ok(!r488.tabs.includes('4') && !r488.unreadRows.includes(4), `#88 the row menu closes and reads it: ${JSON.stringify(r488)}`);
+        assert.deepStrictEqual(r488.sent, [{ id: '4', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 the row menu sends Mark as Read');
+
+        // Close Read Tabs keeps unread tabs (5, 7) and the active one (7), and sends nothing.
+        assert.strictEqual(await tabMenu88(7, 'close-read-tabs'), 'ok', '#88 Close Read Tabs is in the tab menu');
+        await settle88();
+        const crt88 = await look88();
+        assert.deepStrictEqual(crt88.tabs, ['5', '7'], `#88 Close Read Tabs closes only the read tab 6: ${JSON.stringify(crt88)}`);
+        assert.deepStrictEqual(crt88.unreadRows, [5, 7], '#88 Close Read Tabs reads nothing');
+        assert.deepStrictEqual(crt88.sent, [], '#88 Close Read Tabs sends nothing');
+
+        // Close Others on the active unread tab 7: tab 5 closes and is read; the kept tab 7 stays unread.
+        assert.strictEqual(await tabMenu88(7, 'close-others'), 'ok', '#88 Close Others is in the tab menu');
+        await settle88();
+        const co88 = await look88();
+        assert.deepStrictEqual(co88.tabs, ['7'], `#88 Close Others keeps one tab: ${JSON.stringify(co88)}`);
+        assert.deepStrictEqual(co88.unreadRows, [7], '#88 the closed unread tab is read, the kept one is not');
+        assert.deepStrictEqual(co88.sent, [{ id: '5', subAction: 'unread', value: false, provider: 'claude', to: 'pc88' }], '#88 Close Others sends Mark as Read for the unread tab it closed');
+        console.log('[PASS] Adversarial #88: closing a session tab marks it read like VS Code (x, tab menu and sidebar row menu Close Tab, Close Others: one Mark as Read per closed unread tab, sidebar dot and bold cleared); a read tab sends nothing; Close Read Tabs still keeps unread tabs and sends nothing');
+      } finally {
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          window.__sent88 = null;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
