@@ -2703,6 +2703,8 @@
     const ov = S.newDraftModelOverride;
     if (!ownFolder || !ov || /*parity:start_on_chosen_account*/ ov.provider !== 'claude' || ov.accountId !== accountId) return;
     ov.ownFolder = true;
+    // Saved with the draft too, so a reload keeps the promise (js/chat.js sanitizeSavedDraftModelOverride).
+    S.syncSavedNewDraftModelOverride?.();
   }
 
   function resolveAccountHostDeviceId(targetDeviceId = '') {

@@ -8163,6 +8163,8 @@
       ...(customModel ? { customModel } : {}),
       effort,
       ...(accountId ? { accountId } : {}),
+      // The "active account stays" promise for a standby staged in its own folder (js/models.js markDraftOwnFolder).
+      ...(accountId && raw.ownFolder === true ? { ownFolder: true } : {}),
       ...(raw.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {})
     };
   }
@@ -14697,9 +14699,20 @@
     updateComposerActionButton();
   }
 
+  // A queued message that carried the account the owner picked for its chat and was cleared, not sent: the pick
+  // goes back on the chat so its next message still names that account.
+  function restorePickFromQueuedEntry(sid, q) {
+    const acct = String(q?.accountId || '').trim();
+    const cfg = sid && S.prefs.threadModelConfig ? S.prefs.threadModelConfig[sid] : null;
+    if (!acct || !cfg || String(cfg.accountId || '') !== acct) return;
+    cfg.accountPickedAt = Date.now();
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+  }
+
   async function clearQueuedFollowUpSlot(sessionId) {
     const sid = String(sessionId || S.prefs.selectedThreadId || '').trim();
     if (!sid) return { ok: false };
+    const clearedQueued = getQueuedFollowUpForSession(sid);
     const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
     if (row) delete row.queuedFollowUp;
     if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
@@ -14711,6 +14724,7 @@
       S.showToast?.(res.error || 'Failed to clear queued follow-up');
       return res;
     }
+    restorePickFromQueuedEntry(sid, clearedQueued);
     S.showToast?.('Queued follow-up cleared');
     return res;
   }
@@ -14745,6 +14759,8 @@
       model: q.cliModel || q.model || modelCfg.cliModel,
       effort: q.effort || modelCfg.effort,
       displayModel: q.displayModel || q.model || modelCfg.displayLabel,
+      // The account the owner picked for this chat when the message was queued goes with it.
+      ...(String(q.accountId || '').trim() ? { accountId: String(q.accountId).trim().slice(0, 120) } : {}),
       prompt: promptText,
       attachments: promptAttachments,
       newSession: false
@@ -14962,6 +14978,7 @@
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
+        ...(pickedExistingAccountId ? { accountId: pickedExistingAccountId } : {}),
         paused: false,
         pauseReason: '',
         updatedAt: queuedNowMs,

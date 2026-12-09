@@ -35751,6 +35751,50 @@ async function main() {
         assert.strictEqual(await pickedAt87(), 0, '#87 a delivered message uses the pick up');
         const next87 = await send87(`{ ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } }`, 'Third message');
         assert.strictEqual(next87.accountId, '', '#87 the next message names no account (the PC keeps the chat where it ran)');
+
+        // "Send now" on a queued message sends the account it was queued with.
+        const snapQ87 = snap86(true);
+        snapQ87.rows = snapQ87.rows.map((r) =>
+          r.id === tid87
+            ? {
+                ...r,
+                status: 'working',
+                dot: 'running',
+                queuedFollowUp: { prompt: 'Queued step', provider: 'claude', accountId: 'claude:two@example.com', updatedAt: Date.now() + 1000 }
+              }
+            : r
+        );
+        await seed86({ snap: snapQ87 });
+        await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.selectedThreadId = ${JSON.stringify(tid87)};
+          p.openEditorTabs = [${JSON.stringify(tid87)}];
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          return true;
+        })()`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 550));
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } };
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('data-queued-act', 'send-now');
+          document.body.appendChild(b);
+          b.click();
+          b.remove();
+          return true;
+        })()`);
+        let sendNow87 = null;
+        for (let i = 0; i < 100 && !sendNow87; i += 1) {
+          sendNow87 = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', prompt: c.prompt || '', force: Boolean(c.forceInterrupt) } : null; })()`);
+          if (!sendNow87) await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.deepStrictEqual(
+          sendNow87,
+          { accountId: 'claude:two@example.com', prompt: 'Queued step', force: true },
+          '#87 Send now sends the account the message was queued with'
+        );
         await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; window.__theoLastQuarantinedCmd = null; return true; })()`);
         console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; never on an active-account or Antigravity chat) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; without the PC mark the old guard holds; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
       } finally {
