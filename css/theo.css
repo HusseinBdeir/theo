@@ -22728,6 +22728,29 @@ summary,
   color: var(--text-primary);
 }
 
+/* v155.38.5: the new-session tab (last in the strip) stays in view at the strip's right edge while the other tabs
+   scroll under it, so a new session left with text in it is never out of sight behind +N. Away from it, an opaque
+   plate sits under its own tint. */
+#ide-editor-tabs > .ide-editor-tab.is-new-draft {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  min-width: 140px;
+}
+
+#ide-editor-tabs > .ide-editor-tab.is-new-draft:not(.active) {
+  background: var(--bg-plate);
+  box-shadow: -1px 0 0 var(--border-subtle);
+}
+
+#ide-editor-tabs > .ide-editor-tab.is-new-draft:not(.active):hover {
+  background: linear-gradient(color-mix(in srgb, var(--tint) 4%, transparent), color-mix(in srgb, var(--tint) 4%, transparent)), var(--bg-plate);
+}
+
+#ide-editor-tabs > .ide-editor-tab.is-new-draft.is-split-peer:not(.active) {
+  box-shadow: -1px 0 0 var(--border-subtle), inset 0 -2px 0 0 var(--steel);
+}
+
 .plan-strip-start.is-split-pane-btn {
   display: inline-flex;
   align-items: center;

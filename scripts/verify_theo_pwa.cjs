@@ -21719,6 +21719,46 @@ async function main() {
           await sleep(40);
           tab('p53-b')?.click();
           await sleep(60);
+          // v155.38.5 (owner: "when i start a new session and i click on a different tab the session i started gets
+          // hidden"): with 55 tabs open, a new session with text in it stays in sight at the strip's right edge after
+          // another tab is clicked, and a tab clicked near the end stops short of it instead of sliding under it.
+          const strip53 = document.getElementById('ide-editor-tabs');
+          const inStrip53 = (el, rightEdge) => {
+            if (!el) return false;
+            const sr = strip53.getBoundingClientRect();
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.left >= sr.left - 1 && r.right <= (rightEdge ?? sr.right) + 1;
+          };
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(80);
+          typeIn('Kept in sight with 55 tabs open');
+          tab('p53-b')?.click();
+          await sleep(700);
+          const pinned53 = tab('__new__');
+          out.pinnedNew53 = {
+            present: Boolean(pinned53),
+            visible: inStrip53(pinned53),
+            notActive: Boolean(pinned53 && !pinned53.classList.contains('active')),
+            bVisible: inStrip53(tab('p53-b'), pinned53 ? pinned53.getBoundingClientRect().left : undefined)
+          };
+          tab('p53-many-39')?.click();
+          // The strip scrolls smoothly and a long jump takes over a second: wait until it has settled.
+          let lastLeft53 = -1;
+          for (let i = 0; i < 30; i++) {
+            await sleep(150);
+            if (strip53.scrollLeft === lastLeft53) break;
+            lastLeft53 = strip53.scrollLeft;
+          }
+          const pinnedB53 = tab('__new__');
+          out.pinnedNew53.nearEndClear = inStrip53(tab('p53-many-39'), pinnedB53 ? pinnedB53.getBoundingClientRect().left : undefined);
+          out.pinnedNew53.stillVisible = inStrip53(pinnedB53);
+          // Empty the draft again so later steps start without a kept new session.
+          pinnedB53?.click();
+          await sleep(80);
+          typeIn('');
+          tab('p53-b')?.click();
+          await sleep(80);
+          out.pinnedNew53.goneWhenEmpty = !tab('__new__');
           st53.rows = st53.rows.filter((r) => !idle53.includes(r.id) && !many53.includes(r.id) && r.id !== 'p53-idle-new');
           prefs53.openEditorTabs = prefs53.openEditorTabs.filter((id) => !idle53.includes(id) && !many53.includes(id) && id !== 'p53-fresh2' && id !== 'p53-idle-new');
           delete cache53['p53-fresh2'];
@@ -21840,6 +21880,11 @@ async function main() {
           flow53.menu53,
           { shown: true, rows: true, belowButton: true, inWindow: true, scrolls: true, scrolledToActive: true, activeInView: true },
           `#53 the +N tab menu with 55 tabs must open below its button, stay inside the window, scroll, and show the open (last) tab: ${JSON.stringify(flow53.menu53)}`
+        );
+        assert.deepStrictEqual(
+          flow53.pinnedNew53,
+          { present: true, visible: true, notActive: true, bVisible: true, nearEndClear: true, stillVisible: true, goneWhenEmpty: true },
+          `#53 with 55 tabs open, a new session with text must stay in sight after another tab is clicked, a tab clicked near the end must stop short of it, and an emptied one must go: ${JSON.stringify(flow53.pinnedNew53)}`
         );
         assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
         assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);

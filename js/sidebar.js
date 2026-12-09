@@ -514,7 +514,7 @@
         tabEl.append(provEl, titleEl, closeBtn);
       }
 
-      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.isSplitPeer ? ' is-split-peer' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}${spec.isInbox ? ' is-inbox' : ''}`;
+      const nextCls = `ide-editor-tab${spec.isActive ? ' active' : ''}${spec.isSplitPeer ? ' is-split-peer' : ''}${spec.unread ? ' is-unread' : ''}${spec.isDraft ? ' is-draft' : ''}${spec.isHome ? ' is-home' : ''}${spec.isInbox ? ' is-inbox' : ''}${spec.id === '__new__' ? ' is-new-draft' : ''}`;
       if (tabEl.className !== nextCls) tabEl.className = nextCls;
       const nextAriaSel = spec.isActive ? 'true' : 'false';
       if (tabEl.getAttribute('aria-selected') !== nextAriaSel) tabEl.setAttribute('aria-selected', nextAriaSel);
@@ -589,16 +589,26 @@
       noteActiveEditorTabMru(activeTabId);
     }
 
+    // v155.38.5 (owner: "when i start a new session and i click on a different tab the session i started gets
+    // hidden"): the new-session tab is last in the strip, so with more tabs than fit it scrolled out of sight behind
+    // +N. It is now pinned at the strip's right edge (css .is-new-draft, position: sticky); a tab scrolled into view
+    // stops short of it instead of sliding under it.
+    const pinnedNewEl = tabsEl.querySelector(':scope > .ide-editor-tab.is-new-draft:not(.active)');
+    const pinnedW = pinnedNewEl ? pinnedNewEl.offsetWidth : 0;
+    const scrollPadEnd = pinnedW ? `${pinnedW}px` : '';
+    if (tabsEl.style.scrollPaddingInlineEnd !== scrollPadEnd) tabsEl.style.scrollPaddingInlineEnd = scrollPadEnd;
+
     if (activeTabEl && activeTabId !== lastRenderedActiveTabId) {
       lastRenderedActiveTabId = activeTabId;
+      const viewW = Math.max(0, tabsEl.clientWidth - pinnedW);
       const barLeft = tabsEl.scrollLeft;
-      const barRight = barLeft + tabsEl.clientWidth;
+      const barRight = barLeft + viewW;
       const tabLeft = activeTabEl.offsetLeft;
       const tabRight = tabLeft + activeTabEl.offsetWidth;
       if (tabLeft < barLeft) {
         tabsEl.scrollTo({ left: tabLeft, behavior: 'smooth' });
       } else if (tabRight > barRight) {
-        tabsEl.scrollTo({ left: Math.max(0, tabRight - tabsEl.clientWidth), behavior: 'smooth' });
+        tabsEl.scrollTo({ left: Math.max(0, tabRight - viewW), behavior: 'smooth' });
       }
     } else if (!activeTabEl) {
       lastRenderedActiveTabId = '';
@@ -669,9 +679,13 @@
     }
     if (overflowBtn.hidden) overflowBtn.hidden = false;
     const stripRect = tabsEl.getBoundingClientRect();
+    // v155.38.5: a tab under the pinned new-session tab is out of sight too.
+    const pinnedNew = tabsEl.querySelector(':scope > .ide-editor-tab.is-new-draft:not(.active)');
+    const visibleRight = pinnedNew ? pinnedNew.getBoundingClientRect().left : stripRect.right;
     const clippedCount = tabNodes.filter((el) => {
+      if (el === pinnedNew) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && (r.left < stripRect.left - 2 || r.right > stripRect.right + 2);
+      return r.width > 0 && (r.left < stripRect.left - 2 || r.right > visibleRight + 2);
     }).length;
     if (badgeEl) {
       if (clippedCount > 0) {
