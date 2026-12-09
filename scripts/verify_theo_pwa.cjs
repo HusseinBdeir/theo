@@ -35741,7 +35741,8 @@ async function main() {
           const deadline = Date.now() + 5000;
           let cmd = null;
           while (Date.now() < deadline) {
-            cmd = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && c.type === 'send' ? { accountId: c.accountId || '', id: c.threadId || '', expectOwnFolder: Boolean(c.expectOwnFolder) } : null; })()`);
+            // A chat still marked running after the last delivered message queues the next one instead (queueFollowUp).
+            cmd = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && (c.type === 'send' || c.type === 'queueFollowUp') ? { accountId: c.accountId || '', id: c.threadId || '', expectOwnFolder: Boolean(c.expectOwnFolder) } : null; })()`);
             if (cmd) break;
             await new Promise((r) => setTimeout(r, 50));
           }
@@ -35756,7 +35757,7 @@ async function main() {
         assert.strictEqual(ok87.accountId, 'claude:two@example.com', '#87 the resend still names the account');
         assert.strictEqual(await pickedAt87(), 0, '#87 a delivered message uses the pick up');
         const next87 = await send87(`{ ok: true, mode: 'local_ws', out: { ok: true, id: ${JSON.stringify(tid87)} } }`, 'Third message');
-        assert.strictEqual(next87.accountId, '', '#87 the next message names no account (the PC keeps the chat where it ran)');
+        assert.strictEqual(next87.accountId, '', '#87 the next message (sent or queued) names no account (the PC keeps the chat where it ran)');
 
         // "Send now" on a queued message sends the account it was queued with.
         const snapQ87 = snap86(true);
