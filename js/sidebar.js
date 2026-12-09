@@ -920,8 +920,9 @@
     const root = document.documentElement;
     let drag = null;
     const sideWidthNow = () => S.$('ide-explorer-sidebar')?.getBoundingClientRect().width || SIDEBAR_W_DEFAULT;
-    // Ends the press: 'release' keeps a drag's width (a press that never moved is a click: the default comes back),
-    // 'cancel' keeps the saved width and never resets. A null event (window blur) ends whichever press is held.
+    // Ends the press: 'release' keeps a drag's width (a press that never moved is a click: the default comes back);
+    // 'lost' (capture gone without a release the page saw) keeps a drag's width but never resets; 'cancel' keeps the
+    // saved width and never resets. A null event (window blur) ends whichever press is held.
     const endDrag = (ev, how) => {
       if (!drag || (ev && ev.pointerId !== drag.pointerId)) return;
       const d = drag;
@@ -935,7 +936,7 @@
         if (how === 'release') resetSidebarWidth();
         return;
       }
-      if (how === 'release') setSidebarWidth(d.nextW);
+      if (how === 'release' || how === 'lost') setSidebarWidth(d.nextW);
       else applySidebarWidth(S.prefs.sidebarWidth);
     };
     handle.addEventListener('pointerdown', (ev) => {
@@ -953,7 +954,7 @@
       if (!drag || ev.pointerId !== drag.pointerId) return;
       // No button down any more: the release happened out of sight; the drag ends where it is.
       if (ev.buttons === 0) {
-        endDrag(ev, drag.moved ? 'release' : 'cancel');
+        endDrag(ev, 'lost');
         return;
       }
       const dx = ev.clientX - drag.startX;
@@ -974,7 +975,7 @@
     });
     handle.addEventListener('pointerup', (ev) => endDrag(ev, 'release'));
     handle.addEventListener('pointercancel', (ev) => endDrag(ev, 'cancel'));
-    handle.addEventListener('lostpointercapture', (ev) => endDrag(ev, 'cancel'));
+    handle.addEventListener('lostpointercapture', (ev) => endDrag(ev, 'lost'));
     window.addEventListener('blur', () => endDrag(null, 'cancel'));
     handle.addEventListener('keydown', (ev) => {
       // Alt/Ctrl/Meta combinations (Alt+Left is the browser's Back) are left to the browser and the app.
