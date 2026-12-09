@@ -42,6 +42,7 @@ const EXPECTED_JS_ORDER = [
   'transport.js',
   'sidebar.js',
   'inspector.js',
+  'outline.js',
   'chat.js',
   'views.js',
   'app.js',

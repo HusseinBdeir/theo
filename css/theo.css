@@ -22848,6 +22848,263 @@ summary,
 
 /* END UPGRADE PLAN PHASE 7 UNIT 1 */
 
+/* UPGRADE PLAN PHASE 7 UNIT 2: OUTLINE RAIL (js/outline.js) */
+/* A thin column of ticks on the right edge of each reading pane; hovering it, or reaching a tick with the
+   keyboard, opens the labelled list beside it. No stroke at rest (B8), no text at rest (B7). */
+.chat-outline-rail {
+  --outline-tick-pitch: 8px;
+  --outline-panel-max: 420px;
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  z-index: 17;
+  display: flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+
+.chat-outline-rail[hidden] {
+  display: none !important;
+}
+
+.outline-rail-ticks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-height: var(--outline-panel-max);
+  padding: 6px 0;
+  overflow: hidden;
+}
+
+.outline-tick {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  width: 22px;
+  height: var(--outline-tick-pitch);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.outline-tick-bar {
+  display: block;
+  width: 10px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--text-muted);
+  opacity: 0.55;
+  transition: width 120ms ease, opacity 120ms ease, background-color 120ms ease;
+}
+
+.outline-tick.kind-heading .outline-tick-bar {
+  width: 6px;
+  opacity: 0.4;
+}
+
+.outline-tick.kind-phase .outline-tick-bar {
+  width: 12px;
+}
+
+.outline-tick.is-phase .outline-tick-bar {
+  background: var(--steel);
+  opacity: 0.85;
+}
+
+.outline-tick:hover .outline-tick-bar {
+  opacity: 1;
+}
+
+.outline-tick.is-active .outline-tick-bar,
+.outline-tick:focus-visible .outline-tick-bar {
+  width: 16px;
+  opacity: 1;
+  background: var(--text-heading);
+}
+
+.outline-tick.is-active.is-phase .outline-tick-bar,
+.outline-tick:focus-visible .outline-tick-bar {
+  background: var(--steel);
+}
+
+.outline-tick:focus-visible {
+  outline: none;
+}
+
+.outline-rail-panel {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: 280px;
+  max-height: var(--outline-panel-max);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--bg-plate);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(6px, -50%);
+  transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
+}
+
+.chat-outline-rail:hover .outline-rail-panel,
+.chat-outline-rail.is-kbd-open .outline-rail-panel {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(0, -50%);
+  transition: opacity 160ms ease 60ms, transform 160ms ease 60ms, visibility 0s linear 60ms;
+}
+
+.outline-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.outline-rail-count {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.outline-rail-list {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.outline-row.kind-heading {
+  padding-left: 30px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.outline-row:hover,
+.outline-row.is-kbd {
+  background: var(--tint-1);
+  color: var(--text-heading);
+}
+
+.outline-row.is-active {
+  background: var(--tint-1);
+  color: var(--text-heading);
+  box-shadow: inset 2px 0 0 0 var(--steel);
+}
+
+.outline-row-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-row-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: var(--r-pill);
+  background: var(--text-muted);
+}
+
+.outline-row.is-phase .outline-row-dot {
+  background: var(--steel);
+}
+
+.outline-row-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--steel) 14%, transparent);
+  color: var(--steel);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+/* A pane narrower than the reading column plus the rail keeps a gutter so the ticks never sit on text. */
+#view-chat .chat-stream-stage.has-outline-rail.outline-needs-gutter > .chat-stream {
+  padding-right: 40px;
+}
+
+@keyframes theoOutlineFlash {
+  from {
+    outline-color: color-mix(in srgb, var(--steel) 55%, transparent);
+  }
+  to {
+    outline-color: transparent;
+  }
+}
+
+.outline-jump-flash {
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  animation: theoOutlineFlash 900ms ease-out 1;
+}
+
+@media (hover: none) {
+  .outline-tick {
+    width: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outline-tick,
+  .outline-tick-bar,
+  .outline-row,
+  .outline-rail-panel,
+  .chat-outline-rail:hover .outline-rail-panel,
+  .chat-outline-rail.is-kbd-open .outline-rail-panel {
+    transition: none;
+  }
+
+  .outline-jump-flash {
+    animation: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .chat-outline-rail {
+    display: none !important;
+  }
+}
+
+/* END UPGRADE PLAN PHASE 7 UNIT 2 */
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

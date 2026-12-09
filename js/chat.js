@@ -42,6 +42,9 @@
   };
   let splitHostListenersBound = false;
   let lastSyncedSplitActive = null;
+  // Last press inside a split pane's stream (Phase 7 Unit 2, folded Idea #1): focus it gives is not a pane switch.
+  const SPLIT_STREAM_PRESS_FOCUS_HOLD_MS = 400;
+  const splitStreamPress = { at: 0, side: '' };
   const inFlightEditThreadIds = new Set();
   let activeUserTurnEdit = null;
   const wrappedCodeBlockKeys = new Set();
@@ -3919,9 +3922,18 @@
     host.addEventListener('pointerdown', (ev) => {
       if (!isSplitViewLayoutActive() || S.isPinLocked?.()) return;
       if (ev.target?.closest?.('#chat-split-resizer, [data-split-pane-act], #chat-composer-dock')) return;
-      if (!ev.target?.closest?.('.split-pane-head')) return;
       const paneEl = ev.target?.closest?.('[data-split-pane]');
       const side = paneEl?.dataset?.splitPane;
+      if (!ev.target?.closest?.('.split-pane-head')) {
+        // A press inside a pane's stream: the focus it gives a button, <summary>, link or input must not move the
+        // composer between panes before the press is released, or the release lands on whatever moved under it
+        // and the click is lost. The click handler below switches panes once the click has been dispatched.
+        if (side === 'left' || side === 'right') {
+          splitStreamPress.at = Date.now();
+          splitStreamPress.side = side;
+        }
+        return;
+      }
       if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
         focusSplitPane(side);
       }
@@ -3932,6 +3944,13 @@
       if (ev.target?.closest?.('#chat-split-resizer, [data-split-pane-act], #chat-composer-dock')) return;
       const paneEl = ev.target?.closest?.('[data-split-pane]');
       const side = paneEl?.dataset?.splitPane;
+      if (
+        splitStreamPress.side === side &&
+        Date.now() - splitStreamPress.at < SPLIT_STREAM_PRESS_FOCUS_HOLD_MS &&
+        !ev.target?.closest?.('.split-pane-head')
+      ) {
+        return;
+      }
       if ((side === 'left' || side === 'right') && getFocusedSplitPaneSide() !== side) {
         focusSplitPane(side);
       }
@@ -4824,7 +4843,18 @@
     lastRenderedMsgCount = splitPaneStates[focusedSide]?.lastRenderedMsgCount || 0;
     hasUnseenOffscreenStream = Boolean(splitPaneStates[focusedSide]?.hasUnseenOffscreenStream);
     updateComposerActionButton();
+    // Phase 7 Unit 2: the outline rail rebuilds off the render path (at once only when the pane's thread changed).
+    S.outlineRail?.noteDirty?.('left', { threadToken: splitPaneStates.left.lastRenderedThreadId || '' });
+    if (splitActive || S.outlineRail?.isShown?.('right')) {
+      S.outlineRail?.noteDirty?.('right', { threadToken: splitActive ? splitPaneStates.right.lastRenderedThreadId || '' : '' });
+    }
     });
+  }
+
+  // The prompt text each user turn of a pane was drawn from (the outline rail labels its prompt ticks with it).
+  function getOutlinePromptTextMap(side = 'left') {
+    if (isSplitViewLayoutActive()) return getSplitPaneState(side === 'right' ? 'right' : 'left').copyPrompts;
+    return side === 'right' ? null : copyableUserPromptByKey;
   }
 
   function renderSingleStreamPane({ pane = 'left', streamEl, meta, forceScroll = false, isFocusedPane = true, splitActive = false }) {
@@ -17182,6 +17212,7 @@
     flushComposerDraftSave,
     formatMarkdownExcerpt,
     formatTurnMarkdown,
+    getOutlinePromptTextMap,
     formatUserTurnMarkdown,
     getActiveChatSearchJump: () => activeChatSearchJump,
     getQuestionDraft,

@@ -58,6 +58,7 @@ const CORE_SHELL = [
   './js/transport.js?v=155.32.0',
   './js/sidebar.js?v=155.32.0',
   './js/inspector.js?v=155.32.0',
+  './js/outline.js?v=155.32.0',
   './js/chat.js?v=155.32.0',
   './js/views.js?v=155.32.0',
   './js/app.js?v=155.32.0',

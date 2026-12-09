@@ -10,7 +10,7 @@
     (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
   S.MOD_KEY = KEEPS_COMMAND_GLYPH ? '⌘' : 'Ctrl+';
   const registeredModules = typeof window.__theoConsumeModules === 'function' ? window.__theoConsumeModules() : [];
-  const expectedOrder = ['models', 'domPatch', 'highlight', 'transport', 'sidebar', 'inspector', 'chat', 'views'];
+  const expectedOrder = ['models', 'domPatch', 'highlight', 'transport', 'sidebar', 'inspector', 'outline', 'chat', 'views'];
   if (registeredModules.length !== expectedOrder.length || expectedOrder.some((name, idx) => registeredModules[idx]?.[0] !== name)) {
     throw new Error('THEO module load order mismatch');
   }
@@ -4052,6 +4052,7 @@
   }
   factories.sidebar(S);
   factories.inspector(S);
+  factories.outline(S);
   factories.chat(S);
   factories.views(S);
 

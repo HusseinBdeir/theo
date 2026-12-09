@@ -2356,6 +2356,8 @@
         S.markOffscreenStreamActivity?.(true, pane);
       }
       S.syncChatJumpToBottomUi?.(pane);
+      // A live reply can open a new section heading: the outline rail rebuilds once the stream is quiet.
+      S.outlineRail?.noteDirty?.(pane, { delayMs: 600 });
     }
     if (S.prefs.selectedThreadId === tid) {
       S.updateComposerActionButton();

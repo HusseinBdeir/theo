@@ -744,7 +744,7 @@ async function main() {
   const swCacheMatch = swSrc.match(/CACHE_NAME\s*=\s*['"]theo-remote-v(\d+(?:\.\d+)*)['"]/);
   assert.ok(swCacheMatch, 'sw.js must define CACHE_NAME = theo-remote-vN');
   const expectedVer = swCacheMatch[1];
-  for (const reqMod of ['endpoints.js', 'models.js', 'dom-patch.js', 'highlight.js', 'transport.js', 'sidebar.js', 'inspector.js', 'chat.js', 'views.js', 'app.js']) {
+  for (const reqMod of ['endpoints.js', 'models.js', 'dom-patch.js', 'highlight.js', 'transport.js', 'sidebar.js', 'inspector.js', 'outline.js', 'chat.js', 'views.js', 'app.js']) {
     assert.ok(allJsFiles.includes(reqMod), `Missing expected module js/${reqMod}`);
   }
   const checksList = [
@@ -33880,6 +33880,455 @@ async function main() {
       } finally {
         srv.mockStatePayload = prevMock83;
         await evalJs(`(() => {
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #84: Upgrade Plan Phase 7 Unit 2, the outline rail (js/outline.js), and folded Idea #1 (a press
+    // inside an unfocused split pane must not move the composer before the press is released). The rail lists the
+    // pane's user prompts, assistant H1/H2 headings and phase markers (H1..H4 opening "Phase N"); headings inside
+    // a <details> (thinking, steps) and inside user prompts are not listed; labels are escaped text. A jump lands
+    // the target within one line of the pane's top; the marked tick follows the reading position; keyboard moves
+    // one roving tab stop; a new section heading arrives through a keyed patch; Home, the phone and a closed split
+    // hide the rail; in split view each pane has its own rail and a jump in one pane leaves the other in place.
+    {
+      const prevMock84 = srv.mockStatePayload;
+      const prevThread84 = srv.mockThreadHandler;
+      const sleep84 = (ms) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const now84 = Date.now();
+        const iso84 = (ms) => new Date(ms).toISOString();
+        const para84 = (n, tag) =>
+          Array.from({ length: n }, (_, i) => `Paragraph ${i + 1} of ${tag} keeps the reader moving through a long reply so the pane has to scroll well past one screen of text.`).join('\n\n');
+        const mk84 = (id, title, turns) => ({
+          id,
+          title,
+          provider: 'claude',
+          status: 'completed',
+          messages: turns.flatMap((t, i) => [
+            { id: `${id}-u${i}`, role: 'user', createdAt: iso84(now84 - (turns.length - i) * 60000), text: t.prompt },
+            {
+              id: `${id}-a${i}`,
+              role: 'assistant',
+              createdAt: iso84(now84 - (turns.length - i) * 60000 + 20000),
+              text: t.reply,
+              thinking: t.thinking || '',
+              turnDurationSec: t.tools ? 95 : 0,
+              toolCalls: t.tools || []
+            }
+          ])
+        });
+        const thrA84 = mk84('o84-a', 'Outline Rail Plan', [
+          {
+            prompt: 'Plan the reading pane upgrade',
+            reply: `## Diagnosis\n\n${para84(3, 'diagnosis')}\n\n### Phase 1: Measuring stick\n\n${para84(2, 'phase one')}\n\n### Phase 2: Sidebar navigator\n\n${para84(2, 'phase two')}\n\n### Not a marker\n\n${para84(1, 'h3')}`
+          },
+          {
+            prompt: 'commence Phase 4 (Reading pane content)',
+            thinking: '## Hidden thought heading\n\nThinking text stays out of the outline.',
+            reply: `## What shipped\n\n${para84(4, 'shipped')}`
+          },
+          {
+            prompt: 'Paste:\n\n## Pasted heading inside a prompt\n\nThe prompt body.',
+            reply: `## Answer <img src=x onerror="window.__ol84=2">\n\n${para84(3, 'answer')}`
+          },
+          {
+            prompt: '<img src=x onerror="window.__ol84=1"> **bold** `code` question',
+            reply: `## Outline rail\n\n${para84(4, 'rail')}\n\n## Phase 7 Unit 2: result\n\n${para84(3, 'result')}`,
+            tools: [
+              { name: 'read_file', kind: 'read', file: 'js/chat.js', summary: 'Read js/chat.js' },
+              { name: 'run_command', kind: 'command', command: 'node --check js/outline.js', exitCode: 0, durationMs: 210, output: 'ok' },
+              { name: 'edit_file', kind: 'edit', file: 'js/outline.js', added: 12, removed: 2, diff: '@@ -1,2 +1,3 @@\n-a\n+b\n+c' }
+            ]
+          }
+        ]);
+        const thrB84 = mk84('o84-b', 'Release Notes', [
+          { prompt: 'summarise the release line', reply: `## Release line\n\n${para84(5, 'release')}\n\n## Next\n\n${para84(4, 'next')}` },
+          { prompt: 'and the ticket button?', reply: `## Ticket button\n\n${para84(5, 'ticket')}` }
+        ]);
+        const state84 = {
+          generatedAt: iso84(now84),
+          device: { id: 'pc84', name: 'Host84', online: true },
+          providers: { claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] } },
+          groups: [],
+          rows: [
+            { id: 'o84-a', title: 'Outline Rail Plan', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: now84 - 10000 },
+            { id: 'o84-b', title: 'Release Notes', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: now84 - 20000 }
+          ]
+        };
+        srv.mockStatePayload = state84;
+        srv.mockThreadHandler = (sp) => {
+          const id = sp.get('id');
+          if (id === 'o84-a') return thrA84;
+          if (id === 'o84-b') return thrB84;
+          return null;
+        };
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep84(200);
+        await evalJs(`((bridgeOrigin, st, tA, tB) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'o84-a',
+            openEditorTabs: ['o84-a', 'o84-b'],
+            customBridgeUrl: bridgeOrigin,
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: st, snapshot: st, threads: { 'o84-a': tA, 'o84-b': tB }, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(state84)}, ${JSON.stringify(thrA84)}, ${JSON.stringify(thrB84)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 50; i++) {
+          await sleep84(100);
+          if (await evalJs(`Boolean(document.getElementById('chat-outline-rail') && !document.getElementById('chat-outline-rail').hidden)`).catch(() => false)) break;
+        }
+
+        // Shared in-page helpers: target of an item key, its distance from the pane's reading top, two frames.
+        const helpers84 = `
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const targetOf = (stream, key) => {
+            if (key.startsWith('p:')) {
+              const row = Array.from(stream.querySelectorAll('.user-turn-row[data-turn-anchor]')).find((el) => el.dataset.turnAnchor === key.slice(2));
+              return row ? row.querySelector('.turn-bubble.user') || row : null;
+            }
+            const m = /^h:(.+):(\\d+)$/.exec(key);
+            if (!m) return null;
+            const turn = Array.from(stream.querySelectorAll('.turn-bubble.assistant[data-turn-anchor]')).find((el) => el.dataset.turnAnchor === m[1]);
+            if (!turn) return null;
+            const hs = Array.from(turn.querySelectorAll('h1, h2, h3, h4')).filter((h) => !h.closest('details') && (/^phase\\s+\\d/i.test(h.textContent.trim()) || h.tagName === 'H1' || h.tagName === 'H2'));
+            return hs[Number(m[2]) - 1] || null;
+          };
+          const landing = (stream, key) => {
+            const t = targetOf(stream, key);
+            if (!t) return { missing: true };
+            const pad = parseFloat(getComputedStyle(stream).paddingTop) || 0;
+            const delta = t.getBoundingClientRect().top - stream.getBoundingClientRect().top - pad;
+            const max = stream.scrollHeight - stream.clientHeight;
+            return { delta: Math.round(delta * 10) / 10, atMax: Math.abs(stream.scrollTop - max) <= 1, visible: delta >= -1 && delta < stream.clientHeight };
+          };
+        `;
+
+        const base84 = await evalJs(`(async () => {
+          ${helpers84}
+          await sleep(300);
+          const api = window.__theoOutlineRail;
+          const rail = document.getElementById('chat-outline-rail');
+          const stream = document.getElementById('chat-stream');
+          const panel = rail.querySelector('.outline-rail-panel');
+          const items = api ? api.getItems('left') : [];
+          const ticks = Array.from(rail.querySelectorAll('.outline-tick'));
+          const tr = ticks[ticks.length - 1]?.getBoundingClientRect();
+          return {
+            hasApi: Boolean(api),
+            shown: !rail.hidden && getComputedStyle(rail).display !== 'none',
+            items: items.map((it) => [it.key, it.kind, it.label, it.badge || '', it.phase || '']),
+            tickCount: ticks.length,
+            rowCount: rail.querySelectorAll('.outline-row').length,
+            tabStops: ticks.filter((t) => t.tabIndex === 0).length,
+            activeTicks: ticks.filter((t) => t.classList.contains('is-active')).length,
+            imgInRail: rail.querySelectorAll('img, script').length,
+            xss: window.__ol84 === undefined,
+            panelAtRest: getComputedStyle(panel).visibility,
+            ariaFirst: ticks[0]?.getAttribute('aria-label') || '',
+            hoverPoint: tr ? { x: tr.left + tr.width / 2, y: tr.top + tr.height / 2 } : null,
+            noTitle: rail.querySelectorAll('[title]').length,
+            innerHtmlRebuilds: 0
+          };
+        })()`);
+        assert.strictEqual(base84.hasApi, true, '#84 headless outline hook must be present');
+        assert.strictEqual(base84.shown, true, `#84 the rail must show for a long thread: ${JSON.stringify(base84)}`);
+        assert.deepStrictEqual(
+          base84.items.map((it) => [it[0], it[1]]),
+          [
+            ['p:o84-a-u0', 'prompt'],
+            ['h:o84-a-a0:1', 'heading'],
+            ['h:o84-a-a0:2', 'phase'],
+            ['h:o84-a-a0:3', 'phase'],
+            ['p:o84-a-u1', 'prompt'],
+            ['h:o84-a-a1:1', 'heading'],
+            ['p:o84-a-u2', 'prompt'],
+            ['h:o84-a-a2:1', 'heading'],
+            ['p:o84-a-u3', 'prompt'],
+            ['h:o84-a-a3:1', 'heading'],
+            ['h:o84-a-a3:2', 'phase']
+          ],
+          `#84 outline items (prompts, H2, phase markers; no H3 non-phase, thinking or prompt headings): ${JSON.stringify(base84.items)}`
+        );
+        assert.deepStrictEqual(base84.items[2].slice(2), ['Measuring stick', 'Phase 1', '1'], `#84 phase heading label and badge: ${JSON.stringify(base84.items[2])}`);
+        assert.deepStrictEqual(base84.items[10].slice(2), ['Unit 2: result', 'Phase 7', '7'], `#84 H2 phase marker: ${JSON.stringify(base84.items[10])}`);
+        assert.strictEqual(base84.items[4][4], '4', '#84 a prompt naming a phase is marked with it');
+        assert.strictEqual(base84.items[6][2], 'Paste:', '#84 a prompt is labelled by its first line');
+        assert.strictEqual(base84.items[8][2], '<img src=x onerror="window.__ol84=1"> bold code question', `#84 prompt label is plain escaped text: ${JSON.stringify(base84.items[8])}`);
+        assert.strictEqual(base84.xss && base84.imgInRail === 0, true, `#84 rail labels must stay inert text: ${JSON.stringify(base84)}`);
+        assert.strictEqual(base84.tickCount, 11, '#84 one tick per item');
+        assert.strictEqual(base84.rowCount, 11, '#84 one panel row per item');
+        assert.strictEqual(base84.tabStops, 1, '#84 the rail is one tab stop (roving tabindex)');
+        assert.strictEqual(base84.activeTicks, 1, '#84 exactly one tick marks the reading position');
+        assert.strictEqual(base84.panelAtRest, 'hidden', '#84 the labelled panel is hidden at rest');
+        assert.strictEqual(base84.ariaFirst, 'Prompt 1: Plan the reading pane upgrade', '#84 ticks carry their label for assistive tech');
+        assert.strictEqual(base84.noTitle, 0, '#84 no native title tooltips in the rail');
+
+        // Hovering the rail opens the labelled panel; moving away closes it.
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: base84.hoverPoint.x, y: base84.hoverPoint.y }, sessionId);
+        await sleep84(320);
+        const hover84 = await evalJs(`(() => {
+          const panel = document.querySelector('#chat-outline-rail .outline-rail-panel');
+          const r = panel.getBoundingClientRect();
+          const rail = document.getElementById('chat-outline-rail').getBoundingClientRect();
+          return { vis: getComputedStyle(panel).visibility, opacity: Number(getComputedStyle(panel).opacity), leftOfRail: r.right <= rail.left + 1, inView: r.top >= 0 && r.bottom <= window.innerHeight };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 300 }, sessionId);
+        await sleep84(320);
+        const unhover84 = await evalJs(`getComputedStyle(document.querySelector('#chat-outline-rail .outline-rail-panel')).visibility`);
+        assert.strictEqual(hover84.vis, 'visible', `#84 hover opens the panel: ${JSON.stringify(hover84)}`);
+        assert.ok(hover84.opacity > 0.9 && hover84.leftOfRail && hover84.inView, `#84 panel sits beside the rail, in view: ${JSON.stringify(hover84)}`);
+        assert.strictEqual(unhover84, 'hidden', '#84 leaving the rail closes the panel');
+
+        // Jumps land within one line of the pane's top (or at the end of a pane that cannot scroll further).
+        const jumps84 = await evalJs(`(async () => {
+          ${helpers84}
+          const rail = document.getElementById('chat-outline-rail');
+          const stream = document.getElementById('chat-stream');
+          const out = [];
+          for (const key of ['h:o84-a-a0:1', 'h:o84-a-a0:3', 'p:o84-a-u1', 'h:o84-a-a2:1', 'p:o84-a-u0', 'h:o84-a-a3:2']) {
+            const viaTick = out.length % 2 === 1;
+            const el = Array.from(rail.querySelectorAll(viaTick ? '.outline-tick' : '.outline-row')).find((b) => b.dataset.outlineKey === key);
+            if (!el) { out.push({ key, missingButton: true }); continue; }
+            el.click();
+            await frames();
+            await frames();
+            out.push({ key, ...landing(stream, key), active: window.__theoOutlineRail.getActiveKey('left') });
+          }
+          return out;
+        })()`);
+        for (const j of jumps84) {
+          assert.ok(!j.missing && !j.missingButton, `#84 jump target exists: ${JSON.stringify(j)}`);
+          assert.ok(Math.abs(j.delta) <= 20 || (j.atMax && j.visible), `#84 jump must land within one line of the top: ${JSON.stringify(j)}`);
+          assert.strictEqual(j.active, j.key, `#84 the clicked item becomes the marked tick: ${JSON.stringify(j)}`);
+        }
+
+        // Scroll-spy: top, a section brought to the top by the reader, and the end of the thread.
+        const spy84 = await evalJs(`(async () => {
+          ${helpers84}
+          const stream = document.getElementById('chat-stream');
+          const api = window.__theoOutlineRail;
+          stream.scrollTop = 0;
+          await frames(); await frames();
+          const top = api.getActiveKey('left');
+          const t = targetOf(stream, 'h:o84-a-a1:1');
+          const pad = parseFloat(getComputedStyle(stream).paddingTop) || 0;
+          stream.scrollTop += t.getBoundingClientRect().top - stream.getBoundingClientRect().top - pad - 4;
+          await frames(); await frames();
+          const mid = api.getActiveKey('left');
+          stream.scrollTop = stream.scrollHeight;
+          await frames(); await frames();
+          const bottom = api.getActiveKey('left');
+          const marked = Array.from(document.querySelectorAll('#chat-outline-rail .outline-tick.is-active')).map((x) => x.dataset.outlineKey);
+          return { top, mid, bottom, marked };
+        })()`);
+        assert.deepStrictEqual(
+          spy84,
+          { top: 'p:o84-a-u0', mid: 'h:o84-a-a1:1', bottom: 'h:o84-a-a3:2', marked: ['h:o84-a-a3:2'] },
+          `#84 the marked tick follows the reading position: ${JSON.stringify(spy84)}`
+        );
+
+        // Keyboard: arrows move the one tab stop, Home goes first, Enter jumps.
+        const kbd84 = await evalJs(`(async () => {
+          ${helpers84}
+          const rail = document.getElementById('chat-outline-rail');
+          const stream = document.getElementById('chat-stream');
+          const active = rail.querySelector('.outline-tick.is-active');
+          active.focus();
+          const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+          key('ArrowUp');
+          const afterUp = document.activeElement?.dataset?.outlineKey || '';
+          key('Home');
+          const afterHome = document.activeElement?.dataset?.outlineKey || '';
+          const stops = Array.from(rail.querySelectorAll('.outline-tick')).filter((t) => t.tabIndex === 0).length;
+          document.activeElement.click();
+          await frames(); await frames();
+          const land = landing(stream, afterHome);
+          key('Escape');
+          return { afterUp, afterHome, stops, land, blurred: !rail.contains(document.activeElement) };
+        })()`);
+        assert.strictEqual(kbd84.afterUp, 'h:o84-a-a3:1', `#84 ArrowUp moves to the previous tick: ${JSON.stringify(kbd84)}`);
+        assert.strictEqual(kbd84.afterHome, 'p:o84-a-u0', '#84 Home moves to the first tick');
+        assert.strictEqual(kbd84.stops, 1, '#84 still one tab stop after arrowing');
+        assert.ok(Math.abs(kbd84.land.delta) <= 20, `#84 Enter on a tick jumps: ${JSON.stringify(kbd84)}`);
+        assert.strictEqual(kbd84.blurred, true, '#84 Escape leaves the rail');
+
+        // A new section heading arrives through a keyed patch: existing tick nodes are kept, one tick is added.
+        const live84 = await evalJs(`(async () => {
+          ${helpers84}
+          const rail = document.getElementById('chat-outline-rail');
+          const firstTick = rail.querySelector('.outline-tick');
+          const before = rail.querySelectorAll('.outline-tick').length;
+          const cache = window.__theoTestWs.getThreadsCache();
+          const th = cache['o84-a'];
+          th.messages = th.messages.concat([
+            { id: 'o84-a-u9', role: 'user', createdAt: new Date().toISOString(), text: 'continue with a fresh section' },
+            {
+              id: 'o84-a-a9',
+              role: 'assistant',
+              createdAt: new Date().toISOString(),
+              text: '## Fresh section\\n\\nNew text arrived.',
+              turnDurationSec: 12,
+              toolCalls: [{ name: 'read_file', kind: 'read', file: 'js/outline.js', summary: 'Read js/outline.js' }]
+            }
+          ]);
+          window.__theoTestWs.renderChatView(false);
+          await sleep(450);
+          const items = window.__theoOutlineRail.getItems('left');
+          return {
+            before,
+            after: rail.querySelectorAll('.outline-tick').length,
+            last: items[items.length - 1] ? [items[items.length - 1].key, items[items.length - 1].label] : null,
+            sameFirst: rail.querySelector('.outline-tick') === firstTick
+          };
+        })()`);
+        assert.deepStrictEqual(live84, { before: 11, after: 13, last: ['h:o84-a-a9:1', 'Fresh section'], sameFirst: true }, `#84 a new prompt and heading are patched in: ${JSON.stringify(live84)}`);
+
+        // Home hides the rail; coming back shows it again at once (a thread switch rebuilds without waiting).
+        const home84 = await evalJs(`(async () => {
+          ${helpers84}
+          window.__theoTestWs.openHomeTab();
+          await sleep(300);
+          const onHome = document.getElementById('chat-outline-rail').hidden;
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="o84-a"]')?.click();
+          await frames();
+          return { onHome, back: !document.getElementById('chat-outline-rail').hidden };
+        })()`);
+        assert.deepStrictEqual(home84, { onHome: true, back: true }, `#84 Home hides the rail, the thread brings it back: ${JSON.stringify(home84)}`);
+
+        // The phone never shows it.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+        await sleep84(450);
+        const phone84 = await evalJs(`(() => {
+          const rail = document.getElementById('chat-outline-rail');
+          return { display: getComputedStyle(rail).display, overflow: document.documentElement.scrollWidth - window.innerWidth };
+        })()`);
+        assert.deepStrictEqual(phone84, { display: 'none', overflow: 0 }, `#84 no rail on the phone: ${JSON.stringify(phone84)}`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await sleep84(450);
+
+        // Split view: each pane has its own rail; a jump in the right pane leaves the left pane's scroll alone; the
+        // narrow panes keep a gutter so ticks never sit on text.
+        const split84 = await evalJs(`(async () => {
+          ${helpers84}
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="o84-b"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true }));
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && (document.getElementById('chat-split-outline-rail').hidden || document.getElementById('chat-outline-rail').hidden)) await sleep(50);
+          await sleep(250);
+          const host = document.getElementById('chat-split-panes-host');
+          const L = document.getElementById('chat-outline-rail');
+          const R = document.getElementById('chat-split-outline-rail');
+          const left = document.getElementById('chat-stream');
+          const right = document.getElementById('chat-split-stream');
+          const textRight = (s) => Math.max(...Array.from(s.querySelectorAll('.turn-text')).map((t) => t.getBoundingClientRect().right));
+          // Park the left pane mid-thread (a pane at its end follows the end by design).
+          left.scrollTop = Math.round((left.scrollHeight - left.clientHeight) / 2);
+          await sleep(300);
+          await frames();
+          const leftTop = left.scrollTop;
+          const rightKeys = window.__theoOutlineRail.getItems('right').map((it) => it.key);
+          const row = Array.from(R.querySelectorAll('.outline-row')).find((b) => b.dataset.outlineKey === 'h:o84-b-a0:2');
+          row?.click();
+          await frames(); await frames();
+          return {
+            split: host.classList.contains('is-split-active'),
+            focus: host.dataset.splitFocus,
+            leftShown: !L.hidden,
+            rightShown: !R.hidden,
+            rightKeys,
+            rightLand: landing(right, 'h:o84-b-a0:2'),
+            leftUnmoved: Math.abs(left.scrollTop - leftTop) <= 1,
+            gutters: [document.getElementById('chat-stream-stage').classList.contains('outline-needs-gutter'), document.getElementById('chat-split-stream-stage').classList.contains('outline-needs-gutter')],
+            clearL: textRight(left) <= L.getBoundingClientRect().left,
+            clearR: textRight(right) <= R.getBoundingClientRect().left,
+            overflow: document.documentElement.scrollWidth - window.innerWidth
+          };
+        })()`);
+        assert.strictEqual(split84.split && split84.leftShown && split84.rightShown, true, `#84 both split panes carry a rail: ${JSON.stringify(split84)}`);
+        assert.deepStrictEqual(split84.rightKeys, ['p:o84-b-u0', 'h:o84-b-a0:1', 'h:o84-b-a0:2', 'p:o84-b-u1', 'h:o84-b-a1:1'], `#84 the right rail lists the right thread: ${JSON.stringify(split84)}`);
+        assert.ok(Math.abs(split84.rightLand.delta) <= 20 || (split84.rightLand.atMax && split84.rightLand.visible), `#84 right-pane jump: ${JSON.stringify(split84)}`);
+        assert.strictEqual(split84.leftUnmoved, true, '#84 a jump in the right pane leaves the left pane in place');
+        assert.deepStrictEqual(split84.gutters, [true, true], '#84 narrow split panes keep a gutter beside the rail');
+        assert.strictEqual(split84.clearL && split84.clearR && split84.overflow === 0, true, `#84 ticks never sit on text: ${JSON.stringify(split84)}`);
+
+        // Folded Idea #1: a real press and release on a <summary> in the unfocused left pane opens it AND focuses the
+        // pane. Before the fix the focus the press gave moved the composer into the left pane, the pane (scrolled to
+        // its end) re-stuck to the bottom, and the release landed on whatever slid under the pointer.
+        const press84 = await evalJs(`(async () => {
+          ${helpers84}
+          document.getElementById('split-pane-head-right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await sleep(120);
+          const left = document.getElementById('chat-stream');
+          left.scrollTop = left.scrollHeight;
+          await frames();
+          const sum = Array.from(left.querySelectorAll('details.tools-details > summary')).pop();
+          const r = sum.getBoundingClientRect();
+          return {
+            focus: document.getElementById('chat-split-panes-host').dataset.splitFocus,
+            open: sum.parentElement.open,
+            inView: r.top >= left.getBoundingClientRect().top && r.bottom <= left.getBoundingClientRect().bottom,
+            x: r.left + Math.min(60, r.width / 2),
+            y: r.top + r.height / 2
+          };
+        })()`);
+        assert.deepStrictEqual([press84.focus, press84.open, press84.inView], ['right', false, true], `#84 press setup: ${JSON.stringify(press84)}`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: press84.x, y: press84.y }, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: press84.x, y: press84.y, button: 'left', buttons: 1, clickCount: 1 }, sessionId);
+        await sleep84(90);
+        const midPress84 = await evalJs(`document.getElementById('chat-split-panes-host').dataset.splitFocus`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: press84.x, y: press84.y, button: 'left', buttons: 0, clickCount: 1 }, sessionId);
+        await sleep84(250);
+        const afterPress84 = await evalJs(`(() => ({
+          focus: document.getElementById('chat-split-panes-host').dataset.splitFocus,
+          open: Boolean(Array.from(document.querySelectorAll('#chat-stream details.tools-details')).pop()?.open),
+          bound: window.__theoComposerDrafts?.boundKey?.() || ''
+        }))()`);
+        assert.strictEqual(midPress84, 'right', '#84 a held press must not switch panes before it is released');
+        assert.deepStrictEqual(afterPress84, { focus: 'left', open: true, bound: 'o84-a' }, `#84 the click lands and then focuses its pane: ${JSON.stringify(afterPress84)}`);
+
+        // Keyboard focus (no press) still moves pane focus at once; a press-given focus does not.
+        const kfocus84 = await evalJs(`(async () => {
+          ${helpers84}
+          const host = document.getElementById('chat-split-panes-host');
+          document.getElementById('split-pane-head-right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await sleep(120);
+          const tick = document.querySelector('#chat-outline-rail .outline-tick');
+          tick.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          tick.focus();
+          await sleep(30);
+          const afterPressFocus = host.dataset.splitFocus;
+          tick.blur();
+          await sleep(450);
+          tick.focus();
+          await sleep(60);
+          const afterKeyFocus = host.dataset.splitFocus;
+          tick.blur();
+          return { afterPressFocus, afterKeyFocus };
+        })()`);
+        assert.deepStrictEqual(kfocus84, { afterPressFocus: 'right', afterKeyFocus: 'left' }, `#84 press-given focus waits for the click, keyboard focus switches: ${JSON.stringify(kfocus84)}`);
+
+        console.log('[PASS] Adversarial #84: Phase 7 Unit 2 outline rail (prompts, H2 and phase markers; thinking/prompt headings excluded; escaped labels; hover panel; jumps within one line; scroll-spy; roving keyboard; keyed live patch; Home/phone hidden; per-pane split rails with gutters) & folded Idea #1 (a press in the unfocused split pane lands before the pane switches)');
+      } finally {
+        srv.mockStatePayload = prevMock84;
+        srv.mockThreadHandler = prevThread84;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           return true;

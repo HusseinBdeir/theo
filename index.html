@@ -710,6 +710,14 @@
                     <span class="chat-jump-label" id="chat-jump-label" hidden>Jump to latest</span>
                     <span class="chat-jump-live-dot" id="chat-jump-live-dot" hidden aria-hidden="true"></span>
                   </button>
+                  <!-- Outline rail (Phase 7 Unit 2): prompts, headings and phase markers of this pane's thread -->
+                  <nav class="chat-outline-rail" id="chat-outline-rail" data-outline-pane="left" aria-label="Conversation outline" hidden>
+                    <div class="outline-rail-panel" aria-hidden="true">
+                      <div class="outline-rail-head"><span>Outline</span><span class="outline-rail-count tabular"></span></div>
+                      <div class="outline-rail-list"></div>
+                    </div>
+                    <div class="outline-rail-ticks"></div>
+                  </nav>
                 </div>
 
                 <div class="chat-composer-dock" id="chat-composer-dock">
@@ -854,6 +862,13 @@
                     <span class="chat-jump-label" id="split-jump-label" hidden>Jump to latest</span>
                     <span class="chat-jump-live-dot" id="split-jump-live-dot" hidden aria-hidden="true"></span>
                   </button>
+                  <nav class="chat-outline-rail" id="chat-split-outline-rail" data-outline-pane="right" aria-label="Conversation outline, right pane" hidden>
+                    <div class="outline-rail-panel" aria-hidden="true">
+                      <div class="outline-rail-head"><span>Outline</span><span class="outline-rail-count tabular"></span></div>
+                      <div class="outline-rail-list"></div>
+                    </div>
+                    <div class="outline-rail-ticks"></div>
+                  </nav>
                 </div>
               </div>
             </div>
@@ -1215,6 +1230,7 @@
   <script src="js/transport.js?v=155.32.0"></script>
   <script src="js/sidebar.js?v=155.32.0"></script>
   <script src="js/inspector.js?v=155.32.0"></script>
+  <script src="js/outline.js?v=155.32.0"></script>
   <script src="js/chat.js?v=155.32.0"></script>
   <script src="js/views.js?v=155.32.0"></script>
   <script src="js/app.js?v=155.32.0"></script>
