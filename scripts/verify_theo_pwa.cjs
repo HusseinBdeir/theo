@@ -25515,6 +25515,7 @@ async function main() {
           dot: 'limit',
           open: false,
           unread: false,
+          deviceId: 'pc-l64b',
           at: now64 - 600000,
           limitWait: { since: now64 - 600000, until: 0, label: 'Gemini limit', pool: 'gemini', why: 'cutover_pending' }
         },
@@ -25679,6 +25680,48 @@ async function main() {
         assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, 'a used-up pill sends nothing');
         assert.strictEqual(off64.switching, 'Limit · switching', JSON.stringify(off64));
 
+        // 3c. Stop on a paused row (owner 2026-12-09: "stop the pause for a session and close it like any other
+        //     session"): the row's hover Stop is offered (a plain idle row has none), sends the same interrupt a
+        //     running session's Stop sends to the PC holding it, and the pill and amber dot go at once; a snapshot
+        //     that still carries that wait (the PC or a relayed peer copy catching up) does not bring them back.
+        const stopSel64 = `.ide-tree-row[data-ide-open-session="l64-switch"] .ide-tree-acts [data-sess-act="stop"]`;
+        const stopOffer64 = await evalJs(`(() => {
+          const btn = document.querySelector('${stopSel64}');
+          return {
+            has: Boolean(btn),
+            tip: btn?.getAttribute('data-micro-tip') || '',
+            plainStop: Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-plain"] .ide-tree-acts [data-sess-act="stop"]'))
+          };
+        })()`);
+        assert.ok(stopOffer64.has && /cancel the automatic resume/.test(stopOffer64.tip), JSON.stringify(stopOffer64));
+        assert.ok(!stopOffer64.plainStop, 'a plain idle row has no Stop');
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('${stopSel64}')?.click();
+          return true;
+        })()`);
+        await waitCond64(`window.__theoLastQuarantinedCmd?.subAction === 'interrupt'`, 'Stop on a paused row dispatches');
+        await waitCond64(`!document.querySelector('${pillSel64('l64-switch')}')`, 'the pill goes on Stop');
+        const stopped64 = await evalJs(`(() => ({
+          cmd: window.__theoLastQuarantinedCmd,
+          dotLimit: Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="l64-switch"] .ide-dot.limit')),
+          selected: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId || ''
+        }))()`);
+        assert.deepStrictEqual(
+          [stopped64.cmd.type, stopped64.cmd.subAction, stopped64.cmd.threadId, stopped64.cmd.provider, stopped64.cmd.targetDeviceId],
+          ['sessionAction', 'interrupt', 'l64-switch', 'antigravity', 'pc-l64b'],
+          JSON.stringify(stopped64.cmd)
+        );
+        assert.ok(!stopped64.dotLimit, 'no amber dot after the Stop');
+        assert.strictEqual(stopped64.selected, 'l64-plain', 'Stop never opens the session');
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 600));
+        assert.ok(
+          await evalJs(`!document.querySelector('${pillSel64('l64-switch')}') && Boolean(document.querySelector('${pillSel64('l64-off')}'))`),
+          'a stale snapshot of the stopped wait stays hidden; other waits stay'
+        );
+
         // 4. Phone Sessions card: the same pill, inside the 12..378 px column, no sideways overflow.
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
         await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
@@ -25698,11 +25741,24 @@ async function main() {
         })()`);
         assert.ok(mob64.cardLimit && mob64.dotLimit && mob64.text === 'Limit', JSON.stringify(mob64));
         assert.ok(mob64.left >= 12 && mob64.right <= 378 && !mob64.overflow, `phone pill bounds: ${JSON.stringify(mob64)}`);
+        // The phone card of a paused session has Stop too; a plain finished one does not; the stopped one shows no pill.
+        const mobStop64 = await evalJs(`(() => {
+          const btn = document.querySelector('.session-card[data-session-id="l64-noclock"] [data-sess-act="stop"]');
+          const r = btn ? btn.getBoundingClientRect() : null;
+          return {
+            text: (btn?.textContent || '').trim(),
+            right: r ? r.right : -1,
+            plainStop: Boolean(document.querySelector('.session-card[data-session-id="l64-plain"] [data-sess-act="stop"]')),
+            stoppedPill: Boolean(document.querySelector('.session-card[data-session-id="l64-switch"] .limit-pill'))
+          };
+        })()`);
+        assert.ok(mobStop64.text === '■ Stop' && mobStop64.right <= 378, JSON.stringify(mobStop64));
+        assert.ok(!mobStop64.plainStop && !mobStop64.stoppedPill, JSON.stringify(mobStop64));
         if (process.env.THEO_LIMIT_PILL_SHOT_DIR) {
           const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_LIMIT_PILL_SHOT_DIR, 'limit-pill-mobile.png'), Buffer.from(shotMob.data, 'base64'));
         }
-        console.log('[PASS] Adversarial #64: Usage-limit pill (amber Limit · HH:MM, ring dot, live-only Resume now without opening, Resuming once, refusal restores, phone card bounds) verified');
+        console.log('[PASS] Adversarial #64: Usage-limit pill (amber Limit · HH:MM, ring dot, live-only Resume now without opening, Resuming once, refusal restores, Stop ends the wait on its PC, phone card bounds) verified');
       } finally {
         srv.mockStatePayload = prevState64;
         srv.mockThreadHandler = prevThreadHandler64;

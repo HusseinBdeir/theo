@@ -2474,7 +2474,9 @@
               !isExpiredOneShotBgTimer(r.bgTask) &&
               (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0))
               ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
-              : ''
+              : typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)
+                ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id)}" aria-label="${S.esc(S.LIMIT_STOP_TIP || 'Stop: cancel the automatic resume')}">■ Stop</button>`
+                : ''
           }
           ${
             !r.archived && r.id && S.isSessionOpenTab(r)

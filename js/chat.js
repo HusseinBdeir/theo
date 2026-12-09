@@ -14612,6 +14612,10 @@
     const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
     const provider = (detail?.provider || row?.provider) === 'claude' ? 'claude' : 'antigravity';
 
+    // A session paused on a usage limit: the Stop ends its wait on the PC, so THEO never resumes it (the pill goes
+    // now; applyStoppedSessionOverrides keeps that wait hidden while a peer's copy catches up). Read before the stop
+    // record below, which makes the session read as not running.
+    const wasLimitPaused = Boolean(row && row.limitWait && !S.isSessionActivelyRunning(tid));
     S.stoppedSessionsById.set(tid, {
       at: Date.now(),
       msgCount: msgs.length,
@@ -14620,6 +14624,7 @@
     S.liveStreamsByThreadId.delete(tid);
 
     if (row) {
+      if (row.limitWait) row.limitWait = null;
       row.status = 'completed';
       row.statusLabel = 'Stopped';
       row.dot = row.open ? 'idle' : null;
@@ -14638,7 +14643,7 @@
     S.persistCache();
     updateComposerActionButton();
     S.renderAll();
-    S.showToast('■ Stopped session');
+    S.showToast(wasLimitPaused ? '■ Stopped: THEO will not resume it' : '■ Stopped session');
 
     await S.dispatchRemoteCommand({
       type: 'sessionAction',

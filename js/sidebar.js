@@ -1255,6 +1255,14 @@
     };
   }
 
+  // Stop on a session paused on a usage limit (owner 2026-12-09: "stop the pause for a session and close it like any
+  // other session"): the same Stop as a running session's. The PC records it and ends the wait, so THEO never
+  // resumes it and the row is an ordinary idle session again. Same words as the VS Code sidebar (LIMIT_STOP_TIP).
+  const LIMIT_STOP_TIP = 'Stop: cancel the automatic resume (THEO will not resume it)';
+  function isLimitPausedRow(r) {
+    return Boolean(r && r.id && !r.archived && !S.isSessionActivelyRunning(r.id) && getSessionLimitMark(r));
+  }
+
   // A button, on the desktop tree row and the phone's session card alike (it never opens the session).
   function renderLimitPillHtml(r, mark = getSessionLimitMark(r)) {
     if (!mark) return '';
@@ -2762,7 +2770,9 @@
       ${
         isRunning
           ? `<button type="button" class="ctx-menu-item danger" data-sess-act="stop" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.stop}</span><span>Stop Running Session</span></span></button>`
-          : ''
+          : isLimitPausedRow(r)
+            ? `<button type="button" class="ctx-menu-item danger" data-sess-act="stop" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.stop}</span><span>Stop Automatic Resume</span></span></button>`
+            : ''
       }
       ${
         !r.archived && linkedKids.length > 0
@@ -4172,6 +4182,8 @@
         ${
           dotCls === 'working'
             ? `<button type="button" class="ide-row-act stop" data-dp-key="act:stop" data-sess-act="stop" data-id="${S.esc(r.id)}" data-micro-tip="Stop session" aria-label="Stop session">${S.UI_ICONS.stop}</button>`
+            : isLimitPausedRow(r)
+              ? `<button type="button" class="ide-row-act stop" data-dp-key="act:stop" data-sess-act="stop" data-id="${S.esc(r.id)}" data-micro-tip="${S.esc(LIMIT_STOP_TIP)}" aria-label="${S.esc(LIMIT_STOP_TIP)}">${S.UI_ICONS.stop}</button>`
             : hasEndPill
               ? '<span class="ide-row-act stop-slot" data-dp-key="act:stop-slot" aria-hidden="true"></span>'
               : ''
@@ -7735,6 +7747,11 @@
       if (Array.isArray(r.bgTasks)) {
         r.bgTasks = r.bgTasks.map((t) => (t && t.state === 'running' ? { ...t, state: 'cancelled' } : t));
       }
+      // The usage-limit wait the owner stopped (it began before the Stop) stays gone while the PC's, or a peer's
+      // relayed, copy catches up; a new limit stop after it shows as usual.
+      if (r.limitWait && typeof r.limitWait === 'object' && Number(r.limitWait.since || 0) <= stopRec.at) {
+        r.limitWait = null;
+      }
     }
   }
 
@@ -7809,6 +7826,8 @@
     getSessionLimitMark,
     renderLimitPillHtml,
     resumeLimitWaitNow,
+    isLimitPausedRow,
+    LIMIT_STOP_TIP,
     handleSubSessionClick,
     handleSubSessionSessAct,
     isParentSubSessionsCollapsed,
