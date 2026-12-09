@@ -2356,7 +2356,7 @@
         S.markOffscreenStreamActivity?.(true, pane);
       }
       S.syncChatJumpToBottomUi?.(pane);
-      // A live reply can open a new section heading: the outline rail rebuilds once the stream is quiet.
+      // A live reply can open a new section heading: the outline rail rescans at most every 600 ms while it streams.
       S.outlineRail?.noteDirty?.(pane, { delayMs: 600 });
     }
     if (S.prefs.selectedThreadId === tid) {

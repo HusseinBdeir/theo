@@ -48,6 +48,7 @@
         jumpKey: '',
         jumpTop: -1,
         syncTimer: 0,
+        syncRaf: 0,
         scrollRaf: 0,
         shown: false,
         threadToken: ''
@@ -85,7 +86,13 @@
         }
       }
       let t = first.replace(LEAD_MARK_RE, '').replace(INLINE_MARK_RE, '').replace(SPACE_RE, ' ').trim();
-      if (t.length > max) t = `${t.slice(0, max - 1).trimEnd()}…`;
+      if (t.length > max) {
+        let cut = max - 1;
+        // Never split a surrogate pair (an emoji or astral character) at the cut.
+        const code = t.charCodeAt(cut - 1);
+        if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+        t = `${t.slice(0, cut).trimEnd()}…`;
+      }
       return t;
     }
 
@@ -168,20 +175,28 @@
           });
         }
       }
+      // A repeated turn id (merged or replayed messages) must not give two ticks one key.
+      const seenKeys = new Map();
+      for (const it of raw) {
+        const n = (seenKeys.get(it.key) || 0) + 1;
+        seenKeys.set(it.key, n);
+        if (n > 1) it.key = `${it.key}#${n}`;
+      }
       if (raw.length <= MAX_ITEMS) return raw;
-      // Over the cap, prompts and phase markers stay and section headings fill what is left, in reading order.
+      // Over the cap the newest work wins: prompts and phase markers stay, section headings fill what is left, both
+      // counted from the end of the thread, so the passage being read at the end is always on the rail.
       const fixed = raw.filter((it) => it.kind !== 'heading').length;
       let headingBudget = Math.max(0, MAX_ITEMS - fixed);
       const out = [];
-      for (const it of raw) {
+      for (let i = raw.length - 1; i >= 0 && out.length < MAX_ITEMS; i--) {
+        const it = raw[i];
         if (it.kind === 'heading') {
           if (headingBudget <= 0) continue;
           headingBudget -= 1;
         }
         out.push(it);
-        if (out.length >= MAX_ITEMS) break;
       }
-      return out;
+      return out.reverse();
     }
 
     function tickHtml(it) {
@@ -197,7 +212,7 @@
             ? `<span class="outline-row-badge tabular">${esc(it.badge)}</span>`
             : '';
       const cls = `outline-row kind-${it.kind}${it.phase ? ' is-phase' : ''}`;
-      return `<button type="button" class="${cls}" data-outline-key="${esc(it.key)}" tabindex="-1">${lead}<span class="outline-row-label">${esc(it.label)}</span></button>`;
+      return `<button type="button" class="${cls}" data-outline-key="${esc(it.key)}" tabindex="-1">${lead}<span class="outline-row-label" dir="auto">${esc(it.label)}</span></button>`;
     }
 
     function patchList(container, items, htmlOf) {
@@ -327,38 +342,35 @@
       if (!show && rail) rail.classList.remove('is-kbd-open');
     }
 
-    function syncNow(side) {
-      const st = panes[side];
+    function cancelPendingSync(st) {
       if (st.syncTimer) {
         clearTimeout(st.syncTimer);
         st.syncTimer = 0;
       }
+      if (st.syncRaf) {
+        cancelAnimationFrame(st.syncRaf);
+        st.syncRaf = 0;
+      }
+    }
+
+    function syncNow(side) {
+      const st = panes[side];
+      cancelPendingSync(st);
       const ids = IDS[side];
       const rail = getRail(side);
       const stage = $(ids.stage);
       const streamEl = $(ids.stream);
       if (!rail || !stage || !streamEl) return;
-      const drawKey = `outline-rail-${side}`;
-      const hide = () => {
-        st.items = [];
-        // A draw held back by a press must not bring the rail back after this frame hid it.
-        S.domPatch?.cancelDeferred?.(drawKey);
-        setShown(side, false, stage, rail);
-      };
-      if (!isPaneLive(side)) {
-        hide();
-        return;
-      }
-      const items = collectItems(side, streamEl);
-      const overflow = streamEl.scrollHeight - streamEl.clientHeight > MIN_OVERFLOW_PX;
-      if (items.length < 2 || !overflow) {
-        hide();
-        return;
-      }
-      st.items = items;
-      const draw = () => {
-        // Only the newest frame's list is drawn (a held draw is replaced by the next one for this pane).
-        if (st.items !== items) return;
+      const live = isPaneLive(side);
+      const found = live ? collectItems(side, streamEl) : [];
+      const overflow = live && streamEl.scrollHeight - streamEl.clientHeight > MIN_OVERFLOW_PX;
+      const items = found.length >= 2 && overflow ? found : [];
+      const apply = () => {
+        st.items = items;
+        if (!items.length) {
+          setShown(side, false, stage, rail);
+          return;
+        }
         const ticksEl = rail.querySelector('.outline-rail-ticks');
         const listEl = rail.querySelector('.outline-rail-list');
         const tickEls = patchList(ticksEl, st.items, tickHtml);
@@ -372,10 +384,12 @@
         const countEl = rail.querySelector('.outline-rail-count');
         const countTxt = String(st.items.length);
         if (countEl && countEl.textContent !== countTxt) countEl.textContent = countTxt;
+        // Every tick fits the column (fractional pitch, 2 to 8 px); a pane too short even for 2 px scrolls the column.
         const stageH = stage.clientHeight || streamEl.clientHeight || 0;
-        const pitch = Math.max(3, Math.min(8, Math.floor((stageH - 64) / Math.max(1, st.items.length))));
-        rail.style.setProperty('--outline-tick-pitch', `${pitch}px`);
-        rail.style.setProperty('--outline-panel-max', `${Math.max(140, stageH - 32)}px`);
+        const maxH = Math.max(140, stageH - 32);
+        const pitch = Math.min(8, Math.max(2, (maxH - 12) / Math.max(1, st.items.length)));
+        rail.style.setProperty('--outline-tick-pitch', `${pitch.toFixed(2)}px`);
+        rail.style.setProperty('--outline-panel-max', `${maxH}px`);
         setShown(side, true, stage, rail);
         const nextKey = computeActiveKey(st, streamEl);
         const focused = document.activeElement;
@@ -392,24 +406,37 @@
         st.activeKey = '';
         applyActive(side, nextKey);
       };
+      // A press anywhere in this pane (its stream or its rail) holds the change until release: showing, hiding or
+      // redrawing the rail can add or drop the gutter and rewrap the text under the pointer. The newest held change
+      // replaces an older one for this pane, so a stale list is never drawn after the press.
       if (S.domPatch?.runWhenPointerFree) {
-        S.domPatch.runWhenPointerFree(rail, drawKey, draw);
+        S.domPatch.runWhenPointerFree(stage, `outline-rail-${side}`, apply);
       } else {
-        draw();
+        apply();
       }
     }
 
     // Called after every stream render and live delta. At most one rebuild is pending per pane: a render asks for
-    // one within SYNC_DEBOUNCE_MS, a live delta within delayMs (a streaming reply only grows at its end).
+    // one within SYNC_DEBOUNCE_MS, a live delta within delayMs (so a long reply rescans at most that often), and a
+    // thread switch in the next animation frame (painted with the new thread, never inside the render itself).
     function scheduleSync(pane, immediate = false, delayMs = SYNC_DEBOUNCE_MS) {
       const side = sideOf(pane);
       const st = panes[side];
       bindListeners();
       if (immediate) {
-        syncNow(side);
+        if (st.syncTimer) {
+          clearTimeout(st.syncTimer);
+          st.syncTimer = 0;
+        }
+        if (!st.syncRaf) {
+          st.syncRaf = requestAnimationFrame(() => {
+            st.syncRaf = 0;
+            syncNow(side);
+          });
+        }
         return;
       }
-      if (st.syncTimer) return;
+      if (st.syncTimer || st.syncRaf) return;
       st.syncTimer = setTimeout(() => {
         st.syncTimer = 0;
         syncNow(side);
@@ -479,18 +506,21 @@
       return true;
     }
 
-    function revealRow(side, key) {
-      const rail = getRail(side);
-      const row = panes[side].rowByKey.get(key);
-      const list = rail?.querySelector('.outline-rail-list');
-      if (!row || !list || list.scrollHeight <= list.clientHeight) return;
-      const rowTop = row.offsetTop;
-      const rowBottom = rowTop + row.offsetHeight;
-      if (rowTop < list.scrollTop) {
-        list.scrollTop = Math.max(0, rowTop - 8);
-      } else if (rowBottom > list.scrollTop + list.clientHeight) {
-        list.scrollTop = rowBottom - list.clientHeight + 8;
+    // Scroll a list (the panel rows or the tick column, both positioned so offsetTop is measured from the list)
+    // just enough to show one of its children; never scrollIntoView, which would also move the stage and stream.
+    function revealInList(list, el, margin = 8) {
+      if (!el || !list || list.scrollHeight <= list.clientHeight) return;
+      const top = el.offsetTop;
+      const bottom = top + el.offsetHeight;
+      if (top < list.scrollTop) {
+        list.scrollTop = Math.max(0, top - margin);
+      } else if (bottom > list.scrollTop + list.clientHeight) {
+        list.scrollTop = bottom - list.clientHeight + margin;
       }
+    }
+
+    function revealRow(side, key) {
+      revealInList(getRail(side)?.querySelector('.outline-rail-list'), panes[side].rowByKey.get(key));
     }
 
     function centerActiveRow(side) {
@@ -525,16 +555,23 @@
       for (const t of st.tickByKey.values()) t.tabIndex = -1;
       tick.tabIndex = 0;
       tick.focus({ preventScroll: true });
+      revealInList(getRail(side)?.querySelector('.outline-rail-ticks'), tick, 2);
     }
 
     function bindRail(side) {
       const rail = getRail(side);
       if (!rail || rail.dataset.outlineBound === '1') return;
       rail.dataset.outlineBound = '1';
+      // A mouse press never takes focus (the composer keeps it, and no focus lands in the aria-hidden panel);
+      // keyboard users reach the ticks with Tab.
+      rail.addEventListener('mousedown', (ev) => {
+        if (ev.target?.closest?.('[data-outline-key]')) ev.preventDefault();
+      });
+      // No preventDefault on the click: it bubbles on to the split host, which then focuses this pane (the jump has
+      // already run, and its two settle frames re-align after the composer moves in).
       rail.addEventListener('click', (ev) => {
         const btn = ev.target?.closest?.('[data-outline-key]');
         if (!btn || !rail.contains(btn)) return;
-        ev.preventDefault();
         jumpToKey(side, btn.getAttribute('data-outline-key') || '');
       });
       rail.addEventListener('keydown', (ev) => {
