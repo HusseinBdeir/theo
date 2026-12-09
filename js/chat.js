@@ -9890,7 +9890,10 @@
 
     const liveStream = S.liveStreamsByThreadId.get(cleanId);
     if (liveStream && liveStream.status === 'working' && Date.now() - Number(liveStream.receivedAt || 0) < 45000) {
-      return true;
+      // A frame held for the owner's answer (pendingPermissionCount, transport.js handleStreamDelta) is not running,
+      // and it is newer than a snapshot built before the question that still says working: the question shows the
+      // waiting dot, never the running one (owner 2026-12-10).
+      return !(Number(liveStream.pendingPermissionCount || 0) > 0);
     }
     if (S.isRowHostOffline?.(row)) {
       return false;

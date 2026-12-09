@@ -2498,9 +2498,16 @@
     const tid = realId || draftId || String(delta.runKey || delta.runId || '').trim();
     if (!tid) return;
 
+    // A run held for the owner's answer (a Claude question, permission or dialog card) still streams `working`; its
+    // frame's pendingPermissionCount says it waits. The host's own row for such a run reads waiting (remote.js and
+    // relay_keepalive.cjs `runHeld`), so this frame must not turn it back to running: the session showed the green
+    // running dot beside its own Inbox question (owner 2026-12-10). Read per frame: a frame without the count
+    // (an IDE-route stream) is not held, and never inherits an older frame's count.
+    const heldForAnswer = delta.status === 'working' && Number(delta.pendingPermissionCount || 0) > 0;
     const mergedDelta = {
       ...(liveStreamsByThreadId.get(tid) || {}),
       ...delta,
+      pendingPermissionCount: heldForAnswer ? Number(delta.pendingPermissionCount) : 0,
       provider: prov,
       receivedAt: Date.now()
     };
@@ -2522,9 +2529,9 @@
           parentUpdatedAt: Number(S.pendingRowOverrides.get(realId)?.parentUpdatedAt || 0),
           deviceId: delta.deviceId || '',
           deviceName: delta.deviceName || '',
-          status: 'working',
-          statusLabel: 'Streaming Live',
-          dot: 'running',
+          status: heldForAnswer ? 'waiting' : 'working',
+          statusLabel: heldForAnswer ? 'Needs your answer' : 'Streaming Live',
+          dot: heldForAnswer ? 'waiting' : 'running',
           at: Date.now()
         };
         S.appState.rows.unshift(row);
@@ -2536,7 +2543,13 @@
         S.noteRowOverride(row.id, { lastWorkedAt: row.at });
         if (delta.deviceId) row.deviceId = delta.deviceId;
         if (delta.deviceName) row.deviceName = delta.deviceName;
-        if (delta.status === 'working') {
+        if (heldForAnswer) {
+          row.status = 'waiting';
+          row.statusLabel = 'Needs your answer';
+          row.dot = 'waiting';
+          delete row.promptSuggestion;
+          if (S.threadsCache[tid]) delete S.threadsCache[tid].promptSuggestion;
+        } else if (delta.status === 'working') {
           row.status = 'working';
           row.statusLabel = 'Streaming Live';
           row.dot = 'running';

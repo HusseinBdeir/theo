@@ -36584,6 +36584,176 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #89: a session held for the owner's answer shows the waiting dot, never the running one (owner
+    // 2026-12-10: "the pwa session has a question so why is the green dot still there and not the blue dot?"). A PC
+    // run that asks (a Claude question, permission or dialog card) keeps streaming `working`, and its frame carries
+    // pendingPermissionCount; the PC's own row for it reads waiting. That frame used to turn the row back to running
+    // and count as running for 45 s. Now the sidebar row and its tab show the waiting dot at once, with or without the
+    // question listed yet, and the session is not running (composer, Home, busy counts). The next frame without the
+    // count (the answer went through, or a stream that never sends the count) shows running again: a held count is
+    // never inherited. A frame with a count of 0 is running too.
+    // -------------------------------------------------------------------------
+    {
+      const now89 = Date.now();
+      const id89 = '89000000-0000-4000-8000-000000000001';
+      const other89 = '89000000-0000-4000-8000-000000000002';
+      const row89 = (id, title, extra = {}) => ({
+        id,
+        title,
+        provider: 'claude',
+        status: 'completed',
+        statusLabel: 'Completed',
+        dot: 'idle',
+        open: true,
+        updatedAt: Math.floor(now89 / 1000) - 60,
+        lastWorkedAt: now89 - 60000,
+        deviceId: 'pc89',
+        ...extra
+      });
+      const rows89 = [
+        row89(id89, 'Held89', { status: 'working', statusLabel: 'Streaming ⚡', dot: 'running', category: 'working' }),
+        row89(other89, 'Other89')
+      ];
+      const snap89 = {
+        generatedAt: now89,
+        device: { id: 'pc89', name: 'Host89', role: 'host' },
+        devices: [{ id: 'pc89', name: 'Host89', online: true, local: true, sessionCount: 2, lastSeen: now89 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: rows89
+      };
+      const threads89 = {};
+      for (const [id, title] of [[id89, 'Held89'], [other89, 'Other89']]) {
+        threads89[id] = {
+          id,
+          provider: 'claude',
+          title,
+          messages: [{ id: `${id}-u`, role: 'user', createdAt: new Date(now89 - 120000).toISOString(), text: 'Go.' }]
+        };
+      }
+      const tabs89 = [other89, id89];
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, threads, tabs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: tabs[0],
+            lastReplyThreadId: tabs[0],
+            openEditorTabs: tabs,
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap89)}, ${JSON.stringify(threads89)}, ${JSON.stringify(tabs89)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const bootDeadline89 = Date.now() + 8000;
+        while (Date.now() < bootDeadline89) {
+          const ok = await evalJs(
+            `Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${id89}"]') && document.querySelector('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id="${id89}"]') && typeof window.__theoHandleStreamDelta === 'function')`
+          ).catch(() => false);
+          if (ok) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        // A frame as the PC's direct runner sends it (direct-runner.js _queueDelta: status is the run's, always working
+        // while it runs; pendingPermissionCount is the cards it holds).
+        const frame89 = (extra) =>
+          evalJs(`((d) => { window.__theoHandleStreamDelta({ type: 'stream_delta', delta: d }); return true; })(${JSON.stringify({
+            provider: 'claude',
+            realThreadId: id89,
+            threadId: id89,
+            runKey: 'run89',
+            deviceId: 'pc89',
+            deviceName: 'Host89',
+            title: 'Held89',
+            status: 'working',
+            fullText: 'Checking the dots.',
+            ...extra
+          })})`);
+        const look89 = () =>
+          evalJs(`(() => {
+            window.__theoTestWs?.renderSidebar?.();
+            const dotOf = (el) => {
+              const d = el?.querySelector('.ide-dot');
+              return d ? [...d.classList].filter((c) => c !== 'ide-dot').join(' ') : '';
+            };
+            const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${id89}"]');
+            const tab = document.querySelector('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id="${id89}"]');
+            const st = (window.__theoTestWs?.getState?.()?.rows || []).find((r) => r && r.id === '${id89}') || {};
+            const live = window.__theoTestWs?.getLiveStreams?.()?.get?.('${id89}') || {};
+            return { row: dotOf(row), tab: dotOf(tab), status: st.status || '', held: Number(live.pendingPermissionCount || 0) };
+          })()`);
+        const until89 = async (want, label) => {
+          const deadline = Date.now() + 3000;
+          let last = null;
+          while (Date.now() < deadline) {
+            last = await look89();
+            if (last.row === want && last.tab === want) return last;
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          assert.fail(`#89 ${label}: want the ${want} dot on the row and its tab, got ${JSON.stringify(last)}`);
+        };
+
+        await frame89({ pendingPermissionCount: 0 });
+        await until89('working', 'a working frame with a count of 0 is running');
+
+        // The run asks: the frame still says working, with one held card. Waiting at once, not after 45 s.
+        await frame89({ pendingPermissionCount: 1, fullText: 'Checking the dots. Which one?' });
+        const held89 = await until89('waiting', 'a frame held for an answer shows the waiting dot');
+        assert.strictEqual(held89.status, 'waiting', `#89 the held frame leaves the row waiting: ${JSON.stringify(held89)}`);
+        assert.strictEqual(held89.held, 1, `#89 the live stream keeps the held count: ${JSON.stringify(held89)}`);
+
+        // More held frames (a background agent writing while the question waits) keep it waiting.
+        await frame89({ pendingPermissionCount: 1, fullText: 'Checking the dots. Which one? (agent output)' });
+        await new Promise((r) => setTimeout(r, 120));
+        const still89 = await look89();
+        assert.deepStrictEqual(
+          [still89.row, still89.tab, still89.status],
+          ['waiting', 'waiting', 'waiting'],
+          `#89 a second held frame keeps the waiting dot: ${JSON.stringify(still89)}`
+        );
+
+        // The answer went through and the run streams on. Its frame has no count field at all: running again, the old
+        // count is not inherited from the merged live stream.
+        await frame89({ pendingPermissionCount: undefined, fullText: 'Checking the dots. Fixed.' });
+        const resumed89 = await until89('working', 'a frame without the count after a held one is running');
+        assert.strictEqual(resumed89.status, 'working', `#89 the row is running again: ${JSON.stringify(resumed89)}`);
+        assert.strictEqual(resumed89.held, 0, `#89 the live stream dropped the held count: ${JSON.stringify(resumed89)}`);
+
+        // Held again, then the run ends: the done frame clears the dot as before.
+        await frame89({ pendingPermissionCount: 2 });
+        await until89('waiting', 'a second ask shows the waiting dot again');
+        await frame89({ status: 'done', pendingPermissionCount: 0, fullText: 'Checking the dots. Done.' });
+        const deadlineDone89 = Date.now() + 3000;
+        let done89 = null;
+        while (Date.now() < deadlineDone89) {
+          done89 = await look89();
+          if (done89.row !== 'working' && done89.row !== 'waiting' && done89.tab !== 'working' && done89.tab !== 'waiting') break;
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        assert.ok(
+          !['working', 'waiting'].includes(done89.row) && !['working', 'waiting'].includes(done89.tab) && done89.status === 'completed',
+          `#89 the done frame ends both dots: ${JSON.stringify(done89)}`
+        );
+        console.log('[PASS] Adversarial #89: a session held for the owner\'s answer shows the waiting dot on its row and tab at once, not the running one (a working frame with pendingPermissionCount); more held frames keep it waiting; the next frame without the count runs again and never inherits the old count; a done frame ends the dot');
+      } finally {
+        await evalJs(`(() => {
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
