@@ -7756,6 +7756,16 @@
         sayGone();
       }
     });
+    // A picture in the composer (pasted or picked, not sent yet) opens full screen from its own data URL.
+    document.addEventListener('click', (ev) => {
+      const viewBtn = ev.target?.closest?.('[data-view-attach]');
+      if (!viewBtn || S.isPinLocked?.()) return;
+      const att = composerAttachments.find((a) => a && a.id === viewBtn.getAttribute('data-view-attach'));
+      if (!isViewableComposerImage(att)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openInlineImageLightbox(att.dataUrl, att.name || 'Image');
+    });
     document.addEventListener('keydown', (ev) => {
       if (ev && ev.key === 'Escape' && document.getElementById('md-img-lightbox')) {
         ev.preventDefault();
@@ -9308,6 +9318,11 @@
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  // Only a picture this device holds as an image data URL opens full screen from the composer.
+  function isViewableComposerImage(a) {
+    return Boolean(a && a.kind === 'image' && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(String(a.dataUrl || '')));
+  }
+
   function renderComposerAttachments() {
     const tray = S.$('composer-attachments');
     if (!tray) return;
@@ -9340,10 +9355,14 @@
           const isLargeChunk = liveWs && String(a.dataUrl || '').length > 520000;
           const isOverCloud = !liveWs && a.kind !== 'repo' && !a.textContent && String(a.dataUrl || '').length > S.MAX_CLOUD_FALLBACK_CHARS;
           const metaTxt = [a.sizeLabel, isLargeChunk ? 'chunked WS' : ''].filter(Boolean).join(' · ');
+          // A pasted or picked picture opens full screen from its thumbnail or name, before it is sent.
+          const nameHtml = `<span class="composer-attach-name">${S.esc(a.name)}</span>`;
+          const labelHtml = isViewableComposerImage(a)
+            ? `<button type="button" class="composer-attach-view" data-view-attach="${S.esc(a.id)}" aria-label="${S.esc(`View ${a.name || 'image'} full screen`)}">${iconHtml}${nameHtml}</button>`
+            : `${iconHtml}${nameHtml}`;
           return `
           <span class="composer-attach-pill${isOverCloud ? ' is-over-cloud-cap' : ''}">
-            ${iconHtml}
-            <span class="composer-attach-name">${S.esc(a.name)}</span>
+            ${labelHtml}
             ${metaTxt ? `<span class="composer-attach-meta tabular">${S.esc(metaTxt)}</span>` : ''}
             <button type="button" class="composer-attach-remove" data-remove-attach="${S.esc(a.id)}" aria-label="Remove attachment">✕</button>
           </span>

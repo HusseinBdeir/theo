@@ -3314,6 +3314,34 @@ html[data-theme="dark"] .tools-details {
   flex-shrink: 0;
 }
 
+/* A composer picture's thumbnail and name: one button that opens it full screen */
+.composer-attach-view {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: inherit;
+  font-weight: inherit;
+  cursor: zoom-in;
+}
+
+.composer-attach-view:hover .composer-attach-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.composer-attach-view:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
 .composer-attach-name {
   overflow: hidden;
   text-overflow: ellipsis;

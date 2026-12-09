@@ -22837,6 +22837,27 @@ async function main() {
           await new Promise((r) => setTimeout(r, 80));
           const pastedName1 = document.querySelector('#composer-attachments .composer-attach-name')?.textContent?.trim() || '';
           const pastePrevented1 = pasteEv1.defaultPrevented === true;
+          // The pasted picture opens full screen from the composer, before it is sent (owner 2026-12-09:
+          // "adding a screenshot and clicking on the image but the image is not showing").
+          const viewBtn1 = document.querySelector('#composer-attachments .composer-attach-pill [data-view-attach]');
+          const composerView = { hasButton: Boolean(viewBtn1), hasThumb: Boolean(viewBtn1?.querySelector('img.composer-attach-thumb')) };
+          const pinOv1 = document.getElementById('pin-overlay');
+          if (pinOv1) pinOv1.hidden = false;
+          viewBtn1?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          composerView.pinBlocked = !document.getElementById('md-img-lightbox');
+          if (pinOv1) pinOv1.hidden = true;
+          viewBtn1?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const composerLb = document.getElementById('md-img-lightbox');
+          composerView.open = Boolean(composerLb);
+          composerView.cap = (composerLb?.querySelector('.md-img-lightbox-cap')?.textContent || '').trim();
+          composerView.srcIsImageData = /^data:image\\/png;base64,/.test(composerLb?.querySelector('img.md-img-lightbox-img')?.getAttribute('src') || '');
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          composerView.closed = !document.getElementById('md-img-lightbox');
+          composerView.pillKept = document.querySelectorAll('#composer-attachments .composer-attach-pill').length === 1;
+          composerView.noTitle = !document.querySelector('#composer-attachments [title]');
           document.querySelector('#composer-attachments [data-remove-attach]')?.click();
           await new Promise((r) => setTimeout(r, 20));
 
@@ -22908,6 +22929,7 @@ async function main() {
             plusClosedByPopstate,
             pastedName1,
             pastePrevented1,
+            composerView,
             pastedNamedFile,
             pasteNamedPrevented,
             spreadsheetAttachCount,
@@ -22941,6 +22963,17 @@ async function main() {
         assert.strictEqual(fn53.plusClosedByPopstate, true, 'Back/popstate must close #composer-plus-menu');
         assert.ok(fn53.pastedName1.startsWith('pasted-image-'), `Clipboard image paste must generate timestamped pasted-image-* name (got "${fn53.pastedName1}")`);
         assert.strictEqual(fn53.pastePrevented1, true, 'Pure image paste must call preventDefault()');
+        {
+          const cv = fn53.composerView || {};
+          assert.ok(cv.hasButton && cv.hasThumb, `A pasted picture's thumbnail must be a view button in the composer: ${JSON.stringify(cv)}`);
+          assert.strictEqual(cv.pinBlocked, true, 'The composer picture must not open while the PIN lock is up');
+          assert.strictEqual(cv.open, true, 'Clicking a pasted picture in the composer must open #md-img-lightbox');
+          assert.strictEqual(cv.cap, fn53.pastedName1, 'The composer lightbox must name the pasted file');
+          assert.strictEqual(cv.srcIsImageData, true, 'The composer lightbox shows the picture this device holds');
+          assert.strictEqual(cv.closed, true, 'Escape must close the composer picture');
+          assert.strictEqual(cv.pillKept, true, 'Viewing a composer picture must keep it attached');
+          assert.strictEqual(cv.noTitle, true, 'Composer attachments must carry no native [title]');
+        }
         assert.strictEqual(fn53.pastedNamedFile, 'IMG_0412.jpg', 'Copied image file with text/plain matching filename must attach image');
         assert.strictEqual(fn53.pasteNamedPrevented, true, 'Copied image file paste must call preventDefault()');
         assert.strictEqual(fn53.spreadsheetAttachCount, 0, 'Spreadsheet text/plain + companion image paste must preserve text paste without attaching image');
