@@ -13140,7 +13140,7 @@ async function main() {
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
 
         // v155.38.3 boot storage guard (js/app.js, red-team round 2): past 200 saved tabs the leftmost go first, in
-        // order, and the selected tab stays even at the far left; with a selected id that is not open, the newest 200.
+        // order, and the selected tab stays even at the far left; with a selected id that is not open, the right-most 200 in strip order.
         const v38LiveId = '0000aaaa-aaaa-bbbb-cccc-dddddddddddd';
         const v38Ids = Array.from({ length: 200 }, (_, idx) => `2222${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
         const v38Payload = withHostReleaseMarks({
@@ -13202,7 +13202,7 @@ async function main() {
         assert.strictEqual(
           JSON.stringify(v38NoSelTabs),
           JSON.stringify(v38Ids),
-          `v155.38.3: with a selected id that is not open, the boot guard keeps the newest 200 in order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
+          `v155.38.3: with a selected id that is not open, the boot guard keeps the right-most 200 in strip order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
         );
 
         // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
