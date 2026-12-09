@@ -8658,6 +8658,7 @@
       if (!S.initialNoSse) {
         setInterval(() => {
           if (document.hidden) return;
+          S.refreshRowlessOpenThreads?.();
           if (!S.localWsAuthed || !S.localWs || S.localWs.readyState !== 1) {
             if (!S.hasAnyPairingCredentials() && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '')) {
               return;

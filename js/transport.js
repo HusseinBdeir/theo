@@ -248,6 +248,8 @@
   const lastThreadDetailFetchAtById = new Map();
   const lastThreadDetailReceivedAtById = new Map();
   const lastSeenThreadStepStampById = new Map();
+  // The PC each on-screen session's row last named, so a fetch made while the row is missing asks that PC.
+  const lastRowDeviceIdById = new Map();
 
   // Connectivity Engine: Probes Direct Local Bridge (:4318) first, then Edge WS & Cloud Relay fallback
   let lastLocalProbeFailedAt = 0;
@@ -2021,6 +2023,108 @@
     }
   }
 
+  // Sessions on screen: the open chat, both split panes and the watch pane.
+  function collectWatchedThreadIds() {
+    const splitPeers = S.isSplitViewLayoutActive?.()
+      ? [S.prefs.splitLeftThreadId, S.prefs.splitRightThreadId]
+      : [];
+    return Array.from(new Set([
+      S.prefs.selectedThreadId,
+      ...splitPeers,
+      S.prefs.splitWatchOpen ? S.prefs.splitWatchThreadId : ''
+    ].filter((id) => id && id !== '__new__' && id !== '__home__' && !String(id).startsWith('draft-new-'))));
+  }
+
+  // An open session can be missing from the PC's list (2026-12-09: the list came back nearly empty for ten minutes
+  // and an answer never showed). While it waits for a reply its history is still loaded, so the answer the PC wrote
+  // appears without the row: every 3 s for the first 2 minutes after the question, then every 10 s, for 30 minutes.
+  // Waiting = the last message is the owner's, or the PC last sent the reply still streaming (a run that ends after
+  // its row went leaves exactly that behind). The fetch asks the PC the row last named, never whichever PC answers.
+  const ROWLESS_REPLY_WAIT_MS = 30 * 60 * 1000;
+  const ROWLESS_FAST_WINDOW_MS = 2 * 60 * 1000;
+  const ROWLESS_FAST_FETCH_MS = 3000;
+  const ROWLESS_SLOW_FETCH_MS = 10000;
+
+  // A message's time in ms: a local send's optimisticAt, an ISO createdAt, or the PC's `at` (seconds, or ms).
+  function threadMessageTimeMs(m) {
+    if (!m || typeof m !== 'object') return 0;
+    const opt = Number(m.optimisticAt || 0);
+    if (opt > 0) return opt;
+    const created = Date.parse(m.createdAt || '');
+    if (Number.isFinite(created) && created > 0) return created;
+    const at = Number(m.at || 0);
+    if (!Number.isFinite(at) || at <= 0) return 0;
+    return at < 1e12 ? at * 1000 : at;
+  }
+
+  function rowlessThreadReplyWaitStartedAt(tid, nowMs = Date.now()) {
+    const cleanId = String(tid || '').trim();
+    if (!cleanId || cleanId === '__new__' || cleanId === '__home__' || cleanId.startsWith('draft-')) return 0;
+    if ((S.appState?.rows || []).some((r) => r && r.id === cleanId)) return 0;
+    const live = liveStreamsByThreadId.get(cleanId);
+    if (live && live.status === 'working' && nowMs - Number(live.receivedAt || 0) < 45000) {
+      return Number(live.receivedAt || nowMs);
+    }
+    const cached = S.threadsCache?.[cleanId] || null;
+    const msgs = Array.isArray(cached?.messages) ? cached.messages : [];
+    // The cache can keep a stale partial after the final answer (`mergeRemoteThreads` keeps a streaming message the
+    // PC's text does not match): a finished reply before a streaming one means answered, unless the PC still said
+    // the run was working (a finished tool step inside a run that goes on).
+    const runWasWorking = cached?.status === 'working';
+    let startedAt = 0;
+    let sawStreaming = false;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i];
+      if (!m) continue;
+      if (m.role === 'assistant' && m.isStreaming) {
+        sawStreaming = true;
+        startedAt = Math.max(startedAt, threadMessageTimeMs(m));
+        continue;
+      }
+      if (m.role === 'user') {
+        startedAt = Math.max(startedAt, threadMessageTimeMs(m));
+        break;
+      }
+      if (!sawStreaming || !runWasWorking) return 0;
+    }
+    return startedAt > 0 && nowMs - startedAt < ROWLESS_REPLY_WAIT_MS ? startedAt : 0;
+  }
+
+  function rowlessThreadDeviceId(tid) {
+    const known = String(lastRowDeviceIdById.get(tid) || S.threadsCache?.[tid]?.deviceId || '').trim();
+    if (known) return known;
+    // Nothing names the PC: only a fleet of one online PC can answer for certain.
+    const onlineHosts = Array.from(fleetDevicesMap.values()).filter(
+      (d) => d && d.id && d.online && (!d.role || d.role === 'host')
+    );
+    return onlineHosts.length === 1 ? String(onlineHosts[0].id) : '';
+  }
+
+  function maybeFetchRowlessOpenThread(tid, nowMs = Date.now()) {
+    if (S.isHeadlessBrowser || document.hidden || historicalThreadWindowById.has(tid)) return false;
+    const waitStartedAt = rowlessThreadReplyWaitStartedAt(tid, nowMs);
+    if (!waitStartedAt) return false;
+    const gapMs = nowMs - waitStartedAt < ROWLESS_FAST_WINDOW_MS ? ROWLESS_FAST_FETCH_MS : ROWLESS_SLOW_FETCH_MS;
+    if (nowMs - (lastThreadDetailFetchAtById.get(tid) || 0) < gapMs) return false;
+    if (nowMs - (lastThreadDetailReceivedAtById.get(tid) || 0) < gapMs) return false;
+    const deviceId = rowlessThreadDeviceId(tid);
+    if (!deviceId) return false;
+    S.setBoundedMap(lastThreadDetailFetchAtById, tid, nowMs);
+    fetchThreadDetail(tid, S.threadsCache?.[tid]?.provider || S.pinnedNavProvider || '', { deviceId }).catch(() => {});
+    return true;
+  }
+
+  // Called on the app's 4.5 s tick too: with the PC's list unchanged no state frame arrives to trigger the check.
+  function refreshRowlessOpenThreads() {
+    if (S.isHeadlessBrowser || document.hidden) return 0;
+    const nowMs = Date.now();
+    let fetched = 0;
+    for (const tid of collectWatchedThreadIds()) {
+      if (maybeFetchRowlessOpenThread(tid, nowMs)) fetched += 1;
+    }
+    return fetched;
+  }
+
   function ingestIncomingHostState(st, sourceDeviceId = '') {
     if (!st || typeof st !== 'object') return;
     if (st.antigravityModelCatalog) {
@@ -2139,18 +2243,15 @@
     S.renderAll();
 
     if (!S.isHeadlessBrowser) {
-      const splitPeers = S.isSplitViewLayoutActive?.()
-        ? [S.prefs.splitLeftThreadId, S.prefs.splitRightThreadId]
-        : [];
-      const watchedIds = Array.from(new Set([
-        S.prefs.selectedThreadId,
-        ...splitPeers,
-        S.prefs.splitWatchOpen ? S.prefs.splitWatchThreadId : ''
-      ].filter((id) => id && id !== '__new__' && id !== '__home__' && !String(id).startsWith('draft-new-'))));
+      const watchedIds = collectWatchedThreadIds();
       const nowMs = Date.now();
       for (const tid of watchedIds) {
         const row = (nextState.rows || []).find((r) => r && r.id === tid);
-        if (!row) continue;
+        if (!row) {
+          maybeFetchRowlessOpenThread(tid, nowMs);
+          continue;
+        }
+        if (row.deviceId) S.setBoundedMap(lastRowDeviceIdById, tid, String(row.deviceId));
         const rowStamp = `${row.status || ''}:${row.stepCount || 0}:${row.bgRunningCount || 0}:${row.at || 0}:${String(row.preview || '').slice(0, 64)}`;
         const prevStamp = lastSeenThreadStepStampById.get(tid) || '';
         S.setBoundedMap(lastSeenThreadStepStampById, tid, rowStamp);
@@ -7789,6 +7890,7 @@
     fetchInlineImagePreview,
     fetchPairingInfoFromBridge,
     fetchThreadDetail,
+    refreshRowlessOpenThreads,
     fetchWorkspaceDetail,
     getCachedPromptSuggestion,
     setCachedPromptSuggestion,

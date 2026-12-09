@@ -34840,6 +34840,169 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #85: an open session missing from the PC's list still loads its history while it waits for
+    // a reply (2026-12-09: the list came back nearly empty for ten minutes and an answer never showed). Every 3 s for
+    // 2 minutes after the question, then every 10 s, up to 30 minutes; never for a row that is there, an answered
+    // session, a draft, a historical window or a headless page. Checked on the functions themselves (vm), plus the
+    // two places that call them.
+    // -------------------------------------------------------------------------
+    {
+      const vm = require('vm');
+      const tpText85 = fs.readFileSync(path.join(__dirname, '..', 'js', 'transport.js'), 'utf8');
+      const appText85 = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+      const rStart = tpText85.indexOf('  // Sessions on screen: the open chat');
+      const rEnd = tpText85.indexOf('\n  function ingestIncomingHostState(', rStart);
+      assert.ok(rStart !== -1 && rEnd > rStart, '#85 rowless helpers found in transport.js');
+      assert.ok(
+        /if \(!row\) \{\s*maybeFetchRowlessOpenThread\(tid, nowMs\);\s*continue;\s*\}/.test(tpText85),
+        '#85 a state frame without the open session\'s row checks its history instead of skipping it'
+      );
+      assert.ok(/S\.refreshRowlessOpenThreads\?\.\(\);/.test(appText85), '#85 the 4.5 s app tick checks too');
+      assert.ok(/\n    refreshRowlessOpenThreads,\n/.test(tpText85), '#85 refreshRowlessOpenThreads is exported on S');
+
+      assert.ok(
+        /if \(row\.deviceId\) S\.setBoundedMap\(lastRowDeviceIdById, tid, String\(row\.deviceId\)\);/.test(tpText85),
+        '#85 each state frame remembers the PC an on-screen session\'s row names'
+      );
+
+      let now85 = 10_000_000;
+      const fetched85 = [];
+      const box85 = {
+        S: {
+          prefs: { selectedThreadId: 'sess-85', splitWatchOpen: false },
+          appState: { rows: [] },
+          threadsCache: {},
+          isHeadlessBrowser: false,
+          pinnedNavProvider: '',
+          isSplitViewLayoutActive: () => false,
+          setBoundedMap: (m, k, v) => m.set(k, v)
+        },
+        document: { hidden: false },
+        liveStreamsByThreadId: new Map(),
+        lastThreadDetailFetchAtById: new Map(),
+        lastThreadDetailReceivedAtById: new Map(),
+        lastRowDeviceIdById: new Map([['sess-85', 'pc-row']]),
+        fleetDevicesMap: new Map(),
+        historicalThreadWindowById: new Map(),
+        fetchThreadDetail: async (tid, prov, opts) => {
+          fetched85.push(`${tid}:${prov}:${opts?.deviceId || ''}`);
+          return null;
+        },
+        Date: { now: () => now85, parse: (s) => Date.parse(s) },
+        Array,
+        Set,
+        Map,
+        Number,
+        String
+      };
+      vm.runInNewContext(
+        `${tpText85.slice(rStart, rEnd)}\nthis.__refresh85 = refreshRowlessOpenThreads; this.__maybe85 = maybeFetchRowlessOpenThread;`,
+        box85
+      );
+      const userTurn = (atMs) => ({ role: 'user', text: 'is it live', optimistic: true, optimisticAt: atMs });
+      const answer = () => ({ role: 'assistant', text: 'Yes.', createdAt: new Date(now85).toISOString() });
+
+      // Waiting for a reply, no row: fetched at once from the PC the row last named, again after 3 s, not before.
+      box85.S.threadsCache['sess-85'] = { provider: 'claude', deviceId: 'pc-cache', messages: [userTurn(now85 - 10_000)] };
+      assert.strictEqual(box85.__refresh85(), 1, '#85 a rowless session waiting for a reply loads its history');
+      assert.deepStrictEqual(fetched85, ['sess-85:claude:pc-row'], '#85 asks the PC the row last named');
+      now85 += 2000;
+      assert.strictEqual(box85.__refresh85(), 0, '#85 not again within 3 s');
+      now85 += 1100;
+      assert.strictEqual(box85.__refresh85(), 1, '#85 again after 3 s');
+
+      // Five minutes after the question: every 10 s.
+      box85.S.threadsCache['sess-85'].messages = [userTurn(now85 - 5 * 60_000)];
+      now85 += 4000;
+      assert.strictEqual(box85.__refresh85(), 0, '#85 slower once 2 minutes have passed');
+      now85 += 6100;
+      assert.strictEqual(box85.__refresh85(), 1, '#85 every 10 s after 2 minutes');
+
+      // A reply received within the gap holds the next fetch too.
+      box85.lastThreadDetailReceivedAtById.set('sess-85', now85 + 5000);
+      now85 += 10_500;
+      assert.strictEqual(box85.__refresh85(), 0, '#85 a fresh reply holds the next fetch');
+      box85.lastThreadDetailReceivedAtById.delete('sess-85');
+
+      // Never: answered, more than 30 minutes old, row present, draft, historical window, headless, hidden.
+      const count = fetched85.length;
+      now85 += 20_000;
+      box85.S.threadsCache['sess-85'].messages = [userTurn(now85 - 60_000), answer()];
+      assert.strictEqual(box85.__refresh85(), 0, '#85 an answered session is left alone');
+      box85.S.threadsCache['sess-85'].messages = [userTurn(now85 - 31 * 60_000)];
+      assert.strictEqual(box85.__refresh85(), 0, '#85 a question older than 30 minutes is left alone');
+      box85.S.threadsCache['sess-85'].messages = [userTurn(now85 - 10_000)];
+      box85.S.appState.rows = [{ id: 'sess-85', provider: 'claude' }];
+      assert.strictEqual(box85.__refresh85(), 0, '#85 a session with a row follows its row as before');
+      box85.S.appState.rows = [];
+      assert.strictEqual(box85.__maybe85('draft-new-85', now85), false, '#85 a draft is never fetched');
+      box85.historicalThreadWindowById.set('sess-85', {});
+      assert.strictEqual(box85.__refresh85(), 0, '#85 a historical window is left alone');
+      box85.historicalThreadWindowById.delete('sess-85');
+      box85.S.isHeadlessBrowser = true;
+      assert.strictEqual(box85.__refresh85(), 0, '#85 never on a headless page');
+      box85.S.isHeadlessBrowser = false;
+      box85.document.hidden = true;
+      assert.strictEqual(box85.__refresh85(), 0, '#85 never while the page is hidden');
+      assert.strictEqual(box85.__maybe85('sess-85', now85), false, '#85 nor from a state frame while hidden');
+      box85.document.hidden = false;
+      assert.strictEqual(fetched85.length, count, '#85 none of those fetched');
+
+      // A run that ended after its row went: the PC last sent the reply still streaming, and its own user turn
+      // carries `at` in seconds. Still waiting; the PC comes from the cached thread when no row was seen.
+      box85.lastRowDeviceIdById.clear();
+      now85 += 20_000;
+      box85.S.threadsCache['sess-85'] = {
+        provider: 'claude',
+        deviceId: 'pc-cache',
+        messages: [
+          { role: 'user', text: 'is it live', at: Math.floor((now85 - 60_000) / 1000) },
+          { role: 'assistant', text: 'partial', isStreaming: true, at: Math.floor((now85 - 30_000) / 1000) }
+        ]
+      };
+      assert.strictEqual(box85.__refresh85(), 1, '#85 a reply last seen streaming is still awaited');
+      assert.strictEqual(fetched85[fetched85.length - 1], 'sess-85:claude:pc-cache', '#85 the cached thread names the PC');
+      now85 += 3100;
+      box85.S.threadsCache['sess-85'].messages = [{ role: 'user', text: 'is it live', at: Math.floor((now85 - 50_000) / 1000) }];
+      assert.strictEqual(box85.__refresh85(), 1, '#85 a user turn timed by `at` seconds counts');
+
+      // The final answer arrived but the cache kept a stale partial after it (mergeRemoteThreads keeps a streaming
+      // message the PC's text does not match): answered, unless the PC still said the run was working.
+      now85 += 3100;
+      box85.S.threadsCache['sess-85'] = {
+        provider: 'claude',
+        deviceId: 'pc-cache',
+        status: 'idle',
+        messages: [
+          userTurn(now85 - 60_000),
+          answer(),
+          { role: 'assistant', text: 'partial', isStreaming: true, at: Math.floor((now85 - 5000) / 1000) }
+        ]
+      };
+      assert.strictEqual(box85.__refresh85(), 0, '#85 a final answer before a stale partial means answered');
+      box85.S.threadsCache['sess-85'].status = 'working';
+      assert.strictEqual(box85.__refresh85(), 1, '#85 a finished step inside a run the PC said was working is still awaited');
+
+      // No PC named anywhere: only a fleet of one online PC is asked.
+      now85 += 3100;
+      delete box85.S.threadsCache['sess-85'].deviceId;
+      box85.fleetDevicesMap.set('pc-a', { id: 'pc-a', online: true, role: 'host' });
+      box85.fleetDevicesMap.set('pc-b', { id: 'pc-b', online: true, role: 'host' });
+      assert.strictEqual(box85.__refresh85(), 0, '#85 two PCs online and none named: nothing is asked');
+      box85.fleetDevicesMap.get('pc-b').online = false;
+      assert.strictEqual(box85.__refresh85(), 1, '#85 the only online PC is asked');
+      assert.strictEqual(fetched85[fetched85.length - 1], 'sess-85:claude:pc-a');
+
+      // A live stream marks a rowless session as waiting even before its turn is in the cache.
+      now85 += 3100;
+      box85.S.threadsCache = {};
+      box85.lastRowDeviceIdById.set('sess-85', 'pc-row');
+      box85.liveStreamsByThreadId.set('sess-85', { status: 'working', receivedAt: now85 - 1000 });
+      assert.strictEqual(box85.__refresh85(), 1, '#85 a live stream on a rowless session loads its history');
+      console.log('[PASS] Adversarial #85: a rowless open session waiting for a reply loads its history from the PC its row named (3 s, then 10 s, up to 30 min; a reply last seen streaming still awaited; never with a row, answered, draft, historical, headless, hidden or an unknown PC among several)');
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
