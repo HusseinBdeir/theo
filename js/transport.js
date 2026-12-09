@@ -2226,9 +2226,12 @@
       if (live && live.status === 'working' && Date.now() - Number(live.receivedAt || 0) < 45000) {
         const matchRow = (nextState.rows || []).find((r) => r && r.id === tid);
         if (matchRow) {
-          matchRow.status = 'working';
-          matchRow.statusLabel = 'Streaming Live';
-          matchRow.dot = 'running';
+          // A fresh frame held for the owner's answer (handleStreamDelta) keeps the row waiting, as the PC's own row
+          // reads, never running: a snapshot after the question would otherwise bring the green dot back.
+          const held = Number(live.pendingPermissionCount || 0) > 0;
+          matchRow.status = held ? 'waiting' : 'working';
+          matchRow.statusLabel = held ? 'Needs your answer' : 'Streaming Live';
+          matchRow.dot = held ? 'waiting' : 'running';
         }
       }
     }
@@ -2539,6 +2542,7 @@
         streamStatusChanged = true;
       } else if (row) {
         const prevWorking = row.status === 'working' || row.dot === 'running';
+        const prevStatus = row.status;
         row.at = Date.now();
         S.noteRowOverride(row.id, { lastWorkedAt: row.at });
         if (delta.deviceId) row.deviceId = delta.deviceId;
@@ -2578,7 +2582,8 @@
           }
         }
         const nextWorking = row.status === 'working' || row.dot === 'running';
-        if (prevWorking !== nextWorking) streamStatusChanged = true;
+        // A held frame on a row this page had as finished turns it waiting: redraw for that too.
+        if (prevWorking !== nextWorking || prevStatus !== row.status) streamStatusChanged = true;
         S.appState.rows.sort(S.compareRowsPinnedFirst);
       }
     }

@@ -9846,6 +9846,22 @@
     );
   }
 
+  // A run held for the owner's answer: a fresh live frame that still says working with pendingPermissionCount
+  // (transport.js handleStreamDelta). It is not running for the dots (isSessionActivelyRunning), but the composer keeps
+  // treating it as running, as it did before that frame stopped counting: a typed message waits as Queue Next (the PC
+  // refuses a plain send while the run holds a card) and an empty Enter is Stop.
+  function isSessionHeldForAnswer(tid) {
+    const cleanId = String(tid || S.prefs.selectedThreadId || '').trim();
+    if (!cleanId || S.stoppedSessionsById.has(cleanId)) return false;
+    const live = S.liveStreamsByThreadId.get(cleanId);
+    return Boolean(
+      live &&
+        live.status === 'working' &&
+        Number(live.pendingPermissionCount || 0) > 0 &&
+        Date.now() - Number(live.receivedAt || 0) < 45000
+    );
+  }
+
   function isSessionActivelyRunning(tid) {
     const cleanId = String(tid || S.prefs.selectedThreadId || '').trim();
     if (!cleanId) return false;
@@ -14625,7 +14641,8 @@
   }
 
   function updateComposerActionButton(opts = {}) {
-    const running = isSessionActivelyRunning(S.prefs.selectedThreadId);
+    const running =
+      isSessionActivelyRunning(S.prefs.selectedThreadId) || isSessionHeldForAnswer(S.prefs.selectedThreadId);
     const inp = S.$('composer-input');
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
@@ -14901,7 +14918,11 @@
     const sendBtn = S.$('composer-send-btn');
     const rawText = inp.value.trim();
     if (!rawText && composerAttachments.length === 0) {
-      if (sendBtn?.classList.contains('is-stop') || isSessionActivelyRunning(S.prefs.selectedThreadId)) {
+      if (
+        sendBtn?.classList.contains('is-stop') ||
+        isSessionActivelyRunning(S.prefs.selectedThreadId) ||
+        isSessionHeldForAnswer(S.prefs.selectedThreadId)
+      ) {
         await stopActiveSession();
       }
       return;
@@ -15063,7 +15084,7 @@
         !isNew &&
         targetId &&
         !targetId.startsWith('draft-') &&
-        isSessionActivelyRunning(targetId)
+        (isSessionActivelyRunning(targetId) || isSessionHeldForAnswer(targetId))
     );
     if (isRunningReply) {
       const queuedNowMs = Date.now();

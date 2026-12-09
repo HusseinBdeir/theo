@@ -36589,10 +36589,12 @@ async function main() {
     // 2026-12-10: "the pwa session has a question so why is the green dot still there and not the blue dot?"). A PC
     // run that asks (a Claude question, permission or dialog card) keeps streaming `working`, and its frame carries
     // pendingPermissionCount; the PC's own row for it reads waiting. That frame used to turn the row back to running
-    // and count as running for 45 s. Now the sidebar row and its tab show the waiting dot at once, with or without the
-    // question listed yet, and the session is not running (composer, Home, busy counts). The next frame without the
-    // count (the answer went through, or a stream that never sends the count) shows running again: a held count is
-    // never inherited. A frame with a count of 0 is running too.
+    // and count as running for 45 s, and every PC snapshot in those 45 s was forced back to running too. Now the
+    // sidebar row and its tab show the waiting dot at once, with or without the question listed yet, through the PC's
+    // snapshot after the question, a stale snapshot from before it, and past 45 s of silence. The composer still
+    // treats the held run as running (Queue Next, Stop), as before. The next frame without the count (the answer went
+    // through, or a stream that never sends the count) shows running again: a held count is never inherited. A frame
+    // with a count of 0 is running too.
     // -------------------------------------------------------------------------
     {
       const now89 = Date.now();
@@ -36644,8 +36646,8 @@ async function main() {
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
             activeTab: 'chat',
             composerMode: 'reply',
-            selectedThreadId: tabs[0],
-            lastReplyThreadId: tabs[0],
+            selectedThreadId: tabs[1],
+            lastReplyThreadId: tabs[1],
             openEditorTabs: tabs,
             theme: 'dark',
             themeUserSet: true,
@@ -36712,6 +36714,75 @@ async function main() {
         assert.strictEqual(held89.status, 'waiting', `#89 the held frame leaves the row waiting: ${JSON.stringify(held89)}`);
         assert.strictEqual(held89.held, 1, `#89 the live stream keeps the held count: ${JSON.stringify(held89)}`);
 
+        // The composer still treats a held run as running, as before: the PC refuses a plain send while the run holds a
+        // card, so a typed message waits as Queue Next, and an empty box offers Stop.
+        const composer89 = (text) =>
+          evalJs(`((t) => {
+            const inp = document.getElementById('composer-input');
+            if (!inp) return 'no input';
+            inp.value = t;
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const b = document.getElementById('composer-send-btn');
+            if (!b) return 'no button';
+            return b.classList.contains('is-queue') ? 'queue' : b.classList.contains('is-stop') ? 'stop' : 'send';
+          })(${JSON.stringify(text)})`);
+        assert.strictEqual(await composer89('One more thing.'), 'queue', '#89 a typed message to a held run waits as Queue Next');
+        assert.strictEqual(await composer89(''), 'stop', '#89 an empty box on a held run offers Stop');
+        // Sending it queues it (queueFollowUp), never a plain send the PC refuses while the run holds a card.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          const inp = document.getElementById('composer-input');
+          inp.value = 'Queue this after the answer.';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        const queueDeadline89 = Date.now() + 5000;
+        let queued89 = '';
+        while (Date.now() < queueDeadline89) {
+          queued89 = await evalJs(`(() => { const c = window.__theoLastQuarantinedCmd; return c && (c.type === 'send' || c.type === 'queueFollowUp') ? c.type : ''; })()`);
+          if (queued89) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.strictEqual(queued89, 'queueFollowUp', '#89 a message sent to a held run goes as Queue Next');
+        const stripDeadline89 = Date.now() + 3000;
+        while (Date.now() < stripDeadline89) {
+          if (await evalJs(`Boolean(document.querySelector('#composer-queued-strip:not([hidden]) [data-queued-act="cancel"]'))`)) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await evalJs(`(() => { document.querySelector('#composer-queued-strip [data-queued-act="cancel"]')?.click(); window.__theoLastQuarantinedCmd = null; return true; })()`);
+        const cancelDeadline89 = Date.now() + 3000;
+        while (Date.now() < cancelDeadline89) {
+          if (await evalJs(`document.getElementById('composer-queued-strip')?.hidden !== false`)) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+
+        // The PC's snapshot after the question (its row reads waiting) keeps the waiting dot; so does a snapshot built
+        // just before the question that still says working (the fresh held frame is newer than it).
+        const ingest89 = (heldRow) =>
+          evalJs(`((held, other) => {
+            window.__theoIngestHostState({
+              device: { id: 'pc89', name: 'Host89', online: true }, deviceId: 'pc89', deviceName: 'Host89', online: true,
+              generatedAt: Date.now(), groups: [], workspaces: [], approvals: [], rows: [held, other]
+            }, 'pc89');
+            return true;
+          })(${JSON.stringify(heldRow)}, ${JSON.stringify(row89(other89, 'Other89'))})`);
+        await ingest89(row89(id89, 'Held89', { status: 'waiting', statusLabel: 'Needs your answer', dot: 'waiting', category: 'needs_input' }));
+        const snapWait89 = await until89('waiting', 'the PC snapshot after the question keeps the waiting dot');
+        assert.strictEqual(snapWait89.status, 'waiting', `#89 the PC's waiting row stays waiting: ${JSON.stringify(snapWait89)}`);
+        await ingest89(row89(id89, 'Held89', { status: 'working', statusLabel: 'Streaming ⚡', dot: 'running', category: 'working' }));
+        const snapStale89 = await until89('waiting', 'a snapshot built before the question keeps the waiting dot');
+        assert.strictEqual(snapStale89.status, 'waiting', `#89 a stale working row reads waiting under the held frame: ${JSON.stringify(snapStale89)}`);
+
+        // A held run is silent (no frame until its answer): past 45 s the row still reads waiting, never running again.
+        await evalJs(`(() => {
+          const live = window.__theoTestWs.getLiveStreams().get('${id89}');
+          if (live) live.receivedAt = Date.now() - 46000;
+          return Boolean(live);
+        })()`);
+        const aged89 = await until89('waiting', 'a held run silent past 45 s keeps the waiting dot');
+        assert.strictEqual(aged89.status, 'waiting', `#89 the row is still waiting after 45 s: ${JSON.stringify(aged89)}`);
+
         // More held frames (a background agent writing while the question waits) keep it waiting.
         await frame89({ pendingPermissionCount: 1, fullText: 'Checking the dots. Which one? (agent output)' });
         await new Promise((r) => setTimeout(r, 120));
@@ -36744,7 +36815,7 @@ async function main() {
           !['working', 'waiting'].includes(done89.row) && !['working', 'waiting'].includes(done89.tab) && done89.status === 'completed',
           `#89 the done frame ends both dots: ${JSON.stringify(done89)}`
         );
-        console.log('[PASS] Adversarial #89: a session held for the owner\'s answer shows the waiting dot on its row and tab at once, not the running one (a working frame with pendingPermissionCount); more held frames keep it waiting; the next frame without the count runs again and never inherits the old count; a done frame ends the dot');
+        console.log('[PASS] Adversarial #89: a session held for the owner\'s answer shows the waiting dot on its row and tab at once, not the running one (a working frame with pendingPermissionCount), through the PC snapshot after the question, a stale working snapshot and 45 s of silence; the composer still queues and stops as for a running session; more held frames keep it waiting; the next frame without the count runs again and never inherits the old count; a done frame ends the dot');
       } finally {
         await evalJs(`(() => {
           localStorage.removeItem('theo_remote_prefs_v1');
