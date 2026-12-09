@@ -227,10 +227,18 @@
       return;
     }
     if (clean === '__new__') {
+      // Closing the new-session tab only hides it; its text still comes back with the next New Session.
+      S.prefs.newDraftTabClosed = true;
       if (S.prefs.splitViewOpen && (S.prefs.splitLeftThreadId === '__new__' || S.prefs.splitRightThreadId === '__new__')) {
         S.closeSplitPane?.(S.prefs.splitRightThreadId === '__new__' ? 'right' : 'left');
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         renderIdeSidebar();
         S.renderSessionsView();
+        return;
+      }
+      if (!isNewSessionMode()) {
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        syncAndRenderEditorTabs();
         return;
       }
       exitNewSessionModeToReply('', { allowResurrectClosed: false });
@@ -242,6 +250,29 @@
     S.renderChatView(true);
     renderIdeSidebar();
     S.renderSessionsView();
+  }
+
+  // v155.36.0: a new session the owner typed in keeps its tab after another session is opened, until it is sent,
+  // emptied or closed. One new-session draft exists at a time (the `__new__` composer draft in js/chat.js).
+  function getParkedNewDraftProv() {
+    if (isNewSessionMode() || S.prefs.newDraftTabClosed) return '';
+    // Home's box is this same draft, so Home needs no second tab for it.
+    const sel = String(S.prefs.selectedThreadId || '').trim();
+    if (!sel || sel === '__home__') return '';
+    const prov = S.prefs.newDraftTabProv;
+    if (/*parity:open_session_and_draft*/ prov !== 'claude' && prov !== 'antigravity') return '';
+    // The cached unsent-draft marks (js/chat.js) answer without reading storage on every render.
+    return S.sessionHasComposerDraft?.('__new__') ? prov : '';
+  }
+
+  function reopenParkedNewDraftTab() {
+    const prov = getParkedNewDraftProv();
+    if (!prov) return false;
+    deactivateInbox();
+    enterNewSessionMode(prov);
+    renderIdeSidebar();
+    S.renderSessionsView?.();
+    return true;
   }
 
   function isRealCachedThread(td) {
@@ -340,6 +371,12 @@
     const splitHasHome = Boolean(splitOn && splitIds.includes('__home__'));
     const newDraftSourceMode = isNewDraft ? S.prefs.composerMode : (S.prefs.splitNewPaneMode || S.prefs.composerMode);
     const newDraftProv = /*parity:provider_filter*/ newDraftSourceMode === 'new-claude' ? 'claude' : 'antigravity';
+    if (isNewDraft && (S.prefs.newDraftTabProv !== newDraftProv || S.prefs.newDraftTabClosed)) {
+      S.prefs.newDraftTabProv = newDraftProv;
+      S.prefs.newDraftTabClosed = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    const parkedNewDraftProv = isNewDraft || splitHasNew ? '' : getParkedNewDraftProv();
     const inboxActive = syncInboxView();
     const sessionTabActive = (id) => !isNewDraft && id === curTid;
     const isSplitPeerTab = (id) => Boolean(splitOn && !inboxActive && splitIds.includes(id) && !sessionTabActive(id));
@@ -414,7 +451,8 @@
         closeLabel: 'Close Inbox'
       });
     }
-    if (isNewDraft || splitHasNew) {
+    if (isNewDraft || splitHasNew || parkedNewDraftProv) {
+      const newTabProv = parkedNewDraftProv || newDraftProv;
       tabSpecs.push({
         id: '__new__',
         isHome: false,
@@ -422,9 +460,9 @@
         isActive: isNewDraft && !inboxActive,
         isSplitPeer: Boolean(splitHasNew && !isNewDraft && !inboxActive),
         unread: false,
-        provKey: newDraftProv,
+        provKey: newTabProv,
         stCls: '',
-        rawTitle: `New ${/*parity:provider_filter*/ newDraftProv === 'claude' ? 'Claude' : 'Antigravity'} Session`,
+        rawTitle: `New ${/*parity:provider_filter*/ newTabProv === 'claude' ? 'Claude' : 'Antigravity'} Session`,
         folder: String(S.prefs.composerRepoPrefix || '').trim(),
         qCnt: 0,
         bgInfo: null,
@@ -700,7 +738,8 @@
 
   function activateEditorTabById(tid, provHint = '', opts = {}) {
     const clean = String(tid || '').trim();
-    if (!clean || clean === '__new__') return false;
+    if (!clean) return false;
+    if (clean === '__new__') return Boolean(S.focusSplitPaneForThread?.('__new__')) || reopenParkedNewDraftTab();
     if (clean === '__inbox__') {
       openInbox();
       return true;
@@ -7924,6 +7963,7 @@
     updateEditorTabsOverflowUi,
     getReopenableClosedTabId,
     reopenClosedEditorTab,
+    reopenParkedNewDraftTab,
     activateEditorTabById,
     switchMruEditorTab,
     bindEditorTabEnhancements,

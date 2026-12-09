@@ -182,6 +182,10 @@
     openEditorTabs: [],
     closedEditorTabIds: [],
     mruEditorTabIds: [],
+    // The new-session tab stays in the strip while its unsent draft waits (v155.36.0): its provider, and
+    // whether the owner closed it (closing keeps the text for the next New Session, as before).
+    newDraftTabProv: '',
+    newDraftTabClosed: false,
     installCardDismissed: false,
     homeLastAwayAt: 0,
     inspectorOpen: false,
@@ -382,6 +386,10 @@
   prefs.splitNewPaneMode = ['new-antigravity', 'new-claude'].includes(prefs.splitNewPaneMode)
     ? prefs.splitNewPaneMode
     : '';
+  prefs.newDraftTabProv = /*parity:open_session_and_draft*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
+    ? prefs.newDraftTabProv
+    : '';
+  prefs.newDraftTabClosed = prefs.newDraftTabClosed === true;
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
     typeof prefs.pinnedBgSessionId === 'string' ? prefs.pinnedBgSessionId.trim() : '';
@@ -766,6 +774,8 @@
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
       if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
+      if (pk === 'newDraftTabProv' && /*parity:open_session_and_draft*/ pv !== 'claude' && pv !== 'antigravity' && pv !== '') continue;
+      if (pk === 'newDraftTabClosed' && typeof pv !== 'boolean') continue;
       if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
@@ -5320,6 +5330,15 @@
         }
         if (tid === '__new__') {
           if (S.focusSplitPaneForThread?.('__new__')) return;
+          // A new session left for another tab comes back with its text, model, group and parent (v155.36.0).
+          if (!S.isNewSessionMode()) {
+            // The draft may have gone since the strip was drawn (sent or emptied in another window): redraw.
+            if (!S.reopenParkedNewDraftTab?.()) {
+              if (leftInbox) S.renderChatView(false);
+              else S.syncAndRenderEditorTabs?.();
+            }
+            return;
+          }
           if (leftInbox) S.renderChatView(false);
           return;
         }
@@ -7747,7 +7766,11 @@
             e.preventDefault();
             S.deactivateInbox();
             openHomeTab();
-          } else if (pick && pick.id && pick.id !== '__new__') {
+          } else if (pick && pick.id === '__new__') {
+            // The kept new-session tab (v155.36.0) opens like any other tab; on the open one it does nothing.
+            e.preventDefault();
+            S.activateEditorTabById?.('__new__');
+          } else if (pick && pick.id) {
             e.preventDefault();
             S.deactivateInbox();
             recentResumeUntil = 0;

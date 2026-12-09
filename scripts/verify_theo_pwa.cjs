@@ -21086,6 +21086,26 @@ async function main() {
           tab('p53-b').click();
           await sleep(60);
           out.bAfterNew = comp().value;
+          // v155.36.0: the new session keeps its tab after another session is opened, and the tab brings it back
+          const newTabState = () => ({
+            present: Boolean(tab('__new__')),
+            active: Boolean(tab('__new__')?.classList.contains('active')),
+            prov: tab('__new__')?.dataset.sessionProv || ''
+          });
+          out.parkedTab = { ...newTabState(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
+          tab('__new__')?.click();
+          await sleep(60);
+          out.parkedReopen = { val: comp().value, bound: hook.boundKey(), ...newTabState() };
+          // Closing the left-behind tab hides it; the text still comes back with the next New Session
+          tab('p53-b').click();
+          await sleep(60);
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="__new__"]')?.click();
+          await sleep(60);
+          out.parkedClosed = {
+            present: Boolean(tab('__new__')),
+            bActive: Boolean(tab('p53-b')?.classList.contains('active')),
+            val: comp().value
+          };
           document.getElementById('rail-new-agy')?.click();
           await sleep(60);
           out.newRestored = comp().value;
@@ -21098,7 +21118,8 @@ async function main() {
             newSession: Boolean(cmd8.newSession),
             storedNew: store()['__new__'] || null,
             val: comp().value,
-            bound: String(hook.boundKey() || '')
+            bound: String(hook.boundKey() || ''),
+            newTabGone: !tab('__new__')
           };
           // Typing in the draft session while it waits for its real id, then the id arrives
           const draftKey = hook.boundKey();
@@ -21137,12 +21158,28 @@ async function main() {
         assert.deepStrictEqual(flow53.migrated, { real: 'Waiting for its real id', draft: null, bound: 'p53-a' }, `#53 a saved draft must follow the real id: ${JSON.stringify(flow53.migrated)}`);
         assert.strictEqual(flow53.newBoxEmpty, true, '#53 the new-session box must start empty and bound to __new__');
         assert.strictEqual(flow53.bAfterNew, '', '#53 new-session text must not follow into B');
+        assert.deepStrictEqual(
+          flow53.parkedTab,
+          { present: true, active: false, prov: 'antigravity', bActive: true },
+          `#53 a typed-in new session must keep its tab after B is opened: ${JSON.stringify(flow53.parkedTab)}`
+        );
+        assert.deepStrictEqual(
+          flow53.parkedReopen,
+          { val: 'Brand new idea', bound: '__new__', present: true, active: true, prov: 'antigravity' },
+          `#53 the kept new-session tab must bring its text back: ${JSON.stringify(flow53.parkedReopen)}`
+        );
+        assert.deepStrictEqual(
+          flow53.parkedClosed,
+          { present: false, bActive: true, val: '' },
+          `#53 closing the kept new-session tab must hide it and leave B open: ${JSON.stringify(flow53.parkedClosed)}`
+        );
         assert.strictEqual(flow53.newRestored, 'Brand new idea', '#53 new-session text must come back in new-session mode');
         assert.strictEqual(flow53.newSend.prompt, 'Brand new idea', `#53 new-session send: ${JSON.stringify(flow53.newSend)}`);
         assert.strictEqual(flow53.newSend.newSession, true, '#53 new-session send must start a session');
         assert.strictEqual(flow53.newSend.storedNew, null, '#53 new-session send must clear the new-session draft');
         assert.strictEqual(flow53.newSend.val, '', '#53 box empty after the new-session send');
         assert.ok(flow53.newSend.bound.startsWith('draft-new-'), `#53 box must follow the draft session, got ${flow53.newSend.bound}`);
+        assert.strictEqual(flow53.newSend.newTabGone, true, '#53 a sent new session must leave no new-session tab behind');
         assert.deepStrictEqual(
           flow53.liveMigrate,
           { bound: 'p53-new-real', val: 'Follow-up typed before the id arrived', stored: 'Follow-up typed before the id arrived', oldGone: true },
@@ -21375,6 +21412,205 @@ async function main() {
           return { staleKept: Boolean(items['p53-stale']), aLen: (items['p53-a']?.text || '').length, clearedOnEmpty: !after['p53-a'] };
         })()`);
         assert.deepStrictEqual(prune53, { staleKept: false, aLen: 32000, clearedOnEmpty: true }, `#53 draft storage must stay bounded: ${JSON.stringify(prune53)}`);
+
+        // 10b (v155.36.0). The new-session tab kept after another session is opened: it outlives a reload, brings back
+        //     its text, model, group and parent, opens with Alt+9, names its own provider, leaves no tab for an emptied
+        //     draft, stays closed across a reload once closed (the text still waits for the next New Session), and is
+        //     never drawn beside Home, whose box is that same draft.
+        srv.mockStatePayload = {
+          generatedAt: new Date(now53).toISOString(),
+          device: { id: 'host-53', name: 'Build PC', online: true },
+          providers: {
+            antigravity: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@isabi.test', active: true }] },
+            claude: { signedIn: true, email: 'dev@isabi.test', active: true, accounts: [{ id: 'claude:default', email: 'dev@isabi.test', active: true }] }
+          },
+          groups: [{ id: 'g53', name: 'Draft Group', collapsed: false }],
+          rows: [
+            { id: 'p53-a', title: 'Draft Session Alpha', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, group: 'g53', at: now53 - 20000 },
+            { id: 'p53-b', title: 'Draft Session Beta', provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now53 - 30000 }
+          ]
+        };
+        srv.mockThreadHandler = (sp) => {
+          const id = sp.get('id');
+          if (id === 'p53-a') return thr53('p53-a', 'Draft Session Alpha');
+          if (id === 'p53-b') return thr53('p53-b', 'Draft Session Beta');
+          return null;
+        };
+        const keptThreads53 = { 'p53-a': thr53('p53-a', 'Draft Session Alpha'), 'p53-b': thr53('p53-b', 'Draft Session Beta') };
+        const openKept53 = async (prefsExtra, drafts) => {
+          await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+          await new Promise((r) => setTimeout(r, 250));
+          await evalJs(`((bridgeOrigin, snap, threads, extra, drafts) => {
+            sessionStorage.removeItem('theo_pinned_nav_v1');
+            sessionStorage.setItem('__theo_test_keep_drafts', '1');
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(Object.assign({
+              activeTab: 'chat',
+              composerMode: 'reply',
+              selectedThreadId: 'p53-b',
+              openEditorTabs: ['p53-a', 'p53-b'],
+              customBridgeUrl: bridgeOrigin,
+              theme: 'dark',
+              themeUserSet: true
+            }, extra)));
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
+            if (drafts) localStorage.setItem('theo_composer_drafts_v1', JSON.stringify({ v: 1, items: drafts }));
+          })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(keptThreads53)}, ${JSON.stringify(prefsExtra)}, ${JSON.stringify(drafts || null)})`);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+          await new Promise((r) => setTimeout(r, 400));
+        };
+        const keptHelpers53 = `
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const tab = (id) => document.querySelector('#ide-editor-tabs [data-editor-tab-id="' + id + '"]');
+          const comp = () => document.getElementById('composer-input');
+          const prefs = () => JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const typeIn = (v) => { const c = comp(); c.focus(); c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); };
+          const newTab = () => {
+            const t = tab('__new__');
+            return t
+              ? { present: true, active: t.classList.contains('active'), prov: t.dataset.sessionProv || '', title: (t.querySelector('.ide-tab-title')?.textContent || '').trim() }
+              : { present: false };
+          };
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !tab('p53-b')) await sleep(50);
+          await sleep(120);
+        `;
+
+        // (a) Reload, then Alt+9 and a click: text, model, group and parent come back
+        await openKept53(
+          { newDraftTabProv: 'antigravity', newDraftTabClosed: false },
+          {
+            __new__: {
+              text: 'Kept idea for a new session',
+              refs: [],
+              at: Date.now(),
+              parentId: 'p53-a',
+              groupId: 'g53',
+              modelOverride: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' }
+            }
+          }
+        );
+        const kept53 = await evalJs(`(async () => {
+          ${keptHelpers53}
+          const out = { boot: newTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')), last: Array.from(document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')).pop()?.dataset.editorTabId || '' };
+          document.body.focus();
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '9', altKey: true, bubbles: true, cancelable: true }));
+          await sleep(120);
+          const p = prefs();
+          out.altNine = {
+            val: comp().value,
+            mode: p.composerMode,
+            parent: p.newSessionParentId || '',
+            group: p.newSessionGroupId || '',
+            pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
+            tab: newTab()
+          };
+          // Back to B, then the tab itself brings it back the same way
+          tab('p53-b').click();
+          await sleep(100);
+          out.parkedAgain = newTab();
+          tab('__new__')?.click();
+          await sleep(100);
+          out.clicked = { val: comp().value, mode: prefs().composerMode, pill: document.getElementById('composer-model-label')?.textContent?.trim() || '' };
+          // (b) An emptied draft leaves no tab behind
+          typeIn('');
+          await sleep(480);
+          tab('p53-b').click();
+          await sleep(100);
+          out.emptied = newTab();
+          // (c) Closing the kept tab: hidden, B stays open, the text waits for the next New Session
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(80);
+          typeIn('Closed but kept');
+          await sleep(480);
+          tab('p53-b').click();
+          await sleep(100);
+          out.beforeClose = newTab();
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="__new__"]')?.click();
+          await sleep(100);
+          out.afterClose = { tab: newTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')), closedPref: prefs().newDraftTabClosed === true };
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          { boot: kept53.boot, bActive: kept53.bActive, last: kept53.last },
+          { boot: { present: true, active: false, prov: 'antigravity', title: 'New Antigravity Session' }, bActive: true, last: '__new__' },
+          `#53(10b) a kept new-session tab must come back after a reload, last in the strip: ${JSON.stringify(kept53)}`
+        );
+        assert.deepStrictEqual(
+          kept53.altNine,
+          {
+            val: 'Kept idea for a new session',
+            mode: 'new-antigravity',
+            parent: 'p53-a',
+            group: 'g53',
+            pill: 'Gemini 4 Carbon (High)',
+            tab: { present: true, active: true, prov: 'antigravity', title: 'New Antigravity Session' }
+          },
+          `#53(10b) Alt+9 must open the kept tab with its text, parent, group and model: ${JSON.stringify(kept53.altNine)}`
+        );
+        assert.deepStrictEqual(kept53.parkedAgain, { present: true, active: false, prov: 'antigravity', title: 'New Antigravity Session' }, `#53(10b) the tab must stay after B is opened again: ${JSON.stringify(kept53.parkedAgain)}`);
+        assert.deepStrictEqual(
+          kept53.clicked,
+          { val: 'Kept idea for a new session', mode: 'new-antigravity', pill: 'Gemini 4 Carbon (High)' },
+          `#53(10b) a click on the kept tab must bring the draft and its model back: ${JSON.stringify(kept53.clicked)}`
+        );
+        assert.deepStrictEqual(kept53.emptied, { present: false }, `#53(10b) an emptied new-session draft must leave no tab: ${JSON.stringify(kept53.emptied)}`);
+        assert.strictEqual(kept53.beforeClose.present, true, `#53(10b) setup: the retyped draft must keep its tab: ${JSON.stringify(kept53.beforeClose)}`);
+        assert.deepStrictEqual(
+          kept53.afterClose,
+          { tab: { present: false }, bActive: true, closedPref: true },
+          `#53(10b) closing the kept tab must hide it and leave B open: ${JSON.stringify(kept53.afterClose)}`
+        );
+
+        // (d) A closed tab stays closed across a reload; the next New Session still brings the text back
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await new Promise((r) => setTimeout(r, 400));
+        const keptClosed53 = await evalJs(`(async () => {
+          ${keptHelpers53}
+          const out = { afterReload: newTab() };
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(100);
+          out.reopened = { val: comp().value, tab: newTab(), closedPref: prefs().newDraftTabClosed === true };
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          keptClosed53,
+          {
+            afterReload: { present: false },
+            reopened: { val: 'Closed but kept', tab: { present: true, active: true, prov: 'antigravity', title: 'New Antigravity Session' }, closedPref: false }
+          },
+          `#53(10b) a closed kept tab must stay closed after a reload and come back with New Session: ${JSON.stringify(keptClosed53)}`
+        );
+
+        // (e) A Claude new session keeps a Claude tab and comes back in Claude mode
+        await openKept53({ newDraftTabProv: 'claude', newDraftTabClosed: false }, { __new__: { text: 'Kept Claude idea', refs: [], at: Date.now() } });
+        const keptClaude53 = await evalJs(`(async () => {
+          ${keptHelpers53}
+          const out = { boot: newTab() };
+          tab('__new__')?.click();
+          await sleep(100);
+          out.clicked = { val: comp().value, mode: prefs().composerMode, tab: newTab() };
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          keptClaude53,
+          {
+            boot: { present: true, active: false, prov: 'claude', title: 'New Claude Session' },
+            clicked: { val: 'Kept Claude idea', mode: 'new-claude', tab: { present: true, active: true, prov: 'claude', title: 'New Claude Session' } }
+          },
+          `#53(10b) a Claude new session must keep a Claude tab: ${JSON.stringify(keptClaude53)}`
+        );
+
+        // (f) Home's box holds that same draft: no second tab beside Home
+        await openKept53(
+          { selectedThreadId: '__home__', newDraftTabProv: 'antigravity', newDraftTabClosed: false },
+          { __new__: { text: 'Typed on Home', refs: [], at: Date.now() } }
+        );
+        const keptHome53 = await evalJs(`(async () => {
+          ${keptHelpers53}
+          return { tab: newTab(), homeActive: Boolean(tab('__home__')?.classList.contains('active')) };
+        })()`);
+        assert.deepStrictEqual(keptHome53, { tab: { present: false }, homeActive: true }, `#53(10b) Home must not show a second tab for its own draft: ${JSON.stringify(keptHome53)}`);
+        await evalJs(`(() => { sessionStorage.removeItem('__theo_test_keep_drafts'); localStorage.removeItem('theo_composer_drafts_v1'); return true; })()`);
 
         // 11. Phase 7 Unit 1: Split view (Open to the side, draggable divider, reload + session switch without draft crossing, Phase Strip 1-click split, swap/close & PIN guard)
         const thr53c = thr53('p53-c', 'Draft Session Gamma');
