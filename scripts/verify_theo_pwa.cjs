@@ -7789,6 +7789,9 @@ async function main() {
           const alphaBtn = document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-alpha"]');
           alphaBtn?.click();
           const badgeEl = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-group-pin-badge');
+          // Rows left by earlier checks hold open tabs and sort above pin-ug-new-unpinned (open tabs first, 2026-12-10),
+          // so focusing that row above scrolled the tree and can leave this header above the fold.
+          badgeEl?.scrollIntoView({ block: 'center', inline: 'nearest' });
           const badgeBox = badgeEl?.getBoundingClientRect();
           const collapsedCountPill = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-group-pill')?.textContent?.trim() || '';
           const inTreeWhileAlphaCollapsed = Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="pin-grp-old-pinned"]'));
