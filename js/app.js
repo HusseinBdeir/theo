@@ -536,7 +536,18 @@
   const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
-  prefs.openEditorTabs = rawOpenEditorTabs.length > 64 ? rawOpenEditorTabs.filter((id, idx) => idx >= rawOpenEditorTabs.length - 64 || id === bootSelTid).slice(-64) : rawOpenEditorTabs;
+  // vNEXT: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
+  // the oldest go first and the selected tab always stays.
+  const BOOT_TAB_STORE_CAP = 200;
+  if (rawOpenEditorTabs.length > BOOT_TAB_STORE_CAP) {
+    const keepSel = bootSelTid && rawOpenEditorTabs.includes(bootSelTid);
+    const rest = rawOpenEditorTabs.filter((id) => id !== bootSelTid);
+    const kept = new Set(rest.slice(-(BOOT_TAB_STORE_CAP - (keepSel ? 1 : 0))));
+    if (keepSel) kept.add(bootSelTid);
+    prefs.openEditorTabs = rawOpenEditorTabs.filter((id) => kept.has(id));
+  } else {
+    prefs.openEditorTabs = rawOpenEditorTabs;
+  }
   const openBootTabSet = new Set(prefs.openEditorTabs);
   prefs.closedEditorTabIds = cleanTabIdList(prefs.closedEditorTabIds).filter((x) => !openBootTabSet.has(x)).slice(-200);
   prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)

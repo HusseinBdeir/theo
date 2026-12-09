@@ -13076,11 +13076,12 @@ async function main() {
 
         // v124 (user 2026-12-02: "i want when something is done to show live and the session does not close
         // but when the session closes the live button stops showing"):
-        // (a) inactive Live tab at slot 0 (with r.open=false) stays open across a reload with 15 tabs open, and since
-        //     vNEXT (owner 2026-12-09: "sessions are closing by themselves") so does every plain idle tab: no 12-tab cap;
+        // (a) inactive Live tab at slot 0 (with r.open=false) stays open across a reload with 70 tabs open, and since
+        //     vNEXT (owner 2026-12-09: "sessions are closing by themselves") so does every plain idle tab: no 12-tab cap,
+        //     and the boot clean-up (js/app.js) keeps up to 200, past the 64 it used to keep;
         // (b) closing an open shipped session (even while host reports r.open=true) persists closedEditorTabIds
         //     across page reloads so Live stays hidden until reopened.
-        const v123IdleIds = Array.from({ length: 14 }, (_, idx) => `1111${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
+        const v123IdleIds = Array.from({ length: 69 }, (_, idx) => `1111${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
         const v123EvictPayload = withHostReleaseMarks({
           ...v109Payload,
           rows: [
@@ -13121,7 +13122,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 100));
           v123EvictReady = await evalJs(`!window.__p35v123EvictOld && document.readyState === 'complete' && Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'))`).catch(() => false);
         }
-        assert.strictEqual(v123EvictReady, true, 'v123: reload onto 15-tab eviction payload must complete');
+        assert.strictEqual(v123EvictReady, true, 'v123: reload onto the 70-tab payload must complete');
         const v123EvictRes = await evalJs(`(() => {
           const afterPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const tabs = Array.isArray(afterPrefs.openEditorTabs) ? afterPrefs.openEditorTabs : [];
@@ -13133,7 +13134,7 @@ async function main() {
             livePill
           };
         })()`);
-        assert.strictEqual(v123EvictRes.tabLen, 15, `vNEXT: 15 open tabs (1 Live + 14 idle) must all stay open after a reload (got ${v123EvictRes.tabLen})`);
+        assert.strictEqual(v123EvictRes.tabLen, 70, `vNEXT: 70 open tabs (1 Live + 69 idle) must all stay open after a reload (got ${v123EvictRes.tabLen})`);
         assert.strictEqual(v123EvictRes.liveKept, true, 'v123: inactive Live tab at slot 0 must never be auto-closed');
         assert.strictEqual(v123EvictRes.firstIdleKept, true, 'vNEXT: the oldest idle tab must stay open too; only the owner closes a tab');
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
@@ -21600,8 +21601,52 @@ async function main() {
             idleClosed: idle53.filter((id) => !prefs53.openEditorTabs.includes(id) || !tab(id)),
             count: prefs53.openEditorTabs.length
           };
-          st53.rows = st53.rows.filter((r) => !idle53.includes(r.id));
-          prefs53.openEditorTabs = prefs53.openEditorTabs.filter((id) => !idle53.includes(id) && id !== 'p53-fresh2');
+          // A session not open yet, opened from its sidebar row (ensureEditorTabOpen, the other place the strip used to
+          // trim), then another tab clicked: 15 tabs, none closed.
+          st53.rows.push({ id: 'p53-idle-new', title: 'Idle p53-idle-new', provider: 'antigravity', folder: 'theo', status: 'completed', at: Date.now() - 1800000 });
+          t53.renderAll();
+          await sleep(60);
+          t53.scrollIdeTreeRowIntoView('p53-idle-new');
+          await sleep(30);
+          const newRow53 = document.querySelector('.ide-tree-row[data-ide-open-session="p53-idle-new"]');
+          newRow53?.click();
+          await sleep(80);
+          const newActive53 = Boolean(tab('p53-idle-new')?.classList.contains('active'));
+          tab('p53-b')?.click();
+          await sleep(60);
+          t53.renderAll();
+          await sleep(60);
+          out.openNew53 = {
+            rowFound: Boolean(newRow53),
+            newActive: newActive53,
+            newKept: Boolean(tab('p53-idle-new')),
+            idleClosed: idle53.filter((id) => !tab(id)),
+            count: prefs53.openEditorTabs.length
+          };
+          // The +N menu lists every tab: 40 more open tabs make it taller than the window, so it scrolls inside it.
+          const many53 = Array.from({ length: 40 }, (_, i) => 'p53-many-' + (i + 1));
+          for (const id of many53) st53.rows.push({ id, title: 'Many ' + id, provider: 'antigravity', folder: 'theo', status: 'completed', at: Date.now() - 7200000 });
+          prefs53.openEditorTabs.push(...many53);
+          t53.renderAll();
+          await sleep(80);
+          const ovBtn53 = document.getElementById('btn-editor-tabs-overflow');
+          ovBtn53?.click();
+          await sleep(60);
+          const menu53 = document.getElementById('ide-context-menu');
+          const mr53 = menu53?.getBoundingClientRect();
+          const activeRow53 = menu53?.querySelector('.ctx-menu-tab-row.active');
+          const ar53 = activeRow53?.getBoundingClientRect();
+          out.menu53 = {
+            shown: Boolean(menu53 && !menu53.hidden && menu53.querySelector('.ctx-menu-tab-row')),
+            rows: menu53 ? menu53.querySelectorAll('.ctx-menu-tab-row').length >= 55 : false,
+            inWindow: Boolean(mr53 && mr53.top >= 0 && mr53.bottom <= window.innerHeight + 0.5),
+            scrolls: Boolean(menu53 && menu53.scrollHeight > menu53.clientHeight + 1),
+            activeInView: Boolean(ar53 && mr53 && ar53.top >= mr53.top - 0.5 && ar53.bottom <= mr53.bottom + 0.5)
+          };
+          if (menu53 && !menu53.hidden) ovBtn53?.click();
+          await sleep(40);
+          st53.rows = st53.rows.filter((r) => !idle53.includes(r.id) && !many53.includes(r.id) && r.id !== 'p53-idle-new');
+          prefs53.openEditorTabs = prefs53.openEditorTabs.filter((id) => !idle53.includes(id) && !many53.includes(id) && id !== 'p53-fresh2' && id !== 'p53-idle-new');
           delete cache53['p53-fresh2'];
           delete rowA53.unread;
           t53.renderAll();
@@ -21711,6 +21756,16 @@ async function main() {
           flow53.trim53,
           { fresh2: true, readActive: true, readKept: true, bActive: true, idleClosed: [], count: 14 },
           `#53 with 14 tabs open, a read finished session must keep its tab after another tab is clicked, and no tab may close by itself: ${JSON.stringify(flow53.trim53)}`
+        );
+        assert.deepStrictEqual(
+          flow53.openNew53,
+          { rowFound: true, newActive: true, newKept: true, idleClosed: [], count: 15 },
+          `#53 a session opened from its sidebar row as the 15th tab must close no other tab, and keep its own after another tab is clicked: ${JSON.stringify(flow53.openNew53)}`
+        );
+        assert.deepStrictEqual(
+          flow53.menu53,
+          { shown: true, rows: true, inWindow: true, scrolls: true, activeInView: true },
+          `#53 the +N tab menu with 55 tabs must stay inside the window, scroll, and show the open tab: ${JSON.stringify(flow53.menu53)}`
         );
         assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
         assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);

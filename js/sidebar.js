@@ -5583,7 +5583,11 @@
         const mRect = menuEl.getBoundingClientRect();
         const mW = mRect.width || 240;
         menuEl.style.left = `${Math.max(8, Math.min(rect.right - mW, window.innerWidth - mW - 8))}px`;
-        menuEl.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - (mRect.height || 200) - 8)}px`;
+        // vNEXT: with no tab cap the list can be taller than the window; the menu scrolls (css: tab-row max-height),
+        // never starts above the top, and shows the open tab.
+        menuEl.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - (mRect.height || 200) - 8))}px`;
+        menuEl.scrollTop = 0;
+        menuEl.querySelector('.ctx-menu-tab-row.active')?.scrollIntoView({ block: 'nearest' });
       }
       return true;
     }
