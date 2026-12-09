@@ -21160,33 +21160,46 @@ async function main() {
           await sleep(60);
           const closeReadBtn = document.querySelector('[data-ctx-menu-act="close-read-tabs"]');
           out.closeReadMenu = Boolean(closeReadBtn);
+          const toastsBefore53 = (document.getElementById('toast-stack')?.textContent || '').split('No idle read tabs to close').length;
           closeReadBtn?.click();
           await sleep(80);
           out.rowlessAfterCloseRead = rowlessTab().present;
+          // The action ran and found nothing to close: A is unread, B is open, the sent session is live.
+          out.closeReadRanEmpty = (document.getElementById('toast-stack')?.textContent || '').split('No idle read tabs to close').length > toastsBefore53;
           delete rowA53.unread;
-          // Rowless tabs that are not live still go: no history at all, or history last touched two days ago (an
-          // archived session the PC's list left out). A recent one stays, and goes once its row arrives archived.
+          // A rowless tab stays only while its session is live (a message in the last 30 minutes). No history, history
+          // from 31 minutes or two days ago (an archived session the PC's list left out), a stamp two hours ahead, and
+          // an old thread whose cached copy still shows a running background task all go. A recent one stays, and goes
+          // once its row arrives archived.
           const prefs53 = t53.getModelRecommenderApi().getPrefs();
           const cache53 = t53.getThreadsCache();
-          const oldIso53 = new Date(Date.now() - 2 * 86400000).toISOString();
-          cache53['p53-stale'] = { id: 'p53-stale', title: 'Archived elsewhere', provider: 'antigravity', messages: [{ id: 'p53-stale-u1', role: 'user', createdAt: oldIso53, at: Date.parse(oldIso53), text: 'Old prompt' }] };
-          cache53['p53-fresh'] = { id: 'p53-fresh', title: 'Fresh rowless', provider: 'antigravity', messages: [{ id: 'p53-fresh-u1', role: 'user', createdAt: new Date().toISOString(), at: Date.now(), text: 'Recent prompt' }] };
-          prefs53.openEditorTabs.push('p53-ghost', 'p53-stale', 'p53-fresh');
+          const thrAt53 = (id, ms, extra = {}) => {
+            const iso = new Date(ms).toISOString();
+            return { id, title: 'Rowless ' + id, provider: 'antigravity', messages: [{ id: id + '-u1', role: 'user', createdAt: iso, at: ms, text: 'Prompt ' + id }], ...extra };
+          };
+          const nowMs53 = Date.now();
+          cache53['p53-stale'] = thrAt53('p53-stale', nowMs53 - 2 * 86400000);
+          cache53['p53-edge'] = thrAt53('p53-edge', nowMs53 - 31 * 60000);
+          cache53['p53-future'] = thrAt53('p53-future', nowMs53 + 2 * 3600000);
+          cache53['p53-bg'] = thrAt53('p53-bg', nowMs53 - 2 * 86400000, { backgroundTasks: [{ id: 'bg1', kind: 'command', state: 'running' }] });
+          cache53['p53-recent'] = thrAt53('p53-recent', nowMs53 - 10 * 60000);
+          cache53['p53-fresh'] = thrAt53('p53-fresh', nowMs53);
+          const rowlessIds53 = ['p53-ghost', 'p53-stale', 'p53-edge', 'p53-future', 'p53-bg', 'p53-recent', 'p53-fresh'];
+          prefs53.openEditorTabs.push(...rowlessIds53);
           t53.renderAll();
           await sleep(60);
           out.rowlessMixed = {
-            ghost: Boolean(tab('p53-ghost')),
-            stale: Boolean(tab('p53-stale')),
-            fresh: Boolean(tab('p53-fresh')),
-            saved: prefs53.openEditorTabs.filter((id) => /^p53-(ghost|stale|fresh)$/.test(id))
+            shown: rowlessIds53.filter((id) => Boolean(tab(id))),
+            saved: prefs53.openEditorTabs.filter((id) => rowlessIds53.includes(id))
           };
-          st53.rows.push({ id: 'p53-fresh', title: 'Fresh rowless', provider: 'antigravity', folder: 'theo', status: 'completed', archived: true, at: Date.now() });
+          st53.rows.push({ id: 'p53-fresh', title: 'Rowless p53-fresh', provider: 'antigravity', folder: 'theo', status: 'completed', archived: true, at: Date.now() });
           t53.renderAll();
           await sleep(60);
           out.freshArchivedGone = !tab('p53-fresh');
           st53.rows = st53.rows.filter((r) => r.id !== 'p53-fresh');
-          delete cache53['p53-stale'];
-          delete cache53['p53-fresh'];
+          for (const id of rowlessIds53) delete cache53[id];
+          t53.renderAll();
+          await sleep(60);
           document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
@@ -21252,10 +21265,11 @@ async function main() {
         assert.deepStrictEqual(flow53.rowlessBack, { present: true, active: true }, `#53 the kept tab must open the sent session again: ${JSON.stringify(flow53.rowlessBack)}`);
         assert.strictEqual(flow53.closeReadMenu, true, '#53 the tab menu must offer Close Read Tabs');
         assert.strictEqual(flow53.rowlessAfterCloseRead, true, '#53 Close Read Tabs must not close a just-sent session that is not on the PC list yet');
+        assert.strictEqual(flow53.closeReadRanEmpty, true, '#53 Close Read Tabs must run and find no idle read tab to close');
         assert.deepStrictEqual(
           flow53.rowlessMixed,
-          { ghost: false, stale: false, fresh: true, saved: ['p53-fresh'] },
-          `#53 only a live rowless tab may stay (no history and two-day-old history go): ${JSON.stringify(flow53.rowlessMixed)}`
+          { shown: ['p53-recent', 'p53-fresh'], saved: ['p53-recent', 'p53-fresh'] },
+          `#53 only a rowless tab with a message in the last 30 minutes may stay: ${JSON.stringify(flow53.rowlessMixed)}`
         );
         assert.strictEqual(flow53.freshArchivedGone, true, '#53 a kept rowless tab must go once its row arrives archived');
         assert.deepStrictEqual(

@@ -71,28 +71,35 @@
     return false;
   }
 
-  // vNEXT: a tab whose session is missing from the PC's list keeps its place only while that session is live: running,
-  // or with a message in the last 30 minutes. A session just sent has its real id before its row arrives, and a list
-  // can come back short (v155.36.1). An archived session the list left out (the cloud copy carries only 20 archived
-  // rows) has been idle for a day before the PC archives it, so its tab still goes.
+  // vNEXT: a tab whose session is missing from the PC's list keeps its place only while that session is live: a reply
+  // streaming now, or a message in the last 30 minutes. A session just sent has its real id before its row arrives.
+  // An archived session the list left out (the cloud copy carries only 20 archived rows) has been idle for a day
+  // before the PC archives it, so its tab still goes; so does a tab idle for 30 minutes while a list comes back short.
+  // A cached background task marked running is not proof: without a row nothing ever ends it.
   const ROWLESS_TAB_KEEP_MS = 30 * 60 * 1000;
-  const toActivityMs = (v) => (typeof v === 'string' ? Date.parse(v) || Number(v) || 0 : Number(v) || 0);
+  // A PC clock up to an hour ahead still counts; a stamp further out is ignored, so it cannot keep a tab for long.
+  const ROWLESS_TAB_FUTURE_SLACK_MS = 60 * 60 * 1000;
+  const toActivityMs = (v) => {
+    const n = typeof v === 'string' ? Date.parse(v) || Number(v) || 0 : Number(v) || 0;
+    // Numeric stamps below 1e12 are seconds (as threadMessageTimeMs in js/transport.js reads them).
+    return n > 0 && n < 1e12 ? n * 1000 : n;
+  };
 
   function isRowlessTabLive(id) {
     const clean = String(id || '').trim();
     if (!clean || clean.startsWith('draft-new-')) return false;
     const td = S.threadsCache[clean];
     if (!isRealCachedThread(td)) return false;
-    if (S.isSessionActivelyRunning?.(clean)) return true;
-    const msgs = Array.isArray(td.messages) ? td.messages : [];
     const nowMs = Date.now();
+    const live = S.liveStreamsByThreadId?.get(clean);
+    if (live && live.status === 'working' && nowMs - Number(live.receivedAt || 0) < 45000) return true;
+    const msgs = Array.isArray(td.messages) ? td.messages : [];
     let newest = 0;
     for (let i = msgs.length - 1; i >= 0 && i >= msgs.length - 8; i -= 1) {
       const m = msgs[i];
       if (!m || typeof m !== 'object') continue;
       const t = Math.max(toActivityMs(m.createdAt), toActivityMs(m.at), toActivityMs(m.optimisticAt));
-      // A clock running ahead must not keep a tab for ever.
-      if (t > newest && t <= nowMs + 5 * 60 * 1000) newest = t;
+      if (t > newest && t <= nowMs + ROWLESS_TAB_FUTURE_SLACK_MS) newest = t;
     }
     return newest > 0 && nowMs - newest < ROWLESS_TAB_KEEP_MS;
   }
@@ -2736,8 +2743,9 @@
     const rowById = new Map((S.appState?.rows || []).filter((r) => r && r.id).map((r) => [r.id, r]));
     const victims = curTabs.filter((id) => {
       if (!id || id === '__new__' || id === curActive) return false;
+      // A just-sent session (still on its draft id, or not on the PC's list yet) is not an idle read tab.
+      if (String(id).startsWith('draft-new-')) return !S.threadsCache[id];
       const r = rowById.get(id);
-      // A just-sent session not on the PC's list yet is not an idle read tab.
       if (!r) return !isRowlessTabLive(id);
       if (S.isRowPinned(r) || isRowActivelyWorkedOn(r) || isRowNeedsInputInGroup(r) || r.unread) {
         return false;
