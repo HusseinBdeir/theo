@@ -6470,15 +6470,17 @@
     }
 
     // When searching (q !== ''), rank by exact match + operational frequency descending (Hard Rule #11).
-    // When not searching (!q), order chronologically by most recently worked on (active running first, then lastWorkedMs desc).
+    // When not searching (!q): pinned first, then sessions with a tab open in this window above closed ones
+    // (getOpenTabSortIds), each band ordered running first, then most recently worked on.
     const nowRankMs = Date.now();
     const rowBaseWeight = (r) =>
       (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
       Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, nowRankMs - getRowLastWorkedMs(r)) / 3600000)));
+    const compareOpenTabsFirst = q ? null : makeOpenTabsFirstComparator(getOpenTabSortIds());
     const sortRowsChrono = (list) =>
       q
         ? S.rankSearchMatchesWithPinnedFirst(list, q, rowBaseWeight)
-        : [...list].sort(compareChronoRowsPinnedStable);
+        : [...list].sort(compareOpenTabsFirst);
     const filtered = sortRowsChrono(rawFiltered);
     const showContentSearch = q.length >= 3;
     const contentHits = showContentSearch
@@ -7960,6 +7962,33 @@
       getRowLastWorkedMs(b) - getRowLastWorkedMs(a) ||
       String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''))
     );
+  }
+
+  // Owner 2026-12-10 ("the tabs that are open should show before the tabs that are closed"): in the desktop sidebar a
+  // session with a tab in this window's strip sorts above every session whose tab is closed. Pinned rows stay first, and
+  // each band keeps running first, then last worked. "Open" is the row light's own test (isSessionOpenTab), so a row lit
+  // as open never sits among closed ones. A linked child's open tab lifts its family root too, since the child is drawn
+  // under it.
+  function getOpenTabSortIds(allRows = S.appState?.rows || []) {
+    const ids = new Set();
+    const rowById = buildAllRowsMap(allRows);
+    for (const r of rowById.values()) {
+      if (r.archived || !isSessionOpenTab(r)) continue;
+      ids.add(r.id);
+      const rootId = resolveRowCanonicalParentId(r, rowById);
+      if (rootId) ids.add(rootId);
+    }
+    return ids;
+  }
+
+  function makeOpenTabsFirstComparator(openIds) {
+    return (a, b) => {
+      if (openIds.size > 0 && !S.isRowPinned(a) && !S.isRowPinned(b)) {
+        const d = (openIds.has(b?.id) ? 1 : 0) - (openIds.has(a?.id) ? 1 : 0);
+        if (d) return d;
+      }
+      return compareChronoRowsPinnedStable(a, b);
+    };
   }
 
   function rankSearchMatchesWithPinnedFirst(rawFiltered, q, weightFn) {

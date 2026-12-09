@@ -36825,6 +36825,167 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #90: open tabs sort above closed ones in the desktop sidebar (owner 2026-12-10, "the tabs that
+    // are open should show before the tabs that are closed"). Pinned rows stay first; then every row lit as open (a tab
+    // in this window's strip, or open in VS Code and not closed here) above every closed row, each band by last worked.
+    // A linked child's open tab lifts its closed parent with it; a custom group sorts the same way. Closing a tab drops
+    // its row back among the closed ones by its age, opening a row lifts it, and while the pointer is in the tree the
+    // order holds until it leaves.
+    // -------------------------------------------------------------------------
+    {
+      const now90 = Date.now();
+      const id90 = (n) => `90000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+      // n minutes since last worked; no row is open in VS Code unless it says so.
+      const row90 = (n, extra = {}) => ({
+        id: id90(n),
+        title: `Order90 ${n}`,
+        provider: 'claude',
+        status: 'completed',
+        statusLabel: 'Completed',
+        dot: 'idle',
+        open: false,
+        updatedAt: Math.floor(now90 / 1000) - 60 * n,
+        lastWorkedAt: now90 - 60000 * n,
+        deviceId: 'pc90',
+        ...extra
+      });
+      // 3 is pinned and closed; 4, 5, 7 and 11 have tabs; 7 is linked under the closed 6; 8 is open in VS Code only;
+      // 10 and 11 are in a custom group.
+      const rows90 = [
+        row90(1),
+        row90(2),
+        row90(3, { pinned: true, pinnedAt: now90 - 3600000 }),
+        row90(4),
+        row90(5),
+        row90(6),
+        row90(7, { parentId: id90(6) }),
+        row90(8, { open: true }),
+        row90(9),
+        row90(10, { group: 'g90' }),
+        row90(11, { group: 'g90' })
+      ];
+      const snap90 = {
+        generatedAt: now90,
+        device: { id: 'pc90', name: 'Host90', role: 'host' },
+        devices: [{ id: 'pc90', name: 'Host90', online: true, local: true, sessionCount: rows90.length, lastSeen: now90 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [{ id: 'g90', name: 'Group90', collapsed: false }],
+        workspaces: [],
+        approvals: [],
+        rows: rows90
+      };
+      const threads90 = {};
+      for (const r of rows90) {
+        threads90[r.id] = {
+          id: r.id,
+          provider: 'claude',
+          title: r.title,
+          messages: [{ id: `${r.id}-a`, role: 'assistant', createdAt: new Date(r.lastWorkedAt).toISOString(), text: 'Done.' }]
+        };
+      }
+      const tabs90 = [4, 5, 7, 11].map(id90);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, threads, tabs) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: tabs[0],
+            lastReplyThreadId: tabs[0],
+            openEditorTabs: tabs,
+            sidebarFilter: 'all',
+            smartFoldGroups: false,
+            theme: 'dark',
+            themeUserSet: true,
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap90)}, ${JSON.stringify(threads90)}, ${JSON.stringify(tabs90)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const bootDeadline90 = Date.now() + 8000;
+        while (Date.now() < bootDeadline90) {
+          const n = await evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="90000000"]').length`).catch(() => 0);
+          if (n >= rows90.length) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = async () => ({ ok: true, mode: 'quarantined' });
+          return true;
+        })()`);
+        // Rows in tree order (custom group, then Ungrouped), and which rows are lit as open.
+        const look90 = (render = true) =>
+          evalJs(`(() => {
+            if (${render ? 'true' : 'false'}) window.__theoTestWs?.renderSidebar?.();
+            const num = (id) => Number(String(id || '').slice(-2));
+            const rows = [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="90000000"]')];
+            const tabs = [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id^="90000000"]')].map((t) => num(t.dataset.editorTabId));
+            return {
+              order: rows.map((row) => num(row.dataset.ideOpenSession)),
+              lit: rows.filter((row) => row.classList.contains('is-open-tab')).map((row) => num(row.dataset.ideOpenSession)).sort((a, b) => a - b),
+              tabs
+            };
+          })()`);
+        const tabX90 = (n) =>
+          evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id90(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
+        const settle90 = () => new Promise((r) => setTimeout(r, 160));
+
+        const boot90 = await look90();
+        assert.deepStrictEqual(boot90.lit, [4, 5, 7, 8, 11], `#90 rows lit as open: the four tabs and the VS Code one: ${JSON.stringify(boot90)}`);
+        assert.deepStrictEqual(
+          boot90.order,
+          [11, 10, 3, 4, 5, 6, 7, 8, 1, 2, 9],
+          `#90 group: open 11 above closed 10; Ungrouped: pinned 3, then open 4, 5, the family of open 7 under 6, VS Code 8, then closed 1, 2, 9: ${JSON.stringify(boot90)}`
+        );
+
+        // Closing 5's tab drops its row among the closed ones by its age (after 2, before 9).
+        assert.strictEqual(await tabX90(5), 'ok', '#90 tab 5 has its x');
+        await settle90();
+        const x590 = await look90();
+        assert.ok(!x590.tabs.includes(5), `#90 tab 5 closed: ${JSON.stringify(x590)}`);
+        assert.deepStrictEqual(x590.order, [11, 10, 3, 4, 6, 7, 8, 1, 2, 5, 9], `#90 a closed tab's row moves down: ${JSON.stringify(x590)}`);
+
+        // Opening 9 from its sidebar row lifts it into the open band (after 8, by age).
+        const open990 = await evalJs(`(() => {
+          const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${id90(9)}"]');
+          if (!row) return 'no row';
+          row.click();
+          return 'ok';
+        })()`);
+        assert.strictEqual(open990, 'ok', '#90 row 9 is in the tree');
+        await settle90();
+        const o990 = await look90();
+        assert.ok(o990.tabs.includes(9), `#90 row 9 opened a tab: ${JSON.stringify(o990)}`);
+        assert.deepStrictEqual(o990.order, [11, 10, 3, 4, 6, 7, 8, 9, 1, 2, 5], `#90 an opened row moves up: ${JSON.stringify(o990)}`);
+
+        // With the pointer in the tree the order holds when a tab closes; it moves once the pointer leaves.
+        await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))`);
+        assert.strictEqual(await tabX90(4), 'ok', '#90 tab 4 has its x');
+        await settle90();
+        const held90 = await look90();
+        assert.ok(!held90.tabs.includes(4), `#90 tab 4 closed: ${JSON.stringify(held90)}`);
+        assert.deepStrictEqual(held90.order, o990.order, `#90 the order holds under the pointer: ${JSON.stringify(held90)}`);
+        await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
+        await settle90();
+        const left90 = await look90(false);
+        assert.deepStrictEqual(left90.order, [11, 10, 3, 6, 7, 8, 9, 1, 2, 4, 5], `#90 the held move lands when the pointer leaves: ${JSON.stringify(left90)}`);
+        console.log('[PASS] Adversarial #90: desktop sidebar puts open tabs above closed ones (pinned first; strip tabs and VS Code-open rows as lit; an open child lifts its family; custom groups too), a closed tab drops by age, an opened row rises, and the order holds while the pointer is in the tree');
+      } finally {
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
