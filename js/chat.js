@@ -7718,27 +7718,43 @@
       ev.stopPropagation();
       const src = card.getAttribute('data-inline-img-src') || '';
       const cap = card.getAttribute('data-inline-img-cap') || extractInlineImageBaseName(src);
-      // The image cache keeps 40 pictures and revokes the oldest one's blob URL, which the card may
-      // still show: open from the cache, or ask for the picture again instead of a dead URL.
       const live = S.getCachedInlineImageUrl ? S.getCachedInlineImageUrl(src) : url;
       if (live) {
         openInlineImageLightbox(live, cap);
         return;
       }
-      if (!S.fetchInlineImagePreview) return;
-      const sid = String(card.getAttribute('data-inline-img-session') || S.prefs.selectedThreadId || '').trim();
-      const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
-      S.fetchInlineImagePreview(src, sid, row?.deviceId || '')
-        .then((out) => {
-          if (!out || !out.ok || !out.url) return;
-          if (card.isConnected) {
-            const img = card.querySelector('.md-inline-img');
-            if (img) img.src = out.url;
-            card.dataset.resolvedImgUrl = out.url;
+      // The image cache keeps 40 pictures and revokes the oldest one's blob URL, which this card may
+      // still show: open a copy of the picture the card has already decoded, never a dead URL.
+      const shown = card.querySelector('img.md-inline-img');
+      const sayGone = () => S.showToast?.('That picture is no longer loaded here: reopen the session to load it again');
+      if (!shown || !shown.complete || !shown.naturalWidth) {
+        sayGone();
+        return;
+      }
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = shown.naturalWidth;
+        canvas.height = shown.naturalHeight;
+        canvas.getContext('2d').drawImage(shown, 0, 0);
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            sayGone();
+            return;
           }
-          openInlineImageLightbox(out.url, cap);
-        })
-        .catch(() => {});
+          const copyUrl = URL.createObjectURL(blob);
+          openInlineImageLightbox(copyUrl, cap);
+          const lbImg = document.querySelector('#md-img-lightbox .md-img-lightbox-img');
+          if (lbImg) {
+            const freeCopy = () => URL.revokeObjectURL(copyUrl);
+            lbImg.addEventListener('load', freeCopy, { once: true });
+            lbImg.addEventListener('error', freeCopy, { once: true });
+          } else {
+            URL.revokeObjectURL(copyUrl);
+          }
+        }, 'image/png');
+      } catch {
+        sayGone();
+      }
     });
     document.addEventListener('keydown', (ev) => {
       if (ev && ev.key === 'Escape' && document.getElementById('md-img-lightbox')) {
@@ -7746,6 +7762,25 @@
         closeInlineImageLightbox();
       }
     });
+    // A sent screenshot that cannot be drawn (its blob revoked before it decoded, or a format this
+    // browser cannot show) is the name chip again, never an empty box. `error` does not bubble.
+    document.addEventListener(
+      'error',
+      (ev) => {
+        const img = ev.target;
+        if (!img || img.tagName !== 'IMG' || !img.classList?.contains('md-inline-img')) return;
+        const card = img.closest('.user-attach-img');
+        if (!card) return;
+        img.hidden = true;
+        const btn = card.querySelector('[data-zoom-inline-img="1"]');
+        if (btn) btn.hidden = true;
+        const fb = card.querySelector('.md-inline-img-fallback');
+        if (fb) fb.hidden = false;
+        card.removeAttribute('data-resolved-img-url');
+        card.dataset.imgFailed = '1';
+      },
+      true
+    );
   }
 
   if (typeof document !== 'undefined' && !window.__theoChatCopyListenersInstalled) {

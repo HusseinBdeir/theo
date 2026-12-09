@@ -4729,7 +4729,9 @@
     const cached = getCachedInlineImageUrl(thumbId);
     if (cached) return { ok: true, url: cached, thumbId, source: 'cache' };
     if (inlineImageInFlight.has(thumbId)) return inlineImageInFlight.get(thumbId);
-    const miss = inlineImageMisses.get(thumbId);
+    // A miss is the session's and the PC's: the same path may be there for another pane's PC.
+    const missKey = `${thumbId}|${String(targetDeviceId || '')}|${String(sessionId || '')}`;
+    const miss = inlineImageMisses.get(missKey);
     if (miss && Date.now() - miss.at < INLINE_IMAGE_MISS_TTL_MS && miss.routes === inlineImageRouteSig()) return null;
 
     const task = (async () => {
@@ -4807,12 +4809,12 @@
     try {
       const out = await task;
       if (out && out.ok) {
-        inlineImageMisses.delete(thumbId);
+        inlineImageMisses.delete(missKey);
       } else {
-        if (inlineImageMisses.size >= 200 && !inlineImageMisses.has(thumbId)) {
+        if (inlineImageMisses.size >= 200 && !inlineImageMisses.has(missKey)) {
           inlineImageMisses.delete(inlineImageMisses.keys().next().value);
         }
-        inlineImageMisses.set(thumbId, { at: Date.now(), routes: routesAtStart });
+        inlineImageMisses.set(missKey, { at: Date.now(), routes: routesAtStart });
       }
       return out;
     } finally {
@@ -8074,6 +8076,9 @@
       };
       window.__theoIngestHostState = ingestIncomingHostState;
       window.__theoComputePreviewLookupKey = computePreviewLookupKeyClient;
+      // Sent-screenshot checks (#36): the image lookup's miss memory and the 40-picture cache.
+      window.__theoFetchInlineImagePreview = fetchInlineImagePreview;
+      window.__theoGetCachedInlineImageUrl = getCachedInlineImageUrl;
       // A stream frame as a PC link delivers it (grouping starts, v155.19.0).
       window.__theoHandleStreamDelta = handleStreamDelta;
     } catch {}

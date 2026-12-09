@@ -10,6 +10,48 @@ const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+// A plain black RGB PNG of a real screenshot's size (#36 sent screenshots: thumbnail bounds are
+// only proved by a picture larger than the thumbnail).
+const solidPngCache = new Map();
+function makeSolidPng(width, height) {
+  const cacheKey = `${width}x${height}`;
+  if (solidPngCache.has(cacheKey)) return solidPngCache.get(cacheKey);
+  const zlib = require('zlib');
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeAndData = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(typeAndData), 0);
+    return Buffer.concat([len, typeAndData, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const raw = Buffer.alloc((width * 3 + 1) * height); // filter byte 0 + black pixels per row
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0))
+  ]);
+  solidPngCache.set(cacheKey, png);
+  return png;
+}
+
 // The host decides every release pill (owner 2026-12-08: "the host decides the pill once for every surface"):
 // theo-hub compat/release-marks.cjs stamps `row.releaseMark` on each row it sends and the app only draws it. A
 // fixture state is stamped the same way, by that very module, so these checks draw exactly what a host sends.
@@ -107,10 +149,21 @@ function startStaticServer(rootDir) {
         }
         if (u.pathname === '/api/image-preview') {
           const reqPath = String(u.searchParams.get('path') || '').trim();
+          if (Array.isArray(srv.imagePreviewPaths)) srv.imagePreviewPaths.push(reqPath);
           const samplePngBuf = Buffer.from(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
             'base64'
           );
+          const sizedPng = reqPath.includes('local_ok_wide.png')
+            ? makeSolidPng(1920, 1080)
+            : reqPath.includes('local_ok_tall.png')
+              ? makeSolidPng(1170, 2532)
+              : null;
+          if (sizedPng) {
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+            res.end(sizedPng);
+            return;
+          }
           if (reqPath.includes('local_ok.png')) {
             res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
             res.end(samplePngBuf);
@@ -14243,9 +14296,10 @@ async function main() {
                 'Update modal layout',
                 '',
                 '[Attached Files saved on workstation]:',
-                '- sent-shot.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470148-0-0b9bea-local_ok.png`',
-                '- sent-gone.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470190-1-6fd524-sent_gone.png`',
-                '- notes.pdf: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470200-2-a1b2c3-notes.pdf`'
+                '- sent-shot.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470148-0-0b9bea-local_ok_wide.png`',
+                '- sent-tall.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470160-1-0c0c0c-local_ok_tall.png`',
+                '- Screenshot_2026-12-09-10-15-00-123_com.android.chrome-sent-gone.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470190-2-6fd524-sent_gone.png`',
+                '- notes.pdf: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470200-3-a1b2c3-notes.pdf`'
               ].join('\n')
             },
             {
@@ -14282,6 +14336,7 @@ async function main() {
 
       try {
         srv.mockStatePayload = p36Payload;
+        srv.imagePreviewPaths = [];
         srv.mockPreviewThumbs = {
           [cloudThumbKey]: { mime: 'image/png', dataB64: samplePngB64 }
         };
@@ -14388,32 +14443,65 @@ async function main() {
 
         // A screenshot the owner sent with a prompt (saved in ~/.claude/theo-uploads) is a thumbnail
         // in the user bubble that opens full screen; a file the PC cannot hand over stays a name chip.
+        // Cards: [0] 1920x1080 sent-shot, [1] 1170x2532 sent-tall, [2] sent-gone (no route has it).
         let user36Ready = false;
         let user36Diag = null;
-        for (let i = 0; i < 60 && !user36Ready; i++) {
+        for (let i = 0; i < 80 && !user36Ready; i++) {
           await new Promise((r) => setTimeout(r, 60));
           user36Diag = await evalJs(`(() => {
             const bubble = document.querySelector('#chat-stream .turn-bubble.user');
             const cards = Array.from(bubble?.querySelectorAll('.user-attach-img') || []);
+            const loaded = (c) => {
+              const img = c?.querySelector('img.md-inline-img');
+              return Boolean(img && img.complete && img.naturalWidth > 0 && !img.hidden && c.dataset.resolvedImgUrl);
+            };
+            const box = (c) => (c ? { w: c.getBoundingClientRect().width, h: c.getBoundingClientRect().height } : null);
             return {
               cardCount: cards.length,
-              okResolved: (cards[0]?.querySelector('img.md-inline-img')?.complete && cards[0]?.dataset?.resolvedImgUrl) || '',
-              okSession: cards[0]?.getAttribute('data-inline-img-session') || '',
-              goneFailed: cards[1]?.dataset?.imgFailed || '',
-              goneChipShown: Boolean(cards[1]?.querySelector('.md-inline-img-fallback:not([hidden]) .user-attach-chip')),
-              goneBtnHidden: Boolean(cards[1]?.querySelector('[data-zoom-inline-img="1"]')?.hidden),
-              goneHeight: cards[1] ? cards[1].getBoundingClientRect().height : -1,
+              wideLoaded: loaded(cards[0]),
+              tallLoaded: loaded(cards[1]),
+              wideNatural: cards[0]?.querySelector('img.md-inline-img')?.naturalWidth || 0,
+              wideBox: box(cards[0]),
+              tallBox: box(cards[1]),
+              wideSession: cards[0]?.getAttribute('data-inline-img-session') || '',
+              goneFailed: cards[2]?.dataset?.imgFailed || '',
+              goneChipShown: Boolean(cards[2]?.querySelector('.md-inline-img-fallback:not([hidden]) .user-attach-chip')),
+              goneBtnHidden: Boolean(cards[2]?.querySelector('[data-zoom-inline-img="1"]')?.hidden),
+              goneHeight: cards[2] ? cards[2].getBoundingClientRect().height : -1,
+              goneChipFits: (() => {
+                const chip = cards[2]?.querySelector('.md-inline-img-fallback .user-attach-chip');
+                const name = chip?.querySelector('.mono');
+                if (!chip || !name) return false;
+                return (
+                  chip.getBoundingClientRect().right <= cards[2].getBoundingClientRect().right + 0.5 &&
+                  getComputedStyle(name).textOverflow === 'ellipsis' &&
+                  name.scrollWidth > name.clientWidth
+                );
+              })(),
               pdfChipHeight: bubble?.querySelector('.user-attach-strip > .user-attach-chip')?.getBoundingClientRect().height ?? -2,
               plainChips: Array.from(bubble?.querySelectorAll('.user-attach-strip > .user-attach-chip') || []).map((c) => c.textContent.trim())
             };
           })()`).catch((e) => ({ evalErr: String(e) }));
-          user36Ready = Boolean(user36Diag && user36Diag.cardCount === 2 && user36Diag.okResolved && user36Diag.goneFailed === '1');
+          user36Ready = Boolean(
+            user36Diag && user36Diag.cardCount === 3 && user36Diag.wideLoaded && user36Diag.tallLoaded && user36Diag.goneFailed === '1'
+          );
         }
-        assert.strictEqual(user36Ready, true, `Sent screenshots must render as 2 thumbnail cards (1 loaded, 1 fallback): ${JSON.stringify(user36Diag)}`);
-        assert.strictEqual(user36Diag.okSession, 's36-img', 'Sent screenshot card must carry its session id');
+        assert.strictEqual(user36Ready, true, `Sent screenshots must render as 3 thumbnail cards (2 loaded, 1 fallback): ${JSON.stringify(user36Diag)}`);
+        assert.strictEqual(user36Diag.wideNatural, 1920, 'The sent screenshot the PC handed over is the full picture');
+        assert.strictEqual(user36Diag.wideSession, 's36-img', 'Sent screenshot card must carry its pane session id');
+        // A wide picture is held by the 220 px width cap, a tall one by the 140 px height cap.
+        assert.ok(
+          user36Diag.wideBox.w >= 200 && user36Diag.wideBox.w <= 222 && user36Diag.wideBox.h >= 100 && user36Diag.wideBox.h <= 142,
+          `A 1920x1080 sent screenshot must be a thumbnail about 220 px wide (got ${JSON.stringify(user36Diag.wideBox)})`
+        );
+        assert.ok(
+          user36Diag.tallBox.h >= 128 && user36Diag.tallBox.h <= 142 && user36Diag.tallBox.w <= 90,
+          `A 1170x2532 sent screenshot must be a thumbnail about 140 px tall (got ${JSON.stringify(user36Diag.tallBox)})`
+        );
         assert.strictEqual(user36Diag.goneChipShown, true, 'A sent screenshot the PC cannot hand over must show its name chip');
         assert.strictEqual(user36Diag.goneBtnHidden, true, 'A failed sent screenshot must hide its zoom button');
-        // The loaded thumbnail sits in the same row: chips beside it keep their own height.
+        assert.strictEqual(user36Diag.goneChipFits, true, 'A long sent file name ends in an ellipsis inside its card');
+        // The loaded thumbnails sit in the same row: chips beside them keep their own height.
         assert.ok(
           user36Diag.pdfChipHeight > 0 && user36Diag.pdfChipHeight < 40 && Math.abs(user36Diag.goneHeight - user36Diag.pdfChipHeight) <= 1,
           `A failed sent screenshot must take a plain chip's space, unstretched (card ${user36Diag.goneHeight}px, chip ${user36Diag.pdfChipHeight}px)`
@@ -14421,9 +14509,6 @@ async function main() {
         assert.deepStrictEqual(user36Diag.plainChips, ['notes.pdf'], 'A sent non-image file stays a plain name chip');
         const r36User = await evalJs(`(async () => {
           const card = document.querySelector('#chat-stream .turn-bubble.user .user-attach-img');
-          const img = card?.querySelector('img.md-inline-img');
-          const imgOk = Boolean(img && img.complete && !img.hidden);
-          const rect = card ? card.getBoundingClientRect() : null;
           const hasTitleAttr = Boolean(document.querySelector('#chat-stream .user-attach-img[title], #chat-stream .user-attach-img [title]'));
           card?.querySelector('[data-zoom-inline-img="1"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
@@ -14434,24 +14519,113 @@ async function main() {
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           await new Promise((r) => setTimeout(r, 40));
           return {
-            imgOk,
-            width: rect ? rect.width : 0,
-            height: rect ? rect.height : 0,
             hasTitleAttr,
             lbOpen,
             lbCap,
-            lbSrcIsBlob: lbSrc.startsWith('blob:'),
+            lbSrcIsCardUrl: Boolean(lbSrc) && lbSrc === card?.dataset?.resolvedImgUrl,
             lbClosed: !document.getElementById('md-img-lightbox')
           };
         })()`);
-        assert.strictEqual(r36User.imgOk, true, 'Sent screenshot thumbnail must load from the PC');
-        assert.ok(r36User.width > 0 && r36User.width <= 222, `Sent screenshot thumbnail must stay small (width ${r36User.width})`);
-        assert.ok(r36User.height > 0 && r36User.height <= 160, `Sent screenshot thumbnail must stay small (height ${r36User.height})`);
         assert.strictEqual(r36User.hasTitleAttr, false, 'Sent screenshot cards must have zero native [title] attributes');
         assert.strictEqual(r36User.lbOpen, true, 'Clicking a sent screenshot must open #md-img-lightbox');
         assert.strictEqual(r36User.lbCap, 'sent-shot.png', 'Lightbox caption must name the sent file');
-        assert.strictEqual(r36User.lbSrcIsBlob, true, 'Lightbox must show the image the PC handed over');
+        assert.strictEqual(r36User.lbSrcIsCardUrl, true, 'Lightbox must show the picture the PC handed over');
         assert.strictEqual(r36User.lbClosed, true, 'Escape must close the sent screenshot lightbox');
+
+        // A picture no route could hand over is not asked for again on each redraw: kept 90 s (or until a
+        // route that was down comes up, checked after the Edge WS connects below).
+        const goneSrc36 = await evalJs(`document.querySelectorAll('#chat-stream .turn-bubble.user .user-attach-img')[2]?.getAttribute('data-inline-img-src') || ''`);
+        assert.ok(goneSrc36.includes('sent_gone.png'), `sent-gone card source (${goneSrc36})`);
+        const goneHits36 = () => (srv.imagePreviewPaths || []).filter((p) => p.includes('sent_gone.png')).length;
+        const goneHitsBefore36 = goneHits36();
+        assert.ok(goneHitsBefore36 >= 1, 'the sent-gone picture was asked for once when its card was drawn');
+        const miss36 = await evalJs(`(async (src) => {
+          const fetchImg = window.__theoFetchInlineImagePreview;
+          if (!fetchImg) return { hook: false };
+          const again1 = await fetchImg(src, 's36-img', 'host-36');
+          const again2 = await fetchImg(src, 's36-img', 'host-36');
+          return { hook: true, again1, again2 };
+        })(${JSON.stringify(goneSrc36)})`);
+        assert.strictEqual(miss36.hook, true, 'headless fetch hook must exist');
+        assert.strictEqual(miss36.again1, null, 'a remembered miss answers null');
+        assert.strictEqual(miss36.again2, null, 'a remembered miss answers null again');
+        assert.strictEqual(goneHits36(), goneHitsBefore36, 'a remembered miss must not ask the PC again');
+        // The miss is that session's and PC's: another pane's session asks for the same path itself.
+        const otherSession36 = await evalJs(`window.__theoFetchInlineImagePreview(${JSON.stringify(goneSrc36)}, 's36-edge', 'host-36')`);
+        assert.strictEqual(otherSession36, null, 'the other session does not have the picture either');
+        assert.strictEqual(goneHits36(), goneHitsBefore36 + 1, "another session's request is not held by this session's miss");
+        const missLater36 = await evalJs(`(async (src) => {
+          const realNow = Date.now;
+          Date.now = () => realNow() + 91 * 1000;
+          try {
+            return await window.__theoFetchInlineImagePreview(src, 's36-img', 'host-36');
+          } finally {
+            Date.now = realNow;
+          }
+        })(${JSON.stringify(goneSrc36)})`);
+        assert.strictEqual(missLater36, null, 'the picture is still missing after 90 s');
+        assert.strictEqual(goneHits36(), goneHitsBefore36 + 2, 'after 90 s a miss is asked for again, once');
+
+        // The 40-picture cache drops (and revokes) the oldest pictures: a click on a thumbnail whose picture
+        // was dropped opens a copy of what the card shows, without asking the PC again.
+        const wideHits36 = () => (srv.imagePreviewPaths || []).filter((p) => p.includes('local_ok_wide.png')).length;
+        const wideHitsBefore36 = wideHits36();
+        const evict36 = await evalJs(`(async () => {
+          const card = document.querySelector('#chat-stream .turn-bubble.user .user-attach-img');
+          const src = card?.getAttribute('data-inline-img-src') || '';
+          const cachedBefore = Boolean(window.__theoGetCachedInlineImageUrl(src));
+          for (let i = 0; i < 40; i++) {
+            await window.__theoFetchInlineImagePreview('C:/Users/hbdei/.theo/task-previews/s36/evict-' + i + '-local_ok.png', 's36-img', 'host-36');
+          }
+          const cachedAfter = Boolean(window.__theoGetCachedInlineImageUrl(src));
+          const oldUrl = card?.dataset?.resolvedImgUrl || '';
+          card?.querySelector('[data-zoom-inline-img="1"]')?.click();
+          let lbImg = null;
+          for (let i = 0; i < 40 && !(lbImg && lbImg.complete && lbImg.naturalWidth > 0); i++) {
+            await new Promise((r) => setTimeout(r, 50));
+            lbImg = document.querySelector('#md-img-lightbox .md-img-lightbox-img');
+          }
+          const lbSrc = lbImg?.getAttribute('src') || '';
+          const out = {
+            cachedBefore,
+            cachedAfter,
+            lbOpen: Boolean(document.getElementById('md-img-lightbox')),
+            lbCap: (document.querySelector('#md-img-lightbox .md-img-lightbox-cap')?.textContent || '').trim(),
+            lbSrcIsNewBlob: lbSrc.startsWith('blob:') && lbSrc !== oldUrl,
+            lbNaturalWidth: lbImg?.naturalWidth || 0
+          };
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          out.lbClosed = !document.getElementById('md-img-lightbox');
+          return out;
+        })()`);
+        assert.strictEqual(evict36.cachedBefore, true, 'the sent screenshot was in the image cache');
+        assert.strictEqual(evict36.cachedAfter, false, '40 newer pictures drop it from the image cache');
+        assert.strictEqual(evict36.lbOpen, true, 'a click on a dropped picture still opens the full-screen view');
+        assert.strictEqual(evict36.lbCap, 'sent-shot.png', 'the copy keeps the sent file name');
+        assert.strictEqual(evict36.lbSrcIsNewBlob, true, 'a dropped picture opens from a fresh copy, never the revoked URL');
+        assert.strictEqual(evict36.lbNaturalWidth, 1920, 'the copy is the full picture the card decoded');
+        assert.strictEqual(evict36.lbClosed, true, 'Escape closes the copy');
+        assert.strictEqual(wideHits36(), wideHitsBefore36, 'opening a dropped picture must not ask the PC again');
+        // A thumbnail that cannot be drawn goes back to the name chip, never an empty box.
+        const decode36 = await evalJs(`(async () => {
+          const card = document.querySelectorAll('#chat-stream .turn-bubble.user .user-attach-img')[1];
+          const img = card?.querySelector('img.md-inline-img');
+          if (!img) return { found: false };
+          img.src = 'data:image/png;base64,AAAA';
+          for (let i = 0; i < 40 && card.dataset.imgFailed !== '1'; i++) await new Promise((r) => setTimeout(r, 25));
+          return {
+            found: true,
+            failed: card.dataset.imgFailed === '1',
+            chipShown: Boolean(card.querySelector('.md-inline-img-fallback:not([hidden]) .user-attach-chip')),
+            btnHidden: Boolean(card.querySelector('[data-zoom-inline-img="1"]')?.hidden),
+            resolvedGone: !card.hasAttribute('data-resolved-img-url')
+          };
+        })()`);
+        assert.ok(
+          decode36.found && decode36.failed && decode36.chipShown && decode36.btnHidden && decode36.resolvedGone,
+          `An undecodable sent screenshot must fall back to its name chip: ${JSON.stringify(decode36)}`
+        );
 
         // Mobile 390x844 inline card + lightbox zero horizontal overflow check
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, sessionId);
@@ -14510,6 +14684,15 @@ async function main() {
         }
         assert.strictEqual(edgeHydrated, true, `Tier 2 edgeWs getImagePreview RPC must hydrate card: ${JSON.stringify(edgeDiag)}`);
         assert.ok(edgeImgRpcPaths.some((p) => p.includes('edge_ws_only.png')), 'Expected edgeWs getImagePreview rpc_cmd for edge_ws_only.png');
+        // A remembered miss is asked again as soon as a route that was down (the live relay) comes up.
+        const goneEdgeBefore36 = edgeImgRpcPaths.filter((p) => p.includes('sent_gone.png')).length;
+        const goneViaEdge36 = await evalJs(`window.__theoFetchInlineImagePreview(${JSON.stringify(goneSrc36)}, 's36-img', 'host-36')`);
+        assert.strictEqual(goneViaEdge36, null, 'the relay does not have the sent-gone picture either');
+        assert.strictEqual(
+          edgeImgRpcPaths.filter((p) => p.includes('sent_gone.png')).length,
+          goneEdgeBefore36 + 1,
+          'a remembered miss must be asked over the live relay once it connects'
+        );
         console.log('[PASS] Adversarial #36: v107 inline completion screenshots (block <figure>, code-span protection, zero [title], /api/image-preview + edgeWs RPC + THEO Store fallback, mobile & desktop lightbox) + sent screenshots open full screen verified');
       } finally {
         await evalJs(`(() => {
@@ -14532,6 +14715,7 @@ async function main() {
         await new Promise((r) => mockEdge36Srv.close(r));
         srv.mockStatePayload = null;
         srv.mockPreviewThumbs = null;
+        srv.imagePreviewPaths = null;
       }
     }
 

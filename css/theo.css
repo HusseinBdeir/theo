@@ -12213,6 +12213,20 @@ html[data-theme="light"] .sb-q-btn.primary {
 
 .user-attach-img .md-inline-img-fallback {
   display: flex;
+  min-width: 0;
+}
+
+/* A long file name in the chip ends in an ellipsis inside the 220 px card */
+.user-attach-img .user-attach-chip {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.user-attach-img .user-attach-chip .mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Until the PC hands the image over (or if it never does) the card is just the name chip */
