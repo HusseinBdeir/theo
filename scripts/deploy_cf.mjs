@@ -33,6 +33,8 @@ const SKIP_LIVE = process.argv.includes('--skip-live-version-check');
 // A --redeploy reuses a recorded pass of both browser gates on the same inputs (scripts/_gate_pass_cache.cjs);
 // this runs them anyway.
 const FORCE_BROWSER_GATES = process.argv.includes('--force-browser-gates') || process.env.THEO_FORCE_BROWSER_GATES === '1';
+// The experience gate's render-200 reading at release (`render-200=<ratio>`), handed to pwa-release.py `complete`.
+let RELEASE_SPEED_READING = '';
 
 const EXPECTED_JS_ORDER = [
   'endpoints.js',
@@ -405,11 +407,13 @@ if (wantVscodeParity || wantExperienceGate) {
           });
         }
         if (expMod) {
-          await expMod.runExperienceGate({
+          const expRes = await expMod.runExperienceGate({
             rootDir: REPO_ROOT,
             cdp: sharedGateBrowser.cdp,
             skipBrowserSlot: true
           });
+          const r = expRes && expRes.render200;
+          if (r && Number.isFinite(r.ratio) && r.ratio > 0) RELEASE_SPEED_READING = `render-200=${r.ratio}`;
         }
       } finally {
         await sharedGateBrowser.close();
@@ -534,7 +538,17 @@ function resolveReleaseScript() {
   return cands.find((p) => fs.existsSync(p)) || '';
 }
 
-function runReleaseGate(action) {
+// A flag is passed only when this PC's pwa-release.py knows it (the memory vault may not have brought a newer copy
+// yet): an unknown flag would fail `complete` after the deploy and leave the release unstamped.
+function releaseScriptKnows(script, flag) {
+  try {
+    return fs.readFileSync(script, 'utf8').includes(`"${flag}"`);
+  } catch {
+    return false;
+  }
+}
+
+function runReleaseGate(action, extra = {}) {
   if (SKIP_GATE) return;
   const script = resolveReleaseScript();
   if (!script) throw new Error('Cannot locate memory/Admin/pwa-release.py (pass --skip-release-gate only for emergency bootstrap)');
@@ -542,6 +556,13 @@ function runReleaseGate(action) {
   if (action !== 'abort') args.push('--dir', REPO_ROOT);
   if (IS_REDEPLOY) args.push('--redeploy');
   if (action === 'acquire' && SKIP_LIVE) args.push('--skip-live-check');
+  // The render-200 reading at release rides with the strict check queued after it (pwa-release.py `speed-run`).
+  if (action === 'complete' && RELEASE_SPEED_READING && releaseScriptKnows(script, '--speed-reading')) {
+    args.push('--speed-reading', RELEASE_SPEED_READING);
+  }
+  if (action === 'abort' && extra.why && releaseScriptKnows(script, '--why')) {
+    args.push('--why', String(extra.why).split(/\r?\n/)[0].slice(0, 140));
+  }
   execFileSync(findPythonBin(), args, { cwd: REPO_ROOT, stdio: 'inherit' });
 }
 
@@ -563,7 +584,7 @@ try {
   runWranglerDeploy(wranglerBin, REPO_ROOT);
 } catch (err) {
   _gateHeld = false;
-  try { runReleaseGate('abort'); } catch (_) {}
+  try { runReleaseGate('abort', { why: `Deploy failed: ${err?.message || err}` }); } catch (_) {}
   console.error(err?.message || err);
   process.exit(1);
 }

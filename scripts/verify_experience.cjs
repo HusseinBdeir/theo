@@ -49,6 +49,11 @@ const STATIC_INNER_HTML_BUDGET = 145;
 // Upgrade Plan Phase 4 pass mark (render-200): the gate unpacks commit 035817f (v155.18.0, Phase 3) into a temp
 // folder beside the candidate build, serves both on separate loopback origins, and interleaves ABBA measurements in
 // one Chromium target so each PC measures its own live baseline in the same run. Budget: <= 1.1x baseline (+10%).
+// Two lines since 2026-12-09 (owner: "build the recommendation": at release block only on gross slowdowns, the strict
+// check later, per release, when the PC is calm). The release gate refuses only above RENDER_200_GROSS_BUDGET (1.5x:
+// load noise read 1.103x..1.153x in 9 of 27 gate runs, a planted 2x reads 2.2x..2.4x); between the two it warns and
+// the release ships. The strict 1.1x line is judged after the release by `--render-200-only` (runRender200Check),
+// which memory/Admin/pwa-release.py `speed-run` runs on the released commit when the THEO service finds the PC calm.
 const RENDER_200_BASELINE_COMMIT = '035817f4a5a89994240dc7fb5a0bcfd53ca65405';
 const RENDER_200_BASELINE_LABEL = '035817f (v155.18.0)';
 const RENDER_200_BASELINE_PATHS = [
@@ -67,6 +72,9 @@ const RENDER_200_BASELINE_PATHS = [
   'js'
 ];
 const RENDER_200_RATIO_BUDGET = 1.1;
+const RENDER_200_GROSS_BUDGET = 1.5;
+// The planted 2x slowdown must read at least this much above normal, or the timing cannot tell a regression apart.
+const RENDER_200_PLANTED_MIN = 1.35;
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, Math.max(100, ms)));
@@ -2617,6 +2625,38 @@ async function measureRender200({
   }
 }
 
+// One render-200 reading with the planted 2x check; above `retryAbove` it adds 16 more pairs and takes the combined
+// 32-pair median, so neither build gets a second-try cherry-pick. Shared by the release gate (retryAbove = the gross
+// line) and the strict check after the release (retryAbove = the strict line).
+async function measureRender200Combined(args, retryAbove) {
+  let r200 = await measureRender200({ ...args, verifyPlantedRegression: true });
+  if (!r200.error && r200.ratio > retryAbove) {
+    const again = await measureRender200({ ...args, verifyPlantedRegression: false });
+    if (!again.error && Array.isArray(again.pairRatios) && again.pairRatios.length > 0) {
+      const candTimes = [...r200.candTimes, ...again.candTimes];
+      const baseTimes = [...r200.baseTimes, ...again.baseTimes];
+      const pairRatios = [...r200.pairRatios, ...again.pairRatios];
+      const combinedRatio = Math.round(exactMedian(pairRatios) * 1000) / 1000;
+      r200 = {
+        ...again,
+        candTimes,
+        baseTimes,
+        pairRatios,
+        renderMs: Math.round(exactMedian(candTimes) * 10) / 10,
+        baselineMs: Math.round(exactMedian(baseTimes) * 10) / 10,
+        ratio: combinedRatio,
+        plantedSlowRatio: r200.plantedSlowRatio,
+        plantedMultiplier:
+          r200.plantedSlowRatio !== null
+            ? Math.round((r200.plantedSlowRatio / Math.max(0.05, combinedRatio)) * 1000) / 1000
+            : null,
+        combined: true
+      };
+    }
+  }
+  return r200;
+}
+
 async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs }) {
   await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
   await sleep(150);
@@ -2892,8 +2932,8 @@ async function runExperienceGate(opts = {}) {
     const p5Res = await checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture });
     const p6Res = await checkPhase6Finish({ cdp, sessionId, baseUrl, fixture });
     // (e) 200-message thread render against commit 035817f (v155.18.0) measured side-by-side on this PC, every
-    // block's colours cached (worst case). If the 16-pair median sits above budget, add 16 more pairs and take the
-    // combined 32-pair median so neither build gets a second-try cherry-pick.
+    // block's colours cached (worst case). At release only a gross slowdown refuses (RENDER_200_GROSS_BUDGET); the
+    // strict 1.1x line is judged after the release, on a calm PC (runRender200Check below).
     let r200 = null;
     let baseShellSource = RENDER_200_BASELINE_LABEL;
     let baseShell = null;
@@ -2904,20 +2944,8 @@ async function runExperienceGate(opts = {}) {
       baseSrv = await startStaticServer(baseShell.dir, fixture);
       const baselineBaseUrl = `http://127.0.0.1:${baseSrv.port}`;
       const expectedCandidateVer = readShellVersion(repoRoot);
-      r200 = await measureRender200({
-        cdp,
-        sessionId,
-        baseUrl,
-        baselineBaseUrl,
-        repoRoot,
-        expectedBaselineVer: baseShell.shellVer,
-        expectedCandidateVer,
-        expectDefaultBaseline: true,
-        verifyPlantedRegression: true,
-        fixture
-      });
-      if (!r200.error && r200.ratio > RENDER_200_RATIO_BUDGET) {
-        const again = await measureRender200({
+      r200 = await measureRender200Combined(
+        {
           cdp,
           sessionId,
           baseUrl,
@@ -2926,31 +2954,10 @@ async function runExperienceGate(opts = {}) {
           expectedBaselineVer: baseShell.shellVer,
           expectedCandidateVer,
           expectDefaultBaseline: true,
-          verifyPlantedRegression: false,
           fixture
-        });
-        if (!again.error && Array.isArray(again.pairRatios) && again.pairRatios.length > 0) {
-          const candTimes = [...r200.candTimes, ...again.candTimes];
-          const baseTimes = [...r200.baseTimes, ...again.baseTimes];
-          const pairRatios = [...r200.pairRatios, ...again.pairRatios];
-          const combinedRatio = Math.round(exactMedian(pairRatios) * 1000) / 1000;
-          r200 = {
-            ...again,
-            candTimes,
-            baseTimes,
-            pairRatios,
-            renderMs: Math.round(exactMedian(candTimes) * 10) / 10,
-            baselineMs: Math.round(exactMedian(baseTimes) * 10) / 10,
-            ratio: combinedRatio,
-            plantedSlowRatio: r200.plantedSlowRatio,
-            plantedMultiplier:
-              r200.plantedSlowRatio !== null
-                ? Math.round((r200.plantedSlowRatio / Math.max(0.05, combinedRatio)) * 1000) / 1000
-                : null,
-            combined: true
-          };
-        }
-      }
+        },
+        RENDER_200_GROSS_BUDGET
+      );
     } finally {
       if (baseSrv) await closeHttpServer(baseSrv.srv);
       if (baseShell) baseShell.cleanup();
@@ -2964,13 +2971,18 @@ async function runExperienceGate(opts = {}) {
       `Phase 4 render-200 must time the scrolled-through case (all 100 blocks coloured and cached, a redraw paints the recent ones): ${JSON.stringify(r200)}`
     );
     assert.ok(
-      r200.ratio <= RENDER_200_RATIO_BUDGET,
-      `Phase 4 render-200 ratio ${r200.ratio}x (candidate ${r200.renderMs}ms / baseline ${r200.baselineMs}ms on ${baseShellSource}) exceeds ${RENDER_200_RATIO_BUDGET}x (baseline + 10%); rerun when the machine is idle before treating it as a regression`
+      r200.ratio <= RENDER_200_GROSS_BUDGET,
+      `Phase 4 render-200 ratio ${r200.ratio}x (candidate ${r200.renderMs}ms / baseline ${r200.baselineMs}ms on ${baseShellSource}) exceeds ${RENDER_200_GROSS_BUDGET}x (the release line for a gross slowdown; the strict ${RENDER_200_RATIO_BUDGET}x is checked after the release)`
     );
     assert.ok(
-      Number.isFinite(r200.plantedMultiplier) && r200.plantedMultiplier >= 1.35,
-      `Phase 4 render-200 planted 2x regression check must exceed 1.35x normal (got ${r200.plantedSlowRatio}x / ${r200.ratio}x = ${r200.plantedMultiplier}x)`
+      Number.isFinite(r200.plantedMultiplier) && r200.plantedMultiplier >= RENDER_200_PLANTED_MIN,
+      `Phase 4 render-200 planted 2x regression check must exceed ${RENDER_200_PLANTED_MIN}x normal (got ${r200.plantedSlowRatio}x / ${r200.ratio}x = ${r200.plantedMultiplier}x)`
     );
+    if (r200.ratio > RENDER_200_RATIO_BUDGET) {
+      console.warn(
+        `[WARN] render-200 ${r200.ratio}x is above the strict ${RENDER_200_RATIO_BUDGET}x but within the release line ${RENDER_200_GROSS_BUDGET}x: the release ships, and the strict check runs after it when this PC is calm.`
+      );
+    }
 
     // ---------- Phase 2 sub-checks (1707x930@1.5 dark) ----------
     const evalValue = async (expression, label) => {
@@ -3880,13 +3892,22 @@ async function runExperienceGate(opts = {}) {
     console.log(`Phase 6 Finish: controls@rest=${p6Res.composerRes.restSnapshot.controls.join(',')} | btn=${p6Res.motionRes.btnDur} tab=${p6Res.motionRes.tabDur} pop=${p6Res.motionRes.popAnim} | planted(10px=${p6Res.planted.nonBadgeLen}, b8=${p6Res.planted.bordered}, noTrans=${p6Res.planted.noTransLen})`);
     console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
     console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
-    console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (budget <= ${RENDER_200_RATIO_BUDGET}x = baseline + 10%; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
+    console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (release line <= ${RENDER_200_GROSS_BUDGET}x; strict ${RENDER_200_RATIO_BUDGET}x checked after the release; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
     assert.strictEqual(staticMetrics.windowGaps, 0, `B12 window/install/title-prefix gaps must be 0, got ${staticMetrics.windowGaps}`);
     assert.ok(
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
     console.log('[PASS] Experience gate: 8/8 viewport-palette cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200), Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream + O(1) tail append), and Phase 6 (B7<=25%/B8<=40/4-ctrl composer/motion/states/planted) verified.');
+    // deploy_cf.mjs hands the release-time reading to pwa-release.py `complete`, which keeps it beside the strict check.
+    return {
+      render200: {
+        ratio: r200.ratio,
+        renderMs: r200.renderMs,
+        baselineMs: r200.baselineMs,
+        overStrict: r200.ratio > RENDER_200_RATIO_BUDGET
+      }
+    };
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);
@@ -3894,8 +3915,134 @@ async function runExperienceGate(opts = {}) {
   }
 }
 
+// The strict render-200 check after a release (owner, 2026-12-09). memory/Admin/pwa-release.py `speed-run` unpacks the
+// released commit into a work folder and runs this copy of the script from there:
+//   node <release>/scripts/verify_experience.cjs --render-200-only --root <release> --baseline-repo <theo checkout>
+//        --json <result.json> [--budget 1.1]
+// It times that build against 035817f exactly as the release gate does, with the 1.1x line, and writes
+// { ok, verdict: 'ok' | 'slow' | 'unmeasured', ratio, renderMs, baselineMs, budget, plantedMultiplier, note }.
+// 'unmeasured' when the planted 2x slowdown does not read clearly above normal (the PC was too busy to judge).
+// Exit 0 ok, 3 slow, 2 unmeasured or error, 4 stopped. It takes a browser seat like any gate. With --stop-file it
+// watches that file and, when it appears (the PC got busy), closes its browser, removes its temp folders, writes
+// { ok: false, stopped: true } and exits 4; the caller kills it only if it does not end in time.
+async function runRender200Check(opts = {}) {
+  const fromCli = Boolean(opts.fromCli);
+  const rootDir = path.resolve(opts.rootDir || (fromCli && parseArg('--root')) || path.resolve(__dirname, '..'));
+  const baselineRepo = opts.baselineRepo || (fromCli ? parseArg('--baseline-repo') : '') || '';
+  const budgetRaw = Number(opts.budget || (fromCli ? parseArg('--budget') : '') || RENDER_200_RATIO_BUDGET);
+  const budget = Number.isFinite(budgetRaw) && budgetRaw >= 1 && budgetRaw <= 5 ? budgetRaw : RENDER_200_RATIO_BUDGET;
+  const jsonOut = opts.jsonOut || (fromCli ? parseArg('--json') : '') || '';
+  const stopFile = opts.stopFile || (fromCli ? parseArg('--stop-file') : '') || '';
+  const writeResult = (res) => {
+    if (!jsonOut) return;
+    fs.mkdirSync(path.dirname(path.resolve(jsonOut)), { recursive: true });
+    const tmp = `${path.resolve(jsonOut)}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(res, null, 2), 'utf8');
+    fs.renameSync(tmp, path.resolve(jsonOut));
+  };
+
+  const fixture = buildWorkbenchFixture();
+  let srv = null;
+  let gateBrowser = null;
+  let pageTarget = null;
+  let baseShell = null;
+  let baseSrv = null;
+  let stopped = false;
+  // Closing the browser ends the measurement at its next step; the finally below removes every temp folder.
+  const stopTimer = stopFile
+    ? setInterval(() => {
+        if (stopped || !fs.existsSync(stopFile)) return;
+        stopped = true;
+        if (gateBrowser) gateBrowser.close().catch(() => {});
+      }, 1000)
+    : null;
+  try {
+    if (stopFile && fs.existsSync(stopFile)) {
+      stopped = true;
+      throw new Error('stopped before it began');
+    }
+    const cand = await startStaticServer(rootDir, fixture);
+    srv = cand.srv;
+    const baseUrl = `http://127.0.0.1:${cand.port}`;
+    gateBrowser = await openGateBrowserSession({
+      label: 'theo-render-200-after-release',
+      rootDir,
+      cdp: opts.cdp || null,
+      skipBrowserSlot: Boolean(opts.skipBrowserSlot),
+      userDataPrefix: 'theo-r200-edge-'
+    });
+    if (stopped) throw new Error('stopped while the browser opened');
+    const cdp = gateBrowser.cdp;
+    pageTarget = await openIsolatedPageTarget(cdp);
+    const { sessionId } = pageTarget;
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__THEO_HEADLESS_TEST = true;' }, sessionId);
+    baseShell = await materializeBaselineShell({ repoRoot: baselineRepo || rootDir });
+    const bs = await startStaticServer(baseShell.dir, fixture);
+    baseSrv = bs.srv;
+    const r200 = await measureRender200Combined(
+      {
+        cdp,
+        sessionId,
+        baseUrl,
+        baselineBaseUrl: `http://127.0.0.1:${bs.port}`,
+        repoRoot: baselineRepo || rootDir,
+        expectedBaselineVer: baseShell.shellVer,
+        expectedCandidateVer: readShellVersion(rootDir),
+        expectDefaultBaseline: true,
+        fixture
+      },
+      budget
+    );
+    if (r200.error || !(r200.turns >= 200) || !(r200.baselineTurns >= 200)) {
+      throw new Error(`render-200 did not render 200 turns in both builds: ${JSON.stringify({ error: r200.error, turns: r200.turns, baselineTurns: r200.baselineTurns })}`);
+    }
+    const detectorOk = Number.isFinite(r200.plantedMultiplier) && r200.plantedMultiplier >= RENDER_200_PLANTED_MIN;
+    const verdict = !detectorOk ? 'unmeasured' : r200.ratio > budget ? 'slow' : 'ok';
+    const note =
+      verdict === 'unmeasured'
+        ? `render-200 not judged: the planted 2x slowdown read only ${r200.plantedMultiplier}x normal (PC too busy)`
+        : `render-200 ${r200.ratio}x (${r200.renderMs} ms against ${r200.baselineMs} ms on ${baseShell.source}, line ${budget}x)`;
+    const res = {
+      ok: true,
+      verdict,
+      ratio: r200.ratio,
+      renderMs: r200.renderMs,
+      baselineMs: r200.baselineMs,
+      budget,
+      plantedMultiplier: r200.plantedMultiplier,
+      combined: Boolean(r200.combined),
+      baseline: baseShell.source,
+      candidateShellVer: readShellVersion(rootDir),
+      note
+    };
+    writeResult(res);
+    console.log(`[render-200 after release] ${verdict}: ${note}`);
+    return res;
+  } catch (err) {
+    const res = stopped
+      ? { ok: false, verdict: 'unmeasured', stopped: true, error: 'stopped: the PC got busy' }
+      : { ok: false, verdict: 'unmeasured', error: String((err && err.message) || err).slice(0, 400) };
+    writeResult(res);
+    console.error(`[render-200 after release] ${stopped ? 'stopped: the PC got busy' : `could not run: ${res.error}`}`);
+    return res;
+  } finally {
+    if (stopTimer) clearInterval(stopTimer);
+    if (pageTarget) await pageTarget.close().catch(() => {});
+    if (baseSrv) await closeHttpServer(baseSrv);
+    if (baseShell) baseShell.cleanup();
+    if (srv) await closeHttpServer(srv);
+    if (gateBrowser) await gateBrowser.close();
+  }
+}
+
 module.exports = {
   runExperienceGate,
+  runRender200Check,
+  measureRender200Combined,
+  RENDER_200_GROSS_BUDGET,
+  RENDER_200_PLANTED_MIN,
   buildWorkbenchFixture,
   startStaticServer,
   seedAndLoadPage,
@@ -3909,7 +4056,15 @@ module.exports = {
   RENDER_200_RATIO_BUDGET
 };
 
-if (require.main === module) {
+if (require.main === module && process.argv.includes('--render-200-only')) {
+  runRender200Check({ fromCli: true }).then(
+    (res) => process.exit(res && res.ok ? (res.verdict === 'ok' ? 0 : res.verdict === 'slow' ? 3 : 2) : res && res.stopped ? 4 : 2),
+    (err) => {
+      console.error('[render-200 after release] failed:', err && err.stack ? err.stack : err);
+      process.exit(2);
+    }
+  );
+} else if (require.main === module) {
   runExperienceGate({ fromCli: true }).catch((err) => {
     console.error('[FAIL] Experience gate:', err && err.stack ? err.stack : err);
     process.exit(1);
