@@ -8758,6 +8758,7 @@
           renderHomePaneIfActive: () => S.renderHomePaneIfActive?.(),
           getThreadsCache: () => S.threadsCache,
           fetchThreadDetail: (tid, prov, opts) => S.fetchThreadDetail?.(tid, prov, opts),
+          getLiveStreams: () => S.liveStreamsByThreadId,
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),

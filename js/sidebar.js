@@ -85,6 +85,27 @@
     return n > 0 && n < 1e12 ? n * 1000 : n;
   };
 
+  // Newest time among the last 8 cached messages; each field is judged on its own, so one stamp too far ahead does
+  // not hide a good one on the same message.
+  function newestCachedActivityMs(td, nowMs = Date.now()) {
+    const msgs = Array.isArray(td?.messages) ? td.messages : [];
+    let newest = 0;
+    for (let i = msgs.length - 1; i >= 0 && i >= msgs.length - 8; i -= 1) {
+      const m = msgs[i];
+      if (!m || typeof m !== 'object') continue;
+      for (const v of [m.createdAt, m.at, m.optimisticAt]) {
+        const t = toActivityMs(v);
+        if (t > newest && t <= nowMs + ROWLESS_TAB_FUTURE_SLACK_MS) newest = t;
+      }
+    }
+    return newest;
+  }
+
+  function hasRecentCachedActivity(td, nowMs = Date.now()) {
+    const newest = newestCachedActivityMs(td, nowMs);
+    return newest > 0 && nowMs - newest < ROWLESS_TAB_KEEP_MS;
+  }
+
   function isRowlessTabLive(id) {
     const clean = String(id || '').trim();
     if (!clean || clean.startsWith('draft-new-')) return false;
@@ -93,15 +114,7 @@
     const nowMs = Date.now();
     const live = S.liveStreamsByThreadId?.get(clean);
     if (live && live.status === 'working' && nowMs - Number(live.receivedAt || 0) < 45000) return true;
-    const msgs = Array.isArray(td.messages) ? td.messages : [];
-    let newest = 0;
-    for (let i = msgs.length - 1; i >= 0 && i >= msgs.length - 8; i -= 1) {
-      const m = msgs[i];
-      if (!m || typeof m !== 'object') continue;
-      const t = Math.max(toActivityMs(m.createdAt), toActivityMs(m.at), toActivityMs(m.optimisticAt));
-      if (t > newest && t <= nowMs + ROWLESS_TAB_FUTURE_SLACK_MS) newest = t;
-    }
-    return newest > 0 && nowMs - newest < ROWLESS_TAB_KEEP_MS;
+    return hasRecentCachedActivity(td, nowMs);
   }
 
   function isEditorTabProtectedFromEviction(id, rowById = null) {
@@ -2744,7 +2757,7 @@
     const victims = curTabs.filter((id) => {
       if (!id || id === '__new__' || id === curActive) return false;
       // A just-sent session (still on its draft id, or not on the PC's list yet) is not an idle read tab.
-      if (String(id).startsWith('draft-new-')) return !S.threadsCache[id];
+      if (String(id).startsWith('draft-new-')) return !hasRecentCachedActivity(S.threadsCache[id]);
       const r = rowById.get(id);
       if (!r) return !isRowlessTabLive(id);
       if (S.isRowPinned(r) || isRowActivelyWorkedOn(r) || isRowNeedsInputInGroup(r) || r.unread) {
@@ -6912,7 +6925,15 @@
         }
       }
     }
-    ensureEditorTabOpen(cleanReal);
+    // vNEXT: a sent session whose tab the owner closed before its real id arrived stays closed under the real id
+    // (a rowless live tab is now kept, so reopening it here would bring back a tab the owner closed).
+    syncClosedEditorTabIds();
+    if (draftId && draftId !== cleanReal && closedEditorTabIds.has(draftId)) {
+      closedEditorTabIds.add(cleanReal);
+      persistClosedEditorTabIds();
+    } else {
+      ensureEditorTabOpen(cleanReal);
+    }
     if (draftId && draftId !== cleanReal) {
       S.replaceSplitPaneThreadId?.(draftId, cleanReal);
     }

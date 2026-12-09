@@ -21200,9 +21200,75 @@ async function main() {
           for (const id of rowlessIds53) delete cache53[id];
           t53.renderAll();
           await sleep(60);
+          // Second set (kept apart so the 12-tab cap stays out of it): stamps in seconds, a PC stamp two hours ahead
+          // beside a good local one on the same message, and a reply streaming now or a minute ago.
+          const secs53 = (ms) => Math.floor(ms / 1000);
+          const nowMs53b = Date.now();
+          cache53['p53-secs-recent'] = { id: 'p53-secs-recent', title: 'Seconds recent', provider: 'antigravity', messages: [{ id: 'sr-u1', role: 'user', at: secs53(nowMs53b - 10 * 60000), text: 'x' }] };
+          cache53['p53-secs-old'] = { id: 'p53-secs-old', title: 'Seconds old', provider: 'antigravity', messages: [{ id: 'so-u1', role: 'user', at: secs53(nowMs53b - 2 * 86400000), text: 'x' }] };
+          cache53['p53-skew'] = { id: 'p53-skew', title: 'Clock ahead', provider: 'antigravity', messages: [{ id: 'sk-u1', role: 'user', createdAt: new Date(nowMs53b + 2 * 3600000).toISOString(), optimisticAt: nowMs53b - 60000, text: 'x' }] };
+          cache53['p53-stream'] = thrAt53('p53-stream', nowMs53b - 2 * 86400000);
+          cache53['p53-stream-old'] = thrAt53('p53-stream-old', nowMs53b - 2 * 86400000);
+          const streams53 = t53.getLiveStreams();
+          streams53.set('p53-stream', { status: 'working', receivedAt: nowMs53b - 5000 });
+          streams53.set('p53-stream-old', { status: 'working', receivedAt: nowMs53b - 60000 });
+          const rowlessIds53b = ['p53-secs-recent', 'p53-secs-old', 'p53-skew', 'p53-stream', 'p53-stream-old'];
+          prefs53.openEditorTabs.push(...rowlessIds53b);
+          t53.renderAll();
+          await sleep(60);
+          out.rowlessMixedB = rowlessIds53b.filter((id) => Boolean(tab(id)));
+          streams53.delete('p53-stream');
+          streams53.delete('p53-stream-old');
+          for (const id of rowlessIds53b) delete cache53[id];
+          t53.renderAll();
+          await sleep(60);
+          // The 12-tab trim passes over a live rowless tab and takes idle read tabs instead (A unread, B open).
+          rowA53.unread = true;
+          cache53['p53-fresh2'] = thrAt53('p53-fresh2', Date.now());
+          // 14 tabs: fresh2 (live rowless), A (unread), B (open), the sent session (live) and 10 idle read rows.
+          const idle53 = Array.from({ length: 10 }, (_, i) => 'p53-idle-' + (i + 1));
+          for (const id of idle53) st53.rows.push({ id, title: 'Idle ' + id, provider: 'antigravity', folder: 'theo', status: 'completed', at: Date.now() - 3600000 });
+          prefs53.openEditorTabs = ['p53-fresh2', 'p53-a', 'p53-b', 'p53-new-real', ...idle53];
+          t53.renderAll();
+          await sleep(60);
+          out.trim53 = {
+            fresh2: Boolean(tab('p53-fresh2')),
+            idleEvicted: idle53.filter((id) => !prefs53.openEditorTabs.includes(id)),
+            count: prefs53.openEditorTabs.length
+          };
+          st53.rows = st53.rows.filter((r) => !idle53.includes(r.id));
+          prefs53.openEditorTabs = prefs53.openEditorTabs.filter((id) => !idle53.includes(id) && id !== 'p53-fresh2');
+          delete cache53['p53-fresh2'];
+          delete rowA53.unread;
+          t53.renderAll();
+          await sleep(60);
           document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
+          // A sent session whose tab is closed before its real id arrives stays closed, also once its row arrives.
+          document.getElementById('rail-new-agy')?.click();
+          await sleep(60);
+          typeIn('Closed before its id arrived');
+          submit();
+          await sleep(120);
+          const draftKey2 = String(hook.boundKey() || '');
+          out.closedDraftStart = draftKey2.startsWith('draft-new-') && Boolean(tab(draftKey2));
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="' + draftKey2 + '"]')?.click();
+          await sleep(60);
+          hook.bindDraftToReal(draftKey2, 'p53-closed-real');
+          t53.renderAll();
+          await sleep(60);
+          const closedRealState = () => ({ shown: Boolean(tab('p53-closed-real')), saved: prefs53.openEditorTabs.includes('p53-closed-real') });
+          out.closedDraftBound = closedRealState();
+          st53.rows.push({ id: 'p53-closed-real', title: 'Closed before its id arrived', provider: 'antigravity', folder: 'theo', status: 'working', at: Date.now() });
+          t53.renderAll();
+          await sleep(60);
+          out.closedDraftRow = closedRealState();
+          st53.rows = st53.rows.filter((r) => r.id !== 'p53-closed-real');
+          t53.renderAll();
+          await sleep(60);
+          tab('p53-b')?.click();
+          await sleep(60);
           return out;
         })()`);
 
@@ -21272,6 +21338,19 @@ async function main() {
           `#53 only a rowless tab with a message in the last 30 minutes may stay: ${JSON.stringify(flow53.rowlessMixed)}`
         );
         assert.strictEqual(flow53.freshArchivedGone, true, '#53 a kept rowless tab must go once its row arrives archived');
+        assert.deepStrictEqual(
+          flow53.rowlessMixedB,
+          ['p53-secs-recent', 'p53-skew', 'p53-stream'],
+          `#53 seconds stamps, a good stamp beside one too far ahead, and a reply streaming now keep a rowless tab; a stream silent for a minute does not: ${JSON.stringify(flow53.rowlessMixedB)}`
+        );
+        assert.deepStrictEqual(
+          flow53.trim53,
+          { fresh2: true, idleEvicted: ['p53-idle-1', 'p53-idle-2'], count: 12 },
+          `#53 the 12-tab trim must pass over a live rowless tab: ${JSON.stringify(flow53.trim53)}`
+        );
+        assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
+        assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);
+        assert.deepStrictEqual(flow53.closedDraftRow, { shown: false, saved: false }, `#53 ...also once its row arrives: ${JSON.stringify(flow53.closedDraftRow)}`);
         assert.deepStrictEqual(
           flow53.rowlessClosed,
           { present: false, active: false, bActive: true },
