@@ -5625,13 +5625,15 @@
           : '';
         menuEl.innerHTML = rowsHtml + reopenRow;
         const rect = tabsOverflowBtn.getBoundingClientRect();
+        // v155.38.3: with no tab cap the list can be taller than the window. It opens just below the button and scrolls
+        // within the space left there (css: --tab-menu-max-h on the tab-row menu only), so it never covers the title
+        // bar, the phone's status bar or the tab strip, and the open tab is scrolled into view.
+        menuEl.style.setProperty('--tab-menu-max-h', `${Math.max(120, Math.floor(window.innerHeight - rect.bottom - 12))}px`);
         menuEl.hidden = false;
         const mRect = menuEl.getBoundingClientRect();
         const mW = mRect.width || 240;
         menuEl.style.left = `${Math.max(8, Math.min(rect.right - mW, window.innerWidth - mW - 8))}px`;
-        // v155.38.3: with no tab cap the list can be taller than the window; the menu scrolls (css: tab-row max-height),
-        // never starts above the top, and shows the open tab.
-        menuEl.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - (mRect.height || 200) - 8))}px`;
+        menuEl.style.top = `${Math.max(0, rect.bottom + 4)}px`;
         menuEl.scrollTop = 0;
         menuEl.querySelector('.ctx-menu-tab-row.active')?.scrollIntoView({ block: 'nearest' });
       }

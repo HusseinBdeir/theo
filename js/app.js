@@ -537,7 +537,7 @@
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
   // v155.38.3: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
-  // the oldest go first and the selected tab always stays.
+  // the leftmost tabs in the strip go first (strip order, which drag and drop sets) and the selected tab always stays.
   const BOOT_TAB_STORE_CAP = 200;
   if (rawOpenEditorTabs.length > BOOT_TAB_STORE_CAP) {
     const keepSel = bootSelTid && rawOpenEditorTabs.includes(bootSelTid);
