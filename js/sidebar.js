@@ -71,7 +71,7 @@
     return false;
   }
 
-  // vNEXT: a tab whose session is missing from the PC's list keeps its place only while that session is live: a reply
+  // v155.36.3: a tab whose session is missing from the PC's list keeps its place only while that session is live: a reply
   // streaming now, or a message in the last 30 minutes. A session just sent has its real id before its row arrives.
   // An archived session the list left out (the cloud copy carries only 20 archived rows) has been idle for a day
   // before the PC archives it, so its tab still goes; so does a tab idle for 30 minutes while a list comes back short.
@@ -356,7 +356,7 @@
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
         if (r) return !r.archived;
-        // vNEXT: a live session missing from the PC's list keeps its tab (isRowlessTabLive); keeping only the selected
+        // v155.36.3: a live session missing from the PC's list keeps its tab (isRowlessTabLive); keeping only the selected
         // one closed a just-sent session's tab as soon as another tab was clicked.
         if (isRowlessTabLive(id)) return true;
         return Boolean(id === S.prefs.selectedThreadId && isRealCachedThread(S.threadsCache[id]));
@@ -6925,7 +6925,7 @@
         }
       }
     }
-    // vNEXT: a sent session whose tab the owner closed before its real id arrived stays closed under the real id
+    // v155.36.3: a sent session whose tab the owner closed before its real id arrived stays closed under the real id
     // (a rowless live tab is now kept, so reopening it here would bring back a tab the owner closed).
     syncClosedEditorTabIds();
     if (draftId && draftId !== cleanReal && closedEditorTabIds.has(draftId)) {

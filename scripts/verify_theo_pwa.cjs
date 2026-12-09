@@ -21132,7 +21132,7 @@ async function main() {
             stored: store()['p53-new-real']?.text || '',
             oldGone: !store()[draftKey]
           };
-          // 9. vNEXT (owner: "even this session closed and i had to search for it in the sidebar"): the sent session
+          // 9. v155.36.3 (owner: "even this session closed and i had to search for it in the sidebar"): the sent session
           // gets its real id before the PC's list has its row. Clicking another tab must not close its tab.
           hook.bindDraftToReal(draftKey, 'p53-new-real');
           await sleep(60);
