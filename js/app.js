@@ -5439,22 +5439,7 @@
         e.stopPropagation();
         const accountId = acctSwitchBtn.dataset.accountSwitch;
         const provider = acctSwitchBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
-        const provList = appState?.providers?.[provider]?.accounts;
-        if (Array.isArray(provList)) {
-          S.markAccountSwitchOptimistic?.(provider, accountId);
-          for (const item of provList) item.active = item.id === accountId;
-          S.persistCache();
-          S.renderPulseView();
-          S.renderIdeSidebar();
-        }
-        await S.dispatchRemoteCommand({
-          type: 'sessionAction',
-          action: 'accountSwitch',
-          subAction: 'accountSwitch',
-          accountId,
-          provider
-        });
-        showToast(`⇄ Switched active ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} account`);
+        await S.switchAccountFromUi({ provider, accountId });
         return;
       }
 
@@ -5528,22 +5513,7 @@
           return;
         }
         if (act === 'switch' && accountId) {
-          const provList = appState?.providers?.[provider]?.accounts;
-          if (Array.isArray(provList)) {
-            S.markAccountSwitchOptimistic?.(provider, accountId);
-            for (const item of provList) item.active = item.id === accountId;
-            S.persistCache();
-            S.renderPulseView();
-            S.renderIdeSidebar();
-          }
-          await S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'accountSwitch',
-            subAction: 'accountSwitch',
-            accountId,
-            provider
-          });
-          showToast(`⇄ Switched active ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} account`);
+          await S.switchAccountFromUi({ provider, accountId });
         } else if (act === 'new-session' && accountId) {
           const curGrp = S.resolveCurrentActiveSessionGroupId();
           S.dispatchRemoteCommand({
@@ -5603,32 +5573,7 @@
             : `Disconnect ${email} from THEO? Your other connected accounts will remain signed in.`
         );
         if (!okConfirm) return;
-        if (Array.isArray(provList)) {
-          appState.providers[provider].accounts = provList.filter((x) => x && x.id !== accountId);
-          if (appState.providers[provider].accounts.length === 0) {
-            appState.providers[provider].accounts = [
-              {
-                id: `${provider}:default`,
-                provider,
-                active: false,
-                account: { available: false, signedOut: true, email: '', name: provLabel, plan: '' },
-                usage: null
-              }
-            ];
-          }
-          S.persistCache();
-          S.renderPulseView();
-          S.renderIdeSidebar();
-        }
-        await S.dispatchRemoteCommand({
-          type: 'sessionAction',
-          action: 'accountRemove',
-          subAction: 'accountRemove',
-          accountId,
-          provider,
-          confirm: false
-        });
-        showToast(`${signedInCount <= 1 ? 'Signed out' : 'Disconnected'} ${email}`);
+        await S.removeAccountFromUi({ provider, accountId, email, signedInCount });
         return;
       }
 
@@ -8236,7 +8181,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.31.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.31.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8681,6 +8626,17 @@
             resolveBestOpusPoolRoute: S.resolveBestOpusPoolRoute,
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,
+            switchAccountFromUi: S.switchAccountFromUi,
+            removeAccountFromUi: S.removeAccountFromUi,
+            withMockRemoteDispatchForTest: async (fn, impl) => {
+              const orig = S.dispatchRemoteCommand;
+              S.dispatchRemoteCommand = impl;
+              try {
+                return await fn();
+              } finally {
+                S.dispatchRemoteCommand = orig;
+              }
+            },
             setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog,
             getNewDraftModelOverride: () => S.newDraftModelOverride || null, probeStandbyAccountQuota: S.probeStandbyAccountQuota, isAccountQuotaProbing: S.isAccountQuotaProbing,
             getPrefs: () => S.prefs

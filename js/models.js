@@ -2683,6 +2683,7 @@
 
     for (const r of rows) {
       if (!matchesTargetDevice(r)) continue;
+      if (Boolean(r.limitWait) || Boolean(r.quotaLimitStopped) || r.dot === 'limit') continue;
       const sid = String(r.id || r.sessionId || '').trim();
       if (!sid) continue;
       const activeRun =
@@ -2693,7 +2694,7 @@
       else agySet.add(sid);
     }
     for (const run of directRuns) {
-      if (!run || run.done || run.finished) continue;
+      if (!run || run.done || run.finished || run.quotaLimitStopped) continue;
       const devId = String(run.deviceId || '').trim();
       if (devId && offlineIds.has(devId)) continue;
       if (effectiveDeviceId && devId && devId !== effectiveDeviceId) continue;
@@ -3753,47 +3754,170 @@
     }
   }
 
-  function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
+  function rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId) {
+    const curList = S.appState?.providers?.[cleanProv]?.accounts;
+    if (Array.isArray(curList) && prevActiveId && curList.some((x) => x && x.id === prevActiveId)) {
+      for (const item of curList) {
+        if (item) item.active = item.id === prevActiveId;
+      }
+    }
+    if (/*parity:model_picker_catalog*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
+      optimisticSwitchedAgyAcctId = '';
+    }
+    S.persistCache?.();
+    S.renderPulseView?.();
+    S.renderIdeSidebar?.();
+    S.renderAccountDetailsModal?.();
+    refreshOpenPickerAndRecommendUi();
+  }
+
+  function rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx) {
+    const provObj = S.appState?.providers?.[cleanProv];
+    if (provObj && Array.isArray(provObj.accounts) && victimSnapshot) {
+      provObj.accounts = provObj.accounts.filter((x) => x && x.id !== `${cleanProv}:default`);
+      if (!provObj.accounts.some((x) => x && x.id === cleanAcctId)) {
+        const at = Math.max(0, Math.min(Number(victimIdx || 0), provObj.accounts.length));
+        provObj.accounts.splice(at, 0, victimSnapshot);
+      }
+    }
+    S.persistCache?.();
+    S.renderPulseView?.();
+    S.renderIdeSidebar?.();
+    S.renderAccountDetailsModal?.();
+    refreshOpenPickerAndRecommendUi();
+  }
+
+  async function switchAccountFromUi({ provider, accountId, targetDeviceId = '', force = false } = {}) {
     const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
     const cleanAcctId = String(accountId || '').trim();
-    if (!cleanAcctId) return false;
-    const provList = S.appState?.providers?.[cleanProv]?.accounts;
-    const prevActiveId = Array.isArray(provList) ? (provList.find((item) => item && item.active)?.id || '') : '';
-    if (Array.isArray(provList) && provList.some((item) => item && item.id === cleanAcctId)) {
+    if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
+    const provObj = S.appState?.providers?.[cleanProv];
+    const prevActiveId = Array.isArray(provObj?.accounts)
+      ? provObj.accounts.find((x) => x && x.active)?.id || ''
+      : '';
+    if (Array.isArray(provObj?.accounts)) {
       markAccountSwitchOptimistic(cleanProv, cleanAcctId);
-      for (const item of provList) {
-        if (!item) continue;
-        item.active = item.id === cleanAcctId;
+      for (const item of provObj.accounts) {
+        if (item) item.active = item.id === cleanAcctId;
       }
       S.persistCache?.();
       S.renderPulseView?.();
       S.renderIdeSidebar?.();
+      S.renderAccountDetailsModal?.();
     }
     const resolvedDev = String(targetDeviceId || resolveAccountHostDeviceId()).trim();
-    S.dispatchRemoteCommand?.({
-      type: 'sessionAction',
-      action: 'accountSwitch',
-      subAction: 'accountSwitch',
-      accountId: cleanAcctId,
-      provider: cleanProv,
-      ...(resolvedDev ? { targetDeviceId: resolvedDev } : {})
-    })
-      ?.then?.((swRes) => {
-        if (swRes && (swRes.ok === false || swRes.out?.ok === false) && Array.isArray(provList) && prevActiveId) {
-          if (/*parity:model_picker_catalog*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
-            optimisticSwitchedAgyAcctId = '';
-          }
-          for (const item of provList) {
-            if (!item) continue;
-            item.active = item.id === prevActiveId;
-          }
-          S.persistCache?.();
-          S.renderPulseView?.();
-          S.renderIdeSidebar?.();
-          refreshOpenPickerAndRecommendUi();
+    let rawRes = null;
+    try {
+      rawRes = await S.dispatchRemoteCommand?.({
+        type: 'sessionAction',
+        action: 'accountSwitch',
+        subAction: 'accountSwitch',
+        accountId: cleanAcctId,
+        provider: cleanProv,
+        liveOnly: true,
+        ...(resolvedDev ? { targetDeviceId: resolvedDev } : {}),
+        ...(force ? { force: true } : {})
+      });
+    } catch (err) {
+      rawRes = { ok: false, error: String(err?.message || err || 'Account switch failed') };
+    }
+    const innerRes = rawRes?.out && typeof rawRes.out === 'object' ? rawRes.out : rawRes;
+    const asyncQueuedOrCloud =
+      rawRes?.mode === 'queued' ||
+      rawRes?.mode === 'cloud' ||
+      innerRes?.mode === 'queued' ||
+      innerRes?.mode === 'cloud';
+    const failed = !rawRes || rawRes.ok === false || innerRes?.ok === false || asyncQueuedOrCloud;
+    if (failed) {
+      rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId);
+      const errMsg = asyncQueuedOrCloud
+        ? 'Host is offline; connect to switch active accounts.'
+        : String(innerRes?.error || rawRes?.error || 'Account switch failed');
+      if (innerRes?.busy && !force && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (window.confirm(`${errMsg}\n\nSwitch account anyway?`)) {
+          return await switchAccountFromUi({
+            provider: cleanProv,
+            accountId: cleanAcctId,
+            targetDeviceId: resolvedDev,
+            force: true
+          });
         }
-      })
-      ?.catch?.(() => {});
+      }
+      S.showToast?.(errMsg);
+      return { ...(innerRes || rawRes || {}), ok: false, error: errMsg };
+    }
+    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : 'Antigravity';
+    S.showToast?.(`Switched active ${provLabel} account`);
+    return innerRes || rawRes || { ok: true };
+  }
+
+  async function removeAccountFromUi({ provider, accountId, email = '', signedInCount = 2 } = {}) {
+    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanAcctId = String(accountId || '').trim();
+    if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
+    const provObj = S.appState?.providers?.[cleanProv];
+    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : 'Antigravity';
+    const victimIdx = Array.isArray(provObj?.accounts)
+      ? provObj.accounts.findIndex((x) => x && x.id === cleanAcctId)
+      : -1;
+    const victimSnapshot =
+      victimIdx >= 0 ? JSON.parse(JSON.stringify(provObj.accounts[victimIdx])) : null;
+    if (provObj && Array.isArray(provObj.accounts)) {
+      provObj.accounts = provObj.accounts.filter((x) => x && x.id !== cleanAcctId);
+      if (provObj.accounts.length === 0) {
+        provObj.accounts = [
+          {
+            id: `${cleanProv}:default`,
+            provider: cleanProv,
+            active: false,
+            account: { available: false, signedOut: true, email: '', name: provLabel, plan: '' },
+            usage: null
+          }
+        ];
+      }
+      S.persistCache?.();
+      S.renderPulseView?.();
+      S.renderIdeSidebar?.();
+      S.renderAccountDetailsModal?.();
+    }
+    let rawRes = null;
+    try {
+      rawRes = await S.dispatchRemoteCommand?.({
+        type: 'sessionAction',
+        action: 'accountRemove',
+        subAction: 'accountRemove',
+        accountId: cleanAcctId,
+        provider: cleanProv,
+        liveOnly: true,
+        confirm: false
+      });
+    } catch (err) {
+      rawRes = { ok: false, error: String(err?.message || err || 'Could not remove account') };
+    }
+    const innerRes = rawRes?.out && typeof rawRes.out === 'object' ? rawRes.out : rawRes;
+    const asyncQueuedOrCloud =
+      rawRes?.mode === 'queued' ||
+      rawRes?.mode === 'cloud' ||
+      innerRes?.mode === 'queued' ||
+      innerRes?.mode === 'cloud';
+    const failed = !rawRes || rawRes.ok === false || innerRes?.ok === false || asyncQueuedOrCloud;
+    if (failed) {
+      rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx);
+      const errMsg = asyncQueuedOrCloud
+        ? 'Host is offline; connect to remove an account.'
+        : String(innerRes?.error || rawRes?.error || 'Could not remove account');
+      S.showToast?.(errMsg);
+      return { ...(innerRes || rawRes || {}), ok: false, error: errMsg };
+    }
+    S.showToast?.(`${signedInCount <= 1 ? 'Signed out' : 'Disconnected'} ${email || cleanAcctId}`);
+    return innerRes || rawRes || { ok: true };
+  }
+
+  function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
+    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanAcctId = String(accountId || '').trim();
+    if (!cleanAcctId) return false;
+    switchAccountFromUi({ provider: cleanProv, accountId: cleanAcctId, targetDeviceId }).catch?.(() => {});
     return true;
   }
 
@@ -4192,13 +4316,15 @@
     positionModelPickerPopover,
     probeStandbyAccountQuota,
     recommendAccountAndModel,
+    removeAccountFromUi,
     renderModelPickerPopover,
     renderModelPickerRecommendation,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     resolveScopedModelEntry,
     scoreRegisteredAccountPools,
-    setSessionModelConfig
+    setSessionModelConfig,
+    switchAccountFromUi
   });
   Object.defineProperties(S, {
     lastModelAnchorEl: { get: () => lastModelAnchorEl, set: (v) => { lastModelAnchorEl = v; }, enumerable: true, configurable: true },

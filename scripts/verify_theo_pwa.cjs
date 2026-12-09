@@ -19263,6 +19263,19 @@ async function main() {
             at: now - 1000
           });
           const busyCheckWithOtherCompDev = api.inspectHostBusySessions();
+          st.rows.push({
+            id: 'p49-limit-wait-cl',
+            provider: 'claude',
+            title: 'Quota Wait Claude Session',
+            status: 'working',
+            dot: 'limit',
+            quotaLimitStopped: true,
+            limitWait: { since: now - 5000, until: now + 3600000, label: 'Weekly (7 day)', why: 'at_limit' },
+            deviceId: 'host-49',
+            open: true,
+            at: now - 1000
+          });
+          const busyCheckWithQuotaAndReal = api.inspectHostBusySessions();
           const scoredBusy = api.scoreRegisteredAccountPools('/plan VAT FIFO migration ledger architecture', { isNewDraft: true });
           const standbyBusyCand = scoredBusy.candidates.find((c) => c.accountId === 'claude:standby-claude@example.com');
           // (a) Exhausted active Claude (6%) + busy Claude row + healthy Claude standby (88%) vs healthy AGY 3P (20%) -> routes to antigravity
@@ -19272,7 +19285,23 @@ async function main() {
           window.__theoLastQuarantinedCmd = null;
           const stagedApplyRes = standbyBusyCand ? api.applyModelRecommendation(standbyBusyCand) : null;
           const cmdOnStaged = window.__theoLastQuarantinedCmd;
-          st.rows = st.rows.filter((r) => r.id !== 'p49-busy-cl');
+          st.rows = st.rows.filter((r) => r.id !== 'p49-busy-cl' && r.id !== 'p49-limit-wait-cl');
+          const busyCheckOnlyQuotaWait = (() => {
+            st.rows.push({
+              id: 'p49-limit-wait-only',
+              provider: 'claude',
+              title: 'Quota Wait Only Claude Session',
+              status: 'working',
+              quotaLimitStopped: true,
+              limitWait: { since: now - 5000, until: now + 3600000, label: 'Weekly (7 day)', why: 'at_limit' },
+              deviceId: 'host-49',
+              open: true,
+              at: now - 1000
+            });
+            const out = api.inspectHostBusySessions();
+            st.rows = st.rows.filter((r) => r.id !== 'p49-limit-wait-only');
+            return out;
+          })();
           api.getPrefs().composerTargetDevice = savedCompDev;
 
           // (d) Unprobed standby must NOT beat known 35%-free active account
@@ -19422,6 +19451,8 @@ async function main() {
             recMidFailover: { suggestNewSession: recMidFailover.suggestNewSession, shouldHint: recMidFailover.shouldHintInComposer, hintReason: recMidFailover.hintReason },
             recActive15VsUnprobed20xAcct: recActive15VsUnprobed20x.recommended?.accountId,
             busyCheckWithOtherCompDev,
+            busyCheckWithQuotaAndReal,
+            busyCheckOnlyQuotaWait,
             standbyBusyCand: standbyBusyCand ? { switchBlockedByBusy: standbyBusyCand.switchBlockedByBusy, switchMode: standbyBusyCand.switchMode } : null,
             busyOpusRoute,
             stagedApplyRes,
@@ -19508,6 +19539,102 @@ async function main() {
         assert.strictEqual(res49.blockedStandby95Apply?.switchedAccountImmediately, false, '#49: applyModelRecommendation must refuse switching to standby at 95% 5hr');
         assert.strictEqual(res49.blockedStandby95Apply?.stagedAccountId, '', '#49: blocked standby must not stage blocked accountId');
         assert.strictEqual(res49.cmdOnBlockedStandby95, null, '#49: blocked standby must not dispatch accountSwitch');
+        assert.strictEqual(
+          res49.busyCheckWithQuotaAndReal.claudeBusyIds.includes('p49-limit-wait-cl'),
+          false,
+          '#49: inspectHostBusySessions must ignore quota-stalled limitWait rows'
+        );
+        assert.strictEqual(
+          res49.busyCheckOnlyQuotaWait.claudeSwitchBlocked,
+          false,
+          '#49: only quota-stalled Claude sessions must NOT block switching'
+        );
+
+        const uiRollback49 = await evalJs(`(async () => {
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const st = window.__theoTestWs.getState();
+          const clAccts = st.providers.claude.accounts;
+          const origActiveId = clAccts.find((a) => a.active)?.id || '';
+          const targetId = clAccts.find((a) => !a.active)?.id || '';
+          let swRes = null;
+          let activeAfterFailedSwitch = '';
+          let rmRes = null;
+          let countAfterFailedRemove = 0;
+          await api.withMockRemoteDispatchForTest(async () => {
+            swRes = await api.switchAccountFromUi({ provider: 'claude', accountId: targetId });
+            activeAfterFailedSwitch = (window.__theoTestWs.getState().providers.claude.accounts.find((a) => a.active)?.id) || '';
+            rmRes = await api.removeAccountFromUi({ provider: 'claude', accountId: origActiveId, email: 'orig@example.com', signedInCount: clAccts.length });
+            countAfterFailedRemove = window.__theoTestWs.getState().providers.claude.accounts.length;
+          }, async () => ({ ok: false, error: 'Simulated switch failure' }));
+
+          // Test queued/cloud rejection (must treat mode:'queued' as failure and roll back)
+          let queuedRes = null;
+          let activeAfterQueued = '';
+          await api.withMockRemoteDispatchForTest(async () => {
+            queuedRes = await api.switchAccountFromUi({ provider: 'claude', accountId: targetId });
+            activeAfterQueued = (window.__theoTestWs.getState().providers.claude.accounts.find((a) => a.active)?.id) || '';
+          }, async () => ({ ok: true, mode: 'queued' }));
+
+          // Test busy: true + window.confirm false -> roll back; true -> re-dispatch with force: true
+          const origConfirm = window.confirm;
+          let activeAfterBusyDecline = '';
+          let busyConfirmRes = null;
+          let activeAfterBusyForce = '';
+          let dispatchedForceCmd = null;
+          try {
+            window.confirm = () => false;
+            await api.withMockRemoteDispatchForTest(async () => {
+              await api.switchAccountFromUi({ provider: 'claude', accountId: targetId });
+              activeAfterBusyDecline = (window.__theoTestWs.getState().providers.claude.accounts.find((a) => a.active)?.id) || '';
+            }, async () => ({ ok: false, busy: true, canForce: true, error: 'Claude session running' }));
+
+            window.confirm = () => true;
+            await api.withMockRemoteDispatchForTest(async () => {
+              busyConfirmRes = await api.switchAccountFromUi({ provider: 'claude', accountId: targetId });
+              activeAfterBusyForce = (window.__theoTestWs.getState().providers.claude.accounts.find((a) => a.active)?.id) || '';
+            }, async (cmd) => {
+              if (!cmd.force) return { ok: false, busy: true, canForce: true, error: 'Claude session running' };
+              dispatchedForceCmd = cmd;
+              return { ok: true, mode: 'local', out: { ok: true, accountId: targetId } };
+            });
+          } finally {
+            window.confirm = origConfirm;
+          }
+
+          return {
+            origActiveId,
+            targetId,
+            origCount: clAccts.length,
+            swOk: swRes?.ok,
+            activeAfterFailedSwitch,
+            rmOk: rmRes?.ok,
+            countAfterFailedRemove,
+            queuedOk: queuedRes?.ok,
+            activeAfterQueued,
+            activeAfterBusyDecline,
+            busyConfirmOk: busyConfirmRes?.ok,
+            dispatchedForceFlag: Boolean(dispatchedForceCmd?.force),
+            activeAfterBusyForce
+          };
+        })()`);
+        assert.strictEqual(uiRollback49.swOk, false, '#49: switchAccountFromUi must return failure');
+        assert.strictEqual(
+          uiRollback49.activeAfterFailedSwitch,
+          uiRollback49.origActiveId,
+          '#49: switchAccountFromUi must roll back optimistic active account on failure'
+        );
+        assert.strictEqual(uiRollback49.rmOk, false, '#49: removeAccountFromUi must return failure');
+        assert.strictEqual(
+          uiRollback49.countAfterFailedRemove,
+          uiRollback49.origCount,
+          '#49: removeAccountFromUi must roll back optimistic account removal on failure'
+        );
+        assert.strictEqual(uiRollback49.queuedOk, false, '#49: switchAccountFromUi must treat mode=queued as failure');
+        assert.strictEqual(uiRollback49.activeAfterQueued, uiRollback49.origActiveId);
+        assert.strictEqual(uiRollback49.activeAfterBusyDecline, uiRollback49.origActiveId, '#49: declining Switch Anyway must keep original account active');
+        assert.strictEqual(uiRollback49.busyConfirmOk, true, '#49: confirming Switch Anyway must succeed via force=true');
+        assert.strictEqual(uiRollback49.dispatchedForceFlag, true, '#49: Switch Anyway must dispatch force=true');
+        assert.strictEqual(uiRollback49.activeAfterBusyForce, uiRollback49.targetId);
 
         console.log('[PASS] Adversarial #49: v139 Phase 1 Deterministic Cross-Account & Prompt Scoring Engine verified');
       } finally {
