@@ -3658,6 +3658,7 @@ async function main() {
       const userCtxDetails = document.querySelector('#chat-stream details.user-ctx-chip');
       const userCtxCollapsedByDefault = Boolean(userCtxDetails && userCtxDetails.open === false);
       const userAttachChipText = document.querySelector('#chat-stream .user-attach-chip')?.textContent?.trim() || '';
+      const userAttachImgCap = document.querySelector('#chat-stream .user-attach-img[data-inline-img-src*="theo-uploads"]')?.getAttribute('data-inline-img-cap') || '';
 
       // Rich Markdown inside .vs-thought-step-text.md-rich
       const thoughtRichStrong = Boolean(document.querySelector('#chat-stream .vs-thought-step-text.md-rich strong'));
@@ -3718,6 +3719,7 @@ async function main() {
         hasCompactCmdPill,
         userCtxCollapsedByDefault,
         userAttachChipText,
+        userAttachImgCap,
         thoughtRichStrong,
         thoughtRichCode,
         liveClickOpenedTrace,
@@ -3742,7 +3744,8 @@ async function main() {
     assert.strictEqual(v63Verify.strippedBoilerplate, true, 'Checkpoint pill must strip "# Resuming from a compaction" boilerplate');
     assert.strictEqual(v63Verify.hasCompactCmdPill, true, '/compact user turn must render as .user-compact-cmd-pill');
     assert.strictEqual(v63Verify.userCtxCollapsedByDefault, true, '[LIVE WORKSTATION CONTEXT] must compact into a collapsed-by-default <details.user-ctx-chip>');
-    assert.ok(v63Verify.userAttachChipText.includes('Code-192516.png'), 'Attached workstation file must render as compact .user-attach-chip');
+    assert.ok(v63Verify.userAttachChipText.includes('Code-192516.png'), 'Attached workstation file must keep its name chip (fallback)');
+    assert.strictEqual(v63Verify.userAttachImgCap, 'Code-192516.png', 'An attached screenshot must render as a .user-attach-img thumbnail card');
     assert.strictEqual(v63Verify.thoughtRichStrong, true, 'Thought step text must render rich markdown <strong>');
     assert.strictEqual(v63Verify.thoughtRichCode, true, 'Thought step text must render rich markdown <code>');
     assert.strictEqual(v63Verify.liveClickOpenedTrace, true, 'Clicking .vs-live-activity-bar must expand thinking & tool steps and set .is-expanded');
@@ -14204,6 +14207,17 @@ async function main() {
       if (hubLookupKey) {
         assert.strictEqual(cloudThumbKey, hubLookupKey, 'PWA thumbId must match theo-hub computePreviewLookupKey 1:1');
       }
+      // Sent screenshots (~/.claude/theo-uploads) share one key across PCs and with theo-hub
+      const upA36 = 'C:\\Users\\HusseinBdeir\\.claude\\theo-uploads\\1-0-abcdef-shot.png';
+      const upB36 = 'C:\\Users\\hbdei\\.claude\\theo-uploads\\1-0-abcdef-shot.png';
+      const upKeys36 = await evalJs(`(() => {
+        const fn = window.__theoComputePreviewLookupKey;
+        return fn ? [fn(${JSON.stringify(upA36)}), fn(${JSON.stringify(upB36)})] : ['', ''];
+      })()`);
+      assert.ok(/^[0-9a-f]{64}$/.test(upKeys36[0]) && upKeys36[0] === upKeys36[1], 'theo-uploads thumbId must not depend on the PC user folder');
+      if (fs.existsSync(epPath)) {
+        assert.strictEqual(upKeys36[0], require(epPath).computePreviewLookupKey(upA36), 'theo-uploads thumbId must match theo-hub 1:1');
+      }
 
       const now36 = Date.now();
       const p36Payload = {
@@ -14222,7 +14236,18 @@ async function main() {
           provider: 'claude',
           title: 'Inline Preview Test',
           messages: [
-            { id: 'u36-1', role: 'user', text: 'Update modal layout' },
+            {
+              id: 'u36-1',
+              role: 'user',
+              text: [
+                'Update modal layout',
+                '',
+                '[Attached Files saved on workstation]:',
+                '- sent-shot.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470148-0-0b9bea-local_ok.png`',
+                '- sent-gone.png: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470190-1-6fd524-sent_gone.png`',
+                '- notes.pdf: `C:\\Users\\hbdei\\.claude\\theo-uploads\\1796838470200-2-a1b2c3-notes.pdf`'
+              ].join('\n')
+            },
             {
               id: 'a36-1',
               role: 'assistant',
@@ -14361,12 +14386,81 @@ async function main() {
         assert.strictEqual(r36.lbTitleAttr, false, 'Lightbox must have zero [title] attributes');
         assert.strictEqual(r36.lbClosed, true, 'Pressing Escape must close #md-img-lightbox');
 
+        // A screenshot the owner sent with a prompt (saved in ~/.claude/theo-uploads) is a thumbnail
+        // in the user bubble that opens full screen; a file the PC cannot hand over stays a name chip.
+        let user36Ready = false;
+        let user36Diag = null;
+        for (let i = 0; i < 60 && !user36Ready; i++) {
+          await new Promise((r) => setTimeout(r, 60));
+          user36Diag = await evalJs(`(() => {
+            const bubble = document.querySelector('#chat-stream .turn-bubble.user');
+            const cards = Array.from(bubble?.querySelectorAll('.user-attach-img') || []);
+            return {
+              cardCount: cards.length,
+              okResolved: (cards[0]?.querySelector('img.md-inline-img')?.complete && cards[0]?.dataset?.resolvedImgUrl) || '',
+              okSession: cards[0]?.getAttribute('data-inline-img-session') || '',
+              goneFailed: cards[1]?.dataset?.imgFailed || '',
+              goneChipShown: Boolean(cards[1]?.querySelector('.md-inline-img-fallback:not([hidden]) .user-attach-chip')),
+              goneBtnHidden: Boolean(cards[1]?.querySelector('[data-zoom-inline-img="1"]')?.hidden),
+              goneHeight: cards[1] ? cards[1].getBoundingClientRect().height : -1,
+              pdfChipHeight: bubble?.querySelector('.user-attach-strip > .user-attach-chip')?.getBoundingClientRect().height ?? -2,
+              plainChips: Array.from(bubble?.querySelectorAll('.user-attach-strip > .user-attach-chip') || []).map((c) => c.textContent.trim())
+            };
+          })()`).catch((e) => ({ evalErr: String(e) }));
+          user36Ready = Boolean(user36Diag && user36Diag.cardCount === 2 && user36Diag.okResolved && user36Diag.goneFailed === '1');
+        }
+        assert.strictEqual(user36Ready, true, `Sent screenshots must render as 2 thumbnail cards (1 loaded, 1 fallback): ${JSON.stringify(user36Diag)}`);
+        assert.strictEqual(user36Diag.okSession, 's36-img', 'Sent screenshot card must carry its session id');
+        assert.strictEqual(user36Diag.goneChipShown, true, 'A sent screenshot the PC cannot hand over must show its name chip');
+        assert.strictEqual(user36Diag.goneBtnHidden, true, 'A failed sent screenshot must hide its zoom button');
+        // The loaded thumbnail sits in the same row: chips beside it keep their own height.
+        assert.ok(
+          user36Diag.pdfChipHeight > 0 && user36Diag.pdfChipHeight < 40 && Math.abs(user36Diag.goneHeight - user36Diag.pdfChipHeight) <= 1,
+          `A failed sent screenshot must take a plain chip's space, unstretched (card ${user36Diag.goneHeight}px, chip ${user36Diag.pdfChipHeight}px)`
+        );
+        assert.deepStrictEqual(user36Diag.plainChips, ['notes.pdf'], 'A sent non-image file stays a plain name chip');
+        const r36User = await evalJs(`(async () => {
+          const card = document.querySelector('#chat-stream .turn-bubble.user .user-attach-img');
+          const img = card?.querySelector('img.md-inline-img');
+          const imgOk = Boolean(img && img.complete && !img.hidden);
+          const rect = card ? card.getBoundingClientRect() : null;
+          const hasTitleAttr = Boolean(document.querySelector('#chat-stream .user-attach-img[title], #chat-stream .user-attach-img [title]'));
+          card?.querySelector('[data-zoom-inline-img="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const lb = document.getElementById('md-img-lightbox');
+          const lbOpen = Boolean(lb);
+          const lbCap = (lb?.querySelector('.md-img-lightbox-cap')?.textContent || '').trim();
+          const lbSrc = lb?.querySelector('img.md-img-lightbox-img')?.getAttribute('src') || '';
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+          return {
+            imgOk,
+            width: rect ? rect.width : 0,
+            height: rect ? rect.height : 0,
+            hasTitleAttr,
+            lbOpen,
+            lbCap,
+            lbSrcIsBlob: lbSrc.startsWith('blob:'),
+            lbClosed: !document.getElementById('md-img-lightbox')
+          };
+        })()`);
+        assert.strictEqual(r36User.imgOk, true, 'Sent screenshot thumbnail must load from the PC');
+        assert.ok(r36User.width > 0 && r36User.width <= 222, `Sent screenshot thumbnail must stay small (width ${r36User.width})`);
+        assert.ok(r36User.height > 0 && r36User.height <= 160, `Sent screenshot thumbnail must stay small (height ${r36User.height})`);
+        assert.strictEqual(r36User.hasTitleAttr, false, 'Sent screenshot cards must have zero native [title] attributes');
+        assert.strictEqual(r36User.lbOpen, true, 'Clicking a sent screenshot must open #md-img-lightbox');
+        assert.strictEqual(r36User.lbCap, 'sent-shot.png', 'Lightbox caption must name the sent file');
+        assert.strictEqual(r36User.lbSrcIsBlob, true, 'Lightbox must show the image the PC handed over');
+        assert.strictEqual(r36User.lbClosed, true, 'Escape must close the sent screenshot lightbox');
+
         // Mobile 390x844 inline card + lightbox zero horizontal overflow check
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, sessionId);
         await new Promise((r) => setTimeout(r, 60));
         const r36Mob = await evalJs(`(async () => {
           const card = document.querySelector('#chat-stream figure.md-inline-img-card');
           const cardRight = card ? card.getBoundingClientRect().right : 999;
+          const userCard = document.querySelector('#chat-stream .turn-bubble.user .user-attach-img');
+          const userCardRight = userCard ? userCard.getBoundingClientRect().right : 999;
           const docOverflowBefore = document.documentElement.scrollWidth;
           card?.querySelector('[data-zoom-inline-img="1"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
@@ -14375,9 +14469,10 @@ async function main() {
           const docOverflowOpen = document.documentElement.scrollWidth;
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           await new Promise((r) => setTimeout(r, 40));
-          return { cardRight, docOverflowBefore, lbWidth: lbRect ? lbRect.width : 999, docOverflowOpen, lbClosed: !document.getElementById('md-img-lightbox') };
+          return { cardRight, userCardRight, docOverflowBefore, lbWidth: lbRect ? lbRect.width : 999, docOverflowOpen, lbClosed: !document.getElementById('md-img-lightbox') };
         })()`);
         assert.ok(r36Mob.cardRight <= 390, `Mobile card must not exceed 390px viewport (right=${r36Mob.cardRight})`);
+        assert.ok(r36Mob.userCardRight <= 378, `Mobile sent screenshot must stay inside 12..378px (right=${r36Mob.userCardRight})`);
         assert.ok(r36Mob.docOverflowBefore <= 390, `Mobile document scrollWidth before lightbox must be <= 390 (got ${r36Mob.docOverflowBefore})`);
         assert.ok(r36Mob.lbWidth <= 390, `Mobile lightbox width must be <= 390 (got ${r36Mob.lbWidth})`);
         assert.ok(r36Mob.docOverflowOpen <= 390, `Mobile document scrollWidth with open lightbox must be <= 390 (got ${r36Mob.docOverflowOpen})`);
@@ -14415,7 +14510,7 @@ async function main() {
         }
         assert.strictEqual(edgeHydrated, true, `Tier 2 edgeWs getImagePreview RPC must hydrate card: ${JSON.stringify(edgeDiag)}`);
         assert.ok(edgeImgRpcPaths.some((p) => p.includes('edge_ws_only.png')), 'Expected edgeWs getImagePreview rpc_cmd for edge_ws_only.png');
-        console.log('[PASS] Adversarial #36: v107 inline completion screenshots (block <figure>, code-span protection, zero [title], /api/image-preview + edgeWs RPC + THEO Store fallback, mobile & desktop lightbox) verified');
+        console.log('[PASS] Adversarial #36: v107 inline completion screenshots (block <figure>, code-span protection, zero [title], /api/image-preview + edgeWs RPC + THEO Store fallback, mobile & desktop lightbox) + sent screenshots open full screen verified');
       } finally {
         await evalJs(`(() => {
           try { window.__theoTestWs?.disconnectEdge?.(); } catch {}

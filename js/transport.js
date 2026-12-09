@@ -4655,7 +4655,7 @@
     const parts = clean.split('/').filter(Boolean);
     if (parts.some((p) => p === '..')) return '';
     const homeSubMatch = clean.match(
-      /^(?:[A-Za-z]:\/Users\/[^/]+|\/(?:Users|home)\/[^/]+|~)\/((?:\.theo\/task-previews|\.gemini\/antigravity\/brain|bhfirms)\/.+)$/i
+      /^(?:[A-Za-z]:\/Users\/[^/]+|\/(?:Users|home)\/[^/]+|~)\/((?:\.theo\/task-previews|\.gemini\/antigravity\/brain|\.claude\/theo-uploads|bhfirms)\/.+)$/i
     );
     if (homeSubMatch && homeSubMatch[1]) {
       return `~/${homeSubMatch[1].toLowerCase()}`;
@@ -4707,6 +4707,20 @@
     return URL.createObjectURL(blob);
   }
 
+  // A picture no route could hand over is not asked for again on every redraw (a user row redraws
+  // when its age label changes): the miss is kept 90 s, or until a route that was down comes up.
+  const INLINE_IMAGE_MISS_TTL_MS = 90 * 1000;
+  const inlineImageMisses = new Map();
+
+  function inlineImageRouteSig() {
+    return [
+      connMode === 'local' && localBridgeBase ? 'l' : '',
+      S.prefs.customBridgeUrl ? 'c' : '',
+      edgeWsAuthed && edgeWs && edgeWs.readyState === 1 ? 'e' : '',
+      cloudCfg.url && cloudCfg.key ? 's' : ''
+    ].join('');
+  }
+
   async function fetchInlineImagePreview(rawSrc, sessionId = '', targetDeviceId = '') {
     const cleanSrc = String(rawSrc || '').trim();
     const thumbId = computePreviewLookupKeyClient(cleanSrc);
@@ -4715,6 +4729,8 @@
     const cached = getCachedInlineImageUrl(thumbId);
     if (cached) return { ok: true, url: cached, thumbId, source: 'cache' };
     if (inlineImageInFlight.has(thumbId)) return inlineImageInFlight.get(thumbId);
+    const miss = inlineImageMisses.get(thumbId);
+    if (miss && Date.now() - miss.at < INLINE_IMAGE_MISS_TTL_MS && miss.routes === inlineImageRouteSig()) return null;
 
     const task = (async () => {
       refreshCloudConfig();
@@ -4766,8 +4782,10 @@
         } catch {}
       }
 
-      // Tier 3: THEO Store persistent thumbnail (sleeping-PC fallback)
-      if (allowProbeHttp && cloudCfg.url && cloudCfg.key) {
+      // Tier 3: THEO Store persistent thumbnail (sleeping-PC fallback). A headless browser (test
+      // runs) reaches only a loopback stand-in store, never the live one, like every other store call.
+      const storeIsLoopback = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(String(cloudCfg.url || ''));
+      if ((!S.isHeadlessBrowser || (allowProbeHttp && storeIsLoopback)) && cloudCfg.url && cloudCfg.key) {
         try {
           const res = await fetch(cloudCfg.url, {
             method: 'POST',
@@ -4785,8 +4803,18 @@
     })();
 
     inlineImageInFlight.set(thumbId, task);
+    const routesAtStart = inlineImageRouteSig();
     try {
-      return await task;
+      const out = await task;
+      if (out && out.ok) {
+        inlineImageMisses.delete(thumbId);
+      } else {
+        if (inlineImageMisses.size >= 200 && !inlineImageMisses.has(thumbId)) {
+          inlineImageMisses.delete(inlineImageMisses.keys().next().value);
+        }
+        inlineImageMisses.set(thumbId, { at: Date.now(), routes: routesAtStart });
+      }
+      return out;
     } finally {
       inlineImageInFlight.delete(thumbId);
     }

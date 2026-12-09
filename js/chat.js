@@ -1794,7 +1794,27 @@
     return text.replace(/\s+/g, ' ').trim() || 'Workstation context prompt';
   }
 
-  function buildUserTurnParts(rawText, turnIdKey, createdAt = '', savedOpenMap = null) {
+  const USER_ATTACH_IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+
+  // A screenshot sent with a prompt: a thumbnail that opens full screen, hydrated like an
+  // inline reply image (hydrateChatInlineImages, md-img-lightbox). Until the PC hands the
+  // image over it is the plain name chip, so a failed or slow load never moves the layout.
+  function renderUserAttachImageHtml(af, sessionId = '') {
+    const target = String(af?.path || '').trim();
+    const name = String(af?.name || '').trim() || extractInlineImageBaseName(target);
+    const thumbId = S.computePreviewLookupKeyClient ? S.computePreviewLookupKeyClient(target) : '';
+    const cachedUrl = thumbId && S.getCachedInlineImageUrl ? S.getCachedInlineImageUrl(thumbId) : '';
+    const cleanSid = String(sessionId || '').trim();
+    const sidAttr = cleanSid ? ` data-inline-img-session="${S.esc(cleanSid)}"` : '';
+    const cachedAttrs = cachedUrl ? ` data-img-hydrated="1" data-resolved-img-url="${S.esc(cachedUrl)}"` : '';
+    const imgHtml = cachedUrl
+      ? `<img class="md-inline-img" src="${S.esc(cachedUrl)}" alt="${S.esc(name)}" decoding="async">`
+      : `<img class="md-inline-img" alt="${S.esc(name)}" decoding="async" hidden>`;
+    const chipHtml = `<span class="user-attach-chip"><span class="mono">${S.esc(name)}</span></span>`;
+    return `<span class="md-inline-img-card is-inline user-attach-img" data-inline-img-src="${S.esc(target)}" data-inline-img-cap="${S.esc(name)}"${sidAttr}${cachedAttrs}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(`View ${name} full screen`)}"${cachedUrl ? '' : ' hidden'}>${imgHtml}</button><span class="md-inline-img-fallback"${cachedUrl ? ' hidden' : ''}>${chipHtml}</span></span>`;
+  }
+
+  function buildUserTurnParts(rawText, turnIdKey, createdAt = '', savedOpenMap = null, sessionId = '') {
     let text = String(rawText || '').trim();
     const tsMs = parseTurnTimestampMs(createdAt);
     const relTime = tsMs > 0 ? S.timeAgo(tsMs) : '';
@@ -1879,9 +1899,10 @@
 
     const attachHtml = attachedFiles.length
       ? `<div class="user-attach-strip">${attachedFiles
-          .map(
-            (af) =>
-              `<span class="user-attach-chip"><span class="mono">${S.esc(af.name)}</span></span>`
+          .map((af) =>
+            USER_ATTACH_IMAGE_RE.test(String(af.path || ''))
+              ? renderUserAttachImageHtml(af, sessionId)
+              : `<span class="user-attach-chip"><span class="mono">${S.esc(af.name)}</span></span>`
           )
           .join('')}</div>`
       : '';
@@ -5191,7 +5212,7 @@
             }
             return;
           }
-          const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap);
+          const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap, paneTid);
           const uMeta = userTurnMetaByIdx.get(msgIdx) || {
             parts: uParts,
             editable: false,
@@ -7671,6 +7692,7 @@
           } else {
             if (btn) btn.hidden = true;
             if (fb) fb.hidden = false;
+            card.dataset.imgFailed = '1';
           }
         })
         .catch(() => {
@@ -7679,6 +7701,7 @@
           const fb = card.querySelector('.md-inline-img-fallback');
           if (btn) btn.hidden = true;
           if (fb) fb.hidden = false;
+          card.dataset.imgFailed = '1';
         });
     }
   }
@@ -7693,8 +7716,29 @@
       if (!url) return;
       ev.preventDefault();
       ev.stopPropagation();
-      const cap = card.getAttribute('data-inline-img-cap') || extractInlineImageBaseName(card.getAttribute('data-inline-img-src') || '');
-      openInlineImageLightbox(url, cap);
+      const src = card.getAttribute('data-inline-img-src') || '';
+      const cap = card.getAttribute('data-inline-img-cap') || extractInlineImageBaseName(src);
+      // The image cache keeps 40 pictures and revokes the oldest one's blob URL, which the card may
+      // still show: open from the cache, or ask for the picture again instead of a dead URL.
+      const live = S.getCachedInlineImageUrl ? S.getCachedInlineImageUrl(src) : url;
+      if (live) {
+        openInlineImageLightbox(live, cap);
+        return;
+      }
+      if (!S.fetchInlineImagePreview) return;
+      const sid = String(card.getAttribute('data-inline-img-session') || S.prefs.selectedThreadId || '').trim();
+      const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+      S.fetchInlineImagePreview(src, sid, row?.deviceId || '')
+        .then((out) => {
+          if (!out || !out.ok || !out.url) return;
+          if (card.isConnected) {
+            const img = card.querySelector('.md-inline-img');
+            if (img) img.src = out.url;
+            card.dataset.resolvedImgUrl = out.url;
+          }
+          openInlineImageLightbox(out.url, cap);
+        })
+        .catch(() => {});
     });
     document.addEventListener('keydown', (ev) => {
       if (ev && ev.key === 'Escape' && document.getElementById('md-img-lightbox')) {
