@@ -21132,6 +21132,26 @@ async function main() {
             stored: store()['p53-new-real']?.text || '',
             oldGone: !store()[draftKey]
           };
+          // 9. vNEXT (owner: "even this session closed and i had to search for it in the sidebar"): the sent session
+          // gets its real id before the PC's list has its row. Clicking another tab must not close its tab.
+          hook.bindDraftToReal(draftKey, 'p53-new-real');
+          await sleep(60);
+          const rowlessTab = () => ({
+            present: Boolean(tab('p53-new-real')),
+            active: Boolean(tab('p53-new-real')?.classList.contains('active'))
+          });
+          out.rowlessBound = rowlessTab();
+          tab('p53-b').click();
+          await sleep(60);
+          out.rowlessAway = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
+          tab('p53-new-real')?.click();
+          await sleep(60);
+          out.rowlessBack = rowlessTab();
+          tab('p53-b').click();
+          await sleep(60);
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
+          await sleep(60);
+          out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
           return out;
         })()`);
 
@@ -21184,6 +21204,18 @@ async function main() {
           flow53.liveMigrate,
           { bound: 'p53-new-real', val: 'Follow-up typed before the id arrived', stored: 'Follow-up typed before the id arrived', oldGone: true },
           `#53 text typed while the id was pending must stay in the box under the real id: ${JSON.stringify(flow53.liveMigrate)}`
+        );
+        assert.deepStrictEqual(flow53.rowlessBound, { present: true, active: true }, `#53 the sent session must hold its tab under its real id: ${JSON.stringify(flow53.rowlessBound)}`);
+        assert.deepStrictEqual(
+          flow53.rowlessAway,
+          { present: true, active: false, bActive: true },
+          `#53 a sent session not yet on the PC's list must keep its tab when another tab is clicked: ${JSON.stringify(flow53.rowlessAway)}`
+        );
+        assert.deepStrictEqual(flow53.rowlessBack, { present: true, active: true }, `#53 the kept tab must open the sent session again: ${JSON.stringify(flow53.rowlessBack)}`);
+        assert.deepStrictEqual(
+          flow53.rowlessClosed,
+          { present: false, active: false, bActive: true },
+          `#53 closing that tab by hand must still close it: ${JSON.stringify(flow53.rowlessClosed)}`
         );
 
         // Red-team round 1 cases: full-size text across switches, storage refusing writes, an idle second window,

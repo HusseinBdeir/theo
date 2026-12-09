@@ -309,7 +309,10 @@
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
         if (r) return !r.archived;
-        return Boolean(id === S.prefs.selectedThreadId && isRealCachedThread(S.threadsCache[id]));
+        // vNEXT: a session missing from the PC's list keeps its tab while this page holds its history. A session
+        // just sent has its real id before its row arrives, and a list can come back short (v155.36.1); keeping
+        // only the selected one closed the new session's tab as soon as another tab was clicked.
+        return isRealCachedThread(S.threadsCache[id]);
       });
     }
 
