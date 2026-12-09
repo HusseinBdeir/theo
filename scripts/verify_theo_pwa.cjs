@@ -35508,7 +35508,8 @@ async function main() {
         },
         ...extra
       });
-      const evil86 = 'Work<img src=x onerror="window.__xss86=1">';
+      // Markup a host label must never become (39 characters: inside the 40-character cap, so drawn whole).
+      const evil86 = '<b>W</b><img src=x onerror="__xss86=1">';
       const snap86 = (standbyOwnFolder) => ({
         generatedAt: now86,
         device: { id: 'pc86', name: 'Host86', role: 'host' },
@@ -35610,7 +35611,12 @@ async function main() {
         assert.strictEqual(tree86.count, 1, `#87 one account pill on the tree: ${JSON.stringify(tree86)}`);
         assert.strictEqual(tree86.text, evil86, '#87 the host label is drawn as text');
         assert.strictEqual(tree86.injected, 0, '#87 the label never becomes markup');
-        assert.ok(/^Runs on Work.* \(two@example\.com\), not the active account\. Switching accounts does not move it\.$/.test(tree86.tip), `#87 tip: ${tree86.tip}`);
+        assert.strictEqual(
+          tree86.tip,
+          `Runs on ${evil86} (two@example.com), not the active account. Switching accounts does not move it.`,
+          '#87 the tip names the account and says a switch does not move the chat'
+        );
+        assert.ok(evil86.length <= 40);
         assert.strictEqual(tree86.hasTitleAttr, false, '#87 no native title tooltip');
         assert.strictEqual(tree86.endPill, true, '#87 the row keeps its hover slot at rest');
         assert.strictEqual(tree86.afterTitle, true, '#87 the pill sits after the name');

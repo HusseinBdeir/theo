@@ -1363,7 +1363,8 @@
   // beside the name, same words as the VS Code sidebar. Host text is escaped where it is drawn.
   const drawnAccountMarks = new WeakMap();
   function getSessionAccountMark(r) {
-    if (!r?.id || r.archived) return null;
+    // Only a Claude chat can run on another account (an Antigravity chat is always on its engine's one login).
+    if (!r?.id || r.archived || /*parity:session_account_pill*/ r.provider !== 'claude') return null;
     const m = r.accountMark;
     if (!m || typeof m !== 'object') return null;
     if (drawnAccountMarks.has(m)) return drawnAccountMarks.get(m);
