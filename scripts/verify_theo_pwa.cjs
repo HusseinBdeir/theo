@@ -13139,6 +13139,72 @@ async function main() {
         assert.strictEqual(v123EvictRes.firstIdleKept, true, 'v155.38.3: the oldest idle tab must stay open too; only the owner closes a tab');
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
 
+        // v155.38.3 boot storage guard (js/app.js, red-team round 2): past 200 saved tabs the leftmost go first, in
+        // order, and the selected tab stays even at the far left; with a selected id that is not open, the newest 200.
+        const v38LiveId = '0000aaaa-aaaa-bbbb-cccc-dddddddddddd';
+        const v38Ids = Array.from({ length: 200 }, (_, idx) => `2222${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
+        const v38Payload = withHostReleaseMarks({
+          ...v109Payload,
+          rows: [
+            ...v109Payload.rows.map((r) => (r.id === v38LiveId ? { ...r, open: false } : r)),
+            ...v38Ids.map((id, idx) => ({
+              id,
+              provider: 'antigravity',
+              title: `Store Cap ${idx + 1}`,
+              status: 'idle',
+              open: false,
+              unread: false,
+              pinned: false,
+              at: now35 - 90000 - idx * 1000,
+              deviceId: 'host-35'
+            }))
+          ]
+        });
+        srv.mockStatePayload = v38Payload;
+        const v38BootTabs = async (selectedId) => {
+          await evalJs(`((snapJson, liveId, ids, sel) => {
+            const snap = JSON.parse(snapJson);
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+            const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            prefs.activeTab = 'chat';
+            prefs.composerMode = 'reply';
+            prefs.selectedThreadId = sel;
+            prefs.openEditorTabs = [liveId, ...ids];
+            prefs.closedEditorTabIds = [];
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+            sessionStorage.removeItem('theo_pinned_nav_v1');
+            window.__p35v38Boot = true;
+            location.reload();
+            return true;
+          })(${JSON.stringify(JSON.stringify(v38Payload))}, ${JSON.stringify(v38LiveId)}, ${JSON.stringify(v38Ids)}, ${JSON.stringify(selectedId)})`);
+          let ready = false;
+          for (let i = 0; i < 80 && !ready; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            ready = await evalJs(`!window.__p35v38Boot && document.readyState === 'complete' && Boolean(document.querySelector('#ide-editor-tabs .ide-editor-tab'))`).catch(() => false);
+          }
+          assert.strictEqual(ready, true, `v155.38.3: reload onto 201 saved tabs (selected ${selectedId}) must complete`);
+          return evalJs(`(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return Array.isArray(p.openEditorTabs) ? p.openEditorTabs : []; })()`);
+        };
+        const v38SelTabs = await v38BootTabs(v38LiveId);
+        assert.strictEqual(v38SelTabs.length, 200, `v155.38.3: 201 saved tabs keep 200 at boot (got ${v38SelTabs.length})`);
+        assert.strictEqual(v38SelTabs[0], v38LiveId, 'v155.38.3: the selected tab stays at boot even as the leftmost of 201');
+        assert.strictEqual(v38SelTabs.includes(v38Ids[0]), false, 'v155.38.3: the leftmost unselected tab is the one dropped');
+        assert.strictEqual(
+          JSON.stringify(v38SelTabs),
+          JSON.stringify([v38LiveId, ...v38Ids.slice(1)]),
+          'v155.38.3: the boot guard keeps strip order'
+        );
+        // A fallback tab the app may open for the unknown selection is added at the end, so only the seeded ids are
+        // compared, and the leftmost slot shows the dropped tab is gone from where it stood.
+        const v38NoSelRaw = await v38BootTabs('9999zzzz-aaaa-bbbb-cccc-dddddddddddd');
+        assert.strictEqual(v38NoSelRaw[0], v38Ids[0], `v155.38.3: with no open selected tab, the leftmost seeded tab is the one dropped (first ${v38NoSelRaw[0]})`);
+        const v38NoSelTabs = v38NoSelRaw.filter((id) => v38Ids.includes(id));
+        assert.strictEqual(
+          JSON.stringify(v38NoSelTabs),
+          JSON.stringify(v38Ids),
+          `v155.38.3: with a selected id that is not open, the boot guard keeps the newest 200 in order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
+        );
+
         // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
         srv.mockStatePayload = v109Payload;
         await evalJs(`((snapJson, rawPrefsBefore) => {
@@ -21629,7 +21695,11 @@ async function main() {
           prefs53.openEditorTabs.push(...many53);
           t53.renderAll();
           await sleep(80);
+          // The open tab is the last of 55, so the menu must scroll to show it.
+          tab('p53-many-40')?.click();
+          await sleep(80);
           const ovBtn53 = document.getElementById('btn-editor-tabs-overflow');
+          const ovBtnBottom53 = ovBtn53 ? ovBtn53.getBoundingClientRect().bottom : 0;
           ovBtn53?.click();
           await sleep(60);
           const menu53 = document.getElementById('ide-context-menu');
@@ -21639,12 +21709,16 @@ async function main() {
           out.menu53 = {
             shown: Boolean(menu53 && !menu53.hidden && menu53.querySelector('.ctx-menu-tab-row')),
             rows: menu53 ? menu53.querySelectorAll('.ctx-menu-tab-row').length >= 55 : false,
+            belowButton: Boolean(mr53 && ovBtnBottom53 > 0 && mr53.top >= ovBtnBottom53),
             inWindow: Boolean(mr53 && mr53.top >= 0 && mr53.bottom <= window.innerHeight + 0.5),
             scrolls: Boolean(menu53 && menu53.scrollHeight > menu53.clientHeight + 1),
+            scrolledToActive: Boolean(menu53 && menu53.scrollTop > 0),
             activeInView: Boolean(ar53 && mr53 && ar53.top >= mr53.top - 0.5 && ar53.bottom <= mr53.bottom + 0.5)
           };
           if (menu53 && !menu53.hidden) ovBtn53?.click();
           await sleep(40);
+          tab('p53-b')?.click();
+          await sleep(60);
           st53.rows = st53.rows.filter((r) => !idle53.includes(r.id) && !many53.includes(r.id) && r.id !== 'p53-idle-new');
           prefs53.openEditorTabs = prefs53.openEditorTabs.filter((id) => !idle53.includes(id) && !many53.includes(id) && id !== 'p53-fresh2' && id !== 'p53-idle-new');
           delete cache53['p53-fresh2'];
@@ -21764,8 +21838,8 @@ async function main() {
         );
         assert.deepStrictEqual(
           flow53.menu53,
-          { shown: true, rows: true, inWindow: true, scrolls: true, activeInView: true },
-          `#53 the +N tab menu with 55 tabs must stay inside the window, scroll, and show the open tab: ${JSON.stringify(flow53.menu53)}`
+          { shown: true, rows: true, belowButton: true, inWindow: true, scrolls: true, scrolledToActive: true, activeInView: true },
+          `#53 the +N tab menu with 55 tabs must open below its button, stay inside the window, scroll, and show the open (last) tab: ${JSON.stringify(flow53.menu53)}`
         );
         assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
         assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);
