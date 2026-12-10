@@ -3359,7 +3359,10 @@
             .map((spec) => {
               const route = S.resolveBestOpusPoolRoute(spec.id);
               const isAct = activeOpusWorkload === spec.id;
-              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"><span class="prov-glyph lp-opus-prov-ico" aria-hidden="true">${S.PROVIDER_ICONS?.[route.provider] || ''}</span><span>${S.esc(spec.label)}</span><span class="lp-opus-pool-tag tabular">${S.esc(route.poolBadge)}</span></button>`;
+              // A chip names its job and shows its pool's provider glyph, never the pool's quota: the same "Wk N%"
+              // on every chip repeated the Account & Usage rows (which count used, not free). The hover card still
+              // names the pool and what is free; a chip with no signed-in pool dims (the account rows say "Sign in").
+              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}${route.unavailable ? ' is-unavailable' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"${route.unavailable ? ' aria-disabled="true"' : ''}><span class="prov-glyph lp-opus-prov-ico" aria-hidden="true">${S.PROVIDER_ICONS?.[route.provider] || ''}</span><span>${S.esc(spec.label)}</span></button>`;
             })
             .join('')
         : recLaunchChipHtml;

@@ -513,37 +513,6 @@ button {
   flex-shrink: 0;
 }
 
-/* Quick Launchers */
-.rail-launchers {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.launch-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8.5px 8px;
-  border-radius: var(--r-lg);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-ink);
-  transition: all 0.16s;
-}
-
-.launch-btn.agy:hover {
-  border-color: var(--agy);
-  background: var(--agy-soft);
-}
-
-.launch-btn.claude:hover {
-  border-color: var(--claude);
-  background: var(--claude-soft);
-}
-
 .prov-glyph {
   display: inline-flex;
   width: 14px;
@@ -7318,20 +7287,6 @@ details.ide-side-section:not([open]) .ide-chevron {
   overflow: hidden;
 }
 
-.ide-side-sessions .rail-launchers {
-  padding: 3px 8px 5px;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.ide-side-sessions .launch-btn {
-  padding: 5px 6px;
-  border-radius: var(--r-md);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  background: var(--bg-ink);
-}
-
 .ide-search-wrap {
   margin: 0 8px 5px;
   height: 27px;
@@ -11895,13 +11850,12 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: color-mix(in srgb, var(--brass) 14%, transparent);
 }
 
-.lp-opus-pool-tag {
-  font-size: var(--fs-2xs);
+/* No signed-in pool: the chip dims (the account rows say "Sign in" once per account) */
+.lp-opus-chip.is-unavailable,
+.lp-opus-chip.is-unavailable:hover {
+  border-style: dashed;
+  border-color: var(--border-subtle);
   color: var(--text-muted);
-}
-
-.lp-opus-chip.active .lp-opus-pool-tag {
-  color: var(--brass);
 }
 
 /* ==========================================================================
@@ -15030,35 +14984,6 @@ html[data-theme="dark"] .btn-approve {
     font-size: var(--fs-xs);
   }
 
-  /* New-session buttons: one flat split row */
-  .ide-side-sessions .rail-launchers {
-    gap: 0;
-    padding: 0;
-    border-top: 1px solid var(--border-hairline);
-    border-bottom: 1px solid var(--border-hairline);
-    margin-bottom: 6px;
-  }
-
-  .ide-side-sessions .launch-btn,
-  .ide-side-sessions .launch-btn:hover {
-    height: 32px;
-    padding: 0 8px;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
-  .ide-side-sessions .launch-btn:not([hidden]) + .launch-btn {
-    box-shadow: inset 1px 0 0 var(--border-hairline);
-  }
-
-  .ide-side-sessions .launch-btn:hover {
-    background: var(--tint-1);
-    color: var(--text-heading);
-  }
-
   /* Session rows: full-strength titles. Graphite selects in VS Code's neutral grey; Velvet,
      Espresso and Daylight keep their own blue selection (3e). */
   .ide-tree-row {
@@ -18117,7 +18042,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 /* 4. Installed desktop app: with the window controls overlay switched on, THEO draws its own
    title bar (drag region, app icon, search) beside the minimise / maximise / close buttons. */
-/* Stage 1 Phase 4 parity styles: Active toggle, Input badge, Agy mode pill, Steps, Plans, Mermaid, Math, Find bar */
+/* Stage 1 Phase 4 parity styles: search row, Input badge, Agy mode pill, Steps, Plans, Mermaid, Math, Find bar */
 .ide-search-row {
   margin: 0 8px 5px;
   display: flex;
@@ -18131,48 +18056,6 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   margin: 0;
   flex: 1 1 0;
   min-width: 0;
-}
-
-.ide-active-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 7px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-ink);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.ide-active-toggle-btn:hover {
-  background: var(--tint-1);
-  color: var(--text-heading);
-}
-
-.ide-active-toggle-btn.is-on {
-  background: var(--emerald-soft);
-  border-color: var(--emerald-line);
-  color: var(--emerald);
-}
-
-.ide-active-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--emerald);
-  flex-shrink: 0;
-}
-
-.ide-active-count {
-  font-size: var(--fs-2xs);
-  opacity: 0.85;
 }
 
 .ide-group-input-badge {
@@ -22282,7 +22165,6 @@ html[data-theme] .md-chip-ico,
 #view-chat .vs-live-step-count,
 #view-chat .vs-live-elapsed,
 .ide-fchip,
-.ide-active-toggle-btn,
 .ide-smart-fold-label,
 .ide-group-act-btn,
 .ide-bgtasks-unpin-btn,
@@ -22367,7 +22249,6 @@ html[data-theme] .md-chip-ico,
 .vs-model-rec-selected,
 .rec-card-intent-pill,
 .rec-acct-status,
-.lp-opus-pool-tag,
 .wco-titlebar-search kbd,
 .ui-state-caption,
 .ui-state-detail {
@@ -22410,7 +22291,6 @@ html[data-theme] .md-chip-ico,
 .search-hit-count,
 .ide-status-cnt,
 .ide-prov-count,
-.ide-active-count,
 .ide-tabs-overflow-badge,
 .vs-thought-step-pill,
 .rail-badge {
@@ -22528,8 +22408,6 @@ html[data-theme][data-palette] #view-chat .md-inline-code,
 .ide-sidebar-top,
 .ide-side-section,
 .ide-provider-bar,
-.ide-explorer-sidebar .rail-launchers,
-.rail-launchers,
 .ide-editor-tab:not(.active) {
   border: none;
 }
@@ -22550,7 +22428,6 @@ html[data-theme][data-palette] #view-chat .md-inline-code,
 .search-hit-count,
 .vs-thought-step-pill,
 .ide-prov-count,
-.ide-active-count,
 .ide-tabs-overflow-badge {
   border: none;
 }
@@ -23795,6 +23672,15 @@ summary,
 }
 
 /* END SIDEBAR RESIZE */
+
+/* One place per fact (sidebar dedupe): with the desktop sidebar open and its list not narrowed (Smart Fold, a status
+   chip, a provider, a PC or a search; js/sidebar.js), that list is the place for recent sessions, so the new tab
+   drops its own recent row. A narrowed list, a collapsed sidebar, tablet or phone keeps the row. */
+@media (min-width: 1025px) {
+  html:not(.sidebar-collapsed):not(.sidebar-list-narrowed) #view-chat .lp-recent-row {
+    display: none;
+  }
+}
 
 
 @media (display-mode: window-controls-overlay) {

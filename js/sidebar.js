@@ -6420,7 +6420,6 @@
     const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
     const allRows = visibleHostRows.filter((r) => !r.archived);
     const archivedRows = visibleHostRows.filter((r) => r.archived);
-    if (countEl) countEl.textContent = String(allRows.length);
 
     let provScope = ['all', 'antigravity', 'claude'].includes(S.prefs.sidebarProvider)
       ? S.prefs.sidebarProvider
@@ -6433,6 +6432,13 @@
     if (/*parity:provider_filter*/ provScope === 'claude' && provCountClaude === 0) provScope = 'all';
     const provBarEl = S.$('ide-provider-bar');
     if (provBarEl) provBarEl.hidden = provCountAgy === 0 || provCountClaude === 0;
+    // The total shows once: the provider row's "All N" carries it, so the SESSIONS header count appears only
+    // while that row is hidden (one provider has no sessions). Both read the same number (archived rows too).
+    if (countEl) {
+      countEl.textContent = String(provCountAll);
+      const showHeaderCount = !provBarEl || provBarEl.hidden;
+      if (countEl.hidden === showHeaderCount) countEl.hidden = !showHeaderCount;
+    }
     if (S.$('ide-prov-count-all')) S.$('ide-prov-count-all').textContent = String(provCountAll);
     if (S.$('ide-prov-count-agy')) S.$('ide-prov-count-agy').textContent = String(provCountAgy);
     if (S.$('ide-prov-count-claude')) S.$('ide-prov-count-claude').textContent = String(provCountClaude);
@@ -6603,32 +6609,10 @@
     }
     const draftsFilterOn = S.prefs.sidebarFilter === 'drafts';
     syncIdeDraftsChip(draftRowCount, provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length);
-    const isSidebarRowActive = (r) => {
-      if (!r || r.archived || r.draft) return false;
-      const rawRel = getRawSessionReleaseMark(r);
-      const inUnfinishedReleaseLine = Boolean(
-        rawRel && rawRel.cls !== 'rel-live' && rawRel.cls !== 'rel-stale'
-      );
-      return Boolean(
-        isRowActivelyWorkedOn(r) ||
-          isRowNeedsInputInGroup(r) ||
-          (r.category && r.category !== 'completed') ||
-          Boolean(r.releaseHold) ||
-          inUnfinishedReleaseLine
-      );
-    };
-    const activeToggleBtn = S.$('ide-active-toggle-btn');
-    const activeCountEl = S.$('ide-active-count');
-    const activeToggleCnt = provActiveRows.filter(isSidebarRowActive).length;
-    if (activeCountEl) activeCountEl.textContent = String(activeToggleCnt);
-    if (activeToggleBtn) {
-      const actOn = Boolean(S.prefs.sideActiveOnly);
-      activeToggleBtn.classList.toggle('is-on', actOn);
-      activeToggleBtn.setAttribute('aria-pressed', String(actOn));
-    }
+    // The desktop sidebar has no separate Active toggle: the chips below are its status filters. Input keeps its
+    // filter but carries no count, because the Needs you row above is the one place that counts waiting requests.
     const filterChipCounts = {
       working: provActiveRows.filter(isRowWorking).length,
-      needs_input: provActiveRows.filter(isRowNeedsInput).length,
       unread: provActiveRows.filter((r) => Boolean(r.unread)).length
     };
     const FILTER_CHIP_LABELS = {
@@ -6666,12 +6650,23 @@
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
+    // The new tab drops its recent row beside the open desktop sidebar (css/theo.css) only while this list is not
+    // narrowed by Smart Fold, a status chip, a provider, a PC or a search (a collapsed group still badges its rows).
+    document.documentElement.classList.toggle(
+      'sidebar-list-narrowed',
+      Boolean(
+        smartFoldActive ||
+          q ||
+          S.prefs.sidebarFilter !== 'all' ||
+          provScope !== 'all' ||
+          (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all')
+      )
+    );
     const freezeSmartFold = Boolean(smartFoldActive && isIdeTreeFrozen());
     if (!smartFoldActive) lastRenderedSmartFoldOpenIds.clear();
     const nextSmartFoldOpenIds = new Set();
     const nextDraftsFilterIds = new Set();
 
-    const activeOnlySide = Boolean(S.prefs.sideActiveOnly) && !q && S.prefs.sidebarFilter !== 'archived';
     const rawFiltered = filterSourceRows.filter((r) => {
       const rowProv = r.provider === 'claude' ? 'claude' : 'antigravity';
       if (provScope !== 'all' && rowProv !== provScope) return false;
@@ -6691,7 +6686,6 @@
           return false;
         }
       }
-      if (activeOnlySide && !isSidebarRowActive(r)) return false;
       if (smartFoldActive) {
         if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
@@ -6783,7 +6777,6 @@
         q ||
           S.prefs.sidebarFilter !== 'all' ||
           provScope !== 'all' ||
-          activeOnlySide ||
           draftsFilterOn ||
           (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all')
       );
@@ -6800,7 +6793,7 @@
           : S.renderSurfaceStateHtml({
               kind: 'empty',
               title: emptyTxt,
-              ...(smartFoldActive && S.prefs.sidebarFilter === 'all' && !activeOnlySide && !draftsFilterOn && !q
+              ...(smartFoldActive && S.prefs.sidebarFilter === 'all' && !draftsFilterOn && !q
                 ? { actionLabel: 'Show all sessions', actionAttrs: 'data-toggle-smart-fold="1"' }
                 : hasResettableFilter
                   ? { actionLabel: 'Reset filters', actionAttrs: 'data-ui-state-act="reset-side-filters"' }

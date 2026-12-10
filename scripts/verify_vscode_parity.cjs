@@ -1428,20 +1428,26 @@ async function runParity(opts = {}) {
     assert.strictEqual(collapsedWorkParity.hubUnreadClearedOnExpand, true, 'Re-expanding Hub Ungrouped must hide .group-unread-badge');
     assert.strictEqual(collapsedWorkParity.pwaUnreadClearedOnExpand, true, 'Re-expanding PWA Ungrouped must remove .ide-group-unread-badge');
 
-    // Verify PWA desktop #ide-active-toggle-btn in .ide-search-row & mobile/tablet single-row composer footer parity
+    // PWA desktop: the Hub's Active toggle has no twin in the PWA sidebar, whose status chips are its filters (one
+    // control per job), so the search box fills its row; plus the mobile/tablet single-row composer footer parity
     const activeToggleAndResponsive = await evalJs(`(async () => {
       const pd = document.getElementById('frame-pwa').contentDocument;
       const fp = document.getElementById('frame-pwa');
-      const btn = pd.getElementById('ide-active-toggle-btn');
-      const cnt = pd.getElementById('ide-active-count')?.textContent?.trim() || '';
-      const inSearchRow = Boolean(btn && btn.closest('.ide-search-row'));
-      btn?.click();
+      const noActiveToggle = !pd.getElementById('ide-active-toggle-btn');
+      const searchRow = pd.querySelector('.ide-side-sessions .ide-search-row');
+      const searchWrap = searchRow?.querySelector('.ide-search-wrap');
+      const searchFillsRow = Boolean(
+        searchRow && searchWrap && searchRow.children.length === 1 &&
+          searchWrap.getBoundingClientRect().width > 100 &&
+          Math.abs(searchRow.getBoundingClientRect().right - searchWrap.getBoundingClientRect().right) <= 1
+      );
+      const runningChip = pd.querySelector('#ide-sidebar-filters [data-side-filter="working"]');
+      const allChip = pd.querySelector('#ide-sidebar-filters [data-side-filter="all"]');
+      runningChip?.click();
       await new Promise((r) => setTimeout(r, 60));
-      const activePressed = btn?.getAttribute('aria-pressed') === 'true';
       const activeFilteredCount = pd.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length;
-      btn?.click();
+      allChip?.click();
       await new Promise((r) => setTimeout(r, 60));
-      const restoredPressed = btn?.getAttribute('aria-pressed') === 'false';
       const restoredCount = pd.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length;
 
       const origStyleW = fp.style.width;
@@ -1464,14 +1470,11 @@ async function runParity(opts = {}) {
       const mobile = await checkVp(390);
       fp.style.width = origStyleW;
       await new Promise((r) => setTimeout(r, 50));
-      return { found: Boolean(btn), inSearchRow, cnt, activePressed, activeFilteredCount, restoredPressed, restoredCount, tablet, mobile };
+      return { noActiveToggle, searchFillsRow, activeFilteredCount, restoredCount, tablet, mobile };
     })()`);
-    assert.strictEqual(activeToggleAndResponsive.found, true, '#ide-active-toggle-btn must exist in PWA sidebar');
-    assert.strictEqual(activeToggleAndResponsive.inSearchRow, true, '#ide-active-toggle-btn must sit in .ide-search-row beside .ide-search-wrap');
-    assert.strictEqual(activeToggleAndResponsive.cnt, '2', `PWA #ide-active-count must match Hub "Active · 2" (got "${activeToggleAndResponsive.cnt}")`);
-    assert.strictEqual(activeToggleAndResponsive.activePressed, true, 'Clicking #ide-active-toggle-btn must set aria-pressed="true"');
-    assert.ok(activeToggleAndResponsive.activeFilteredCount >= 2 && activeToggleAndResponsive.activeFilteredCount < activeToggleAndResponsive.restoredCount, 'Active toggle must filter non-active sessions');
-    assert.strictEqual(activeToggleAndResponsive.restoredPressed, true, 'Second click on #ide-active-toggle-btn must restore aria-pressed="false"');
+    assert.strictEqual(activeToggleAndResponsive.noActiveToggle, true, 'The PWA sidebar must not repeat its status chips with a separate Active toggle');
+    assert.strictEqual(activeToggleAndResponsive.searchFillsRow, true, 'The PWA session search box must fill its row');
+    assert.ok(activeToggleAndResponsive.activeFilteredCount >= 1 && activeToggleAndResponsive.activeFilteredCount < activeToggleAndResponsive.restoredCount, `The Running chip must filter idle sessions out: ${JSON.stringify(activeToggleAndResponsive)}`);
     assert.ok(activeToggleAndResponsive.tablet.wrapDelta <= 2 && !activeToggleAndResponsive.tablet.scrollX, `768px tablet composer footer wrapped/overflowed: ${JSON.stringify(activeToggleAndResponsive.tablet)}`);
     assert.ok(activeToggleAndResponsive.mobile.wrapDelta <= 2 && !activeToggleAndResponsive.mobile.scrollX, `390px mobile composer footer wrapped/overflowed: ${JSON.stringify(activeToggleAndResponsive.mobile)}`);
 

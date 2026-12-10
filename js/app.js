@@ -230,7 +230,6 @@
     threadModelConfig: {},
     claudePermissionMode: null,
     agyComposerMode: 'orchestrator',
-    sideActiveOnly: false,
     hideThirdPartyQuota: false,
     hideClaudeDesktop: false,
     smartFoldGroups: false,
@@ -4516,7 +4515,6 @@
         } else if (act === 'reset-side-filters') {
           prefs.sidebarFilter = 'all';
           prefs.sidebarProvider = 'all';
-          prefs.sideActiveOnly = false;
           prefs.selectedDeviceFilter = 'all';
           const inp = $('ide-sidebar-search');
           if (inp) inp.value = '';
@@ -5289,15 +5287,6 @@
           inp.focus();
         }
         S.scheduleTranscriptSearch('', { immediate: true });
-        S.renderIdeSidebar();
-        return;
-      }
-
-      if (e.target.closest('#ide-active-toggle-btn')) {
-        e.preventDefault();
-        e.stopPropagation();
-        prefs.sideActiveOnly = !prefs.sideActiveOnly;
-        saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderIdeSidebar();
         return;
       }

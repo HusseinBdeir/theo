@@ -2061,18 +2061,6 @@
   function syncProviderNewSessionButtons() {
     const hasAgy = hasSignedInProviderRemote('antigravity');
     const hasClaude = hasSignedInProviderRemote('claude');
-    const railWrap = document.querySelector('.rail-launchers');
-    const railAgyBtn = S.$('rail-new-agy');
-    const railClaudeBtn = S.$('rail-new-claude');
-    if (railAgyBtn) railAgyBtn.hidden = !hasAgy;
-    if (railClaudeBtn) railClaudeBtn.hidden = !hasClaude;
-    if (railWrap) {
-      railWrap.hidden = !hasAgy && !hasClaude;
-      railWrap.style.gridTemplateColumns =
-        (hasAgy && !hasClaude) || (!hasAgy && hasClaude)
-          ? 'minmax(0, 1fr)'
-          : 'repeat(2, minmax(0, 1fr))';
-    }
     const sessRow = S.$('sess-new-btns') || document.querySelector('#view-sessions .toolbar-new-btns');
     const sessAgyBtn = S.$('btn-sess-new-agy') || document.querySelector('#view-sessions [data-quick-new="antigravity"]');
     const sessClaudeBtn = S.$('btn-sess-new-claude') || document.querySelector('#view-sessions [data-quick-new="claude"]');

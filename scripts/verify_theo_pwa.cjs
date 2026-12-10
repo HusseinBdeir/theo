@@ -2474,7 +2474,7 @@ async function main() {
       const selectedAfterNestedKeydown = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
 
       // Open + AGY draft tab and close '__new__' -> must return cleanly to sess-beta without resurrecting closed/archived tabs
-      document.getElementById('rail-new-agy')?.click();
+      document.getElementById('btn-sess-new-agy')?.click();
       await new Promise((r) => setTimeout(r, 30));
       document.querySelector('#ide-editor-tabs [data-close-editor-tab="__new__"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
@@ -3315,7 +3315,7 @@ async function main() {
       ).map((el) => el.dataset.ideOpenSession);
 
       // 6. Click + Antigravity -> opens active draft tab + renders minimal .new-session-launchpad (no starter grid or verbose paragraph)
-      document.getElementById('rail-new-agy')?.click();
+      document.getElementById('btn-sess-new-agy')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const hasDraftTab = Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"].active'));
       const hasLaunchpad = Boolean(document.querySelector('#chat-stream .new-session-launchpad'));
@@ -8686,8 +8686,8 @@ async function main() {
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
 
-          // 1. Click #rail-new-agy -> inherits grp-alpha and uncollapses it
-          document.getElementById('rail-new-agy')?.click();
+          // 1. Click #btn-sess-new-agy -> inherits grp-alpha and uncollapses it
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const prefsAfterRail = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const lpTitleText1 = document.querySelector('.new-session-launchpad .lp-title')?.textContent || '';
@@ -8729,17 +8729,17 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterClearBtn = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-          // 8. Select Ungrouped session, click #rail-new-agy -> stays Ungrouped
+          // 8. Select Ungrouped session, click #btn-sess-new-agy -> stays Ungrouped
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="ug-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterUg = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-          // 9. Re-open grp-sess-1 -> #rail-new-agy -> send prompt -> capture quarantined command
+          // 9. Re-open grp-sess-1 -> #btn-sess-new-agy -> send prompt -> capture quarantined command
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 30));
           window.__theoLastQuarantinedCmd = null;
           const inp = document.getElementById('composer-input');
@@ -8765,7 +8765,7 @@ async function main() {
           };
         })()`);
 
-        assert.strictEqual(grpInheritCheck.afterRail, 'grp-alpha', '#rail-new-agy must inherit grp-alpha');
+        assert.strictEqual(grpInheritCheck.afterRail, 'grp-alpha', '#btn-sess-new-agy must inherit grp-alpha');
         assert.ok(grpInheritCheck.lpTitleText1.includes('Alpha Operations Group'), 'Launchpad title must display inherited group name');
         assert.strictEqual(grpInheritCheck.clearBtnTitleAttr, null, '.lp-group-clear-btn must have zero [title]');
         assert.strictEqual(grpInheritCheck.grpExpanded, true, 'Inherited collapsed group must expand in sidebar');
@@ -8805,7 +8805,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 60));
           const vpCheck = await evalJs(`(() => {
             document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
-            document.getElementById('rail-new-agy')?.click();
+            document.getElementById('btn-sess-new-agy')?.click();
             return {
               hasChip: Boolean(document.querySelector('.lp-group-clear-btn')),
               overflow: document.documentElement.scrollWidth - window.innerWidth
@@ -10380,7 +10380,7 @@ async function main() {
           // Switch to __new__ session: activeInspectorFileTarget (remote.js) MUST clear instead of leaking into __new__
           document.querySelector('#ide-inspector-tabs [data-insp-tab="files"]')?.click();
           await new Promise((r) => setTimeout(r, 25));
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 35));
           const newDraftFileSubText = document.querySelector('#ide-inspector-subbar .insp-sub-path-txt')?.textContent || '';
 
@@ -11090,8 +11090,8 @@ async function main() {
           const dockPulseHidden = document.getElementById('dock-badge-pulse')?.hidden;
           const dockSessText = document.getElementById('dock-badge-sessions')?.textContent?.trim();
           const wsBadgeText = document.getElementById('badge-workspaces')?.textContent?.trim();
-          const hasAgyLauncher = !document.getElementById('rail-new-agy')?.hidden;
-          const hasClaudeLauncher = !document.getElementById('rail-new-claude')?.hidden;
+          const hasAgyLauncher = !document.getElementById('btn-sess-new-agy')?.hidden;
+          const hasClaudeLauncher = !document.getElementById('btn-sess-new-claude')?.hidden;
           document.querySelector('[data-tab="pulse"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
           const pulseRenderedNow = document.querySelectorAll('#pulse-quota-grid .quota-card').length >= 1 &&
@@ -12405,7 +12405,7 @@ async function main() {
         assert.ok(tops34.length === 6 && Math.max(...tops34) - Math.min(...tops34) <= 2, `Filter chips with live counts must remain on 1 row: ${JSON.stringify(r34.chipRects)}`);
         assert.strictEqual(r34.stripScrollX, false, 'Filter strip with live counts must not overflow horizontally');
         assert.strictEqual(r34.runningChipCnt, '1', 'Running chip must display live online count');
-        assert.strictEqual(r34.inputChipCnt, '1', 'Input chip must display live waiting count');
+        assert.strictEqual(r34.inputChipCnt, '', 'Input chip carries no count: the Needs you row is the one place that counts waiting requests');
         assert.strictEqual(r34.unreadChipCnt, '1', 'Unread chip must display live unread count');
         assert.strictEqual(r34.routeLbl, 'theo-hub', 'Route pill label must display active session folder');
         assert.strictEqual(r34.gitStripShown, true, 'Dirty workspace must display #composer-git-strip above composer');
@@ -18588,7 +18588,9 @@ async function main() {
           const claudeDefaultLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const inp = document.getElementById('composer-input');
           if (inp) inp.value = 'Keep this draft prompt intact';
-          const crossBadge = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          // The chip carries no quota tag (the Account & Usage rows hold it); its hover text names the pool
+          const crossBadge = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
+          const poolTagCount = document.querySelectorAll('#chat-stream .lp-opus-pool-tag').length;
           document.querySelector('[data-opus-route="cross-check"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const afterCrossLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
@@ -18609,6 +18611,7 @@ async function main() {
             migratedEffort: bootPrefs.selectedThinkingEffort?.claude,
             claudeDefaultLabel,
             crossBadge,
+            poolTagCount,
             afterCrossLabel,
             afterCrossDraft,
             afterCrossProv,
@@ -18620,7 +18623,8 @@ async function main() {
         assert.strictEqual(probe45A.migratedModel, 'claude-opus-5-5');
         assert.strictEqual(probe45A.migratedEffort, 'xhigh');
         assert.strictEqual(probe45A.claudeDefaultLabel, 'Claude Opus 5.5 (XHigh)', 'Claude Launchpad must default to Claude Opus 5.5 (XHigh)');
-        assert.strictEqual(probe45A.crossBadge, '3P 100%', 'Cross-Check pill must surface untouched Antigravity 3P headroom');
+        assert.ok(probe45A.crossBadge.includes('Antigravity 3P (100% free)'), `Cross-Check hover text must name untouched Antigravity 3P headroom (got "${probe45A.crossBadge}")`);
+        assert.strictEqual(probe45A.poolTagCount, 0, 'Opus route chips must not repeat the pool quota on every chip');
         assert.strictEqual(probe45A.afterCrossProv, 'antigravity', 'Cross-Check must route to Antigravity 3P when untouched');
         assert.strictEqual(probe45A.afterCrossLabel, 'Claude Opus 5.5 (High)');
         assert.strictEqual(probe45A.afterCrossDraft, 'Keep this draft prompt intact', '1-tap Opus pool routing must preserve typed composer input');
@@ -18647,7 +18651,7 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         const probe45B = await evalJs(`(async () => {
           await new Promise((r) => setTimeout(r, 40));
-          const crossBadgeB = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          const crossBadgeB = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
           document.querySelector('[data-opus-route="cross-check"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           return {
@@ -18657,7 +18661,7 @@ async function main() {
             over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
           };
         })()`);
-        assert.strictEqual(probe45B.crossBadgeB, 'Wk 65%');
+        assert.ok(probe45B.crossBadgeB.includes('Claude Weekly (65% free)'), `Cross-Check hover text must name the Claude Weekly pool (got "${probe45B.crossBadgeB}")`);
         assert.strictEqual(probe45B.provB, 'claude', 'When 3P < 15% free, Cross-Check must shift to Claude Weekly pool');
         assert.strictEqual(probe45B.labelB, 'Claude Opus 5.5 (XHigh)');
         assert.strictEqual(probe45B.over390, 0, 'Mobile 390x844 Launchpad with Opus route chips must have 0px overflow');
@@ -18737,7 +18741,7 @@ async function main() {
         }
         assert.strictEqual(ready45D, true);
         const exhRes = await evalJs(`(async () => {
-          const badge = document.querySelector('[data-opus-route="cross-check"] .lp-opus-pool-tag')?.textContent?.trim() || '';
+          const badge = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
           document.querySelector('[data-opus-route="cross-check"]')?.click();
           await new Promise((r) => setTimeout(r, 25));
           return {
@@ -18746,7 +18750,7 @@ async function main() {
             label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
           };
         })()`);
-        assert.strictEqual(exhRes.badge, 'Wk 10%');
+        assert.ok(exhRes.badge.includes('Claude Weekly (10% free)'), `Exhausted 3P: hover text must name Claude Weekly (got "${exhRes.badge}")`);
         assert.strictEqual(exhRes.prov, 'claude', 'Exhausted 0% 3P must lose to 10%-free Claude Weekly');
         assert.strictEqual(exhRes.label, 'Claude Opus 5.5 (XHigh)');
 
@@ -21511,7 +21515,7 @@ async function main() {
           out.migrated = { real: store()['p53-real']?.text || '', draft: store()['draft-new-53'] || null, bound: hook.boundKey() };
 
           // 8. New-session box: its own draft, separate from sessions; sending it clears it
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(60);
           out.newBoxEmpty = comp().value === '' && hook.boundKey() === '__new__';
           typeIn('Brand new idea');
@@ -21538,7 +21542,7 @@ async function main() {
             bActive: Boolean(tab('p53-b')?.classList.contains('active')),
             val: comp().value
           };
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(60);
           out.newRestored = comp().value;
           window.__theoLastQuarantinedCmd = null;
@@ -21741,7 +21745,7 @@ async function main() {
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.left >= sr.left - 1 && r.right <= (rightEdge ?? sr.right) + 1;
           };
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(80);
           typeIn('Kept in sight with 55 tabs open');
           tab('p53-b')?.click();
@@ -21781,7 +21785,7 @@ async function main() {
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
           // A sent session whose tab is closed before its real id arrives stays closed, also once its row arrives.
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(60);
           typeIn('Closed before its id arrived');
           submit();
@@ -22024,7 +22028,7 @@ async function main() {
           out.carry.aPills = pills();
 
           // (d) a follow-up from a draft session fails after the session's real id arrived: it returns under the real id
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(60);
           typeIn('');
           typeIn('Start of a fresh session');
@@ -22239,7 +22243,7 @@ async function main() {
           await sleep(100);
           out.emptied = newTab();
           // (c) Closing the kept tab: hidden, B stays open, the text waits for the next New Session
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(80);
           typeIn('Closed but kept');
           await sleep(480);
@@ -22288,7 +22292,7 @@ async function main() {
         const keptClosed53 = await evalJs(`(async () => {
           ${keptHelpers53}
           const out = { afterReload: newTab() };
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await sleep(100);
           out.reopened = { val: comp().value, tab: newTab(), closedPref: prefs().newDraftTabClosed === true };
           return out;
@@ -22795,7 +22799,10 @@ async function main() {
               const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
               const streamR = stream?.getBoundingClientRect();
               const lpR = lp?.getBoundingClientRect();
-              const recentChips = Array.from(document.querySelectorAll('#chat-stream .lp-recent-chip'));
+              // Shown chips only: with the desktop sidebar open its session list is the one place for recent sessions
+              const recentChips = Array.from(document.querySelectorAll('#chat-stream .lp-recent-chip')).filter(
+                (c) => c.getBoundingClientRect().width > 0
+              );
               return {
                 boxH: box ? Math.round(box.getBoundingClientRect().height) : 999,
                 flexWrap: bar ? getComputedStyle(bar).flexWrap : '',
@@ -22828,7 +22835,9 @@ async function main() {
               assert.strictEqual(m53.lpPresent, true, `${vp.name}: launchpad must render`);
               assert.strictEqual(m53.lpBottomAnchored, true, `${vp.name}: launchpad must anchor cleanly near bottom above composer`);
               assert.ok(m53.dirtyBadges >= 2, `${vp.name}: dirty workspace badges must render on Launchpad`);
-              if (vp.height >= 600) {
+              if (vp.width >= 1025) {
+                assert.strictEqual(m53.recentCount, 0, `${vp.name}: the desktop new tab must not repeat the open sidebar's sessions (got ${m53.recentCount} recent chips)`);
+              } else if (vp.height >= 600) {
                 assert.ok(m53.recentCount >= 1 && m53.recentCount <= 3, `${vp.name}: expected 1..3 .lp-recent-chip pills (got ${m53.recentCount})`);
               }
               if (vp.width === 390 && vp.height === 844) {
@@ -24940,7 +24949,8 @@ async function main() {
         assert.strictEqual(p4CheckAfter.stepsStillOpen, false, 'Clicking steps card header must collapse checklist');
         assert.strictEqual(p4CheckAfter.mermaidIsSource, true, 'Mermaid Source toggle must switch view');
 
-        // Switch to Claude thread: AGY pill hides, Find Bar matches, Active filter & Editor tab context menu work
+        // Switch to Claude thread: AGY pill hides, Find Bar matches & Editor tab context menu work (the desktop
+        // sidebar's separate Active toggle is gone: its status chips are the filters)
         await evalJs(`(() => {
           document.querySelector('#ide-editor-tabs [data-editor-tab-id="p57-claude-work"]')?.click();
           return true;
@@ -24953,7 +24963,6 @@ async function main() {
             fInp.value = 'needle_57_match';
             fInp.dispatchEvent(new Event('input', { bubbles: true }));
           }
-          document.getElementById('ide-active-toggle-btn')?.click();
           document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="p57-claude-work"]')?.dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 80 })
           );
@@ -24963,14 +24972,14 @@ async function main() {
         const p4TabAndFind = await evalJs(`(() => ({
           findOpen: Boolean(document.getElementById('chat-find-input')),
           findMarks: document.querySelectorAll('mark.chat-search-mark').length,
-          activeToggleOn: document.getElementById('ide-active-toggle-btn')?.classList.contains('is-on'),
+          noActiveToggle: !document.getElementById('ide-active-toggle-btn'),
           tabMenuItems: document.querySelectorAll('#ide-context-menu [data-ctx-menu-act]').length
         }))()`);
         assert.strictEqual(p4TabAndFind.findOpen, true);
         assert.ok(p4TabAndFind.findMarks >= 1, 'In-thread find bar must highlight matching text');
-        assert.strictEqual(p4TabAndFind.activeToggleOn, true);
+        assert.strictEqual(p4TabAndFind.noActiveToggle, true, 'The desktop sidebar has no separate Active toggle (its status chips filter)');
         assert.ok(p4TabAndFind.tabMenuItems >= 2, 'Editor tab context menu must show tab actions');
-        console.log('[PASS] Adversarial #59: Phase 4 UI parity (Steps/Focus, AGY mode pill, Plan actions, Mermaid/Math, Find Bar, Active filter, Collapsed Needs Input, Tab menu) verified');
+        console.log('[PASS] Adversarial #59: Phase 4 UI parity (Steps/Focus, AGY mode pill, Plan actions, Mermaid/Math, Find Bar, Collapsed Needs Input, Tab menu) verified');
       } finally {
         srv.mockStatePayload = prevState57;
         srv.mockThreadHandler = prevThreadHandler57;
@@ -27679,7 +27688,7 @@ async function main() {
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await new Promise((r) => setTimeout(r, 500));
         const uiRollback67 = await evalJs(`(async () => {
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const inp = document.getElementById('composer-input');
           if (inp) {
@@ -27714,7 +27723,7 @@ async function main() {
 
         // Also verify started:false triggers rollback in live UI
         const startedFalse67 = await evalJs(`(async () => {
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const inp = document.getElementById('composer-input');
           if (inp) {
@@ -29057,7 +29066,7 @@ async function main() {
           // Simulate claude_busy refusal on new-session send -> full rollback of draft tab, text, & staged accountId
           const apip70 = window.__theoTestWs.getModelRecommenderApi();
           apip70.getPrefs().openEditorTabs = [];
-          document.getElementById('rail-new-claude')?.click();
+          document.getElementById('btn-sess-new-claude')?.click();
           await new Promise((r) => setTimeout(r, 35));
           const api = window.__theoTestWs.getModelRecommenderApi();
           api.setSessionModelConfig({ provider: 'claude', modelId: 'claude-opus-5-5', effort: 'high', persistProviderDefault: false, accountId: 'claude:hb16@example.com' });
@@ -29092,7 +29101,7 @@ async function main() {
 
           // Simulate antigravity_busy refusal -> full rollback too
           api.getPrefs().openEditorTabs = [];
-          document.getElementById('rail-new-agy')?.click();
+          document.getElementById('btn-sess-new-agy')?.click();
           await new Promise((r) => setTimeout(r, 35));
           api.setSessionModelConfig({ provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high', persistProviderDefault: false, accountId: 'antigravity:later18@example.com' });
           api.getPrefs().composerMode = 'new-antigravity';
@@ -31038,7 +31047,7 @@ async function main() {
         assert.strictEqual(quietProbe.bgPillText.includes('Running'), false, 'Workbench bg pill must not label expired timer Running');
         assert.strictEqual(quietProbe.titleCount, 0);
 
-        // 2. Desktop 1440x900: Canary ok, full sweep owed + open Live stopwatch pill excluded from #ide-active-count + slowAlert card
+        // 2. Desktop 1440x900: Canary ok, full sweep owed + open Live stopwatch pill not counted on the Running chip + slowAlert card
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         const stCanary = buildState73({
           statusKind: 'canary_ok_owed',
@@ -31066,7 +31075,8 @@ async function main() {
         }
         const canaryProbe = await evalJs(`(() => {
           const lineEl = document.getElementById('pulse-stopwatch-status-line');
-          const ideActive = document.getElementById('ide-active-count')?.textContent?.trim() || '';
+          const runChip = document.querySelector('#ide-sidebar-filters [data-side-filter="working"]');
+          const ideActive = runChip ? (runChip.querySelector('.ide-fchip-cnt') ? 'counted' : 'no count') : 'missing';
           const liveWatchCount = document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live .rel-watch').length;
           return {
             lineText: (lineEl?.textContent || '').replace(/\\s+/g, ' ').trim(),
@@ -31077,7 +31087,7 @@ async function main() {
         })()`);
         assert.ok(canaryProbe.lineText.includes('Canary ok, full sweep owed in Beirut/60m idle'), `Unexpected canary line: ${canaryProbe.lineText}`);
         assert.strictEqual(canaryProbe.hasPartial, false);
-        assert.strictEqual(canaryProbe.ideActive, '0', 'Desktop sidebar Active count must exclude Live stopwatches');
+        assert.strictEqual(canaryProbe.ideActive, 'no count', 'Desktop sidebar Running chip must be drawn and must not count Live stopwatches');
         assert.strictEqual(canaryProbe.liveWatchCount, 2, 'Passive stopwatch icons on open Live pills must remain visible');
 
         // 3. Slow alert card renders .is-partial on Pulse and clears when stopwatch clears
@@ -32581,10 +32591,10 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-opened-desktop.png'), Buffer.from(shotModA.data, 'base64'));
         }
 
-        // Inspect g77-src and return via #rail-new-agy, then reload while on __new__
+        // Inspect g77-src and return via #btn-sess-new-agy, then reload while on __new__
         await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
         await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src'`, 'switch to inspect g77-src');
-        await evalJs(`(() => { document.getElementById('rail-new-agy')?.click(); return true; })()`);
+        await evalJs(`(() => { document.getElementById('btn-sess-new-agy')?.click(); return true; })()`);
         await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'return to new-antigravity keeps Carbon High');
         await evalJs(`(() => { sessionStorage.setItem('__theo_test_keep_drafts', '1'); window.__g77PreReload = 1; return true; })()`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
@@ -38556,6 +38566,255 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #97: one place per fact on the desktop sidebar and the new tab (owner 2026-12-09, "too many
+    // redundancies ... just look at the new tab and the side bar"). Each upgrade phase added a control and kept the
+    // older one doing the same job; this check keeps them from growing back. The sidebar names the providers in one
+    // row (no second + Antigravity / + Claude Code row), shows the session total once (the header count only while
+    // the provider row is hidden), has no Active toggle beside search (the status chips filter), and counts waiting
+    // requests only on the Needs you row (the Input chip filters without a number). The new tab offers one provider
+    // picker, repeats no pool quota on its Opus route chips (the Account & Usage rows hold it), and lists no recent
+    // sessions while the desktop sidebar shows them (collapsing the sidebar brings that row back).
+    // -------------------------------------------------------------------------
+    {
+      const now97 = Date.now();
+      const acct97 = (prov, email, limits) => ({
+        id: `${prov}:${email}`,
+        active: true,
+        available: true,
+        account: { email, available: true, plan: prov === 'claude' ? 'Claude Ultra (10x)' : 'Google AI Ultra' },
+        usage: { limits }
+      });
+      const row97 = (id, provider, extra = {}) => ({
+        id,
+        title: `Dedupe 90 ${id}`,
+        provider,
+        status: 'completed',
+        open: false,
+        deviceId: 'pc90a',
+        at: now97 - 60000,
+        lastWorkedAt: now97 - 60000,
+        ...extra
+      });
+      // variant: 'both' (two providers, signed in), 'claudeOnly' (one provider has sessions), 'noPool' (no account)
+      const mkSnap97 = (variant) => {
+        const claudeOnly = variant === 'claudeOnly';
+        const noPool = variant === 'noPool';
+        const rows = [
+          row97('d97-run', 'claude', { status: 'working', dot: 'running', open: true, at: now97 - 2000, lastWorkedAt: now97 - 2000 }),
+          row97('d97-wait', 'claude', { status: 'waiting', at: now97 - 4000, lastWorkedAt: now97 - 4000 }),
+          row97('d97-unread', 'claude', { unread: true, dot: 'unread', at: now97 - 6000, lastWorkedAt: now97 - 6000 }),
+          ...(claudeOnly
+            ? []
+            : [
+                row97('d97-agy1', 'antigravity', { at: now97 - 8000, lastWorkedAt: now97 - 8000 }),
+                row97('d97-agy2', 'antigravity', { at: now97 - 9000, lastWorkedAt: now97 - 9000 })
+              ])
+        ];
+        return {
+          generatedAt: now97,
+          device: { id: 'pc90a', name: 'Host97', role: 'host' },
+          devices: [{ id: 'pc90a', name: 'Host97', online: true, local: true, sessionCount: rows.length, lastSeen: now97 }],
+          providers: noPool
+            ? { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: false, accounts: [] } }
+            : {
+                antigravity: {
+                  signedIn: true,
+                  accounts: [
+                    acct97('antigravity', 'agy97@example.com', [
+                      { label: 'Claude & GPT (7 day)', pct: 40, pool: '3p', key: '3p-weekly', expired: false, reset: now97 + 86400000 }
+                    ])
+                  ]
+                },
+                claude: {
+                  signedIn: true,
+                  accounts: [
+                    acct97('claude', 'claude97@example.com', [
+                      { label: 'Weekly (7 day)', pct: 41, key: 'weekly', expired: false, reset: now97 + 86400000 }
+                    ])
+                  ]
+                }
+              },
+          groups: [],
+          workspaces: [{ id: 'theo', name: 'theo', dirtyCount: 2 }],
+          approvals: [
+            { id: 'waiting-d97-wait', approvalId: 'waiting-d97-wait', sessionId: 'd97-wait', provider: 'claude', deviceId: 'pc90a', kind: 'waiting_session', title: 'Waiting on user input', options: [], questions: [] }
+          ],
+          rows
+        };
+      };
+      const sleep97 = (ms) => new Promise((r) => setTimeout(r, ms));
+      const prevMock97 = srv.mockStatePayload;
+      srv.mockStatePayload = null;
+      const seed97 = async (variant) => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep97(120);
+        await evalJs(`((snap) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'new-claude',
+            selectedThreadId: '__new__',
+            openEditorTabs: ['d97-run'],
+            theme: 'dark',
+            themeUserSet: true,
+            palette: 'graphite',
+            desktopWorkbenchBootV92: true,
+            sidebarCollapsed: false,
+            sidebarFilter: 'all',
+            smartFoldGroups: false,
+            // Saved by a build that had the Active toggle: nothing reads it now, so the full list shows
+            sideActiveOnly: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(mkSnap97(variant))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        for (let i = 0; i < 60; i++) {
+          await sleep97(100);
+          const ok = await evalJs(
+            `document.readyState === 'complete' && Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row')) && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`
+          ).catch(() => false);
+          if (ok) return true;
+        }
+        return false;
+      };
+      const look97 = () =>
+        evalJs(`(() => {
+          const shown = (el) => Boolean(el) && !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+          const side = document.querySelector('.ide-explorer-sidebar');
+          const txt = (el) => (el?.textContent || '').trim();
+          const inputChip = document.querySelector('#ide-sidebar-filters [data-side-filter="needs_input"]');
+          const searchRow = document.querySelector('.ide-side-sessions .ide-search-row');
+          const searchWrap = searchRow?.querySelector('.ide-search-wrap');
+          const lp = document.querySelector('#chat-stream .new-session-launchpad');
+          return {
+            sideLaunchers: [...(side?.querySelectorAll('[data-quick-new]') || [])].filter(shown).length,
+            provRows: [...(side?.querySelectorAll('.ide-provider-bar') || [])].filter(shown).length,
+            activeToggle: Boolean(document.getElementById('ide-active-toggle-btn')),
+            searchFillsRow: Boolean(
+              searchRow && searchWrap && searchRow.children.length === 1 &&
+                searchWrap.getBoundingClientRect().width > 100 &&
+                Math.abs(searchRow.getBoundingClientRect().right - searchWrap.getBoundingClientRect().right) <= 1
+            ),
+            headerCountShown: shown(document.getElementById('ide-sidebar-count')),
+            headerCount: txt(document.getElementById('ide-sidebar-count')),
+            allCount: txt(document.getElementById('ide-prov-count-all')),
+            inputChipCount: txt(inputChip?.querySelector('.ide-fchip-cnt')),
+            needsYouShown: shown(document.getElementById('ide-needs-you-row')),
+            needsYouCount: txt(document.getElementById('ide-needs-you-count')),
+            lpProvPickers: lp ? lp.querySelectorAll('.lp-prov-switch').length : -1,
+            opusChips: lp ? lp.querySelectorAll('.lp-opus-chip[data-opus-route]').length : -1,
+            opusChipsLive: lp ? lp.querySelectorAll('.lp-opus-chip[data-opus-route]:not(.is-unavailable)').length : -1,
+            poolTags: lp ? lp.querySelectorAll('.lp-opus-pool-tag').length : -1,
+            opusChipText: lp ? [...lp.querySelectorAll('.lp-opus-chip[data-opus-route]')].map(txt) : [],
+            recentShown: lp ? [...lp.querySelectorAll('.lp-recent-chip')].filter(shown).length : -1,
+            titleCount: document.querySelectorAll('[title]').length
+          };
+        })()`);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        assert.strictEqual(await seed97('both'), true, '#97 seed must render the sidebar tree and the new tab');
+        await evalJs(`(() => {
+          window.__sent97 = [];
+          window.__THEO_TEST_QUARANTINE_RES = async (cmd) => { window.__sent97.push(cmd); return { ok: true, mode: 'quarantined' }; };
+          return true;
+        })()`);
+        const both97 = await look97();
+        const ctx97 = JSON.stringify(both97);
+        const treeRows97 = await evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="d97-"]').length`);
+        assert.strictEqual(treeRows97, 5, `#97 an Active filter saved by an older build is ignored: all 5 sessions listed (got ${treeRows97})`);
+        assert.strictEqual(both97.sideLaunchers, 0, `#97 the sidebar has no second + Antigravity / + Claude Code row: ${ctx97}`);
+        assert.strictEqual(both97.provRows, 1, `#97 the sidebar names the providers in one row: ${ctx97}`);
+        assert.strictEqual(both97.activeToggle, false, `#97 no Active toggle repeats the status chips: ${ctx97}`);
+        assert.strictEqual(both97.searchFillsRow, true, `#97 the search box fills its row: ${ctx97}`);
+        assert.strictEqual(both97.allCount, '5', `#97 All carries the session total: ${ctx97}`);
+        assert.strictEqual(both97.headerCountShown, false, `#97 the SESSIONS header does not repeat the total All shows: ${ctx97}`);
+        assert.strictEqual(both97.needsYouShown && both97.needsYouCount === '1', true, `#97 Needs you counts the waiting request: ${ctx97}`);
+        assert.strictEqual(both97.inputChipCount, '', `#97 the Input chip does not repeat the Needs you count: ${ctx97}`);
+        assert.strictEqual(both97.lpProvPickers, 1, `#97 the new tab has one provider picker: ${ctx97}`);
+        assert.ok(both97.opusChips >= 2 && both97.opusChipsLive >= 2, `#97 the Opus route chips render with signed-in pools: ${ctx97}`);
+        assert.strictEqual(both97.poolTags, 0, `#97 no Opus route chip repeats the pool quota: ${ctx97}`);
+        assert.ok(both97.opusChipText.every((t) => !/%/.test(t)), `#97 no percentage on the Opus route chips: ${ctx97}`);
+        assert.strictEqual(both97.recentShown, 0, `#97 with the desktop sidebar open the new tab lists no recent sessions: ${ctx97}`);
+        assert.strictEqual(both97.titleCount, 0, `#97 zero native [title]: ${ctx97}`);
+
+        // Collapsing the sidebar hides its session list, so the new tab's recent row comes back; expanding hides it.
+        await evalJs(`(() => { document.getElementById('btn-toggle-sidebar')?.click(); return true; })()`);
+        await sleep97(80);
+        const collapsed97 = await look97();
+        assert.ok(collapsed97.recentShown >= 1 && collapsed97.recentShown <= 3, `#97 a collapsed sidebar brings back 1..3 recent sessions on the new tab: ${JSON.stringify(collapsed97)}`);
+        await evalJs(`(() => { document.getElementById('btn-toggle-sidebar')?.click(); return true; })()`);
+        await sleep97(80);
+        const expanded97 = await look97();
+        assert.strictEqual(expanded97.recentShown, 0, `#97 expanding the sidebar hides the recent row again: ${JSON.stringify(expanded97)}`);
+
+        // A narrowed sidebar list (Smart Fold, a status chip, a search) no longer lists every recent session, so the
+        // new tab's recent row comes back; the full list hides it again (red-team R1 Medium: a session running
+        // elsewhere was reachable from neither place under Smart Fold).
+        const narrowed97 = {};
+        const step97 = async (name, js) => {
+          await evalJs(`(() => { ${js}; return true; })()`);
+          await sleep97(90);
+          const l = await look97();
+          narrowed97[name] = l.recentShown;
+        };
+        await step97('smartFoldOn', `document.getElementById('ide-smart-fold-btn')?.click()`);
+        await step97('smartFoldOff', `document.getElementById('ide-smart-fold-btn')?.click()`);
+        await step97('runningChip', `document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click()`);
+        await step97('allChip', `document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
+        await step97('search', `const s = document.getElementById('ide-sidebar-search'); s.value = 'agy1'; s.dispatchEvent(new Event('input', { bubbles: true }))`);
+        await step97('searchCleared', `const s = document.getElementById('ide-sidebar-search'); s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true }))`);
+        const ctxN97 = JSON.stringify(narrowed97);
+        assert.ok(narrowed97.smartFoldOn >= 1, `#97 Smart Fold on: the new tab lists recent sessions: ${ctxN97}`);
+        assert.ok(narrowed97.runningChip >= 1, `#97 a status chip on: the new tab lists recent sessions: ${ctxN97}`);
+        assert.ok(narrowed97.search >= 1, `#97 a sidebar search: the new tab lists recent sessions: ${ctxN97}`);
+        assert.strictEqual(narrowed97.smartFoldOff + narrowed97.allChip + narrowed97.searchCleared, 0, `#97 the full list hides the recent row each time: ${ctxN97}`);
+
+        // No signed-in Opus pool: every route chip dims, says neither "Sign in" nor a percentage, is aria-disabled,
+        // names the missing pool in its hover text, and a press changes no model (red-team R1 Medium: untested).
+        assert.strictEqual(await seed97('noPool'), true, '#97 no-pool seed must render');
+        const noPool97 = await evalJs(`(async () => {
+          const chips = [...document.querySelectorAll('#chat-stream .lp-opus-chip[data-opus-route]')];
+          const before = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          chips[0]?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          return {
+            n: chips.length,
+            allDim: chips.length > 0 && chips.every((c) => c.classList.contains('is-unavailable') && c.getAttribute('aria-disabled') === 'true'),
+            noTag: chips.every((c) => !/Sign in|%/.test(c.textContent || '')),
+            tips: chips.every((c) => (c.dataset.microTip || '').includes('No signed-in Opus pool')),
+            modelKept: (document.getElementById('composer-model-label')?.textContent?.trim() || '') === before,
+            routeActive: chips.some((c) => c.getAttribute('aria-pressed') === 'true')
+          };
+        })()`);
+        assert.deepStrictEqual(
+          noPool97,
+          { n: noPool97.n, allDim: true, noTag: true, tips: true, modelKept: true, routeActive: false },
+          `#97 no signed-in pool: dimmed, untagged, aria-disabled route chips that change nothing: ${JSON.stringify(noPool97)}`
+        );
+        assert.ok(noPool97.n >= 2, `#97 the route chips still render without a pool: ${JSON.stringify(noPool97)}`);
+
+        // One provider only: the provider row hides, so the SESSIONS header carries the total instead.
+        assert.strictEqual(await seed97('claudeOnly'), true, '#97 Claude-only seed must render');
+        const one97 = await look97();
+        assert.strictEqual(one97.provRows, 0, `#97 one provider: no provider row: ${JSON.stringify(one97)}`);
+        assert.strictEqual(one97.headerCountShown && one97.headerCount === '3', true, `#97 one provider: the SESSIONS header shows the total: ${JSON.stringify(one97)}`);
+        console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row and no launcher row, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
+      } finally {
+        srv.mockStatePayload = prevMock97;
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__sent97 = null;
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
