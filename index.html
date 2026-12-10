@@ -244,8 +244,17 @@
             </span>
           </div>
 
-          <!-- One provider row: new sessions start from the tab bar's + (it takes the active tab's provider; the Home
-               picker switches), so the sidebar carries no second Antigravity / Claude Code row of its own. -->
+          <div class="rail-launchers">
+            <button type="button" class="launch-btn agy" id="rail-new-agy" data-quick-new="antigravity">
+              <span class="prov-glyph" data-prov-icon="antigravity"></span>
+              <span>+ Antigravity</span>
+            </button>
+            <button type="button" class="launch-btn claude" id="rail-new-claude" data-quick-new="claude">
+              <span class="prov-glyph" data-prov-icon="claude"></span>
+              <span>+ Claude Code</span>
+            </button>
+          </div>
+
           <div class="ide-provider-bar" id="ide-provider-bar" role="tablist" aria-label="Filter sessions by provider">
             <button type="button" class="ide-provider-tab active" data-side-prov="all" role="tab" aria-selected="true">
               <span>All</span>

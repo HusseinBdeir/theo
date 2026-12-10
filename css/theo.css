@@ -513,6 +513,37 @@ button {
   flex-shrink: 0;
 }
 
+/* Quick Launchers */
+.rail-launchers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.launch-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8.5px 8px;
+  border-radius: var(--r-lg);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  transition: all 0.16s;
+}
+
+.launch-btn.agy:hover {
+  border-color: var(--agy);
+  background: var(--agy-soft);
+}
+
+.launch-btn.claude:hover {
+  border-color: var(--claude);
+  background: var(--claude-soft);
+}
+
 .prov-glyph {
   display: inline-flex;
   width: 14px;
@@ -7425,6 +7456,20 @@ details.ide-side-section:not([open]) .ide-chevron {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.ide-side-sessions .rail-launchers {
+  padding: 3px 8px 5px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ide-side-sessions .launch-btn {
+  padding: 5px 6px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  background: var(--bg-ink);
 }
 
 .ide-search-wrap {
@@ -15537,6 +15582,35 @@ html[data-theme="dark"] .btn-approve {
     font-size: var(--fs-xs);
   }
 
+  /* New-session buttons: one flat split row */
+  .ide-side-sessions .rail-launchers {
+    gap: 0;
+    padding: 0;
+    border-top: 1px solid var(--border-hairline);
+    border-bottom: 1px solid var(--border-hairline);
+    margin-bottom: 6px;
+  }
+
+  .ide-side-sessions .launch-btn,
+  .ide-side-sessions .launch-btn:hover {
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .ide-side-sessions .launch-btn:not([hidden]) + .launch-btn {
+    box-shadow: inset 1px 0 0 var(--border-hairline);
+  }
+
+  .ide-side-sessions .launch-btn:hover {
+    background: var(--tint-1);
+    color: var(--text-heading);
+  }
+
   /* Session rows: full-strength titles. Graphite selects in VS Code's neutral grey; Velvet,
      Espresso and Daylight keep their own blue selection (3e). */
   .ide-tree-row {
@@ -22966,6 +23040,8 @@ html[data-theme][data-palette] #view-chat .md-inline-code,
 .ide-sidebar-top,
 .ide-side-section,
 .ide-provider-bar,
+.ide-explorer-sidebar .rail-launchers,
+.rail-launchers,
 .ide-editor-tab:not(.active) {
   border: none;
 }

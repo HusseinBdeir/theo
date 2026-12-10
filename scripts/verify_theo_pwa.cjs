@@ -38702,7 +38702,9 @@ async function main() {
     // Adversarial Check #97: one place per fact on the desktop sidebar and the new tab (owner 2026-12-09, "too many
     // redundancies ... just look at the new tab and the side bar"). Each upgrade phase added a control and kept the
     // older one doing the same job; this check keeps them from growing back. The sidebar names the providers in one
-    // row (no second + Antigravity / + Claude Code row), shows the session total once (the header count only while
+    // filter row and keeps its + Antigravity / + Claude Code row (owner 2026-12-11, after v155.45.0 dropped it: "i cant
+    // start a session from the sidebar anymore"; each button shows only for a signed-in provider and starts that
+    // provider's new session in one press), shows the session total once (the header count only while
     // the provider row is hidden), has no Active toggle beside search (the status chips filter), and counts waiting
     // requests only on the Needs you row (the Input chip filters without a number). The new tab offers one provider
     // picker, repeats no pool quota on its Opus route chips (the Account & Usage rows hold it), and lists no recent
@@ -38859,7 +38861,36 @@ async function main() {
         const ctx97 = JSON.stringify(both97);
         const treeRows97 = await evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="d97-"]').length`);
         assert.strictEqual(treeRows97, 5, `#97 an Active filter saved by an older build is ignored: all 5 sessions listed (got ${treeRows97})`);
-        assert.strictEqual(both97.sideLaunchers, 0, `#97 the sidebar has no second + Antigravity / + Claude Code row: ${ctx97}`);
+        assert.strictEqual(both97.sideLaunchers, 2, `#97 the sidebar keeps its + Antigravity / + Claude Code row (both providers signed in): ${ctx97}`);
+        // One press on a sidebar launcher starts that provider's new session (the owner's way in from the sidebar).
+        const press97 = async (btnId) => {
+          await evalJs(`(() => { document.getElementById('${btnId}')?.click(); return true; })()`);
+          await sleep97(80);
+          return evalJs(`(() => {
+            const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+            const b = document.getElementById('${btnId}');
+            const r = b?.getBoundingClientRect();
+            const side = document.querySelector('.ide-explorer-sidebar')?.getBoundingClientRect();
+            return {
+              mode: p.composerMode,
+              thread: p.selectedThreadId,
+              launchpad: Boolean(document.querySelector('#chat-stream .new-session-launchpad')),
+              inSidebar: Boolean(r && side && r.width > 40 && r.left >= side.left - 1 && r.right <= side.right + 1)
+            };
+          })()`);
+        };
+        const pressAgy97 = await press97('rail-new-agy');
+        assert.deepStrictEqual(
+          pressAgy97,
+          { mode: 'new-antigravity', thread: '__new__', launchpad: true, inSidebar: true },
+          `#97 + Antigravity in the sidebar starts a new Antigravity session: ${JSON.stringify(pressAgy97)}`
+        );
+        const pressClaude97 = await press97('rail-new-claude');
+        assert.deepStrictEqual(
+          pressClaude97,
+          { mode: 'new-claude', thread: '__new__', launchpad: true, inSidebar: true },
+          `#97 + Claude Code in the sidebar starts a new Claude Code session: ${JSON.stringify(pressClaude97)}`
+        );
         assert.strictEqual(both97.provRows, 1, `#97 the sidebar names the providers in one row: ${ctx97}`);
         assert.strictEqual(both97.activeToggle, false, `#97 no Active toggle repeats the status chips: ${ctx97}`);
         assert.strictEqual(both97.searchFillsRow, true, `#97 the search box fills its row: ${ctx97}`);
@@ -38942,6 +38973,8 @@ async function main() {
           `#97 no signed-in pool: dimmed, untagged, aria-disabled route chips that change nothing: ${JSON.stringify(noPool97)}`
         );
         assert.ok(noPool97.n >= 2, `#97 the route chips still render without a pool: ${JSON.stringify(noPool97)}`);
+        const noPoolLook97 = await look97();
+        assert.strictEqual(noPoolLook97.sideLaunchers, 0, `#97 no provider signed in: no sidebar launcher shows: ${JSON.stringify(noPoolLook97)}`);
 
         // One provider only: the provider row hides, so the SESSIONS header carries the total instead.
         assert.strictEqual(await seed97('claudeOnly'), true, '#97 Claude-only seed must render');
@@ -38955,7 +38988,7 @@ async function main() {
         const saved97 = await look97();
         assert.strictEqual(saved97.provRows, 0, `#97 saved provider: no provider row: ${JSON.stringify(saved97)}`);
         assert.ok(saved97.recentShown === 0 && saved97.recentRendered >= 1, `#97 a saved provider behind a hidden row does not narrow the list (recent row rendered, hidden): ${JSON.stringify(saved97)}`);
-        console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row and no launcher row, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
+        console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row, the + Antigravity / + Claude Code row kept and each press starts its provider, hidden with no provider signed in, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
       } finally {
         srv.mockStatePayload = prevMock97;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
