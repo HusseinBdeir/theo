@@ -40287,7 +40287,9 @@ async function main() {
           row101('d101-mix', 'Push the chart fix', now101 - 10000, { questionText: qBranch101.question, questions: [qBranch101], stepIndex: 4 }),
           row101('d101-reply', 'Clean the build folder', now101 - 20000),
           row101('d101-same', 'Run both checks', now101 - 30000),
-          row101('d101-other', 'Another session', now101 - 40000)
+          row101('d101-other', 'Another session', now101 - 40000),
+          row101('d101-ask', 'Ask before pushing', now101 - 50000),
+          row101('d101-twin', 'Run the tests twice', now101 - 60000)
         ],
         approvals: [
           // The command came first: it is the session's oldest open request, and the one the old binding took
@@ -40297,6 +40299,9 @@ async function main() {
           // Two prompts from parallel agents that ask the same words
           perm101('direct-101-s1', 'd101-same', 'Run both checks', bash101('npm test'), now101 - 31000),
           perm101('direct-101-s2', 'd101-same', 'Run both checks', bash101('npm run lint'), now101 - 30500),
+          // Two prompts that would run exactly the same command
+          perm101('direct-101-t1', 'd101-twin', 'Run the tests twice', bash101('npm run e2e'), now101 - 61000),
+          perm101('direct-101-t2', 'd101-twin', 'Run the tests twice', bash101('npm run e2e'), now101 - 60500),
           ...(marker ? [perm101(marker, 'd101-other', 'Another session', { ...qPush101, question: `Other ${marker}?` }, now101 - 41000)] : [])
         ],
         providers: {
@@ -40338,7 +40343,29 @@ async function main() {
             { id: 'a101-s', role: 'assistant', text: 'Running them side by side.', toolCalls: [], questions: [bash101('npm run lint')] }
           ]
         },
-        'd101-other': { id: 'd101-other', provider: 'claude', title: 'Another session', model: 'Claude Opus 5.5', messages: [] }
+        'd101-other': { id: 'd101-other', provider: 'claude', title: 'Another session', model: 'Claude Opus 5.5', messages: [] },
+        // A reply that asks its own question while the PC holds no request
+        'd101-ask': {
+          id: 'd101-ask',
+          provider: 'claude',
+          title: 'Ask before pushing',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-a', role: 'user', text: 'Get the fix ready', toolCalls: [] },
+            { id: 'a101-a', role: 'assistant', text: 'Ready.', toolCalls: [], questions: [qPush101] }
+          ]
+        },
+        // The PC's copy of one of two identical prompts on the last reply: it can name neither
+        'd101-twin': {
+          id: 'd101-twin',
+          provider: 'claude',
+          title: 'Run the tests twice',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-t', role: 'user', text: 'Run the tests twice', toolCalls: [] },
+            { id: 'a101-t', role: 'assistant', text: 'Running them.', toolCalls: [], questions: [bash101('npm run e2e')] }
+          ]
+        }
       };
       srv.mockThreadHandler = (sp) => thrMap101[sp.get('id')] || null;
       const sleep101 = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40394,7 +40421,7 @@ async function main() {
             activeTab: 'chat',
             composerMode: 'reply',
             selectedThreadId: 'd101-mix',
-            openEditorTabs: ['d101-mix', 'd101-reply', 'd101-same'],
+            openEditorTabs: ['d101-mix', 'd101-reply', 'd101-same', 'd101-ask', 'd101-twin'],
             theme: 'dark',
             themeUserSet: true
           }));
@@ -40521,23 +40548,41 @@ async function main() {
           ['direct-101b-run', true, ['allow']],
           `#101 the command's own card answers it: ${JSON.stringify(cmdRun101)}`
         );
-        // 3c. Then the reply's own question opens in the panel, and its answer goes under a stand-in that no PC build
-        //     applies to a request (never the bare session id, which an older PC gives the session's oldest request)
-        await waitCond101(`${dockShown101} && ${dockText101}.includes(${JSON.stringify(qPush101.question)})`, 'reply: its own question opens after the command');
-        assert.ok(await panelPick101(1), '#101 reply session: Not yet in the panel');
-        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'reply: question answer dispatched');
+        // 3c. A reply's own question with no request held goes out under a stand-in that no PC build applies to a
+        //     request (never the bare session id, which an older PC gives the session's oldest request)
+        await openSession101('d101-ask');
+        await waitCond101(`${dockShown101} && ${dockText101}.includes(${JSON.stringify(qPush101.question)})`, 'ask: the reply\'s question in the panel');
+        assert.ok(await panelPick101(1), '#101 ask session: Not yet in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'ask: question answer dispatched');
         const cmdReply101 = await sentCmd101();
         assert.deepStrictEqual(
           [cmdReply101.approvalId, cmdReply101.sessionId, Boolean(cmdReply101.isToolPermission), cmdReply101.answers?.[qPush101.question]],
-          ['question-d101-reply-reply', 'd101-reply', false, 'Not yet'],
+          ['question-d101-ask-reply', 'd101-ask', false, 'Not yet'],
           `#101 a reply's question goes out under a stand-in id: ${JSON.stringify(cmdReply101)}`
         );
+
+        // 3d. Red-team R2: the PC's copy of one of two identical prompts names neither, so it is not drawn: each prompt
+        //     keeps its own card (the panel's is its line), none is held back as a copy, and the panel answers its own
+        await openSession101('d101-twin');
+        await waitCond101(`${dockShown101} && (document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim() === 'npm run e2e'`, 'twin: panel shows a prompt');
+        await waitCond101(`${openCards101('#chat-stream', 'npm run e2e')}.some((c) => c.submit)`, 'twin: the other prompt keeps its full card');
+        const twin101 = await evalJs(`(() => ({
+          blocked: document.querySelectorAll('#chat-stream [data-q-blocked]').length,
+          fullCards: ${openCards101('#chat-stream', 'npm run e2e')}.length,
+          lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length
+        }))()`);
+        assert.deepStrictEqual(twin101, { blocked: 0, fullCards: 1, lines: 1 }, `#101 identical prompts each keep their own card: ${JSON.stringify(twin101)}`);
+        assert.ok(await panelPick101(0), '#101 twin session: Yes in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'twin: panel answer dispatched');
+        const cmdTwin101 = await sentCmd101();
+        assert.deepStrictEqual([cmdTwin101.approvalId, Boolean(cmdTwin101.isToolPermission)], ['direct-101-t1', true], `#101 twin panel sends its own id: ${JSON.stringify(cmdTwin101)}`);
+        await waitCond101(`${dockShown101} && Boolean(document.querySelector('#chat-question-dock [data-q-submit]'))`, 'twin: the second prompt moves to the panel');
 
         // 4. Two prompts that ask the same words: the Inbox lists each one, with its own card
         await waitCond101(`Boolean(document.getElementById('ide-needs-you-row')) && !document.getElementById('ide-needs-you-row').hidden`, 'needs-you row');
         await evalJs(`(() => { document.getElementById('ide-needs-you-row').click(); return true; })()`);
         await waitCond101(`document.querySelectorAll('#ide-inbox-list [data-inbox-select]').length >= 3`, 'inbox lists every request');
-        const inbox101 = await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => k.includes('d101-') && !k.includes('d101-other')).sort()`);
+        const inbox101 = await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => /^q:q-side-d101-(mix|reply|same|ask)-/.test(k)).sort()`);
         assert.deepStrictEqual(
           inbox101,
           ['q:q-side-d101-mix-direct-101-run', 'q:q-side-d101-same-direct-101-s1', 'q:q-side-d101-same-direct-101-s2'],

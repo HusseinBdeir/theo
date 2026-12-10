@@ -402,6 +402,9 @@
     const aId = requestIdOf(a.approvalId, a.sessionId);
     const bId = requestIdOf(b.approvalId, b.sessionId);
     if (aId && bId) return aId === bId;
+    // A card for a request of its own never shares picks or answers with a card that names none, even one asking the
+    // same words (red-team R2: a copy of a Bash prompt would pre-pick every Bash request in the session).
+    if (aId || bId) return false;
     const aSig = buildQuestionPromptSignature(a.questions);
     return Boolean(aSig) && aSig === buildQuestionPromptSignature(b.questions);
   }
@@ -5973,10 +5976,26 @@
           isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
         const resolvedTurnQs = resolveQuestionsForTurn(m, effectiveTurnApproval);
         const cleanedText = resolvedTurnQs.cleanedText;
+        // The PC's copy of a held request's question on the last reply, bound to none because two requests ask exactly
+        // it: not drawn at all, as each of those requests has its own card (red-team R2).
+        const turnIsUnboundRequestCopy = Boolean(
+          isLastTurn &&
+            !effectiveTurnApproval &&
+            !turnQuestionsAlreadyServerAnswered &&
+            Array.isArray(m.questions) &&
+            m.questions.length > 0 &&
+            (() => {
+              const sig = requestQuestionsSignature(normalizeFrontendQuestions(m.questions));
+              return Boolean(
+                sig && sessionApprovals.some((a) => approvalRequestId(a) && requestQuestionsSignature(questionsForRequest(a)) === sig)
+              );
+            })()
+        );
         // A card bound to a request of its own draws that request's questions, never the reply's copy of them: what the
         // owner sees (and the command it would run) is what goes under that request's id.
-        const turnQuestions =
-          effectiveTurnApproval && approvalRequestId(effectiveTurnApproval)
+        const turnQuestions = turnIsUnboundRequestCopy
+          ? []
+          : effectiveTurnApproval && approvalRequestId(effectiveTurnApproval)
             ? questionsForRequest(effectiveTurnApproval)
             : resolvedTurnQs.questions;
         const hasTurnQuestions = turnQuestions.length > 0;
