@@ -2110,10 +2110,12 @@
                 (Array.isArray(a.options) && a.options.length > 0);
               if (isQuestionApproval) {
                 const sessMsgs = S.coalesceThreadMessages(S.threadsCache[a.sessionId]?.messages || []);
-                const qList = S.resolveQuestionsForApproval(a, sessMsgs);
+                const qList = S.questionsForRequest(a, sessMsgs);
                 if (qList.length > 0) {
+                  // One card per request, keyed by its own id: two requests of one session (parallel agents) each keep
+                  // their own picks and are each answered under their own id (backlog 2026-12-10).
                   return S.renderInteractiveQuestionCardHtml({
-                    cardKey: `q-pulse-${a.sessionId || a.id}`,
+                    cardKey: `q-pulse-${a.sessionId || ''}-${a.approvalId || a.id}`,
                     sessionId: a.sessionId,
                     provider: provKey,
                     approvalId: a.approvalId || a.sessionId,
@@ -2121,6 +2123,7 @@
                     previewImagePath: a.previewImagePath || '',
                     sessionTitle: a.title || 'Untitled Session',
                     showInspectBtn: true,
+                    fromRequest: true,
                     questions: qList
                   });
                 }

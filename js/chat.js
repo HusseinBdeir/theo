@@ -376,17 +376,108 @@
       .slice(0, 320);
   }
 
+  // A request's own id, or '' when the id names only the session. The PC lists a session that waits on a question it
+  // holds no request for under stand-in ids (`question-<session>-<step>`, `waiting-<session>…`), and an Antigravity
+  // question under the session id itself (theo-hub remote.js and data.js): those stand for the session, not a request,
+  // and the PC never applies them to a request of the session.
+  function requestIdOf(approvalId, sessionId) {
+    const id = String(approvalId || '').trim();
+    const sid = String(sessionId || '').trim();
+    if (!id || id === sid) return '';
+    if (sid && (id.startsWith(`question-${sid}-`) || id === `waiting-${sid}` || id.startsWith(`waiting-${sid}-`))) return '';
+    return id;
+  }
+
+  // The id an approval is answered under (approvalId), and whether it names a request of its own.
+  function approvalRequestId(a) {
+    return requestIdOf(a?.approvalId || a?.id, a?.sessionId);
+  }
+
   // Two drawn cards (chat, question panel, Inbox, Pulse) hold the same request when they name the same request id or
   // ask the same questions. A pick or a typed answer is mirrored only between those, never into another request of the
   // same session (two permission prompts from parallel agents, say). A card with no request of its own carries the
-  // session id in approvalId, so that id never counts as a match.
+  // session id (or a stand-in id) in approvalId, so that id never counts as a match.
   function isSameQuestionRequest(a, b) {
     if (!a || !b || !a.sessionId || a.sessionId !== b.sessionId) return false;
-    const aId = String(a.approvalId || '');
-    const bId = String(b.approvalId || '');
-    if (aId && bId && aId !== a.sessionId && bId !== b.sessionId) return aId === bId;
+    const aId = requestIdOf(a.approvalId, a.sessionId);
+    const bId = requestIdOf(b.approvalId, b.sessionId);
+    if (aId && bId) return aId === bId;
     const aSig = buildQuestionPromptSignature(a.questions);
     return Boolean(aSig) && aSig === buildQuestionPromptSignature(b.questions);
+  }
+
+  function isQuestionLikeApproval(a) {
+    return Boolean(
+      a &&
+        (a.kind === 'question' ||
+          a.isToolPermission ||
+          a.isDialog ||
+          /question/i.test(String(a.toolName || '')) ||
+          (Array.isArray(a.questions) && a.questions.length > 0) ||
+          (Array.isArray(a.options) && a.options.length > 0))
+    );
+  }
+
+  // The questions a request's card draws. A request of its own draws only what it asks, never a question borrowed from
+  // the transcript: that would send the transcript question's answer under this request's id. A session-level entry
+  // (the PC's stand-in for a question it holds no request for) may still show the transcript's question.
+  function questionsForRequest(a, sessionMessages = []) {
+    return resolveQuestionsForApproval(a, approvalRequestId(a) ? [] : sessionMessages);
+  }
+
+  // The last turn's question card shows one request at most. A turn that asks its own questions (the transcript's
+  // AskUserQuestion, an Antigravity ask) shows the request that asks exactly those questions, or none; a turn without
+  // questions of its own draws the session's first request that has some. A reply's question is never bound to a request
+  // that asks something else: its answer would go under that request's id (backlog 2026-12-10: a reply's answer could
+  // approve a tool request the owner never saw).
+  function pickTurnQuestionRequest(messages, sessionApprovals) {
+    const reqs = (Array.isArray(sessionApprovals) ? sessionApprovals : []).filter(isQuestionLikeApproval);
+    if (!reqs.length) return null;
+    const list = Array.isArray(messages) ? messages : [];
+    let turn = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!isNonSubstantiveUserTurn(list[i])) {
+        turn = list[i];
+        break;
+      }
+    }
+    const own =
+      turn && turn.role === 'assistant' && Array.isArray(turn.questions) && turn.questions.length > 0 ? turn.questions : null;
+    // Answered already (the transcript says so): the turn's card no longer takes a request, and the first request
+    // with questions of its own is the one waiting.
+    if (!own || own.some((q) => Boolean(q?.answered))) {
+      return reqs.find((a) => !approvalRequestId(a) || questionsForRequest(a).length > 0) || null;
+    }
+    const sig = buildQuestionPromptSignature(normalizeFrontendQuestions(own));
+    return (
+      (sig && reqs.find((a) => buildQuestionPromptSignature(questionsForRequest(a)) === sig)) ||
+      // A session-level entry (an Antigravity question, the PC's stand-in for a question it holds no request for)
+      // stands for the session's own waiting question, and the PC never applies its id to a request.
+      reqs.find((a) => !approvalRequestId(a)) ||
+      null
+    );
+  }
+
+  // A request of the session's own that waits on the PC, for a card that names none: such a card is never sent while
+  // one waits. A PC on an older build applies an answer that names only the session to that session's oldest request,
+  // so a "Yes" to a reply's question could run a command nobody saw. Stand-in entries and "waiting for a reply" rows are
+  // the session itself, not requests.
+  const WAITING_REQUEST_FIRST_TEXT = 'This session is waiting on another request. Answer that one first; this question stays here.';
+
+  function waitingRequestBlockingCard(sessionId, approvalId, fromRequest) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || fromRequest || requestIdOf(approvalId, sid)) return null;
+    return (
+      (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).find(
+        (a) => a && a.sessionId === sid && a.kind !== 'waiting_session' && approvalRequestId(a)
+      ) || null
+    );
+  }
+
+  // Where an answered record is kept while its answer is out: one per request of its own, one for the session itself.
+  function answerRecKey(sessionId, approvalId) {
+    const reqId = requestIdOf(approvalId, sessionId);
+    return reqId ? `${sessionId}\u0001${reqId}` : String(sessionId || '');
   }
 
   function extractQuestionsStepIndex(questions = [], fallbackStep = null) {
@@ -520,6 +611,7 @@
     const sig = buildQuestionPromptSignature(questions);
     const isDialog = isDialogQuestionList(questions);
     const hasDistinctApp = Boolean(cleanApp && cleanApp !== cleanSess);
+    const reqId = requestIdOf(cleanApp, cleanSess);
     const now = Date.now();
     const entry = {
       summary: String(summary || '').trim(),
@@ -534,13 +626,16 @@
       // key it strictly by request id (approvalId) rather than text signature, turn, or step.
       answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] = entry;
     } else {
-      if (cleanTurn) {
+      // A request of its own is marked by its id (and its words, for the transcript's copy of the same question once the
+      // request is gone). The turn and step are the session's: an answer to one request never marks them, so the
+      // reply's own question and any other request stay open.
+      if (cleanTurn && !reqId) {
         answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`] = entry;
       }
       if (hasDistinctApp) {
         answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`] = entry;
       }
-      if (resolvedStep !== null && resolvedStep >= 0) {
+      if (!reqId && resolvedStep !== null && resolvedStep >= 0) {
         answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`] = entry;
       }
       if (sig) {
@@ -548,6 +643,7 @@
       }
     }
     const sessOverrideEntry = {
+      sessionId: cleanSess,
       approvalId: cleanApp,
       stepIndex: resolvedStep ?? 0,
       sig,
@@ -556,7 +652,8 @@
       ...(isDialog ? { isDialog: true } : {}),
       at: now
     };
-    answeredQuestionsLedger[`sess:${cleanSess}`] = sessOverrideEntry;
+    const recKey = answerRecKey(cleanSess, cleanApp);
+    answeredQuestionsLedger[`sess:${recKey}`] = sessOverrideEntry;
 
     const keys = Object.keys(answeredQuestionsLedger);
     if (keys.length > 260) {
@@ -567,9 +664,11 @@
     }
     S.saveJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, answeredQuestionsLedger);
 
-    pendingAnsweredSessions.set(cleanSess, sessOverrideEntry);
+    pendingAnsweredSessions.set(recKey, sessOverrideEntry);
 
-    // Also mark any matching in-memory questionDrafts entries for this session so Pulse & Workbench stay in sync
+    // Also mark the other drawn cards of the same request (chat, panel, Inbox, Pulse) so they stay in sync; another
+    // request of the session, even one asking the same words, stays open.
+    const answeredCard = { sessionId: cleanSess, approvalId: cleanApp, questions };
     for (const [k, meta] of renderedQuestionsByCardKey.entries()) {
       if (meta && meta.sessionId === cleanSess) {
         const metaIsDialog = isDialogQuestionList(meta.questions);
@@ -582,8 +681,7 @@
           }
           continue;
         }
-        const metaSig = buildQuestionPromptSignature(meta.questions);
-        if (!sig || !metaSig || metaSig === sig || (hasDistinctApp && meta.approvalId === cleanApp)) {
+        if (isSameQuestionRequest(answeredCard, meta)) {
           const d = getQuestionDraft(k);
           d.submitted = true;
           d.submittedSkipped = Boolean(skipped);
@@ -603,31 +701,34 @@
     const sig = buildQuestionPromptSignature(questions);
     const isDialog = isDialogQuestionList(questions);
     const hasDistinctApp = Boolean(cleanApp && cleanApp !== cleanSess);
+    const reqId = requestIdOf(cleanApp, cleanSess);
+    const recKey = answerRecKey(cleanSess, cleanApp);
     if (isDialog && hasDistinctApp) {
       delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
-      const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
+      const sessEntry = answeredQuestionsLedger[`sess:${recKey}`];
       if (sessEntry && sessEntry.approvalId === cleanApp) {
-        delete answeredQuestionsLedger[`sess:${cleanSess}`];
+        delete answeredQuestionsLedger[`sess:${recKey}`];
       }
-      const pending = pendingAnsweredSessions.get(cleanSess);
+      const pending = pendingAnsweredSessions.get(recKey);
       if (pending && pending.approvalId === cleanApp) {
-        pendingAnsweredSessions.delete(cleanSess);
+        pendingAnsweredSessions.delete(recKey);
       }
     } else {
-      if (cleanTurn) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
+      if (cleanTurn && !reqId) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
       if (hasDistinctApp) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
-      if (resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
+      if (!reqId && resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
       if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
-      const sessEntry = answeredQuestionsLedger[`sess:${cleanSess}`];
+      const sessEntry = answeredQuestionsLedger[`sess:${recKey}`];
       if (sessEntry && (!cleanApp || sessEntry.approvalId === cleanApp || (sig && sessEntry.sig === sig))) {
-        delete answeredQuestionsLedger[`sess:${cleanSess}`];
+        delete answeredQuestionsLedger[`sess:${recKey}`];
       }
-      const pending = pendingAnsweredSessions.get(cleanSess);
+      const pending = pendingAnsweredSessions.get(recKey);
       if (pending && (!cleanApp || pending.approvalId === cleanApp || (sig && pending.sig === sig))) {
-        pendingAnsweredSessions.delete(cleanSess);
+        pendingAnsweredSessions.delete(recKey);
       }
     }
     S.saveJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, answeredQuestionsLedger);
+    const refusedCard = { sessionId: cleanSess, approvalId: cleanApp, questions };
     for (const [k, meta] of renderedQuestionsByCardKey.entries()) {
       if (!meta || meta.sessionId !== cleanSess) continue;
       if (isDialog || isDialogQuestionList(meta.questions)) {
@@ -639,8 +740,7 @@
         }
         continue;
       }
-      const metaSig = buildQuestionPromptSignature(meta.questions);
-      if (!sig || !metaSig || metaSig === sig || (hasDistinctApp && meta.approvalId === cleanApp)) {
+      if (isSameQuestionRequest(refusedCard, meta)) {
         const d = getQuestionDraft(k);
         d.submitted = false;
         d.submittedSkipped = false;
@@ -776,6 +876,12 @@
       }
       return null;
     }
+    // A card for a request of its own is answered only by that request's answer: never by its turn, step or words,
+    // which another request of the session (two prompts that ask the same words, say) or the reply itself shares.
+    if (requestIdOf(cleanApp, cleanSess)) {
+      const own = answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
+      return own ? { answered: true, ...own } : null;
+    }
 
     const qStep = extractQuestionsStepIndex(qs, null);
     const sig = buildQuestionPromptSignature(qs);
@@ -809,11 +915,15 @@
     if (pendingAnsweredSessions.size === 0) return;
     const rows = Array.isArray(stateObj.rows) ? stateObj.rows : [];
 
-    for (const [sessId, rec] of Array.from(pendingAnsweredSessions.entries())) {
+    for (const [recKey, rec] of Array.from(pendingAnsweredSessions.entries())) {
       if (!rec || now - Number(rec.at || 0) > 240000) {
-        pendingAnsweredSessions.delete(sessId);
+        pendingAnsweredSessions.delete(recKey);
         continue;
       }
+      const sessId = String(rec.sessionId || String(recKey).split('\u0001')[0] || '');
+      // An answer to a request of its own takes off that request only; an answer for the session itself (a reply's
+      // question, an Antigravity question) never takes off a request of its own. Other requests stay on the list.
+      const recReq = requestIdOf(rec.approvalId, sessId);
       let strippedAny = false;
       // What this frame said about the session before the override took it off, so an answer the PC turns
       // down can put back exactly the PC's latest word (submitInteractiveQuestionCard), never an older copy.
@@ -829,13 +939,16 @@
           if (aIsDialog) {
             return !(rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId));
           }
-          if (rec.isDialog) {
+          if (rec.isDialog || recReq) {
             if (rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId)) {
               return false;
             }
             if (a.kind === 'waiting_session' && now - Number(rec.at || 0) < 15000) {
               return false;
             }
+            return true;
+          }
+          if (approvalRequestId(a)) {
             return true;
           }
           if (rec.approvalId && (a.approvalId === rec.approvalId || a.id === rec.approvalId)) {
@@ -866,9 +979,18 @@
         );
         const sameDialogOrUnscoped =
           !(rec.isDialog || pqIsDialog) || !pqApp || !rec.approvalId || pqApp === rec.approvalId;
+        // The row's waiting question is this answer's when it names the same request, or names none and asks the same
+        // words; one that names another request keeps waiting.
+        const pqReq = requestIdOf(pqApp, sessId);
+        const pqSig = buildQuestionPromptSignature(normalizeFrontendQuestions(row.pendingQuestion.questions));
+        const sameRequest = recReq
+          ? pqReq
+            ? pqReq === recReq
+            : !pqSig || !rec.sig || pqSig === rec.sig
+          : !pqReq;
         const pqStep = Number(row.pendingQuestion.stepIndex || 0);
         const recStep = Number(rec.stepIndex || 0);
-        if (sameDialogOrUnscoped && (!recStep || !pqStep || pqStep <= recStep)) {
+        if (sameRequest && sameDialogOrUnscoped && (!recStep || !pqStep || pqStep <= recStep)) {
           // `at` / `lastWorkedAt` too: the tap's "worked just now" override lands on this row after this pass.
           frameRec.row = {
             pendingQuestion: row.pendingQuestion,
@@ -879,7 +1001,11 @@
             ...(row.lastWorkedAt !== undefined ? { lastWorkedAt: row.lastWorkedAt } : {})
           };
           row.pendingQuestion = null;
-          if (row.status === 'waiting' && now - Number(rec.at || 0) < 90000) {
+          // Another request of the session still on the list keeps the row waiting.
+          const stillWaiting = (Array.isArray(stateObj.approvals) ? stateObj.approvals : []).some(
+            (a) => a && a.sessionId === sessId && a.kind !== 'waiting_session'
+          );
+          if (!stillWaiting && row.status === 'waiting' && now - Number(rec.at || 0) < 90000) {
             row.status = 'working';
             row.statusLabel = 'Running';
             row.dot = 'running';
@@ -889,7 +1015,7 @@
       }
 
       if (!strippedAny && now - Number(rec.at || 0) > 12000) {
-        pendingAnsweredSessions.delete(sessId);
+        pendingAnsweredSessions.delete(recKey);
       }
     }
   }
@@ -1221,6 +1347,8 @@
     const isLastTurn = opts.isLastTurn !== false;
     const hasFollowingTurn = Boolean(opts.hasFollowingTurn || !isLastTurn);
     const questions = Array.isArray(opts.questions) ? opts.questions : [];
+    // Drawn from a request the PC listed (its own card), rather than from the transcript alone.
+    const fromRequest = Boolean(opts.fromRequest);
 
     renderedQuestionsByCardKey.set(cardKey, {
       cardKey,
@@ -1231,7 +1359,8 @@
       stepIndex: extractQuestionsStepIndex(questions, stepIndex),
       selector,
       questions,
-      plainQuestionFallback
+      plainQuestionFallback,
+      fromRequest
     });
 
     const draft = getQuestionDraft(cardKey);
@@ -1429,9 +1558,12 @@
         : anyToolPerm
           ? 'Tool Permission'
           : 'Question';
+    // A card that names no request of its own while the session holds one: the question shows (picks are kept), but it
+    // is sent only once that request is answered (waitingRequestBlockingCard).
+    const blockedByRequest = Boolean(waitingRequestBlockingCard(sessionId, approvalId, fromRequest));
 
     return `
-      <div class="vs-question-card${anyDialog ? ' is-dialog' : ''}" data-q-card="${S.esc(cardKey)}">
+      <div class="vs-question-card${anyDialog ? ' is-dialog' : ''}${blockedByRequest ? ' is-blocked' : ''}" data-q-card="${S.esc(cardKey)}">
         <div class="vs-q-card-top">
           <span class="approval-prov">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
@@ -1444,7 +1576,9 @@
         ${blocksHtml}
         <div class="vs-q-actions">
           ${
-            anyAnswerOnPc
+            blockedByRequest
+              ? `<div class="vs-q-opt-desc" data-q-blocked="1">${S.esc(WAITING_REQUEST_FIRST_TEXT)}</div>`
+              : anyAnswerOnPc
               ? ''
               : `<button
             type="button"
@@ -1454,7 +1588,7 @@
           >${questionSubmitLabel(questions, selectedCount, false, hasTotpCode)}</button>`
           }
           ${
-            anyDialog
+            anyDialog || blockedByRequest
               ? ''
               : `<button
             type="button"
@@ -2406,7 +2540,10 @@
     const lastTurn = messages.length > 0 ? messages[messages.length - 1] : null;
     const lastTurnId = lastTurn && lastTurn.role === 'assistant' ? String(lastTurn.id || `turn-${messages.length - 1}`) : '';
     let qList = [];
+    // The request whose own questions the panel shows (pickTurnQuestionRequest), if any. An id is only ever sent with
+    // that request's questions: a reply's question shown here names no request.
     let effectiveApproval = matchingQuestionApproval || null;
+    let fromRowPending = false;
 
     if (lastTurn && lastTurn.role === 'assistant') {
       const srvAns = Array.isArray(lastTurn.questions) && lastTurn.questions.some((q) => Boolean(q?.answered));
@@ -2414,11 +2551,23 @@
         qList = resolveQuestionsForTurn(lastTurn, effectiveApproval).questions;
       }
     }
+    // A turn question bound to no request while the session holds one (or no turn question at all): the panel shows
+    // that request, which can be answered now; the turn's question keeps its own card in the chat until then.
+    if (!effectiveApproval) {
+      const waiting = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).find(
+        (a) => a && a.sessionId === sid && isQuestionLikeApproval(a) && approvalRequestId(a) && questionsForRequest(a).length > 0
+      );
+      if (waiting) {
+        effectiveApproval = waiting;
+        qList = [];
+      }
+    }
     if (!qList.length && effectiveApproval) {
-      qList = resolveQuestionsForApproval(effectiveApproval, messages);
+      qList = questionsForRequest(effectiveApproval, messages);
     }
     if (!qList.length && activeRow?.pendingQuestion?.questions?.length) {
       qList = normalizeFrontendQuestions(activeRow.pendingQuestion.questions);
+      fromRowPending = true;
     }
 
     if (!qList.length) {
@@ -2427,7 +2576,15 @@
       return false;
     }
 
-    const resolvedDockAppId = effectiveApproval?.approvalId || activeRow?.pendingQuestion?.approvalId || '';
+    // The row's waiting question lends its id only to its own questions: drawn from it, or the turn's same words.
+    const rowPq = activeRow?.pendingQuestion || null;
+    const rowPqApp = String(rowPq?.approvalId || '').trim();
+    const rowPqIsShown =
+      Boolean(rowPqApp) &&
+      (fromRowPending ||
+        buildQuestionPromptSignature(normalizeFrontendQuestions(rowPq?.questions)) === buildQuestionPromptSignature(qList));
+    const resolvedDockAppId = effectiveApproval?.approvalId || (rowPqIsShown ? rowPqApp : '');
+    const dockFromRequest = Boolean(effectiveApproval) || Boolean(requestIdOf(resolvedDockAppId, sid));
     const answered = lookupAnsweredQuestionState({
       sessionId: sid,
       approvalId: resolvedDockAppId,
@@ -2453,7 +2610,8 @@
       stepIndex: extractQuestionsStepIndex(qList, effectiveApproval?.stepIndex ?? null),
       selector: effectiveApproval?.selector || '',
       questions: qList,
-      plainQuestionFallback: !effectiveApproval && (!Array.isArray(lastTurn?.questions) || lastTurn.questions.length === 0)
+      plainQuestionFallback: !effectiveApproval && (!Array.isArray(lastTurn?.questions) || lastTurn.questions.length === 0),
+      fromRequest: dockFromRequest
     });
 
     let stepIdx = Number(S.activeDockStepByCardKey.get(cardKey) || 0);
@@ -2569,6 +2727,14 @@
           <div class="q-dock-prompt">${questionTextHtml(curQ?.isToolPermission, curQ?.question || 'Select an option')}</div>
           ${modeHint ? `<div class="q-dock-hint">${modeHint}</div>` : ''}
           ${anyDialog && curQ?.description ? `<div class="q-dock-opt-desc">${formatTurnMarkdown(curQ.description)}</div>` : ''}
+          ${
+            // A tool's request shows what it would run, verbatim, as its full card does: "Allow this bash command?" alone
+            // asked the owner to approve a command they could not see.
+            curQ?.codePreview
+              ? `<pre class="code-step-snippet mono q-dock-code" style="margin:6px 0 4px;padding:8px 10px;border-radius:var(--r-md);white-space:pre-wrap;word-break:break-all">${esc(curQ.codePreview)}</pre>`
+              : ''
+          }
+          ${!anyDialog && curQ?.isToolPermission && curQ?.description ? `<div class="q-dock-opt-desc">${questionTextHtml(true, curQ.description)}</div>` : ''}
           ${
             isCurTotpQ
               ? `<div class="vs-q-totp-row" dir="ltr">
@@ -4836,15 +5002,9 @@
     const sessionApprovals = isEffectiveDraftModel
       ? []
       : (S.appState?.approvals || []).filter((a) => a && a.sessionId === clean);
-    const matchingQuestionApproval = sessionApprovals.find(
-      (a) =>
-        a.kind === 'question' ||
-        Boolean(a.isToolPermission) ||
-        Boolean(a.isDialog) ||
-        /question/i.test(String(a.toolName || '')) ||
-        (Array.isArray(a.questions) && a.questions.length > 0) ||
-        (Array.isArray(a.options) && a.options.length > 0)
-    );
+    // The request the last turn's card (and the question panel) shows: the one that asks the turn's own questions, never
+    // a request that asks something else (pickTurnQuestionRequest).
+    const matchingQuestionApproval = pickTurnQuestionRequest(messages, sessionApprovals);
     return {
       tid: isNewDraft ? '__new__' : isHomeSelected ? '__home__' : clean,
       isNewDraft,
@@ -5329,26 +5489,22 @@
       S.connMode === 'cloud' &&
       paneTid &&
       S.pendingThreadRequests.has(paneTid);
-    // While the last turn draws an open question card, the pending requests are not drawn again under the turns (as
-    // before the question panel). A session holding several requests at once is a wider limit (the Inbox and Pulse
-    // also key by session); it is logged in the idea backlog, not changed here.
+    // While the last turn draws an open question card, the request that card shows (and the session's own stand-in
+    // entries) are not drawn again under the turns. Every other request of the session keeps its own card or line: a
+    // session can hold several at once (parallel agents), and one never hides another (backlog 2026-12-10).
     let questionRenderedInTurn = false;
+    let turnCardApproval = null;
 
-    const buildSessionApprovalItems = (skipQuestionApprovals = false) => {
+    const buildSessionApprovalItems = (turnCardOpen = false) => {
       const items = [];
+      const turnKey = turnCardOpen && turnCardApproval ? String(turnCardApproval.approvalId || turnCardApproval.id || '') : '';
       sessionApprovals.forEach((a, idx) => {
         const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
         const baseKey = `appr:${paneTid || ''}:${a.approvalId || a.id || idx}`;
-        const isQ =
-          a.kind === 'question' ||
-          Boolean(a.isToolPermission) ||
-          Boolean(a.isDialog) ||
-          /question/i.test(String(a.toolName || '')) ||
-          (Array.isArray(a.questions) && a.questions.length > 0) ||
-          (Array.isArray(a.options) && a.options.length > 0);
+        const isQ = isQuestionLikeApproval(a);
         if (isQ) {
-          if (skipQuestionApprovals) return;
-          const qList = resolveQuestionsForApproval(a, messages);
+          if (turnCardOpen && (!approvalRequestId(a) || (turnKey && String(a.approvalId || a.id || '') === turnKey))) return;
+          const qList = questionsForRequest(a, messages);
           if (qList.length > 0) {
             const html = renderInteractiveQuestionCardHtml({
               cardKey: `q-chat-${paneTid}-${a.approvalId || 'active'}`,
@@ -5358,13 +5514,14 @@
               selector: a.selector || '',
               previewImagePath: a.previewImagePath || '',
               docked: isQuestionDockedFor(paneTid, qList, a.approvalId || ''),
+              fromRequest: true,
               questions: qList
             });
             items.push({ key: baseKey, sig: html, html, stepSpecs: null });
             return;
           }
         }
-        if (a.kind === 'waiting_session' && skipQuestionApprovals) {
+        if (a.kind === 'waiting_session' && turnCardOpen) {
           return;
         }
         const html = `
@@ -5786,6 +5943,7 @@
           : null;
         if (isLastTurn && hasTurnQuestions && !turnAnsweredState?.answered) {
           questionRenderedInTurn = true;
+          turnCardApproval = effectiveTurnApproval || null;
         }
 
         const isLiveStreamingTurn = Boolean(isLastTurn && m.isStreaming);
@@ -5879,10 +6037,13 @@
               suppressDuplicateTurnPreview,
               isLastTurn,
               hasFollowingTurn: !isLastTurn,
-              docked: isLastTurn && isQuestionDockedFor(paneTid, turnQuestions),
+              docked: isLastTurn && isQuestionDockedFor(paneTid, turnQuestions, (isLastTurn && effectiveTurnApproval?.approvalId) || ''),
               answeredState: turnAnsweredState,
               plainQuestionFallback:
                 !effectiveTurnApproval && (!Array.isArray(m.questions) || m.questions.length === 0),
+              // Bound to a request only when that request asks these questions (pickTurnQuestionRequest); a reply's own
+              // question names none, and waits while the session holds a request.
+              fromRequest: Boolean(isLastTurn && effectiveTurnApproval),
               questions: turnQuestions
             })
           : '';
@@ -9929,6 +10090,13 @@
       S.showToast('Answer this one on the PC.');
       return;
     }
+    // A card that names no request of its own (a reply's question) is never sent, nor skipped, while the session holds
+    // a request: a PC on an older build would apply it to that request (backlog 2026-12-10).
+    if (waitingRequestBlockingCard(sessId, meta.approvalId, meta.fromRequest)) {
+      S.showToast(WAITING_REQUEST_FIRST_TEXT);
+      S.renderAll();
+      return;
+    }
 
     const responses = [];
     const allSelectedIds = [];
@@ -10101,6 +10269,17 @@
         writeIns.length === 0
     );
 
+    // The request this card answers, if it names one of its own. Whether it is the question the last turn shows is read
+    // before the request leaves the list.
+    const answeredReq = requestIdOf(meta.approvalId, sessId);
+    const sessionApprovalsBefore = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).filter(
+      (a) => a && a.sessionId === sessId
+    );
+    const turnBoundReq = answeredReq
+      ? approvalRequestId(pickTurnQuestionRequest(coalesceThreadMessages(S.threadsCache[sessId]?.messages || []), sessionApprovalsBefore))
+      : '';
+    const answerIsTurnQuestion = !answeredReq || turnBoundReq === answeredReq;
+
     if (sessId) {
       recordQuestionAnswered({
         sessionId: sessId,
@@ -10111,24 +10290,36 @@
         summary: humanSummary,
         skipped
       });
-      answerUndo.pendingRec = pendingAnsweredSessions.get(sessId) || null;
+      answerUndo.pendingRec = pendingAnsweredSessions.get(answerRecKey(sessId, meta.approvalId || '')) || null;
     }
 
     S.haptic(20);
     S.playChime('approve');
 
     if (Array.isArray(S.appState?.approvals)) {
-      S.appState.approvals = S.appState.approvals.filter(
-        (a) => a.approvalId !== meta.approvalId && (isDialogCard || a.sessionId !== sessId)
-      );
+      S.appState.approvals = S.appState.approvals.filter((a) => {
+        if (!a) return false;
+        if (a.sessionId !== sessId || isDialogCard) return a.approvalId !== meta.approvalId;
+        // An answer to a request of its own takes that request off; an answer for the session itself takes off the
+        // session's own entries. A request of its own that this card did not answer stays on the list.
+        if (answeredReq) return a.approvalId !== answeredReq && a.id !== answeredReq;
+        return Boolean(approvalRequestId(a));
+      });
       answerUndo.approvalsAfter = S.appState.approvals;
     }
     if (sessId) {
       S.markNotificationsCheckedForSession(sessId);
     }
 
+    const othersWaiting = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).some(
+      (a) => a && a.sessionId === sessId && a.kind !== 'waiting_session'
+    );
     if (row) {
-      row.pendingQuestion = null;
+      const pqReq = requestIdOf(row.pendingQuestion?.approvalId, sessId);
+      if (!pqReq || pqReq === answeredReq) row.pendingQuestion = null;
+    }
+    // Another request still waiting keeps the session waiting: the row is not stamped as running.
+    if (row && !othersWaiting) {
       row.status = 'working';
       row.statusLabel = 'Running';
       row.dot = 'running';
@@ -10141,7 +10332,13 @@
       }
     }
 
-    if (sessId && !isDialogCard && questions.length > 0 && Array.isArray(S.threadsCache[sessId]?.messages)) {
+    if (
+      sessId &&
+      !isDialogCard &&
+      answerIsTurnQuestion &&
+      questions.length > 0 &&
+      Array.isArray(S.threadsCache[sessId]?.messages)
+    ) {
       const lastAsstMsg = [...S.threadsCache[sessId].messages]
         .reverse()
         .find((m) => m && m.role === 'assistant');
@@ -15778,11 +15975,16 @@
         lastExistingMsg && lastExistingMsg.role === 'assistant'
           ? resolveQuestionsForTurn(lastExistingMsg, null).questions
           : [];
+      // A typed message answers the session's own waiting question (a reply's, or one the PC holds no request for),
+      // never a request of its own: a held request keeps waiting for its card on the PC, so it stays on the list here.
+      const sessionLevelPq = !requestIdOf(activeRow?.pendingQuestion?.approvalId, targetId);
       if (hadPendingQ || lastTurnQs.length > 0) {
-        const matchedApp = (S.appState?.approvals || []).find((a) => a && a.sessionId === targetId);
+        const matchedApp = (S.appState?.approvals || []).find(
+          (a) => a && a.sessionId === targetId && !approvalRequestId(a)
+        );
         recordQuestionAnswered({
           sessionId: targetId,
-          approvalId: matchedApp?.approvalId || activeRow?.pendingQuestion?.approvalId || '',
+          approvalId: matchedApp?.approvalId || (sessionLevelPq ? activeRow?.pendingQuestion?.approvalId : '') || '',
           turnId: String(lastExistingMsg?.id || ''),
           stepIndex: activeRow?.pendingQuestion?.stepIndex ?? activeRow?.stepCount ?? null,
           questions: lastTurnQs.length > 0 ? lastTurnQs : normalizeFrontendQuestions(activeRow?.pendingQuestion?.questions),
@@ -15790,7 +15992,9 @@
           skipped: false
         });
         if (Array.isArray(S.appState?.approvals)) {
-          S.appState.approvals = S.appState.approvals.filter((a) => a && a.sessionId !== targetId);
+          S.appState.approvals = S.appState.approvals.filter(
+            (a) => a && (a.sessionId !== targetId || approvalRequestId(a))
+          );
         }
         S.markNotificationsCheckedForSession(targetId);
       }
@@ -15801,7 +16005,7 @@
         effort: modelCfg.effort
       });
       if (activeRow) {
-        activeRow.pendingQuestion = null;
+        if (sessionLevelPq) activeRow.pendingQuestion = null;
         delete activeRow.promptSuggestion;
         activeRow.status = 'working';
         activeRow.statusLabel = 'Running';
@@ -17982,6 +18186,8 @@
     renderStepsChecklistCardHtml,
     renderedQuestionsByCardKey,
     resolveQuestionsForApproval,
+    questionsForRequest,
+    approvalRequestId,
     resolveQuestionsForTurn,
     scheduleComposerDraftSave,
     scheduleComposerRecommendationSync,
@@ -18130,8 +18336,9 @@
   }
   for (const [k, v] of Object.entries(answeredQuestionsLedger)) {
     if (k.startsWith('sess:') && v && Date.now() - Number(v.at || 0) < 240000) {
-      const sid = k.slice(5);
-      if (sid) pendingAnsweredSessions.set(sid, v);
+      // `sess:<session>` for an answer for the session itself, `sess:<session>\u0001<request>` for one request's.
+      const recKey = k.slice(5);
+      if (recKey) pendingAnsweredSessions.set(recKey, v);
     }
   }
   });

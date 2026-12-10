@@ -40165,21 +40165,394 @@ async function main() {
         assert.deepStrictEqual(same100, { lines: 1, cards: 1 }, 'Same-words prompts: one line for the panel\'s, one full card for the other');
 
         // 8. A reply asks its own question (then a task notice) while the panel shows a different request: the reply's
-        //    question keeps its full card and is never turned into a waiting line that points at another question.
-        //    (Which request a reply card answers when a session holds several is a wider limit, logged in the idea
-        //    backlog; this check does not claim it.)
+        //    question keeps its full card and is never turned into a waiting line that points at another question. The
+        //    reply's card names no request, so it waits (no Submit or Skip) while the session holds one, and the one
+        //    waiting line is the panel's own request's (#101 covers which request each answer goes to).
         await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="q100-turn"]')?.click(); return true; })()`);
         await waitCond100(`${dockShown100} && ${panelText100('.q-dock-prompt')} === ${JSON.stringify(qScheme100.question)}`, 'q100-turn panel shows the other request');
         await waitCond100(`Array.from(document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)')).some((c) => (c.textContent || '').includes(${JSON.stringify(qBranch100.question)}))`, 'q100-turn reply card');
-        const turn100 = await evalJs(`(() => ({ lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length }))()`);
-        assert.strictEqual(turn100.lines, 0, `No waiting line points at a question the panel does not show: ${JSON.stringify(turn100)}`);
+        const turn100 = await evalJs(`(() => {
+          const reply = Array.from(document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)')).find((c) => (c.textContent || '').includes(${JSON.stringify(qBranch100.question)}));
+          return {
+            lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+            replyBlocked: Boolean(reply?.querySelector('[data-q-blocked]')),
+            replySubmit: Boolean(reply?.querySelector('[data-q-submit], [data-q-skip]'))
+          };
+        })()`);
+        assert.deepStrictEqual(
+          turn100,
+          { lines: 1, replyBlocked: true, replySubmit: false },
+          `The one waiting line is the panel's request; the reply's own question waits for it: ${JSON.stringify(turn100)}`
+        );
 
-        console.log('[PASS] Adversarial #100: question panel above the message box (one chat line that focuses it, named tabs that tick, option rows with descriptions and a Recommended tag, own answer last, Skip all | Next | Submit answers, Enter moves on, no glyphs; phone Skip/Next pinned while it scrolls, no number hints on touch, 12..378 px; landscape shown with the message box clear; an undelivered answer reopens the panel with its pick and the chat line; submit leaves one answered card; with no transcript only the panel\'s request docks (same-words prompts by id) and picks stay per request; a reply question the panel does not show keeps its card)');
+        console.log('[PASS] Adversarial #100: question panel above the message box (one chat line that focuses it, named tabs that tick, option rows with descriptions and a Recommended tag, own answer last, Skip all | Next | Submit answers, Enter moves on, no glyphs; phone Skip/Next pinned while it scrolls, no number hints on touch, 12..378 px; landscape shown with the message box clear; an undelivered answer reopens the panel with its pick and the chat line; submit leaves one answered card; with no transcript only the panel\'s request docks (same-words prompts by id) and picks stay per request; a reply question the panel does not show keeps its card and waits for the request)');
       } finally {
         srv.mockStatePayload = prevState100;
         srv.mockThreadHandler = prevThreadHandler100;
         await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #101: a reply's answer can no longer approve a tool request the owner never saw (backlog 2026-12-10,
+    // logged by session d83d0e95; the PC side is theo-hub test/answer-identity.test.cjs). A session can hold several
+    // requests at once (parallel agents). Before: the last turn's card and the question panel took the session's first
+    // request's id whatever they asked, so the reply's answer went under a command's id; a reply card with no request
+    // went under the session id, which the PC applied to the oldest request; the Inbox and Pulse kept one card per
+    // session; answering one request hid the others (by turn, step and words) for minutes. Now each card names only the
+    // request whose questions it asks; a reply's own question waits (no Submit, Skip or Enter) while a request is held;
+    // every request has its own card in the chat, the Inbox and Pulse; answering one takes off only that one.
+    {
+      const prevState101 = srv.mockStatePayload;
+      const prevThreadHandler101 = srv.mockThreadHandler;
+      const now101 = Date.now();
+      const bash101 = (cmd) => ({
+        question: 'Allow this bash command?',
+        header: 'Bash',
+        codePreview: cmd,
+        description: '',
+        isToolPermission: true,
+        writeInPlaceholder: 'Tell Claude what to do instead',
+        isMultiSelect: false,
+        options: [
+          { id: 'allow', text: 'Yes', description: 'Run this step once', isRecommended: true },
+          { id: 'allow_always', text: 'Yes, allow this for all projects', description: '', isRecommended: false },
+          { id: 'deny', text: 'No', description: 'Reject this tool use', isRecommended: false }
+        ]
+      });
+      const qBranch101 = {
+        question: 'Which branch should the fix go on?',
+        header: 'Branch',
+        isMultiSelect: false,
+        options: [
+          { id: '1', text: 'main', description: '' },
+          { id: '2', text: 'release', description: '' }
+        ]
+      };
+      const qPush101 = {
+        question: 'Shall I push it now?',
+        header: 'Push',
+        isMultiSelect: false,
+        options: [
+          { id: '1', text: 'Yes', description: '' },
+          { id: '2', text: 'Not yet', description: '' }
+        ]
+      };
+      const perm101 = (approvalId, sessionId, title, q, createdAt) => ({
+        id: approvalId,
+        approvalId,
+        provider: 'claude',
+        sessionId,
+        title,
+        toolName: q.isToolPermission ? 'Bash' : 'Question',
+        detail: q.codePreview || q.question,
+        description: '',
+        isToolPermission: Boolean(q.isToolPermission),
+        writeInPlaceholder: '',
+        isMultiSelect: false,
+        options: q.options.map((o) => o.text),
+        questions: [q],
+        inputs: {},
+        suggestions: [],
+        kind: 'question',
+        createdAt
+      });
+      const row101 = (id, title, at, pendingQuestion = null) => ({
+        id,
+        title,
+        provider: 'claude',
+        folder: 'bhfirms/theo',
+        model: 'Claude Opus 5.5',
+        status: 'waiting',
+        dot: 'waiting',
+        open: true,
+        unread: false,
+        at,
+        pendingQuestion
+      });
+      // `marker`: an approval of a session nobody answers, so a frame that carries it is told apart.
+      const state101 = ({ marker = '' } = {}) => ({
+        ok: true,
+        groups: [],
+        rows: [
+          row101('d101-mix', 'Push the chart fix', now101 - 10000, { questionText: qBranch101.question, questions: [qBranch101], stepIndex: 4 }),
+          row101('d101-reply', 'Clean the build folder', now101 - 20000),
+          row101('d101-same', 'Run both checks', now101 - 30000),
+          row101('d101-other', 'Another session', now101 - 40000)
+        ],
+        approvals: [
+          // The command came first: it is the session's oldest open request, and the one the old binding took
+          perm101('direct-101-run', 'd101-mix', 'Push the chart fix', bash101('git push --force origin main'), now101 - 12000),
+          perm101('direct-101-ask', 'd101-mix', 'Push the chart fix', qBranch101, now101 - 11000),
+          perm101('direct-101b-run', 'd101-reply', 'Clean the build folder', bash101('rm -rf build'), now101 - 21000),
+          // Two prompts from parallel agents that ask the same words
+          perm101('direct-101-s1', 'd101-same', 'Run both checks', bash101('npm test'), now101 - 31000),
+          perm101('direct-101-s2', 'd101-same', 'Run both checks', bash101('npm run lint'), now101 - 30500),
+          ...(marker ? [perm101(marker, 'd101-other', 'Another session', { ...qPush101, question: `Other ${marker}?` }, now101 - 41000)] : [])
+        ],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        }
+      });
+      srv.mockStatePayload = state101();
+      const thrMap101 = {
+        'd101-mix': {
+          id: 'd101-mix',
+          provider: 'claude',
+          title: 'Push the chart fix',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-m', role: 'user', text: 'Fix the chart and push it', toolCalls: [] },
+            { id: 'a101-m', role: 'assistant', text: 'Fixed. One question before I push.', toolCalls: [], questions: [qBranch101] }
+          ]
+        },
+        'd101-reply': {
+          id: 'd101-reply',
+          provider: 'claude',
+          title: 'Clean the build folder',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-r', role: 'user', text: 'Clean the build folder', toolCalls: [] },
+            { id: 'a101-r', role: 'assistant', text: 'Cleaning it now.', toolCalls: [], questions: [qPush101] }
+          ]
+        },
+        'd101-same': {
+          id: 'd101-same',
+          provider: 'claude',
+          title: 'Run both checks',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-s', role: 'user', text: 'Run both checks', toolCalls: [] },
+            { id: 'a101-s', role: 'assistant', text: 'Running them side by side.', toolCalls: [] }
+          ]
+        },
+        'd101-other': { id: 'd101-other', provider: 'claude', title: 'Another session', model: 'Claude Opus 5.5', messages: [] }
+      };
+      srv.mockThreadHandler = (sp) => thrMap101[sp.get('id')] || null;
+      const sleep101 = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitCond101 = async (expr, label, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await sleep101(50);
+        }
+        const diag = await evalJs(`({
+          dock: (document.getElementById('chat-question-dock')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200),
+          cards: Array.from(document.querySelectorAll('[data-q-card]')).filter((c) => c.getClientRects().length > 0).map((c) => (c.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120)),
+          inbox: Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect),
+          toasts: (document.getElementById('toast-stack')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 300)
+        })`).catch(() => null);
+        throw new Error(`Adversarial #101 timeout: ${label} ${JSON.stringify(diag)}`);
+      };
+      const dockShown101 = `(() => { const d = document.getElementById('chat-question-dock'); return Boolean(d && !d.hidden && d.querySelector('.q-dock-card') && d.getBoundingClientRect().height > 0); })()`;
+      const dockText101 = `(document.getElementById('chat-question-dock')?.textContent || '').replace(/\\s+/g, ' ')`;
+      // Open (unanswered) cards in a container whose text includes `text`, with what each offers.
+      const openCards101 = (scope, text) => `Array.from(document.querySelectorAll(${JSON.stringify(scope)} + ' .vs-question-card:not(.is-answered)'))
+        .filter((c) => c.getClientRects().length > 0 && (c.textContent || '').includes(${JSON.stringify(text)}))
+        .map((c) => ({
+          key: c.dataset.qCard || '',
+          submit: Boolean(c.querySelector('[data-q-submit]')),
+          skip: Boolean(c.querySelector('[data-q-skip]')),
+          blocked: Boolean(c.querySelector('[data-q-blocked]'))
+        }))`;
+      const openSession101 = (sid) =>
+        evalJs(`(() => { const el = document.querySelector('.ide-tree-row[data-ide-open-session=${JSON.stringify(sid)}]'); el?.click(); return Boolean(el); })()`);
+      // A PC frame (the mock bridge's state, fetched by a forced sync), told apart by an approval only it carries.
+      const frame101 = async (marker, label) => {
+        srv.mockStatePayload = state101({ marker });
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+          await evalJs(`window.__theoTestWs.syncData({ force: true })`).catch(() => {});
+          if (await evalJs(`(window.__theoTestWs.getState()?.approvals || []).some((a) => a && a.approvalId === ${JSON.stringify(marker)})`)) return;
+          await sleep101(100);
+        }
+        throw new Error(`Adversarial #101 timeout: ${label}`);
+      };
+      const sentCmd101 = () => evalJs(`window.__theoLastQuarantinedCmd || null`);
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await sleep101(250);
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'd101-mix',
+            openEditorTabs: ['d101-mix', 'd101-reply', 'd101-same'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap101)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond101(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The reply's own question (the transcript's AskUserQuestion) is the request that asks it, not the session's
+        //    first request (a git push). The panel shows it; the push keeps its own full card in the chat.
+        await waitCond101(`${dockShown101} && ${dockText101}.includes(${JSON.stringify(qBranch101.question)})`, 'mix: panel shows the reply question');
+        await waitCond101(`${openCards101('#chat-stream', 'git push --force origin main')}.some((c) => c.submit)`, 'mix: the push keeps its own card');
+        const mix101 = await evalJs(`(() => ({
+          lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+          pushCards: ${openCards101('#chat-stream', 'git push --force origin main')}.length,
+          panelHasPush: ${dockText101}.includes('git push')
+        }))()`);
+        assert.deepStrictEqual(mix101, { lines: 1, pushCards: 1, panelHasPush: false }, `#101 mix layout: ${JSON.stringify(mix101)}`);
+
+        // 2. Answering it sends the answer under that question's own request, never the push's
+        await evalJs(`(async () => {
+          const opt = Array.from(document.querySelectorAll('#chat-question-dock [data-q-opt-toggle]')).find((b) => (b.textContent || '').includes('release'));
+          opt?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          document.querySelector('#chat-question-dock [data-q-submit]')?.click();
+          return Boolean(opt);
+        })()`);
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'mix: answer dispatched');
+        const cmdMix101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdMix101.approvalId, cmdMix101.sessionId, Boolean(cmdMix101.isToolPermission), cmdMix101.answers?.[qBranch101.question]],
+          ['direct-101-ask', 'd101-mix', false, 'release'],
+          `#101 the reply's answer names its own request: ${JSON.stringify(cmdMix101)}`
+        );
+        // The push still waits, open, and keeps the session waiting
+        await waitCond101(
+          `${openCards101('#chat-stream', 'git push --force origin main')}.some((c) => c.submit) || (${dockShown101} && ${dockText101}.includes('git push --force origin main'))`,
+          'mix: the push is still open after the answer'
+        );
+        const afterMix101 = await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          return {
+            pushListed: (st.approvals || []).some((a) => a.approvalId === 'direct-101-run'),
+            askListed: (st.approvals || []).some((a) => a.approvalId === 'direct-101-ask'),
+            rowStatus: (st.rows || []).find((r) => r.id === 'd101-mix')?.status || '',
+            pushAnswered: Array.from(document.querySelectorAll('.vs-question-card.is-answered')).some((c) => (c.textContent || '').includes('git push'))
+          };
+        })()`);
+        assert.deepStrictEqual(
+          afterMix101,
+          { pushListed: true, askListed: false, rowStatus: 'waiting', pushAnswered: false },
+          `#101 answering one request leaves the other waiting: ${JSON.stringify(afterMix101)}`
+        );
+        // A PC frame that still lists both (the PC has not taken the answer yet): only the answered one is held off
+        await frame101('mk101-1', 'mix: frame with both requests');
+        await sleep101(200);
+        const frameMix101 = await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          return {
+            pushListed: (st.approvals || []).some((a) => a.approvalId === 'direct-101-run'),
+            askListed: (st.approvals || []).some((a) => a.approvalId === 'direct-101-ask'),
+            sameBoth: (st.approvals || []).filter((a) => a.sessionId === 'd101-same').length
+          };
+        })()`);
+        assert.deepStrictEqual(frameMix101, { pushListed: true, askListed: false, sameBoth: 2 }, `#101 frame after the answer: ${JSON.stringify(frameMix101)}`);
+
+        // 3. A reply whose own question no request asks, while a command waits: the panel shows the command, the reply's
+        //    card waits (no Submit or Skip), and Enter in its box sends nothing
+        await openSession101('d101-reply');
+        await waitCond101(`${dockShown101} && ${dockText101}.includes('Allow this bash command?')`, 'reply: panel shows the waiting command');
+        // The panel shows what the command would run, verbatim, as the full card does
+        assert.strictEqual(
+          await evalJs(`(document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim()`),
+          'rm -rf build',
+          '#101 the panel shows the command a tool request would run'
+        );
+        await waitCond101(`${openCards101('#chat-stream', qPush101.question)}.length === 1`, 'reply: its own question keeps a card');
+        const replyCard101 = (await evalJs(openCards101('#chat-stream', qPush101.question)))[0];
+        assert.deepStrictEqual(
+          { submit: replyCard101.submit, skip: replyCard101.skip, blocked: replyCard101.blocked },
+          { submit: false, skip: false, blocked: true },
+          `#101 a reply's question waits while a request is held: ${JSON.stringify(replyCard101)}`
+        );
+        const enter101 = await evalJs(`(async () => {
+          window.__theoLastQuarantinedCmd = null;
+          const card = Array.from(document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)')).find((c) => (c.textContent || '').includes(${JSON.stringify(qPush101.question)}));
+          card?.querySelector('[data-q-opt-toggle]')?.click();
+          const inp = card?.querySelector('[data-q-writein-input]');
+          inp?.focus();
+          if (inp) {
+            inp.value = 'Yes, push it';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          }
+          await new Promise((r) => setTimeout(r, 250));
+          inp?.blur();
+          return {
+            hadInput: Boolean(inp),
+            sent: window.__theoLastQuarantinedCmd,
+            toast: (document.getElementById('toast-stack')?.textContent || '').includes('waiting on another request')
+          };
+        })()`);
+        assert.deepStrictEqual(enter101, { hadInput: true, sent: null, toast: true }, `#101 Enter on a waiting reply card sends nothing: ${JSON.stringify(enter101)}`);
+
+        // 4. Two prompts that ask the same words: the Inbox lists each one, with its own card
+        await waitCond101(`Boolean(document.getElementById('ide-needs-you-row')) && !document.getElementById('ide-needs-you-row').hidden`, 'needs-you row');
+        await evalJs(`(() => { document.getElementById('ide-needs-you-row').click(); return true; })()`);
+        await waitCond101(`document.querySelectorAll('#ide-inbox-list [data-inbox-select]').length >= 4`, 'inbox lists every request');
+        const inbox101 = await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => k.includes('d101-') && !k.includes('d101-other')).sort()`);
+        assert.deepStrictEqual(
+          inbox101,
+          [
+            'q:q-side-d101-mix-direct-101-run',
+            'q:q-side-d101-reply-direct-101b-run',
+            'q:q-side-d101-same-direct-101-s1',
+            'q:q-side-d101-same-direct-101-s2'
+          ],
+          `#101 one Inbox item per waiting request: ${JSON.stringify(inbox101)}`
+        );
+        await evalJs(`(() => { document.querySelector('#ide-inbox-list [data-inbox-select="q:q-side-d101-same-direct-101-s2"]')?.click(); return true; })()`);
+        await waitCond101(`${openCards101('#ide-inbox-detail', 'npm run lint')}.some((c) => c.submit)`, 'inbox: second same-words prompt has its own card');
+
+        // 5. Pulse: one card per request (each its own key); answering the first leaves the second open
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond101(`${openCards101('#approvals-list', 'npm run lint')}.length === 1 && ${openCards101('#approvals-list', 'npm test')}.length === 1`, 'pulse: both prompts drawn');
+        const pulseKeys101 = await evalJs(`[...${openCards101('#approvals-list', 'npm test')}, ...${openCards101('#approvals-list', 'npm run lint')}].map((c) => c.key)`);
+        assert.strictEqual(new Set(pulseKeys101).size, 2, `#101 two Pulse cards never share a key: ${JSON.stringify(pulseKeys101)}`);
+        await evalJs(`(async () => {
+          const card = Array.from(document.querySelectorAll('#approvals-list .vs-question-card:not(.is-answered)')).find((c) => (c.textContent || '').includes('npm test') && !(c.textContent || '').includes('npm run lint'));
+          card?.querySelector('[data-q-opt-toggle][data-opt-idx="0"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          card?.querySelector('[data-q-submit]')?.click();
+          return Boolean(card);
+        })()`);
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'pulse: answer dispatched');
+        const cmdSame101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdSame101.approvalId, Boolean(cmdSame101.isToolPermission), cmdSame101.selectedOptionIds],
+          ['direct-101-s1', true, ['allow']],
+          `#101 Pulse answers the card's own request: ${JSON.stringify(cmdSame101)}`
+        );
+        await sleep101(200);
+        await frame101('mk101-2', 'same: frame with both prompts');
+        await waitCond101(`${openCards101('#approvals-list', 'npm run lint')}.some((c) => c.submit)`, 'pulse: the second prompt stays open');
+        const same101 = await evalJs(`(() => ({
+          firstOpen: ${openCards101('#approvals-list', 'npm test')}.length,
+          secondOpen: ${openCards101('#approvals-list', 'npm run lint')}.filter((c) => c.submit).length,
+          secondListed: (window.__theoTestWs.getState()?.approvals || []).some((a) => a.approvalId === 'direct-101-s2')
+        }))()`);
+        assert.deepStrictEqual(same101, { firstOpen: 0, secondOpen: 1, secondListed: true }, `#101 the same-words prompt is not read as answered: ${JSON.stringify(same101)}`);
+
+        console.log('[PASS] Adversarial #101: each question card names only the request whose questions it asks (the reply\'s question under its own request, never the session\'s first command); a reply\'s question waits while a request is held (no Submit, Skip or Enter); every request has its own card in the chat, Inbox and Pulse (same-words prompts by id); answering one leaves the others listed, open and waiting, through a PC frame that still lists them');
+      } finally {
+        srv.mockStatePayload = prevState101;
+        srv.mockThreadHandler = prevThreadHandler101;
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;
           window.__theoLastQuarantinedCmd = null;

@@ -6472,8 +6472,10 @@
         if (appId) markNotificationChecked(`theo-app-${appId}`);
         if (sessId) markNotificationsCheckedForSession(sessId);
         if (Array.isArray(appState?.approvals)) {
+          // Only the pressed request leaves the list (and the session's own "waiting" entries); another request of the
+          // same session keeps waiting for its own answer.
           appState.approvals = appState.approvals.filter(
-            (a) => a.approvalId !== appId && a.sessionId !== sessId
+            (a) => a && a.approvalId !== appId && !(a.sessionId === sessId && a.kind === 'waiting_session')
           );
           S.persistCache();
           renderAll();

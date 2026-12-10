@@ -1160,60 +1160,86 @@
     return raw.replace(/\s*ago$/i, '');
   }
 
-  function getSessionPendingQuestionsMeta(r) {
+  // Every question waiting in a session, one card each: each request the PC lists (its own questions, under its own
+  // id), else the row's waiting question, else a question the last reply asks. A session can hold several requests at
+  // once (parallel agents); each is answered on its own card, and one never hides another (backlog 2026-12-10).
+  function getSessionPendingQuestionsMetas(r) {
     const sid = String(r?.id || '').trim();
-    if (!sid) return null;
+    if (!sid) return [];
     const provKey = r?.provider === 'claude' ? 'claude' : 'antigravity';
     const sessMsgs = S.coalesceThreadMessages(S.threadsCache[sid]?.messages || []);
     const lastTurn = sessMsgs.length > 0 ? sessMsgs[sessMsgs.length - 1] : null;
     const lastTurnId = lastTurn && lastTurn.role === 'assistant' ? String(lastTurn.id || '') : '';
-    const qApproval = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).find(
-      (a) =>
-        a &&
-        a.sessionId === sid &&
-        (a.kind === 'question' ||
-          Boolean(a.isToolPermission) ||
-          Boolean(a.isDialog) ||
-          /question/i.test(String(a.toolName || '')) ||
-          (Array.isArray(a.questions) && a.questions.length > 0) ||
-          (Array.isArray(a.options) && a.options.length > 0))
+    const qApprovals = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).filter(
+      (a) => a && a.sessionId === sid && isQuestionLikeApproval(a)
     );
-    let qList = [];
-    if (qApproval) {
-      qList = S.resolveQuestionsForApproval(qApproval, sessMsgs);
-    } else if (r?.pendingQuestion?.questions?.length) {
-      qList = S.normalizeFrontendQuestions(r.pendingQuestion.questions);
-    } else if (lastTurn && lastTurn.role === 'assistant') {
+    const metaFor = ({ qList, appId, approval = null, fromRequest, plainQuestionFallback = false }) => {
+      if (!qList.length) return null;
+      const answered = S.lookupAnsweredQuestionState({
+        sessionId: sid,
+        approvalId: appId,
+        turnId: lastTurnId,
+        questions: qList,
+        isLastTurn: true
+      });
+      if (answered?.answered) return null;
+      const cardKey = `q-side-${sid}-${appId || lastTurnId || 'active'}`;
+      if (S.getQuestionDraft(cardKey).submitted) return null;
+      return {
+        cardKey,
+        sessionId: sid,
+        sessionTitle: String(r?.title || approval?.title || 'Session').trim(),
+        provider: provKey,
+        // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
+        approvalId: appId || sid,
+        turnId: lastTurnId,
+        stepIndex: approval?.stepIndex ?? r?.pendingQuestion?.stepIndex ?? null,
+        selector: approval?.selector || '',
+        questions: qList,
+        fromRequest,
+        plainQuestionFallback
+      };
+    };
+    if (qApprovals.length) {
+      return qApprovals
+        .map((a) =>
+          metaFor({
+            qList: S.questionsForRequest(a, sessMsgs),
+            appId: String(a.approvalId || ''),
+            approval: a,
+            fromRequest: true
+          })
+        )
+        .filter(Boolean);
+    }
+    if (r?.pendingQuestion?.questions?.length) {
+      const pqApp = String(r.pendingQuestion.approvalId || '');
+      const one = metaFor({
+        qList: S.normalizeFrontendQuestions(r.pendingQuestion.questions),
+        appId: pqApp,
+        fromRequest: Boolean(S.approvalRequestId({ approvalId: pqApp, sessionId: sid }))
+      });
+      return one ? [one] : [];
+    }
+    if (lastTurn && lastTurn.role === 'assistant') {
       const alreadySrvAns =
         Array.isArray(lastTurn.questions) && lastTurn.questions.some((q) => Boolean(q?.answered));
       if (!alreadySrvAns) {
-        qList = S.resolveQuestionsForTurn(lastTurn, null).questions;
+        // A question the reply asks names no request: the same card and send as the chat's.
+        const one = metaFor({
+          qList: S.resolveQuestionsForTurn(lastTurn, null).questions,
+          appId: '',
+          fromRequest: false,
+          plainQuestionFallback: !Array.isArray(lastTurn.questions) || lastTurn.questions.length === 0
+        });
+        return one ? [one] : [];
       }
     }
-    if (!qList.length) return null;
-    const resolvedAppId = qApproval?.approvalId || r?.pendingQuestion?.approvalId || '';
-    const answered = S.lookupAnsweredQuestionState({
-      sessionId: sid,
-      approvalId: resolvedAppId,
-      turnId: lastTurnId,
-      questions: qList,
-      isLastTurn: true
-    });
-    if (answered?.answered) return null;
-    const cardKey = `q-side-${sid}-${resolvedAppId || lastTurnId || 'active'}`;
-    if (S.getQuestionDraft(cardKey).submitted) return null;
-    return {
-      cardKey,
-      sessionId: sid,
-      sessionTitle: String(r?.title || qApproval?.title || 'Session').trim(),
-      provider: provKey,
-      // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
-      approvalId: resolvedAppId || sid,
-      turnId: lastTurnId,
-      stepIndex: qApproval?.stepIndex ?? r?.pendingQuestion?.stepIndex ?? null,
-      selector: qApproval?.selector || '',
-      questions: qList
-    };
+    return [];
+  }
+
+  function getSessionPendingQuestionsMeta(r) {
+    return getSessionPendingQuestionsMetas(r)[0] || null;
   }
 
   function getSessionPendingQuestionCount(r) {
@@ -5235,17 +5261,23 @@
     const rowById = new Map(rows.map((r) => [r.id, r]));
     const approvals = Array.isArray(S.appState?.approvals) ? S.appState.approvals : [];
     const items = [];
+    // One item per waiting request: a session with two requests lists both. A session's question cards cover its
+    // "waiting for a reply" entry; a plain approval of the same session is still its own item.
     const coveredSessions = new Set();
+    const coveredRequests = new Set();
+    const requestKeyOf = (sessionId, approvalId) => `${sessionId}\u0001${approvalId}`;
     for (const r of rows) {
-      const meta = getSessionPendingQuestionsMeta(r);
-      if (!meta) continue;
-      coveredSessions.add(meta.sessionId);
-      items.push(inboxQuestionItem(meta, r));
+      for (const meta of getSessionPendingQuestionsMetas(r)) {
+        coveredSessions.add(meta.sessionId);
+        coveredRequests.add(requestKeyOf(meta.sessionId, meta.approvalId));
+        items.push(inboxQuestionItem(meta, r));
+      }
     }
     for (const a of approvals) {
-      if (!a || !a.sessionId || !a.approvalId || coveredSessions.has(a.sessionId)) continue;
+      if (!a || !a.sessionId || !a.approvalId || coveredRequests.has(requestKeyOf(a.sessionId, a.approvalId))) continue;
       const row = rowById.get(a.sessionId) || null;
       if (!row && isHiddenDesktop({ id: a.sessionId, claudeDesktop: a.claudeDesktop, origin: a.origin, source: a.source })) continue;
+      const sessionCovered = coveredSessions.has(a.sessionId);
       coveredSessions.add(a.sessionId);
       const waitingItem = () => ({
         key: `w:${a.sessionId}`,
@@ -5257,26 +5289,33 @@
         at: getRowLastWorkedMs(row) || Number(a.at || a.createdAt || 0),
         prompt: 'Waiting for your reply'
       });
+      const pushWaitingOnce = () => {
+        if (sessionCovered || items.some((it) => it.key === `w:${a.sessionId}`)) return;
+        items.push(waitingItem());
+      };
       // The host lists a session that waits for a typed reply as a `waiting_session` entry (theo-hub remote.js):
       // it is answered by opening the session, never by Approve / Deny (chat, Pulse and the old banner did the same).
       if (a.kind === 'waiting_session') {
-        items.push(waitingItem());
+        pushWaitingOnce();
         continue;
       }
       if (isQuestionLikeApproval(a)) {
-        // A session the tree does not list (archived, or not in this frame's rows) still gets its question card,
+        // A session the tree does not list (archived, or not in this frame's rows) still gets this request's card,
         // built from the request itself under the same card key the row would use.
         const meta = row
           ? null
-          : getSessionPendingQuestionsMeta({ id: a.sessionId, provider: a.provider, title: a.title, deviceId: a.deviceId });
+          : getSessionPendingQuestionsMetas({ id: a.sessionId, provider: a.provider, title: a.title, deviceId: a.deviceId }).find(
+              (m) => m.approvalId === a.approvalId
+            ) || null;
         if (meta) {
+          coveredRequests.add(requestKeyOf(meta.sessionId, meta.approvalId));
           items.push(inboxQuestionItem(meta, null, { deviceId: a.deviceId, at: a.at || a.createdAt }));
           continue;
         }
         // No card to draw: answered here a moment ago (its locked ghost shows it), or the answered record already
         // holds this text. Never Approve / Deny: the session itself is the only way in.
         if (S.getQuestionDraft(`q-side-${a.sessionId}-${a.approvalId}`)?.submitted) continue;
-        items.push(waitingItem());
+        pushWaitingOnce();
         continue;
       }
       items.push({
@@ -5573,6 +5612,8 @@
         stepIndex: it.meta.stepIndex,
         selector: it.meta.selector,
         questions: it.meta.questions,
+        fromRequest: Boolean(it.meta.fromRequest),
+        plainQuestionFallback: Boolean(it.meta.plainQuestionFallback),
         sessionTitle: '',
         isLastTurn: true
       });
