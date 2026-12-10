@@ -6656,6 +6656,14 @@
         return;
       }
 
+      const pulseTiersToggle = e.target.closest('[data-pulse-tiers-toggle]');
+      if (pulseTiersToggle) {
+        e.preventDefault();
+        S.pulseTiersCardOpen = pulseTiersToggle.getAttribute('aria-expanded') !== 'true';
+        S.renderPulseView();
+        return;
+      }
+
       const pulseSpeedToggle = e.target.closest('[data-pulse-speed-toggle]');
       if (pulseSpeedToggle) {
         e.preventDefault();

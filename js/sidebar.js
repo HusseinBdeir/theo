@@ -4930,7 +4930,12 @@
     const stale = list('stale');
     const leftOut = list('leftOut');
     const apps = getAppReleaseRows(q);
-    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
+    // Release Lanes Phase 5 (views.js buildReleaseTiersView): its block ends the popover. With nothing in line the item
+    // still shows, but only while the tiers have news for the owner (a tier ready, a miss, a drill no phone took).
+    const tv = q && typeof S.buildReleaseTiersView === 'function' ? S.buildReleaseTiersView(q) : null;
+    const lineEmpty = !q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length);
+    const tiersOnly = lineEmpty && Boolean(tv && tv.news > 0);
+    if (lineEmpty && !tiersOnly) {
       if (!secEl.hidden) secEl.hidden = true;
       if (statusBtn) {
         if (!statusBtn.hidden) statusBtn.hidden = true;
@@ -4953,16 +4958,26 @@
     if (isabiShown) countWords.push(`${waitingTotal} waiting`);
     if (appsSlow) countWords.push(`${appsSlow} slow`);
     if (appsChecking) countWords.push(`${appsChecking} speed check${appsChecking > 1 ? 's' : ''}`);
-    const countTxt = countWords.length ? countWords.join(' · ') : `${apps.length} app release${apps.length > 1 ? 's' : ''}`;
+    const countTxt = tiersOnly
+      ? 'Release tiers'
+      : countWords.length
+        ? countWords.join(' · ')
+        : `${apps.length} app release${apps.length > 1 ? 's' : ''}`;
     if (countEl && countEl.textContent !== countTxt) countEl.textContent = countTxt;
     if (statusBtn) {
       if (statusBtn.hidden) statusBtn.hidden = false;
-      const n = releasing.length + waitingTotal + stale.length + leftOut.length + apps.length;
+      const n = tiersOnly ? tv.news : releasing.length + waitingTotal + stale.length + leftOut.length + apps.length;
       const cntEl = statusBtn.querySelector('.ide-status-cnt');
       if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
       statusBtn.classList.toggle('is-releasing', relCount > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
-      statusBtn.classList.toggle('is-attention', leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0);
-      const tip = `Release line · ${countTxt}${leftOut.length + appsLeftOut ? ` · ${leftOut.length + appsLeftOut} left out` : ''}${stale.length ? ` · ${stale.length} stale` : ''}`;
+      statusBtn.classList.toggle(
+        'is-attention',
+        leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0 || (tiersOnly && tv.tone === 'is-partial')
+      );
+      statusBtn.classList.toggle('is-ready', tiersOnly && tv.tone === 'is-ready');
+      const tip = tiersOnly
+        ? `Release tiers · ${tv.sub}`
+        : `Release line · ${countTxt}${leftOut.length + appsLeftOut ? ` · ${leftOut.length + appsLeftOut} left out` : ''}${stale.length ? ` · ${stale.length} stale` : ''}`;
       if (statusBtn.dataset.microTip !== tip) statusBtn.dataset.microTip = tip;
       statusBtn.setAttribute('aria-label', `${tip}. Show the line`);
       statusBtn.setAttribute('aria-expanded', secEl.hidden ? 'false' : 'true');
@@ -5098,6 +5113,10 @@
     }
     const appRowsHtml = renderAppReleaseRowsHtml(q);
     if (appRowsHtml) parts.push(appRowsHtml);
+    if (tv) {
+      if (tiersOnly) parts.push('<div class="ide-rl-caption"><span>Nothing in line</span></div>');
+      parts.push(`<div class="ide-rl-cut" aria-hidden="true"></div><div class="ide-rl-caption ide-rl-tiers-head"><span>Release tiers · Phase 5</span></div>${tv.html}`);
+    }
     const html = parts.join('');
     if (lastReleaseLineHtml !== html || !bodyEl.firstChild) {
       S.domPatch.runWhenPointerFree(bodyEl, 'release-line', () => S.domPatch.setHtml(bodyEl, html));

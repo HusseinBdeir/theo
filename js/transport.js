@@ -1443,6 +1443,28 @@
     return best;
   }
 
+  // Release Lanes Phase 5 progress (owner 2026-12-10): each PC sends its own `tiers`, isabi's tier_shadow_report.py run
+  // on the batches that PC led (theo-hub unsaved-work.js refreshReleaseTiers). Shown: the PC whose log holds the most
+  // evidence (full runs that shipped), then the most batches, then the newest log. A PC that is offline still counts:
+  // what its log held is dated by `asOf` and stays true. Returns { tiers, devId } or null.
+  function pickFleetReleaseTiers(entries) {
+    let best = null;
+    const rankOf = (t) => [Number(t.evidence) || 0, Number(t.batches) || 0, Number(t.asOf) || 0];
+    for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
+      const t = snap?.releaseQueue?.tiers;
+      if (!t || typeof t !== 'object' || Number(t.v) !== 1 || !Array.isArray(t.tiers) || !t.tiers.length) continue;
+      if (!best) {
+        best = { tiers: t, devId };
+        continue;
+      }
+      const a = rankOf(t);
+      const b = rankOf(best.tiers);
+      const cmp = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+      if (cmp > 0) best = { tiers: t, devId };
+    }
+    return best;
+  }
+
   // Release pills are decided by the hosts (owner 2026-12-08, theo-hub compat/release-marks.cjs): each row a host
   // sends carries its `releaseMark`, and the merged row's own copy may come from any host. A PC knows the auto-wake
   // state of its own sessions only, so a row shows the pill decided by the PC the session lives on while that PC is
@@ -1616,6 +1638,7 @@
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
     const fleetHolds = pickFleetReleaseHolds(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false, Date.now());
     const fleetStopwatch = pickFleetReleaseStopwatch(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
+    const fleetTiers = pickFleetReleaseTiers(entries);
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     // v155.26.0: a row's words beyond its place (No ticket, Held, Wakes after v...) come from its host on each entry
@@ -1860,7 +1883,7 @@
       S.syncDefaultModelPrefsIfAuto('claude');
     }
 
-    const { stopwatch: _bestStopwatch, ...bestQueueWithoutStopwatch } = bestReleaseQueue || {};
+    const { stopwatch: _bestStopwatch, tiers: _bestTiers, ...bestQueueWithoutStopwatch } = bestReleaseQueue || {};
     const { mainRed: _bestMainRed, gatesAside: _bestGatesAside, ...bestQueueOnly } = bestQueueWithoutStopwatch;
     const mergedReleaseQueue = bestReleaseQueue
       ? {
@@ -1868,6 +1891,7 @@
           ...(fleetHolds.mainRed ? { mainRed: fleetHolds.mainRed } : {}),
           ...(fleetHolds.gatesAside.length ? { gatesAside: fleetHolds.gatesAside } : {}),
           ...(fleetStopwatch ? { stopwatch: fleetStopwatch } : {}),
+          ...(fleetTiers ? { tiers: fleetTiers.tiers, tiersDeviceId: fleetTiers.devId || '' } : {}),
           bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
           leftOut: Array.isArray(bestReleaseQueue.leftOut)
             ? bestReleaseQueue.leftOut.map((le) => {
@@ -8350,6 +8374,7 @@
   let pwaReadyCardOpen = null;
   let pulseReleaseCardOpen = null;
   let pulseSpeedCardOpen = null;
+  let pulseTiersCardOpen = null;
 
   Object.assign(S, {
     DEFAULT_EDGE_RELAY_URL,
@@ -8496,6 +8521,7 @@
     pwaReadyCardOpen: { get: () => pwaReadyCardOpen, set: (v) => { pwaReadyCardOpen = v; }, enumerable: true, configurable: true },
     pulseReleaseCardOpen: { get: () => pulseReleaseCardOpen, set: (v) => { pulseReleaseCardOpen = v; }, enumerable: true, configurable: true },
     pulseSpeedCardOpen: { get: () => pulseSpeedCardOpen, set: (v) => { pulseSpeedCardOpen = v; }, enumerable: true, configurable: true },
+    pulseTiersCardOpen: { get: () => pulseTiersCardOpen, set: (v) => { pulseTiersCardOpen = v; }, enumerable: true, configurable: true },
     showQuickPairLinkFallback: { get: () => showQuickPairLinkFallback, set: (v) => { showQuickPairLinkFallback = v; }, enumerable: true, configurable: true },
     transcriptSearchState: { get: () => transcriptSearchState, set: (v) => { transcriptSearchState = v; }, enumerable: true, configurable: true },
     wsRenderSeq: { get: () => wsRenderSeq, set: (v) => { wsRenderSeq = v; }, enumerable: true, configurable: true }

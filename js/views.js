@@ -345,6 +345,143 @@
     `;
   }
 
+  // Release Lanes Phase 5 on the release card (owner 2026-12-10: "each tier's count, misses and drill status from the
+  // report, turning green when ready"). Every state word is isabi's tier_shadow_report.py's, as sent by the PC whose
+  // log holds the most evidence (theo-hub unsaved-work.js refreshReleaseTiers -> releaseQueue.tiers; transport.js
+  // pickFleetReleaseTiers): a tier is green when the report says ready or live; nothing here decides either.
+  // Shared by the Pulse card and the desktop release popover. Null when there is nothing to show: no report, or
+  // Phase 5 is over (every tier live with its live batches logged).
+  function formatTierLockSecs(secs) {
+    const s = Math.max(0, Math.round(Number(secs) || 0));
+    if (s < 90) return `${s} s`;
+    const m = Math.round(s / 60);
+    return m < 90 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  }
+
+  function buildReleaseTiersView(q) {
+    const t = q?.tiers && typeof q.tiers === 'object' && Number(q.tiers.v) === 1 ? q.tiers : null;
+    const tiers = Array.isArray(t?.tiers) ? t.tiers.filter((x) => x && x.key) : [];
+    if (!t || !tiers.length) return null;
+    const bar = t.bar && typeof t.bar === 'object' ? t.bar : {};
+    const liveExit = Number(bar.liveExitBatches) || 0;
+    if (liveExit > 0 && tiers.every((x) => x.live && (Number(x.liveBatches) || 0) >= liveExit)) return null;
+    const of = (n, total) => (Number(total) > 0 ? `${n} of ${total}` : String(n));
+    const slash = (n, total) => (Number(total) > 0 ? `${n}/${total}` : String(n));
+    // A count toward the report's bar: "3 of 15 batches" below it, "16 batches, bar met" once past it.
+    const toward = (n, total, unit) => (Number(total) > 0 ? (n < total ? `${n} of ${total} ${unit}` : `${n} ${unit}, bar met`) : `${n} ${unit}`);
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const nameOf = (key) => tiers.find((x) => x.key === key)?.name || (key === 'shared' ? 'Shared core' : key);
+    const ready = tiers.filter((x) => x.ready && !x.live);
+    const live = tiers.filter((x) => x.live);
+    const evidence = Number(t.evidence) || 0;
+    const missCount = Number(t.missCount) || 0;
+    const drill = t.drill && typeof t.drill === 'object' ? t.drill : null;
+    const drillOk = Boolean(drill && Number(drill.ok) > 0);
+    const drillFailed = Boolean(drill && !drillOk);
+    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
+    const dev = q.tiersDeviceId && fleet.length > 1 ? fleet.find((d) => d && d.id === q.tiersDeviceId) : null;
+    const pcName = dev ? String(dev.name || dev.hostname || '').trim() : '';
+    const parts = [];
+    const row = (cls, badge, title, sub, right, tip = '') =>
+      parts.push(`
+        <div class="ide-bg-row ide-rl-row ide-rl-tier-row ${cls}" data-micro-tip="${S.esc(tip || sub)}">
+          ${S.renderReleaseBadgeHtml(badge, '')}
+          <span class="ide-bg-copy">
+            <span class="ide-bg-title">${S.esc(title)}</span>
+            <span class="ide-bg-sub">${S.esc(sub)}</span>
+          </span>
+          <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(right || '')}</span></span>
+        </div>
+      `);
+    parts.push(
+      `<div class="ide-rl-caption" data-micro-tip="${S.esc(`Lead batches that ran every check and shipped. A tier needs ${bar.batches || 'the bar'} of these in all.`)}"><span>Full runs that shipped</span><span class="tabular">${S.esc(Number(bar.batches) > 0 && evidence >= Number(bar.batches) ? `${evidence}, bar met` : slash(evidence, bar.batches))}</span></div>`
+    );
+    for (const x of tiers) {
+      const shadow = Number(x.shadow) || 0;
+      const misses = Number(x.misses) || 0;
+      const base = `${toward(shadow, bar.tierBatches, 'in shadow')} · ${plural(misses, 'miss', 'misses')}`;
+      if (x.live) {
+        const lb = Number(x.liveBatches) || 0;
+        const lock = x.liveLockSecs !== undefined ? ` · median lock ${formatTierLockSecs(x.liveLockSecs)}` : '';
+        row(
+          misses ? 'is-left' : 'is-live',
+          'Live',
+          x.name,
+          `Live · ${toward(lb, liveExit, 'live batches')}${lock}${misses ? ` · ${plural(misses, 'miss', 'misses')}` : ''}`,
+          slash(lb, liveExit)
+        );
+      } else if (x.ready) {
+        row('is-live', 'Ready', x.name, `${base} · ${t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '');
+      } else {
+        row(misses ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '');
+      }
+    }
+    const drillWhen = drill && Number(drill.sentAt) > 0 ? S.timeAgo(drill.sentAt) : '';
+    const drillWhere = pcName ? ` on ${pcName}` : '';
+    if (drillOk) {
+      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices`, drillWhen);
+    } else if (drillFailed) {
+      row('is-left is-amber', 'Again', 'Phone notice drill', 'No phone took it. Run it again before a tier goes on.', drillWhen);
+    } else {
+      row('', 'Owed', 'Phone notice drill', `Not run${drillWhere} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
+    }
+    for (const m of Array.isArray(t.misses) ? t.misses : []) {
+      const gate = String(m?.gate || '');
+      row(
+        'is-left',
+        'Miss',
+        `${nameOf(m?.tier)}${m?.version ? ` · v${m.version}` : ''}`,
+        gate.split('/').pop() || 'a check the tier would have skipped',
+        Number(m?.at) > 0 ? S.timeAgo(m.at) : '',
+        gate ? `A check this tier would have skipped failed: ${gate}` : ''
+      );
+    }
+    if (t.switchSetting && ready.length) {
+      parts.push(
+        `<div class="ide-rl-caption is-ready" data-micro-tip="${S.esc(`release_scope.py TIERS_DEFAULT = "${t.switchSetting}"`)}"><span>${S.esc(`On your yes: ${ready.map((x) => x.name).join(', ')} goes on`)}</span></div>`
+      );
+    } else if (t.waitsForDrill) {
+      parts.push('<div class="ide-rl-caption"><span>Ready on the evidence. The phone drill comes first.</span></div>');
+    }
+    const shared = Number(t.shared) || 0;
+    const asOf = Number(t.asOf) || 0;
+    parts.push(
+      `<div class="ide-rl-caption"><span>${S.esc(`${plural(shared, 'Shared core batch', 'Shared core batches')}${pcName ? ` · ${pcName}'s log` : ''}`)}</span><span class="tabular">${S.esc(asOf ? `log ${S.timeAgo(asOf)}` : 'no batch yet')}</span></div>`
+    );
+    const subParts = [];
+    if (ready.length) subParts.push(`${ready.map((x) => x.name).join(', ')} ready`);
+    if (live.length) subParts.push(`${live.map((x) => x.name).join(', ')} live`);
+    subParts.push(toward(evidence, bar.batches, 'batches'));
+    subParts.push(plural(missCount, 'miss', 'misses'));
+    if (drillFailed) subParts.push('drill not received');
+    else if (!drill) subParts.push('drill owed');
+    return {
+      html: parts.join(''),
+      sub: subParts.join(' · '),
+      tone: missCount > 0 || drillFailed ? 'is-partial' : ready.length || live.length ? 'is-ready' : '',
+      news: ready.length + missCount + (drillFailed ? 1 : 0),
+      readyCount: ready.length
+    };
+  }
+
+  function renderPulseReleaseTiersCardHtml() {
+    const v = buildReleaseTiersView(S.appState?.releaseQueue);
+    if (!v) return '';
+    const open = S.pulseTiersCardOpen === null || S.pulseTiersCardOpen === undefined ? v.news > 0 : Boolean(S.pulseTiersCardOpen);
+    return `
+      <div class="pwa-ready-card pulse-release-card pulse-tiers-card ${v.tone} ${open ? 'is-open' : ''}" id="pulse-release-tiers-card">
+        <button type="button" class="pwa-ready-head" data-pulse-tiers-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-release-tiers-body">
+          <span class="pwa-ready-head-main">
+            <span class="pwa-ready-title">ISABI Release Tiers</span>
+            <span class="meta-timestamp">${S.esc(v.sub)}</span>
+          </span>
+          <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
+        </button>
+        <div class="pwa-ready-body" id="pulse-release-tiers-body" ${open ? '' : 'hidden'}>${v.html}</div>
+      </div>
+    `;
+  }
+
   function hasVisiblePulseReleaseLineCard(q) {
     if (!q || typeof q !== 'object') return false;
     const list = (k) => (Array.isArray(q[k]) ? q[k] : []);
@@ -798,7 +935,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseReleaseTiersCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -4671,6 +4808,7 @@
     openNotifModal,
     positionSessFilterPopover,
     renderAnalyticsView,
+    buildReleaseTiersView,
     renderHomeWorkbenchStream,
     renderHomePaneIfActive,
     triggerInstallTheo,

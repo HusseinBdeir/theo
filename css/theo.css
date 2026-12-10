@@ -10178,6 +10178,18 @@ html[data-theme="light"] .sb-q-btn.primary {
   flex: none;
 }
 
+/* Release Lanes Phase 5 (2026-12-10): the tiers block heads its part of the popover; a tier the report calls ready
+   or live, and the caption for the owner's yes, read green like a live release. */
+.ide-rl-caption.ide-rl-tiers-head {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.ide-rl-caption.is-ready,
+.ide-rl-tier-row.is-live .ide-bg-age {
+  color: var(--emerald);
+}
+
 .ide-rl-row {
   cursor: default;
 }
@@ -20659,6 +20671,11 @@ html .ide-sidebar-footer.ide-status-bar {
 
 .ide-status-item.is-attention {
   color: var(--amber);
+}
+
+/* The release item shown for the tiers alone (nothing in line): a tier is ready for the owner's yes. */
+.ide-status-item.is-ready {
+  color: var(--emerald);
 }
 
 .ide-sidebar-footer .ide-foot-btn.ide-status-icon,
