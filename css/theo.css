@@ -9824,19 +9824,29 @@ h1, h2, h3, .page-title, .section-title, .hero-headline {
   color: var(--crimson);
 }
 
-/* "Started with: commence phase 8": the session's first prompt on its own line above the note, cut to one line. */
+/* "Started with: commence phase 8": the session's first prompt on its own line above the note, cut to one line.
+   The prompt carries its own direction (dir="auto") and its own ellipsis, so an Arabic prompt is cut at its end. */
 .chat-earlier-first {
   flex: 1 0 100%;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--text-secondary);
 }
 
 .chat-earlier-first-label {
+  flex: none;
   color: var(--text-muted);
+}
+
+.chat-earlier-first-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-earlier-btn {

@@ -5085,7 +5085,7 @@
         : 'Earlier messages in this session are not shown.';
     const label = loading ? 'Loading earlier messages…' : err ? 'Try again' : 'Load earlier';
     const firstHtml = firstPromptText
-      ? `<span class="chat-earlier-first"><span class="chat-earlier-first-label">Started with:</span> <span class="chat-earlier-first-text">${S.esc(firstPromptText)}</span></span>`
+      ? `<span class="chat-earlier-first"><span class="chat-earlier-first-label">Started with:</span> <span class="chat-earlier-first-text" dir="auto">${S.esc(firstPromptText)}</span></span>`
       : '';
     return `<div class="chat-earlier-row${err ? ' is-error' : ''}${loading ? ' is-loading' : ''}${firstHtml ? ' has-first' : ''}" data-dp-key="view:earlier" role="group" aria-label="Earlier messages">${firstHtml}<span class="chat-earlier-note">${S.esc(note)}</span><button type="button" class="chat-earlier-btn" data-load-earlier="${S.esc(tid)}"${loading ? ' disabled aria-busy="true"' : ''}>${S.esc(label)}</button></div>`;
   }

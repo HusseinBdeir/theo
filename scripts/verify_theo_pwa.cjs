@@ -38338,13 +38338,31 @@ async function main() {
         const phone95 = await evalJs(`(() => {
           const row = document.querySelector('#chat-stream .chat-earlier-row');
           const first = row.querySelector('.chat-earlier-first');
+          const text = row.querySelector('.chat-earlier-first-text');
           const btn = row.querySelector('[data-load-earlier]');
           const r = (el) => { const b = el.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), h: Math.round(b.height) }; };
-          return { row: r(row), first: r(first), btn: r(btn), lineH: parseFloat(getComputedStyle(first).lineHeight) || 0, clipped: first.scrollWidth > first.clientWidth };
+          return { row: r(row), first: r(first), btn: r(btn), lineH: parseFloat(getComputedStyle(first).lineHeight) || 0, clipped: text.scrollWidth > text.clientWidth, ellipsis: getComputedStyle(text).textOverflow };
         })()`);
         assert.ok(phone95.row.left >= 12 && phone95.row.right <= 378 && phone95.first.left >= 12 && phone95.first.right <= 378 && phone95.btn.right <= 378, `#95 the row fits the phone width: ${JSON.stringify(phone95)}`);
-        assert.ok(phone95.clipped && phone95.first.h <= Math.ceil(phone95.lineH || 24) + 1, `#95 a long first prompt stays one line, cut with an ellipsis: ${JSON.stringify(phone95)}`);
+        assert.ok(phone95.clipped && phone95.ellipsis === 'ellipsis' && phone95.first.h <= Math.ceil(phone95.lineH || 24) + 1, `#95 a long first prompt stays one line, cut with an ellipsis: ${JSON.stringify(phone95)}`);
         assert.ok(phone95.btn.top > phone95.first.top, `#95 the first prompt sits above the note and button: ${JSON.stringify(phone95)}`);
+        // An Arabic first prompt reads right to left and is cut at its end: its first letter stays in view.
+        await setFirst95({ text: `ابدأ المرحلة الثامنة ${'وتابع الجزء التالي من الخطة '.repeat(6)}`.trim(), offset: 100 });
+        assert.ok(await waitFor95(`/ابدأ/.test(document.querySelector('#chat-stream .chat-earlier-first-text')?.textContent || '')`, 1500), '#95 the Arabic first prompt draws');
+        const rtl95 = await evalJs(`(() => {
+          const el = document.querySelector('#chat-stream .chat-earlier-first-text');
+          const node = el.firstChild;
+          const range = document.createRange();
+          range.setStart(node, 0);
+          range.setEnd(node, 1);
+          const c = range.getBoundingClientRect();
+          const b = el.getBoundingClientRect();
+          let rtl = false;
+          try { rtl = el.matches(':dir(rtl)'); } catch { rtl = getComputedStyle(el).direction === 'rtl'; }
+          return { rtl, clipped: el.scrollWidth > el.clientWidth, charLeft: Math.round(c.left), charRight: Math.round(c.right), boxLeft: Math.round(b.left), boxRight: Math.round(b.right) };
+        })()`);
+        assert.ok(rtl95.rtl && rtl95.clipped, `#95 an Arabic first prompt runs right to left and is clipped: ${JSON.stringify(rtl95)}`);
+        assert.ok(rtl95.charLeft >= rtl95.boxLeft - 1 && rtl95.charRight <= rtl95.boxRight + 1, `#95 an Arabic first prompt keeps its start in view (cut at its end): ${JSON.stringify(rtl95)}`);
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         await new Promise((r) => setTimeout(r, 150));
         await setFirst95({ text: 'commence phase 8', offset: 100 });
