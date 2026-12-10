@@ -1888,7 +1888,15 @@
       S.syncDefaultModelPrefsIfAuto('claude');
     }
 
-    const { stopwatch: _bestStopwatch, tiers: _bestTiers, ...bestQueueWithoutStopwatch } = bestReleaseQueue || {};
+    // A host's own copy of the tiers never stands for the fleet's: the pick below decides them (no host sends the
+    // fleet fields, and one that did is not believed).
+    const {
+      stopwatch: _bestStopwatch,
+      tiers: _bestTiers,
+      tiersOthers: _bestTiersOthers,
+      tiersDeviceId: _bestTiersDev,
+      ...bestQueueWithoutStopwatch
+    } = bestReleaseQueue || {};
     const { mainRed: _bestMainRed, gatesAside: _bestGatesAside, ...bestQueueOnly } = bestQueueWithoutStopwatch;
     const mergedReleaseQueue = bestReleaseQueue
       ? {

@@ -409,13 +409,16 @@
       .filter((r) => r.m && typeof r.m === 'object')
       .sort((a, b) => (Number(b.m.at) || 0) - (Number(a.m.at) || 0));
     const recentMisses = missRows.filter((r) => Number(r.m.at) > 0 && nowMs - Number(r.m.at) < RELEASE_TIER_MISS_NEWS_MS).length;
-    // The drill: a phone that took it on any PC first (newest), else the newest one no phone took.
-    const drills = [{ d: t.drill, pc: '' }, ...others.map((o) => ({ d: o.t.drill, pc: o.pc }))].filter((x) => x.d && typeof x.d === 'object');
-    const byNewest = (a, b) => (Number(b.d.sentAt) || 0) - (Number(a.d.sentAt) || 0);
-    const drillPick = drills.filter((x) => Number(x.d.ok) > 0).sort(byNewest)[0] || drills.sort(byNewest)[0] || null;
-    const drill = drillPick ? drillPick.d : null;
+    // The drill as the chosen report counts it: its own PC's receipt only (isabi reads no other), so the row and the
+    // report's "drill first" never disagree (red-team round 2). A drill a phone took on another PC is named beside it.
+    const drill = t.drill && typeof t.drill === 'object' ? t.drill : null;
     const drillOk = Boolean(drill && Number(drill.ok) > 0);
     const drillFailed = Boolean(drill && !drillOk);
+    const drillElsewhere = drillOk
+      ? null
+      : others
+          .filter((o) => o.t.drill && typeof o.t.drill === 'object' && Number(o.t.drill.ok) > 0)
+          .sort((a, b) => (Number(b.t.drill.sentAt) || 0) - (Number(a.t.drill.sentAt) || 0))[0] || null;
     const parts = [];
     const row = (cls, badge, title, sub, right, tip = '') =>
       parts.push(`
@@ -463,11 +466,20 @@
       }
     }
     const drillWhen = drill && Number(drill.sentAt) > 0 ? S.timeAgo(drill.sentAt) : '';
-    const drillFrom = drillPick && drillPick.pc ? `, from ${drillPick.pc}` : '';
+    const reportOf = pcName ? `${pcName}'s report` : 'this report';
     if (drillOk) {
-      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices${drillFrom}`, drillWhen);
+      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices`, drillWhen);
+    } else if (drillElsewhere) {
+      row(
+        drillFailed ? 'is-left is-amber' : '',
+        drillFailed ? 'Again' : 'Owed',
+        'Phone notice drill',
+        `Done on ${drillElsewhere.pc}; ${reportOf} counts only a drill run on its own PC`,
+        Number(drillElsewhere.t.drill.sentAt) > 0 ? S.timeAgo(drillElsewhere.t.drill.sentAt) : '',
+        `Run python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}.`
+      );
     } else if (drillFailed) {
-      row('is-left is-amber', 'Again', 'Phone notice drill', `No phone took it${drillFrom}. Run it again before a tier goes on.`, drillWhen);
+      row('is-left is-amber', 'Again', 'Phone notice drill', 'No phone took it. Run it again before a tier goes on.', drillWhen);
     } else {
       row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
     }
