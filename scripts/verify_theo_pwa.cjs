@@ -39122,6 +39122,13 @@ async function main() {
           '#99 the row waits on the question again'
         );
         assert.ok(!(await evalJs(toastHas99('✓ Answered: Compact table'))), '#99 never says Answered for a lost answer');
+        // Optional preview of the reopened card and its toast (THEO_ANSWER_REOPEN_SHOT_DIR), as #66 does for dialogs.
+        const shotDir99 = process.env.THEO_ANSWER_REOPEN_SHOT_DIR || '';
+        if (shotDir99) {
+          fs.mkdirSync(shotDir99, { recursive: true });
+          const shot99 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(shotDir99, 'answer-reopened-desktop.png'), Buffer.from(shot99.data, 'base64'));
+        }
         await mockFetch99(true);
 
         // 2. A PC refusal (a dispatch that ended in the host's own failure) opens it again with the PC's words.
