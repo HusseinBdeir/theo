@@ -38654,7 +38654,7 @@ async function main() {
       const sleep97 = (ms) => new Promise((r) => setTimeout(r, ms));
       const prevMock97 = srv.mockStatePayload;
       srv.mockStatePayload = null;
-      const seed97 = async (variant) => {
+      const seed97 = async (variant, extraPrefs = {}) => {
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
         await sleep97(120);
         await evalJs(`((snap) => {
@@ -38673,7 +38673,8 @@ async function main() {
             sidebarFilter: 'all',
             smartFoldGroups: false,
             // Saved by a build that had the Active toggle: nothing reads it now, so the full list shows
-            sideActiveOnly: true
+            sideActiveOnly: true,
+            ...${JSON.stringify(extraPrefs)}
           }));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
           return true;
@@ -38774,11 +38775,24 @@ async function main() {
         await step97('allChip', `document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
         await step97('search', `const s = document.getElementById('ide-sidebar-search'); s.value = 'agy1'; s.dispatchEvent(new Event('input', { bubbles: true }))`);
         await step97('searchCleared', `const s = document.getElementById('ide-sidebar-search'); s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true }))`);
+        // A provider tab and a PC filter narrow the list the same way (red-team v155.45.0 Medium: untested terms).
+        await step97('agyTab', `document.querySelector('#ide-provider-bar [data-side-prov="antigravity"]')?.click()`);
+        await step97('allProv', `document.querySelector('#ide-provider-bar [data-side-prov="all"]')?.click()`);
+        const fleetClick97 = (dev) =>
+          `const b = document.createElement('button'); b.type = 'button'; b.dataset.fleetFilter = '${dev}'; document.body.appendChild(b); b.click(); b.remove()`;
+        await step97('pcFilter', fleetClick97('pc90a'));
+        await step97('pcAll', fleetClick97('all'));
         const ctxN97 = JSON.stringify(narrowed97);
         assert.ok(narrowed97.smartFoldOn >= 1, `#97 Smart Fold on: the new tab lists recent sessions: ${ctxN97}`);
         assert.ok(narrowed97.runningChip >= 1, `#97 a status chip on: the new tab lists recent sessions: ${ctxN97}`);
         assert.ok(narrowed97.search >= 1, `#97 a sidebar search: the new tab lists recent sessions: ${ctxN97}`);
-        assert.strictEqual(narrowed97.smartFoldOff + narrowed97.allChip + narrowed97.searchCleared, 0, `#97 the full list hides the recent row each time: ${ctxN97}`);
+        assert.ok(narrowed97.agyTab >= 1, `#97 a provider tab: the new tab lists recent sessions: ${ctxN97}`);
+        assert.ok(narrowed97.pcFilter >= 1, `#97 a PC filter: the new tab lists recent sessions: ${ctxN97}`);
+        assert.strictEqual(
+          narrowed97.smartFoldOff + narrowed97.allChip + narrowed97.searchCleared + narrowed97.allProv + narrowed97.pcAll,
+          0,
+          `#97 the full list hides the recent row each time: ${ctxN97}`
+        );
 
         // No signed-in Opus pool: every route chip dims, says neither "Sign in" nor a percentage, is aria-disabled,
         // names the missing pool in its hover text, and a press changes no model (red-team R1 Medium: untested).
@@ -38809,9 +38823,17 @@ async function main() {
         const one97 = await look97();
         assert.strictEqual(one97.provRows, 0, `#97 one provider: no provider row: ${JSON.stringify(one97)}`);
         assert.strictEqual(one97.headerCountShown && one97.headerCount === '3', true, `#97 one provider: the SESSIONS header shows the total: ${JSON.stringify(one97)}`);
+        assert.strictEqual(one97.recentShown, 0, `#97 one provider: the full list still hides the recent row: ${JSON.stringify(one97)}`);
+        // A provider saved while both had sessions: with the provider row hidden that provider is every session, so
+        // the list is not narrowed and the new tab still drops its recent row (red-team v155.45.0 Low).
+        assert.strictEqual(await seed97('claudeOnly', { sidebarProvider: 'claude' }), true, '#97 Claude-only seed with a saved provider must render');
+        const saved97 = await look97();
+        assert.strictEqual(saved97.provRows, 0, `#97 saved provider: no provider row: ${JSON.stringify(saved97)}`);
+        assert.strictEqual(saved97.recentShown, 0, `#97 a saved provider behind a hidden row does not narrow the list: ${JSON.stringify(saved97)}`);
         console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row and no launcher row, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
       } finally {
         srv.mockStatePayload = prevMock97;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;
           window.__sent97 = null;

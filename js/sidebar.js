@@ -6652,13 +6652,15 @@
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
     // The new tab drops its recent row beside the open desktop sidebar (css/theo.css) only while this list is not
     // narrowed by Smart Fold, a status chip, a provider, a PC or a search (a collapsed group still badges its rows).
+    // A provider counts only while its row is shown: with the row hidden one provider has no sessions, so a provider
+    // saved earlier still lists everything.
     document.documentElement.classList.toggle(
       'sidebar-list-narrowed',
       Boolean(
         smartFoldActive ||
           q ||
           S.prefs.sidebarFilter !== 'all' ||
-          provScope !== 'all' ||
+          (provScope !== 'all' && provBarEl && !provBarEl.hidden) ||
           (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all')
       )
     );
