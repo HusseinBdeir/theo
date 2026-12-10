@@ -2997,9 +2997,15 @@ async function main() {
       const headerStopHiddenWhenEmptyDraft = document.getElementById('btn-chat-stop')?.hidden === true;
       const composerStopShownWhenRunning = document.getElementById('composer-send-btn')?.classList.contains('is-stop') === true;
 
-      // Verify 31-step turn starts compacted (open === false) and renders .turn-changeset-strip
+      // Verify 31-step turn starts compacted and renders .turn-changeset-strip. The session is running, so its log
+      // is the live latest-three view (turn flow, #94): closed, or open as .is-tail with at most 3 rows shown.
       const toolsDetails = document.querySelector('#chat-stream details.tools-details');
-      const toolsCollapsedByDefault = Boolean(toolsDetails && toolsDetails.open === false);
+      const shownStepRows = toolsDetails
+        ? Array.from(toolsDetails.querySelectorAll('.code-steps-list > *')).filter((el) => getComputedStyle(el).display !== 'none').length
+        : 0;
+      const toolsCollapsedByDefault = Boolean(
+        toolsDetails && (toolsDetails.open === false || (toolsDetails.classList.contains('is-tail') && shownStepRows <= 3))
+      );
       const changeSetChip = document.querySelector('#chat-stream .turn-changeset-strip .turn-cs-chip[data-preview-file="js/app.js"]');
       const hasChangeSetStrip = Boolean(changeSetChip);
 
@@ -3135,7 +3141,7 @@ async function main() {
     assert.strictEqual(v60Probe.betaTabDots, 0, 'Idle/open editor tabs must render 0 colored dots');
     assert.strictEqual(v60Probe.headerStopHiddenWhenEmptyDraft, true, '#btn-chat-stop must hide when composer Stop button is already shown');
     assert.strictEqual(v60Probe.composerStopShownWhenRunning, true, '#composer-send-btn.is-stop must show when session is running');
-    assert.strictEqual(v60Probe.toolsCollapsedByDefault, true, '31-step turn must start compacted (tools-details.open === false)');
+    assert.strictEqual(v60Probe.toolsCollapsedByDefault, true, '31-step turn must start compacted (closed, or the running latest-three view)');
     assert.strictEqual(v60Probe.hasChangeSetStrip, true, 'Turn must render 1-row .turn-changeset-strip');
     assert.strictEqual(v60Probe.diffOpenedFromChip, true, 'Clicking .turn-cs-chip must open Diff view in Split Inspector');
     assert.strictEqual(v60Probe.quotedInComposer, true, 'Clicking @L button in Code Inspector must quote @file#L in composer');
@@ -3717,12 +3723,15 @@ async function main() {
       const thoughtRichStrong = Boolean(document.querySelector('#chat-stream .vs-thought-step-text.md-rich strong'));
       const thoughtRichCode = Boolean(document.querySelector('#chat-stream .vs-thought-step-text.md-rich code'));
 
-      // Clicking live activity bar toggles open both thinking & tools details and sets .is-expanded
+      // Clicking the live status line opens every step of the log above it (it shows the latest three at rest) and
+      // sets .is-expanded (turn flow, #94).
+      const toolsCard = document.querySelector('#chat-stream details.tools-details');
+      const tailBeforeClick = Boolean(toolsCard?.open && toolsCard.classList.contains('is-tail'));
       liveBar?.click();
       await new Promise((r) => setTimeout(r, 25));
-      const thinkCard = document.querySelector('#chat-stream details.vs-thought-card');
-      const toolsCard = document.querySelector('#chat-stream details.tools-details');
-      const liveClickOpenedTrace = Boolean(thinkCard?.open && toolsCard?.open && liveBar?.classList.contains('is-expanded'));
+      const liveClickOpenedTrace = Boolean(
+        tailBeforeClick && toolsCard?.open && !toolsCard.classList.contains('is-tail') && liveBar?.classList.contains('is-expanded')
+      );
 
       // Check Tasks & Outline tab in Split Inspector strips [LIVE WORKSTATION CONTEXT] & "# Resuming from a compaction"
       if (document.getElementById('ide-inspector-pane')?.hidden) {
@@ -3789,7 +3798,7 @@ async function main() {
     assert.strictEqual(v63Verify.changeSetCountOnReadOnlyTurn, 0, 'v63 Negative #1: Read/cmd-only working turn must NOT render an empty .turn-changeset-strip box');
     assert.strictEqual(v63Verify.xssTriggered, false, 'v63 Negative #2: Hostile HTML in markdown thought blocks and user workstation context must never execute');
     assert.strictEqual(v63Verify.hasLiveBar, true, 'Active working turn must render VS Code .vs-live-activity-bar');
-    assert.strictEqual(v63Verify.railDotsCount, 6, 'Active working turn must render 6-dot .vs-live-step-rail');
+    assert.strictEqual(v63Verify.railDotsCount, 0, 'Active working turn must not draw the decorative 6-dot step rail (turn flow, #94)');
     assert.strictEqual(v63Verify.liveVerbText, 'Reading', 'Live activity bar must show progressive verb "Reading"');
     assert.ok(v63Verify.liveTargetText.includes('core3d.js'), `Expected liveTargetText to include core3d.js, got ${v63Verify.liveTargetText}`);
     assert.strictEqual(v63Verify.hasElapsedBadge, true, 'Live activity bar must render [data-live-elapsed-start] ticker');
@@ -3801,7 +3810,7 @@ async function main() {
     assert.strictEqual(v63Verify.userAttachImgCap, 'Code-192516.png', 'An attached screenshot must render as a .user-attach-img thumbnail card');
     assert.strictEqual(v63Verify.thoughtRichStrong, true, 'Thought step text must render rich markdown <strong>');
     assert.strictEqual(v63Verify.thoughtRichCode, true, 'Thought step text must render rich markdown <code>');
-    assert.strictEqual(v63Verify.liveClickOpenedTrace, true, 'Clicking .vs-live-activity-bar must expand thinking & tool steps and set .is-expanded');
+    assert.strictEqual(v63Verify.liveClickOpenedTrace, true, 'Clicking .vs-live-activity-bar must open every step (from the latest-three tail) and set .is-expanded');
     assert.strictEqual(v63Verify.outlineClean, true, 'Split Inspector Outline tab must strip [LIVE WORKSTATION CONTEXT] and compaction boilerplate');
     assert.strictEqual(v63Verify.visibleStepsWhenCmd, 1, 'Clicking [data-step-kind-filter="cmd"] must filter to the 1 command step');
     assert.strictEqual(v63Verify.visibleStepsWhenAll, 3, 'Clicking [data-step-kind-filter="all"] must restore all 3 steps');
@@ -37756,6 +37765,275 @@ async function main() {
           window.__THEO_TEST_PWA_TABS_PUBLISH = false;
           window.__THEO_ALLOW_MOCK_WS = false;
           localStorage.removeItem('theo_pwa_tabs_sent_v1');
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adversarial Check #94: turn flow (owner 2026-12-10, "worked for ... is supposed to be in the bottom not the
+    // top ... make me feel like there is an upgrade"). A reply reads top to bottom: thought, reply text, steps, and
+    // its last line says what is happening now or what it took.
+    //   Working: no "Live Stream" header, no bare tool chip, no step rail, no caret; the step log sits under the text
+    //   with no summary of its own and shows the latest three steps; the live status line is the turn's last line
+    //   ("Reading x · time · N steps · N commands"). It opens every step and closes back to three; a new step from
+    //   the stream shows as the last row.
+    //   Finished: "Worked for 55m 1s · 6 steps · ..." with a done mark sits under the reply text, closed; it opens
+    //   the steps under it.
+    //   Thinking only: one line ("Thinking…" + the thought's last line); the card steps aside until that line opens it.
+    //   Phone 390 px: the live line stays inside 12..378 px and shows time and step count only.
+    // -------------------------------------------------------------------------
+    {
+      const now94 = Date.now();
+      const id94 = (n) => `94000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+      const files94 = ['js/store.js', 'js/remote.js', 'js/sidebar.js', 'js/chat.js', 'js/transport.js', 'js/app.js'];
+      const tools94 = (count) =>
+        Array.from({ length: count }, (_, i) =>
+          i === 2
+            ? { id: `t90-${i}`, name: 'Bash', kind: 'command', label: 'Ran', command: 'git status', summary: 'git status', exitCode: 0, state: 'done' }
+            : { id: `t90-${i}`, name: 'Read', kind: 'read', label: 'Read', file: files94[i % files94.length].split('/').pop(), relPath: files94[i % files94.length], summary: `Read ${files94[i % files94.length]}`, state: i === count - 1 ? 'running' : 'done' }
+        );
+      const row94 = (n, status) => ({
+        id: id94(n),
+        title: `Flow94 ${n}`,
+        provider: 'claude',
+        status,
+        statusLabel: status === 'working' ? 'Working' : 'Completed',
+        dot: status === 'working' ? 'running' : 'idle',
+        open: true,
+        updatedAt: Math.floor(now94 / 1000),
+        lastWorkedAt: now94,
+        deviceId: 'pc94'
+      });
+      const snap94 = {
+        generatedAt: now94,
+        device: { id: 'pc94', name: 'Host94', role: 'host' },
+        devices: [{ id: 'pc94', name: 'Host94', online: true, local: true, sessionCount: 3, lastSeen: now94 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: [row94(1, 'working'), row94(2, 'completed'), row94(3, 'working')]
+      };
+      const user94 = (n) => ({ id: `${id94(n)}-u`, role: 'user', createdAt: new Date(now94 - 130000).toISOString(), text: `Flow94 prompt ${n}` });
+      const threads94 = {
+        [id94(1)]: {
+          id: id94(1), provider: 'claude', title: 'Flow94 1', status: 'working',
+          messages: [user94(1), {
+            id: `${id94(1)}-a`, role: 'assistant', createdAt: new Date(now94 - 115000).toISOString(), startedAt: new Date(now94 - 115000).toISOString(),
+            isStreaming: true, activeTool: 'Read', deviceName: 'Host94', turnDurationSec: 115,
+            thinking: 'Check the **running** frame first.', thinkingDurationSec: 2,
+            text: 'Tracing the dot colour in `js/sidebar.js`.\n\nNow the host side.', toolCalls: tools94(6)
+          }]
+        },
+        [id94(2)]: {
+          id: id94(2), provider: 'claude', title: 'Flow94 2', status: 'completed',
+          messages: [user94(2), {
+            id: `${id94(2)}-a`, role: 'assistant', createdAt: new Date(now94 - 60000).toISOString(), turnDurationSec: 3301,
+            thinking: 'Check the running frame first.', thinkingDurationSec: 2,
+            text: 'Found it.\n\nThe dot turns blue at once now.', toolCalls: tools94(6).map((t) => ({ ...t, state: 'done' }))
+          }]
+        },
+        [id94(3)]: {
+          id: id94(3), provider: 'claude', title: 'Flow94 3', status: 'working',
+          messages: [user94(3), {
+            id: `${id94(3)}-a`, role: 'assistant', createdAt: new Date(now94 - 9000).toISOString(), startedAt: new Date(now94 - 9000).toISOString(),
+            isStreaming: true, deviceName: 'Host94', text: '', thinking: 'Weighing where the live line should sit.'
+          }]
+        }
+      };
+      const load94 = async (n, metrics, rowExtra = null) => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', metrics, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        const snapN = rowExtra
+          ? { ...snap94, rows: snap94.rows.map((r) => (r.id === id94(n) ? { ...r, ...rowExtra } : r)) }
+          : snap94;
+        await evalJs(`((s, threads, tid) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat', composerMode: 'reply', selectedThreadId: tid, lastReplyThreadId: tid,
+            openEditorTabs: Object.keys(threads), theme: 'dark', themeUserSet: true, desktopWorkbenchBootV92: true, sidebarCollapsed: false
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snapN)}, ${JSON.stringify(threads94)}, ${JSON.stringify(id94(n))})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const ok = await evalJs(`Boolean(document.querySelector('#chat-stream .turn-bubble.assistant'))`).catch(() => false);
+          if (ok) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      };
+      // The turn's shown children in order, the step rows shown, and where the work lines sit.
+      const look94 = () =>
+        evalJs(`(() => {
+          const t = Array.from(document.querySelectorAll('#chat-stream .turn-bubble.assistant')).pop();
+          if (!t) return { found: false };
+          const shown = (el) => Boolean(el) && getComputedStyle(el).display !== 'none' && !el.hidden && el.getBoundingClientRect().height > 0;
+          const kids = Array.from(t.children).filter(shown).map((c) =>
+            c.classList.contains('vs-thought-card') ? 'thought'
+              : c.classList.contains('turn-text') ? 'text'
+              : c.matches('details.tools-details') ? 'steps'
+              : c.classList.contains('vs-live-activity-row') ? 'live'
+              : c.classList.contains('turn-foot') ? 'foot'
+              : c.className.split(' ')[0]);
+          const det = t.querySelector(':scope > details.tools-details');
+          const sum = det ? det.querySelector(':scope > summary') : null;
+          const rows = det ? Array.from(det.querySelectorAll('.code-steps-list > *')).filter(shown) : [];
+          const bar = t.querySelector('.vs-live-activity-bar');
+          const textEl = t.querySelector(':scope > .turn-text');
+          const r = (el) => (el ? el.getBoundingClientRect() : null);
+          return {
+            found: true,
+            kids,
+            hasLiveHead: Boolean(t.querySelector('.stream-live-head')),
+            toolChipShown: shown(t.querySelector('.live-tool-chip')),
+            railDots: t.querySelectorAll('.vs-rail-dot, .vs-live-step-rail').length,
+            caretShown: shown(t.querySelector('.stream-cursor')),
+            stepsCls: det ? det.className : '',
+            stepsOpen: Boolean(det && det.open),
+            summaryShown: shown(sum),
+            summaryText: (sum?.querySelector('.tools-summary-left')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            summaryIco: Boolean(sum?.querySelector('.tools-summary-ico svg')),
+            toolbarShown: shown(det?.querySelector('.code-steps-toolbar')),
+            rowCount: rows.length,
+            lastRowText: (rows[rows.length - 1]?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            barText: (bar?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            barExpanded: Boolean(bar?.classList.contains('is-expanded')),
+            barRight: Math.round(r(bar)?.right || 0),
+            barLeft: Math.round(r(bar)?.left || 0),
+            countsText: (t.querySelector('.vs-live-counts')?.innerText || '').replace(/\\s+/g, ' ').trim(),
+            thoughtShown: shown(t.querySelector(':scope > .vs-thought-card')),
+            thoughtOpen: Boolean(t.querySelector(':scope > .vs-thought-card')?.open),
+            textBottom: Math.round(r(textEl)?.bottom || 0),
+            summaryTop: Math.round(r(sum)?.top || 0),
+            stepsScrolls: det ? det.querySelector('.code-steps-stack')?.scrollHeight > det.querySelector('.code-steps-stack')?.clientHeight + 1 : false,
+            vw: innerWidth,
+            docOverflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
+          };
+        })()`);
+      const click94 = (sel) => evalJs(`(() => { const el = Array.from(document.querySelectorAll(${JSON.stringify(sel)})).pop(); el?.click(); return Boolean(el); })()`);
+      const desk94 = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false };
+      try {
+        // Working turn.
+        await load94(1, desk94);
+        const live94 = await look94();
+        assert.ok(live94.found, `#94 the working turn renders: ${JSON.stringify(live94)}`);
+        assert.deepStrictEqual(live94.kids, ['thought', 'text', 'steps', 'live'], `#94 a working turn reads thought, text, steps, live line (last): ${JSON.stringify(live94)}`);
+        assert.strictEqual(live94.hasLiveHead, false, '#94 no "Live Stream" header');
+        assert.strictEqual(live94.toolChipShown, false, '#94 no bare tool chip above the live line');
+        assert.strictEqual(live94.railDots, 0, '#94 no decorative step rail');
+        assert.strictEqual(live94.caretShown, false, '#94 no lone caret under the reply while the live line shows');
+        assert.ok(/\bis-live-work\b/.test(live94.stepsCls) && /\bis-tail\b/.test(live94.stepsCls) && live94.stepsOpen, `#94 the working log is open in its latest-three view: ${live94.stepsCls}`);
+        assert.strictEqual(live94.summaryShown, false, '#94 the working log has no summary of its own (the live line stands in)');
+        assert.strictEqual(live94.toolbarShown, false, '#94 the latest-three view hides the filter bar');
+        assert.strictEqual(live94.rowCount, 3, `#94 the latest three steps show: ${live94.rowCount}`);
+        assert.ok(/^Reading app\.js\b/.test(live94.barText), `#94 the live line names the step now: ${live94.barText}`);
+        assert.ok(/\d+m \d{2}s\s*·\s*6 steps\s*·\s*1 command$/.test(live94.barText), `#94 the live line counts like the Worked for line: ${live94.barText}`);
+        assert.strictEqual(live94.stepsScrolls, false, '#94 the step log never scrolls inside the reply');
+
+        await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
+        await new Promise((r) => setTimeout(r, 60));
+        const open94 = await look94();
+        assert.ok(open94.barExpanded && !/\bis-tail\b/.test(open94.stepsCls) && open94.rowCount === 6 && open94.toolbarShown, `#94 the live line opens every step: ${JSON.stringify(open94)}`);
+        assert.strictEqual(open94.kids[open94.kids.length - 1], 'live', '#94 the live line stays last with every step open');
+        // A step arriving from the stream keeps the full view and shows as the last row.
+        const streamed94 = await evalJs(`(async () => {
+          const steps = ${JSON.stringify(tools94(7))};
+          steps[6] = { ...steps[6], file: 'outline.js', relPath: 'js/outline.js', summary: 'Read js/outline.js' };
+          // toolStepCount: the PC's count of every step (its frame carries the latest 12).
+          window.__theoHandleStreamDelta({ threadId: ${JSON.stringify(id94(1))}, provider: 'claude', status: 'working', fullText: 'Tracing the dot colour in \`js/sidebar.js\`.\\n\\nNow the host side.', toolSteps: steps, toolStepCount: 40, activeTool: 'Read' });
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          return true;
+        })()`);
+        assert.ok(streamed94);
+        const grown94 = await look94();
+        assert.ok(grown94.rowCount === 7 && /outline\.js/.test(grown94.lastRowText) && grown94.barExpanded, `#94 a streamed step joins the open log as its last row: ${JSON.stringify(grown94)}`);
+        assert.strictEqual(grown94.kids[grown94.kids.length - 1], 'live', `#94 the live line stays last after a stream patch: ${JSON.stringify(grown94.kids)}`);
+        // Only the total when the frame holds just the latest steps (their commands or files would undercount).
+        assert.ok(/·\s*40 steps$/.test(grown94.barText), `#94 the live line counts every step the PC reports (toolStepCount), not the 12 a frame carries, and only that total: ${grown94.barText}`);
+        await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
+        await new Promise((r) => setTimeout(r, 60));
+        const back94 = await look94();
+        assert.ok(!back94.barExpanded && /\bis-tail\b/.test(back94.stepsCls) && back94.rowCount === 3 && /outline\.js/.test(back94.lastRowText), `#94 closing goes back to the latest three: ${JSON.stringify(back94)}`);
+        // The reader's "latest three" sticks when a redraw opens the log again (its toggle records nothing): close the
+        // log as an old page state would, let its toggle run, then two stream steps: the first morphs it open again
+        // (a toggle), the second draws what that toggle would have recorded.
+        await evalJs(`(async () => {
+          const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          const det = Array.from(document.querySelectorAll('#chat-stream .turn-bubble.assistant > details.tools-details')).pop();
+          if (det) det.open = false;
+          await frames();
+          for (const n of [8, 9]) {
+            window.__theoHandleStreamDelta({ threadId: ${JSON.stringify(id94(1))}, provider: 'claude', status: 'working', fullText: 'Tracing the dot colour in \`js/sidebar.js\`.\\n\\nNow the host side.', toolSteps: ${JSON.stringify(tools94(9))}.slice(0, n), toolStepCount: 40, activeTool: 'Read' });
+            await frames();
+          }
+          return true;
+        })()`);
+        const redraw94 = await look94();
+        assert.ok(redraw94.stepsOpen && /\bis-tail\b/.test(redraw94.stepsCls) && !redraw94.barExpanded && redraw94.rowCount === 3, `#94 the latest-three choice survives the log being opened again by a redraw: ${JSON.stringify(redraw94)}`);
+        // The run ends: the same reply turns finished in place. Worked for shows at its foot, closed (the reader went
+        // back to three), no live line, no hidden summary, no tail.
+        await evalJs(`(async () => {
+          const st = window.__theoTestWs.getState?.();
+          const row = (st?.rows || []).find((r) => r && r.id === ${JSON.stringify(id94(1))});
+          if (row) { row.status = 'completed'; row.statusLabel = 'Completed'; row.dot = 'idle'; }
+          window.__theoHandleStreamDelta({ threadId: ${JSON.stringify(id94(1))}, provider: 'claude', status: 'completed', fullText: 'Tracing the dot colour in \`js/sidebar.js\`.\\n\\nNow the host side.', toolSteps: ${JSON.stringify(tools94(7))}, toolStepCount: 40 });
+          window.__theoTestWs.renderChatView(false);
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          return true;
+        })()`);
+        const ended94 = await look94();
+        assert.ok(
+          !/\bis-live-work\b|\bis-tail\b/.test(ended94.stepsCls) && !ended94.stepsOpen && ended94.summaryShown && !ended94.kids.includes('live'),
+          `#94 a finished run shows Worked for at its foot, closed, with no live line: ${JSON.stringify(ended94)}`
+        );
+        assert.ok(/^Worked for .*·\s*40 steps$/.test(ended94.summaryText) && ended94.summaryTop >= ended94.textBottom, `#94 the finished line counts every step under the reply: ${JSON.stringify(ended94)}`);
+
+        // A reply whose session still runs a background task (a dev server) reads finished: the task is not the reply.
+        await load94(2, desk94, { bgTasks: [{ id: 'bg94', state: 'running', command: 'npm run dev', startedAt: now94 }], bgRunningCount: 1 });
+        const bgRunning94 = await evalJs(`({ any: window.__theoTestWs.isSessionActivelyRunning(${JSON.stringify(id94(2))}), fg: window.__theoTestWs.isSessionActivelyRunning(${JSON.stringify(id94(2))}, { foregroundOnly: true }) })`);
+        assert.ok(bgRunning94.any === true && bgRunning94.fg === false, `#94 fixture: the session counts as running only through its background task: ${JSON.stringify(bgRunning94)}`);
+        const bg94 = await look94();
+        assert.deepStrictEqual(bg94.kids, ['thought', 'text', 'steps', 'foot'], `#94 a background task leaves the reply finished: ${JSON.stringify(bg94)}`);
+        assert.ok(bg94.summaryShown && !bg94.stepsOpen && !/\bis-tail\b/.test(bg94.stepsCls), `#94 Worked for shows, closed, beside a background task: ${JSON.stringify(bg94)}`);
+
+        // Finished turn.
+        await load94(2, desk94);
+        const done94 = await look94();
+        assert.deepStrictEqual(done94.kids, ['thought', 'text', 'steps', 'foot'], `#94 a finished turn reads thought, text, Worked for, foot: ${JSON.stringify(done94)}`);
+        assert.ok(done94.summaryShown && !done94.stepsOpen && done94.summaryIco, `#94 the Worked for line shows closed with a done mark: ${JSON.stringify(done94)}`);
+        assert.ok(/^Worked for 55m 1s · 6 steps · 1 command$/.test(done94.summaryText), `#94 Worked for line text: ${done94.summaryText}`);
+        assert.ok(done94.summaryTop >= done94.textBottom, `#94 the Worked for line sits under the reply text (${done94.summaryTop} >= ${done94.textBottom})`);
+        await click94('#chat-stream .turn-bubble.assistant details.tools-details > summary');
+        await new Promise((r) => setTimeout(r, 60));
+        const doneOpen94 = await look94();
+        assert.ok(doneOpen94.stepsOpen && doneOpen94.rowCount === 6 && doneOpen94.summaryTop >= doneOpen94.textBottom, `#94 the Worked for line opens the steps under it: ${JSON.stringify(doneOpen94)}`);
+
+        // Thinking only.
+        await load94(3, desk94);
+        const think94 = await look94();
+        assert.deepStrictEqual(think94.kids, ['live'], `#94 thinking before any step is one line: ${JSON.stringify(think94)}`);
+        assert.ok(/^Thinking… Weighing where the live line should sit\./.test(think94.barText), `#94 the line says Thinking with the thought's last line: ${think94.barText}`);
+        await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
+        await new Promise((r) => setTimeout(r, 60));
+        const thinkOpen94 = await look94();
+        assert.ok(thinkOpen94.thoughtShown && thinkOpen94.thoughtOpen && thinkOpen94.barExpanded, `#94 the line opens the thought: ${JSON.stringify(thinkOpen94)}`);
+
+        // Phone.
+        await load94(1, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        const phone94 = await look94();
+        assert.ok(phone94.barLeft >= 11 && phone94.barRight <= phone94.vw - 11 && phone94.docOverflowX === 0, `#94 phone live line inside 12..378 px: ${JSON.stringify(phone94)}`);
+        assert.strictEqual(phone94.countsText, '6 steps', `#94 phone live line shows time and step count only: ${phone94.countsText}`);
+        console.log('[PASS] Adversarial #94: turn flow (working: thought, text, latest three steps, live line last with time and counts, opens every step and back, stream patch keeps it last; finished: Worked for line with a done mark under the reply, closed, opens under it; thinking only: one line that opens the thought; phone line inside 12..378 px)');
+      } finally {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           return true;

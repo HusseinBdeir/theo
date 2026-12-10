@@ -2023,15 +2023,12 @@
     };
   }
 
-  function renderLiveActivityBarHtml(liveAct, turnIdKey, isExpanded = false) {
+  // The live status line: the last line of a working turn, under its reply and its steps. Spinner, what it is doing
+  // now, then time and counts on the right ("1m 57s · 34 steps · 5 commands"). Clicking it opens the full step log
+  // above it (or the thought, before any step). countsHtml comes from buildWorkCountsParts, so the line and the
+  // finished turn's "Worked for" line count the same way.
+  function renderLiveActivityBarHtml(liveAct, turnIdKey, isExpanded = false, countsHtml = '') {
     if (!liveAct) return '';
-    const activeDotIdx = Math.min(5, Math.max(1, (Number(liveAct.stepCount || 1) % 6)));
-    const railDotsHtml = [0, 1, 2, 3, 4, 5]
-      .map(
-        (idx) =>
-          `<span class="vs-rail-dot${idx === activeDotIdx ? ' is-active' : idx < activeDotIdx ? ' is-done' : ''}"></span>`
-      )
-      .join('');
     const targetBadgeHtml = liveAct.file
       ? `<span class="vs-live-target-chip mono" data-preview-file="${S.esc(liveAct.relPath || liveAct.file)}">${S.esc(liveAct.file)}${liveAct.lineRange ? `<span class="vs-live-range">#${S.esc(liveAct.lineRange)}</span>` : ''}</span>`
       : liveAct.target
@@ -2044,15 +2041,20 @@
 
     return `
       <div class="vs-live-activity-row" data-dp-key="turn-live-act" data-live-activity-row="1">
-        <div class="vs-live-step-rail" aria-hidden="true">${railDotsHtml}</div>
         <button type="button" class="vs-live-activity-bar${isExpanded ? ' is-expanded' : ''}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-toggle-live-trace="${S.esc(turnIdKey)}">
-          <span class="vs-live-pulse-dot" aria-hidden="true"></span>
+          <span class="vs-live-spinner" aria-hidden="true"></span>
           <span class="vs-live-verb vs-shimmer-text">${S.esc(liveAct.verb)}</span>
           ${targetBadgeHtml}
           ${subPreview}
           <span class="vs-live-meta tabular">
-            ${liveAct.stepCount > 0 ? `<span class="vs-live-step-count">${liveAct.stepCount} ${liveAct.stepCount === 1 ? 'step' : 'steps'}</span>` : ''}
             <span class="vs-live-elapsed" data-live-elapsed-start="${Number(liveAct.startMs || Date.now())}">${S.esc(liveAct.elapsedLabel)}</span>
+            ${
+              countsHtml
+                ? `<span class="vs-live-sep" aria-hidden="true">·</span><span class="vs-live-counts">${countsHtml}</span>`
+                : liveAct.stepCount > 0
+                  ? `<span class="vs-live-sep" aria-hidden="true">·</span><span class="vs-live-counts"><span>${liveAct.stepCount} ${liveAct.stepCount === 1 ? 'step' : 'steps'}</span></span>`
+                  : ''
+            }
           </span>
           <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
         </button>
@@ -2060,7 +2062,9 @@
     `;
   }
 
-  function renderCompactedThoughtHtml({ m, turnIdKey, isLastTurn, isActivelyWorking, cleanedText, hasTurnQuestions, savedOpenMap, isStreamingTurn = false }) {
+  // foldIntoLiveLine: the turn's live status line already says "Thinking…" with this thought's last line (no step
+  // yet), so the closed card steps aside (CSS .is-in-live-line) and that line opens it.
+  function renderCompactedThoughtHtml({ m, turnIdKey, isLastTurn, isActivelyWorking, cleanedText, hasTurnQuestions, savedOpenMap, isStreamingTurn = false, foldIntoLiveLine = false }) {
     const rawBlocks =
       Array.isArray(m?.thoughtBlocks) && m.thoughtBlocks.length
         ? m.thoughtBlocks.filter((b) => b && String(b.text || '').trim())
@@ -2116,13 +2120,9 @@
         : `<div class="vs-thought-step-text md-rich"${isStreamingTurn ? ' data-stream-think-body="1"' : ''}>${formatTurnMarkdown(lastBlockTxt)}</div>`;
 
     return `
-      <details class="vs-thought-card thinking-details${isStreamingTurn ? ' is-streaming' : ''}" data-dp-key="turn-think" data-chat-detail-key="${S.esc(thinkKey)}" data-rendered-open="${isThinkOpen ? '1' : '0'}"${isStreamingTurn ? ' data-stream-think-wrap="1"' : ''}${isThinkOpen ? ' open' : ''}>
+      <details class="vs-thought-card thinking-details${isStreamingTurn ? ' is-streaming' : ''}${isLiveThinking && foldIntoLiveLine ? ' is-in-live-line' : ''}" data-dp-key="turn-think" data-chat-detail-key="${S.esc(thinkKey)}" data-rendered-open="${isThinkOpen ? '1' : '0'}"${isStreamingTurn ? ' data-stream-think-wrap="1"' : ''}${isThinkOpen ? ' open' : ''}>
         <summary class="vs-thought-summary">
-          ${
-            isLiveThinking
-              ? '<span class="vs-thought-live-dot" aria-hidden="true"></span>'
-              : '<svg class="vs-thought-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8v3.4l2.2 1.3"/></svg>'
-          }
+          <svg class="vs-thought-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8v3.4l2.2 1.3"/></svg>
           <span class="vs-thought-lbl tabular">${S.esc(labelTxt)}</span>
           ${rawBlocks.length > 1 ? `<span class="vs-thought-step-pill tabular">${rawBlocks.length} steps</span>` : ''}
           ${previewHtml ? `<span class="vs-thought-preview"${isStreamingTurn ? ' data-stream-think-preview="1"' : ''}>${previewHtml}</span>` : ''}
@@ -3673,9 +3673,14 @@
 
   let activeChatSearchJump = null;
 
+  const WORK_COUNTS_SEP = ' <span class="work-counts-sep" aria-hidden="true">·</span> ';
+  const WORK_DONE_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.4 8.2l1.8 1.8 3.4-3.6"/></svg>';
+
   function buildAssistantToolsSummaryHtml({
     m,
     toolCount,
+    seenCount,
     readTools,
     cmdTools,
     browserTools,
@@ -3694,7 +3699,23 @@
     if (workedLabel) {
       summaryHtmlParts.push(`<span>Worked for ${S.esc(workedLabel)}</span>`);
     }
+    summaryHtmlParts.push(
+      ...buildWorkCountsParts({ toolCount, seenCount, readTools, cmdTools, browserTools, filesChangedCount, totalAdded, totalRemoved })
+    );
+    // Sits at the foot of the finished reply: a done mark, the line, and a chevron that turns down when the steps open.
+    return `<span class="tools-summary-ico" aria-hidden="true">${WORK_DONE_SVG}</span><span class="tools-summary-left">${summaryHtmlParts.join(WORK_COUNTS_SEP)}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>`;
+  }
+
+  // "34 steps · 5 commands" (or files changed with +/-, browser actions, files read): one list for the live status
+  // line and the finished turn's "Worked for" line.
+  // seenCount: how many of the toolCount steps are at hand. When only the latest are (a PC frame keeps 12, a
+  // transcript turn 32), the files, commands and reads among them would undercount, so only the total shows.
+  function buildWorkCountsParts({ toolCount, seenCount, readTools, cmdTools, browserTools, filesChangedCount, totalAdded, totalRemoved }) {
+    const summaryHtmlParts = [];
     summaryHtmlParts.push(`<span>${toolCount} ${toolCount === 1 ? 'step' : 'steps'}</span>`);
+    if (Number.isFinite(seenCount) && seenCount < toolCount) {
+      return summaryHtmlParts;
+    }
     if (filesChangedCount > 0) {
       const diffHtml =
         totalAdded > 0 || totalRemoved > 0
@@ -3716,7 +3737,7 @@
         `<span>${readTools.length} ${readTools.length === 1 ? 'file' : 'files'} read</span>`
       );
     }
-    return `<span class="tools-summary-left">${summaryHtmlParts.join(' <span style="opacity:0.45">·</span> ')}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span>`;
+    return summaryHtmlParts;
   }
 
   function patchStepsListEl(stepsListEl, stepSpecs) {
@@ -3801,10 +3822,20 @@
     const turnIdKey = String(turnEl.getAttribute('data-turn-anchor') || `stream-${tid}`);
     const savedOpenMap = S.getThreadOpenDetailsMap(tid, false);
     const activeKindFilter = stepKindFilterByTurnKey.get(turnIdKey) || 'all';
-    const isWorking = live.status === 'working';
+    // Live as the full render decides it (isTurnWorkLive): a frame held for the owner's answer is waiting, not working.
+    // For the fresh working frame this patch is drawing, isSessionActivelyRunning comes down to that hold unless the
+    // owner stopped the session, so the whole-thread merge it starts with runs only then (this runs once a frame).
+    const isWorking =
+      live.status === 'working' &&
+      (S.stoppedSessionsById?.has?.(String(tid || '').trim())
+        ? isSessionActivelyRunning(tid, { foregroundOnly: true })
+        : !(Number(live.pendingPermissionCount || 0) > 0));
+    // A PC frame carries the latest 12 steps and, since theo-hub's toolStepCount, how many there are in all.
+    const totalStepCount = Math.max(stepToolCalls.length, Math.floor(Number(live.toolStepCount) || 0));
     const mSynth = {
       id: turnIdKey,
       toolCalls: rawTools,
+      totalTurnTools: totalStepCount,
       activeTool: live.activeTool || '',
       createdAt: live.startedAt || new Date().toISOString(),
       thinking: live.fullThinking || '',
@@ -3812,7 +3843,8 @@
       isStreaming: isWorking
     };
     const toolsKey = `${turnIdKey}:tools`;
-    const textBodyEl = turnEl.querySelector('[data-stream-text-body]');
+    const existingActRow = turnEl.querySelector(':scope > .vs-live-activity-row');
+    let countsHtml = '';
     if (stepToolCalls.length > 0) {
       const { editTools, readTools, cmdTools, browserTools, stepSpecs, stackHtml } =
         buildAssistantStepsStackData(turnIdKey, stepToolCalls, savedOpenMap, activeKindFilter);
@@ -3822,30 +3854,24 @@
       const filesChangedCount = changedFilesSet.size || editTools.length;
       const totalAdded = editTools.reduce((acc, t) => acc + Number(t.addedLines ?? t.added ?? 0), 0);
       const totalRemoved = editTools.reduce((acc, t) => acc + Number(t.removedLines ?? t.removed ?? 0), 0);
-      const summaryLabelHtml = buildAssistantToolsSummaryHtml({
-        m: mSynth,
-        toolCount: stepToolCalls.length,
+      const countsInput = {
+        toolCount: totalStepCount,
+        seenCount: rawTools.length,
         readTools,
         cmdTools,
         browserTools,
         filesChangedCount,
         totalAdded,
         totalRemoved
-      });
-      const isToolsOpen =
-        savedOpenMap && savedOpenMap.has(toolsKey)
-          ? savedOpenMap.get(toolsKey)
-          : isWorking;
+      };
+      const summaryLabelHtml = buildAssistantToolsSummaryHtml({ m: mSynth, ...countsInput });
+      countsHtml = buildWorkCountsParts(countsInput).join(WORK_COUNTS_SEP);
+      const work = resolveTurnWorkLogState(isWorking, savedOpenMap, toolsKey);
       let toolsEl = turnEl.querySelector(':scope > details.tools-details');
-      const toolsOpenAttr = isToolsOpen ? ' open' : '';
-      const desiredToolsHtml = `<details class="tools-details${live.fullText ? '' : ' active-tools-panel'}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${isToolsOpen ? '1' : '0'}"${toolsOpenAttr}><summary>${summaryLabelHtml}</summary>${stackHtml}</details>`;
+      const desiredToolsHtml = `<details class="${work.cls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${work.open ? '1' : '0'}"${work.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${stackHtml}</details>`;
       if (!toolsEl) {
         toolsEl = S.domPatch.elementFromHtml(desiredToolsHtml);
-        if (textBodyEl && textBodyEl.parentNode === turnEl) {
-          turnEl.insertBefore(toolsEl, textBodyEl);
-        } else {
-          turnEl.appendChild(toolsEl);
-        }
+        insertTurnWorkEl(turnEl, toolsEl, existingActRow);
       } else {
         toolsEl = S.domPatch.setOuterHtml(toolsEl, desiredToolsHtml);
       }
@@ -3857,26 +3883,57 @@
     const liveAct = isWorking
       ? deriveClientLiveActivity(mSynth, stepToolCalls, S.threadsCache?.[tid] || null, true)
       : null;
-    const isLiveExp = Boolean(
-      savedOpenMap?.get(`${turnIdKey}:think`) === true || savedOpenMap?.get(toolsKey) === true
-    );
-    const existingActRow = turnEl.querySelector(':scope > .vs-live-activity-row');
+    const isLiveExp = isLiveLineExpanded(savedOpenMap, turnIdKey, stepToolCalls.length > 0);
+    turnEl.classList.toggle('is-live-working', Boolean(liveAct));
+    // The thought card folds into the line only while the line says "Thinking…" (no step, no reply text yet), as the
+    // full render decides it; once a step arrives here the card is back above the reply.
+    turnEl
+      .querySelector(':scope > details.vs-thought-card')
+      ?.classList.toggle(
+        'is-in-live-line',
+        Boolean(liveAct && stepToolCalls.length === 0 && liveAct.kind === 'thinking' && !String(live.fullText || '').trim())
+      );
     if (liveAct) {
-      const actHtml = renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveExp);
+      const actHtml = renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveExp, countsHtml);
       if (existingActRow) {
         S.domPatch.setOuterHtml(existingActRow, actHtml);
       } else {
-        const nextActRow = S.domPatch.elementFromHtml(actHtml);
-        if (textBodyEl && textBodyEl.parentNode === turnEl) {
-          turnEl.insertBefore(nextActRow, textBodyEl);
-        } else {
-          turnEl.appendChild(nextActRow);
-        }
+        insertTurnWorkEl(turnEl, S.domPatch.elementFromHtml(actHtml), null);
       }
     } else if (existingActRow) {
       existingActRow.remove();
     }
     return true;
+  }
+
+  // The agent-work zone of a reply (steps, then the live status line) sits under the reply text, above a question
+  // card and the foot: what happens now is always the last line of the turn.
+  function insertTurnWorkEl(turnEl, el, beforeEl) {
+    const anchor =
+      beforeEl && beforeEl.parentNode === turnEl
+        ? beforeEl
+        : turnEl.querySelector(':scope > .vs-question-card, :scope > .turn-foot');
+    if (anchor) turnEl.insertBefore(el, anchor);
+    else turnEl.appendChild(el);
+  }
+
+  // A working turn's step log is always rendered open: its own summary is hidden (the live status line under it
+  // stands in), and unless the reader asked for every step ("is-tail") only the latest three show. A finished turn
+  // shows the "Worked for" summary and stays closed unless the reader opened it.
+  function resolveTurnWorkLogState(isLive, savedOpenMap, toolsKey) {
+    const readerOpen = Boolean(savedOpenMap && savedOpenMap.get(toolsKey) === true);
+    if (isLive) {
+      return { open: true, cls: `tools-details is-live-work${readerOpen ? '' : ' is-tail'}` };
+    }
+    return { open: readerOpen, cls: 'tools-details' };
+  }
+
+  // The live status line reads "expanded" when the step log shows every step (or, before any step, the thought is open).
+  function isLiveLineExpanded(savedOpenMap, turnIdKey, hasSteps) {
+    if (!savedOpenMap) return false;
+    return hasSteps
+      ? savedOpenMap.get(`${turnIdKey}:tools`) === true
+      : savedOpenMap.get(`${turnIdKey}:think`) === true;
   }
 
   function renderSplitPaneHeadHtml(side, meta) {
@@ -5111,6 +5168,9 @@
       const savedOpenMap = S.getThreadOpenDetailsMap(paneTid, false);
       const sessionBgTasks = S.getSessionBackgroundTasks(activeRow, threadDetail);
       const isThreadActivelyWorking = isSessionActivelyRunning(paneTid);
+      // The last reply is live (live status line, latest-three log, "Thinking…") only for foreground work, and the
+      // stream patch (patchLiveTurnAgentWorkDom) asks the same question.
+      const isTurnWorkLive = isThreadActivelyWorking && isSessionActivelyRunning(paneTid, { foregroundOnly: true });
       clearPaneActionMaps(actionMaps);
       const userTurnMetaByIdx = new Map();
       let runningUserOrd = 0;
@@ -5309,6 +5369,7 @@
         let stepSpecs = [];
         let toolCardsHtml = '';
         let summaryLabelHtml = '';
+        let workCountsHtml = '';
         if (stepToolCalls.length > 0) {
           const stackData = buildAssistantStepsStackData(turnIdKey, stepToolCalls, savedOpenMap, activeKindFilter);
           editTools = stackData.editTools;
@@ -5323,16 +5384,19 @@
           const filesChangedCount = changedFilesSet.size || editTools.length;
           const totalAdded = editTools.reduce((acc, t) => acc + Number(t.addedLines ?? t.added ?? 0), 0);
           const totalRemoved = editTools.reduce((acc, t) => acc + Number(t.removedLines ?? t.removed ?? 0), 0);
-          summaryLabelHtml = buildAssistantToolsSummaryHtml({
-            m,
+          const countsInput = {
             toolCount,
+            // totalTurnTools counts every tool call, side agents included: compare it with the raw list.
+            seenCount: toolCalls.length,
             readTools,
             cmdTools,
             browserTools,
             filesChangedCount,
             totalAdded,
             totalRemoved
-          });
+          };
+          summaryLabelHtml = buildAssistantToolsSummaryHtml({ m, ...countsInput });
+          workCountsHtml = buildWorkCountsParts(countsInput).join(WORK_COUNTS_SEP);
         }
         const lastTool = stepToolCalls[stepToolCalls.length - 1];
 
@@ -5401,17 +5465,11 @@
         }
 
         const isLiveStreamingTurn = Boolean(isLastTurn && m.isStreaming);
-        const isAgentWorkLive = Boolean(
-          isLastTurn && (isLiveStreamingTurn || (isThreadActivelyWorking && !cleanedText && !hasTurnQuestions))
-        );
         const toolsKey = `${turnIdKey}:tools`;
-        const defaultToolsOpen = isAgentWorkLive;
-        const isToolsOpen =
-          savedOpenMap && savedOpenMap.has(toolsKey)
-            ? savedOpenMap.get(toolsKey)
-            : defaultToolsOpen;
-        const toolsPanelCls =
-          cleanedText || hasTurnQuestions ? 'tools-details' : 'tools-details active-tools-panel';
+        // The turn is live while its session works: the live status line is its last line and the step log above it
+        // shows the latest steps (resolveTurnWorkLogState).
+        const isLiveWorkTurn = Boolean(isLastTurn && isTurnWorkLive);
+        const turnWork = resolveTurnWorkLogState(isLiveWorkTurn, savedOpenMap, toolsKey);
 
         let changeSetStripHtml = '';
         if (editTools.length > 0) {
@@ -5449,27 +5507,27 @@
         }
 
         const toolsHtml = stepToolCalls.length
-          ? `${changeSetStripHtml}<details class="${toolsPanelCls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${isToolsOpen ? '1' : '0'}"${isToolsOpen ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
+          ? `${changeSetStripHtml}<details class="${turnWork.cls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${turnWork.open ? '1' : '0'}"${turnWork.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
           : '';
 
-        const liveAct =
-          isLastTurn && isThreadActivelyWorking
-            ? deriveClientLiveActivity(m, stepToolCalls, threadDetail, isThreadActivelyWorking)
-            : null;
-        const isLiveTraceExpanded = Boolean(
-          savedOpenMap?.get(`${turnIdKey}:think`) === true || savedOpenMap?.get(`${turnIdKey}:tools`) === true
-        );
-        const liveActivityHtml = liveAct ? renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveTraceExpanded) : '';
+        const liveAct = isLiveWorkTurn
+          ? deriveClientLiveActivity(m, stepToolCalls, threadDetail, true)
+          : null;
+        const isLiveTraceExpanded = isLiveLineExpanded(savedOpenMap, turnIdKey, stepToolCalls.length > 0);
+        const liveActivityHtml = liveAct
+          ? renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveTraceExpanded, workCountsHtml)
+          : '';
 
         const streamThinkHtml = renderCompactedThoughtHtml({
           m,
           turnIdKey,
           isLastTurn,
-          isActivelyWorking: isThreadActivelyWorking,
+          isActivelyWorking: isTurnWorkLive,
           cleanedText,
           hasTurnQuestions,
           savedOpenMap,
-          isStreamingTurn: isLiveStreamingTurn
+          isStreamingTurn: isLiveStreamingTurn,
+          foldIntoLiveLine: Boolean(liveAct && stepToolCalls.length === 0 && liveAct.kind === 'thinking')
         });
 
         const turnGatePreviewPath = String(
@@ -5504,9 +5562,7 @@
             })
           : '';
 
-        const liveHeadHtml = isLiveStreamingTurn
-          ? `<div class="stream-live-head" data-dp-key="turn-live-head"><span data-stream-status-lbl="1">Live Stream${m.deviceName ? ` · ${S.esc(m.deviceName)}` : ''}</span></div>`
-          : '';
+        // No "Live Stream" header: the live status line at the foot of the turn, the tab and the sidebar dot already say it.
         const liveFocusBanner = renderLiveFocusBannerHtml(
           isLiveStreamingTurn ? m.focusText : '',
           Boolean(isLiveStreamingTurn || (isLastTurn && isThreadActivelyWorking))
@@ -5524,7 +5580,9 @@
         const formattedLiveTool = m.activeTool
           ? formatBrowserToolFallbackClient(String(m.activeTool), '').label
           : '';
-        const liveToolHtml = isLiveStreamingTurn
+        // The bare tool-name chip only shows when there is no live status line to name the step (the line says
+        // "Reading direct-runner.js"; a chip saying "Read" above it repeated it).
+        const liveToolHtml = isLiveStreamingTurn && !liveAct
           ? `<div class="live-tool-chip mono" data-dp-key="turn-live-tool" data-stream-tool-slot="1" ${formattedLiveTool ? '' : 'hidden'}>${formattedLiveTool ? `${S.esc(formattedLiveTool)}` : ''}</div>`
           : '';
         const streamTextHtml = isLiveStreamingTurn
@@ -5556,17 +5614,16 @@
 
         const turnHtml = `
           <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
-            ${liveHeadHtml}
             ${liveFocusSlotHtml}
             ${stepsCardHtml}
             ${streamThinkHtml}
             ${liveToolHtml}
-            ${subagentsHtml}
-            ${toolsHtml}
-            ${liveActivityHtml}
             ${streamTextHtml}
             ${groupingBarHtml}
             ${artifactsHtml}
+            ${subagentsHtml}
+            ${toolsHtml}
+            ${liveActivityHtml}
             ${questionCardHtml}
             ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular" data-dp-key="turn-foot">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
           </div>
@@ -9862,7 +9919,11 @@
     );
   }
 
-  function isSessionActivelyRunning(tid) {
+  // opts.foregroundOnly: running only because a background task runs (a dev server or watcher left going after the
+  // reply) does not count. The reply's live status line and latest-three step log use it (turn flow): a finished
+  // reply with a server still up reads finished, with its "Worked for" line.
+  function isSessionActivelyRunning(tid, opts = null) {
+    const foregroundOnly = Boolean(opts && opts.foregroundOnly);
     const cleanId = String(tid || S.prefs.selectedThreadId || '').trim();
     if (!cleanId) return false;
     const row = (S.appState?.rows || []).find((r) => r && r.id === cleanId);
@@ -9930,8 +9991,7 @@
     if (
       row?.status === 'working' ||
       row?.dot === 'running' ||
-      legacyBgTaskRunning ||
-      effBgRunning > 0
+      (!foregroundOnly && (legacyBgTaskRunning || effBgRunning > 0))
     ) {
       return true;
     }
@@ -17372,21 +17432,27 @@
       e.stopPropagation();
       const turnBubble = liveTraceBtn.closest('.turn-bubble.assistant');
       if (turnBubble) {
-        const thinkEl = turnBubble.querySelector('details.vs-thought-card');
-        const toolsEl = turnBubble.querySelector('details.tools-details');
-        const anyClosed = Boolean((thinkEl && !thinkEl.open) || (toolsEl && !toolsEl.open));
+        // The live status line opens what sits above it: every step of the log (it shows the latest three at rest),
+        // or, before the first step, the thought it is quoting.
+        const thinkEl = turnBubble.querySelector(':scope > details.vs-thought-card');
+        const toolsEl = turnBubble.querySelector(':scope > details.tools-details');
+        // Nothing above the line yet (the run's first frame, before any thought or step): nothing to open.
+        if (!thinkEl && !toolsEl) return true;
+        const expand = !liveTraceBtn.classList.contains('is-expanded');
         const paneTid = getSplitPaneThreadId(paneSideForTarget(t)) || prefs.selectedThreadId;
         const openMap = S.getThreadOpenDetailsMap(paneTid, true);
-        for (const d of [thinkEl, toolsEl]) {
-          if (!d) continue;
-          d.open = anyClosed;
-          d.dataset.renderedOpen = anyClosed ? '1' : '0';
-          if (openMap && d.dataset.chatDetailKey) {
-            openMap.set(d.dataset.chatDetailKey, anyClosed);
-          }
+        if (toolsEl) {
+          if (openMap && toolsEl.dataset.chatDetailKey) openMap.set(toolsEl.dataset.chatDetailKey, expand);
+          toolsEl.dataset.renderedOpen = '1';
+          toolsEl.classList.toggle('is-tail', !expand);
+          if (!toolsEl.open) toolsEl.open = true;
+        } else if (thinkEl) {
+          if (openMap && thinkEl.dataset.chatDetailKey) openMap.set(thinkEl.dataset.chatDetailKey, expand);
+          thinkEl.dataset.renderedOpen = expand ? '1' : '0';
+          thinkEl.open = expand;
         }
-        liveTraceBtn.classList.toggle('is-expanded', anyClosed);
-        liveTraceBtn.setAttribute('aria-expanded', anyClosed ? 'true' : 'false');
+        liveTraceBtn.classList.toggle('is-expanded', expand);
+        liveTraceBtn.setAttribute('aria-expanded', expand ? 'true' : 'false');
       }
       return true;
     }

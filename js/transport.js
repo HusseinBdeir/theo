@@ -2336,11 +2336,24 @@
       S.renderChatView(false);
       return;
     }
+    // The first thought of a turn drawn before it (a run's first frame has none): the card exists only in the full
+    // render, and the live status line needs it to open.
+    if (
+      String(live.fullThinking || '').trim() &&
+      containers.some((c) => !c.streamEl.querySelector('[data-streaming-turn="1"] [data-stream-think-wrap]'))
+    ) {
+      S.renderChatView(false);
+      return;
+    }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
     const hStr = S.fastHashStr || ((v) => String(v ?? '').length);
     const nextToolsSig = [
       live.status || '',
       live.activeTool || '',
+      String(live.toolStepCount || ''),
+      // The live line follows a hold for the owner's answer and the first reply text (it stops saying "Thinking…").
+      String(Number(live.pendingPermissionCount || 0) > 0 ? 1 : 0),
+      String(live.fullText || '').trim() ? 'T' : '',
       String(live.fullThinking || '').length,
       ...liveTools.map((ts) => {
         const outVal = ts?.output ?? ts?.stdout ?? ts?.stderr ?? '';
@@ -2361,7 +2374,6 @@
       const stepsSlot = turnEl.querySelector('[data-stream-steps-slot]');
       const textWrap = turnEl.querySelector('[data-stream-text-body]');
       const toolSlot = turnEl.querySelector('[data-stream-tool-slot]');
-      const statusLbl = turnEl.querySelector('[data-stream-status-lbl]');
 
       if (focusSlot && typeof S.renderLiveFocusBannerHtml === 'function') {
         const nextFocusHtml = S.renderLiveFocusBannerHtml(live.focusText || '', true);
@@ -2450,9 +2462,6 @@
           textWrap.__fastStreamText = nextText;
           S.hydrateChatInlineImages?.(turnEl, pane);
         }
-      }
-      if (statusLbl) {
-        statusLbl.textContent = `⚡ Live Stream${live.deviceName ? ` · ${live.deviceName}` : ''}`;
       }
       if (wasNearBottom) {
         streamEl.scrollTop = streamEl.scrollHeight;
@@ -2635,6 +2644,7 @@
         text: displayStreamText,
         thinking: mergedDelta.fullThinking || '',
         toolCalls: Array.isArray(mergedDelta.toolSteps) ? mergedDelta.toolSteps : [],
+        ...(Number(mergedDelta.toolStepCount) > 0 ? { totalTurnTools: Math.floor(Number(mergedDelta.toolStepCount)) } : {}),
         stepsChecklist: Array.isArray(mergedDelta.stepsChecklist) ? mergedDelta.stepsChecklist : [],
         focusText: isWorking ? String(mergedDelta.focusText || '') : '',
         activeTool: mergedDelta.activeTool || '',
@@ -2647,6 +2657,8 @@
       else if (mergedDelta.fullText !== undefined) streamMsg.text = mergedDelta.fullText;
       if (mergedDelta.fullThinking !== undefined) streamMsg.thinking = mergedDelta.fullThinking;
       if (Array.isArray(mergedDelta.toolSteps)) streamMsg.toolCalls = mergedDelta.toolSteps;
+      // Every step the run has made (the frame carries the latest 12): the live line and Worked for count them all.
+      if (Number(mergedDelta.toolStepCount) > 0) streamMsg.totalTurnTools = Math.floor(Number(mergedDelta.toolStepCount));
       if (Array.isArray(mergedDelta.stepsChecklist)) streamMsg.stepsChecklist = mergedDelta.stepsChecklist;
       streamMsg.focusText = isWorking ? String(mergedDelta.focusText || '') : '';
       streamMsg.activeTool = isWorking ? mergedDelta.activeTool || '' : '';

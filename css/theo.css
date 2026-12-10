@@ -23284,6 +23284,250 @@ summary,
 
 /* END UPGRADE PLAN PHASE 7 UNIT 2 */
 
+/* TURN FLOW (owner 2026-12-10: "worked for ... is supposed to be in the bottom not the top"): a reply reads top to
+   bottom (thought, reply text, steps) and its last line says what is happening now (live) or what it took (finished).
+   The thought line, the live status line and the "Worked for" line are one family: icon, label, muted detail,
+   chevron. js/chat.js: renderLiveActivityBarHtml, buildAssistantToolsSummaryHtml, resolveTurnWorkLogState. */
+#view-chat .turn-bubble.assistant > .vs-live-activity-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 6px 0 0;
+}
+
+#view-chat .vs-live-activity-bar,
+#view-chat .tools-details:not(.is-live-work) > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 0 -6px;
+  padding: 3px 8px 3px 6px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+#view-chat .vs-live-activity-bar {
+  color: var(--text-secondary);
+}
+
+#view-chat .vs-live-activity-bar:hover,
+#view-chat .vs-live-activity-bar.is-expanded,
+#view-chat .tools-details:not(.is-live-work) > summary:hover {
+  background: var(--tint-1);
+  color: var(--text-primary);
+}
+
+#view-chat .vs-live-spinner {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 25%, var(--emerald) 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), currentColor calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), currentColor calc(100% - 1.5px));
+  animation: turnFlowSpin 0.9s linear infinite;
+}
+
+@keyframes turnFlowSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+#view-chat .vs-live-activity-bar .vs-live-verb {
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+#view-chat .vs-live-activity-bar .vs-live-target-chip {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--code-inline-bg);
+  color: var(--text-heading);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+#view-chat .vs-live-activity-bar .vs-live-target-text,
+#view-chat .vs-live-activity-bar .vs-live-thought-sub {
+  flex: 0 1 auto;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+#view-chat .vs-live-activity-bar .vs-live-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+#view-chat .vs-live-activity-bar .vs-live-elapsed {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+#view-chat .vs-live-counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-chat .vs-live-sep,
+#view-chat .work-counts-sep {
+  opacity: 0.55;
+}
+
+#view-chat .vs-live-activity-bar .vs-thought-chev,
+#view-chat .tools-details > summary .tools-summary-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 120ms ease;
+}
+
+#view-chat .vs-live-activity-bar.is-expanded .vs-thought-chev,
+#view-chat .tools-details[open] > summary .tools-summary-chevron {
+  transform: rotate(90deg);
+}
+
+/* Finished turn: "Worked for 1m 55s · 34 steps · 5 commands" at its foot, a done mark before it; the steps open under it. */
+#view-chat .turn-bubble.assistant > .tools-details {
+  margin: 8px 0 0;
+}
+
+#view-chat .tools-details > summary .tools-summary-ico {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+#view-chat .tools-details > summary .tools-summary-ico svg {
+  width: 13px;
+  height: 13px;
+}
+
+#view-chat .tools-details > summary .tools-summary-left {
+  gap: 5px;
+  min-width: 0;
+}
+
+#view-chat .tools-details[open]:not(.is-live-work) > summary {
+  margin-bottom: 4px;
+}
+
+/* The step log never scrolls inside the reply: the page is the one scroll. */
+#view-chat .tools-details .code-steps-stack {
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
+}
+
+/* Working turn: the log has no summary of its own (the live status line under it stands in) and shows the latest
+   three steps until the reader opens it in full from that line. */
+#view-chat .turn-bubble.assistant > .tools-details.is-live-work {
+  margin: 8px 0 0;
+}
+
+#view-chat .tools-details.is-live-work > summary {
+  display: none;
+}
+
+#view-chat .tools-details.is-live-work .code-steps-stack {
+  margin-top: 0;
+}
+
+#view-chat .tools-details.is-tail .code-steps-toolbar,
+#view-chat .tools-details.is-tail .code-steps-list > :nth-last-child(n + 4) {
+  display: none;
+}
+
+/* The latest three are the latest three: a step-kind filter (it hides cards with [hidden]) applies to the full log
+   only, so it can never empty this view. */
+#view-chat .tools-details.is-tail .code-steps-list > [hidden]:nth-last-child(-n + 3) {
+  display: block !important;
+}
+
+#view-chat .tools-details.is-tail .code-steps-list > :nth-last-child(3) {
+  opacity: 0.6;
+}
+
+#view-chat .tools-details.is-tail .code-steps-list > :nth-last-child(2) {
+  opacity: 0.8;
+}
+
+/* Before the first step the live line says "Thinking…" with the thought's last line, so the closed card steps aside. */
+#view-chat .turn-bubble.assistant > .vs-thought-card.is-in-live-line:not([open]) {
+  display: none;
+}
+
+/* No caret under the reply while the live status line says the turn is working (it sat on a line of its own after
+   the last paragraph); a stream with no status line keeps it, once the first word is there. */
+#view-chat .turn-bubble.is-live-working .turn-text[data-stream-text-body] > .stream-cursor,
+#view-chat .turn-text[data-stream-text-body] > .stream-cursor:first-child {
+  display: none;
+}
+
+#view-chat .stream-cursor {
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  border-radius: var(--r-pill);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #view-chat .vs-live-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Phone rows align to the 12 px text edge (no hover reach to the left). */
+  #view-chat .vs-live-activity-bar,
+  #view-chat .tools-details:not(.is-live-work) > summary {
+    margin-left: 0;
+    padding-left: 2px;
+  }
+
+  #view-chat .vs-live-activity-bar .vs-live-target-chip {
+    max-width: 150px;
+  }
+
+  /* Phone: time and step count only ("2m 07s · 34 steps"). */
+  #view-chat .vs-live-counts > .work-counts-sep,
+  #view-chat .vs-live-counts > .work-counts-sep ~ * {
+    display: none;
+  }
+}
+/* END TURN FLOW */
+
 /* BEGIN SIDEBAR RESIZE (owner 2026-12-10: "the sidebar should allow us to expand and shrink using the mouse and if
    i click it was reset to default size"). A handle on the sidebar's right edge: drag sets the width (240 to 600 px,
    never past half the window), a click without a drag goes back to the 300 px default. js/sidebar.js

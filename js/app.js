@@ -7512,6 +7512,12 @@
         det.open = det.dataset.renderedOpen === '1';
         return;
       }
+      // A working reply's step log is always open (latest three, or every step): the reader's choice is made on the
+      // live status line (js/chat.js), so its own toggle when a redraw opens it again records nothing.
+      if (det.classList.contains('is-live-work')) {
+        det.dataset.renderedOpen = det.open ? '1' : '0';
+        return;
+      }
       const key = det.dataset.chatDetailKey;
       const paneTid = S.getSplitPaneThreadId?.(paneSide) || prefs.selectedThreadId;
       const openMap = S.getThreadOpenDetailsMap(paneTid, false);
@@ -8804,6 +8810,7 @@
           getThreadsCache: () => S.threadsCache,
           fetchThreadDetail: (tid, prov, opts) => S.fetchThreadDetail?.(tid, prov, opts),
           getLiveStreams: () => S.liveStreamsByThreadId,
+          isSessionActivelyRunning: (tid, opts) => Boolean(S.isSessionActivelyRunning?.(tid, opts)),
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),
