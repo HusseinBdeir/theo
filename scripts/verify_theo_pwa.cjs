@@ -39336,6 +39336,248 @@ async function main() {
       }
     }
 
+    // Adversarial #98: Release Lanes Phase 5 on the release card (owner 2026-12-10, "each tier's count, misses and drill
+    // status from the report, turning green when ready"). The line's `tiers` is isabi's tier_shadow_report.py answer as
+    // a PC sent it (theo-hub unsaved-work.js refreshReleaseTiers); the app only draws it. Desktop: with nothing in line
+    // the release item shows only for tier news (a tier ready: emerald; a miss or a drill no phone took: amber), and its
+    // popover ends with the tiers block (ready row green, the owner's-yes caption); no news, no item; a busy line keeps
+    // its own words and adds the block. Phone: the ISABI Release Tiers card, open on news, collapsed otherwise, inside
+    // 12..378 px. A tier name or gate path is text, never markup. Phase 5 over (every tier live with its live batches):
+    // nothing drawn. The fleet pick takes the PC whose log holds the most evidence, then batches, then the newest log.
+    {
+      const prevState98 = srv.mockStatePayload;
+      const now98 = Date.now();
+      const bar98 = { batches: 15, tierBatches: 10, liveExitBatches: 10 };
+      const tiers98 = (over = {}) => ({
+        v: 1,
+        asOf: now98 - 40 * 60 * 1000,
+        evidence: 16,
+        batches: 17,
+        shared: 5,
+        bar: bar98,
+        tiers: [
+          { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, ready: true },
+          { key: 'local', name: 'One industry', shadow: 1, misses: 0 },
+          { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }
+        ],
+        missCount: 0,
+        drill: { ok: 1, devices: 2, sentAt: now98 - 20 * 3600 * 1000 },
+        switchSetting: 'cosmetic',
+        ...over
+      });
+      const quiet98 = tiers98({
+        evidence: 3,
+        batches: 3,
+        shared: 3,
+        tiers: [
+          { key: 'cosmetic', name: 'Cosmetic', shadow: 0, misses: 0 },
+          { key: 'local', name: 'One industry', shadow: 0, misses: 0 },
+          { key: 'propagation', name: 'Cross-industry visual', shadow: 0, misses: 0 }
+        ],
+        drill: undefined,
+        switchSetting: undefined
+      });
+      const state98 = (tiers, waiting = []) => ({
+        ok: true,
+        groups: [],
+        rows: [
+          { id: 'r98-a', title: 'Release tiers card', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: true, unread: false, at: now98 - 60000 }
+        ],
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        },
+        releaseQueue: {
+          v: 1,
+          lock: null,
+          releasing: [],
+          waiting,
+          waitingTotal: waiting.length,
+          nextBatchSize: 3,
+          stale: [],
+          leftOut: [],
+          shipped: [],
+          changedAt: now98 - 60000,
+          ...(tiers ? { tiers } : {})
+        }
+      });
+      const waitCond98 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #98 timeout: ${label}`);
+      };
+      const sync98 = async (payload) => {
+        srv.mockStatePayload = payload;
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+      };
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        srv.mockStatePayload = state98(tiers98());
+        await evalJs(`((snap) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'chat', composerMode: 'reply', selectedThreadId: 'r98-a', openEditorTabs: ['r98-a'], theme: 'dark', themeUserSet: true }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond98(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. Nothing in line, Cosmetic ready: the item shows, emerald, counts the news; its popover ends with the block.
+        await waitCond98(`!document.getElementById('ide-status-release')?.hidden`, 'release item for tier news');
+        const item98 = await evalJs(`(() => {
+          const b = document.getElementById('ide-status-release');
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--emerald)';
+          document.body.appendChild(probe);
+          const emerald = getComputedStyle(probe).color;
+          probe.remove();
+          const res = { ready: b.classList.contains('is-ready'), attention: b.classList.contains('is-attention'), cnt: (b.querySelector('.ide-status-cnt')?.textContent || '').trim(), tip: b.dataset.microTip || '', color: getComputedStyle(b).color, emerald };
+          b.click();
+          return res;
+        })()`);
+        assert.ok(item98.ready && !item98.attention && item98.cnt === '1', `#98 item: ${JSON.stringify(item98)}`);
+        assert.strictEqual(item98.color, item98.emerald, `#98 a ready tier reads emerald: ${JSON.stringify(item98)}`);
+        assert.ok(/^Release tiers · Cosmetic ready · 16 batches, bar met · 0 misses$/.test(item98.tip), `#98 item tip: ${item98.tip}`);
+        await waitCond98(`!document.getElementById('ide-sec-release').hidden && Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tiers-head'))`, 'popover tiers block');
+        const pop98 = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const rows = [...body.querySelectorAll('.ide-rl-tier-row')];
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--emerald)';
+          document.body.appendChild(probe);
+          const emerald = getComputedStyle(probe).color;
+          probe.remove();
+          const yes = body.querySelector('.ide-rl-caption.is-ready');
+          return {
+            caps: [...body.querySelectorAll('.ide-rl-caption')].map((c) => [...c.children].map((x) => x.textContent.trim()).join(' ')),
+            rows: rows.map((r) => ({ cls: r.className, badge: (r.querySelector('.ide-rl-pos')?.textContent || '').trim(), title: (r.querySelector('.ide-bg-title')?.textContent || '').trim(), sub: (r.querySelector('.ide-bg-sub')?.textContent || '').trim(), badgeColor: getComputedStyle(r.querySelector('.ide-rl-pos')).color })),
+            yes: yes ? yes.textContent.trim() : '',
+            yesTip: yes?.getAttribute('data-micro-tip') || '',
+            yesColor: yes ? getComputedStyle(yes).color : '',
+            emerald
+          };
+        })()`);
+        assert.deepStrictEqual(pop98.rows.map((r) => r.title), ['Cosmetic', 'One industry', 'Cross-industry visual', 'Phone notice drill'], `#98 rows: ${JSON.stringify(pop98)}`);
+        assert.deepStrictEqual(pop98.rows.map((r) => r.badge), ['Ready', '1/10', '4/10', 'Done'], `#98 badges: ${JSON.stringify(pop98.rows)}`);
+        assert.ok(/\bis-live\b/.test(pop98.rows[0].cls) && pop98.rows[0].badgeColor === pop98.emerald, `#98 the ready tier is green: ${JSON.stringify(pop98.rows[0])}`);
+        assert.ok(!/\bis-live\b/.test(pop98.rows[1].cls) && pop98.rows[1].badgeColor !== pop98.emerald, `#98 a tier short of the bar is not green: ${JSON.stringify(pop98.rows[1])}`);
+        assert.strictEqual(pop98.rows[0].sub, '10 in shadow, bar met · 0 misses · ready for your yes');
+        assert.strictEqual(pop98.rows[1].sub, '1 of 10 in shadow · 0 misses');
+        assert.ok(pop98.caps.includes('Nothing in line') && pop98.caps.includes('Release tiers · Phase 5') && pop98.caps.includes('Full runs that shipped 16, bar met'), `#98 captions: ${JSON.stringify(pop98.caps)}`);
+        assert.ok(pop98.yes === 'On your yes: Cosmetic goes on' && pop98.yesTip === 'release_scope.py TIERS_DEFAULT = "cosmetic"' && pop98.yesColor === pop98.emerald, `#98 owner's-yes caption: ${JSON.stringify(pop98)}`);
+
+        // 2. A miss and a drill no phone took: amber item, red miss row, its gate as text (never markup).
+        await sync98(state98(tiers98({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic <img src=x onerror="window.__xss98=1">', shadow: 6, misses: 1 },
+            { key: 'local', name: 'One industry', shadow: 0, misses: 0 },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 2, misses: 0 }
+          ],
+          missCount: 1,
+          misses: [{ at: now98 - 3600 * 1000, version: '19.6.580', tier: 'cosmetic', gate: 'isabi-app/build/<script>window.__xss98=2</script>verify_x.mjs' }],
+          drill: { ok: 0, devices: 2, sentAt: now98 - 7200 * 1000 },
+          switchSetting: undefined
+        })));
+        await waitCond98(`document.getElementById('ide-status-release')?.classList.contains('is-attention') && Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tier-row.is-left'))`, 'miss news');
+        const miss98 = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const rows = [...body.querySelectorAll('.ide-rl-tier-row')];
+          return {
+            ready: document.getElementById('ide-status-release').classList.contains('is-ready'),
+            cnt: (document.querySelector('#ide-status-release .ide-status-cnt')?.textContent || '').trim(),
+            titles: rows.map((r) => (r.querySelector('.ide-bg-title')?.textContent || '').trim()),
+            missRow: rows.filter((r) => (r.querySelector('.ide-rl-pos')?.textContent || '').trim() === 'Miss').map((r) => ({ cls: r.className, sub: (r.querySelector('.ide-bg-sub')?.textContent || '').trim() })),
+            drill: rows.filter((r) => (r.querySelector('.ide-bg-title')?.textContent || '').trim() === 'Phone notice drill').map((r) => r.className + '|' + (r.querySelector('.ide-rl-pos')?.textContent || '').trim()),
+            injected: Boolean(body.querySelector('img, script')) || Boolean(window.__xss98)
+          };
+        })()`);
+        assert.ok(!miss98.ready && miss98.cnt === '2', `#98 a miss and an unreceived drill are news, not green: ${JSON.stringify(miss98)}`);
+        assert.strictEqual(miss98.injected, false, `#98 names and gate paths are text: ${JSON.stringify(miss98)}`);
+        assert.ok(miss98.titles[0].startsWith('Cosmetic <img'), `#98 the name drawn as text: ${JSON.stringify(miss98.titles)}`);
+        assert.ok(miss98.missRow.length === 1 && /\bis-left\b/.test(miss98.missRow[0].cls) && miss98.missRow[0].sub.endsWith('verify_x.mjs'), `#98 miss row: ${JSON.stringify(miss98)}`);
+        assert.ok(miss98.drill.length === 1 && /\bis-left is-amber\|Again$/.test(miss98.drill[0]), `#98 drill row: ${JSON.stringify(miss98.drill)}`);
+
+        // 3. No news (today's evidence) and nothing in line: no item. A change in line: its own words plus the block.
+        await sync98(state98(quiet98));
+        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'no tier news, no item');
+        await sync98(state98(quiet98, [{ id: '20261210T180000Z-aaaa0098', holder: 'claude-0cb1c9c9 (tier-card)', label: 'tier-card', summary: 'Release tiers card', branch: 'wt/tier-card', queuedAt: now98 - 12 * 60000, pos: 1 }]));
+        await waitCond98(`!document.getElementById('ide-status-release')?.hidden`, 'busy line item');
+        await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release').click(); return true; })()`);
+        await waitCond98(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tiers-head'))`, 'block under a busy line');
+        const busy98 = await evalJs(`(() => {
+          const b = document.getElementById('ide-status-release');
+          return { cnt: (b.querySelector('.ide-status-cnt')?.textContent || '').trim(), ready: b.classList.contains('is-ready'), head: (document.getElementById('ide-release-count')?.textContent || '').trim(),
+            caps: [...document.querySelectorAll('#ide-sidebar-release .ide-rl-caption')].map((c) => [...c.children].map((x) => x.textContent.trim()).join(' ')) };
+        })()`);
+        assert.ok(busy98.cnt === '1' && !busy98.ready && busy98.head === '1 waiting', `#98 a busy line keeps its own count and words: ${JSON.stringify(busy98)}`);
+        assert.ok(busy98.caps.includes('Full runs that shipped 3/15') && !busy98.caps.includes('Nothing in line'), `#98 block under a busy line: ${JSON.stringify(busy98.caps)}`);
+        await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (!s.hidden) document.getElementById('ide-status-release').click(); return true; })()`);
+
+        // 4. The fleet pick: most evidence, then most batches, then the newest log; a malformed copy never wins.
+        const pick98 = await evalJs(`(() => {
+          const t = (evidence, batches, asOf, extra = {}) => ({ v: 1, evidence, batches, asOf, tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 0, misses: 0 }], ...extra });
+          const p = (entries) => { const r = window.__theoPickFleetReleaseTiers(entries); return r ? r.devId : null; };
+          return [
+            p([['a', { releaseQueue: { tiers: t(3, 3, 5) } }], ['b', { releaseQueue: { tiers: t(16, 17, 1) } }]]),
+            p([['a', { releaseQueue: { tiers: t(5, 9, 1) } }], ['b', { releaseQueue: { tiers: t(5, 6, 9) } }]]),
+            p([['a', { releaseQueue: { tiers: t(5, 6, 1) } }], ['b', { releaseQueue: { tiers: t(5, 6, 9) } }]]),
+            p([['a', { releaseQueue: { tiers: t(1, 1, 1) } }], ['b', { releaseQueue: { tiers: t(99, 99, 9, { v: 2 }) } }], ['c', { releaseQueue: { tiers: t(99, 99, 9, { tiers: [] }) } }], ['d', { releaseQueue: null }]]),
+            p([['a', {}], ['b', { releaseQueue: {} }]])
+          ];
+        })()`);
+        assert.deepStrictEqual(pick98, ['b', 'a', 'b', 'a', null], `#98 fleet pick: ${JSON.stringify(pick98)}`);
+
+        // 5. Phone Pulse: the card, open on news (a ready tier), inside 12..378 px; collapsed with no news, a tap opens it.
+        await sync98(state98(tiers98()));
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond98(`Boolean(document.querySelector('#pulse-release-tiers-card.is-open .ide-rl-tier-row.is-live'))`, 'phone card open on news');
+        const mob98 = await evalJs(`(() => {
+          const c = document.getElementById('pulse-release-tiers-card');
+          const rows = [...c.querySelectorAll('.ide-rl-row')].map((r) => r.getBoundingClientRect());
+          const r = c.getBoundingClientRect();
+          return { tone: c.classList.contains('is-ready'), sub: (c.querySelector('.meta-timestamp')?.textContent || '').trim(), left: Math.min(r.left, ...rows.map((x) => x.left)), right: Math.max(r.right, ...rows.map((x) => x.right)), overflow: document.documentElement.scrollWidth > window.innerWidth };
+        })()`);
+        assert.ok(mob98.tone && mob98.sub === 'Cosmetic ready · 16 batches, bar met · 0 misses', `#98 phone card: ${JSON.stringify(mob98)}`);
+        assert.ok(mob98.left >= 12 && mob98.right <= 378 && !mob98.overflow, `#98 phone card bounds: ${JSON.stringify(mob98)}`);
+        await sync98(state98(quiet98));
+        await waitCond98(`(document.querySelector('#pulse-release-tiers-card .meta-timestamp')?.textContent || '').trim() === '3 of 15 batches · 0 misses · drill owed'`, 'phone card with no news');
+        assert.strictEqual(await evalJs(`document.getElementById('pulse-release-tiers-card').classList.contains('is-open')`), false, '#98 no news: collapsed');
+        await evalJs(`(() => { document.querySelector('#pulse-release-tiers-card [data-pulse-tiers-toggle]')?.click(); return true; })()`);
+        await waitCond98(`Boolean(document.querySelector('#pulse-release-tiers-card.is-open .ide-rl-tier-row'))`, 'tap opens the card');
+
+        // 6. Phase 5 over: every tier live with its 10 live batches. Nothing drawn, on either surface.
+        await sync98(state98(tiers98({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, live: true, liveBatches: 10 },
+            { key: 'local', name: 'One industry', shadow: 10, misses: 0, live: true, liveBatches: 12 },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 10, misses: 0, live: true, liveBatches: 10 }
+          ],
+          switchSetting: undefined
+        })));
+        await waitCond98(`!document.getElementById('pulse-release-tiers-card')`, 'Phase 5 over: no card');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await evalJs(`(() => { window.dispatchEvent(new Event('resize')); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true && !document.querySelector('#ide-sidebar-release .ide-rl-tiers-head')`, 'Phase 5 over: no item, no block');
+        console.log('[PASS] Adversarial #98: release tiers (desktop item only for tier news, emerald when a tier is ready, amber for a miss or an unreceived drill; popover block with the green ready row and the owner\'s-yes caption; a busy line keeps its words; names and gates as text; fleet pick by evidence, batches, newest log; phone card open on news, collapsed otherwise, inside 12..378 px; nothing once Phase 5 is over)');
+      } finally {
+        srv.mockStatePayload = prevState98;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

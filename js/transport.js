@@ -8553,6 +8553,7 @@
     try {
       window.__theoDescribePcSetupReply = describePcSetupReply;
       window.__theoPickFleetReleaseHolds = pickFleetReleaseHolds;
+      window.__theoPickFleetReleaseTiers = pickFleetReleaseTiers;
       window.__theoPickFleetReleaseMarkSource = pickFleetReleaseMarkSource;
       window.__theoNoteFleetReleaseMarkView = (devId, snap) => {
         const views = new Map();
