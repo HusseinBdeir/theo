@@ -618,6 +618,46 @@
     }
   }
 
+  // The PC's word on an answer that reached it straight over a live link (theo-hub remote.js `answerQuestion`):
+  // `resolved: false` or a refusal means nothing on the PC took it, so the answer never reached the session
+  // (2026-12-10: the run that asked had stopped in a service restart and VS Code was closed; the phone showed
+  // "Answered" anyway). Both the PC's own reply and the inner result it carries are read. An answer that went to
+  // a queue, a repeat of a command another PC holds, or any reply that did not come straight from a PC says
+  // nothing either way: the card stays answered.
+  function pcDidNotTakeAnswer(answerRes, { liveOnly = false } = {}) {
+    const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
+    if (!info?.answered) return false;
+    const pcReply = answerRes?.out && typeof answerRes.out === 'object' ? answerRes.out : {};
+    const inner = info.reply && typeof info.reply === 'object' ? info.reply : {};
+    return Boolean(
+      answerRes.ok === false ||
+        pcReply.ok === false ||
+        pcReply.resolved === false ||
+        inner.ok === false ||
+        inner.resolved === false ||
+        inner.accepted === false ||
+        inner.skipped === 'live_only' ||
+        (liveOnly && inner.result === null)
+    );
+  }
+
+  // Puts back the approvals an answer took off this device's list. A newer PC snapshot that arrived while the
+  // answer was out is kept: only the approvals it lacks are added back (the sync that follows settles the rest).
+  function restoreAnswerApprovals(undo) {
+    if (!S.appState || !Array.isArray(undo?.approvals)) return;
+    const cur = Array.isArray(S.appState.approvals) ? S.appState.approvals : [];
+    if (cur === undo.approvalsAfter) {
+      S.appState.approvals = undo.approvals;
+      return;
+    }
+    const keyOf = (a) => String(a?.approvalId || a?.id || '');
+    const have = new Set(cur.map(keyOf).filter(Boolean));
+    const back = undo.approvals.filter(
+      (a) => a && keyOf(a) && !have.has(keyOf(a)) && !(undo.approvalsAfter || []).includes(a)
+    );
+    if (back.length > 0) S.appState.approvals = [...cur, ...back];
+  }
+
   function lookupAnsweredQuestionState({
     sessionId = '',
     approvalId = '',
@@ -9804,24 +9844,23 @@
       questions,
       meta.stepIndex ?? row?.pendingQuestion?.stepIndex ?? row?.stepCount ?? null
     );
-    // What a dialog or live-only cold-gate answer changes here, so a refusal or dead link can put it back.
-    const answerUndo =
-      isDialogCard || hasSecretTotp
+    // What this answer changes here, so a refusal, an answer the PC could not deliver, or (for a live-only code) a
+    // dead link can put it back.
+    const answerUndo = {
+      approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
+      approvalsAfter: null,
+      row: row
         ? {
-            approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
-            row: row
-              ? {
-                  pendingQuestion: row.pendingQuestion,
-                  status: row.status,
-                  statusLabel: row.statusLabel,
-                  dot: row.dot
-                }
-              : null,
-            asstMsg: null,
-            asstQuestions: null,
-            optMsgId: ''
+            pendingQuestion: row.pendingQuestion,
+            status: row.status,
+            statusLabel: row.statusLabel,
+            dot: row.dot
           }
-        : null;
+        : null,
+      asstMsg: null,
+      asstQuestions: null,
+      optMsgId: ''
+    };
 
     if (sessId) {
       recordQuestionAnswered({
@@ -9842,6 +9881,7 @@
       S.appState.approvals = S.appState.approvals.filter(
         (a) => a.approvalId !== meta.approvalId && (isDialogCard || a.sessionId !== sessId)
       );
+      answerUndo.approvalsAfter = S.appState.approvals;
     }
     if (sessId) {
       S.markNotificationsCheckedForSession(sessId);
@@ -9864,10 +9904,8 @@
         .reverse()
         .find((m) => m && m.role === 'assistant');
       if (lastAsstMsg) {
-        if (answerUndo) {
-          answerUndo.asstMsg = lastAsstMsg;
-          answerUndo.asstQuestions = lastAsstMsg.questions;
-        }
+        answerUndo.asstMsg = lastAsstMsg;
+        answerUndo.asstQuestions = lastAsstMsg.questions;
         const stampedQs = questions.map((q) => ({
           ...q,
           answered: true,
@@ -9893,7 +9931,7 @@
       }
       const baseCountBeforePush = S.threadsCache[sessId].messages.filter((m) => !m?.optimistic).length;
       const optMsgId = `opt-ans-${Date.now()}`;
-      if (answerUndo) answerUndo.optMsgId = optMsgId;
+      answerUndo.optMsgId = optMsgId;
       S.threadsCache[sessId].messages.push({
         id: optMsgId,
         role: 'user',
@@ -9931,53 +9969,55 @@
       plainQuestionFallback: Boolean(meta.plainQuestionFallback)
     });
 
-    if (answerUndo) {
-      const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
-      const refusedByPc = Boolean(
-        info?.answered &&
-          (info.reply?.resolved === false ||
-            info.reply?.ok === false ||
-            info.reply?.accepted === false ||
-            info.reply?.skipped === 'live_only' ||
-            (hasSecretTotp && info.reply?.result === null))
-      );
-      const liveCodeDropped = Boolean(
-        hasSecretTotp &&
-          (!answerRes ||
-            answerRes.ok === false ||
-            answerRes.mode === 'no_live_link' ||
-            answerRes.mode === 'ws_timeout')
-      );
-      if (refusedByPc || liveCodeDropped) {
-        // Refused by PC or live link dropped before reaching PC: roll back so the card reopens without persisting expired TOTP.
-        forgetQuestionAnswered({
-          sessionId: sessId,
-          approvalId: meta.approvalId || '',
-          turnId: meta.turnId || '',
-          stepIndex: resolvedStepIdx,
-          questions
-        });
-        draft.submitted = false;
-        draft.submittedSkipped = false;
-        draft.submittedSummary = '';
-        if (answerUndo.approvals && S.appState) S.appState.approvals = answerUndo.approvals;
-        if (row && answerUndo.row) Object.assign(row, answerUndo.row);
-        if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
-        if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
-          S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
-            (m) => m && m.id !== answerUndo.optMsgId
-          );
-        }
-        S.persistCache();
-        S.renderAll();
-        S.showToast(
-          liveCodeDropped
-            ? String(answerRes?.error || 'Live link unavailable. Reconnect and enter a fresh Authenticator code.')
-            : String(info?.reply?.error || answerRes?.error || 'The PC did not take that answer. Answer it on the PC.')
+    const refusedByPc = pcDidNotTakeAnswer(answerRes, { liveOnly: hasSecretTotp });
+    const liveCodeDropped = Boolean(
+      hasSecretTotp &&
+        (!answerRes ||
+          answerRes.ok === false ||
+          answerRes.mode === 'no_live_link' ||
+          answerRes.mode === 'ws_timeout')
+    );
+    if (refusedByPc || liveCodeDropped) {
+      // Not taken by the PC, or a live-only code that never reached it: the card opens again with the picks still
+      // on it, and an expired code is never kept.
+      forgetQuestionAnswered({
+        sessionId: sessId,
+        approvalId: meta.approvalId || '',
+        turnId: meta.turnId || '',
+        stepIndex: resolvedStepIdx,
+        questions
+      });
+      draft.submitted = false;
+      draft.submittedSkipped = false;
+      draft.submittedSummary = '';
+      restoreAnswerApprovals(answerUndo);
+      // A snapshot that came in meanwhile may have replaced the row object: put the question back on the live one.
+      const rowNow = (S.appState?.rows || []).find((r) => r && r.id === sessId) || row;
+      if (rowNow && answerUndo.row) Object.assign(rowNow, answerUndo.row);
+      if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
+      if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
+        S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
+          (m) => m && m.id !== answerUndo.optMsgId
         );
-        setTimeout(() => S.syncData?.(), 300);
-        return;
       }
+      S.persistCache();
+      S.renderAll();
+      const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
+      S.showToast(
+        liveCodeDropped
+          ? String(answerRes?.error || 'Live link unavailable. Reconnect and enter a fresh Authenticator code.')
+          : isDialogCard || hasSecretTotp
+            ? String(info?.reply?.error || answerRes?.error || 'The PC did not take that answer. Answer it on the PC.')
+            : String(
+                answerRes?.out?.error ||
+                  (answerRes?.ok === false ? answerRes?.error : '') ||
+                  (skipped
+                    ? 'The skip did not reach the session: the PC had nothing waiting for it. The question is open again.'
+                    : 'Your answer did not reach the session: the PC had nothing waiting for it. The question is open again, or type your answer as a message.')
+              )
+      );
+      setTimeout(() => S.syncData?.(), 300);
+      return;
     }
 
     S.showToast(

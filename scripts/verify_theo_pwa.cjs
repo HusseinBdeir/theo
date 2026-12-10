@@ -38846,6 +38846,266 @@ async function main() {
       }
     }
 
+    // Adversarial #97: an answer the PC could not deliver opens its card again (owner 2026-12-10: "i already answered
+    // on the phone so why is it still showing?"). The PC answers `resolved: false` when no run waits for the question
+    // and no window took it (the run had stopped in a service restart, VS Code was closed); the phone showed
+    // "Answered" anyway, rolling back only dialogs and Authenticator codes. Now every card: the pick stays on the
+    // reopened card, the stand-in message and the answered mark go, the approval comes back, the toast says so, a PC
+    // refusal shows its own words, an answer the PC took stays answered, and an answer that went to the queue or that
+    // another PC holds is never taken back.
+    {
+      const prevState97 = srv.mockStatePayload;
+      const prevThreadHandler97 = srv.mockThreadHandler;
+      const now97 = Date.now();
+      const titles97 = {
+        'd97-lost': 'Weekly report layout',
+        'd97-queue': 'Monthly digest layout',
+        'd97-dup': 'Payroll summary layout'
+      };
+      const q97 = Object.fromEntries(
+        Object.keys(titles97).map((sid) => [
+          sid,
+          {
+            question: `Which layout should the ${titles97[sid].replace(/ layout$/, '').toLowerCase()} use?`,
+            header: 'Layout',
+            codePreview: '',
+            description: '',
+            isToolPermission: false,
+            writeInPlaceholder: '',
+            isMultiSelect: false,
+            options: [
+              { id: '1', text: 'Compact table', description: '', isRecommended: false },
+              { id: '2', text: 'Detailed cards', description: '', isRecommended: false }
+            ]
+          }
+        ])
+      );
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: Object.keys(titles97).map((sid, i) => ({
+          id: sid,
+          title: titles97[sid],
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Opus 5.5',
+          status: 'waiting',
+          dot: 'waiting',
+          open: true,
+          unread: false,
+          at: now97 - 60000 - i * 1000,
+          pendingQuestion: {
+            questionText: q97[sid].question,
+            options: q97[sid].options.map((o) => o.text),
+            questions: [q97[sid]],
+            approvalId: `perm-${sid}`,
+            isToolPermission: false,
+            stepIndex: 3
+          }
+        })),
+        approvals: Object.keys(titles97).map((sid) => ({
+          id: `perm-${sid}`,
+          approvalId: `perm-${sid}`,
+          provider: 'claude',
+          sessionId: sid,
+          title: titles97[sid],
+          toolName: 'AskUserQuestion',
+          detail: q97[sid].question,
+          description: '',
+          isToolPermission: false,
+          writeInPlaceholder: '',
+          isMultiSelect: false,
+          options: q97[sid].options.map((o) => o.text),
+          questions: [q97[sid]],
+          inputs: {},
+          suggestions: [],
+          kind: 'question',
+          createdAt: now97 - 60000
+        })),
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
+        }
+      };
+      const thrMap97 = Object.fromEntries(
+        Object.keys(titles97).map((sid) => [
+          sid,
+          {
+            id: sid,
+            provider: 'claude',
+            title: titles97[sid],
+            model: 'Opus 5.5',
+            messages: [
+              { id: `u-${sid}`, role: 'user', text: titles97[sid], toolCalls: [] },
+              { id: `a-${sid}`, role: 'assistant', text: 'Two layouts fit.', toolCalls: [] }
+            ]
+          }
+        ])
+      );
+      srv.mockThreadHandler = (sp) => thrMap97[sp.get('id')] || null;
+      const waitCond97 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`({
+          cards: Array.from(document.querySelectorAll('[data-q-card]')).map((c) => (c.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 140)),
+          toasts: (document.getElementById('toast-stack')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 400)
+        })`).catch(() => null);
+        throw new Error(`Adversarial #97 timeout: ${label} ${JSON.stringify(diag)}`);
+      };
+      // The visible cards for a session's question, with what each offers.
+      const cards97 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]'))
+        .filter((c) => (c.textContent || '').includes(${JSON.stringify(q97[sid].question)}) && c.getClientRects().length > 0)
+        .map((c) => ({
+          submit: (c.querySelector('[data-q-submit]')?.textContent || '').trim(),
+          picked: Array.from(c.querySelectorAll('[data-q-opt-toggle].is-selected')).map((b) => (b.textContent || '').replace(/\\s+/g, ' ').trim())
+        }))`;
+      const openCard97 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes(${JSON.stringify(q97[sid].question)}) && c.getClientRects().length > 0 && c.querySelector('[data-q-submit]'))`;
+      const pick97 = (sid, optText) => `(() => {
+        const opt = Array.from(${openCard97(sid)}?.querySelectorAll('[data-q-opt-toggle]') || []).find((b) => (b.textContent || '').includes(${JSON.stringify(optText)}));
+        if (opt && !opt.classList.contains('is-selected')) opt.click();
+        return Boolean(opt);
+      })()`;
+      const submit97 = (sid) => `(() => { const b = ${openCard97(sid)}?.querySelector('[data-q-submit]'); b?.click(); return Boolean(b); })()`;
+      const setRes97 = (res) => evalJs(`(() => { window.__theoLastQuarantinedCmd = null; window.__THEO_TEST_QUARANTINE_RES = ${JSON.stringify(res)}; return true; })()`);
+      const ledger97 = `JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}')`;
+      const userTexts97 = (sid) => `(JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').threads?.[${JSON.stringify(sid)}]?.messages || []).filter((m) => m && m.role === 'user').map((m) => m.text)`;
+      const toastHas97 = (text) => `(document.getElementById('toast-stack')?.textContent || '').includes(${JSON.stringify(text)})`;
+      const answerTaken97 = async (sid, label) => {
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, `${label}: answer dispatched`);
+        await new Promise((r) => setTimeout(r, 350));
+        assert.ok(await evalJs(`${cards97(sid)}.every((c) => !c.submit)`), `#97 ${label}: the card stays answered`);
+        assert.ok(
+          await evalJs(`Object.keys(${ledger97}).some((k) => k.includes(${JSON.stringify(sid)}))`),
+          `#97 ${label}: the answered mark stays`
+        );
+      };
+
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'd97-lost',
+            openEditorTabs: ['d97-lost', 'd97-queue', 'd97-dup'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap97)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond97(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'weekly report card');
+
+        // 1. The PC's reply from the incident (theo-hub remote.js answerQuestion): reached over the live link, not taken.
+        await setRes97({
+          ok: true,
+          mode: 'local_ws',
+          out: { ok: true, resolved: false, provider: 'claude', sessionId: 'd97-lost', skipped: false, result: null }
+        });
+        assert.ok(await evalJs(pick97('d97-lost', 'Compact table')), '#97 Compact table option found');
+        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found');
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'lost answer dispatched');
+        const cmd97 = await evalJs(`window.__theoLastQuarantinedCmd`);
+        assert.deepStrictEqual(
+          [cmd97.approvalId, cmd97.sessionId, cmd97.selectedTexts, cmd97.skipped, Boolean(cmd97.isDialog)],
+          ['perm-d97-lost', 'd97-lost', ['Compact table'], false, false],
+          JSON.stringify(cmd97)
+        );
+        await waitCond97(toastHas97('Your answer did not reach the session'), 'not-delivered toast');
+        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'lost answer: the card opens again');
+        const reopened97 = await evalJs(cards97('d97-lost'));
+        assert.ok(
+          reopened97.filter((c) => c.submit).every((c) => c.picked.length === 1 && c.picked[0].includes('Compact table')),
+          `#97 the pick stays on the reopened card: ${JSON.stringify(reopened97)}`
+        );
+        assert.ok(
+          !(await evalJs(userTexts97('d97-lost'))).includes('Compact table'),
+          '#97 no stand-in "Compact table" message is left in the thread'
+        );
+        assert.ok(
+          !(await evalJs(`Object.keys(${ledger97}).some((k) => k.includes('d97-lost'))`)),
+          '#97 the answered mark is taken back'
+        );
+        assert.ok(
+          await evalJs(`(window.__theoTestWs?.getState?.()?.approvals || []).some((a) => a && a.approvalId === 'perm-d97-lost')`),
+          '#97 the question is back among the approvals'
+        );
+        assert.ok(!(await evalJs(toastHas97('✓ Answered: Compact table'))), '#97 never says Answered for a lost answer');
+
+        // 2. A PC refusal (a dispatch that ended in the host's own failure) opens it again with the PC's words.
+        const refusal97 = 'Open this chat in Claude Desktop to answer this question.';
+        await setRes97({
+          ok: false,
+          mode: 'local_ws',
+          error: refusal97,
+          blocked: 'claude-desktop-scratch',
+          out: { ok: false, resolved: false, blocked: 'claude-desktop-scratch', error: refusal97 }
+        });
+        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found again');
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'refused answer dispatched');
+        await waitCond97(toastHas97(refusal97), 'refusal toast');
+        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'refused answer: the card opens again');
+
+        // 3. Taken by the PC: answered for good.
+        await setRes97({
+          ok: true,
+          mode: 'local_ws',
+          out: {
+            ok: true,
+            resolved: true,
+            provider: 'claude',
+            sessionId: 'd97-lost',
+            skipped: false,
+            result: { resolved: true, resolvedCount: 1, source: 'direct' }
+          }
+        });
+        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found a third time');
+        await waitCond97(toastHas97('✓ Answered: Compact table'), 'answered toast');
+        await answerTaken97('d97-lost', 'taken');
+
+        // 4. Gone to the cloud queue: the PC has not said yet, so nothing is taken back.
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="d97-queue"]')?.click(); return true; })()`);
+        await waitCond97(`${cards97('d97-queue')}.some((c) => c.submit)`, 'monthly digest card');
+        await setRes97({ ok: true, mode: 'cloud' });
+        assert.ok(await evalJs(pick97('d97-queue', 'Detailed cards')), '#97 Detailed cards option found');
+        assert.ok(await evalJs(submit97('d97-queue')), '#97 queue Submit found');
+        await answerTaken97('d97-queue', 'queued');
+
+        // 5. A repeat another PC holds says nothing about delivery either.
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="d97-dup"]')?.click(); return true; })()`);
+        await waitCond97(`${cards97('d97-dup')}.some((c) => c.submit)`, 'payroll summary card');
+        await setRes97({
+          ok: true,
+          mode: 'edge_ws',
+          out: { ok: true, duplicate: true, claimedElsewhere: true, leaseUntil: Date.now() + 60000 }
+        });
+        assert.ok(await evalJs(pick97('d97-dup', 'Compact table')), '#97 dup option found');
+        assert.ok(await evalJs(submit97('d97-dup')), '#97 dup Submit found');
+        await answerTaken97('d97-dup', 'held by another PC');
+        console.log('[PASS] Adversarial #97: an answer the PC could not deliver (resolved: false over a live link) opens its card again with the pick kept, the stand-in message, answered mark and approval restored and a toast that says so; a PC refusal shows its words; an answer the PC took, one sent to the queue, and one another PC holds stay answered');
+      } finally {
+        srv.mockStatePayload = prevState97;
+        srv.mockThreadHandler = prevThreadHandler97;
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
