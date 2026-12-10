@@ -40326,6 +40326,8 @@ async function main() {
             { id: 'a101-r', role: 'assistant', text: 'Cleaning it now.', toolCalls: [], questions: [qPush101] }
           ]
         },
+        // The PC dresses the last reply in a waiting request's question with no id (theo-hub remote.js thread view):
+        // here the second prompt's, which asks the same words as the first and differs only by its command
         'd101-same': {
           id: 'd101-same',
           provider: 'claude',
@@ -40333,7 +40335,7 @@ async function main() {
           model: 'Claude Opus 5.5',
           messages: [
             { id: 'u101-s', role: 'user', text: 'Run both checks', toolCalls: [] },
-            { id: 'a101-s', role: 'assistant', text: 'Running them side by side.', toolCalls: [] }
+            { id: 'a101-s', role: 'assistant', text: 'Running them side by side.', toolCalls: [], questions: [bash101('npm run lint')] }
           ]
         },
         'd101-other': { id: 'd101-other', provider: 'claude', title: 'Another session', model: 'Claude Opus 5.5', messages: [] }
@@ -40500,31 +40502,107 @@ async function main() {
         })()`);
         assert.deepStrictEqual(enter101, { hadInput: true, sent: null, toast: true }, `#101 Enter on a waiting reply card sends nothing: ${JSON.stringify(enter101)}`);
 
+        // 3b. The command answered on its own card (the panel) goes under its own id
+        const panelPick101 = (optIdx) =>
+          evalJs(`(async () => {
+            const opt = document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="${optIdx}"]');
+            opt?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = null;
+            document.querySelector('#chat-question-dock [data-q-submit]')?.click();
+            return Boolean(opt);
+          })()`);
+        assert.ok(await panelPick101(0), '#101 reply session: the command\'s Yes in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'reply: command answer dispatched');
+        const cmdRun101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdRun101.approvalId, Boolean(cmdRun101.isToolPermission), cmdRun101.selectedOptionIds],
+          ['direct-101b-run', true, ['allow']],
+          `#101 the command's own card answers it: ${JSON.stringify(cmdRun101)}`
+        );
+        // 3c. Then the reply's own question opens in the panel, and its answer goes under a stand-in that no PC build
+        //     applies to a request (never the bare session id, which an older PC gives the session's oldest request)
+        await waitCond101(`${dockShown101} && ${dockText101}.includes(${JSON.stringify(qPush101.question)})`, 'reply: its own question opens after the command');
+        assert.ok(await panelPick101(1), '#101 reply session: Not yet in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'reply: question answer dispatched');
+        const cmdReply101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdReply101.approvalId, cmdReply101.sessionId, Boolean(cmdReply101.isToolPermission), cmdReply101.answers?.[qPush101.question]],
+          ['question-d101-reply-reply', 'd101-reply', false, 'Not yet'],
+          `#101 a reply's question goes out under a stand-in id: ${JSON.stringify(cmdReply101)}`
+        );
+
         // 4. Two prompts that ask the same words: the Inbox lists each one, with its own card
         await waitCond101(`Boolean(document.getElementById('ide-needs-you-row')) && !document.getElementById('ide-needs-you-row').hidden`, 'needs-you row');
         await evalJs(`(() => { document.getElementById('ide-needs-you-row').click(); return true; })()`);
-        await waitCond101(`document.querySelectorAll('#ide-inbox-list [data-inbox-select]').length >= 4`, 'inbox lists every request');
+        await waitCond101(`document.querySelectorAll('#ide-inbox-list [data-inbox-select]').length >= 3`, 'inbox lists every request');
         const inbox101 = await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => k.includes('d101-') && !k.includes('d101-other')).sort()`);
         assert.deepStrictEqual(
           inbox101,
-          [
-            'q:q-side-d101-mix-direct-101-run',
-            'q:q-side-d101-reply-direct-101b-run',
-            'q:q-side-d101-same-direct-101-s1',
-            'q:q-side-d101-same-direct-101-s2'
-          ],
+          ['q:q-side-d101-mix-direct-101-run', 'q:q-side-d101-same-direct-101-s1', 'q:q-side-d101-same-direct-101-s2'],
           `#101 one Inbox item per waiting request: ${JSON.stringify(inbox101)}`
         );
         await evalJs(`(() => { document.querySelector('#ide-inbox-list [data-inbox-select="q:q-side-d101-same-direct-101-s2"]')?.click(); return true; })()`);
         await waitCond101(`${openCards101('#ide-inbox-detail', 'npm run lint')}.some((c) => c.submit)`, 'inbox: second same-words prompt has its own card');
-
-        // 5. Pulse: one card per request (each its own key); answering the first leaves the second open
+        // Pulse draws both, each under its own key
         await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
         await waitCond101(`${openCards101('#approvals-list', 'npm run lint')}.length === 1 && ${openCards101('#approvals-list', 'npm test')}.length === 1`, 'pulse: both prompts drawn');
         const pulseKeys101 = await evalJs(`[...${openCards101('#approvals-list', 'npm test')}, ...${openCards101('#approvals-list', 'npm run lint')}].map((c) => c.key)`);
         assert.strictEqual(new Set(pulseKeys101).size, 2, `#101 two Pulse cards never share a key: ${JSON.stringify(pulseKeys101)}`);
+
+        // 4b. Red-team R1 (Critical): the PC dressed the reply in the second prompt's question. The panel shows that
+        //     prompt's command and sends that prompt's id, never the first one's (same words, a different command)
+        await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
+        await openSession101('d101-same');
+        await waitCond101(`${dockShown101} && (document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim() === 'npm run lint'`, 'same: panel shows the dressed prompt\'s command');
+        await waitCond101(`${openCards101('#chat-stream', 'npm test')}.some((c) => c.submit)`, 'same: the first prompt keeps its own card');
+        assert.ok(await panelPick101(0), '#101 same session: Yes in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'same: panel answer dispatched');
+        const cmdPanel101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdPanel101.approvalId, Boolean(cmdPanel101.isToolPermission)],
+          ['direct-101-s2', true],
+          `#101 the panel answers the request whose command it shows: ${JSON.stringify(cmdPanel101)}`
+        );
+
+        // 4c. Red-team R1 (High): a typed message answers no request; the first prompt's cards stay open
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          const inp = document.getElementById('composer-input');
+          inp.value = 'use trash instead';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('composer-send-btn')?.click();
+          return true;
+        })()`);
+        await waitCond101(`Boolean(window.__theoLastQuarantinedCmd)`, 'same: typed message dispatched');
+        await waitCond101(
+          `${dockShown101} && (document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim() === 'npm test' && Boolean(document.querySelector('#chat-question-dock [data-q-submit]'))`,
+          'same: the first prompt still waits, open, after a typed message'
+        );
+        const typed101 = await evalJs(`(() => {
+          const ledger = JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}');
+          return {
+            listed: (window.__theoTestWs.getState()?.approvals || []).some((a) => a.approvalId === 'direct-101-s1'),
+            marked: Object.keys(ledger).some((k) => k.includes('direct-101-s1'))
+          };
+        })()`);
+        assert.deepStrictEqual(typed101, { listed: true, marked: false }, `#101 a typed message leaves the request listed and unanswered: ${JSON.stringify(typed101)}`);
+
+        // 5. Pulse: the first prompt's own card answers it; the answered second prompt stays off through a PC frame that
+        //    still lists both, and the first stays open until answered
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await sleep101(200);
+        await frame101('mk101-2', 'same: frame with both prompts');
+        await waitCond101(`${openCards101('#approvals-list', 'npm test')}.some((c) => c.submit)`, 'pulse: the first prompt stays open');
+        const same101 = await evalJs(`(() => ({
+          firstOpen: ${openCards101('#approvals-list', 'npm test')}.filter((c) => c.submit).length,
+          secondOpen: ${openCards101('#approvals-list', 'npm run lint')}.length,
+          firstListed: (window.__theoTestWs.getState()?.approvals || []).some((a) => a.approvalId === 'direct-101-s1')
+        }))()`);
+        assert.deepStrictEqual(same101, { firstOpen: 1, secondOpen: 0, firstListed: true }, `#101 only the answered prompt is held off: ${JSON.stringify(same101)}`);
         await evalJs(`(async () => {
-          const card = Array.from(document.querySelectorAll('#approvals-list .vs-question-card:not(.is-answered)')).find((c) => (c.textContent || '').includes('npm test') && !(c.textContent || '').includes('npm run lint'));
+          const card = Array.from(document.querySelectorAll('#approvals-list .vs-question-card:not(.is-answered)')).find((c) => (c.textContent || '').includes('npm test'));
           card?.querySelector('[data-q-opt-toggle][data-opt-idx="0"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           window.__theoLastQuarantinedCmd = null;
@@ -40539,17 +40617,8 @@ async function main() {
           ['direct-101-s1', true, ['allow']],
           `#101 Pulse answers the card's own request: ${JSON.stringify(cmdSame101)}`
         );
-        await sleep101(200);
-        await frame101('mk101-2', 'same: frame with both prompts');
-        await waitCond101(`${openCards101('#approvals-list', 'npm run lint')}.some((c) => c.submit)`, 'pulse: the second prompt stays open');
-        const same101 = await evalJs(`(() => ({
-          firstOpen: ${openCards101('#approvals-list', 'npm test')}.length,
-          secondOpen: ${openCards101('#approvals-list', 'npm run lint')}.filter((c) => c.submit).length,
-          secondListed: (window.__theoTestWs.getState()?.approvals || []).some((a) => a.approvalId === 'direct-101-s2')
-        }))()`);
-        assert.deepStrictEqual(same101, { firstOpen: 0, secondOpen: 1, secondListed: true }, `#101 the same-words prompt is not read as answered: ${JSON.stringify(same101)}`);
 
-        console.log('[PASS] Adversarial #101: each question card names only the request whose questions it asks (the reply\'s question under its own request, never the session\'s first command); a reply\'s question waits while a request is held (no Submit, Skip or Enter); every request has its own card in the chat, Inbox and Pulse (same-words prompts by id); answering one leaves the others listed, open and waiting, through a PC frame that still lists them');
+        console.log('[PASS] Adversarial #101: each question card names only the request whose questions it asks (the reply\'s question under its own request, never the session\'s first command; a reply dressed in one of two same-words prompts shows and sends that prompt\'s command and id); a reply\'s question waits while a request is held (no Submit, Skip or Enter), then goes out under a stand-in id; every request has its own card in the chat, Inbox and Pulse; answering one, or typing a message, leaves the others listed, open and waiting, through a PC frame that still lists them');
       } finally {
         srv.mockStatePayload = prevState101;
         srv.mockThreadHandler = prevThreadHandler101;

@@ -448,20 +448,36 @@
     if (!own || own.some((q) => Boolean(q?.answered))) {
       return reqs.find((a) => !approvalRequestId(a) || questionsForRequest(a).length > 0) || null;
     }
-    const sig = buildQuestionPromptSignature(normalizeFrontendQuestions(own));
-    return (
-      (sig && reqs.find((a) => buildQuestionPromptSignature(questionsForRequest(a)) === sig)) ||
-      // A session-level entry (an Antigravity question, the PC's stand-in for a question it holds no request for)
-      // stands for the session's own waiting question, and the PC never applies its id to a request.
-      reqs.find((a) => !approvalRequestId(a)) ||
-      null
-    );
+    // The PC dresses the last reply in a waiting request's question (theo-hub remote.js thread view), with no id: two
+    // prompts that ask the same words tell apart only by what they would run, so the match reads the command too, and a
+    // match that is not unique binds nothing (red-team R1: the panel showed one command and sent another's id).
+    const sig = requestQuestionsSignature(normalizeFrontendQuestions(own));
+    const hits = sig ? reqs.filter((a) => requestQuestionsSignature(questionsForRequest(a)) === sig) : [];
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) return null;
+    // A session-level entry (an Antigravity question, the PC's stand-in for a question it holds no request for)
+    // stands for the session's own waiting question, and the PC never applies its id to a request.
+    return reqs.find((a) => !approvalRequestId(a)) || null;
   }
 
-  // A request of the session's own that waits on the PC, for a card that names none: such a card is never sent while
-  // one waits. A PC on an older build applies an answer that names only the session to that session's oldest request,
-  // so a "Yes" to a reply's question could run a command nobody saw. Stand-in entries and "waiting for a reply" rows are
-  // the session itself, not requests.
+  // A request's questions as matched for binding: each question's words, and for a tool's permission what it would run.
+  function requestQuestionsSignature(questions = []) {
+    if (!Array.isArray(questions) || questions.length === 0) return '';
+    return questions
+      .map((q) => {
+        const words = String(q?.question || q?.prompt || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const code = q?.isToolPermission ? String(q?.codePreview || '').replace(/\s+/g, ' ').trim() : '';
+        return code ? `${words}\u0001${code}` : words;
+      })
+      .filter(Boolean)
+      .join('\u0002');
+  }
+
+  // A Claude request of the session's own that waits on the PC, for a card that names none: such a card is never sent
+  // while one waits. A PC on an older build applies an answer that names only the session to that session's oldest
+  // request, so a "Yes" to a reply's question could run a command nobody saw. Stand-in entries and "waiting for a reply"
+  // rows are the session itself, not requests. An Antigravity answer by session only ever reaches the engine's own
+  // question step (theo-hub store.js answerAntigravityQuestion), so its engine approvals hold nothing back.
   const WAITING_REQUEST_FIRST_TEXT = 'This session is waiting on another request. Answer that one first; this question stays here.';
 
   function waitingRequestBlockingCard(sessionId, approvalId, fromRequest) {
@@ -469,9 +485,24 @@
     if (!sid || fromRequest || requestIdOf(approvalId, sid)) return null;
     return (
       (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).find(
-        (a) => a && a.sessionId === sid && a.kind !== 'waiting_session' && approvalRequestId(a)
+        (a) =>
+          a &&
+          a.sessionId === sid &&
+          a.kind !== 'waiting_session' &&
+          approvalRequestId(a) &&
+          /*parity:answer_names_its_request*/ a.provider === 'claude'
       ) || null
     );
+  }
+
+  // The id an answer goes out under. A Claude card that names no request goes under a stand-in that no PC build applies
+  // to a request (`question-<session>-reply`), never the bare session id: a PC on an older build gives an answer under
+  // the session id to the session's oldest request, and one may arrive after this device's last frame.
+  function answerWireApprovalId(provider, sessionId, approvalId) {
+    const sid = String(sessionId || '').trim();
+    const id = String(approvalId || '').trim() || sid;
+    if (/*parity:answer_names_its_request*/ provider === 'claude' && sid && id === sid) return `question-${sid}-reply`;
+    return id;
   }
 
   // Where an answered record is kept while its answer is out: one per request of its own, one for the session itself.
@@ -681,6 +712,9 @@
           }
           continue;
         }
+        // An answer for the session itself (a reply's question, a typed message) never marks a request's own card,
+        // even one asking the same words: that request still waits on the PC (red-team R1).
+        if (!reqId && requestIdOf(meta.approvalId, meta.sessionId)) continue;
         if (isSameQuestionRequest(answeredCard, meta)) {
           const d = getQuestionDraft(k);
           d.submitted = true;
@@ -714,10 +748,15 @@
         pendingAnsweredSessions.delete(recKey);
       }
     } else {
+      // The words key is shared by every answer that asked the same words: a refused request's answer takes it back only
+      // if it wrote the one there (another request, answered before, keeps its mark).
+      const ownAt = reqId ? Number(answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`]?.at || 0) : 0;
+      const sigKey = `sig:${cleanSess}:${sig}`;
+      const sigIsOwn = !reqId || Number(answeredQuestionsLedger[sigKey]?.at || 0) === ownAt;
       if (cleanTurn && !reqId) delete answeredQuestionsLedger[`turn:${cleanSess}:${cleanTurn}`];
       if (hasDistinctApp) delete answeredQuestionsLedger[`approval:${cleanSess}:${cleanApp}`];
       if (!reqId && resolvedStep !== null && resolvedStep >= 0) delete answeredQuestionsLedger[`step:${cleanSess}:${resolvedStep}`];
-      if (sig) delete answeredQuestionsLedger[`sig:${cleanSess}:${sig}`];
+      if (sig && sigIsOwn) delete answeredQuestionsLedger[sigKey];
       const sessEntry = answeredQuestionsLedger[`sess:${recKey}`];
       if (sessEntry && (!cleanApp || sessEntry.approvalId === cleanApp || (sig && sessEntry.sig === sig))) {
         delete answeredQuestionsLedger[`sess:${recKey}`];
@@ -740,6 +779,7 @@
         }
         continue;
       }
+      if (!reqId && requestIdOf(meta.approvalId, meta.sessionId)) continue;
       if (isSameQuestionRequest(refusedCard, meta)) {
         const d = getQuestionDraft(k);
         d.submitted = false;
@@ -2548,7 +2588,11 @@
     if (lastTurn && lastTurn.role === 'assistant') {
       const srvAns = Array.isArray(lastTurn.questions) && lastTurn.questions.some((q) => Boolean(q?.answered));
       if (!srvAns) {
-        qList = resolveQuestionsForTurn(lastTurn, effectiveApproval).questions;
+        // A request of its own shows its own questions (and command), never the reply's copy of them.
+        qList =
+          effectiveApproval && approvalRequestId(effectiveApproval)
+            ? questionsForRequest(effectiveApproval)
+            : resolveQuestionsForTurn(lastTurn, effectiveApproval).questions;
       }
     }
     // A turn question bound to no request while the session holds one (or no turn question at all): the panel shows
@@ -5927,10 +5971,14 @@
           Array.isArray(m.questions) && m.questions.length > 0 && m.questions.some((q) => Boolean(q?.answered));
         const effectiveTurnApproval =
           isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
-        const { questions: turnQuestions, cleanedText } = resolveQuestionsForTurn(
-          m,
-          effectiveTurnApproval
-        );
+        const resolvedTurnQs = resolveQuestionsForTurn(m, effectiveTurnApproval);
+        const cleanedText = resolvedTurnQs.cleanedText;
+        // A card bound to a request of its own draws that request's questions, never the reply's copy of them: what the
+        // owner sees (and the command it would run) is what goes under that request's id.
+        const turnQuestions =
+          effectiveTurnApproval && approvalRequestId(effectiveTurnApproval)
+            ? questionsForRequest(effectiveTurnApproval)
+            : resolvedTurnQs.questions;
         const hasTurnQuestions = turnQuestions.length > 0;
         const turnAnsweredState = hasTurnQuestions
           ? lookupAnsweredQuestionState({
@@ -10399,7 +10447,7 @@
         isToolPermission: isToolPermCard,
         ...(isDialogCard ? { isDialog: true } : {}),
         ...(hasSecretTotp ? { liveOnly: true } : {}),
-        approvalId: meta.approvalId || sessId,
+        approvalId: answerWireApprovalId(provider, sessId, meta.approvalId),
         sessionId: sessId,
         threadId: sessId,
         provider,
@@ -15971,14 +16019,32 @@
       );
       const existingMsgs = coalesceThreadMessages(S.threadsCache[targetId]?.messages || []);
       const lastExistingMsg = existingMsgs.length > 0 ? existingMsgs[existingMsgs.length - 1] : null;
-      const lastTurnQs =
+      // A typed message answers the session's own waiting question (a reply's, or one the PC holds no request for),
+      // never a request of its own: a held request keeps waiting for its card on the PC, so it stays on the list and
+      // its cards stay open. The PC dresses the last reply (and the row) in a held request's question with no id: that
+      // copy is the request's, not the session's (red-team R1).
+      const sessApprovalsNow = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).filter(
+        (a) => a && a.sessionId === targetId
+      );
+      const isHeldRequestCopy = (qs) => {
+        const sig = requestQuestionsSignature(normalizeFrontendQuestions(qs));
+        return Boolean(
+          sig && sessApprovalsNow.some((a) => approvalRequestId(a) && requestQuestionsSignature(questionsForRequest(a)) === sig)
+        );
+      };
+      const lastTurnQsAll =
         lastExistingMsg && lastExistingMsg.role === 'assistant'
           ? resolveQuestionsForTurn(lastExistingMsg, null).questions
           : [];
-      // A typed message answers the session's own waiting question (a reply's, or one the PC holds no request for),
-      // never a request of its own: a held request keeps waiting for its card on the PC, so it stays on the list here.
-      const sessionLevelPq = !requestIdOf(activeRow?.pendingQuestion?.approvalId, targetId);
-      if (hadPendingQ || lastTurnQs.length > 0) {
+      const lastTurnQs = isHeldRequestCopy(lastTurnQsAll) ? [] : lastTurnQsAll;
+      const sessionLevelPq =
+        !requestIdOf(activeRow?.pendingQuestion?.approvalId, targetId) &&
+        !isHeldRequestCopy(activeRow?.pendingQuestion?.questions);
+      const sessionLevelApps = sessApprovalsNow.filter((a) => !approvalRequestId(a));
+      const hasSessionQuestion = Boolean(
+        lastTurnQs.length > 0 || (activeRow?.pendingQuestion && sessionLevelPq) || sessionLevelApps.length > 0
+      );
+      if (hasSessionQuestion) {
         const matchedApp = (S.appState?.approvals || []).find(
           (a) => a && a.sessionId === targetId && !approvalRequestId(a)
         );
@@ -15987,7 +16053,14 @@
           approvalId: matchedApp?.approvalId || (sessionLevelPq ? activeRow?.pendingQuestion?.approvalId : '') || '',
           turnId: String(lastExistingMsg?.id || ''),
           stepIndex: activeRow?.pendingQuestion?.stepIndex ?? activeRow?.stepCount ?? null,
-          questions: lastTurnQs.length > 0 ? lastTurnQs : normalizeFrontendQuestions(activeRow?.pendingQuestion?.questions),
+          questions:
+            lastTurnQs.length > 0
+              ? lastTurnQs
+              : sessionLevelPq && activeRow?.pendingQuestion
+                ? normalizeFrontendQuestions(activeRow.pendingQuestion.questions)
+                : sessionLevelApps[0]
+                  ? questionsForRequest(sessionLevelApps[0], existingMsgs)
+                  : [],
           summary: `${rawText || text}`,
           skipped: false
         });
