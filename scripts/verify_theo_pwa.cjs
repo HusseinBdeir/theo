@@ -38100,7 +38100,8 @@ async function main() {
         lateMsgs95.push({ id: `u95-late-${i}`, role: 'user', createdAt: at95(60 - 2 * i), text: `Late prompt ${i}` });
         lateMsgs95.push({ id: `a95-late-${i}`, role: 'assistant', createdAt: at95(59 - 2 * i), text: longText95(i) });
       }
-      const tailA95 = { id: sid95, provider: 'claude', title: 'Long95', status: 'completed', hasEarlier: true, historyStartOffset: 5000, messages: lateMsgs95 };
+      // `firstPrompt`: the session's first prompt as its PC named it (theo-hub firstPromptExcerpt), at byte 100.
+      const tailA95 = { id: sid95, provider: 'claude', title: 'Long95', status: 'completed', hasEarlier: true, historyStartOffset: 5000, firstPrompt: { text: 'commence phase 8', offset: 100 }, messages: lateMsgs95 };
       const page1_95 = {
         id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, hasEarlier: true, historyStartOffset: 1200,
         messageOffsets: [1200, 2000, 3000, 4000],
@@ -38183,6 +38184,7 @@ async function main() {
             ids,
             rowFirst: Boolean(row && kids[0] === row),
             note: row ? row.querySelector('.chat-earlier-note')?.textContent || '' : '',
+            first: row ? row.querySelector('.chat-earlier-first')?.textContent || '' : '',
             btnText: btn ? btn.textContent : '',
             btnDisabled: Boolean(btn && btn.disabled),
             isError: Boolean(row && row.classList.contains('is-error')),
@@ -38212,6 +38214,7 @@ async function main() {
         assert.ok(first95.rowFirst, `#95 the Load earlier row opens the pane: ${JSON.stringify(first95.ids)}`);
         assert.strictEqual(first95.btnText, 'Load earlier');
         assert.ok(/not shown/.test(first95.note), `#95 the row says earlier messages are not shown: ${first95.note}`);
+        assert.strictEqual(first95.first, 'Started with: commence phase 8', `#95 the row names the prompt the session started with: ${JSON.stringify(first95.first)}`);
         assert.strictEqual(first95.ids[1], 'u95-late-0', '#95 the live view follows the row');
 
         // Read in the middle of the session, then load the page before it: the message being read stays put.
@@ -38238,6 +38241,7 @@ async function main() {
         assert.deepStrictEqual(req95, [{ before: 5000, from: 0 }], `#95 one page asked for, before the view's first byte: ${JSON.stringify(req95)}`);
         assert.ok(!p1_95.editEarly && p1_95.editLate, `#95 an earlier prompt is not editable, a live one is: ${JSON.stringify(p1_95)}`);
         assert.ok(/4 earlier messages loaded/.test(p1_95.note) && p1_95.btnText === 'Load earlier', `#95 the row counts what it loaded: ${p1_95.note}`);
+        assert.strictEqual(p1_95.first, 'Started with: commence phase 8', '#95 the first prompt is still named while it lies before the pages');
         assert.ok(!p1_95.cachedIds.some((id) => String(id).startsWith('u95-early')), '#95 pages never reach the thread cache');
         // The page changes the live view in place (a sent prompt goes into the cached thread's messages): with pages
         // joined it shows at once, not at the next refresh.
@@ -38301,11 +38305,54 @@ async function main() {
         assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream .chat-earlier-row.is-error'))`), '#95 a failed page shows on the row');
         const fail95 = await look95();
         assert.ok(/Could not load earlier messages/.test(fail95.note) && fail95.btnText === 'Try again' && !fail95.btnDisabled, `#95 the failure reads plainly with Try again: ${JSON.stringify(fail95)}`);
+        assert.strictEqual(fail95.first, 'Started with: commence phase 8', '#95 a failed page keeps the first prompt named');
         assert.strictEqual(fail95.ids[1], 'u95-late-0', '#95 the live view is untouched by a failed page');
+
+        // The first prompt is the owner's text: drawn escaped. A prompt the view already shows (at or after its first
+        // byte) is not named; neither is one without a byte.
+        const setFirst95 = (fp) =>
+          evalJs(`(() => {
+            const t = window.__theoTestWs.getThreadsCache()[${JSON.stringify(sid95)}];
+            if (${JSON.stringify(fp)} === null) delete t.firstPrompt; else t.firstPrompt = ${JSON.stringify(fp)};
+            window.__theoTestWs.renderChatView(false);
+            return true;
+          })()`);
+        await setFirst95({ text: '<img src=x onerror="window.__x95=1">phase <b>9</b>', offset: 100 });
+        assert.ok(await waitFor95(`/phase <b>9/.test(document.querySelector('#chat-stream .chat-earlier-first-text')?.textContent || '')`, 1500), '#95 the first prompt redraws');
+        const esc95 = await evalJs(`(() => {
+          const el = document.querySelector('#chat-stream .chat-earlier-first-text');
+          return { kids: el ? el.children.length : -1, x: Boolean(window.__x95) };
+        })()`);
+        assert.ok(esc95.kids === 0 && !esc95.x, `#95 the first prompt is drawn as text, never markup: ${JSON.stringify(esc95)}`);
+        await setFirst95({ text: 'commence phase 8', offset: 5000 });
+        assert.ok(await waitFor95(`!document.querySelector('#chat-stream .chat-earlier-first') && Boolean(document.querySelector('#chat-stream .chat-earlier-row'))`, 1500), '#95 a first prompt the view shows is not named');
+        await setFirst95({ text: 'commence phase 8' });
+        assert.ok(await waitFor95(`!document.querySelector('#chat-stream .chat-earlier-first')`, 1500), '#95 a first prompt without its byte is not named');
+
+        // Phone width: a long first prompt stays on one line inside 12..378 px, the button still on screen.
+        await setFirst95({ text: `commence phase 8 ${'and keep going with the next part of the plan '.repeat(5)}`.trim(), offset: 100 });
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`window.__theoTestWs.renderChatView(false); true`);
+        assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream .chat-earlier-first'))`, 3000), '#95 the row names the first prompt on a phone');
+        const phone95 = await evalJs(`(() => {
+          const row = document.querySelector('#chat-stream .chat-earlier-row');
+          const first = row.querySelector('.chat-earlier-first');
+          const btn = row.querySelector('[data-load-earlier]');
+          const r = (el) => { const b = el.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), h: Math.round(b.height) }; };
+          return { row: r(row), first: r(first), btn: r(btn), lineH: parseFloat(getComputedStyle(first).lineHeight) || 0, clipped: first.scrollWidth > first.clientWidth };
+        })()`);
+        assert.ok(phone95.row.left >= 12 && phone95.row.right <= 378 && phone95.first.left >= 12 && phone95.first.right <= 378 && phone95.btn.right <= 378, `#95 the row fits the phone width: ${JSON.stringify(phone95)}`);
+        assert.ok(phone95.clipped && phone95.first.h <= Math.ceil(phone95.lineH || 24) + 1, `#95 a long first prompt stays one line, cut with an ellipsis: ${JSON.stringify(phone95)}`);
+        assert.ok(phone95.btn.top > phone95.first.top, `#95 the first prompt sits above the note and button: ${JSON.stringify(phone95)}`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await new Promise((r) => setTimeout(r, 150));
+        await setFirst95({ text: 'commence phase 8', offset: 100 });
+
         failPages95 = false;
         await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
         assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream [data-turn-anchor="u95-early-0"]'))`), '#95 Try again loads the page');
-        console.log('[PASS] Adversarial #95: Load earlier (row opens a cut session; page before the first byte joins in front with the reply being read kept in place; earlier prompts not editable; pages never cached; row goes at the start; gap filled once with no duplicates; a failed page offers Try again)');
+        console.log('[PASS] Adversarial #95: Load earlier (row opens a cut session and names the prompt it started with, escaped, only while out of view, one line on a phone; page before the first byte joins in front with the reply being read kept in place; earlier prompts not editable; pages never cached; row goes at the start; gap filled once with no duplicates; a failed page offers Try again)');
       } finally {
         srv.mockThreadHandler = null;
         await evalJs(`(() => {

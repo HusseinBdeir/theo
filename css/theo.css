@@ -9824,6 +9824,21 @@ h1, h2, h3, .page-title, .section-title, .hero-headline {
   color: var(--crimson);
 }
 
+/* "Started with: commence phase 8": the session's first prompt on its own line above the note, cut to one line. */
+.chat-earlier-first {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.chat-earlier-first-label {
+  color: var(--text-muted);
+}
+
 .chat-earlier-btn {
   font: inherit;
   font-size: var(--fs-sm);

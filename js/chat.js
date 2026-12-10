@@ -5059,8 +5059,22 @@
     return side === 'right' ? null : copyableUserPromptByKey;
   }
 
+  // The session's first prompt as its PC named it (`firstPrompt`, theo-hub remote.js firstPromptExcerpt), only while
+  // it lies before what the pane shows (`historyStartOffset`, which moves back as earlier pages join). Owner text,
+  // drawn escaped on one line.
+  function getEarlierRowFirstPromptText(view) {
+    if (view?.earlierHistory?.reachedStart) return '';
+    const fp = view?.firstPrompt;
+    const text = typeof fp?.text === 'string' ? fp.text.replace(/\s+/g, ' ').trim().slice(0, 241) : '';
+    const off = Number(fp?.offset);
+    const start = Number(view?.historyStartOffset || 0);
+    return text && Number.isFinite(off) && off >= 0 && off < start ? text : '';
+  }
+
   // The row at the top of a session whose PC left earlier messages out (transport.js loadEarlierThreadHistory).
-  function renderEarlierHistoryRowHtml(tid, earlier) {
+  // A first line names the prompt the session started with ("Started with: commence phase 8"; owner 2026-12-10,
+  // idea #1 of "why isnt the full session showing?"), so a cut session says what it is about without a click.
+  function renderEarlierHistoryRowHtml(tid, earlier, firstPromptText = '') {
     const loading = Boolean(earlier?.loading);
     const err = String(earlier?.error || '').trim();
     const loaded = Math.max(0, Number(earlier?.loadedCount || 0) || 0);
@@ -5070,7 +5084,10 @@
         ? `${loaded} earlier message${loaded === 1 ? '' : 's'} loaded. Older ones are not shown yet.`
         : 'Earlier messages in this session are not shown.';
     const label = loading ? 'Loading earlier messages…' : err ? 'Try again' : 'Load earlier';
-    return `<div class="chat-earlier-row${err ? ' is-error' : ''}${loading ? ' is-loading' : ''}" data-dp-key="view:earlier" role="group" aria-label="Earlier messages"><span class="chat-earlier-note">${S.esc(note)}</span><button type="button" class="chat-earlier-btn" data-load-earlier="${S.esc(tid)}"${loading ? ' disabled aria-busy="true"' : ''}>${S.esc(label)}</button></div>`;
+    const firstHtml = firstPromptText
+      ? `<span class="chat-earlier-first"><span class="chat-earlier-first-label">Started with:</span> <span class="chat-earlier-first-text">${S.esc(firstPromptText)}</span></span>`
+      : '';
+    return `<div class="chat-earlier-row${err ? ' is-error' : ''}${loading ? ' is-loading' : ''}${firstHtml ? ' has-first' : ''}" data-dp-key="view:earlier" role="group" aria-label="Earlier messages">${firstHtml}<span class="chat-earlier-note">${S.esc(note)}</span><button type="button" class="chat-earlier-btn" data-load-earlier="${S.esc(tid)}"${loading ? ' disabled aria-busy="true"' : ''}>${S.esc(label)}</button></div>`;
   }
 
   // The first message in view below the "Load earlier" row, and where it sits in the pane.
@@ -5391,7 +5408,11 @@
         Number(threadDetail?.historyStartOffset || 0) > 0 &&
         paneTid
       ) {
-        const earlierHtml = renderEarlierHistoryRowHtml(paneTid, threadDetail.earlierHistory || null);
+        const earlierHtml = renderEarlierHistoryRowHtml(
+          paneTid,
+          threadDetail.earlierHistory || null,
+          getEarlierRowFirstPromptText(threadDetail)
+        );
         usedStreamKeys.add('view:earlier');
         streamSpecs.push({ key: 'view:earlier', sig: earlierHtml, html: earlierHtml, stepSpecs: null });
       }

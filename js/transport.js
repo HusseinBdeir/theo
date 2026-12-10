@@ -4733,6 +4733,8 @@
         loading: Boolean(st.loading || gapFilling),
         error: String(st.error || ''),
         loadedCount: earlierMsgs.length,
+        // The pages reached the session's start (the row may still stand while a gap fills).
+        reachedStart: Boolean(st.walked && !st.hasEarlier),
         version: Number(st.version || 0)
       }
     };
