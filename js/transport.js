@@ -4496,6 +4496,181 @@
     return (wantWindow ? historicalThreadWindowById.get(threadId) : null) || S.threadsCache[threadId] || null;
   }
 
+  // "Load earlier" (owner 2026-12-10: "why isnt the full session showing? i wrote commence phase 8 but it isnt
+  // showing"). The PC's view of a session says what it left out (`hasEarlier`, `historyStartOffset` = the byte the
+  // first shown message starts at); earlier pages come from the PC that holds the session (`beforeByteOffset`) and
+  // are kept here in memory, joined in front of the live view, never written into `S.threadsCache`, the cloud or
+  // the Edge thread cache. When the live view's start moves on (the 80-turn cap), the gap between is filled once
+  // (`fromByteOffset`); a gap that cannot be filled drops the pages and the row comes back.
+  const earlierThreadHistoryById = new Map();
+  const EARLIER_HISTORY_KEEP = 8;
+
+  function earlierMessageIds(m) {
+    if (!m) return [];
+    const ids = Array.isArray(m.mergedIds) && m.mergedIds.length ? m.mergedIds.map(String) : [];
+    if (m.id) ids.push(String(m.id));
+    return ids;
+  }
+
+  function noteEarlierHistoryChanged(threadId, st) {
+    if (st) st.version = Number(st.version || 0) + 1;
+    if (st && !earlierThreadHistoryById.has(threadId)) {
+      earlierThreadHistoryById.set(threadId, st);
+      while (earlierThreadHistoryById.size > EARLIER_HISTORY_KEEP) {
+        const oldest = earlierThreadHistoryById.keys().next().value;
+        if (oldest === threadId) break;
+        earlierThreadHistoryById.delete(oldest);
+      }
+    }
+    if (S.prefs.activeTab === 'chat' && (S.prefs.selectedThreadId === threadId || S.isThreadVisibleInChat?.(threadId))) {
+      S.renderChatView(false);
+    }
+  }
+
+  // An earlier page straight from the PC that holds the session (local link, else the Edge link). Never the cloud
+  // queue: a page is only worth having now. Null when no live link answered with a real page.
+  async function fetchEarlierThreadPage(threadId, providerHint = '', { beforeByteOffset = 0, fromByteOffset = 0 } = {}) {
+    const before = Math.max(0, Math.floor(Number(beforeByteOffset) || 0));
+    const from = Math.max(0, Math.floor(Number(fromByteOffset) || 0));
+    if (!threadId || !(before > 0)) return null;
+    const allowHeadlessMock = Boolean(window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS);
+    if (S.isHeadlessBrowser && !allowHeadlessMock) return null;
+    const matchedRow = (S.appState?.rows || []).find((r) => r && r.id === threadId);
+    const rowDeviceId = String(matchedRow?.deviceId || S.threadsCache[threadId]?.deviceId || '').trim();
+    const isRemoteDeviceSession = Boolean(rowDeviceId && localWsDevice?.id && rowDeviceId !== localWsDevice.id);
+    const prov = providerHint || matchedRow?.provider || S.threadsCache[threadId]?.provider || '';
+    const isPage = (t) => Boolean(t && typeof t === 'object' && t.earlierPage === true && Array.isArray(t.messages));
+    const localBase =
+      connMode === 'local' && localBridgeBase && !isRemoteDeviceSession
+        ? localBridgeBase
+        : !isRemoteDeviceSession && S.prefs.customBridgeUrl && allowHeadlessMock
+          ? String(S.prefs.customBridgeUrl).trim().replace(/\/+$/, '')
+          : '';
+    if (localBase) {
+      try {
+        const res = await authFetchLocal(
+          `${localBase}/api/thread?id=${encodeURIComponent(threadId)}&provider=${encodeURIComponent(prov)}` +
+            `&beforeByteOffset=${encodeURIComponent(String(before))}` +
+            (from > 0 ? `&fromByteOffset=${encodeURIComponent(String(from))}` : '')
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (isPage(data?.thread)) return data.thread;
+        }
+      } catch {}
+    }
+    if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
+      try {
+        const rpcCmd = { type: 'getThread', id: threadId, threadId, provider: prov, beforeByteOffset: before };
+        if (from > 0) rpcCmd.fromByteOffset = from;
+        const rpcOut = await sendWsRpc(edgeWs, { type: 'rpc_cmd', targetDeviceId: rowDeviceId, cmd: rpcCmd }, 12000);
+        const threadObj = rpcOut?.result?.thread || rpcOut?.thread || null;
+        if (isPage(threadObj)) return threadObj;
+      } catch {}
+    }
+    return null;
+  }
+
+  function getEarlierThreadHistoryState(threadId) {
+    return earlierThreadHistoryById.get(String(threadId || '')) || null;
+  }
+
+  async function loadEarlierThreadHistory(threadId) {
+    const tid = String(threadId || '').trim();
+    const base = S.threadsCache[tid];
+    if (!tid || !base || base.isHistoricalWindow) return false;
+    const baseStart = Math.max(0, Number(base.historyStartOffset || 0) || 0);
+    let st = earlierThreadHistoryById.get(tid) || null;
+    if (st?.loading) return false;
+    const before = st && st.messages.length ? Number(st.startOffset || 0) : baseStart;
+    if (!(before > 0) || !(base.hasEarlier || (st && st.hasEarlier))) return false;
+    if (!st) {
+      st = { messages: [], startOffset: before, endOffset: baseStart, hasEarlier: true, loading: false, error: '', version: 0 };
+    } else if (!st.messages.length) {
+      st.endOffset = before;
+    }
+    st.loading = true;
+    st.error = '';
+    noteEarlierHistoryChanged(tid, st);
+    const page = await fetchEarlierThreadPage(tid, base.provider || '', { beforeByteOffset: before });
+    if (earlierThreadHistoryById.get(tid) !== st) return false;
+    st.loading = false;
+    if (!page) {
+      st.error = S.isSurfaceOffline?.()
+        ? 'Offline. Reconnect to load earlier messages.'
+        : 'Could not load earlier messages. The PC that holds this session did not answer.';
+      noteEarlierHistoryChanged(tid, st);
+      return false;
+    }
+    const known = new Set([...st.messages, ...(base.messages || [])].flatMap(earlierMessageIds));
+    const fresh = page.messages
+      .filter((m) => m && !earlierMessageIds(m).some((id) => known.has(id)))
+      .map((m) => ({ ...m, editable: false, earlierPage: true }));
+    st.messages = [...fresh, ...st.messages];
+    const nextStart = Math.max(0, Number(page.historyStartOffset || 0) || 0);
+    // A page that moved no further back ends the walk (never a loop of empty pages).
+    st.hasEarlier = Boolean(page.hasEarlier && nextStart > 0 && nextStart < before);
+    st.startOffset = st.hasEarlier ? nextStart : 0;
+    noteEarlierHistoryChanged(tid, st);
+    return true;
+  }
+
+  async function fillEarlierHistoryGap(tid, st, fromOffset, beforeOffset, provider) {
+    st.gapFilling = beforeOffset;
+    const page = await fetchEarlierThreadPage(tid, provider, { beforeByteOffset: beforeOffset, fromByteOffset: fromOffset });
+    if (earlierThreadHistoryById.get(tid) !== st) return;
+    st.gapFilling = 0;
+    if (!page || page.hasEarlier) {
+      // Not filled whole: the pages no longer join the view, so they go and the row comes back.
+      earlierThreadHistoryById.delete(tid);
+      noteEarlierHistoryChanged(tid, null);
+      return;
+    }
+    const known = new Set(st.messages.flatMap(earlierMessageIds));
+    const fresh = page.messages
+      .filter((m) => m && !earlierMessageIds(m).some((id) => known.has(id)))
+      .map((m) => ({ ...m, editable: false, earlierPage: true }));
+    st.messages = [...st.messages, ...fresh];
+    st.endOffset = beforeOffset;
+    noteEarlierHistoryChanged(tid, st);
+  }
+
+  // The view a pane draws: earlier pages joined in front of the live view, memoised on (view object, pages version)
+  // so a render never builds a new array when nothing changed.
+  function getThreadViewWithEarlierHistory(threadId, base) {
+    const tid = String(threadId || '');
+    if (!base || typeof base !== 'object' || base.isHistoricalWindow) return base;
+    const st = earlierThreadHistoryById.get(tid);
+    if (!st) return base;
+    const baseMsgs = Array.isArray(base.messages) ? base.messages : [];
+    const baseStart = Math.max(0, Number(base.historyStartOffset || 0) || 0);
+    if (baseMsgs.length && (!base.hasEarlier || !(baseStart > 0))) {
+      // The live view reaches the session's start again: the pages are not needed.
+      earlierThreadHistoryById.delete(tid);
+      return base;
+    }
+    if (st.memo && st.memo.base === base && st.memo.version === st.version) return st.memo.view;
+    if (baseStart > Number(st.endOffset || 0) && st.messages.length && st.gapFilling !== baseStart) {
+      fillEarlierHistoryGap(tid, st, Number(st.endOffset || 0), baseStart, base.provider || '').catch(() => {});
+    }
+    const baseIds = new Set(baseMsgs.flatMap(earlierMessageIds));
+    const earlierMsgs = st.messages.filter((m) => !earlierMessageIds(m).some((id) => baseIds.has(id)));
+    const view = {
+      ...base,
+      messages: earlierMsgs.length ? [...earlierMsgs, ...baseMsgs] : baseMsgs,
+      hasEarlier: Boolean(st.messages.length ? st.hasEarlier : base.hasEarlier),
+      historyStartOffset: st.messages.length ? Number(st.startOffset || 0) : baseStart,
+      earlierHistory: {
+        loading: Boolean(st.loading),
+        error: String(st.error || ''),
+        loadedCount: earlierMsgs.length,
+        version: Number(st.version || 0)
+      }
+    };
+    st.memo = { base, version: st.version, view };
+    return view;
+  }
+
   let transcriptSearchState = {
     query: '',
     includeOutput: false,
@@ -8194,6 +8369,9 @@
     fetchInlineImagePreview,
     fetchPairingInfoFromBridge,
     fetchThreadDetail,
+    getEarlierThreadHistoryState,
+    getThreadViewWithEarlierHistory,
+    loadEarlierThreadHistory,
     refreshRowlessOpenThreads,
     fetchWorkspaceDetail,
     getCachedPromptSuggestion,

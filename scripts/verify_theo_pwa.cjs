@@ -38041,6 +38041,209 @@ async function main() {
       }
     }
 
+    // -------------------------------------------------------------------------
+    // Adversarial Check #95: a long session says what its PC left out and loads it (owner 2026-12-10: "why isnt the
+    // full session showing? for example i wrote commence phase 8 but it isnt showing here"). The PC's view carries
+    // hasEarlier + historyStartOffset (theo-hub remote.js finishTranscriptView); the pane opens with a "Load earlier"
+    // row; a click asks the PC for the page before that byte (`beforeByteOffset`), joins it in front of the live view
+    // with the message being read kept in place, earlier prompts not editable, the row gone once the session's start
+    // is in; a failed page shows an error with Try again; when the live view's start moves on, the gap is filled once
+    // (`fromByteOffset`) with no message twice. Pages never reach S.threadsCache.
+    // -------------------------------------------------------------------------
+    {
+      const now95 = Date.now();
+      const sid95 = '95000000-0000-4000-8000-000000000001';
+      const at95 = (minAgo) => new Date(now95 - minAgo * 60000).toISOString();
+      const longText95 = (n) => `Reply ${n}. ` + 'This reply line keeps the pane tall enough to scroll through. '.repeat(30);
+      const lateMsgs95 = [];
+      for (let i = 0; i < 6; i += 1) {
+        lateMsgs95.push({ id: `u95-late-${i}`, role: 'user', createdAt: at95(60 - 2 * i), text: `Late prompt ${i}` });
+        lateMsgs95.push({ id: `a95-late-${i}`, role: 'assistant', createdAt: at95(59 - 2 * i), text: longText95(i) });
+      }
+      const tailA95 = { id: sid95, provider: 'claude', title: 'Long95', status: 'completed', hasEarlier: true, historyStartOffset: 5000, messages: lateMsgs95 };
+      const page1_95 = {
+        id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, hasEarlier: true, historyStartOffset: 1200,
+        messages: [
+          { id: 'u95-early-0', role: 'user', createdAt: at95(90), text: 'Early prompt 0', editable: true },
+          { id: 'a95-early-0', role: 'assistant', createdAt: at95(89), text: longText95(100) },
+          { id: 'u95-early-1', role: 'user', createdAt: at95(80), text: 'Early prompt 1', editable: true },
+          { id: 'a95-early-1', role: 'assistant', createdAt: at95(79), text: longText95(101) }
+        ]
+      };
+      const page2_95 = {
+        id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true,
+        messages: [
+          { id: 'u95-first', role: 'user', createdAt: at95(120), text: 'Context: [Plan: Bazooka client page insights]\n\ncommence phase 8' },
+          { id: 'a95-first', role: 'assistant', createdAt: at95(119), text: 'Phase 8 started.' }
+        ]
+      };
+      // The live view after its start moved on: the first late turn fell out of it (start 5000 -> 6000).
+      const tailB95 = { ...tailA95, historyStartOffset: 6000, messages: lateMsgs95.slice(2) };
+      const gap95 = { id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, fromByteOffset: 5000, messages: lateMsgs95.slice(0, 2) };
+      let tail95 = tailA95;
+      let failPages95 = false;
+      const req95 = [];
+      const snap95 = {
+        generatedAt: now95,
+        device: { id: 'pc95', name: 'Host95', role: 'host' },
+        devices: [{ id: 'pc95', name: 'Host95', online: true, local: true, sessionCount: 1, lastSeen: now95 }],
+        providers: { antigravity: { signedIn: false, accounts: [] }, claude: { signedIn: true, accounts: [] } },
+        groups: [],
+        workspaces: [],
+        approvals: [],
+        rows: [{ id: sid95, title: 'Long95', provider: 'claude', status: 'completed', statusLabel: 'Completed', dot: 'idle', open: true, updatedAt: Math.floor(now95 / 1000), lastWorkedAt: now95, deviceId: 'pc95' }]
+      };
+      srv.mockThreadHandler = (sp) => {
+        if (String(sp.get('id') || '') !== sid95) return null;
+        const before = Number(sp.get('beforeByteOffset') || 0);
+        const from = Number(sp.get('fromByteOffset') || 0);
+        if (before > 0) {
+          req95.push({ before, from });
+          if (failPages95) return null;
+          if (before === 5000 && !from) return page1_95;
+          if (before === 1200 && !from) return page2_95;
+          if (before === 6000 && from === 5000) return gap95;
+          return null;
+        }
+        return tail95;
+      };
+      const boot95 = async () => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 100));
+        await evalJs(`((s, thread, tid, origin) => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat', composerMode: 'reply', selectedThreadId: tid, lastReplyThreadId: tid, openEditorTabs: [tid],
+            theme: 'dark', themeUserSet: true, desktopWorkbenchBootV92: true, sidebarCollapsed: false, customBridgeUrl: origin
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads: { [tid]: thread }, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(snap95)}, ${JSON.stringify(tailA95)}, ${JSON.stringify(sid95)}, ${JSON.stringify(baseUrl)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const ok = await evalJs(`Boolean(document.querySelector('#chat-stream .chat-earlier-row'))`).catch(() => false);
+          if (ok) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await evalJs('window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; true');
+        await new Promise((r) => setTimeout(r, 120));
+      };
+      const look95 = () =>
+        evalJs(`(() => {
+          const stream = document.getElementById('chat-stream');
+          const kids = Array.from(stream.children);
+          const row = stream.querySelector('.chat-earlier-row');
+          const ids = kids.map((k) => k.getAttribute('data-turn-anchor') || (k.classList.contains('chat-earlier-row') ? 'ROW' : '')).filter(Boolean);
+          const btn = row ? row.querySelector('[data-load-earlier]') : null;
+          return {
+            ids,
+            rowFirst: Boolean(row && kids[0] === row),
+            note: row ? row.querySelector('.chat-earlier-note')?.textContent || '' : '',
+            btnText: btn ? btn.textContent : '',
+            btnDisabled: Boolean(btn && btn.disabled),
+            isError: Boolean(row && row.classList.contains('is-error')),
+            cachedIds: (window.__theoTestWs.getThreadsCache()[${JSON.stringify(sid95)}]?.messages || []).map((m) => m.id),
+            editEarly: Boolean(stream.querySelector('[data-turn-anchor="u95-early-0"] [data-edit-user-turn]')),
+            editLate: Boolean(stream.querySelector('[data-turn-anchor="u95-late-3"] [data-edit-user-turn]'))
+          };
+        })()`);
+      const waitFor95 = async (fnSrc, ms = 4000) => {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline) {
+          if (await evalJs(fnSrc).catch(() => false)) return true;
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        return false;
+      };
+      const anchor95 = () =>
+        evalJs(`(() => {
+          const stream = document.getElementById('chat-stream');
+          const top = stream.getBoundingClientRect().top;
+          const el = stream.querySelector('[data-turn-anchor="a95-late-2"]');
+          return el ? Math.round(el.getBoundingClientRect().top - top) : null;
+        })()`);
+      try {
+        await boot95();
+        const first95 = await look95();
+        assert.ok(first95.rowFirst, `#95 the Load earlier row opens the pane: ${JSON.stringify(first95.ids)}`);
+        assert.strictEqual(first95.btnText, 'Load earlier');
+        assert.ok(/not shown/.test(first95.note), `#95 the row says earlier messages are not shown: ${first95.note}`);
+        assert.strictEqual(first95.ids[1], 'u95-late-0', '#95 the live view follows the row');
+
+        // Read in the middle of the session, then load the page before it: the message being read stays put.
+        await evalJs(`(() => {
+          const stream = document.getElementById('chat-stream');
+          const el = stream.querySelector('[data-turn-anchor="a95-late-2"]');
+          stream.scrollTop += el.getBoundingClientRect().top - stream.getBoundingClientRect().top - 40;
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 80));
+        const before95 = await anchor95();
+        assert.ok(Math.abs(before95 - 40) <= 2, `#95 fixture: the reply being read sits 40 px down (${before95})`);
+        await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
+        assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream [data-turn-anchor="u95-early-0"]'))`), '#95 the first page arrives');
+        await new Promise((r) => setTimeout(r, 120));
+        const p1_95 = await look95();
+        assert.deepStrictEqual(
+          p1_95.ids.slice(0, 6),
+          ['ROW', 'u95-early-0', 'a95-early-0', 'u95-early-1', 'a95-early-1', 'u95-late-0'],
+          `#95 the page joins in front of the live view: ${JSON.stringify(p1_95.ids)}`
+        );
+        const after95 = await anchor95();
+        assert.ok(Math.abs(after95 - before95) <= 2, `#95 the reply being read stays put when earlier messages go in above (${before95} -> ${after95})`);
+        assert.deepStrictEqual(req95, [{ before: 5000, from: 0 }], `#95 one page asked for, before the view's first byte: ${JSON.stringify(req95)}`);
+        assert.ok(!p1_95.editEarly && p1_95.editLate, `#95 an earlier prompt is not editable, a live one is: ${JSON.stringify(p1_95)}`);
+        assert.ok(/4 earlier messages loaded/.test(p1_95.note) && p1_95.btnText === 'Load earlier', `#95 the row counts what it loaded: ${p1_95.note}`);
+        assert.ok(!p1_95.cachedIds.some((id) => String(id).startsWith('u95-early')), '#95 pages never reach the thread cache');
+
+        // The last page: the session's first prompt shows and the row goes.
+        await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
+        assert.ok(await waitFor95(`!document.querySelector('#chat-stream .chat-earlier-row')`), '#95 the row goes once the start is in');
+        const p2_95 = await look95();
+        assert.strictEqual(p2_95.ids[0], 'u95-first', `#95 the session opens on its first prompt: ${JSON.stringify(p2_95.ids)}`);
+        const firstText95 = await evalJs(`document.querySelector('#chat-stream [data-turn-anchor="u95-first"]').textContent`);
+        assert.ok(/commence phase 8/.test(firstText95), "#95 the owner's first prompt shows");
+        assert.deepStrictEqual(req95.slice(1), [{ before: 1200, from: 0 }]);
+
+        // The live view's start moves on (its first turn fell out): the gap is filled once, no message twice.
+        tail95 = tailB95;
+        await evalJs(`window.__theoTestWs.fetchThreadDetail(${JSON.stringify(sid95)}, 'claude').then(() => true)`);
+        assert.ok(await waitFor95(`(() => { const ids = Array.from(document.querySelectorAll('#chat-stream [data-turn-anchor]')).map((e) => e.getAttribute('data-turn-anchor')); return ids.includes('u95-late-0') && ids.indexOf('u95-late-0') < ids.indexOf('u95-late-2'); })()`), '#95 the gap fills');
+        const gapIds95 = await evalJs(`Array.from(document.querySelectorAll('#chat-stream [data-turn-anchor]')).map((e) => e.getAttribute('data-turn-anchor'))`);
+        assert.strictEqual(new Set(gapIds95).size, gapIds95.length, `#95 no message twice: ${JSON.stringify(gapIds95)}`);
+        assert.deepStrictEqual(
+          gapIds95,
+          ['u95-first', 'a95-first', 'u95-early-0', 'a95-early-0', 'u95-early-1', 'a95-early-1', ...lateMsgs95.map((m) => m.id)],
+          '#95 the whole session in order after the gap fill'
+        );
+        assert.deepStrictEqual(req95.slice(2), [{ before: 6000, from: 5000 }], `#95 one gap fill from the old start to the new: ${JSON.stringify(req95)}`);
+
+        // A page that fails: the row says so and offers Try again; nothing else changes.
+        tail95 = tailA95;
+        failPages95 = true;
+        await boot95();
+        await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
+        assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream .chat-earlier-row.is-error'))`), '#95 a failed page shows on the row');
+        const fail95 = await look95();
+        assert.ok(/Could not load earlier messages/.test(fail95.note) && fail95.btnText === 'Try again' && !fail95.btnDisabled, `#95 the failure reads plainly with Try again: ${JSON.stringify(fail95)}`);
+        assert.strictEqual(fail95.ids[1], 'u95-late-0', '#95 the live view is untouched by a failed page');
+        failPages95 = false;
+        await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
+        assert.ok(await waitFor95(`Boolean(document.querySelector('#chat-stream [data-turn-anchor="u95-early-0"]'))`), '#95 Try again loads the page');
+        console.log('[PASS] Adversarial #95: Load earlier (row opens a cut session; page before the first byte joins in front with the reply being read kept in place; earlier prompts not editable; pages never cached; row goes at the start; gap filled once with no duplicates; a failed page offers Try again)');
+      } finally {
+        srv.mockThreadHandler = null;
+        await evalJs(`(() => {
+          window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);

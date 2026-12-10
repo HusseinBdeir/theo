@@ -4528,7 +4528,14 @@
     const newProv = /*parity:provider_filter*/ effMode === 'new-claude' ? 'claude' : 'antigravity';
     const isHomeSelected = !isNewDraft && (!clean || clean === '__home__');
     const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(clean) || null : null;
-    const threadDetail = isNewDraft || isHomeSelected ? null : historicalWindow || S.threadsCache[clean] || null;
+    const liveDetail = isNewDraft || isHomeSelected || historicalWindow ? null : S.threadsCache[clean] || null;
+    // Earlier pages the owner loaded ("Load earlier") are joined in front of the live view (transport.js).
+    const threadDetail =
+      isNewDraft || isHomeSelected
+        ? null
+        : historicalWindow ||
+          (liveDetail && S.getThreadViewWithEarlierHistory ? S.getThreadViewWithEarlierHistory(clean, liveDetail) : liveDetail) ||
+          null;
     const matchedRow = isNewDraft || isHomeSelected ? null : rows.find((r) => r && r.id === clean) || null;
     const hasRealSelectedThread =
       !isHomeSelected &&
@@ -4937,6 +4944,42 @@
     return side === 'right' ? null : copyableUserPromptByKey;
   }
 
+  // The row at the top of a session whose PC left earlier messages out (transport.js loadEarlierThreadHistory).
+  function renderEarlierHistoryRowHtml(tid, earlier) {
+    const loading = Boolean(earlier?.loading);
+    const err = String(earlier?.error || '').trim();
+    const loaded = Math.max(0, Number(earlier?.loadedCount || 0) || 0);
+    const note = err
+      ? err
+      : loaded > 0
+        ? `${loaded} earlier message${loaded === 1 ? '' : 's'} loaded. Older ones are not shown yet.`
+        : 'Earlier messages in this session are not shown.';
+    const label = loading ? 'Loading earlier messages…' : err ? 'Try again' : 'Load earlier';
+    return `<div class="chat-earlier-row${err ? ' is-error' : ''}${loading ? ' is-loading' : ''}" data-dp-key="view:earlier" role="group" aria-label="Earlier messages"><span class="chat-earlier-note">${S.esc(note)}</span><button type="button" class="chat-earlier-btn" data-load-earlier="${S.esc(tid)}"${loading ? ' disabled aria-busy="true"' : ''}>${S.esc(label)}</button></div>`;
+  }
+
+  // The first message in view below the "Load earlier" row, and where it sits in the pane.
+  function captureStreamScrollAnchor(streamEl) {
+    if (!streamEl || !streamEl.children) return null;
+    const paneTop = streamEl.getBoundingClientRect().top;
+    for (const child of Array.from(streamEl.children)) {
+      const key = child.getAttribute?.('data-dp-key') || '';
+      if (!key || key === 'view:earlier') continue;
+      const r = child.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > paneTop + 1) return { key, offset: r.top - paneTop };
+    }
+    return null;
+  }
+
+  function restoreStreamScrollAnchor(streamEl, anchor) {
+    if (!streamEl || !anchor?.key) return false;
+    const el = Array.from(streamEl.children || []).find((c) => c.getAttribute?.('data-dp-key') === anchor.key);
+    if (!el) return false;
+    const delta = el.getBoundingClientRect().top - streamEl.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(delta) >= 1) streamEl.scrollTop += delta;
+    return true;
+  }
+
   function renderSingleStreamPane({ pane = 'left', streamEl, meta, forceScroll = false, isFocusedPane = true, splitActive = false }) {
     if (!streamEl || !meta) return;
     const paneState = getSplitPaneState(pane);
@@ -5019,6 +5062,12 @@
     }
     const prevScrollTop = streamEl.scrollTop;
     const wasNearBottom = getChatStreamDistFromBottom(streamEl) <= CHAT_JUMP_BOTTOM_THRESHOLD_PX;
+    // Earlier pages arrived (or their row changed): keep the message the owner was reading where it was.
+    const earlierVersion = Number(threadDetail?.earlierHistory?.version || 0);
+    const earlierChanged =
+      paneTid === paneState.lastRenderedThreadId && earlierVersion !== Number(paneState.lastEarlierVersion || 0);
+    const earlierScrollAnchor = earlierChanged && !wasNearBottom ? captureStreamScrollAnchor(streamEl) : null;
+    paneState.lastEarlierVersion = earlierVersion;
     const isSyncingThread =
       S.connMode === 'cloud' &&
       paneTid &&
@@ -5221,6 +5270,16 @@
         usedStreamKeys.add(uniq);
         return uniq;
       };
+      if (
+        !threadDetail?.isHistoricalWindow &&
+        threadDetail?.hasEarlier &&
+        Number(threadDetail?.historyStartOffset || 0) > 0 &&
+        paneTid
+      ) {
+        const earlierHtml = renderEarlierHistoryRowHtml(paneTid, threadDetail.earlierHistory || null);
+        usedStreamKeys.add('view:earlier');
+        streamSpecs.push({ key: 'view:earlier', sig: earlierHtml, html: earlierHtml, stepSpecs: null });
+      }
       messages.forEach((m, msgIdx) => {
         const isUser = m.role === 'user';
         const isLastTurn =
@@ -5719,6 +5778,8 @@
         if (forceScroll || threadSwitched || initialHydration || wasNearBottom) {
           paneState.hasUnseenOffscreenStream = false;
           streamEl.scrollTop = streamEl.scrollHeight;
+        } else if (earlierScrollAnchor && restoreStreamScrollAnchor(streamEl, earlierScrollAnchor)) {
+          // Earlier messages went in above: nothing new below, so no "Jump to latest".
         } else {
           streamEl.scrollTop = prevScrollTop;
           if (messages.length > paneState.lastRenderedMsgCount || isThreadActivelyWorking) {
@@ -7862,6 +7923,17 @@
       ev.preventDefault();
       ev.stopPropagation();
       openMermaidLightbox(blockEl, mmdStage);
+    });
+    // "Load earlier" at the top of a session (transport.js loadEarlierThreadHistory). Synchronous: the load runs
+    // on its own and redraws the pane when the page arrives.
+    document.addEventListener('click', (ev) => {
+      const earlierBtn = ev.target?.closest?.('[data-load-earlier]');
+      if (!earlierBtn || S.isPinLocked?.()) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (earlierBtn.disabled) return;
+      const tid = String(earlierBtn.getAttribute('data-load-earlier') || '').trim();
+      if (tid) S.loadEarlierThreadHistory?.(tid)?.catch?.(() => {});
     });
     document.addEventListener('click', (ev) => {
       if (S.isPinLocked?.()) return;
