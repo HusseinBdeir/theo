@@ -4512,6 +4512,18 @@
     return ids;
   }
 
+  // A page's messages as kept here: never editable, each with the byte it starts at (`pageOffset`, -1 unknown).
+  function keepEarlierPageMessages(page, knownIds) {
+    const offs = Array.isArray(page?.messageOffsets) ? page.messageOffsets : [];
+    const out = [];
+    (page?.messages || []).forEach((m, idx) => {
+      if (!m || earlierMessageIds(m).some((id) => knownIds.has(id))) return;
+      const off = Number(offs[idx]);
+      out.push({ ...m, editable: false, earlierPage: true, pageOffset: Number.isFinite(off) && off >= 0 ? off : -1 });
+    });
+    return out;
+  }
+
   function noteEarlierHistoryChanged(threadId, st) {
     if (st) st.version = Number(st.version || 0) + 1;
     if (st && !earlierThreadHistoryById.has(threadId)) {
@@ -4582,11 +4594,14 @@
     const baseStart = Math.max(0, Number(base.historyStartOffset || 0) || 0);
     let st = earlierThreadHistoryById.get(tid) || null;
     if (st?.loading) return false;
-    const before = st && st.messages.length ? Number(st.startOffset || 0) : baseStart;
-    if (!(before > 0) || !(base.hasEarlier || (st && st.hasEarlier))) return false;
+    // `walked`: a page came back, so the walk goes on from where it reached (even when that page held only
+    // messages already shown); before that it starts at the live view's first byte.
+    const before = st?.walked ? Number(st.startOffset || 0) : baseStart;
+    if (!(before > 0) || !(st?.walked ? st.hasEarlier : base.hasEarlier)) return false;
     if (!st) {
-      st = { messages: [], startOffset: before, endOffset: baseStart, hasEarlier: true, loading: false, error: '', version: 0 };
-    } else if (!st.messages.length) {
+      st = { messages: [], startOffset: before, endOffset: baseStart, hasEarlier: true, walked: false, loading: false, error: '', version: 0 };
+    } else if (!st.walked) {
+      st.startOffset = before;
       st.endOffset = before;
     }
     st.loading = true;
@@ -4603,14 +4618,13 @@
       return false;
     }
     const known = new Set([...st.messages, ...(base.messages || [])].flatMap(earlierMessageIds));
-    const fresh = page.messages
-      .filter((m) => m && !earlierMessageIds(m).some((id) => known.has(id)))
-      .map((m) => ({ ...m, editable: false, earlierPage: true }));
+    const fresh = keepEarlierPageMessages(page, known);
     st.messages = [...fresh, ...st.messages];
     const nextStart = Math.max(0, Number(page.historyStartOffset || 0) || 0);
     // A page that moved no further back ends the walk (never a loop of empty pages).
     st.hasEarlier = Boolean(page.hasEarlier && nextStart > 0 && nextStart < before);
     st.startOffset = st.hasEarlier ? nextStart : 0;
+    st.walked = true;
     noteEarlierHistoryChanged(tid, st);
     return true;
   }
@@ -4627,16 +4641,15 @@
       return;
     }
     const known = new Set(st.messages.flatMap(earlierMessageIds));
-    const fresh = page.messages
-      .filter((m) => m && !earlierMessageIds(m).some((id) => known.has(id)))
-      .map((m) => ({ ...m, editable: false, earlierPage: true }));
+    const fresh = keepEarlierPageMessages(page, known);
     st.messages = [...st.messages, ...fresh];
     st.endOffset = beforeOffset;
     noteEarlierHistoryChanged(tid, st);
   }
 
-  // The view a pane draws: earlier pages joined in front of the live view, memoised on (view object, pages version)
-  // so a render never builds a new array when nothing changed.
+  // The view a pane draws: earlier pages joined in front of the live view. Built fresh on every call, because the
+  // page changes the live view in place (a sent prompt, the live reply, an edit's cut); only the filtered page list
+  // is reused while the live view's messages and the pages are unchanged.
   function getThreadViewWithEarlierHistory(threadId, base) {
     const tid = String(threadId || '');
     if (!base || typeof base !== 'object' || base.isHistoricalWindow) return base;
@@ -4644,31 +4657,46 @@
     if (!st) return base;
     const baseMsgs = Array.isArray(base.messages) ? base.messages : [];
     const baseStart = Math.max(0, Number(base.historyStartOffset || 0) || 0);
+    const endOffset = Number(st.endOffset || 0);
     if (baseMsgs.length && (!base.hasEarlier || !(baseStart > 0))) {
       // The live view reaches the session's start again: the pages are not needed.
       earlierThreadHistoryById.delete(tid);
       return base;
     }
-    if (st.memo && st.memo.base === base && st.memo.version === st.version) return st.memo.view;
-    if (baseStart > Number(st.endOffset || 0) && st.messages.length && st.gapFilling !== baseStart) {
-      fillEarlierHistoryGap(tid, st, Number(st.endOffset || 0), baseStart, base.provider || '').catch(() => {});
+    if (st.walked && baseStart > endOffset && st.gapFilling !== baseStart) {
+      fillEarlierHistoryGap(tid, st, endOffset, baseStart, base.provider || '').catch(() => {});
     }
-    const baseIds = new Set(baseMsgs.flatMap(earlierMessageIds));
-    const earlierMsgs = st.messages.filter((m) => !earlierMessageIds(m).some((id) => baseIds.has(id)));
-    const view = {
+    // Page messages before the live view's first byte (a live view that now starts earlier covers the rest; a
+    // rewritten tail never shows twice), and never one the live view holds.
+    const baseSig = `${baseStart}|${baseMsgs.length}|${baseMsgs[0]?.id || ''}|${baseMsgs[baseMsgs.length - 1]?.id || ''}`;
+    let earlierMsgs = st.filtered && st.filtered.arr === baseMsgs && st.filtered.sig === baseSig && st.filtered.version === st.version
+      ? st.filtered.list
+      : null;
+    if (!earlierMsgs) {
+      const baseIds = new Set(baseMsgs.flatMap(earlierMessageIds));
+      earlierMsgs = st.messages.filter((m) => {
+        const off = Number(m.pageOffset);
+        if (Number.isFinite(off) && off >= 0 && off >= baseStart) return false;
+        return !earlierMessageIds(m).some((id) => baseIds.has(id));
+      });
+      st.filtered = { arr: baseMsgs, sig: baseSig, version: st.version, list: earlierMsgs };
+    }
+    // While a gap between the pages and the live view is being filled, the row stays up in its loading state so the
+    // hole is never shown unmarked.
+    const gapFilling = Number(st.gapFilling || 0) > 0;
+    const walkStart = st.walked ? Number(st.startOffset || 0) : baseStart;
+    return {
       ...base,
       messages: earlierMsgs.length ? [...earlierMsgs, ...baseMsgs] : baseMsgs,
-      hasEarlier: Boolean(st.messages.length ? st.hasEarlier : base.hasEarlier),
-      historyStartOffset: st.messages.length ? Number(st.startOffset || 0) : baseStart,
+      hasEarlier: Boolean((st.walked ? st.hasEarlier : base.hasEarlier) || gapFilling),
+      historyStartOffset: walkStart > 0 ? walkStart : gapFilling ? Number(st.gapFilling) : 0,
       earlierHistory: {
-        loading: Boolean(st.loading),
+        loading: Boolean(st.loading || gapFilling),
         error: String(st.error || ''),
         loadedCount: earlierMsgs.length,
         version: Number(st.version || 0)
       }
     };
-    st.memo = { base, version: st.version, view };
-    return view;
   }
 
   let transcriptSearchState = {

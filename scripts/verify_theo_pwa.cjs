@@ -38063,6 +38063,7 @@ async function main() {
       const tailA95 = { id: sid95, provider: 'claude', title: 'Long95', status: 'completed', hasEarlier: true, historyStartOffset: 5000, messages: lateMsgs95 };
       const page1_95 = {
         id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, hasEarlier: true, historyStartOffset: 1200,
+        messageOffsets: [1200, 2000, 3000, 4000],
         messages: [
           { id: 'u95-early-0', role: 'user', createdAt: at95(90), text: 'Early prompt 0', editable: true },
           { id: 'a95-early-0', role: 'assistant', createdAt: at95(89), text: longText95(100) },
@@ -38072,6 +38073,7 @@ async function main() {
       };
       const page2_95 = {
         id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true,
+        messageOffsets: [100, 600],
         messages: [
           { id: 'u95-first', role: 'user', createdAt: at95(120), text: 'Context: [Plan: Bazooka client page insights]\n\ncommence phase 8' },
           { id: 'a95-first', role: 'assistant', createdAt: at95(119), text: 'Phase 8 started.' }
@@ -38079,7 +38081,7 @@ async function main() {
       };
       // The live view after its start moved on: the first late turn fell out of it (start 5000 -> 6000).
       const tailB95 = { ...tailA95, historyStartOffset: 6000, messages: lateMsgs95.slice(2) };
-      const gap95 = { id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, fromByteOffset: 5000, messages: lateMsgs95.slice(0, 2) };
+      const gap95 = { id: sid95, provider: 'claude', earlierPage: true, isHistoricalWindow: true, fromByteOffset: 5000, messageOffsets: [5000, 5500], messages: lateMsgs95.slice(0, 2) };
       let tail95 = tailA95;
       let failPages95 = false;
       const req95 = [];
@@ -38197,6 +38199,24 @@ async function main() {
         assert.ok(!p1_95.editEarly && p1_95.editLate, `#95 an earlier prompt is not editable, a live one is: ${JSON.stringify(p1_95)}`);
         assert.ok(/4 earlier messages loaded/.test(p1_95.note) && p1_95.btnText === 'Load earlier', `#95 the row counts what it loaded: ${p1_95.note}`);
         assert.ok(!p1_95.cachedIds.some((id) => String(id).startsWith('u95-early')), '#95 pages never reach the thread cache');
+        // The page changes the live view in place (a sent prompt goes into the cached thread's messages): with pages
+        // joined it shows at once, not at the next refresh.
+        await evalJs(`(() => {
+          const t = window.__theoTestWs.getThreadsCache()[${JSON.stringify(sid95)}];
+          t.messages.push({ id: 'opt95', role: 'user', text: 'Sent while earlier pages show', optimistic: true, optimisticAt: Date.now(), createdAt: new Date().toISOString() });
+          window.__theoTestWs.renderChatView(false);
+          return true;
+        })()`);
+        assert.ok(
+          await waitFor95(`Boolean(document.querySelector('#chat-stream [data-turn-anchor="opt95"]'))`, 1500),
+          '#95 a message added to the live view in place shows with pages joined'
+        );
+        await evalJs(`(() => {
+          const t = window.__theoTestWs.getThreadsCache()[${JSON.stringify(sid95)}];
+          t.messages = t.messages.filter((m) => m.id !== 'opt95');
+          window.__theoTestWs.renderChatView(false);
+          return true;
+        })()`);
 
         // The last page: the session's first prompt shows and the row goes.
         await evalJs(`document.querySelector('#chat-stream [data-load-earlier]').click(); true`);
@@ -38219,6 +38239,19 @@ async function main() {
           '#95 the whole session in order after the gap fill'
         );
         assert.deepStrictEqual(req95.slice(2), [{ before: 6000, from: 5000 }], `#95 one gap fill from the old start to the new: ${JSON.stringify(req95)}`);
+
+        // The full live view comes back (its start moves back to 5000, as after a cut-down cloud copy): the page
+        // messages it covers step aside by their byte, nothing shows twice and no page is asked for.
+        tail95 = tailA95;
+        await evalJs(`window.__theoTestWs.fetchThreadDetail(${JSON.stringify(sid95)}, 'claude').then(() => true)`);
+        await new Promise((r) => setTimeout(r, 200));
+        const backIds95 = await evalJs(`Array.from(document.querySelectorAll('#chat-stream [data-turn-anchor]')).map((e) => e.getAttribute('data-turn-anchor'))`);
+        assert.deepStrictEqual(
+          backIds95,
+          ['u95-first', 'a95-first', 'u95-early-0', 'a95-early-0', 'u95-early-1', 'a95-early-1', ...lateMsgs95.map((m) => m.id)],
+          `#95 a live view starting earlier again shows the whole session once: ${JSON.stringify(backIds95)}`
+        );
+        assert.strictEqual(req95.length, 3, `#95 no page asked for when the live view moves back: ${JSON.stringify(req95)}`);
 
         // A page that fails: the row says so and offers Try again; nothing else changes.
         tail95 = tailA95;
