@@ -38719,6 +38719,7 @@ async function main() {
             poolTags: lp ? lp.querySelectorAll('.lp-opus-pool-tag').length : -1,
             opusChipText: lp ? [...lp.querySelectorAll('.lp-opus-chip[data-opus-route]')].map(txt) : [],
             recentShown: lp ? [...lp.querySelectorAll('.lp-recent-chip')].filter(shown).length : -1,
+            recentRendered: lp ? lp.querySelectorAll('.lp-recent-chip').length : -1,
             titleCount: document.querySelectorAll('[title]').length
           };
         })()`);
@@ -38823,13 +38824,13 @@ async function main() {
         const one97 = await look97();
         assert.strictEqual(one97.provRows, 0, `#97 one provider: no provider row: ${JSON.stringify(one97)}`);
         assert.strictEqual(one97.headerCountShown && one97.headerCount === '3', true, `#97 one provider: the SESSIONS header shows the total: ${JSON.stringify(one97)}`);
-        assert.strictEqual(one97.recentShown, 0, `#97 one provider: the full list still hides the recent row: ${JSON.stringify(one97)}`);
+        assert.ok(one97.recentShown === 0 && one97.recentRendered >= 1, `#97 one provider: the full list still hides the (rendered) recent row: ${JSON.stringify(one97)}`);
         // A provider saved while both had sessions: with the provider row hidden that provider is every session, so
         // the list is not narrowed and the new tab still drops its recent row (red-team v155.45.0 Low).
         assert.strictEqual(await seed97('claudeOnly', { sidebarProvider: 'claude' }), true, '#97 Claude-only seed with a saved provider must render');
         const saved97 = await look97();
         assert.strictEqual(saved97.provRows, 0, `#97 saved provider: no provider row: ${JSON.stringify(saved97)}`);
-        assert.strictEqual(saved97.recentShown, 0, `#97 a saved provider behind a hidden row does not narrow the list: ${JSON.stringify(saved97)}`);
+        assert.ok(saved97.recentShown === 0 && saved97.recentRendered >= 1, `#97 a saved provider behind a hidden row does not narrow the list (recent row rendered, hidden): ${JSON.stringify(saved97)}`);
         console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row and no launcher row, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
       } finally {
         srv.mockStatePayload = prevMock97;
