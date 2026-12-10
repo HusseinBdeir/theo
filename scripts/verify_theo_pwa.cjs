@@ -38846,7 +38846,7 @@ async function main() {
       }
     }
 
-    // Adversarial #97: an answer the PC could not deliver opens its card again (owner 2026-12-10: "i already answered
+    // Adversarial #98: an answer the PC could not deliver opens its card again (owner 2026-12-10: "i already answered
     // on the phone so why is it still showing?"). The PC answers `resolved: false` when no run waits for the question
     // and no window took it (the run had stopped in a service restart, VS Code was closed); the phone showed
     // "Answered" anyway, rolling back only dialogs and Authenticator codes. Now every card: the pick stays on the
@@ -38854,27 +38854,27 @@ async function main() {
     // refusal shows its own words, an answer the PC took stays answered, and an answer that went to the queue or that
     // another PC holds is never taken back.
     {
-      const prevState97 = srv.mockStatePayload;
-      const prevThreadHandler97 = srv.mockThreadHandler;
-      const now97 = Date.now();
-      const titles97 = {
-        'd97-lost': 'Weekly report layout',
-        'd97-queue': 'Monthly digest layout',
-        'd97-dup': 'Payroll summary layout',
-        'd97-fwd': 'Fleet log layout',
-        'd97-outbox': 'Diesel sheet layout',
-        'd97-skip': 'Stock count layout',
-        'd97-race': 'Cash book layout',
-        'd97-gone': 'Supplier list layout',
-        'd97-tool': 'Build folder cleanup',
-        'd97-merge': 'Bank feed layout',
-        'd97-old': 'Asset register layout'
+      const prevState98 = srv.mockStatePayload;
+      const prevThreadHandler98 = srv.mockThreadHandler;
+      const now98 = Date.now();
+      const titles98 = {
+        'd98-lost': 'Weekly report layout',
+        'd98-queue': 'Monthly digest layout',
+        'd98-dup': 'Payroll summary layout',
+        'd98-fwd': 'Fleet log layout',
+        'd98-outbox': 'Diesel sheet layout',
+        'd98-skip': 'Stock count layout',
+        'd98-race': 'Cash book layout',
+        'd98-gone': 'Supplier list layout',
+        'd98-tool': 'Build folder cleanup',
+        'd98-merge': 'Bank feed layout',
+        'd98-old': 'Asset register layout'
       };
-      const q97 = Object.fromEntries(
-        Object.keys(titles97).map((sid) => [
+      const q98 = Object.fromEntries(
+        Object.keys(titles98).map((sid) => [
           sid,
           {
-            question: `Which layout should the ${titles97[sid].replace(/ layout$/, '').toLowerCase()} use?`,
+            question: `Which layout should the ${titles98[sid].replace(/ layout$/, '').toLowerCase()} use?`,
             header: 'Layout',
             codePreview: '',
             description: '',
@@ -38889,10 +38889,10 @@ async function main() {
         ])
       );
       // A Claude tool permission: "No" is its deny (id `deny`), as the ✕ Deny button is.
-      q97['d97-tool'] = {
-        question: 'Allow Bash: rm -rf build/tmp-97',
+      q98['d98-tool'] = {
+        question: 'Allow Bash: rm -rf build/tmp-98',
         header: 'Bash',
-        codePreview: 'rm -rf build/tmp-97',
+        codePreview: 'rm -rf build/tmp-98',
         description: '',
         isToolPermission: true,
         writeInPlaceholder: '',
@@ -38902,7 +38902,7 @@ async function main() {
           { id: 'deny', text: 'No', description: '', isRecommended: false }
         ]
       };
-      const approval97 = (sid, title = titles97[sid], q = q97[sid]) => ({
+      const approval98 = (sid, title = titles98[sid], q = q98[sid]) => ({
         id: `perm-${sid}`,
         approvalId: `perm-${sid}`,
         provider: 'claude',
@@ -38919,16 +38919,16 @@ async function main() {
         inputs: {},
         suggestions: [],
         kind: 'question',
-        createdAt: now97 - 60000
+        createdAt: now98 - 60000
       });
       // The PC's state. `gone`: that session's question is no longer there (answered on the PC, or its run ended).
       // `extra`: approvals of a session nobody answered here, so a frame that carries them is told apart.
-      const state97 = ({ gone = '', extra = [] } = {}) => ({
+      const state98 = ({ gone = '', extra = [] } = {}) => ({
         ok: true,
         groups: [],
-        rows: Object.keys(titles97).map((sid, i) => ({
+        rows: Object.keys(titles98).map((sid, i) => ({
           id: sid,
-          title: titles97[sid],
+          title: titles98[sid],
           provider: 'claude',
           folder: 'bhfirms/theo',
           model: 'Opus 5.5',
@@ -38936,48 +38936,48 @@ async function main() {
           dot: sid === gone ? 'idle' : 'waiting',
           open: true,
           unread: false,
-          at: now97 - 60000 - i * 1000,
+          at: now98 - 60000 - i * 1000,
           pendingQuestion:
             sid === gone
               ? null
               : {
-                  questionText: q97[sid].question,
-                  options: q97[sid].options.map((o) => o.text),
-                  questions: [q97[sid]],
+                  questionText: q98[sid].question,
+                  options: q98[sid].options.map((o) => o.text),
+                  questions: [q98[sid]],
                   approvalId: `perm-${sid}`,
-                  isToolPermission: Boolean(q97[sid].isToolPermission),
+                  isToolPermission: Boolean(q98[sid].isToolPermission),
                   stepIndex: 3
                 }
         })),
         approvals: [
-          ...Object.keys(titles97)
+          ...Object.keys(titles98)
             .filter((sid) => sid !== gone)
-            .map((sid) => approval97(sid)),
-          ...extra.map((sid) => approval97(sid, `Other ${sid}`, { ...q97['d97-lost'], question: `Other question ${sid}?` }))
+            .map((sid) => approval98(sid)),
+          ...extra.map((sid) => approval98(sid, `Other ${sid}`, { ...q98['d98-lost'], question: `Other question ${sid}?` }))
         ],
         providers: {
           antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
           claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 4.6'] }
         }
       });
-      srv.mockStatePayload = state97();
-      const thrMap97 = Object.fromEntries(
-        Object.keys(titles97).map((sid) => [
+      srv.mockStatePayload = state98();
+      const thrMap98 = Object.fromEntries(
+        Object.keys(titles98).map((sid) => [
           sid,
           {
             id: sid,
             provider: 'claude',
-            title: titles97[sid],
+            title: titles98[sid],
             model: 'Opus 5.5',
             messages: [
-              { id: `u-${sid}`, role: 'user', text: titles97[sid], toolCalls: [] },
+              { id: `u-${sid}`, role: 'user', text: titles98[sid], toolCalls: [] },
               { id: `a-${sid}`, role: 'assistant', text: 'Two layouts fit.', toolCalls: [] }
             ]
           }
         ])
       );
-      srv.mockThreadHandler = (sp) => thrMap97[sp.get('id')] || null;
-      const waitCond97 = async (expr, label, timeoutMs = 5000) => {
+      srv.mockThreadHandler = (sp) => thrMap98[sp.get('id')] || null;
+      const waitCond98 = async (expr, label, timeoutMs = 5000) => {
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
           if (await evalJs(expr)) return true;
@@ -38987,74 +38987,74 @@ async function main() {
           cards: Array.from(document.querySelectorAll('[data-q-card]')).map((c) => (c.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 140)),
           toasts: (document.getElementById('toast-stack')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 400)
         })`).catch(() => null);
-        throw new Error(`Adversarial #97 timeout: ${label} ${JSON.stringify(diag)}`);
+        throw new Error(`Adversarial #98 timeout: ${label} ${JSON.stringify(diag)}`);
       };
       // The visible cards for a session's question, with what each offers.
-      const cards97 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]'))
-        .filter((c) => (c.textContent || '').includes(${JSON.stringify(q97[sid].question)}) && c.getClientRects().length > 0)
+      const cards98 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]'))
+        .filter((c) => (c.textContent || '').includes(${JSON.stringify(q98[sid].question)}) && c.getClientRects().length > 0)
         .map((c) => ({
           submit: (c.querySelector('[data-q-submit]')?.textContent || '').trim(),
           picked: Array.from(c.querySelectorAll('[data-q-opt-toggle].is-selected')).map((b) => (b.textContent || '').replace(/\\s+/g, ' ').trim())
         }))`;
-      const openCard97 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes(${JSON.stringify(q97[sid].question)}) && c.getClientRects().length > 0 && c.querySelector('[data-q-submit]'))`;
-      const pick97 = (sid, optText) => `(() => {
-        const opt = Array.from(${openCard97(sid)}?.querySelectorAll('[data-q-opt-toggle]') || []).find((b) => (b.textContent || '').includes(${JSON.stringify(optText)}));
+      const openCard98 = (sid) => `Array.from(document.querySelectorAll('[data-q-card]')).find((c) => (c.textContent || '').includes(${JSON.stringify(q98[sid].question)}) && c.getClientRects().length > 0 && c.querySelector('[data-q-submit]'))`;
+      const pick98 = (sid, optText) => `(() => {
+        const opt = Array.from(${openCard98(sid)}?.querySelectorAll('[data-q-opt-toggle]') || []).find((b) => (b.textContent || '').includes(${JSON.stringify(optText)}));
         if (opt && !opt.classList.contains('is-selected')) opt.click();
         return Boolean(opt);
       })()`;
-      const submit97 = (sid) => `(() => { const b = ${openCard97(sid)}?.querySelector('[data-q-submit]'); b?.click(); return Boolean(b); })()`;
-      const setRes97 = (res) => evalJs(`(() => { window.__theoLastQuarantinedCmd = null; window.__THEO_TEST_QUARANTINE_RES = ${JSON.stringify(res)}; return true; })()`);
-      const ledger97 = `JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}')`;
-      const userTexts97 = (sid) => `(JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').threads?.[${JSON.stringify(sid)}]?.messages || []).filter((m) => m && m.role === 'user').map((m) => m.text)`;
-      const toastHas97 = (text) => `(document.getElementById('toast-stack')?.textContent || '').includes(${JSON.stringify(text)})`;
-      const answerTaken97 = async (sid, label) => {
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, `${label}: answer dispatched`);
+      const submit98 = (sid) => `(() => { const b = ${openCard98(sid)}?.querySelector('[data-q-submit]'); b?.click(); return Boolean(b); })()`;
+      const setRes98 = (res) => evalJs(`(() => { window.__theoLastQuarantinedCmd = null; window.__THEO_TEST_QUARANTINE_RES = ${JSON.stringify(res)}; return true; })()`);
+      const ledger98 = `JSON.parse(localStorage.getItem('theo_remote_answered_questions_v1') || '{}')`;
+      const userTexts98 = (sid) => `(JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').threads?.[${JSON.stringify(sid)}]?.messages || []).filter((m) => m && m.role === 'user').map((m) => m.text)`;
+      const toastHas98 = (text) => `(document.getElementById('toast-stack')?.textContent || '').includes(${JSON.stringify(text)})`;
+      const answerTaken98 = async (sid, label) => {
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, `${label}: answer dispatched`);
         await new Promise((r) => setTimeout(r, 350));
-        assert.ok(await evalJs(`${cards97(sid)}.every((c) => !c.submit)`), `#97 ${label}: the card stays answered`);
+        assert.ok(await evalJs(`${cards98(sid)}.every((c) => !c.submit)`), `#98 ${label}: the card stays answered`);
         assert.ok(
-          await evalJs(`Object.keys(${ledger97}).some((k) => k.includes(${JSON.stringify(sid)}))`),
-          `#97 ${label}: the answered mark stays`
+          await evalJs(`Object.keys(${ledger98}).some((k) => k.includes(${JSON.stringify(sid)}))`),
+          `#98 ${label}: the answered mark stays`
         );
       };
-      const open97 = async (sid, label) => {
+      const open98 = async (sid, label) => {
         await evalJs(`(() => {
           const el = document.querySelector('.ide-tree-row[data-ide-open-session=${JSON.stringify(sid)}]') ||
             document.querySelector('[data-editor-tab-id=${JSON.stringify(sid)}]');
           el?.click();
           return Boolean(el);
         })()`);
-        await waitCond97(`${cards97(sid)}.some((c) => c.submit)`, label);
+        await waitCond98(`${cards98(sid)}.some((c) => c.submit)`, label);
       };
-      const skip97 = (sid) => `(() => { const b = ${openCard97(sid)}?.querySelector('[data-q-skip]'); b?.click(); return Boolean(b); })()`;
+      const skip98 = (sid) => `(() => { const b = ${openCard98(sid)}?.querySelector('[data-q-skip]'); b?.click(); return Boolean(b); })()`;
       // An answer whose reply the check holds back, so a PC frame can come in while it is out.
-      const holdRes97 = () =>
+      const holdRes98 = () =>
         evalJs(`(() => {
           window.__theoLastQuarantinedCmd = null;
-          window.__t97Release = null;
-          window.__THEO_TEST_QUARANTINE_RES = () => new Promise((resolve) => { window.__t97Release = resolve; });
+          window.__t98Release = null;
+          window.__THEO_TEST_QUARANTINE_RES = () => new Promise((resolve) => { window.__t98Release = resolve; });
           return true;
         })()`);
-      const releaseRes97 = (res) =>
+      const releaseRes98 = (res) =>
         evalJs(`(() => {
-          const release = window.__t97Release;
-          window.__t97Release = null;
+          const release = window.__t98Release;
+          window.__t98Release = null;
           window.__THEO_TEST_QUARANTINE_RES = null;
           release?.(${JSON.stringify(res)});
           return Boolean(release);
         })()`);
       // A PC frame (the mock bridge's state, fetched by a forced sync), told apart by an approval only it carries.
-      const frame97 = async (opts, marker, label) => {
-        srv.mockStatePayload = state97(opts);
+      const frame98 = async (opts, marker, label) => {
+        srv.mockStatePayload = state98(opts);
         const deadline = Date.now() + 6000;
         while (Date.now() < deadline) {
           await evalJs(`window.__theoTestWs.syncData({ force: true })`).catch(() => {});
           if (await evalJs(`(window.__theoTestWs.getState()?.approvals || []).some((a) => a && a.approvalId === ${JSON.stringify(marker)})`)) return;
           await new Promise((r) => setTimeout(r, 100));
         }
-        throw new Error(`Adversarial #97 timeout: ${label}`);
+        throw new Error(`Adversarial #98 timeout: ${label}`);
       };
-      const mockFetch97 = (on) => evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = ${on ? 'true' : 'false'}; return true; })()`);
-      const notTaken97 = (sid, skipped = false) => ({
+      const mockFetch98 = (on) => evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = ${on ? 'true' : 'false'}; return true; })()`);
+      const notTaken98 = (sid, skipped = false) => ({
         ok: true,
         mode: 'local_ws',
         out: { ok: true, resolved: false, provider: 'claude', sessionId: sid, skipped, result: null }
@@ -39070,256 +39070,256 @@ async function main() {
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
             activeTab: 'chat',
             composerMode: 'reply',
-            selectedThreadId: 'd97-lost',
-            openEditorTabs: ${JSON.stringify(Object.keys(titles97))},
+            selectedThreadId: 'd98-lost',
+            openEditorTabs: ${JSON.stringify(Object.keys(titles98))},
             theme: 'dark',
             themeUserSet: true
           }));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
-        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap97)})`);
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap98)})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
-        await waitCond97(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await waitCond98(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
         await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'weekly report card');
+        await waitCond98(`${cards98('d98-lost')}.some((c) => c.submit)`, 'weekly report card');
 
         // 1. The PC's reply from the incident (theo-hub remote.js answerQuestion): reached over the live link, not taken.
         //    No fetch from the mock PC meanwhile, so only the rollback itself can bring the question back.
-        await setRes97(notTaken97('d97-lost'));
-        await mockFetch97(false);
-        assert.ok(await evalJs(pick97('d97-lost', 'Compact table')), '#97 Compact table option found');
-        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'lost answer dispatched');
-        const cmd97 = await evalJs(`window.__theoLastQuarantinedCmd`);
+        await setRes98(notTaken98('d98-lost'));
+        await mockFetch98(false);
+        assert.ok(await evalJs(pick98('d98-lost', 'Compact table')), '#98 Compact table option found');
+        assert.ok(await evalJs(submit98('d98-lost')), '#98 Submit found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'lost answer dispatched');
+        const cmd98 = await evalJs(`window.__theoLastQuarantinedCmd`);
         assert.deepStrictEqual(
-          [cmd97.approvalId, cmd97.sessionId, cmd97.selectedTexts, cmd97.skipped, Boolean(cmd97.isDialog)],
-          ['perm-d97-lost', 'd97-lost', ['Compact table'], false, false],
-          JSON.stringify(cmd97)
+          [cmd98.approvalId, cmd98.sessionId, cmd98.selectedTexts, cmd98.skipped, Boolean(cmd98.isDialog)],
+          ['perm-d98-lost', 'd98-lost', ['Compact table'], false, false],
+          JSON.stringify(cmd98)
         );
-        await waitCond97(
-          toastHas97('The PC says your answer did not reach the session. The question is open again'),
+        await waitCond98(
+          toastHas98('The PC says your answer did not reach the session. The question is open again'),
           'not-delivered toast'
         );
-        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'lost answer: the card opens again');
-        const reopened97 = await evalJs(cards97('d97-lost'));
+        await waitCond98(`${cards98('d98-lost')}.some((c) => c.submit)`, 'lost answer: the card opens again');
+        const reopened98 = await evalJs(cards98('d98-lost'));
         assert.ok(
-          reopened97.filter((c) => c.submit).every((c) => c.picked.length === 1 && c.picked[0].includes('Compact table')),
-          `#97 the pick stays on the reopened card: ${JSON.stringify(reopened97)}`
+          reopened98.filter((c) => c.submit).every((c) => c.picked.length === 1 && c.picked[0].includes('Compact table')),
+          `#98 the pick stays on the reopened card: ${JSON.stringify(reopened98)}`
         );
         assert.ok(
-          !(await evalJs(userTexts97('d97-lost'))).includes('Compact table'),
-          '#97 no stand-in "Compact table" message is left in the thread'
+          !(await evalJs(userTexts98('d98-lost'))).includes('Compact table'),
+          '#98 no stand-in "Compact table" message is left in the thread'
         );
         assert.ok(
-          !(await evalJs(`Object.keys(${ledger97}).some((k) => k.includes('d97-lost'))`)),
-          '#97 the answered mark is taken back'
+          !(await evalJs(`Object.keys(${ledger98}).some((k) => k.includes('d98-lost'))`)),
+          '#98 the answered mark is taken back'
         );
         assert.ok(
-          await evalJs(`(window.__theoTestWs?.getState?.()?.approvals || []).some((a) => a && a.approvalId === 'perm-d97-lost')`),
-          '#97 the question is back among the approvals'
+          await evalJs(`(window.__theoTestWs?.getState?.()?.approvals || []).some((a) => a && a.approvalId === 'perm-d98-lost')`),
+          '#98 the question is back among the approvals'
         );
         assert.ok(
-          await evalJs(`(window.__theoTestWs?.getState?.()?.rows || []).find((r) => r && r.id === 'd97-lost')?.pendingQuestion?.approvalId === 'perm-d97-lost'`),
-          '#97 the row waits on the question again'
+          await evalJs(`(window.__theoTestWs?.getState?.()?.rows || []).find((r) => r && r.id === 'd98-lost')?.pendingQuestion?.approvalId === 'perm-d98-lost'`),
+          '#98 the row waits on the question again'
         );
-        assert.ok(!(await evalJs(toastHas97('✓ Answered: Compact table'))), '#97 never says Answered for a lost answer');
-        await mockFetch97(true);
+        assert.ok(!(await evalJs(toastHas98('✓ Answered: Compact table'))), '#98 never says Answered for a lost answer');
+        await mockFetch98(true);
 
         // 2. A PC refusal (a dispatch that ended in the host's own failure) opens it again with the PC's words.
-        const refusal97 = 'Open this chat in Claude Desktop to answer this question.';
-        await setRes97({
+        const refusal98 = 'Open this chat in Claude Desktop to answer this question.';
+        await setRes98({
           ok: false,
           mode: 'local_ws',
-          error: refusal97,
+          error: refusal98,
           blocked: 'claude-desktop-scratch',
-          out: { ok: false, resolved: false, blocked: 'claude-desktop-scratch', error: refusal97 }
+          out: { ok: false, resolved: false, blocked: 'claude-desktop-scratch', error: refusal98 }
         });
-        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found again');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'refused answer dispatched');
-        await waitCond97(toastHas97(refusal97), 'refusal toast');
-        await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'refused answer: the card opens again');
+        assert.ok(await evalJs(submit98('d98-lost')), '#98 Submit found again');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'refused answer dispatched');
+        await waitCond98(toastHas98(refusal98), 'refusal toast');
+        await waitCond98(`${cards98('d98-lost')}.some((c) => c.submit)`, 'refused answer: the card opens again');
 
         // 3. Taken by the PC: answered for good.
-        await setRes97({
+        await setRes98({
           ok: true,
           mode: 'local_ws',
           out: {
             ok: true,
             resolved: true,
             provider: 'claude',
-            sessionId: 'd97-lost',
+            sessionId: 'd98-lost',
             skipped: false,
             result: { resolved: true, resolvedCount: 1, source: 'direct' }
           }
         });
-        assert.ok(await evalJs(submit97('d97-lost')), '#97 Submit found a third time');
-        await waitCond97(toastHas97('✓ Answered: Compact table'), 'answered toast');
-        await answerTaken97('d97-lost', 'taken');
+        assert.ok(await evalJs(submit98('d98-lost')), '#98 Submit found a third time');
+        await waitCond98(toastHas98('✓ Answered: Compact table'), 'answered toast');
+        await answerTaken98('d98-lost', 'taken');
 
         // 4. Gone to the cloud queue: the PC has not said yet, so nothing is taken back.
-        await open97('d97-queue', 'monthly digest card');
-        await setRes97({ ok: true, mode: 'cloud' });
-        assert.ok(await evalJs(pick97('d97-queue', 'Detailed cards')), '#97 Detailed cards option found');
-        assert.ok(await evalJs(submit97('d97-queue')), '#97 queue Submit found');
-        await answerTaken97('d97-queue', 'queued');
+        await open98('d98-queue', 'monthly digest card');
+        await setRes98({ ok: true, mode: 'cloud' });
+        assert.ok(await evalJs(pick98('d98-queue', 'Detailed cards')), '#98 Detailed cards option found');
+        assert.ok(await evalJs(submit98('d98-queue')), '#98 queue Submit found');
+        await answerTaken98('d98-queue', 'queued');
 
         // 5. A repeat another PC holds says nothing about delivery either.
-        await open97('d97-dup', 'payroll summary card');
-        await setRes97({
+        await open98('d98-dup', 'payroll summary card');
+        await setRes98({
           ok: true,
           mode: 'edge_ws',
           out: { ok: true, duplicate: true, claimedElsewhere: true, leaseUntil: Date.now() + 60000 }
         });
-        assert.ok(await evalJs(pick97('d97-dup', 'Compact table')), '#97 dup option found');
-        assert.ok(await evalJs(submit97('d97-dup')), '#97 dup Submit found');
-        await answerTaken97('d97-dup', 'held by another PC');
+        assert.ok(await evalJs(pick98('d98-dup', 'Compact table')), '#98 dup option found');
+        assert.ok(await evalJs(submit98('d98-dup')), '#98 dup Submit found');
+        await answerTaken98('d98-dup', 'held by another PC');
 
         // 6. Passed on by the PC to another PC's queue (theo-hub enqueueCommandToCloudDevice): not known yet.
-        await open97('d97-fwd', 'fleet log card');
-        await setRes97({
+        await open98('d98-fwd', 'fleet log card');
+        await setRes98({
           ok: true,
           mode: 'edge_ws',
-          out: { ok: true, queued: true, cmdId: 'cmd-97-fwd', targetDeviceId: 'pc-97-b', message: 'Dispatched to pc-97-b via Cloud Relay' }
+          out: { ok: true, queued: true, cmdId: 'cmd-98-fwd', targetDeviceId: 'pc-98-b', message: 'Dispatched to pc-98-b via Cloud Relay' }
         });
-        assert.ok(await evalJs(pick97('d97-fwd', 'Compact table')), '#97 fwd option found');
-        assert.ok(await evalJs(submit97('d97-fwd')), '#97 fwd Submit found');
-        await answerTaken97('d97-fwd', 'passed on to a queue');
+        assert.ok(await evalJs(pick98('d98-fwd', 'Compact table')), '#98 fwd option found');
+        assert.ok(await evalJs(submit98('d98-fwd')), '#98 fwd Submit found');
+        await answerTaken98('d98-fwd', 'passed on to a queue');
 
         // 7. Kept in this device's outbox: not known yet.
-        await open97('d97-outbox', 'diesel sheet card');
-        await setRes97({ ok: true, mode: 'queued' });
-        assert.ok(await evalJs(pick97('d97-outbox', 'Compact table')), '#97 outbox option found');
-        assert.ok(await evalJs(submit97('d97-outbox')), '#97 outbox Submit found');
-        await answerTaken97('d97-outbox', 'outbox');
+        await open98('d98-outbox', 'diesel sheet card');
+        await setRes98({ ok: true, mode: 'queued' });
+        assert.ok(await evalJs(pick98('d98-outbox', 'Compact table')), '#98 outbox option found');
+        assert.ok(await evalJs(submit98('d98-outbox')), '#98 outbox Submit found');
+        await answerTaken98('d98-outbox', 'outbox');
 
         // 8. Skip. A skip is never sent on as a message, so one for a question nothing waits for always reads
         //    `resolved: false`: it comes back only on an outright refusal, else a dead card could never be dismissed.
-        await open97('d97-skip', 'stock count card');
-        const skipRefusal97 = 'The PC did not find this question waiting. If it is still open there, answer it on the PC.';
-        await setRes97({ ok: true, mode: 'local_ws', out: { ok: true, resolved: false, refused: 'dialog-gone', error: skipRefusal97 } });
-        assert.ok(await evalJs(skip97('d97-skip')), '#97 Skip found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'refused skip dispatched');
-        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.skipped`), true, '#97 the skip goes out as a skip');
-        await waitCond97(toastHas97(skipRefusal97), 'refused skip toast');
-        await waitCond97(`${cards97('d97-skip')}.some((c) => c.submit)`, 'refused skip: the card opens again');
-        await setRes97(notTaken97('d97-skip', true));
-        assert.ok(await evalJs(skip97('d97-skip')), '#97 Skip found again');
-        await waitCond97(toastHas97('Skipped remote question'), 'dead skip toast');
-        await answerTaken97('d97-skip', 'skip of a question nothing waits for');
+        await open98('d98-skip', 'stock count card');
+        const skipRefusal98 = 'The PC did not find this question waiting. If it is still open there, answer it on the PC.';
+        await setRes98({ ok: true, mode: 'local_ws', out: { ok: true, resolved: false, refused: 'dialog-gone', error: skipRefusal98 } });
+        assert.ok(await evalJs(skip98('d98-skip')), '#98 Skip found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'refused skip dispatched');
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.skipped`), true, '#98 the skip goes out as a skip');
+        await waitCond98(toastHas98(skipRefusal98), 'refused skip toast');
+        await waitCond98(`${cards98('d98-skip')}.some((c) => c.submit)`, 'refused skip: the card opens again');
+        await setRes98(notTaken98('d98-skip', true));
+        assert.ok(await evalJs(skip98('d98-skip')), '#98 Skip found again');
+        await waitCond98(toastHas98('Skipped remote question'), 'dead skip toast');
+        await answerTaken98('d98-skip', 'skip of a question nothing waits for');
 
         // 9. A PC frame comes in while the answer is out (the override takes the question off it); the PC then turns
         //    the answer down. The question comes back from that frame: the frame's own other approvals stay, the
         //    question is listed once, and the row waits on it again. No fetch meanwhile, so the rollback alone does it.
-        await open97('d97-race', 'cash book card');
-        await holdRes97();
-        assert.ok(await evalJs(pick97('d97-race', 'Detailed cards')), '#97 race option found');
-        assert.ok(await evalJs(submit97('d97-race')), '#97 race Submit found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t97Release === 'function'`, 'race answer out');
-        assert.ok(await evalJs(`${cards97('d97-race')}.every((c) => !c.submit)`), '#97 race: answered while the answer is out');
-        await frame97({ extra: ['d97-other-a'] }, 'perm-d97-other-a', 'frame while the race answer is out');
+        await open98('d98-race', 'cash book card');
+        await holdRes98();
+        assert.ok(await evalJs(pick98('d98-race', 'Detailed cards')), '#98 race option found');
+        assert.ok(await evalJs(submit98('d98-race')), '#98 race Submit found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t98Release === 'function'`, 'race answer out');
+        assert.ok(await evalJs(`${cards98('d98-race')}.every((c) => !c.submit)`), '#98 race: answered while the answer is out');
+        await frame98({ extra: ['d98-other-a'] }, 'perm-d98-other-a', 'frame while the race answer is out');
         assert.ok(
-          !(await evalJs(`(window.__theoTestWs.getState()?.approvals || []).some((a) => a && a.approvalId === 'perm-d97-race')`)),
-          '#97 race: the frame came in with the question taken off by the answered override'
+          !(await evalJs(`(window.__theoTestWs.getState()?.approvals || []).some((a) => a && a.approvalId === 'perm-d98-race')`)),
+          '#98 race: the frame came in with the question taken off by the answered override'
         );
-        await mockFetch97(false);
-        assert.ok(await releaseRes97(notTaken97('d97-race')), '#97 race reply released');
-        await waitCond97(`${cards97('d97-race')}.some((c) => c.submit)`, 'race: the card opens again');
-        const race97 = await evalJs(`(() => {
+        await mockFetch98(false);
+        assert.ok(await releaseRes98(notTaken98('d98-race')), '#98 race reply released');
+        await waitCond98(`${cards98('d98-race')}.some((c) => c.submit)`, 'race: the card opens again');
+        const race98 = await evalJs(`(() => {
           const st = window.__theoTestWs.getState() || {};
           const ids = (st.approvals || []).map((a) => a && a.approvalId);
-          const row = (st.rows || []).find((r) => r && r.id === 'd97-race');
+          const row = (st.rows || []).find((r) => r && r.id === 'd98-race');
           return { ids, pq: row?.pendingQuestion?.approvalId || '', status: row?.status || '' };
         })()`);
-        assert.ok(race97.ids.includes('perm-d97-other-a'), `#97 race: the newer frame's own approvals stay: ${JSON.stringify(race97)}`);
-        assert.strictEqual(race97.ids.filter((id) => id === 'perm-d97-race').length, 1, `#97 race: the question is listed once: ${JSON.stringify(race97)}`);
-        assert.deepStrictEqual([race97.pq, race97.status], ['perm-d97-race', 'waiting'], `#97 race: the row waits on it again: ${JSON.stringify(race97)}`);
-        await mockFetch97(true);
+        assert.ok(race98.ids.includes('perm-d98-other-a'), `#98 race: the newer frame's own approvals stay: ${JSON.stringify(race98)}`);
+        assert.strictEqual(race98.ids.filter((id) => id === 'perm-d98-race').length, 1, `#98 race: the question is listed once: ${JSON.stringify(race98)}`);
+        assert.deepStrictEqual([race98.pq, race98.status], ['perm-d98-race', 'waiting'], `#98 race: the row waits on it again: ${JSON.stringify(race98)}`);
+        await mockFetch98(true);
 
         // 10. The frame that came in meanwhile no longer has the question (answered on the PC, or its run ended):
         //     the PC's word stands, nothing is put back.
-        await open97('d97-gone', 'supplier list card');
-        await holdRes97();
-        assert.ok(await evalJs(pick97('d97-gone', 'Compact table')), '#97 gone option found');
-        assert.ok(await evalJs(submit97('d97-gone')), '#97 gone Submit found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t97Release === 'function'`, 'gone answer out');
-        await frame97({ gone: 'd97-gone', extra: ['d97-other-b'] }, 'perm-d97-other-b', 'frame without the question');
-        await mockFetch97(false);
-        assert.ok(await releaseRes97(notTaken97('d97-gone')), '#97 gone reply released');
+        await open98('d98-gone', 'supplier list card');
+        await holdRes98();
+        assert.ok(await evalJs(pick98('d98-gone', 'Compact table')), '#98 gone option found');
+        assert.ok(await evalJs(submit98('d98-gone')), '#98 gone Submit found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t98Release === 'function'`, 'gone answer out');
+        await frame98({ gone: 'd98-gone', extra: ['d98-other-b'] }, 'perm-d98-other-b', 'frame without the question');
+        await mockFetch98(false);
+        assert.ok(await releaseRes98(notTaken98('d98-gone')), '#98 gone reply released');
         await new Promise((r) => setTimeout(r, 400));
-        const gone97 = await evalJs(`(() => {
+        const gone98 = await evalJs(`(() => {
           const st = window.__theoTestWs.getState() || {};
-          const row = (st.rows || []).find((r) => r && r.id === 'd97-gone');
+          const row = (st.rows || []).find((r) => r && r.id === 'd98-gone');
           return {
-            listed: (st.approvals || []).some((a) => a && a.approvalId === 'perm-d97-gone'),
+            listed: (st.approvals || []).some((a) => a && a.approvalId === 'perm-d98-gone'),
             pq: Boolean(row?.pendingQuestion),
             status: row?.status || '',
-            openCard: ${cards97('d97-gone')}.some((c) => c.submit)
+            openCard: ${cards98('d98-gone')}.some((c) => c.submit)
           };
         })()`);
-        assert.deepStrictEqual(gone97, { listed: false, pq: false, status: 'idle', openCard: false }, `#97 gone: the PC's word stands: ${JSON.stringify(gone97)}`);
+        assert.deepStrictEqual(gone98, { listed: false, pq: false, status: 'idle', openCard: false }, `#98 gone: the PC's word stands: ${JSON.stringify(gone98)}`);
         assert.ok(
-          await evalJs(toastHas97('The PC says your answer did not reach the session, and the question is no longer waiting there.')),
-          '#97 gone: the toast never says the question is open again'
+          await evalJs(toastHas98('The PC says your answer did not reach the session, and the question is no longer waiting there.')),
+          '#98 gone: the toast never says the question is open again'
         );
-        await mockFetch97(true);
+        await mockFetch98(true);
 
         // 11. A tool permission: "Yes" that nothing took comes back as an approval; "No" is a deny, which like ✕ Deny
         //     never goes on as a message, so a dead one dismisses the card.
-        await open97('d97-tool', 'tool permission card');
-        await setRes97(notTaken97('d97-tool'));
-        assert.ok(await evalJs(pick97('d97-tool', 'Yes')), '#97 tool Yes found');
-        assert.ok(await evalJs(submit97('d97-tool')), '#97 tool Submit found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool Yes dispatched');
+        await open98('d98-tool', 'tool permission card');
+        await setRes98(notTaken98('d98-tool'));
+        assert.ok(await evalJs(pick98('d98-tool', 'Yes')), '#98 tool Yes found');
+        assert.ok(await evalJs(submit98('d98-tool')), '#98 tool Submit found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool Yes dispatched');
         assert.deepStrictEqual(
           await evalJs(`[window.__theoLastQuarantinedCmd?.isToolPermission, window.__theoLastQuarantinedCmd?.selectedOptionIds]`),
           [true, ['allow']],
-          '#97 tool Yes goes out as allow'
+          '#98 tool Yes goes out as allow'
         );
-        await waitCond97(toastHas97('The PC says that approval did not reach the session. The card is open again.'), 'tool Yes toast');
-        await waitCond97(`${cards97('d97-tool')}.some((c) => c.submit)`, 'tool Yes: the card opens again');
-        await setRes97(notTaken97('d97-tool'));
-        assert.ok(await evalJs(pick97('d97-tool', 'No')), '#97 tool No found');
-        assert.ok(await evalJs(submit97('d97-tool')), '#97 tool Submit found again');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool No dispatched');
-        assert.deepStrictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.selectedOptionIds`), ['deny'], '#97 tool No goes out as deny');
-        await answerTaken97('d97-tool', 'dead No on a tool permission');
+        await waitCond98(toastHas98('The PC says that approval did not reach the session. The card is open again.'), 'tool Yes toast');
+        await waitCond98(`${cards98('d98-tool')}.some((c) => c.submit)`, 'tool Yes: the card opens again');
+        await setRes98(notTaken98('d98-tool'));
+        assert.ok(await evalJs(pick98('d98-tool', 'No')), '#98 tool No found');
+        assert.ok(await evalJs(submit98('d98-tool')), '#98 tool Submit found again');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool No dispatched');
+        assert.deepStrictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.selectedOptionIds`), ['deny'], '#98 tool No goes out as deny');
+        await answerTaken98('d98-tool', 'dead No on a tool permission');
 
         // 12. No frame came, but the list itself was replaced while the answer was out: the question is added back
         //     beside the newer list, never by putting the old list back.
-        await open97('d97-merge', 'bank feed card');
-        await mockFetch97(false);
-        await holdRes97();
-        assert.ok(await evalJs(pick97('d97-merge', 'Compact table')), '#97 merge option found');
-        assert.ok(await evalJs(submit97('d97-merge')), '#97 merge Submit found');
-        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t97Release === 'function'`, 'merge answer out');
-        const otherC97 = approval97('d97-other-c', 'Other d97-other-c', { ...q97['d97-lost'], question: 'Other question d97-other-c?' });
+        await open98('d98-merge', 'bank feed card');
+        await mockFetch98(false);
+        await holdRes98();
+        assert.ok(await evalJs(pick98('d98-merge', 'Compact table')), '#98 merge option found');
+        assert.ok(await evalJs(submit98('d98-merge')), '#98 merge Submit found');
+        await waitCond98(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t98Release === 'function'`, 'merge answer out');
+        const otherC98 = approval98('d98-other-c', 'Other d98-other-c', { ...q98['d98-lost'], question: 'Other question d98-other-c?' });
         await evalJs(`(() => {
           const st = window.__theoTestWs.getState();
-          st.approvals = [...(st.approvals || []), ${JSON.stringify(otherC97)}];
+          st.approvals = [...(st.approvals || []), ${JSON.stringify(otherC98)}];
           return true;
         })()`);
-        assert.ok(await releaseRes97(notTaken97('d97-merge')), '#97 merge reply released');
-        await waitCond97(`${cards97('d97-merge')}.some((c) => c.submit)`, 'merge: the card opens again');
-        const merge97 = await evalJs(`(window.__theoTestWs.getState()?.approvals || []).map((a) => a && a.approvalId)`);
+        assert.ok(await releaseRes98(notTaken98('d98-merge')), '#98 merge reply released');
+        await waitCond98(`${cards98('d98-merge')}.some((c) => c.submit)`, 'merge: the card opens again');
+        const merge98 = await evalJs(`(window.__theoTestWs.getState()?.approvals || []).map((a) => a && a.approvalId)`);
         assert.deepStrictEqual(
-          [merge97.filter((id) => id === 'perm-d97-other-c').length, merge97.filter((id) => id === 'perm-d97-merge').length],
+          [merge98.filter((id) => id === 'perm-d98-other-c').length, merge98.filter((id) => id === 'perm-d98-merge').length],
           [1, 1],
-          `#97 merge: the newer list keeps its own approval and gets the question back once: ${JSON.stringify(merge97)}`
+          `#98 merge: the newer list keeps its own approval and gets the question back once: ${JSON.stringify(merge98)}`
         );
-        await mockFetch97(true);
+        await mockFetch98(true);
 
         // 13. A PC on a build from before `resolved` was sent says nothing either way: the card stays answered.
-        await open97('d97-old', 'asset register card');
-        await setRes97({ ok: true, mode: 'local_ws', out: { ok: true, provider: 'claude', sessionId: 'd97-old', skipped: false, result: null } });
-        assert.ok(await evalJs(pick97('d97-old', 'Compact table')), '#97 old option found');
-        assert.ok(await evalJs(submit97('d97-old')), '#97 old Submit found');
-        await answerTaken97('d97-old', 'older PC reply');
-        console.log('[PASS] Adversarial #97: an answer the PC could not deliver (resolved: false over a live link) opens its card again with the pick kept, the stand-in message, answered mark, approval and waiting row restored by the rollback alone and a toast that says so; a PC refusal shows its words; taken, cloud-queued, outbox, passed-on, held-elsewhere and older-PC answers stay answered; a skip, or "No" on a tool permission, comes back only on a refusal; a frame that came in meanwhile is restored from, never overwritten (its approvals kept, the question once), one without the question stands and the toast says so; a replaced list gets the question added back once');
+        await open98('d98-old', 'asset register card');
+        await setRes98({ ok: true, mode: 'local_ws', out: { ok: true, provider: 'claude', sessionId: 'd98-old', skipped: false, result: null } });
+        assert.ok(await evalJs(pick98('d98-old', 'Compact table')), '#98 old option found');
+        assert.ok(await evalJs(submit98('d98-old')), '#98 old Submit found');
+        await answerTaken98('d98-old', 'older PC reply');
+        console.log('[PASS] Adversarial #98: an answer the PC could not deliver (resolved: false over a live link) opens its card again with the pick kept, the stand-in message, answered mark, approval and waiting row restored by the rollback alone and a toast that says so; a PC refusal shows its words; taken, cloud-queued, outbox, passed-on, held-elsewhere and older-PC answers stay answered; a skip, or "No" on a tool permission, comes back only on a refusal; a frame that came in meanwhile is restored from, never overwritten (its approvals kept, the question once), one without the question stands and the toast says so; a replaced list gets the question added back once');
       } finally {
-        srv.mockStatePayload = prevState97;
-        srv.mockThreadHandler = prevThreadHandler97;
+        srv.mockStatePayload = prevState98;
+        srv.mockThreadHandler = prevThreadHandler98;
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;
-          window.__t97Release = null;
+          window.__t98Release = null;
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
