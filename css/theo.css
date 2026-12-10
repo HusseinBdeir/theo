@@ -4257,30 +4257,139 @@ html[data-theme="light"] .mobile-bottom-dock {
   font-weight: 700;
 }
 
-/* Toast Stack */
+/* Toast Stack: bottom-right, as in VS Code. placeToastStack (js/app.js) sets the two offsets so the stack sits
+   beside the message box when there is room and above it (and above the question card, the background-tasks
+   strip, "Jump to latest" and the phone dock) when there is not. Newest at the bottom, at most four shown. */
 .toast-stack {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 14px);
-  right: max(14px, env(safe-area-inset-right, 14px));
-  left: max(14px, env(safe-area-inset-left, 14px));
+  top: auto;
+  left: auto;
+  right: max(var(--toast-right, 16px), calc(env(safe-area-inset-right, 0px) + 12px));
+  bottom: max(var(--toast-bottom, 16px), calc(env(safe-area-inset-bottom, 0px) + 12px));
+  width: min(380px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
   z-index: 120;
   pointer-events: none;
 }
 
 .toast {
   pointer-events: auto;
-  max-width: min(400px, 100%);
-  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 6px 6px 14px;
   border-radius: var(--r-lg);
-  background: var(--bg-plate);
-  border: 1px solid var(--brass);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-lg);
-  font-size: var(--fs-md);
+  color: var(--text-heading);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  animation: toastIn 0.16s ease-out;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.toast:nth-last-child(n + 5) {
+  display: none;
+}
+
+.toast.is-leaving {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.toast.is-nav {
+  cursor: pointer;
+}
+
+.toast.is-nav:hover {
+  border-color: var(--border-strong);
+}
+
+.toast-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-cta {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 600;
+  color: var(--brass);
+}
+
+.toast-close {
+  position: relative;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.toast-close::before,
+.toast-close::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 1.3px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+}
+
+.toast-close::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.toast-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.toast-close:hover {
+  background: var(--tint-2);
+  color: var(--text-heading);
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Phone: one full-width column (12px margins) just above the message box or the bottom dock. */
+@media (max-width: 640px) {
+  .toast-stack {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    width: auto;
+    align-items: stretch;
+  }
 }
 
 /* Hide horizontal scrollbars on chip strips */
@@ -24222,11 +24331,7 @@ summary,
   }
 
   /* Layers that float over the title bar stay clickable there (a drag region swallows clicks
-     even under a painted layer), and toasts start below the window buttons. */
-  .toast-stack {
-    top: calc(var(--titlebar-h) + 14px);
-  }
-
+     even under a painted layer). */
   .toast-stack,
   .cmd-modal,
   .pin-overlay,

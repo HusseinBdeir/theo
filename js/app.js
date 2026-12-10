@@ -3599,40 +3599,101 @@
     const stack = $('toast-stack');
     if (!stack) return;
     const el = document.createElement('div');
-    el.className = 'toast';
     const hasNav =
       navTarget &&
       typeof navTarget === 'object' &&
       (navTarget.threadId || navTarget.reminderId || navTarget.tab);
+    el.className = hasNav ? 'toast is-nav' : 'toast';
+    const textSpan = document.createElement('span');
+    textSpan.className = 'toast-msg';
+    textSpan.textContent = msg;
+    el.appendChild(textSpan);
+    let timer = 0;
+    const dismiss = () => {
+      clearTimeout(timer);
+      if (el.classList.contains('is-leaving')) return;
+      el.classList.add('is-leaving');
+      setTimeout(() => el.remove(), 140);
+    };
     if (hasNav) {
-      el.style.cursor = 'pointer';
-      el.style.display = 'flex';
-      el.style.alignItems = 'center';
-      el.style.justifyContent = 'space-between';
-      el.style.gap = '10px';
-      const textSpan = document.createElement('span');
-      textSpan.textContent = msg;
       const ctaSpan = document.createElement('span');
-      ctaSpan.style.fontWeight = '700';
-      ctaSpan.style.color = 'var(--brass)';
-      ctaSpan.style.whiteSpace = 'nowrap';
+      ctaSpan.className = 'toast-cta';
       ctaSpan.textContent = 'Open Task →';
-      el.appendChild(textSpan);
       el.appendChild(ctaSpan);
       el.addEventListener('click', () => {
+        clearTimeout(timer);
         el.remove();
         applyNotificationNav({ ...navTarget, clicked: true });
       });
-    } else {
-      el.textContent = msg;
     }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss');
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+    el.appendChild(closeBtn);
+    const ttl = hasNav ? 5500 : 3200;
+    // A toast under a mouse pointer stays until the pointer leaves it (a touch tap does not pause it).
+    el.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') clearTimeout(timer);
+    });
+    el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse' || el.classList.contains('is-leaving')) return;
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, 1600);
+    });
     stack.appendChild(el);
-    setTimeout(
-      () => {
-        el.remove();
-      },
-      hasNav ? 5500 : 3200
-    );
+    placeToastStack(stack);
+    timer = setTimeout(dismiss, ttl);
+  }
+
+  // Toasts sit bottom-right, as in VS Code: in the corner beside the message box when the shown toasts are clear of
+  // it, else just above the highest thing at the foot of the screen they would cover (message box with its strips,
+  // question card, background-tasks strip, either "Jump to latest" button, phone dock). The outline rail at the
+  // pane's right edge pushes the column left when it reaches down into the corner. Measured from the toasts' own
+  // widths, so a short one fits beside the message box where a long one goes above it.
+  const TOAST_FOOT_IDS = ['chat-composer-form', 'chat-question-dock', 'chat-live-bgtasks', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
+  let toastResizeBound = false;
+  function placeToastStack(stack) {
+    if (!toastResizeBound) {
+      toastResizeBound = true;
+      window.addEventListener('resize', () => {
+        if (stack.childElementCount > 0) placeToastStack(stack);
+      });
+    }
+    const box = (el) => {
+      if (!el || el.hidden) return null;
+      const r = el.getBoundingClientRect?.();
+      return r && r.width > 0 && r.height > 0 ? r : null;
+    };
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const narrow = vw <= 640;
+    const margin = narrow ? 12 : 16;
+    let right = margin;
+    if (!narrow) {
+      for (const rail of document.querySelectorAll('.chat-outline-rail')) {
+        const r = box(rail);
+        if (r && r.right > vw - 80 && r.bottom > vh - 220) right = Math.max(right, vw - r.left + 6);
+      }
+    }
+    const colRight = vw - right;
+    let widest = 0;
+    for (const t of stack.children) widest = Math.max(widest, box(t)?.width || 0);
+    const colLeft = narrow ? 0 : colRight - (widest || Math.min(380, vw - 24));
+    let bottom = margin;
+    for (const id of TOAST_FOOT_IDS) {
+      const r = box($(id));
+      if (!r || r.bottom <= vh * 0.5) continue;
+      // The message box's form spans the whole pane; what shows is its capsule (the strips above it share its width).
+      const h = id === 'chat-composer-form' ? box($('composer-box')) || r : r;
+      if (h.right > colLeft && h.left < colRight) bottom = Math.max(bottom, vh - r.top + 10);
+    }
+    stack.style.setProperty('--toast-right', `${Math.round(right)}px`);
+    stack.style.setProperty('--toast-bottom', `${Math.round(Math.max(12, Math.min(bottom, vh - 80)))}px`);
   }
 
   // Theme, Studio Palettes & IDE Sidebar management
@@ -8804,6 +8865,7 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
+          showToast: (msg, nav) => showToast(msg, nav),
           setAppStateForTest: (st) => {
             appState = st;
             S.appState = st;

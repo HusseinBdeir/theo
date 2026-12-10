@@ -16288,15 +16288,16 @@
       }
     }
 
-    S.showToast(
-      res.mode === 'local_ws' || res.mode === 'edge_ws'
-        ? `Streaming live from ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} (${res.mode === 'edge_ws' ? 'Edge WS' : 'Direct WS'})`
-        : res.mode === 'cloud'
+    // A live stream needs no notice (the reply starts in the pane at once); the slower routes say where the prompt went.
+    if (res.mode !== 'local_ws' && res.mode !== 'edge_ws') {
+      S.showToast(
+        res.mode === 'cloud'
           ? `Dispatched via THEO Cloud Relay`
           : res.mode === 'local'
             ? `Sent to ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} (Direct Host)`
             : `Queued in Outbox (will send when online)`
-    );
+      );
+    }
   }
 
   function unwrapChatSearchMarks(rootEl) {

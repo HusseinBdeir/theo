@@ -40679,6 +40679,319 @@ async function main() {
       }
     }
 
+    // Adversarial #102: toasts bottom-right (owner 2026-12-09: "the way the notifications are being displayed is bad
+    // especially its placement on the top right"; 2026-12-10: "it needs an upgrade and a change of placement", picked
+    // bottom-right). A short toast sits in the corner beside the message box; a wide one goes just above the message
+    // box and its strips; never in the top half, never over a shown "Jump to latest" (split view's right pane too);
+    // the newest four show; Dismiss never navigates, the body does; a live send adds no toast while a slower route
+    // still says where the prompt went; on the phone one 12..378 px column above the message box or the bottom dock.
+    {
+      const prevMock102 = srv.mockStatePayload;
+      const prevThread102 = srv.mockThreadHandler;
+      const sleep102 = (ms) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const now102 = Date.now();
+        const iso102 = (ms) => new Date(ms).toISOString();
+        const idle102 = (id, title, ago) => ({
+          id,
+          title,
+          provider: 'claude',
+          status: 'completed',
+          messages: [
+            { id: `${id}-u1`, role: 'user', createdAt: iso102(now102 - ago - 5000), text: 'hello' },
+            { id: `${id}-a1`, role: 'assistant', createdAt: iso102(now102 - ago), text: 'Hi there.' }
+          ]
+        });
+        const threads102 = {
+          't102-a': idle102('t102-a', 'Toast Session A', 30000),
+          't102-b': idle102('t102-b', 'Toast Session B', 60000),
+          't102-c': idle102('t102-c', 'Toast Session C', 120000)
+        };
+        const state102 = {
+          generatedAt: iso102(now102),
+          device: { id: 'pc102', name: 'Host102', online: true },
+          providers: { claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] } },
+          groups: [],
+          rows: [
+            { id: 't102-a', title: 'Toast Session A', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: now102 - 30000 },
+            { id: 't102-b', title: 'Toast Session B', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: now102 - 60000 },
+            { id: 't102-c', title: 'Toast Session C', provider: 'claude', folder: 'theo', status: 'completed', open: true, at: now102 - 120000 }
+          ]
+        };
+        srv.mockStatePayload = state102;
+        srv.mockThreadHandler = (sp) => threads102[sp.get('id')] || null;
+        const load102 = async (metrics, activeTab) => {
+          await cdp.send('Emulation.setDeviceMetricsOverride', metrics, sessionId);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+          await sleep102(200);
+          await evalJs(`((bridgeOrigin, st, threads, tab) => {
+            sessionStorage.removeItem('theo_pinned_nav_v1');
+            localStorage.removeItem('theo_composer_drafts_v1');
+            localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+              activeTab: tab,
+              composerMode: 'reply',
+              selectedThreadId: 't102-a',
+              openEditorTabs: ['t102-a', 't102-b', 't102-c'],
+              customBridgeUrl: bridgeOrigin,
+              theme: 'dark',
+              themeUserSet: true,
+              palette: 'graphite',
+              desktopWorkbenchBootV92: true
+            }));
+            localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: st, snapshot: st, threads, updatedAt: Date.now() }));
+            return true;
+          })(${JSON.stringify(baseUrl)}, ${JSON.stringify(state102)}, ${JSON.stringify(threads102)}, ${JSON.stringify(activeTab)})`);
+          await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+          for (let i = 0; i < 50; i++) {
+            await sleep102(100);
+            const ready = await evalJs(
+              activeTab === 'chat'
+                ? `Boolean(document.getElementById('composer-box')?.getBoundingClientRect().width > 0 && document.getElementById('toast-stack'))`
+                : `Boolean(document.getElementById('mobile-bottom-dock')?.getBoundingClientRect().height > 0 && document.getElementById('toast-stack'))`
+            ).catch(() => false);
+            if (ready) break;
+          }
+          await sleep102(150);
+        };
+        const helpers102 = `
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const stack = document.getElementById('toast-stack');
+          const clear = () => { stack.textContent = ''; };
+          const rect = (el) => el.getBoundingClientRect();
+          const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          const toast = (msg, nav) => window.__theoTestWs.showToast(msg, nav);
+          const shownTexts = () => Array.from(stack.querySelectorAll('.toast')).filter((t) => getComputedStyle(t).display !== 'none').map((t) => t.textContent.trim());
+          const LONG = 'Could not reach the PC holding that session to stop it. Try again once it is back online.';
+        `;
+
+        // Owner's screen width (1707x930): a short toast sits in the corner beside the message box, a long one beside
+        // it too when the corner has room; the stack never reaches the top half.
+        await load102({ width: 1707, height: 930, deviceScaleFactor: 1, mobile: false }, 'chat');
+        const wide102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          toast('Copied');
+          await sleep(240);
+          const t = stack.lastElementChild;
+          const tr = rect(t);
+          const capsule = rect(document.getElementById('composer-box'));
+          const out = {
+            text: t.textContent.trim(),
+            dismissLabel: t.querySelector('.toast-close')?.getAttribute('aria-label') || '',
+            rightGap: Math.round(innerWidth - tr.right),
+            bottomGap: Math.round(innerHeight - tr.bottom),
+            besideBox: tr.left > capsule.right,
+            lowerHalf: tr.top > innerHeight / 2,
+            overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
+          };
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          wide102,
+          { text: 'Copied', dismissLabel: 'Dismiss', rightGap: 16, bottomGap: 16, besideBox: true, lowerHalf: true, overflowX: 0 },
+          `#102 short toast in the bottom-right corner beside the message box (1707 px): ${JSON.stringify(wide102)}`
+        );
+
+        // 1440x900: a long toast is wider than the room beside the message box, so it goes just above the box and its
+        // strips, still on the right edge; a shown "Jump to latest" is never covered.
+        await load102({ width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, 'chat');
+        const place102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          toast(LONG);
+          await sleep(240);
+          const tr = rect(stack.lastElementChild);
+          const form = rect(document.getElementById('chat-composer-form'));
+          const capsule = rect(document.getElementById('composer-box'));
+          const out = {
+            rightGap: Math.round(innerWidth - tr.right),
+            sharesBoxColumn: tr.left < capsule.right,
+            aboveForm: tr.bottom <= form.top - 8 + 0.5,
+            lowerHalf: tr.top > innerHeight / 2,
+            overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
+          };
+          const jump = document.getElementById('btn-chat-jump-bottom');
+          const wasHidden = jump.hidden;
+          jump.hidden = false;
+          await sleep(30);
+          clear();
+          toast(LONG);
+          await sleep(240);
+          const jr = rect(jump);
+          out.jumpShown = jr.width > 0 && jr.height > 0;
+          out.clearOfJump = !overlap(rect(stack.lastElementChild), jr);
+          jump.hidden = wasHidden;
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          place102,
+          { rightGap: 16, sharesBoxColumn: true, aboveForm: true, lowerHalf: true, overflowX: 0, jumpShown: true, clearOfJump: true },
+          `#102 long toast above the message box on the right edge (1440 px): ${JSON.stringify(place102)}`
+        );
+
+        const cap102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          for (let i = 1; i <= 6; i++) toast('Cap 98 #' + i);
+          await sleep(60);
+          const out = {
+            count: stack.querySelectorAll('.toast').length,
+            shown: shownTexts(),
+            allText: [1, 2, 3, 4, 5, 6].every((i) => stack.textContent.includes('Cap 98 #' + i))
+          };
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          cap102,
+          { count: 6, shown: ['Cap 98 #3', 'Cap 98 #4', 'Cap 98 #5', 'Cap 98 #6'], allText: true },
+          `#102 the newest four toasts show: ${JSON.stringify(cap102)}`
+        );
+
+        const nav102 = await evalJs(`(async () => {
+          ${helpers102}
+          const sel = () => window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId || '';
+          clear();
+          toast('Nav 98 finished', { threadId: 't102-b' });
+          const t1 = stack.lastElementChild;
+          const text = t1.textContent.trim();
+          t1.querySelector('.toast-close').click();
+          await sleep(240);
+          const afterClose = { gone: !t1.isConnected, sel: sel() };
+          toast('Nav 98 open', { threadId: 't102-b' });
+          stack.lastElementChild.querySelector('.toast-msg').click();
+          for (let i = 0; i < 20 && sel() !== 't102-b'; i++) await sleep(50);
+          return { text, afterClose, selAfterOpen: sel(), left: stack.querySelectorAll('.toast').length };
+        })()`);
+        assert.deepStrictEqual(
+          nav102,
+          { text: 'Nav 98 finishedOpen Task →', afterClose: { gone: true, sel: 't102-a' }, selAfterOpen: 't102-b', left: 0 },
+          `#102 Dismiss never navigates, the toast body does: ${JSON.stringify(nav102)}`
+        );
+
+        // Sends: a live stream adds no toast; a slower route still says where the prompt went. One idle session per
+        // send (a session that just took a prompt queues the next one instead of sending it).
+        const sendIn102 = async (tid, res, text) =>
+          evalJs(`(async () => {
+            ${helpers102}
+            window.__theoTestWs.applyNotificationNav({ threadId: ${JSON.stringify(tid)} });
+            const sel = () => window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId || '';
+            for (let i = 0; i < 20 && sel() !== ${JSON.stringify(tid)}; i++) await sleep(50);
+            await sleep(120);
+            clear();
+            window.__theoLastQuarantinedCmd = null;
+            window.__THEO_TEST_QUARANTINE_RES = ${JSON.stringify(res)};
+            const inp = document.getElementById('composer-input');
+            inp.value = ${JSON.stringify(text)};
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            document.getElementById('composer-send-btn')?.click();
+            for (let i = 0; i < 40 && window.__theoLastQuarantinedCmd?.type !== 'send'; i++) await sleep(25);
+            await sleep(200);
+            const out = { sent: window.__theoLastQuarantinedCmd?.type === 'send', toasts: Array.from(stack.querySelectorAll('.toast')).map((t) => t.textContent.trim()) };
+            delete window.__THEO_TEST_QUARANTINE_RES;
+            clear();
+            return out;
+          })()`);
+        const liveSend102 = await sendIn102('t102-b', { ok: true, mode: 'edge_ws', out: { ok: true, started: true } }, 'live send 98');
+        assert.deepStrictEqual(liveSend102, { sent: true, toasts: [] }, `#102 a live send adds no toast: ${JSON.stringify(liveSend102)}`);
+        const directSend102 = await sendIn102('t102-c', { ok: true, mode: 'local', out: { ok: true, started: true } }, 'direct send 98');
+        assert.deepStrictEqual(
+          directSend102,
+          { sent: true, toasts: ['Sent to Claude Code (Direct Host)'] },
+          `#102 a direct-host send still says where it went: ${JSON.stringify(directSend102)}`
+        );
+
+        // Split view with the right pane focused: toasts stay clear of that pane's own "Jump to latest" button.
+        const split102 = await evalJs(`(async () => {
+          ${helpers102}
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && !document.querySelector('#ide-editor-tabs [data-editor-tab-id="t102-b"]')) await sleep(40);
+          const tabB = document.querySelector('#ide-editor-tabs [data-editor-tab-id="t102-b"]');
+          tabB?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 360, clientY: 60 }));
+          await sleep(40);
+          const sideBtn = document.querySelector('#ide-context-menu [data-ctx-menu-act="open-to-side"][data-id="t102-b"]');
+          if (!sideBtn) return { missingMenuBtn: true };
+          sideBtn.click();
+          await sleep(120);
+          document.getElementById('split-pane-head-right')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await sleep(100);
+          const host = document.getElementById('chat-split-panes-host');
+          const jump = document.getElementById('btn-split-jump-bottom');
+          const wasHidden = jump.hidden;
+          jump.hidden = false;
+          await sleep(30);
+          clear();
+          toast('Split toast 98');
+          await sleep(240);
+          const tr = rect(stack.lastElementChild);
+          const jr = rect(jump);
+          const out = {
+            split: Boolean(host?.classList.contains('is-split-active')),
+            focus: host?.dataset.splitFocus || '',
+            jumpShown: jr.width > 0 && jr.height > 0,
+            clearOfJump: !overlap(tr, jr),
+            lowerHalf: tr.top > innerHeight / 2
+          };
+          jump.hidden = wasHidden;
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          split102,
+          { split: true, focus: 'right', jumpShown: true, clearOfJump: true, lowerHalf: true },
+          `#102 split view toast clear of the right pane's Jump button: ${JSON.stringify(split102)}`
+        );
+
+        // Phone 390x844: one column inside 12..378 px above the message box; on Pulse (no message box) above the dock.
+        const phone102 = { width: 390, height: 844, deviceScaleFactor: 3, mobile: true };
+        await load102(phone102, 'chat');
+        const phoneChat102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          toast('Phone toast 98 with a longer message that has to wrap inside the column');
+          await sleep(240);
+          const tr = rect(stack.lastElementChild);
+          const form = rect(document.getElementById('chat-composer-form'));
+          const out = {
+            inColumn: Math.round(tr.left) === 12 && Math.round(tr.right) === 378,
+            aboveForm: tr.bottom <= form.top - 8 + 0.5,
+            overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
+          };
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(phoneChat102, { inColumn: true, aboveForm: true, overflowX: 0 }, `#102 phone toast over the message box: ${JSON.stringify(phoneChat102)}`);
+        await load102(phone102, 'pulse');
+        const phonePulse102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          toast('Copied');
+          await sleep(240);
+          const tr = rect(stack.lastElementChild);
+          const dock = rect(document.getElementById('mobile-bottom-dock'));
+          const out = { aboveDock: tr.bottom <= dock.top - 8 + 0.5, inColumn: Math.round(tr.left) === 12 && Math.round(tr.right) === 378 };
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(phonePulse102, { aboveDock: true, inColumn: true }, `#102 phone toast over the dock: ${JSON.stringify(phonePulse102)}`);
+
+        console.log('[PASS] Adversarial #102: toasts bottom-right (short one in the corner beside the message box at 1707 px, long one above the box on the right edge at 1440 px, clear of "Jump to latest" incl. the split right pane, newest four shown, Dismiss vs open, no toast on a live send, direct-host send still toasts, phone column above the message box and the dock)');
+      } finally {
+        srv.mockStatePayload = prevMock102;
+        srv.mockThreadHandler = prevThread102;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
