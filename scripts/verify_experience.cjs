@@ -823,7 +823,10 @@ function buildPageMeasurementExpr() {
       const streamEl = document.getElementById('chat-stream');
       out.turnGap = num(getComputedStyle(streamEl)?.rowGap);
       const toolsDet = document.querySelector('#chat-stream .turn-bubble.assistant details.tools-details');
-      out.toolsCollapsed = Boolean(toolsDet && !toolsDet.open);
+      // The fixture session runs (status working), so its last reply's log may be the live latest-three view (turn
+      // flow, theo #94): compact either way, closed or open as .is-tail with at most 3 rows shown.
+      const shownToolRows = toolsDet ? Array.from(toolsDet.querySelectorAll('.code-steps-list > *')).filter((el) => getComputedStyle(el).display !== 'none').length : 0;
+      out.toolsCollapsed = Boolean(toolsDet && (!toolsDet.open || (toolsDet.classList.contains('is-tail') && shownToolRows <= 3)));
       out.toolsSummary = (toolsDet?.querySelector(':scope > summary .tools-summary-left')?.textContent || '').replace(/\\s+/g, ' ').trim();
       return out;
     })();
@@ -935,7 +938,7 @@ function assertReadingPane(label, rp) {
     `${label} Phase 4 list markers as drawn: ordered ${rp.olMarker} (decimal), nested bullets ${rp.nestedUlMarker} (circle), item display ${rp.olFirstLi} (list-item)`
   );
   assert.ok(near(rp.turnGap, R.turnGap), `${label} Phase 5 turn gap ${rp.turnGap}px must be ${R.turnGap}px (+-1)`);
-  assert.strictEqual(rp.toolsCollapsed, true, `${label} Phase 5 finished turn agent work must start collapsed`);
+  assert.strictEqual(rp.toolsCollapsed, true, `${label} Phase 5 turn agent work must start compact (closed, or the running latest-three view)`);
   assert.ok(/Worked for 14m\s*·\s*3 steps\s*·\s*1 file/.test(rp.toolsSummary), `${label} Phase 5 turn header summary "${rp.toolsSummary}" must match "Worked for 14m · 3 steps · 1 file"`);
 }
 
@@ -1670,7 +1673,12 @@ async function checkFooterReveal({ cdp, sessionId, baseUrl, fixture }) {
     if (!t) return null;
     t.scrollIntoView({ block: 'center' });
     const r = t.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height / 2, 40)) };
+    // Hover inside the part of the reply the reading pane shows: a reply taller than the pane (a running one carries
+    // its latest-three steps and live line, theo #94) centres with its top under the tab strip.
+    const pane = document.getElementById('chat-stream')?.getBoundingClientRect() || r;
+    const top = Math.max(r.top, pane.top);
+    const bottom = Math.min(r.bottom, pane.bottom);
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(top + Math.min((bottom - top) / 2, 40)) };
   })()`);
   assert.ok(target, 'Phase 4 B9: the fixture must hold an assistant reply with a footer');
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.x, y: target.y }, sessionId);
