@@ -373,6 +373,20 @@ function forgetBrowserGatePasses(gatePlan) {
   }
 }
 
+// The release gate's checks before the browser gates (minutes), not only at `acquire` after them (owner 2026-12-10,
+// "reserve the version number ... so parallel sessions can't take the same one"): a checkout behind origin/main, a
+// number not above the stamped or live release, or a number another session reserved with pwa-version.py bump stops
+// here. `acquire` runs them again at the end, as before.
+if (!IS_DRY) {
+  try {
+    runReleaseGate('preflight');
+  } catch (err) {
+    const why = err && typeof err.status === 'number' ? `pwa-release.py exit ${err.status}; its reason is above` : String(err?.message || err);
+    console.error(`[deploy_cf:theo] The release gate refused this deploy before the browser gates (${why}).`);
+    process.exit(1);
+  }
+}
+
 if (wantVscodeParity || wantExperienceGate) {
   const { openGateBrowserSession, findEdgeBinary } = require('./_gate_browser.cjs');
   const parityMod = wantVscodeParity ? require(parityScript) : null;
@@ -555,7 +569,7 @@ function runReleaseGate(action, extra = {}) {
   const args = [script, action, 'theo'];
   if (action !== 'abort') args.push('--dir', REPO_ROOT);
   if (IS_REDEPLOY) args.push('--redeploy');
-  if (action === 'acquire' && SKIP_LIVE) args.push('--skip-live-check');
+  if ((action === 'acquire' || action === 'preflight') && SKIP_LIVE) args.push('--skip-live-check');
   // The render-200 reading at release rides with the strict check queued after it (pwa-release.py `speed-run`).
   if (action === 'complete' && RELEASE_SPEED_READING && releaseScriptKnows(script, '--speed-reading')) {
     args.push('--speed-reading', RELEASE_SPEED_READING);

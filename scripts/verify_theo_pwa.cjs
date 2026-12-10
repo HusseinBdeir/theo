@@ -10,6 +10,36 @@ const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+// Check numbers (owner 2026-12-10: "reserve the version number and test number when bumping, so parallel sessions
+// can't take the same one"). Each check prints one `[PASS] Adversarial #<number>:` line under a number no other check
+// uses (#16b is a part of #16). A session takes its number from `python memory/Admin/pwa-version.py check-number theo`,
+// which reserves the next free one in the THEO Store, and `pwa-version.py bump theo` refuses a branch whose new check
+// number is on origin/main or held by another session. This stops a rebase that kept two checks under one number
+// before the browser starts; `--check-numbers` runs only this and lists the numbers.
+const CHECK_PASS_LINE_RE = /\[PASS\] Adversarial #(\d+):/g;
+function checkNumberProblems(src) {
+  const seen = new Map();
+  for (const m of String(src).matchAll(CHECK_PASS_LINE_RE)) {
+    const n = Number(m[1]);
+    const line = String(src).slice(0, m.index).split('\n').length;
+    seen.set(n, [...(seen.get(n) || []), line]);
+  }
+  const problems = [...seen].filter(([, lines]) => lines.length > 1).map(([n, lines]) => `#${n} is used by the checks on lines ${lines.join(', ')}`);
+  return { numbers: [...seen.keys()].sort((a, b) => a - b), problems };
+}
+{
+  const own = checkNumberProblems(fs.readFileSync(__filename, 'utf8'));
+  if (own.problems.length) {
+    console.error(`[FAIL] Check numbers: ${own.problems.join('; ')}. Renumber all but one with a number from \`python memory/Admin/pwa-version.py check-number theo\`.`);
+    process.exit(1);
+  }
+  if (process.argv.includes('--check-numbers')) {
+    const ns = own.numbers;
+    console.log(`[PASS] Check numbers: ${ns.length} checks, #${ns[0]} to #${ns[ns.length - 1]}, none shared.`);
+    process.exit(0);
+  }
+}
+
 // A plain black RGB PNG of a real screenshot's size (#36 sent screenshots: thumbnail bounds are
 // only proved by a picture larger than the thumbnail).
 const solidPngCache = new Map();
