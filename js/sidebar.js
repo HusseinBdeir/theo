@@ -1600,6 +1600,105 @@
     S.showToast(String(reply?.error || res?.error || 'Could not reach that PC to resume the session'));
   }
 
+  // "Cut off" (owner 2026-12-10, after "this chat closed by itself"): a Claude session whose turn stopped inside a
+  // command because its process was stopped under it carries row.cutOff = { at, call, autoUntil? } (theo-hub store.js,
+  // projected by data.js), so it never reads as finished. Crimson, the hue of a stage that needs the owner: "Cut off",
+  // then "Resuming" once pressed, which asks the PC holding the session to resume it with the note THEO's own
+  // auto-resume sends (sessionAction cutOffResume, live link only). A press is remembered per cut for 2 min, so a frame
+  // that still carries the mark while the run starts does not turn the pill back. The PC decides; this only draws.
+  const CUT_OFF_RESUMING_MS = 120000;
+  const cutOffResumeAsked = new Map();
+
+  function formatCutOffClock(ms) {
+    const t = Number(ms) || 0;
+    if (!(t > 0)) return '';
+    try {
+      const d = new Date(t);
+      const now = new Date();
+      const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      if (d.toDateString() === now.toDateString()) return hm;
+      if (now.getTime() - t < 6 * 86400000) return `${d.toLocaleDateString([], { weekday: 'short' })} ${hm}`;
+      return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hm}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function getSessionCutOffMark(r) {
+    const co = r && r.id && !r.archived && r.cutOff && typeof r.cutOff === 'object' ? r.cutOff : null;
+    // A session that is running, asking or paused on a limit again has moved on, whatever an older field says.
+    if (!co || !(Number(co.at) > 0) || r.status === 'working' || r.status === 'waiting' || r.limitWait) return null;
+    if (S.isSessionActivelyRunning(r.id)) return null;
+    const key = `${r.id}:${Number(co.at)}`;
+    const askedAt = Number(cutOffResumeAsked.get(key) || 0);
+    if (askedAt > 0 && Date.now() - askedAt >= CUT_OFF_RESUMING_MS) cutOffResumeAsked.delete(key);
+    const call = String(co.call || '').trim();
+    const when = formatCutOffClock(co.at);
+    const line = `Cut off${call ? ` during ${call}` : ''}${when ? ` at ${when}` : ''}`;
+    if (askedAt > 0 && Date.now() - askedAt < CUT_OFF_RESUMING_MS) {
+      return { text: 'Resuming', resuming: true, line, tip: `Resuming at your request. ${line}.` };
+    }
+    const auto = Number(co.autoUntil) > Date.now();
+    return {
+      text: 'Cut off',
+      resuming: false,
+      line,
+      tip: `${line}: its Claude Code process stopped before the command finished, so the turn never ended. ${auto ? 'THEO resumes it by itself shortly; tap to resume now.' : 'Tap to resume it.'}`
+    };
+  }
+
+  // A button, on the desktop tree row and the phone's session card alike (it never opens the session).
+  function renderCutOffPillHtml(r, mark = getSessionCutOffMark(r)) {
+    if (!mark) return '';
+    return `<button type="button" class="ide-row-pill cutoff-pill${mark.resuming ? ' is-resuming' : ''}" data-cut-off-resume="${S.esc(r.id)}" data-micro-tip="${S.esc(mark.tip)}" aria-label="${S.esc(mark.tip)}"${mark.resuming ? ' aria-disabled="true"' : ''}>${S.UI_ICONS.cutOff || ''}<span>${S.esc(mark.text)}</span></button>`;
+  }
+
+  // The same mark at the foot of the open session (js/chat.js), where the last turn otherwise looks finished.
+  function renderCutOffNoticeHtml(r) {
+    const mark = getSessionCutOffMark(r);
+    if (!mark) return '';
+    return `<div class="cutoff-notice" data-dp-key="cutoff-notice" role="status"><span class="cutoff-notice-ico" aria-hidden="true">${S.UI_ICONS.cutOff || ''}</span><span class="cutoff-notice-text">${S.esc(mark.line)}. Its Claude Code process stopped before the command finished.</span><button type="button" class="cutoff-notice-btn" data-cut-off-resume="${S.esc(r.id)}"${mark.resuming ? ' aria-disabled="true"' : ''}>${mark.resuming ? 'Resuming' : 'Resume'}</button></div>`;
+  }
+
+  function redrawCutOffSurfaces() {
+    renderIdeSidebar();
+    S.renderSessionsView();
+    S.renderChatView?.();
+  }
+
+  // The press: ask the PC holding the session to resume it (live link only, never queued). It checks the session
+  // again and sends once (theo-hub compat/claude-continuity.cjs resumeCutOffClaudeSession); a refusal comes back as words.
+  async function resumeCutOffSession(sessionId) {
+    const sid = String(sessionId || '').trim();
+    const row = sid ? (S.appState?.rows || []).find((x) => x && x.id === sid) : null;
+    const mark = row ? getSessionCutOffMark(row) : null;
+    if (!row || !mark || mark.resuming) return;
+    const key = `${sid}:${Number(row.cutOff.at)}`;
+    cutOffResumeAsked.set(key, Date.now());
+    redrawCutOffSurfaces();
+    const res = await S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'cutOffResume',
+      subAction: 'cutOffResume',
+      id: sid,
+      threadId: sid,
+      provider: 'claude',
+      liveOnly: true,
+      ...(row.deviceId ? { targetDeviceId: row.deviceId } : {})
+    }).catch(() => null);
+    const reply = S.readDirectPcReply ? S.readDirectPcReply(res)?.reply : res?.out;
+    const ok = Boolean(
+      res && res.ok !== false && reply?.ok !== false && reply?.resumed !== false && reply?.skipped !== 'live_only'
+    );
+    if (ok) {
+      S.showToast(`Resuming ${row.title || 'the session'}`);
+      return;
+    }
+    cutOffResumeAsked.delete(key);
+    redrawCutOffSurfaces();
+    S.showToast(String(reply?.error || res?.error || 'Could not reach that PC to resume the session'));
+  }
+
   // Ship Next (owner 2026-12-08, the owner's priority jump): on a change that waits in the ISABI release line, one tap
   // puts it first, in a batch of its own (`release_batch.py prioritize` on a PC). A change already put first reads
   // "First" and offers Undo. Shown only when there is someone to go ahead of. One place for the sidebar and Pulse.
@@ -3648,9 +3747,11 @@
     const qCnt = getSessionPendingQuestionCount(r);
     const relMark = getSessionReleaseMark(r);
     const limMark = getSessionLimitMark(r);
+    const cutMark = getSessionCutOffMark(r);
     card.innerHTML = `
       <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
       ${limMark ? `<div class="hc-meta tabular"><span>${S.esc(limMark.line)}</span></div>` : ''}
+      ${cutMark ? `<div class="hc-meta tabular"><span>${S.esc(cutMark.line)}</span></div>` : ''}
       ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
         <span>${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
@@ -4466,6 +4567,7 @@
       }
       ${isArc ? '' : renderAccountPillHtml(getSessionAccountMark(r))}
       ${isArc ? '' : renderLimitPillHtml(r)}
+      ${isArc ? '' : renderCutOffPillHtml(r)}
       ${
         relMark
           ? renderReleasePillHtml(relMark)
@@ -4509,11 +4611,13 @@
         ? 'waiting'
         : r.limitWait && !r.archived
           ? 'limit'
-          : r.unread
-            ? 'unread'
-            : isOpenTab
-              ? 'open'
-              : 'closed';
+          : r.cutOff && !r.archived
+            ? 'cutoff'
+            : r.unread
+              ? 'unread'
+              : isOpenTab
+                ? 'open'
+                : 'closed';
   }
 
   let ideRowDeferSeq = 0;
@@ -4535,6 +4639,7 @@
     const desk = S.isClaudeDesktopRow(r);
     const relMark = getSessionReleaseMark(r);
     const limMark = isArc ? null : getSessionLimitMark(r);
+    const cutMark = isArc ? null : getSessionCutOffMark(r);
     const acctMark = isArc ? null : getSessionAccountMark(r);
     const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
     const hitGroup =
@@ -4547,7 +4652,7 @@
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
     // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
     const hasEndPill = Boolean(
-      bgInfo || relMark || limMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+      bgInfo || relMark || limMark || cutMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
     );
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
@@ -4570,6 +4675,7 @@
 
     const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
     const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
+    const cutSig = cutMark ? `${cutMark.text}:${cutMark.tip}` : '';
     const acctSig = acctMark ? `${acctMark.label}:${acctMark.tip}` : '';
     const subSig = subMeta
       ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.orphanParentTitle || ''}`
@@ -4578,7 +4684,7 @@
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${acctSig}|${inChatCount}|${subSig}`;
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -8190,6 +8296,10 @@
     resumeLimitWaitNow,
     isLimitPausedRow,
     LIMIT_STOP_TIP,
+    getSessionCutOffMark,
+    renderCutOffPillHtml,
+    renderCutOffNoticeHtml,
+    resumeCutOffSession,
     handleSubSessionClick,
     handleSubSessionSessAct,
     isParentSubSessionsCollapsed,

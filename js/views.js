@@ -2404,9 +2404,11 @@
           ? 'working'
           : r.limitWait && !r.archived
             ? 'limit'
-            : r.unread
-              ? 'unread'
-              : '';
+            : r.cutOff && !r.archived
+              ? 'cutoff'
+              : r.unread
+                ? 'unread'
+                : '';
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
       getSessionBackgroundTasks(r, td);
     // A live command gone silent turns the pill amber and names that command (getLongestBgSilence).
@@ -2463,6 +2465,7 @@
             <div class="sess-sub-row tabular">
               ${devBadgeHtml}
               ${!r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : ''}
+              ${!r.archived && typeof S.renderCutOffPillHtml === 'function' ? S.renderCutOffPillHtml(r) : ''}
               ${relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : ''}
               ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
               ${!r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : ''}

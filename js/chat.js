@@ -5699,6 +5699,15 @@
       });
 
       streamSpecs.push(...buildSessionApprovalItems(questionRenderedInTurn));
+      // A turn cut off mid-command (theo-hub row.cutOff): a notice under the last turn names the command and offers
+      // Resume, so the session never reads as finished. Same mark and press as the sidebar pill (sidebar.js).
+      const cutOffNoticeHtml =
+        activeRow && !isThreadActivelyWorking && typeof S.renderCutOffNoticeHtml === 'function'
+          ? S.renderCutOffNoticeHtml(activeRow)
+          : '';
+      if (cutOffNoticeHtml) {
+        streamSpecs.push({ key: `cutoff:${paneTid}`, sig: cutOffNoticeHtml, html: cutOffNoticeHtml, stepSpecs: null });
+      }
       const existingStreamKey = streamEl.querySelector(':scope > [data-streaming-turn="1"]')?.getAttribute('data-dp-key') || '';
       const adoptFromStreamKey =
         existingStreamKey && !usedStreamKeys.has(existingStreamKey) ? existingStreamKey : '';

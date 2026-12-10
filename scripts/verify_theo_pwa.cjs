@@ -38277,6 +38277,293 @@ async function main() {
       }
     }
 
+    // Adversarial #96: "Cut off" (owner 2026-12-10, after "this chat closed by itself"). A Claude session whose turn
+    // stopped inside a command because its process was stopped under it carries row.cutOff from its PC: the tree row
+    // shows a crimson "Cut off" pill (a button) and ring dot instead of looking finished; tapping it sends cutOffResume
+    // (live link only) to that PC without opening the session, reads "Resuming" at once and through a frame that still
+    // carries the mark, sends once, and goes back with the PC's reason when refused. The open session shows the same
+    // mark under its last turn with its own Resume. A running row's stale mark is not drawn. Phone card: same pill,
+    // crimson ring and edge, inside 12..378 px.
+    {
+      const prevState96 = srv.mockStatePayload;
+      const prevThreadHandler96 = srv.mockThreadHandler;
+      const now96 = Date.now();
+      const cutAt96 = now96 - 5 * 3600 * 1000;
+      const rows96 = [
+        {
+          id: 'c96-cut',
+          title: 'Publish the hub bundle',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 5.5',
+          status: 'idle',
+          dot: 'idle',
+          open: true,
+          unread: false,
+          deviceId: 'pc-c96',
+          at: cutAt96,
+          cutOff: { at: cutAt96, call: 'PowerShell: Watch bundle build progress' }
+        },
+        {
+          id: 'c96-auto',
+          title: 'Fresh cut session',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 5.5',
+          status: 'idle',
+          dot: 'idle',
+          open: true,
+          unread: false,
+          deviceId: 'pc-c96',
+          at: now96 - 400000,
+          cutOff: { at: now96 - 400000, call: 'Bash: Run the smoke suite', autoUntil: now96 + 2 * 3600 * 1000 }
+        },
+        {
+          id: 'c96-run',
+          title: 'Running again',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 5.5',
+          status: 'working',
+          dot: 'running',
+          open: false,
+          unread: false,
+          at: now96 - 5000,
+          cutOff: { at: now96 - 900000, call: 'PowerShell: Old call' }
+        },
+        {
+          id: 'c96-plain',
+          title: 'Plain finished chat',
+          provider: 'claude',
+          folder: 'bhfirms/theo',
+          model: 'Claude Opus 5.5',
+          status: 'completed',
+          dot: 'idle',
+          open: true,
+          unread: false,
+          at: now96 - 200000
+        }
+      ];
+      const thr96 = (id, title) => ({
+        id,
+        provider: 'claude',
+        title,
+        model: 'Claude Opus 5.5',
+        messages: [
+          { id: `u-${id}`, role: 'user', text: title, toolCalls: [] },
+          { id: `a-${id}`, role: 'assistant', text: 'Checking it:', toolCalls: [] }
+        ]
+      });
+      const thrMap96 = {
+        'c96-cut': thr96('c96-cut', 'Publish the hub bundle'),
+        'c96-auto': thr96('c96-auto', 'Fresh cut session'),
+        'c96-run': thr96('c96-run', 'Running again'),
+        'c96-plain': thr96('c96-plain', 'Plain finished chat')
+      };
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: rows96,
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap96[sp.get('id')] || null;
+      const waitCond96 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #96 timeout: ${label}`);
+      };
+      const pillSel96 = (id) => `.ide-tree-row[data-ide-open-session="${id}"] .cutoff-pill`;
+      const lastToast96 = `(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '').trim()`;
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'c96-auto',
+            openEditorTabs: ['c96-plain', 'c96-auto', 'c96-cut'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap96)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond96(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+
+        // 1. The tree row: crimson "Cut off" button with the call and time in its tip, a crimson ring dot; a fresh cut
+        //    says THEO resumes it by itself; a running row's stale mark and a plain row draw nothing.
+        await waitCond96(`Boolean(document.querySelector('${pillSel96('c96-cut')}'))`, 'cut-off pill on the row');
+        const desk96 = await evalJs(`(() => {
+          const row = document.querySelector('.ide-tree-row[data-ide-open-session="c96-cut"]');
+          const pill = row?.querySelector('.cutoff-pill');
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--crimson)';
+          document.body.appendChild(probe);
+          const crimson = getComputedStyle(probe).color;
+          probe.remove();
+          return {
+            text: (pill?.textContent || '').trim(),
+            isButton: pill?.tagName === 'BUTTON',
+            tip: pill?.getAttribute('data-micro-tip') || '',
+            pillColor: pill ? getComputedStyle(pill).color : '',
+            crimson,
+            dotCut: Boolean(row?.querySelector('.ide-dot.cutoff')),
+            autoTip: document.querySelector('${pillSel96('c96-auto')}')?.getAttribute('data-micro-tip') || '',
+            runPill: Boolean(document.querySelector('${pillSel96('c96-run')}')),
+            plainPill: Boolean(document.querySelector('${pillSel96('c96-plain')}')),
+            plainDotCut: Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="c96-plain"] .ide-dot.cutoff'))
+          };
+        })()`);
+        assert.strictEqual(desk96.text, 'Cut off', JSON.stringify(desk96));
+        assert.ok(desk96.isButton, '#96 the pill is a button');
+        assert.ok(
+          /^Cut off during PowerShell: Watch bundle build progress at .+: its Claude Code process stopped before the command finished/.test(desk96.tip) &&
+            /Tap to resume it\.$/.test(desk96.tip),
+          `#96 tip: ${desk96.tip}`
+        );
+        assert.strictEqual(desk96.pillColor, desk96.crimson, `#96 pill must be crimson: ${JSON.stringify(desk96)}`);
+        assert.ok(desk96.dotCut, `#96 crimson ring dot: ${JSON.stringify(desk96)}`);
+        assert.ok(/THEO resumes it by itself shortly; tap to resume now\.$/.test(desk96.autoTip), `#96 auto tip: ${desk96.autoTip}`);
+        assert.ok(!desk96.runPill && !desk96.plainPill && !desk96.plainDotCut, `#96 running and plain rows draw nothing: ${JSON.stringify(desk96)}`);
+
+        // 2. The open session (c96-auto) shows the mark under its last turn, with its own Resume.
+        await waitCond96(`Boolean(document.querySelector('#chat-stream .cutoff-notice'))`, 'notice under the last turn');
+        const notice96 = await evalJs(`(() => {
+          const n = document.querySelector('#chat-stream .cutoff-notice');
+          const kids = Array.from(document.getElementById('chat-stream').children);
+          const turnIdx = kids.map((k, i) => (k.classList.contains('turn-bubble') ? i : -1)).filter((i) => i >= 0);
+          return {
+            text: (n?.querySelector('.cutoff-notice-text')?.textContent || '').trim(),
+            btn: (n?.querySelector('.cutoff-notice-btn')?.textContent || '').trim(),
+            turns: turnIdx.length,
+            afterLastTurn: turnIdx.length > 0 && kids.indexOf(n) > turnIdx[turnIdx.length - 1]
+          };
+        })()`);
+        assert.ok(
+          /^Cut off during Bash: Run the smoke suite at .+\. Its Claude Code process stopped before the command finished\.$/.test(notice96.text),
+          `#96 notice: ${JSON.stringify(notice96)}`
+        );
+        assert.ok(notice96.btn === 'Resume' && notice96.afterLastTurn, JSON.stringify(notice96));
+
+        // 3. A refusal from the PC puts the mark back and says why; nothing opens.
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, subAction: 'cutOffResume', resumed: false, error: 'This session is running again on this PC.' } };
+          document.querySelector('${pillSel96('c96-cut')}')?.click();
+          return true;
+        })()`);
+        await waitCond96(`window.__theoLastQuarantinedCmd?.subAction === 'cutOffResume'`, 'refused press dispatches');
+        await waitCond96(`${lastToast96} === 'This session is running again on this PC.'`, 'refusal says why');
+        await waitCond96(`(document.querySelector('${pillSel96('c96-cut')}')?.textContent || '').trim() === 'Cut off'`, 'refusal puts the mark back');
+        const refused96 = await evalJs(`(() => ({
+          cmd: window.__theoLastQuarantinedCmd,
+          selected: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId || ''
+        }))()`);
+        assert.deepStrictEqual(
+          [refused96.cmd.type, refused96.cmd.subAction, refused96.cmd.threadId, refused96.cmd.provider, refused96.cmd.liveOnly, refused96.cmd.targetDeviceId],
+          ['sessionAction', 'cutOffResume', 'c96-cut', 'claude', true, 'pc-c96'],
+          JSON.stringify(refused96.cmd)
+        );
+        assert.strictEqual(refused96.selected, 'c96-auto', '#96 tapping the pill never opens the session');
+
+        // 4. An accepted press: "Resuming" at once, one request, and a frame that still carries the mark keeps it.
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('${pillSel96('c96-cut')}')?.click();
+          return true;
+        })()`);
+        await waitCond96(
+          `window.__theoLastQuarantinedCmd?.subAction === 'cutOffResume' && (document.querySelector('${pillSel96('c96-cut')}')?.textContent || '').trim() === 'Resuming'`,
+          'accepted press reads Resuming'
+        );
+        await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.querySelector('${pillSel96('c96-cut')}')?.click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, '#96 one request per cut');
+        rows96.find((r) => r.id === 'c96-plain').title = 'Plain finished chat (synced)';
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond96(
+          `(document.querySelector('.ide-tree-row[data-ide-open-session="c96-plain"] .ide-tree-title')?.textContent || '').includes('(synced)')`,
+          'a frame still carrying the mark has landed'
+        );
+        assert.strictEqual(
+          await evalJs(`(document.querySelector('${pillSel96('c96-cut')}')?.textContent || '').trim()`),
+          'Resuming',
+          '#96 a frame that still carries the mark does not turn the pill back'
+        );
+
+        // 5. The notice's own Resume sends for the open session and reads "Resuming".
+        await evalJs(`(() => {
+          window.__theoLastQuarantinedCmd = null;
+          document.querySelector('#chat-stream .cutoff-notice-btn')?.click();
+          return true;
+        })()`);
+        await waitCond96(
+          `window.__theoLastQuarantinedCmd?.subAction === 'cutOffResume' && window.__theoLastQuarantinedCmd?.threadId === 'c96-auto' && (document.querySelector('#chat-stream .cutoff-notice-btn')?.textContent || '').trim() === 'Resuming'`,
+          'the notice Resume sends for the open session'
+        );
+
+        // 6. Once the PC says the session runs again, the pill, dot and notice go.
+        const autoRow96 = rows96.find((r) => r.id === 'c96-auto');
+        autoRow96.status = 'working';
+        autoRow96.dot = 'running';
+        delete autoRow96.cutOff;
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond96(
+          `!document.querySelector('${pillSel96('c96-auto')}') && !document.querySelector('#chat-stream .cutoff-notice') && !document.querySelector('.ide-tree-row[data-ide-open-session="c96-auto"] .ide-dot.cutoff')`,
+          'a running session has no mark'
+        );
+
+        // 7. Phone Sessions card: the same pill (still Resuming for c96-cut), crimson ring and edge, inside 12..378 px.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="sessions"]')?.click(); return true; })()`);
+        await waitCond96(`Boolean(document.querySelector('.session-card[data-session-id="c96-cut"] .cutoff-pill'))`, 'phone card pill');
+        const mob96 = await evalJs(`(() => {
+          const card = document.querySelector('.session-card[data-session-id="c96-cut"]');
+          const pill = card?.querySelector('.cutoff-pill');
+          const r = pill ? pill.getBoundingClientRect() : null;
+          return {
+            cardCut: Boolean(card?.classList.contains('cutoff')),
+            dotCut: Boolean(card?.querySelector('.sess-status-dot.cutoff')),
+            text: (pill?.textContent || '').trim(),
+            left: r ? r.left : -1,
+            right: r ? r.right : -1,
+            overflow: document.documentElement.scrollWidth > window.innerWidth
+          };
+        })()`);
+        assert.ok(mob96.cardCut && mob96.dotCut && mob96.text === 'Resuming', JSON.stringify(mob96));
+        assert.ok(mob96.left >= 12 && mob96.right <= 378 && !mob96.overflow, `#96 phone pill bounds: ${JSON.stringify(mob96)}`);
+        if (process.env.THEO_CUT_OFF_SHOT_DIR) {
+          fs.mkdirSync(process.env.THEO_CUT_OFF_SHOT_DIR, { recursive: true });
+          const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_CUT_OFF_SHOT_DIR, 'cut-off-mobile.png'), Buffer.from(shotMob.data, 'base64'));
+        }
+        console.log('[PASS] Adversarial #96: Cut off mark (crimson pill and ring dot with the call in its tip, live-only Resume without opening, Resuming once and through a stale frame, refusal restores with the reason, notice under the open session with its own Resume, gone once running, phone card bounds)');
+      } finally {
+        srv.mockStatePayload = prevState96;
+        srv.mockThreadHandler = prevThreadHandler96;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.strictEqual(consoleErrors.length, 0, `Console errors: ${JSON.stringify(consoleErrors)}`);
