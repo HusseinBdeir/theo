@@ -360,6 +360,8 @@
   const questionDrafts = new Map();
   const renderedQuestionsByCardKey = new Map();
   const pendingAnsweredSessions = new Map();
+  // Per answered-override record: the last frame it was applied to and what it took off that frame.
+  const lastOverrideFrameByRec = new WeakMap();
   let answeredQuestionsLedger = S.loadJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, {});
 
   function buildQuestionPromptSignature(questions = []) {
@@ -623,15 +625,18 @@
   // (2026-12-10: the run that asked had stopped in a service restart and VS Code was closed; the phone showed
   // "Answered" anyway). Both the PC's own reply and the inner result it carries are read. An answer that went to
   // a queue, a repeat of a command another PC holds, or any reply that did not come straight from a PC says
-  // nothing either way: the card stays answered.
-  function pcDidNotTakeAnswer(answerRes, { liveOnly = false } = {}) {
+  // nothing either way: the card stays answered. A Skip (or a tool permission's Deny) is never sent on as a
+  // message, so one for a question nothing waits for always reads `resolved: false`: it goes back only when the PC
+  // refuses it outright, else a dead card could never be dismissed.
+  function pcDidNotTakeAnswer(answerRes, { liveOnly = false, skipped = false } = {}) {
     const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
     if (!info?.answered) return false;
     const pcReply = answerRes?.out && typeof answerRes.out === 'object' ? answerRes.out : {};
     const inner = info.reply && typeof info.reply === 'object' ? info.reply : {};
+    const refused = Boolean(answerRes.ok === false || pcReply.ok === false || pcReply.blocked || pcReply.refused);
+    if (skipped) return refused;
     return Boolean(
-      answerRes.ok === false ||
-        pcReply.ok === false ||
+      refused ||
         pcReply.resolved === false ||
         inner.ok === false ||
         inner.resolved === false ||
@@ -641,21 +646,35 @@
     );
   }
 
-  // Puts back the approvals an answer took off this device's list. A newer PC snapshot that arrived while the
-  // answer was out is kept: only the approvals it lacks are added back (the sync that follows settles the rest).
-  function restoreAnswerApprovals(undo) {
-    if (!S.appState || !Array.isArray(undo?.approvals)) return;
-    const cur = Array.isArray(S.appState.approvals) ? S.appState.approvals : [];
-    if (cur === undo.approvalsAfter) {
-      S.appState.approvals = undo.approvals;
+  // Puts the question back on this device's list after the PC turned the answer down, without overwriting a
+  // newer PC frame. Every frame passes applyAnsweredQuestionOverrides while the answer is out, so:
+  //   - the frame on screen is one the override touched: put back what it took off that frame (the PC's latest
+  //     word; a frame where the PC no longer had the question puts nothing back);
+  //   - no frame came since the tap: undo the tap's own edits;
+  //   - anything else came after the override ended and is the PC's own word: nothing to put back.
+  function restoreQuestionAfterRefusal(sessId, undo) {
+    const st = S.appState;
+    if (!st || !undo) return;
+    const keyOf = (a) => String(a?.approvalId || a?.id || '');
+    const addBack = (list) => {
+      const cur = Array.isArray(st.approvals) ? st.approvals : [];
+      const have = new Set(cur.map(keyOf).filter(Boolean));
+      const back = (list || []).filter((a) => a && keyOf(a) && !have.has(keyOf(a)));
+      if (back.length > 0) st.approvals = [...cur, ...back];
+    };
+    const rowNow = (Array.isArray(st.rows) ? st.rows : []).find((r) => r && r.id === sessId) || null;
+    const frame = undo.pendingRec ? lastOverrideFrameByRec.get(undo.pendingRec) : null;
+    if (frame && frame.stateObj === st) {
+      addBack(frame.approvals);
+      if (rowNow && frame.row) Object.assign(rowNow, frame.row);
       return;
     }
-    const keyOf = (a) => String(a?.approvalId || a?.id || '');
-    const have = new Set(cur.map(keyOf).filter(Boolean));
-    const back = undo.approvals.filter(
-      (a) => a && keyOf(a) && !have.has(keyOf(a)) && !(undo.approvalsAfter || []).includes(a)
-    );
-    if (back.length > 0) S.appState.approvals = [...cur, ...back];
+    if (st !== undo.stateObj) return;
+    if (Array.isArray(undo.approvals)) {
+      if (st.approvals === undo.approvalsAfter) st.approvals = undo.approvals;
+      else addBack(undo.approvals.filter((a) => !(undo.approvalsAfter || []).includes(a)));
+    }
+    if (rowNow && undo.row) Object.assign(rowNow, undo.row);
   }
 
   function lookupAnsweredQuestionState({
@@ -735,8 +754,14 @@
         continue;
       }
       let strippedAny = false;
+      // What this frame said about the session before the override took it off, so an answer the PC turns
+      // down can put back exactly the PC's latest word (submitInteractiveQuestionCard), never an older copy.
+      // Kept beside the record, never on it: the record is also the ledger's saved `sess:` entry.
+      const frameRec = { stateObj, approvals: [], row: null };
+      lastOverrideFrameByRec.set(rec, frameRec);
       if (Array.isArray(stateObj.approvals) && stateObj.approvals.length > 0) {
         const beforeLen = stateObj.approvals.length;
+        const beforeApprovals = stateObj.approvals;
         stateObj.approvals = stateObj.approvals.filter((a) => {
           if (!a || a.sessionId !== sessId) return true;
           const aIsDialog = Boolean(a.isDialog || isDialogQuestionList(a.questions));
@@ -766,7 +791,10 @@
           }
           return false;
         });
-        if (stateObj.approvals.length !== beforeLen) strippedAny = true;
+        if (stateObj.approvals.length !== beforeLen) {
+          strippedAny = true;
+          frameRec.approvals = beforeApprovals.filter((a) => !stateObj.approvals.includes(a));
+        }
       }
 
       const row = rows.find((r) => r && r.id === sessId);
@@ -780,6 +808,12 @@
         const pqStep = Number(row.pendingQuestion.stepIndex || 0);
         const recStep = Number(rec.stepIndex || 0);
         if (sameDialogOrUnscoped && (!recStep || !pqStep || pqStep <= recStep)) {
+          frameRec.row = {
+            pendingQuestion: row.pendingQuestion,
+            status: row.status,
+            statusLabel: row.statusLabel,
+            dot: row.dot
+          };
           row.pendingQuestion = null;
           if (row.status === 'waiting' && now - Number(rec.at || 0) < 90000) {
             row.status = 'working';
@@ -9847,6 +9881,8 @@
     // What this answer changes here, so a refusal, an answer the PC could not deliver, or (for a live-only code) a
     // dead link can put it back.
     const answerUndo = {
+      stateObj: S.appState || null,
+      pendingRec: null,
       approvals: Array.isArray(S.appState?.approvals) ? S.appState.approvals : null,
       approvalsAfter: null,
       row: row
@@ -9854,7 +9890,8 @@
             pendingQuestion: row.pendingQuestion,
             status: row.status,
             statusLabel: row.statusLabel,
-            dot: row.dot
+            dot: row.dot,
+            at: row.at
           }
         : null,
       asstMsg: null,
@@ -9872,6 +9909,7 @@
         summary: humanSummary,
         skipped
       });
+      answerUndo.pendingRec = pendingAnsweredSessions.get(sessId) || null;
     }
 
     S.haptic(20);
@@ -9969,7 +10007,7 @@
       plainQuestionFallback: Boolean(meta.plainQuestionFallback)
     });
 
-    const refusedByPc = pcDidNotTakeAnswer(answerRes, { liveOnly: hasSecretTotp });
+    const refusedByPc = pcDidNotTakeAnswer(answerRes, { liveOnly: hasSecretTotp, skipped });
     const liveCodeDropped = Boolean(
       hasSecretTotp &&
         (!answerRes ||
@@ -9990,10 +10028,7 @@
       draft.submitted = false;
       draft.submittedSkipped = false;
       draft.submittedSummary = '';
-      restoreAnswerApprovals(answerUndo);
-      // A snapshot that came in meanwhile may have replaced the row object: put the question back on the live one.
-      const rowNow = (S.appState?.rows || []).find((r) => r && r.id === sessId) || row;
-      if (rowNow && answerUndo.row) Object.assign(rowNow, answerUndo.row);
+      restoreQuestionAfterRefusal(sessId, answerUndo);
       if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
       if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
         S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
@@ -10012,11 +10047,12 @@
                 answerRes?.out?.error ||
                   (answerRes?.ok === false ? answerRes?.error : '') ||
                   (skipped
-                    ? 'The skip did not reach the session: the PC had nothing waiting for it. The question is open again.'
+                    ? 'The PC did not take that. The question is open again.'
                     : 'Your answer did not reach the session: the PC had nothing waiting for it. The question is open again, or type your answer as a message.')
               )
       );
-      setTimeout(() => S.syncData?.(), 300);
+      // A plain sync does nothing while a live link is up: ask the PC for its own state.
+      setTimeout(() => S.syncData?.({ force: true }), 300);
       return;
     }
 
