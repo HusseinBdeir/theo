@@ -3583,8 +3583,9 @@ async function runExperienceGate(opts = {}) {
       'Runtime.evaluate',
       {
         expression: `(() => {
-          document.querySelector('#chat-stream [data-q-opt-toggle="1"]')?.click();
-          document.querySelector('#chat-stream [data-q-submit="1"]')?.click();
+          // The open session's question is answered in the panel above the message box; the chat keeps one line for it
+          document.querySelector('#chat-question-dock [data-q-opt-toggle="1"]')?.click();
+          document.querySelector('#chat-question-dock [data-q-submit="1"]')?.click();
           const sumEl = document.querySelector('#chat-stream details.vs-answered-q summary');
           const txt = sumEl ? (sumEl.textContent || '') : '';
           const codeCount = sumEl ? sumEl.querySelectorAll('code.md-inline-code').length : 0;

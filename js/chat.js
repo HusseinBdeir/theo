@@ -376,6 +376,19 @@
       .slice(0, 320);
   }
 
+  // Two drawn cards (chat, question panel, Inbox, Pulse) hold the same request when they name the same request id or
+  // ask the same questions. A pick or a typed answer is mirrored only between those, never into another request of the
+  // same session (two permission prompts from parallel agents, say). A card with no request of its own carries the
+  // session id in approvalId, so that id never counts as a match.
+  function isSameQuestionRequest(a, b) {
+    if (!a || !b || !a.sessionId || a.sessionId !== b.sessionId) return false;
+    const aId = String(a.approvalId || '');
+    const bId = String(b.approvalId || '');
+    if (aId && bId && aId !== a.sessionId && bId !== b.sessionId) return aId === bId;
+    const aSig = buildQuestionPromptSignature(a.questions);
+    return Boolean(aSig) && aSig === buildQuestionPromptSignature(b.questions);
+  }
+
   function extractQuestionsStepIndex(questions = [], fallbackStep = null) {
     if (Array.isArray(questions)) {
       for (const q of questions) {
@@ -475,6 +488,19 @@
     const n = count > 0 ? ` (${count})` : '';
     if (short) return `✓ ${anyToolPerm ? 'Allow' : 'Submit'}${n}`;
     return `✓ ${anyToolPerm ? (count > 0 ? `Confirm (${count})` : 'Yes (Allow)') : `Submit Answer${n}`}`;
+  }
+
+  // The question panel above the message box says what its button does in plain words, without glyphs or counts.
+  function dockSubmitLabel(questions = [], count = 0, hasTotpCode = false) {
+    const list = Array.isArray(questions) ? questions : [];
+    if (isDialogQuestionList(list)) return 'Confirm';
+    if (hasTotpCode) return 'Verify code';
+    if (list.some((q) => q && q.isToolPermission)) return count > 0 ? 'Confirm' : 'Allow';
+    return list.length > 1 ? 'Submit answers' : 'Submit';
+  }
+
+  function questionDraftHasAnswer(draft, qIdx) {
+    return Boolean(draft?.selectedByQ?.[qIdx]?.size) || Boolean(String(draft?.writeInByQ?.[qIdx] || '').trim());
   }
 
   function recordQuestionAnswered({
@@ -1211,7 +1237,6 @@
     const draft = getQuestionDraft(cardKey);
     const selectedCount = countDraftSelections(draft, questions.length);
     const hasTotpCode = draftHasColdGateTotpCode(draft, questions);
-    const anyMulti = questions.some((q) => q.isMultiSelect);
     // A tool permission's prompt and options are drawn verbatim (questionTextHtml).
     const anyToolPerm = questions.some((q) => q.isToolPermission);
     const anyDialog = isDialogQuestionList(questions);
@@ -1270,6 +1295,27 @@
       `;
     }
 
+    // The question panel above the message box holds this question, so the chat keeps one quiet line for it.
+    if (opts.docked) {
+      const waitingText = anyAnswerOnPc
+        ? 'Waiting on the PC'
+        : anyToolPerm
+          ? 'Waiting for your permission'
+          : anyDialog
+            ? 'Waiting for your choice'
+            : questions.length > 1
+              ? `Waiting for your answers · ${questions.length} questions`
+              : 'Waiting for your answer';
+      // A question only the PC can answer has nothing to answer below, so its line carries no hint.
+      return `
+        <button type="button" class="vs-q-docked-line" data-q-docked="${S.esc(cardKey)}" data-q-focus-dock="1">
+          <span class="vs-q-docked-dot" aria-hidden="true"></span>
+          <span class="vs-q-docked-text">${waitingText}</span>
+          ${anyAnswerOnPc ? '' : '<span class="vs-q-docked-hint">Answer below</span>'}
+        </button>
+      `;
+    }
+
     const blocksHtml = questions
       .map((q, qIdx) => {
         const selSet = draft.selectedByQ[qIdx] || new Set();
@@ -1280,14 +1326,14 @@
         const modeHint = isTotpQ
           ? '6-digit code'
           : q.isMultiSelect
-            ? 'Select all that apply'
-            : 'Select one option';
+            ? 'Choose all that apply'
+            : 'Choose one';
         const writeInPh =
           q.writeInPlaceholder ||
           (isTotpQ
             ? '000 000'
             : optionsList.length > 0
-              ? 'Other (type custom answer or notes)…'
+              ? 'Something else…'
               : 'Type your answer…');
 
         const totpEntryHtml = isTotpQ
@@ -1324,14 +1370,14 @@
                 aria-pressed="${isSelected ? 'true' : 'false'}"
               >
                 <span class="vs-q-check ${q.isMultiSelect ? 'is-checkbox' : 'is-radio'}" aria-hidden="true">${isSelected ? '✓' : ''}</span>
-                <span class="vs-q-num tabular">${oIdx + 1}</span>
                 <span class="vs-q-opt-body">
                   <span class="vs-q-opt-title-row">
                     <span class="vs-q-opt-text">${questionTextHtml(q.isToolPermission, opt.cleanText || opt.text, true)}</span>
-                    ${opt.isRecommended && !q.isToolPermission ? `<span class="vs-q-rec-badge">★ Recommended</span>` : ''}
+                    ${opt.isRecommended && !q.isToolPermission ? `<span class="vs-q-rec-badge">Recommended</span>` : ''}
                   </span>
                   ${opt.description ? `<span class="vs-q-opt-desc">${questionTextHtml(q.isToolPermission, opt.description, true)}</span>` : ''}
                 </span>
+                <span class="vs-q-num tabular" aria-hidden="true">${oIdx + 1}</span>
               </button>
             `;
           })
@@ -1368,13 +1414,14 @@
       })
       .join('');
 
+    // Each question says itself whether it takes one choice or several; the card's corner only counts questions.
     const badgeRight = anyDialog
       ? questions[0]?.header || 'Claude Code'
       : anyToolPerm
         ? questions[0]?.header || 'Permission'
-        : anyMulti
-          ? 'Multi-Select'
-          : 'Interactive Choice';
+        : questions.length > 1
+          ? `${questions.length} questions`
+          : '';
     const kindLabel = anyAnswerOnPc
       ? 'Waiting on the PC'
       : anyDialog
@@ -1390,7 +1437,7 @@
             <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
             <span>${provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${kindLabel}</span>
           </span>
-          <span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>
+          ${badgeRight ? `<span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>` : ''}
         </div>
         ${sessionTitle ? `<div class="approval-title">${S.esc(sessionTitle)}</div>` : ''}
         ${previewImagePath && !opts.suppressDuplicateTurnPreview ? `<div class="vs-q-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', previewImagePath, true, sessionId)}</div>` : ''}
@@ -1426,7 +1473,7 @@
     const meta = renderedQuestionsByCardKey.get(cardKey);
     if (meta?.sessionId) {
       for (const [sibKey, sibMeta] of renderedQuestionsByCardKey.entries()) {
-        if (sibKey !== cardKey && sibMeta?.sessionId === meta.sessionId) {
+        if (sibKey !== cardKey && isSameQuestionRequest(meta, sibMeta)) {
           const sibDraft = getQuestionDraft(sibKey);
           if (syncWriteInValue !== null) {
             sibDraft.writeInByQ[qIdx] = syncWriteInValue;
@@ -1446,7 +1493,7 @@
     document.querySelectorAll('[data-q-card]').forEach((cardEl) => {
       const cKey = cardEl.dataset.qCard || '';
       const cMeta = renderedQuestionsByCardKey.get(cKey);
-      if (cKey !== cardKey && (!meta?.sessionId || cMeta?.sessionId !== meta.sessionId)) return;
+      if (cKey !== cardKey && !isSameQuestionRequest(meta, cMeta)) return;
       if (syncWriteInValue !== null) {
         cardEl.querySelectorAll(`[data-q-writein-input][data-q-idx="${qIdx}"]`).forEach((inp) => {
           if (inp !== skipInputEl && (skipInputEl === null || document.activeElement !== inp) && inp.value !== syncWriteInValue) {
@@ -1481,16 +1528,24 @@
       const cDraft = getQuestionDraft(cKey);
       const qCount = cMeta?.questions?.length || meta?.questions?.length || 1;
       const totalCount = countDraftSelections(cDraft, qCount);
+      const isDockCard = cardEl.classList.contains('q-dock-card');
       const subBtn = cardEl.querySelector('[data-q-submit]');
       if (subBtn) {
         const cQs = cMeta?.questions || meta?.questions || [];
         const hasTotpCode = draftHasColdGateTotpCode(cDraft, cQs);
-        subBtn.textContent = questionSubmitLabel(
-          cQs,
-          totalCount,
-          cardEl.classList.contains('sb-q-card'),
-          hasTotpCode
-        );
+        subBtn.textContent = isDockCard
+          ? dockSubmitLabel(cQs, totalCount, hasTotpCode)
+          : questionSubmitLabel(cQs, totalCount, cardEl.classList.contains('sb-q-card'), hasTotpCode);
+      }
+      if (isDockCard) {
+        // The panel's question tabs tick as each question gets an answer, without a redraw under the finger.
+        const hasAns = questionDraftHasAnswer(cDraft, qIdx);
+        cardEl.querySelectorAll(`.q-dock-tab[data-q-dock-step="${qIdx}"]`).forEach((tab) => {
+          tab.classList.toggle('is-done', hasAns);
+        });
+        cardEl.querySelectorAll(`.q-dock-other-row[data-q-idx="${qIdx}"]`).forEach((row) => {
+          row.classList.toggle('has-text', Boolean(String(cDraft.writeInByQ?.[qIdx] || '').trim()));
+        });
       }
     });
   }
@@ -2308,7 +2363,37 @@
     return `<div class="vs-subagents-stack" data-dp-key="turn-subagents">${cards}</div>`;
   }
 
+  // The question panel above the message box is the one place a waiting question is answered in the chat (owner
+  // 2026-12-10: the same question drawn as a chat card and again as a panel looked "ugly and cheap"). The session it
+  // shows a question for draws that question in its stream as one waiting line (renderInteractiveQuestionCardHtml
+  // `docked`); any other pane, the Inbox and Pulse keep the full card. Only the question the panel shows docks: a chat
+  // card asking other questions (a reply's question while the panel shows a later request), or a second pending
+  // request with its own id, keeps its full card in the chat.
+  let questionDockShownSid = '';
+  let questionDockShownAppId = '';
+  let questionDockShownSig = '';
+
+  function isQuestionDockedFor(paneTid, questions, approvalId) {
+    if (!paneTid || !questionDockShownSid || paneTid !== questionDockShownSid) return false;
+    const sig = buildQuestionPromptSignature(questions);
+    if (questionDockShownSig && sig && sig !== questionDockShownSig) return false;
+    const reqId = String(approvalId || '');
+    if (reqId && questionDockShownAppId && reqId !== questionDockShownAppId) return false;
+    return true;
+  }
+
   function renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft) {
+    questionDockShownSid = '';
+    questionDockShownAppId = '';
+    questionDockShownSig = '';
+    const shown = renderChatQuestionDockPanel(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft);
+    questionDockShownSid = shown ? String(activeRow?.id || '') : '';
+    questionDockShownAppId = shown ? String(shown.appId || '') : '';
+    questionDockShownSig = shown ? String(shown.sig || '') : '';
+    return Boolean(shown);
+  }
+
+  function renderChatQuestionDockPanel(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft) {
     const dockEl = S.$('chat-question-dock');
     if (!dockEl) return false;
     if (isNewDraft || !activeRow?.id || activeRow.id === '__new__') {
@@ -2371,19 +2456,22 @@
       plainQuestionFallback: !effectiveApproval && (!Array.isArray(lastTurn?.questions) || lastTurn.questions.length === 0)
     });
 
+    let stepIdx = Number(S.activeDockStepByCardKey.get(cardKey) || 0);
+    if (!Number.isFinite(stepIdx) || stepIdx < 0 || stepIdx >= qList.length) {
+      stepIdx = 0;
+    }
+
+    // A redraw never takes the box the owner is typing in, unless the panel is moving to another question (Next or
+    // Enter from that box): the drawn step must still be the one asked for.
     if (
       document.activeElement &&
       dockEl.contains(document.activeElement) &&
       document.activeElement.matches('[data-q-writein-input]') &&
-      document.activeElement.dataset.cardKey === cardKey
+      document.activeElement.dataset.cardKey === cardKey &&
+      Number(dockEl.querySelector('.q-dock-card')?.dataset.qActiveStep ?? -1) === stepIdx
     ) {
       dockEl.hidden = false;
-      return true;
-    }
-
-    let stepIdx = Number(S.activeDockStepByCardKey.get(cardKey) || 0);
-    if (!Number.isFinite(stepIdx) || stepIdx < 0 || stepIdx >= qList.length) {
-      stepIdx = 0;
+      return { appId: resolvedDockAppId, sig: buildQuestionPromptSignature(qList) };
     }
     const curQ = qList[stepIdx];
     const isCurTotpQ = isColdGateTotpQuestion(curQ);
@@ -2400,73 +2488,110 @@
       effectiveApproval?.previewImagePath || qList.find((q) => q?.previewImagePath)?.previewImagePath || ''
     ).trim();
 
-    const stepsHtml =
-      qList.length > 1
-        ? `<span class="q-dock-steps">${qList
-            .map((_, idx) => {
-              const hasAns =
-                Boolean(draft.selectedByQ[idx]?.size) ||
-                Boolean(String(draft.writeInByQ[idx] || '').trim());
-              return `<button type="button" class="q-step-pill tabular${idx === stepIdx ? ' active' : hasAns ? ' done' : ''}" data-q-dock-step="${idx}" data-card-key="${S.esc(cardKey)}">Q${idx + 1}</button>`;
-            })
-            .join('')}</span>`
-        : '';
+    const esc = S.esc;
+    const keyAttr = `data-card-key="${esc(cardKey)}"`;
+    const provName = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+    const isMultiStep = qList.length > 1;
+    const isLastStep = stepIdx >= qList.length - 1;
+    const kickerText = anyAnswerOnPc
+      ? `${provName} is waiting on the PC`
+      : anyDialog
+        ? `${provName} needs your choice`
+        : anyToolPerm
+          ? `${provName} needs permission`
+          : isMultiStep
+            ? `${provName} · Question ${stepIdx + 1} of ${qList.length}`
+            : `${provName} is asking`;
+    // A single question keeps its short topic (Claude's AskUserQuestion header) as a quiet label on the right.
+    const topicText = !isMultiStep ? String(curQ?.header || '').trim() : '';
+    const modeHint =
+      opts.length === 0 || isCurTotpQ || anyDialog || curQ?.isToolPermission
+        ? ''
+        : curQ?.isMultiSelect
+          ? 'Choose all that apply'
+          : 'Choose one';
 
+    const tabsHtml = isMultiStep
+      ? `<div class="q-dock-tabs" role="tablist" aria-label="Questions">${qList
+          .map((q, idx) => {
+            const label = String(q?.header || '').trim() || `Question ${idx + 1}`;
+            const isActive = idx === stepIdx;
+            return `<button type="button" role="tab" aria-selected="${isActive ? 'true' : 'false'}" class="q-dock-tab${isActive ? ' is-active' : ''}${questionDraftHasAnswer(draft, idx) ? ' is-done' : ''}" data-q-dock-step="${idx}" ${keyAttr}>${esc(label)}</button>`;
+          })
+          .join('')}</div>`
+      : '';
+
+    const markKind = curQ?.isMultiSelect ? 'is-check' : 'is-radio';
     const optsHtml = opts
       .map((opt, oIdx) => {
         const isSel = selSet.has(String(oIdx));
+        const isRec = Boolean(opt.isRecommended && !curQ.isToolPermission);
         return `
-          <button type="button" class="q-dock-opt${isSel ? ' selected is-selected' : ''}" data-q-opt-toggle="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}">
-            <span class="q-dock-kbd">${oIdx + 1}</span>
-            <span style="min-width:0;flex:1">${questionTextHtml(curQ?.isToolPermission, opt.cleanText || opt.text, true)}</span>
-            ${opt.isRecommended && !curQ.isToolPermission ? `<span class="sb-q-rec">★ Rec</span>` : ''}
+          <button type="button" class="q-dock-opt${isSel ? ' selected is-selected' : ''}${isRec ? ' is-recommended' : ''}" data-q-opt-toggle="1" ${keyAttr} data-q-idx="${stepIdx}" data-opt-idx="${oIdx}" aria-pressed="${isSel ? 'true' : 'false'}">
+            <span class="q-dock-mark ${markKind}" aria-hidden="true"></span>
+            <span class="q-dock-opt-body">
+              <span class="q-dock-opt-title">${questionTextHtml(curQ?.isToolPermission, opt.cleanText || opt.text, true)}${isRec ? ' <span class="q-dock-rec">Recommended</span>' : ''}</span>
+              ${opt.description ? `<span class="q-dock-opt-desc">${questionTextHtml(curQ?.isToolPermission, opt.description, true)}</span>` : ''}
+            </span>
+            <span class="q-dock-kbd tabular" aria-hidden="true">${oIdx + 1}</span>
           </button>
         `;
       })
       .join('');
 
+    // Typing an answer of your own is the list's last row, so it reads as one more choice, not a second form.
+    const writeInHtml =
+      anyDialog || isCurTotpQ || anyAnswerOnPc
+        ? ''
+        : `<label class="q-dock-other-row${writeVal.trim() ? ' has-text' : ''}" data-q-idx="${stepIdx}">
+            <span class="q-dock-mark is-pen" aria-hidden="true"></span>
+            <input type="text" class="q-dock-other" data-q-writein-input="1" ${keyAttr} data-q-idx="${stepIdx}" placeholder="${esc(opts.length > 0 ? 'Something else…' : 'Type your answer…')}" value="${esc(writeVal)}" autocomplete="off" aria-label="${esc(opts.length > 0 ? 'Something else' : 'Your answer')}">
+          </label>`;
+
+    const primaryHtml =
+      isMultiStep && !isLastStep
+        ? `<button type="button" class="q-dock-btn primary" data-q-dock-step="${stepIdx + 1}" ${keyAttr}>Next<span class="q-dock-btn-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span></button>`
+        : `<button type="button" class="q-dock-btn primary" data-q-submit="1" ${keyAttr}>${dockSubmitLabel(qList, totalSelected, hasTotpCode)}</button>`;
+
     dockEl.hidden = false;
     dockEl.innerHTML = `
-      <div class="q-dock-card" data-q-card="${S.esc(cardKey)}" data-q-active-step="${stepIdx}">
+      <div class="q-dock-card${isMultiStep ? ' is-multi' : ''}" data-q-card="${esc(cardKey)}" data-q-active-step="${stepIdx}" role="group" aria-label="${esc(kickerText)}">
         <div class="q-dock-top">
           <span class="q-dock-kicker">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-            <span>${anyAnswerOnPc ? 'Claude Code is waiting on the PC' : anyDialog ? 'Claude Code needs your choice' : anyToolPerm ? 'Tool Permission Required' : qList.length > 1 ? `Question ${stepIdx + 1} of ${qList.length}` : 'Question Waiting for Your Choice'}</span>
+            <span class="q-dock-kicker-txt">${esc(kickerText)}</span>
           </span>
-          ${stepsHtml}
+          ${topicText ? `<span class="q-dock-topic">${esc(topicText)}</span>` : ''}
         </div>
-        <div data-q-block="${stepIdx}" style="display:flex;flex-direction:column;gap:6px">
+        ${tabsHtml}
+        <div class="q-dock-body" data-q-block="${stepIdx}">
           ${dockPreviewPath ? `<div class="vs-q-gate-preview q-dock-gate-preview">${renderInlineImageCardHtml('Authenticator Gate', dockPreviewPath, true, sid)}</div>` : ''}
           <div class="q-dock-prompt">${questionTextHtml(curQ?.isToolPermission, curQ?.question || 'Select an option')}</div>
-          ${anyDialog && curQ?.description ? `<div class="vs-q-opt-desc">${formatTurnMarkdown(curQ.description)}</div>` : ''}
+          ${modeHint ? `<div class="q-dock-hint">${modeHint}</div>` : ''}
+          ${anyDialog && curQ?.description ? `<div class="q-dock-opt-desc">${formatTurnMarkdown(curQ.description)}</div>` : ''}
           ${
             isCurTotpQ
               ? `<div class="vs-q-totp-row" dir="ltr">
-                  <input type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" class="q-dock-other is-totp-code tabular" data-q-writein-input="1" data-q-totp-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="000 000" value="${S.esc(writeVal)}" aria-label="6-digit Authenticator code">
-                  <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}">Paste</button>
+                  <input type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" class="q-dock-other is-totp-code tabular" data-q-writein-input="1" data-q-totp-input="1" ${keyAttr} data-q-idx="${stepIdx}" placeholder="000 000" value="${esc(writeVal)}" aria-label="6-digit Authenticator code">
+                  <button type="button" class="sb-q-btn vs-q-paste-btn" data-q-paste-totp="1" ${keyAttr} data-q-idx="${stepIdx}">Paste</button>
                 </div>`
               : ''
           }
-          ${opts.length > 0 ? `<div class="q-dock-options">${optsHtml}</div>` : ''}
+          ${opts.length > 0 || writeInHtml ? `<div class="q-dock-options">${optsHtml}${writeInHtml}</div>` : ''}
           ${
             anyAnswerOnPc
               ? ''
-              : `<div class="q-dock-foot"${anyDialog || isCurTotpQ ? ' style="justify-content:flex-end"' : ''}>
-            ${anyDialog || isCurTotpQ ? '' : `<input type="text" class="q-dock-other" data-q-writein-input="1" data-card-key="${S.esc(cardKey)}" data-q-idx="${stepIdx}" placeholder="${S.esc(opts.length > 0 ? 'Or type custom answer…' : 'Type your answer…')}" value="${S.esc(writeVal)}" autocomplete="off">`}
-            ${anyDialog ? '' : `<button type="button" class="sb-q-btn" data-q-skip="1" data-card-key="${S.esc(cardKey)}">${anyToolPerm ? '✕ Deny' : 'Skip'}</button>`}
-            ${
-              qList.length > 1 && stepIdx < qList.length - 1
-                ? `<button type="button" class="sb-q-btn" data-q-dock-step="${stepIdx + 1}" data-card-key="${S.esc(cardKey)}">Next ›</button>`
-                : ''
-            }
-            <button type="button" class="sb-q-btn primary" data-q-submit="1" data-card-key="${S.esc(cardKey)}">${questionSubmitLabel(qList, totalSelected, false, hasTotpCode)}</button>
+              : `<div class="q-dock-foot">
+            ${anyDialog ? '' : `<button type="button" class="q-dock-btn ghost" data-q-skip="1" ${keyAttr}>${anyToolPerm ? 'Deny' : isMultiStep ? 'Skip all' : 'Skip'}</button>`}
+            <span class="q-dock-foot-gap"></span>
+            ${primaryHtml}
           </div>`
           }
         </div>
       </div>
     `;
     hydrateChatInlineImages(dockEl);
-    return true;
+    return { appId: resolvedDockAppId, sig: buildQuestionPromptSignature(qList) };
   }
 
   function formatBrowserToolFallbackClient(rawName, rawSummary = '') {
@@ -4027,7 +4152,7 @@
     const anchor =
       beforeEl && beforeEl.parentNode === turnEl
         ? beforeEl
-        : turnEl.querySelector(':scope > .vs-question-card, :scope > .turn-foot');
+        : turnEl.querySelector(':scope > .vs-question-card, :scope > .vs-q-docked-line, :scope > .turn-foot');
     if (anchor) turnEl.insertBefore(el, anchor);
     else turnEl.appendChild(el);
   }
@@ -5204,6 +5329,9 @@
       S.connMode === 'cloud' &&
       paneTid &&
       S.pendingThreadRequests.has(paneTid);
+    // While the last turn draws an open question card, the pending requests are not drawn again under the turns (as
+    // before the question panel). A session holding several requests at once is a wider limit (the Inbox and Pulse
+    // also key by session); it is logged in the idea backlog, not changed here.
     let questionRenderedInTurn = false;
 
     const buildSessionApprovalItems = (skipQuestionApprovals = false) => {
@@ -5229,6 +5357,7 @@
               approvalId: a.approvalId || paneTid,
               selector: a.selector || '',
               previewImagePath: a.previewImagePath || '',
+              docked: isQuestionDockedFor(paneTid, qList, a.approvalId || ''),
               questions: qList
             });
             items.push({ key: baseKey, sig: html, html, stepSpecs: null });
@@ -5750,6 +5879,7 @@
               suppressDuplicateTurnPreview,
               isLastTurn,
               hasFollowingTurn: !isLastTurn,
+              docked: isLastTurn && isQuestionDockedFor(paneTid, turnQuestions),
               answeredState: turnAnsweredState,
               plainQuestionFallback:
                 !effectiveTurnApproval && (!Array.isArray(m.questions) || m.questions.length === 0),
@@ -17578,6 +17708,35 @@
         }
         if (targetEl) {
           targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+      return true;
+    }
+
+    const qFocusDockBtn = t.closest('[data-q-focus-dock]');
+    if (qFocusDockBtn) {
+      // The chat's waiting line hands focus to the question panel above the message box: its main button once the open
+      // question has an answer (Enter then moves on or sends), else the first choice (Enter on a picked choice would
+      // clear it).
+      const dockEl = S.$('chat-question-dock');
+      if (dockEl && !dockEl.hidden) {
+        const hasAnswer = Boolean(
+          dockEl.querySelector('.q-dock-opt.selected') ||
+            String(dockEl.querySelector('[data-q-writein-input]')?.value || '').trim()
+        );
+        const primaryBtn = dockEl.querySelector('.q-dock-btn.primary');
+        const target =
+          (hasAnswer && primaryBtn) ||
+          dockEl.querySelector('[data-q-opt-toggle]') ||
+          dockEl.querySelector('[data-q-writein-input]') ||
+          primaryBtn;
+        dockEl.scrollIntoView?.({ block: 'nearest' });
+        target?.focus?.({ preventScroll: true });
+        const card = dockEl.querySelector('.q-dock-card');
+        if (card) {
+          card.classList.remove('is-flash');
+          void card.offsetWidth;
+          card.classList.add('is-flash');
         }
       }
       return true;

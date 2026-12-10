@@ -5105,26 +5105,31 @@ html[data-theme="light"] .mobile-bottom-dock {
   color: var(--on-accent-ink);
 }
 
+/* The option's number key, a quiet hint at the row's end; touch screens never see it */
 .vs-q-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
+  align-self: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
   border-radius: var(--r-sm);
   font-size: var(--fs-xs);
-  font-weight: 700;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-subtle);
+  font-weight: 600;
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
+.vs-q-opt:hover .vs-q-num,
 .vs-q-opt.is-selected .vs-q-num {
-  background: var(--emerald-soft);
-  color: var(--emerald);
-  border-color: var(--emerald-line);
+  background: var(--bg-elevated);
+}
+
+@media (hover: none) {
+  .vs-q-num {
+    display: none;
+  }
 }
 
 .vs-q-opt-body {
@@ -5156,13 +5161,12 @@ html[data-theme="light"] .mobile-bottom-dock {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 2px 7px;
+  padding: 1px 7px;
   border-radius: var(--r-pill);
   font-size: var(--fs-xs);
-  font-weight: 700;
+  font-weight: 600;
   background: var(--brass-glow);
   color: var(--brass);
-  border: 1px solid var(--brass-line);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -10331,9 +10335,12 @@ html[data-theme="light"] .sb-q-btn.primary {
   color: var(--emerald);
 }
 
-/* Docked Multi-Question Stepper Bar (#chat-question-dock) */
+/* Question panel above the message box (#chat-question-dock, owner 2026-12-10: "they look ugly and cheap, they
+   should look intuitive"). It is the one place a waiting question is answered in the chat: one question at a time,
+   each option a full row with its description, an answer of your own as the last row, Skip on the left and one
+   primary button on the right. The chat stream keeps one waiting line for it (.vs-q-docked-line). */
 .chat-question-dock {
-  padding: 4px 16px 2px;
+  padding: 6px 16px 4px;
   background: var(--bg-obsidian);
   flex-shrink: 0;
 }
@@ -10342,16 +10349,37 @@ html[data-theme="light"] .sb-q-btn.primary {
   width: 100%;
   max-width: 860px;
   margin: 0 auto;
-  padding: 9px 12px;
+  padding: 12px 14px;
   border-radius: var(--r-lg);
   background: var(--bg-ink);
-  border: 1px solid var(--brass-line);
+  border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  max-height: 36vh;
+  gap: 10px;
+  max-height: min(60vh, 560px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A tall question scrolls inside the panel; its rows never squash to fit */
+.q-dock-card > * {
+  flex-shrink: 0;
+}
+
+.q-dock-card.is-flash {
+  animation: q-dock-flash 700ms ease-out;
+}
+
+@keyframes q-dock-flash {
+  0% {
+    border-color: var(--brass);
+    box-shadow: 0 0 0 3px var(--brass-glow);
+  }
+  100% {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
 }
 
 .q-dock-top {
@@ -10359,103 +10387,304 @@ html[data-theme="light"] .sb-q-btn.primary {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .q-dock-kicker {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-xs);
+  min-width: 0;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--amber);
+  color: var(--text-secondary);
 }
 
-.q-dock-steps {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.q-dock-kicker .prov-glyph {
+  flex-shrink: 0;
 }
 
-.q-step-pill {
-  padding: 1.5px 7px;
+.q-dock-kicker-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-dock-topic {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 45%;
+  padding: 2px 8px;
   border-radius: var(--r-pill);
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
-  background: var(--bg-obsidian);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.q-step-pill.active {
-  color: var(--amber);
-  border-color: var(--amber);
-  background: var(--amber-soft);
+/* Question tabs: the open one is filled, an answered one carries a tick */
+.q-dock-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: -2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.q-step-pill.done {
-  color: var(--emerald);
-  border-color: var(--emerald-line);
+.q-dock-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.q-dock-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 11px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.q-dock-tab:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+
+.q-dock-tab.is-active {
+  color: var(--text-heading);
+  background: var(--bg-elevated);
+}
+
+.q-dock-tab.is-done::before {
+  content: '';
+  width: 8px;
+  height: 4px;
+  margin: 0 1px 3px;
+  border-left: 1.5px solid var(--emerald);
+  border-bottom: 1.5px solid var(--emerald);
+  transform: rotate(-45deg);
+}
+
+.q-dock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .q-dock-prompt {
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text-heading);
-  line-height: 1.42;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.q-dock-hint {
+  margin-top: -4px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
 }
 
 .q-dock-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.q-dock-opt,
+.q-dock-other-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  min-width: 0;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 
 .q-dock-opt {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 9px;
-  border-radius: var(--r-md);
-  background: var(--bg-obsidian);
-  border: 1px solid var(--border-subtle);
-  text-align: left;
-  font-size: var(--fs-sm);
-  color: var(--text-primary);
-  transition: border-color 0.12s ease, background 0.12s ease;
+  cursor: pointer;
 }
 
 .q-dock-opt:hover {
-  border-color: var(--brass-line);
+  border-color: var(--border-strong);
   background: var(--bg-card-hover);
 }
 
-.q-dock-opt.selected {
-  border-color: var(--amber);
-  background: var(--amber-soft);
-  color: var(--text-heading);
+.q-dock-opt:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
+.q-dock-opt.selected {
+  border-color: var(--brass);
+  background: var(--brass-glow);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+
+/* Radio / checkbox mark, drawn so it never depends on a glyph */
+.q-dock-mark {
+  position: relative;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--text-muted);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.q-dock-mark.is-check {
+  border-radius: var(--r-sm);
+}
+
+.q-dock-mark.is-radio::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: var(--r-pill);
+  background: var(--brass);
+  transform: scale(0);
+  transition: transform 120ms ease;
+}
+
+.q-dock-mark.is-check::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border-right: 2px solid var(--bg-ink);
+  border-bottom: 2px solid var(--bg-ink);
+  transform: rotate(45deg) scale(0);
+  transition: transform 120ms ease;
+}
+
+.q-dock-opt.selected .q-dock-mark {
+  border-color: var(--brass);
+}
+
+.q-dock-opt.selected .q-dock-mark.is-check {
+  background: var(--brass);
+}
+
+.q-dock-opt.selected .q-dock-mark.is-radio::after {
+  transform: scale(1);
+}
+
+.q-dock-opt.selected .q-dock-mark.is-check::after {
+  transform: rotate(45deg) scale(1);
+}
+
+.q-dock-opt-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.q-dock-opt-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-heading);
+  word-break: break-word;
+}
+
+.q-dock-rec {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: 1px;
+  color: var(--brass);
+  background: var(--brass-glow);
+  white-space: nowrap;
+}
+
+.q-dock-opt-desc {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.q-dock-opt-desc .md-p {
+  margin: 0;
+}
+
+/* Number keys 1 to 9 pick an option on a keyboard; touch screens never see the hint */
 .q-dock-kbd {
+  flex-shrink: 0;
+  align-self: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
   border-radius: var(--r-sm);
-  font-family: var(--font-mono);
   font-size: var(--fs-xs);
   font-weight: 600;
-  background: var(--bg-elevated);
   color: var(--text-muted);
-  flex-shrink: 0;
 }
 
-.q-dock-foot {
-  display: flex;
+.q-dock-opt:hover .q-dock-kbd,
+.q-dock-opt.selected .q-dock-kbd {
+  background: var(--bg-elevated);
+}
+
+@media (hover: none) {
+  .q-dock-kbd {
+    display: none;
+  }
+}
+
+/* An answer of your own: the list's last row, a dashed mark until it holds text */
+.q-dock-other-row {
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  cursor: text;
+}
+
+.q-dock-other-row:focus-within,
+.q-dock-other-row.has-text {
+  border-color: var(--brass);
+}
+
+.q-dock-other-row .q-dock-mark {
+  margin-top: 0;
+  border-style: dashed;
+}
+
+.q-dock-other-row.has-text .q-dock-mark {
+  border-style: solid;
+  border-color: var(--brass);
 }
 
 .q-dock-other {
@@ -10467,6 +10696,145 @@ html[data-theme="light"] .sb-q-btn.primary {
   background: var(--bg-obsidian);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+}
+
+.q-dock-other-row .q-dock-other {
+  flex: 1 1 auto;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--fs-md);
+  outline: none;
+}
+
+/* Skip and the main button stay in sight while a long question scrolls inside the panel */
+.q-dock-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  background: var(--bg-ink);
+  box-shadow: 0 -1px 0 var(--border-hairline);
+}
+
+.q-dock-foot-gap {
+  flex: 1;
+}
+
+.q-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.q-dock-btn.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.q-dock-btn.ghost:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.q-dock-btn.primary {
+  min-width: 96px;
+  background: var(--brass);
+  color: var(--on-accent-ink);
+}
+
+html[data-theme="light"] .q-dock-btn.primary {
+  color: var(--on-accent);
+}
+
+.q-dock-btn.primary:hover {
+  background: var(--brass-deep);
+}
+
+.q-dock-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.q-dock-btn-chev {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  margin-right: -4px;
+}
+
+.q-dock-btn-chev svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* The chat's one line for a question the panel above the message box holds */
+.vs-q-docked-line {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 5px 12px 5px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  background: var(--brass-glow);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.vs-q-docked-line:hover {
+  border-color: var(--brass-line);
+}
+
+.vs-q-docked-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--brass);
+}
+
+.vs-q-docked-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-q-docked-hint {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.vs-q-docked-hint::before {
+  content: '·';
+  margin-right: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-dock-card.is-flash {
+    animation: none;
+  }
 }
 
 .vs-q-writein-input.is-totp-code,
@@ -10951,8 +11319,9 @@ html[data-theme="light"] .sb-q-btn.primary {
     bottom: auto;
     width: min(272px, calc(100vw - 24px));
   }
+  /* The panel keeps the phone column (12..378 px at 390), like the chat's cards */
   .chat-question-dock {
-    padding: 3px 10px 2px;
+    padding: 3px 12px 2px;
   }
   .q-dock-other,
   .sb-q-other {
@@ -10964,18 +11333,29 @@ html[data-theme="light"] .sb-q-btn.primary {
   .insp-pill-lbl {
     display: none;
   }
-  .q-dock-options {
-    grid-template-columns: minmax(0, 1fr);
+  .q-dock-card {
+    padding: 12px;
+    gap: 9px;
+  }
+  .q-dock-btn {
+    min-height: 40px;
+  }
+  .q-dock-opt {
+    padding: 11px 12px;
   }
 }
 
+/* Landscape phone: the panel stays (the chat only shows a waiting line now), shorter and scrolling inside */
 @media (max-height: 520px) {
   .chat-question-dock {
-    display: none !important;
+    padding-top: 2px;
+    padding-bottom: 2px;
   }
   .q-dock-card {
-    max-height: 92px;
-    padding: 5px 8px;
+    /* What the top bar, changed-files strip, message box and bottom tabs leave (215 px at 844x390 and 740x360) */
+    max-height: max(120px, calc(100vh - 215px));
+    padding: 8px 10px;
+    gap: 6px;
   }
   .ide-inspector-pane {
     height: 84%;

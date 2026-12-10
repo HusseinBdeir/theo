@@ -4456,7 +4456,12 @@
       if (qInput && e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         const cardKey = qInput.dataset.cardKey || '';
-        if (cardKey) {
+        // In the question panel, Enter before the last question moves on, as its main button (Next) does
+        const dockNextBtn = qInput.closest('.q-dock-card')?.querySelector('.q-dock-btn.primary[data-q-dock-step]');
+        if (dockNextBtn) {
+          dockNextBtn.click();
+          $('chat-question-dock')?.querySelector('[data-q-opt-toggle], [data-q-writein-input]')?.focus({ preventScroll: true });
+        } else if (cardKey) {
           S.submitInteractiveQuestionCard(cardKey, false);
         }
       }

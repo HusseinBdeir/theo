@@ -12379,7 +12379,15 @@ async function main() {
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s34-unread"]')?.click();
           await new Promise((r) => setTimeout(r, 60));
           const activeUnreadBadgeHidden = Boolean(document.getElementById('rail-push-badge')?.hidden);
-          const qAfterTnInteractive = Boolean(document.querySelector('#chat-stream .vs-question-card:not(.is-answered)'));
+          // Answerable either as the chat's card or in the question panel above the message box (the chat then keeps one line)
+          const qAfterTnInteractive =
+            Boolean(document.querySelector('#chat-stream .vs-question-card:not(.is-answered)')) ||
+            Boolean(
+              document.querySelector('#chat-stream .vs-q-docked-line') &&
+                !document.getElementById('chat-question-dock')?.hidden &&
+                (document.querySelector('#chat-question-dock .q-dock-prompt')?.textContent || '').includes('Deploy target?') &&
+                document.querySelector('#chat-question-dock [data-q-opt-toggle], #chat-question-dock [data-q-writein-input]')
+            );
           const sendBtn34 = document.getElementById('composer-send-btn');
           const unreadDot34 = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s34-unread"] .ide-dot');
           const rawTnNotRunning = Boolean(
@@ -27383,10 +27391,14 @@ async function main() {
         for (const c of fable66) {
           assert.ok(!c.input, `no typed answer on a dialog card: ${JSON.stringify(c)}`);
           assert.ok(!c.skip, `no Skip / Deny on a dialog card: ${JSON.stringify(c)}`);
-          assert.strictEqual(c.submit, '✓ Confirm', JSON.stringify(c));
+          // The question panel above the message box words its button without a glyph; full cards keep theirs
+          assert.strictEqual(c.submit, /\bq-dock-card\b/.test(c.cls) ? 'Confirm' : '✓ Confirm', JSON.stringify(c));
           assert.ok(c.opts.some((o) => o.includes('Switch to Opus and continue')) && c.opts.some((o) => o.includes('Not now')), JSON.stringify(c));
           assert.ok(!/Tool Permission|Yes \(Allow\)|Deny/.test(c.text), `never dressed as a tool permission: ${JSON.stringify(c)}`);
         }
+        // The open session's dialog is answered in the question panel; its chat keeps one waiting line
+        assert.ok(fable66.some((c) => /\bq-dock-card\b/.test(c.cls)), `the dialog is in the question panel: ${JSON.stringify(fable66)}`);
+        assert.ok(await evalJs(`Boolean(document.querySelector('#chat-stream .vs-q-docked-line'))`), 'the chat keeps one waiting line for the dialog');
         if (shotDir66) {
           fs.mkdirSync(shotDir66, { recursive: true });
           const shotDesk66 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
@@ -27432,8 +27444,9 @@ async function main() {
         assert.ok(await evalJs(pressConfirm66), 'Confirm found for the bare press');
         await new Promise((r) => setTimeout(r, 300));
         assert.strictEqual(await evalJs(`window.__theoLastQuarantinedCmd`), null, 'a bare Confirm never switches the model');
+        // Open = it still offers Confirm (the question panel words it without the glyph)
         assert.ok(
-          await evalJs(`${cardsWith66('Switch to Opus and continue')}.some((c) => c.submit === '✓ Confirm')`),
+          await evalJs(`${cardsWith66('Switch to Opus and continue')}.some((c) => /^(✓ )?Confirm$/.test(c.submit))`),
           'the card stays open after a bare Confirm'
         );
 
@@ -27457,7 +27470,7 @@ async function main() {
           'refusal toast'
         );
         await waitCond66(
-          `${cardsWith66('Switch to Opus and continue')}.some((c) => c.submit === '✓ Confirm')`,
+          `${cardsWith66('Switch to Opus and continue')}.some((c) => /^(✓ )?Confirm$/.test(c.submit))`,
           'refused card opens again'
         );
         const thr66After = await evalJs(`(() => JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}').threads?.['d66-fable']?.messages?.map((m) => m.text) || [])()`);
@@ -30113,23 +30126,30 @@ async function main() {
           fs.writeFileSync(path.join(shotDir72, 'browser-coldgate-desktop.png'), Buffer.from(shotDesk72.data, 'base64'));
         }
 
-        // 2. Non-duplicate chat card & Pulse card preview hydration + Sidebar card TOTP row
+        // 2. The open session's gate question lives in the question panel above the message box (its preview hydrated),
+        //    the chat keeps one waiting line and no second card; Pulse keeps the full card with its preview.
         await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="s72-gate-only"]')?.click(); return true; })()`);
-        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'non-dup chat gate preview');
+        await waitCond72(`Boolean(document.querySelector('#chat-question-dock .q-dock-gate-preview img.md-inline-img[src^="blob:"]'))`, 'gate preview in the question panel');
+        const dockOnly72 = await evalJs(`(() => ({
+          waitingLine: Boolean(document.querySelector('#chat-stream .vs-q-docked-line')),
+          streamCards: document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length
+        }))()`);
+        assert.strictEqual(dockOnly72.waitingLine, true, 'The chat must keep one waiting line for the question the panel holds');
+        assert.strictEqual(dockOnly72.streamCards, 0, 'The open session must not draw its waiting question twice (chat card + panel)');
         await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
         await waitCond72(`Boolean(document.querySelector('#approvals-list [data-q-card] .vs-q-gate-preview img.md-inline-img[src^="blob:"]'))`, 'pulse gate preview');
         await evalJs(`(() => { document.querySelector('[data-tab="chat"]')?.click(); return true; })()`);
-        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'))`, 'back to chat gate card');
+        await waitCond72(`Boolean(document.querySelector('#chat-question-dock [data-q-totp-input="1"]'))`, 'back to the gate question panel');
 
         // 3. Mobile 390x844 (.ios-standalone): >=16px input fontSize (no iOS auto-zoom), dir="ltr", zero horizontal overflow
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
         await evalJs(`(() => { document.documentElement.classList.add('ios-standalone'); return true; })()`);
-        await waitCond72(`Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'))`, 'mobile chat gate card');
+        await waitCond72(`Boolean(document.querySelector('#chat-question-dock [data-q-totp-input="1"]'))`, 'mobile gate question panel');
         const mobCheck72 = await evalJs(`(() => {
-          const inp = document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]');
+          const inp = document.querySelector('#chat-question-dock [data-q-totp-input="1"]');
           const cs = inp ? getComputedStyle(inp) : null;
           const fontPx = cs ? parseFloat(cs.fontSize || '0') : 0;
-          const card = inp?.closest('[data-q-card]');
+          const card = inp?.closest('.q-dock-card');
           const r = card ? card.getBoundingClientRect() : null;
           return {
             dir: inp?.getAttribute('dir'),
@@ -30152,11 +30172,18 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await evalJs(`(() => { document.documentElement.classList.remove('ios-standalone'); return true; })()`);
         const inter72 = await evalJs(`(async () => {
-          const card = document.querySelector('#chat-stream [data-q-card]');
-          const inp = card.querySelector('[data-q-totp-input="1"]');
-          const pasteBtn = card.querySelector('[data-q-paste-totp="1"]');
-          const submitBtn = card.querySelector('[data-q-submit]');
-          const firstOpt = card.querySelector('[data-q-opt-toggle]');
+          // The open session answers its gate question in the panel above the message box. The panel redraws after a
+          // rolled-back send, so every step reads its controls afresh.
+          const dockQ = (sel) => document.querySelector('#chat-question-dock ' + sel);
+          const dockShown = () => Boolean(document.getElementById('chat-question-dock') && !document.getElementById('chat-question-dock').hidden);
+          const inpEl = () => dockQ('[data-q-totp-input="1"]');
+          const pasteEl = () => dockQ('[data-q-paste-totp="1"]');
+          const submitEl = () => dockQ('[data-q-submit]');
+          const firstOptEl = () => dockQ('[data-q-opt-toggle]');
+          const inp = { get value() { return inpEl()?.value ?? ''; } };
+          const pasteBtn = { click: () => pasteEl()?.click() };
+          const submitBtn = { click: () => submitEl()?.click(), get textContent() { return submitEl()?.textContent || ''; } };
+          const firstOpt = { click: () => firstOptEl()?.click(), classList: { contains: (c) => Boolean(firstOptEl()?.classList.contains(c)) } };
           const origClipboard = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard') || Object.getOwnPropertyDescriptor(navigator, 'clipboard');
           let clipText = 'no digits here';
           Object.defineProperty(navigator, 'clipboard', {
@@ -30173,7 +30200,7 @@ async function main() {
             firstOpt.click();
             const optSelectedBeforePaste = firstOpt.classList.contains('selected');
             clipText = 'Code: 482-915';
-            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            pasteBtn.click();
             await new Promise((r) => setTimeout(r, 40));
             const valAfterGoodPaste = inp.value;
             const optClearedByPaste = !firstOpt.classList.contains('selected');
@@ -30184,13 +30211,15 @@ async function main() {
             const valClearedByOpt = inp.value;
 
             // Direct OS paste of "Code: 482-915" into input formats cleanly to "482 915"
-            inp.value = 'Code: 482-915';
-            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const osPasteInp = inpEl();
+            osPasteInp.value = 'Code: 482-915';
+            osPasteInp.dispatchEvent(new Event('input', { bubbles: true }));
             const valAfterDirectOsPaste = inp.value;
 
             // Incomplete 3-digit guard
-            inp.value = '482';
-            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const shortInp = inpEl();
+            shortInp.value = '482';
+            shortInp.dispatchEvent(new Event('input', { bubbles: true }));
             window.__theoLastQuarantinedCmd = null;
             submitBtn.click();
             await new Promise((r) => setTimeout(r, 40));
@@ -30209,32 +30238,32 @@ async function main() {
 
             // Dropped live link on liveOnly TOTP rolls back submitted/ledger/optimistic turn cleanly
             clipText = 'Code: 482-915';
-            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            pasteBtn.click();
             await new Promise((r) => setTimeout(r, 40));
             window.__theoLastQuarantinedCmd = null;
             window.__THEO_TEST_QUARANTINE_RES = { ok: false, mode: 'no_live_link' };
             submitBtn.click();
             await new Promise((r) => setTimeout(r, 80));
             const cmdOnDroppedLive = window.__theoLastQuarantinedCmd;
-            const cardReopenedAfterDrop = Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'));
+            const cardReopenedAfterDrop = dockShown() && Boolean(inpEl());
             const ledgerAfterDrop = localStorage.getItem('theo_remote_answered_questions_v1') || '{}';
 
             // Peer skipped: 'live_only' or result: null also rolls back cleanly
             clipText = 'Code: 482-915';
-            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            pasteBtn.click();
             await new Promise((r) => setTimeout(r, 40));
             window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'edge_ws', out: { ok: true, accepted: false, skipped: 'live_only', error: 'Peer unreachable' } };
-            document.querySelector('#chat-stream [data-q-card] [data-q-submit]')?.click();
+            submitBtn.click();
             await new Promise((r) => setTimeout(r, 80));
-            const cardReopenedAfterPeerLiveSkip = Boolean(document.querySelector('#chat-stream [data-q-card] [data-q-totp-input="1"]'));
+            const cardReopenedAfterPeerLiveSkip = dockShown() && Boolean(inpEl());
 
             // Valid 6-digit paste + submit -> liveOnly: true, outbound payload '482915', stored ledger masked '•••••• (6-digit code sent)'
             clipText = 'Code: 482-915';
-            document.querySelector('#chat-stream [data-q-card] [data-q-paste-totp="1"]')?.click();
+            pasteBtn.click();
             await new Promise((r) => setTimeout(r, 40));
             window.__theoLastQuarantinedCmd = null;
             window.__THEO_TEST_QUARANTINE_RES = null;
-            document.querySelector('#chat-stream [data-q-card] [data-q-submit]')?.click();
+            submitBtn.click();
             await new Promise((r) => setTimeout(r, 80));
             const sentCmd = window.__theoLastQuarantinedCmd;
             const ledgerRaw = localStorage.getItem('theo_remote_answered_questions_v1') || '';
@@ -30267,7 +30296,7 @@ async function main() {
         assert.strictEqual(inter72.optSelectedBeforePaste, true);
         assert.strictEqual(inter72.valAfterGoodPaste, '482 915');
         assert.strictEqual(inter72.optClearedByPaste, true);
-        assert.strictEqual(inter72.submitTextWithCode, '✓ Verify 6-Digit Code');
+        assert.strictEqual(inter72.submitTextWithCode, 'Verify code', 'The question panel names its button for a typed 6-digit code');
         assert.strictEqual(inter72.valClearedByOpt, '');
         assert.strictEqual(inter72.valAfterDirectOsPaste, '482 915');
         assert.strictEqual(inter72.cmdOn3Digits, null, 'Incomplete 3-digit code must never dispatch RPC');
@@ -30285,7 +30314,7 @@ async function main() {
         assert.strictEqual(inter72.hasPlaintextInCollapsed, false, 'Collapsed chat card must not expose raw TOTP');
         assert.strictEqual(inter72.hasMaskedSummaryInCollapsed, true);
 
-        console.log('[PASS] Adversarial #72: Browser · <Action> step cards (Filter + Secret Mask) & Remote Cold-Gate Login Helper (Chat/Dock/Pulse/Sidebar, 390x844 iOS >=16px, Paste/PIN/Submit redaction) verified');
+        console.log('[PASS] Adversarial #72: Browser · <Action> step cards (Filter + Secret Mask) & Remote Cold-Gate Login Helper (question panel + one chat line, Pulse, Inbox, 390x844 iOS >=16px, Paste/PIN/Submit redaction) verified');
       } finally {
         srv.mockStatePayload = prevState72;
         srv.mockThreadHandler = prevThreadHandler72;
@@ -39740,6 +39769,424 @@ async function main() {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
+    // Adversarial #100: the question panel above the message box (owner 2026-12-10: "Look at how the questions show.
+    // They look ugly and cheap they should look intuitive"). The open session's waiting question is answered only in
+    // the panel; its chat keeps one waiting line that brings the panel into focus. One question at a time under named
+    // tabs that tick once answered, full-width option rows with their descriptions and a plain Recommended tag, an
+    // answer of your own as the list's last row, Skip on the left and one main button on the right (Next, then Submit
+    // answers), no glyph labels. Phone: Skip and the main button stay in sight while a tall question scrolls inside the
+    // panel, number hints hide on touch, the panel stays inside 12..378 px; landscape phone: the panel shows and the
+    // message box still clears the bottom tabs. A session with two pending requests docks only the one the panel shows.
+    {
+      const prevState100 = srv.mockStatePayload;
+      const prevThreadHandler100 = srv.mockThreadHandler;
+      const now100 = Date.now();
+      const qLoc100 = {
+        question:
+          "Where should THEO PWA's pop-up notifications go? They currently appear in the top-right corner. On the phone, both options put them just above the bottom bar.",
+        header: 'Location',
+        multiSelect: false,
+        options: [
+          {
+            label: 'Bottom-right (Recommended)',
+            description:
+              'Like VS Code. On a wide screen they sit in the empty space beside the reading column, so they never cover a reply. They stack upward, clear of the message box.'
+          },
+          {
+            label: 'Bottom-centre above box',
+            description: 'Centred just above the message box, where your eyes are after sending. It can cover the last line of a reply.'
+          }
+        ]
+      };
+      const qStay100 = {
+        question: 'Which pop-ups should stay until you close them?',
+        header: 'Stay open',
+        multiSelect: true,
+        options: [
+          { label: 'Errors', description: 'A failed send or a refused command.' },
+          { label: 'Questions waiting', description: 'A session that needs your answer.' },
+          { label: 'Finished runs', description: 'A session that completed while you looked away.' }
+        ]
+      };
+      const qColour100 = { question: 'Which accent colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Brass' }, { label: 'Steel' }] };
+      const qSize100 = { question: 'Which text size?', header: 'Size', multiSelect: false, options: [{ label: 'Regular' }, { label: 'Large' }] };
+      const qBranch100 = { question: 'Which branch should the fix go on?', header: 'Branch', multiSelect: false, options: [{ label: 'main' }, { label: 'release' }] };
+      const qScheme100 = { question: 'Which colour scheme for the chart?', header: 'Scheme', multiSelect: false, options: [{ label: 'Warm' }, { label: 'Cool' }] };
+      const qBash100 = { question: 'Allow this bash command?', header: 'Bash', multiSelect: false, options: [{ label: 'Allow' }, { label: 'Deny' }] };
+      const row100 = (id, title, pendingQuestion, at) => ({
+        id,
+        title,
+        provider: 'claude',
+        folder: 'bhfirms/theo',
+        model: 'Claude Opus 5.5',
+        status: 'waiting',
+        dot: 'waiting',
+        open: true,
+        unread: false,
+        at,
+        pendingQuestion
+      });
+      const appr100 = (approvalId, sessionId, title, questions, createdAt) => ({
+        id: approvalId,
+        approvalId,
+        sessionId,
+        provider: 'claude',
+        kind: 'question',
+        toolName: 'AskUserQuestion',
+        title,
+        questions,
+        createdAt
+      });
+      srv.mockStatePayload = {
+        ok: true,
+        groups: [],
+        rows: [
+          row100('q100-two', 'Move the notifications', { approvalId: 'ap100-two', questions: [qLoc100, qStay100] }, now100 - 20000),
+          row100('q100-pair', 'Two requests waiting', { approvalId: 'ap100-a', questions: [qColour100] }, now100 - 40000),
+          row100('q100-turn', 'Reply question and a later request', { approvalId: 'ap100-x', questions: [qScheme100] }, now100 - 60000),
+          row100('q100-same', 'Two Bash prompts', { approvalId: 'ap100-s1', questions: [qBash100] }, now100 - 80000)
+        ],
+        approvals: [
+          appr100('ap100-two', 'q100-two', 'Move the notifications', [qLoc100, qStay100], now100 - 20000),
+          appr100('ap100-a', 'q100-pair', 'Two requests waiting', [qColour100], now100 - 40000),
+          appr100('ap100-b', 'q100-pair', 'Two requests waiting', [qSize100], now100 - 39000),
+          appr100('ap100-x', 'q100-turn', 'Reply question and a later request', [qScheme100], now100 - 60000),
+          // Two permission prompts from parallel agents ask the same words; only their ids tell them apart
+          { ...appr100('ap100-s1', 'q100-same', 'Two Bash prompts', [qBash100], now100 - 80000), detail: 'npm test' },
+          { ...appr100('ap100-s2', 'q100-same', 'Two Bash prompts', [qBash100], now100 - 79000), detail: 'npm run lint' }
+        ],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        }
+      };
+      const thrMap100 = {
+        'q100-two': {
+          id: 'q100-two',
+          provider: 'claude',
+          title: 'Move the notifications',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u100-1', role: 'user', text: 'in theo pwa i want the notifications moved to the bottom', toolCalls: [] },
+            {
+              id: 'a100-1',
+              role: 'assistant',
+              text: 'I found where the pop-ups are placed. Two placements fit; which one do you want?',
+              toolCalls: [],
+              questions: [qLoc100, qStay100]
+            }
+          ]
+        },
+        // No transcript yet: every pending request is drawn under the empty view (the path where two show at once)
+        'q100-pair': { id: 'q100-pair', provider: 'claude', title: 'Two requests waiting', model: 'Claude Opus 5.5', messages: [] },
+        'q100-same': { id: 'q100-same', provider: 'claude', title: 'Two Bash prompts', model: 'Claude Opus 5.5', messages: [] },
+        // A reply that asks its own question, then a task notice, while the PC holds a different request
+        'q100-turn': {
+          id: 'q100-turn',
+          provider: 'claude',
+          title: 'Reply question and a later request',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u100-t', role: 'user', text: 'Fix the chart and ask me where it goes', toolCalls: [] },
+            { id: 'a100-t', role: 'assistant', text: 'Fixed. One question first.', toolCalls: [], questions: [qBranch100] },
+            {
+              id: 'u100-tn',
+              role: 'user',
+              createdAt: new Date(now100 - 100).toISOString(),
+              text: '<task-notification><task-id>bg100</task-id><status>completed</status><summary>Chart build passed</summary></task-notification>'
+            }
+          ]
+        }
+      };
+      srv.mockThreadHandler = (sp) => thrMap100[sp.get('id')] || null;
+      const waitCond100 = async (expr, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`Adversarial #100 timeout: ${label}`);
+      };
+      const dockShown100 = `(() => { const d = document.getElementById('chat-question-dock'); return Boolean(d && !d.hidden && d.querySelector('.q-dock-card') && d.getBoundingClientRect().height > 0); })()`;
+      const panelText100 = (sel) => `(document.querySelector('#chat-question-dock ${sel}')?.textContent || '').replace(/\\s+/g, ' ').trim()`;
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        await evalJs(`((snap, thrs) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: 'q100-two',
+            openEditorTabs: ['q100-two', 'q100-pair', 'q100-turn', 'q100-same'],
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap100)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond100(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        await waitCond100(dockShown100, 'question panel shown');
+        await waitCond100(`Boolean(document.querySelector('#chat-stream .vs-q-docked-line'))`, 'waiting line in the chat');
+
+        // 1. Desktop: the panel's parts, and the chat draws the question once (a line, not a second card)
+        const desk100 = await evalJs(`(() => {
+          const dock = document.getElementById('chat-question-dock');
+          const rows = Array.from(dock.querySelectorAll('.q-dock-options > *'));
+          const firstOpt = dock.querySelector('[data-q-opt-toggle][data-opt-idx="0"]');
+          return {
+            kicker: ${panelText100('.q-dock-kicker-txt')},
+            tabs: Array.from(dock.querySelectorAll('.q-dock-tab')).map((t) => (t.textContent || '').trim()),
+            rowCount: rows.length,
+            lastRowOwnAnswer: Boolean(rows.length && rows[rows.length - 1].matches('.q-dock-other-row') && rows[rows.length - 1].querySelector('[data-q-writein-input]')),
+            descCount: dock.querySelectorAll('.q-dock-opt .q-dock-opt-desc').length,
+            recTag: (firstOpt?.querySelector('.q-dock-rec')?.textContent || '').trim(),
+            firstTitle: (firstOpt?.querySelector('.q-dock-opt-title')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            glyphs: /[★✓✕›]/.test(dock.textContent || ''),
+            hint: ${panelText100('.q-dock-hint')},
+            skip: ${panelText100('[data-q-skip]')},
+            primary: ${panelText100('.q-dock-btn.primary')},
+            radios: dock.querySelectorAll('.q-dock-mark.is-radio').length,
+            streamLines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+            streamCards: document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length,
+            lineText: (document.querySelector('#chat-stream .vs-q-docked-line')?.textContent || '').replace(/\\s+/g, ' ').trim()
+          };
+        })()`);
+        assert.strictEqual(desk100.kicker, 'Claude Code · Question 1 of 2', JSON.stringify(desk100));
+        assert.deepStrictEqual(desk100.tabs, ['Location', 'Stay open'], 'Question tabs carry their short topics');
+        assert.strictEqual(desk100.rowCount, 3, 'Two option rows plus an answer of your own');
+        assert.strictEqual(desk100.lastRowOwnAnswer, true, 'An answer of your own is the list\'s last row');
+        assert.strictEqual(desk100.descCount, 2, 'Each option row shows its description');
+        assert.strictEqual(desk100.recTag, 'Recommended');
+        assert.ok(desk100.firstTitle.startsWith('Bottom-right') && !desk100.firstTitle.includes('(Recommended)'), `Recommended is a tag, not label text: ${desk100.firstTitle}`);
+        assert.strictEqual(desk100.glyphs, false, 'The panel names things in words, with no star, tick, cross or chevron glyphs');
+        assert.strictEqual(desk100.hint, 'Choose one');
+        assert.strictEqual(desk100.radios, 2);
+        assert.strictEqual(desk100.skip, 'Skip all', 'Skip on a question of several says it skips them all');
+        assert.strictEqual(desk100.primary, 'Next', 'A first question of two moves on with Next');
+        assert.strictEqual(desk100.streamLines, 1, 'The chat keeps one waiting line');
+        assert.strictEqual(desk100.streamCards, 0, 'The chat must not draw the waiting question a second time');
+        assert.ok(desk100.lineText.includes('Waiting for your answers · 2 questions') && desk100.lineText.includes('Answer below'), desk100.lineText);
+
+        // 2. A pick ticks its tab; Next opens question 2 (checkboxes, its own hint, Submit answers)
+        await evalJs(`(() => { document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="0"]')?.click(); return true; })()`);
+        await waitCond100(`Boolean(document.querySelector('#chat-question-dock .q-dock-tab[data-q-dock-step="0"].is-done'))`, 'answered tab ticks');
+        await evalJs(`(() => { document.querySelector('#chat-question-dock .q-dock-btn.primary[data-q-dock-step="1"]')?.click(); return true; })()`);
+        await waitCond100(`${panelText100('.q-dock-kicker-txt')} === 'Claude Code · Question 2 of 2'`, 'question 2 open');
+        const q2of100 = await evalJs(`(() => ({
+          activeTab: (document.querySelector('#chat-question-dock .q-dock-tab.is-active')?.textContent || '').trim(),
+          firstTabDone: Boolean(document.querySelector('#chat-question-dock .q-dock-tab[data-q-dock-step="0"].is-done')),
+          checks: document.querySelectorAll('#chat-question-dock .q-dock-mark.is-check').length,
+          hint: ${panelText100('.q-dock-hint')},
+          primary: ${panelText100('.q-dock-btn.primary')}
+        }))()`);
+        assert.deepStrictEqual(q2of100, { activeTab: 'Stay open', firstTabDone: true, checks: 3, hint: 'Choose all that apply', primary: 'Submit answers' });
+
+        // 3. The chat's waiting line brings the panel into focus
+        const focus100 = await evalJs(`(async () => {
+          document.querySelector('#chat-stream .vs-q-docked-line')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const dock = document.getElementById('chat-question-dock');
+          return { flashed: Boolean(dock.querySelector('.q-dock-card.is-flash')), focusInPanel: dock.contains(document.activeElement) };
+        })()`);
+        assert.deepStrictEqual(focus100, { flashed: true, focusInPanel: true }, 'Tapping the waiting line focuses the panel');
+
+        // 3b. Enter in question 1's own-answer box moves to question 2, as Next does, and focus follows into it
+        const enter100 = await evalJs(`(async () => {
+          const dockQ = (sel) => document.querySelector('#chat-question-dock ' + sel);
+          dockQ('.q-dock-tab[data-q-dock-step="0"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const inp = dockQ('[data-q-writein-input][data-q-idx="0"]');
+          inp.focus();
+          inp.value = 'Top-left';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 30));
+          const dock = document.getElementById('chat-question-dock');
+          const out = { kicker: (dock.querySelector('.q-dock-kicker-txt')?.textContent || '').trim(), focusInPanel: dock.contains(document.activeElement) };
+          // Put question 1 back as it was: its pick, no typed answer
+          dockQ('.q-dock-tab[data-q-dock-step="0"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const inp0 = dockQ('[data-q-writein-input][data-q-idx="0"]');
+          inp0.value = '';
+          inp0.dispatchEvent(new Event('input', { bubbles: true }));
+          inp0.blur();
+          if (!dockQ('[data-q-opt-toggle][data-opt-idx="0"].selected')) dockQ('[data-q-opt-toggle][data-opt-idx="0"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          out.q1PickKept = Boolean(dockQ('[data-q-opt-toggle][data-opt-idx="0"].selected'));
+          return out;
+        })()`);
+        assert.deepStrictEqual(enter100, { kicker: 'Claude Code · Question 2 of 2', focusInPanel: true, q1PickKept: true }, 'Enter in a write-in before the last question moves on');
+
+        // 4. Phone 390x844 on touch: a tall question scrolls inside the panel with Skip and Next in sight, no number hints
+        await evalJs(`(() => { document.querySelector('#chat-question-dock .q-dock-tab[data-q-dock-step="0"]')?.click(); return true; })()`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        // Touch emulation is what makes (hover: none) and (pointer: coarse) match, as on a phone
+        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId);
+        await waitCond100(dockShown100, 'phone question panel');
+        await waitCond100(`${panelText100('.q-dock-kicker-txt')} === 'Claude Code · Question 1 of 2'`, 'phone question 1');
+        const phone100 = await evalJs(`(() => {
+          const card = document.querySelector('#chat-question-dock .q-dock-card');
+          const foot = card?.querySelector('.q-dock-foot');
+          const cr = card.getBoundingClientRect();
+          const fr = foot ? foot.getBoundingClientRect() : null;
+          const kbd = card.querySelector('.q-dock-kbd');
+          return {
+            scrolls: card.scrollHeight > card.clientHeight + 1,
+            footInCard: Boolean(fr && fr.top >= cr.top - 1 && fr.bottom <= cr.bottom + 1),
+            footOnScreen: Boolean(fr && fr.bottom <= window.innerHeight),
+            footButtons: Array.from(foot?.querySelectorAll('button') || []).map((b) => (b.textContent || '').trim()),
+            kbdHidden: Boolean(kbd && getComputedStyle(kbd).display === 'none'),
+            left: Math.round(cr.left),
+            right: Math.round(cr.right),
+            overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.strictEqual(phone100.scrolls, true, `The long two-option question must scroll inside the panel at 390x844: ${JSON.stringify(phone100)}`);
+        assert.strictEqual(phone100.footInCard, true, 'Skip and Next stay pinned inside the panel while it scrolls');
+        assert.strictEqual(phone100.footOnScreen, true, 'Skip and Next stay on screen');
+        assert.deepStrictEqual(phone100.footButtons, ['Skip all', 'Next']);
+        assert.strictEqual(phone100.kbdHidden, true, 'Number key hints hide on touch screens');
+        assert.ok(phone100.left >= 12 && phone100.right <= 378 && phone100.overflowX === 0, `Phone panel bounds: ${JSON.stringify(phone100)}`);
+
+        // 5. Landscape phone 844x390: the panel shows (it used to be hidden) and the message box still clears the bottom tabs
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await waitCond100(dockShown100, 'landscape question panel');
+        const land100 = await evalJs(`(async () => {
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const box = document.getElementById('composer-box')?.getBoundingClientRect();
+          const nav = document.getElementById('mobile-bottom-dock');
+          const navTop = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect().top : window.innerHeight;
+          const foot = document.querySelector('#chat-question-dock .q-dock-foot')?.getBoundingClientRect();
+          return {
+            boxClear: Boolean(box && box.bottom <= navTop + 1),
+            footOnScreen: Boolean(foot && foot.bottom <= window.innerHeight && foot.height > 0),
+            overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+          };
+        })()`);
+        assert.deepStrictEqual(land100, { boxClear: true, footOnScreen: true, overflowX: 0 }, 'Landscape phone: panel shown, message box clear of the bottom tabs');
+        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId);
+
+        // 6a. An answer the PC could not deliver (v155.45.1 rollback): the panel opens again with the pick kept, the
+        //     chat shows its waiting line again and no answered card stays behind
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await waitCond100(dockShown100, 'desktop panel again');
+        await evalJs(`(async () => {
+          document.querySelector('#chat-question-dock .q-dock-tab[data-q-dock-step="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="1"]')?.click();
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'local_ws', out: { ok: true, resolved: false, provider: 'claude', sessionId: 'q100-two', skipped: false, result: null } };
+          document.querySelector('#chat-question-dock [data-q-submit]')?.click();
+          return true;
+        })()`);
+        await waitCond100(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'undelivered answer dispatched');
+        await waitCond100(`${dockShown100} && document.querySelectorAll('#chat-stream .vs-q-docked-line').length === 1`, 'panel and waiting line back after the rollback');
+        const back100 = await evalJs(`(() => ({
+          lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+          answeredCards: document.querySelectorAll('#chat-stream .vs-question-card.is-answered').length,
+          openCards: document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length,
+          pickKept: Boolean(document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="1"].is-selected'))
+        }))()`);
+        assert.deepStrictEqual(back100, { lines: 1, answeredCards: 0, openCards: 0, pickKept: true }, 'An undelivered answer reopens the panel with its pick and the chat line, never an answered card');
+
+        // 6. Desktop submit: the panel closes and the chat's line becomes the answered card
+        const sent100 = await evalJs(`(async () => {
+          document.querySelector('#chat-question-dock .q-dock-tab[data-q-dock-step="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          if (!document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="1"].is-selected')) {
+            document.querySelector('#chat-question-dock [data-q-opt-toggle][data-opt-idx="1"]')?.click();
+          }
+          window.__theoLastQuarantinedCmd = null;
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          document.querySelector('#chat-question-dock [data-q-submit]')?.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const cmd = window.__theoLastQuarantinedCmd;
+          return {
+            type: cmd?.type || '',
+            answers: cmd?.answers || null,
+            dockHidden: Boolean(document.getElementById('chat-question-dock')?.hidden),
+            lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+            answeredCards: document.querySelectorAll('#chat-stream .vs-question-card.is-answered').length
+          };
+        })()`);
+        assert.strictEqual(sent100.type, 'answerQuestion', JSON.stringify(sent100));
+        assert.strictEqual(sent100.answers?.[qLoc100.question], 'Bottom-right', `Question 1 answer: ${JSON.stringify(sent100.answers)}`);
+        assert.strictEqual(sent100.answers?.[qStay100.question], 'Questions waiting', `Question 2 answer: ${JSON.stringify(sent100.answers)}`);
+        assert.strictEqual(sent100.dockHidden, true, 'The panel closes once answered');
+        assert.strictEqual(sent100.lines, 0, 'No waiting line stays after the answer');
+        assert.strictEqual(sent100.answeredCards, 1, 'The chat shows the answered question once');
+
+        // 7. Two pending requests in one session: only the request the panel shows becomes the chat's line
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="q100-pair"]')?.click(); return true; })()`);
+        await waitCond100(`${dockShown100} && /Which (accent colour|text size)\\?/.test(${panelText100('.q-dock-prompt')})`, 'pair session panel');
+        await waitCond100(`document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length === 1`, 'pair session: the other request keeps its card');
+        const pair100 = await evalJs(`(() => {
+          const panelPrompt = ${panelText100('.q-dock-prompt')};
+          const card = document.querySelector('#chat-stream .vs-question-card:not(.is-answered)');
+          return {
+            panelPrompt,
+            lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+            cardText: (card?.textContent || '').replace(/\\s+/g, ' ')
+          };
+        })()`);
+        const otherPrompt100 = pair100.panelPrompt === qColour100.question ? qSize100.question : qColour100.question;
+        assert.strictEqual(pair100.lines, 1, 'One waiting line, for the request in the panel');
+        assert.ok(pair100.cardText.includes(otherPrompt100) && !pair100.cardText.includes(pair100.panelPrompt), `The other request keeps its full card: ${JSON.stringify(pair100)}`);
+        // A pick in the other request's card never lands in the panel's request
+        const iso100 = await evalJs(`(async () => {
+          const card = document.querySelector('#chat-stream .vs-question-card:not(.is-answered)');
+          card?.querySelector('[data-q-opt-toggle][data-opt-idx="1"]')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          return {
+            cardPicked: Boolean(document.querySelector('#chat-stream .vs-question-card:not(.is-answered) [data-q-opt-toggle][data-opt-idx="1"].is-selected')),
+            panelPicked: document.querySelectorAll('#chat-question-dock .q-dock-opt.selected').length
+          };
+        })()`);
+        assert.deepStrictEqual(iso100, { cardPicked: true, panelPicked: 0 }, 'A pick in one request is never copied into another request of the same session');
+
+        // 7b. Two permission prompts with the same words (parallel agents): their ids tell them apart, so only the one
+        //     in the panel becomes the line and the other keeps its full card
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="q100-same"]')?.click(); return true; })()`);
+        await waitCond100(`${dockShown100} && ${panelText100('.q-dock-prompt')} === ${JSON.stringify(qBash100.question)}`, 'same-words session panel');
+        await waitCond100(`document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length === 1`, 'same-words: the second prompt keeps its card');
+        const same100 = await evalJs(`(() => ({
+          lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+          cards: document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)').length
+        }))()`);
+        assert.deepStrictEqual(same100, { lines: 1, cards: 1 }, 'Same-words prompts: one line for the panel\'s, one full card for the other');
+
+        // 8. A reply asks its own question (then a task notice) while the panel shows a different request: the reply's
+        //    question keeps its full card and is never turned into a waiting line that points at another question.
+        //    (Which request a reply card answers when a session holds several is a wider limit, logged in the idea
+        //    backlog; this check does not claim it.)
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="q100-turn"]')?.click(); return true; })()`);
+        await waitCond100(`${dockShown100} && ${panelText100('.q-dock-prompt')} === ${JSON.stringify(qScheme100.question)}`, 'q100-turn panel shows the other request');
+        await waitCond100(`Array.from(document.querySelectorAll('#chat-stream .vs-question-card:not(.is-answered)')).some((c) => (c.textContent || '').includes(${JSON.stringify(qBranch100.question)}))`, 'q100-turn reply card');
+        const turn100 = await evalJs(`(() => ({ lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length }))()`);
+        assert.strictEqual(turn100.lines, 0, `No waiting line points at a question the panel does not show: ${JSON.stringify(turn100)}`);
+
+        console.log('[PASS] Adversarial #100: question panel above the message box (one chat line that focuses it, named tabs that tick, option rows with descriptions and a Recommended tag, own answer last, Skip all | Next | Submit answers, Enter moves on, no glyphs; phone Skip/Next pinned while it scrolls, no number hints on touch, 12..378 px; landscape shown with the message box clear; an undelivered answer reopens the panel with its pick and the chat line; submit leaves one answered card; with no transcript only the panel\'s request docks (same-words prompts by id) and picks stay per request; a reply question the panel does not show keeps its card)');
+      } finally {
+        srv.mockStatePayload = prevState100;
+        srv.mockThreadHandler = prevThreadHandler100;
+        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          window.__THEO_TEST_QUARANTINE_RES = null;
+          window.__theoLastQuarantinedCmd = null;
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_remote_answered_questions_v1');
           return true;
         })()`).catch(() => {});
       }
