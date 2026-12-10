@@ -360,8 +360,11 @@
   const questionDrafts = new Map();
   const renderedQuestionsByCardKey = new Map();
   const pendingAnsweredSessions = new Map();
-  // Per answered-override record: the last frame it was applied to and what it took off that frame.
+  // Per answered-override record: the last frame it was applied to and what it took off that frame. Kept only while
+  // that answer waits for the PC's reply (answersAwaitingPc), then dropped: the record lives on in the ledger, and an
+  // old frame held for it would keep a whole app state in memory.
   const lastOverrideFrameByRec = new WeakMap();
+  const answersAwaitingPc = new Set();
   let answeredQuestionsLedger = S.loadJson(S.STORAGE_KEYS.ANSWERED_QUESTIONS, {});
 
   function buildQuestionPromptSignature(questions = []) {
@@ -652,29 +655,61 @@
   //     word; a frame where the PC no longer had the question puts nothing back);
   //   - no frame came since the tap: undo the tap's own edits;
   //   - anything else came after the override ended and is the PC's own word: nothing to put back.
+  // (A frame rebuilt onto the tap's own state object, when no host snapshot is kept, counts as no frame.)
+  // The tap's "worked just now" stamp goes too. Says whether the question was put back.
   function restoreQuestionAfterRefusal(sessId, undo) {
     const st = S.appState;
-    if (!st || !undo) return;
+    if (!st || !undo) return false;
+    undoAnswerWorkedStamp(sessId, undo);
     const keyOf = (a) => String(a?.approvalId || a?.id || '');
+    let putBack = false;
     const addBack = (list) => {
       const cur = Array.isArray(st.approvals) ? st.approvals : [];
       const have = new Set(cur.map(keyOf).filter(Boolean));
       const back = (list || []).filter((a) => a && keyOf(a) && !have.has(keyOf(a)));
-      if (back.length > 0) st.approvals = [...cur, ...back];
+      if (back.length > 0) {
+        st.approvals = [...cur, ...back];
+        putBack = true;
+      }
+    };
+    const putRowBack = (rowNow, fields) => {
+      if (!rowNow || !fields) return;
+      Object.assign(rowNow, fields);
+      if (fields.pendingQuestion) putBack = true;
+      if (Array.isArray(st.rows)) st.rows.sort(S.compareRowsPinnedFirst);
     };
     const rowNow = (Array.isArray(st.rows) ? st.rows : []).find((r) => r && r.id === sessId) || null;
-    const frame = undo.pendingRec ? lastOverrideFrameByRec.get(undo.pendingRec) : null;
-    if (frame && frame.stateObj === st) {
+    const frame = undo.frame || null;
+    if (frame && frame.stateObj === st && st !== undo.stateObj) {
       addBack(frame.approvals);
-      if (rowNow && frame.row) Object.assign(rowNow, frame.row);
-      return;
+      putRowBack(rowNow, frame.row);
+      return putBack;
     }
-    if (st !== undo.stateObj) return;
+    if (st !== undo.stateObj) return false;
     if (Array.isArray(undo.approvals)) {
-      if (st.approvals === undo.approvalsAfter) st.approvals = undo.approvals;
-      else addBack(undo.approvals.filter((a) => !(undo.approvalsAfter || []).includes(a)));
+      if (st.approvals === undo.approvalsAfter) {
+        st.approvals = undo.approvals;
+        putBack = undo.approvals.length !== (undo.approvalsAfter || []).length;
+      } else {
+        addBack(undo.approvals.filter((a) => !(undo.approvalsAfter || []).includes(a)));
+      }
     }
-    if (rowNow && undo.row) Object.assign(rowNow, undo.row);
+    putRowBack(rowNow, undo.row);
+    return putBack;
+  }
+
+  // Takes back the "worked just now" stamp an answer put on its row (submitInteractiveQuestionCard), if it is still
+  // the answer's own: the reopened session sorts where it was.
+  function undoAnswerWorkedStamp(sessId, undo) {
+    const stamp = Number(undo?.workedStamp || 0);
+    if (!sessId || !stamp || !S.pendingRowOverrides) return;
+    const cur = S.pendingRowOverrides.get(sessId);
+    if (!cur || Number(cur.lastWorkedAt || 0) !== stamp) return;
+    const next = { ...cur };
+    if (undo.prevLastWorkedAt) next.lastWorkedAt = undo.prevLastWorkedAt;
+    else delete next.lastWorkedAt;
+    if (Object.keys(next).some((k) => k !== 'at')) S.pendingRowOverrides.set(sessId, next);
+    else S.pendingRowOverrides.delete(sessId);
   }
 
   function lookupAnsweredQuestionState({
@@ -758,7 +793,7 @@
       // down can put back exactly the PC's latest word (submitInteractiveQuestionCard), never an older copy.
       // Kept beside the record, never on it: the record is also the ledger's saved `sess:` entry.
       const frameRec = { stateObj, approvals: [], row: null };
-      lastOverrideFrameByRec.set(rec, frameRec);
+      if (answersAwaitingPc.has(rec)) lastOverrideFrameByRec.set(rec, frameRec);
       if (Array.isArray(stateObj.approvals) && stateObj.approvals.length > 0) {
         const beforeLen = stateObj.approvals.length;
         const beforeApprovals = stateObj.approvals;
@@ -808,11 +843,14 @@
         const pqStep = Number(row.pendingQuestion.stepIndex || 0);
         const recStep = Number(rec.stepIndex || 0);
         if (sameDialogOrUnscoped && (!recStep || !pqStep || pqStep <= recStep)) {
+          // `at` / `lastWorkedAt` too: the tap's "worked just now" override lands on this row after this pass.
           frameRec.row = {
             pendingQuestion: row.pendingQuestion,
             status: row.status,
             statusLabel: row.statusLabel,
-            dot: row.dot
+            dot: row.dot,
+            ...(row.at !== undefined ? { at: row.at } : {}),
+            ...(row.lastWorkedAt !== undefined ? { lastWorkedAt: row.lastWorkedAt } : {})
           };
           row.pendingQuestion = null;
           if (row.status === 'waiting' && now - Number(rec.at || 0) < 90000) {
@@ -9896,8 +9934,21 @@
         : null,
       asstMsg: null,
       asstQuestions: null,
-      optMsgId: ''
+      optMsgId: '',
+      workedStamp: 0,
+      prevLastWorkedAt: 0,
+      frame: null
     };
+    const isToolPermCard = questions.some((q) => q && q.isToolPermission);
+    // "No" on a tool permission is a deny, as its ✕ Deny button is: never a message in the transcript, and never sent
+    // on as one, so a dead one is dismissed like a skip.
+    const denyOnly = Boolean(
+      !skipped &&
+        isToolPermCard &&
+        allSelectedIds.length > 0 &&
+        allSelectedIds.every((id) => id === 'deny') &&
+        writeIns.length === 0
+    );
 
     if (sessId) {
       recordQuestionAnswered({
@@ -9931,6 +9982,8 @@
       row.statusLabel = 'Running';
       row.dot = 'running';
       row.at = Date.now();
+      answerUndo.prevLastWorkedAt = Number(S.pendingRowOverrides?.get(row.id)?.lastWorkedAt || 0);
+      answerUndo.workedStamp = row.at;
       S.noteRowOverride(row.id, { lastWorkedAt: row.at });
       if (Array.isArray(S.appState?.rows)) {
         S.appState.rows.sort(S.compareRowsPinnedFirst);
@@ -9954,8 +10007,8 @@
       }
     }
 
-    // A dialog choice is not a message in the transcript: no stand-in user turn for it.
-    if (sessId && !skipped && !isDialogCard) {
+    // A dialog choice or a deny is not a message in the transcript: no stand-in user turn for it.
+    if (sessId && !skipped && !denyOnly && !isDialogCard) {
       if (!S.threadsCache[sessId]) {
         S.threadsCache[sessId] = {
           id: sessId,
@@ -9985,29 +10038,41 @@
     S.persistCache();
     S.renderAll();
 
-    const answerRes = await S.dispatchRemoteCommand({
-      type: 'answerQuestion',
-      kind: 'question',
-      decision: skipped ? 'skip' : 'answer',
-      skipped,
-      isToolPermission: Boolean(questions.some((q) => q.isToolPermission)),
-      ...(isDialogCard ? { isDialog: true } : {}),
-      ...(hasSecretTotp ? { liveOnly: true } : {}),
-      approvalId: meta.approvalId || sessId,
-      sessionId: sessId,
-      threadId: sessId,
-      provider,
-      selector: meta.selector || '',
-      selectedOptionIds: allSelectedIds,
-      selectedTexts: allSelectedTexts,
-      writeInResponse: writeIns.join('\n'),
-      responses,
-      answers: answersMap,
-      answerText: humanSummary,
-      plainQuestionFallback: Boolean(meta.plainQuestionFallback)
-    });
+    // Frames are kept for this answer only while it is out; the finally always lets go of them (a kept frame is a
+    // whole app state, and the record behind it lives on in the ledger).
+    let answerRes = null;
+    if (answerUndo.pendingRec) answersAwaitingPc.add(answerUndo.pendingRec);
+    try {
+      answerRes = await S.dispatchRemoteCommand({
+        type: 'answerQuestion',
+        kind: 'question',
+        decision: skipped ? 'skip' : 'answer',
+        skipped,
+        isToolPermission: isToolPermCard,
+        ...(isDialogCard ? { isDialog: true } : {}),
+        ...(hasSecretTotp ? { liveOnly: true } : {}),
+        approvalId: meta.approvalId || sessId,
+        sessionId: sessId,
+        threadId: sessId,
+        provider,
+        selector: meta.selector || '',
+        selectedOptionIds: allSelectedIds,
+        selectedTexts: allSelectedTexts,
+        writeInResponse: writeIns.join('\n'),
+        responses,
+        answers: answersMap,
+        answerText: humanSummary,
+        plainQuestionFallback: Boolean(meta.plainQuestionFallback)
+      });
+    } finally {
+      if (answerUndo.pendingRec) {
+        answersAwaitingPc.delete(answerUndo.pendingRec);
+        answerUndo.frame = lastOverrideFrameByRec.get(answerUndo.pendingRec) || null;
+        lastOverrideFrameByRec.delete(answerUndo.pendingRec);
+      }
+    }
 
-    const refusedByPc = pcDidNotTakeAnswer(answerRes, { liveOnly: hasSecretTotp, skipped });
+    const refusedByPc = pcDidNotTakeAnswer(answerRes, { liveOnly: hasSecretTotp, skipped: skipped || denyOnly });
     const liveCodeDropped = Boolean(
       hasSecretTotp &&
         (!answerRes ||
@@ -10028,8 +10093,12 @@
       draft.submitted = false;
       draft.submittedSkipped = false;
       draft.submittedSummary = '';
-      restoreQuestionAfterRefusal(sessId, answerUndo);
+      const putBack = restoreQuestionAfterRefusal(sessId, answerUndo);
+      answerUndo.frame = null;
       if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
+      // Open again: put back on the list, or asked in the reply itself (its card comes from the transcript).
+      const reopened =
+        putBack || (Array.isArray(answerUndo.asstQuestions) && answerUndo.asstQuestions.length > 0);
       if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
         S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
           (m) => m && m.id !== answerUndo.optMsgId
@@ -10038,6 +10107,8 @@
       S.persistCache();
       S.renderAll();
       const info = S.readDirectPcReply ? S.readDirectPcReply(answerRes) : null;
+      // Only what the PC said: a reply can come back `resolved: false` while a slow VS Code window still acts on it.
+      const what = isToolPermCard ? 'that approval' : 'your answer';
       S.showToast(
         liveCodeDropped
           ? String(answerRes?.error || 'Live link unavailable. Reconnect and enter a fresh Authenticator code.')
@@ -10046,15 +10117,24 @@
             : String(
                 answerRes?.out?.error ||
                   (answerRes?.ok === false ? answerRes?.error : '') ||
-                  (skipped
-                    ? 'The PC did not take that. The question is open again.'
-                    : 'Your answer did not reach the session: the PC had nothing waiting for it. The question is open again, or type your answer as a message.')
+                  (skipped || denyOnly
+                    ? reopened
+                      ? 'The PC did not take that. The question is open again.'
+                      : 'The PC did not take that, and the question is no longer waiting there.'
+                    : !reopened
+                      ? `The PC says ${what} did not reach the session, and the question is no longer waiting there.`
+                      : isToolPermCard
+                        ? 'The PC says that approval did not reach the session. The card is open again.'
+                        : 'The PC says your answer did not reach the session. The question is open again; you can also type your answer as a message.')
               )
       );
-      // A plain sync does nothing while a live link is up: ask the PC for its own state.
-      setTimeout(() => S.syncData?.({ force: true }), 300);
+      // A plain sync does nothing while a live link is up. The local bridge is asked for the PC's own state; over the
+      // Edge relay a forced sync would read the store's older copy instead, so the next frame is left to say.
+      const askPcNow = Boolean(S.connMode === 'local' && S.localBridgeBase);
+      setTimeout(() => S.syncData?.(askPcNow ? { force: true } : {}), 300);
       return;
     }
+    answerUndo.frame = null;
 
     S.showToast(
       skipped

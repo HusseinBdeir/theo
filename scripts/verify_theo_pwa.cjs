@@ -38865,7 +38865,10 @@ async function main() {
         'd97-outbox': 'Diesel sheet layout',
         'd97-skip': 'Stock count layout',
         'd97-race': 'Cash book layout',
-        'd97-gone': 'Supplier list layout'
+        'd97-gone': 'Supplier list layout',
+        'd97-tool': 'Build folder cleanup',
+        'd97-merge': 'Bank feed layout',
+        'd97-old': 'Asset register layout'
       };
       const q97 = Object.fromEntries(
         Object.keys(titles97).map((sid) => [
@@ -38885,16 +38888,30 @@ async function main() {
           }
         ])
       );
+      // A Claude tool permission: "No" is its deny (id `deny`), as the ✕ Deny button is.
+      q97['d97-tool'] = {
+        question: 'Allow Bash: rm -rf build/tmp-97',
+        header: 'Bash',
+        codePreview: 'rm -rf build/tmp-97',
+        description: '',
+        isToolPermission: true,
+        writeInPlaceholder: '',
+        isMultiSelect: false,
+        options: [
+          { id: 'allow', text: 'Yes', description: '', isRecommended: false },
+          { id: 'deny', text: 'No', description: '', isRecommended: false }
+        ]
+      };
       const approval97 = (sid, title = titles97[sid], q = q97[sid]) => ({
         id: `perm-${sid}`,
         approvalId: `perm-${sid}`,
         provider: 'claude',
         sessionId: sid,
         title,
-        toolName: 'AskUserQuestion',
+        toolName: q.isToolPermission ? 'Bash' : 'AskUserQuestion',
         detail: q.question,
         description: '',
-        isToolPermission: false,
+        isToolPermission: Boolean(q.isToolPermission),
         writeInPlaceholder: '',
         isMultiSelect: false,
         options: q.options.map((o) => o.text),
@@ -38928,7 +38945,7 @@ async function main() {
                   options: q97[sid].options.map((o) => o.text),
                   questions: [q97[sid]],
                   approvalId: `perm-${sid}`,
-                  isToolPermission: false,
+                  isToolPermission: Boolean(q97[sid].isToolPermission),
                   stepIndex: 3
                 }
         })),
@@ -39078,7 +39095,10 @@ async function main() {
           ['perm-d97-lost', 'd97-lost', ['Compact table'], false, false],
           JSON.stringify(cmd97)
         );
-        await waitCond97(toastHas97('Your answer did not reach the session'), 'not-delivered toast');
+        await waitCond97(
+          toastHas97('The PC says your answer did not reach the session. The question is open again'),
+          'not-delivered toast'
+        );
         await waitCond97(`${cards97('d97-lost')}.some((c) => c.submit)`, 'lost answer: the card opens again');
         const reopened97 = await evalJs(cards97('d97-lost'));
         assert.ok(
@@ -39236,8 +39256,64 @@ async function main() {
           };
         })()`);
         assert.deepStrictEqual(gone97, { listed: false, pq: false, status: 'idle', openCard: false }, `#97 gone: the PC's word stands: ${JSON.stringify(gone97)}`);
+        assert.ok(
+          await evalJs(toastHas97('The PC says your answer did not reach the session, and the question is no longer waiting there.')),
+          '#97 gone: the toast never says the question is open again'
+        );
         await mockFetch97(true);
-        console.log('[PASS] Adversarial #97: an answer the PC could not deliver (resolved: false over a live link) opens its card again with the pick kept, the stand-in message, answered mark, approval and waiting row restored by the rollback alone and a toast that says so; a PC refusal shows its words; taken, cloud-queued, outbox, passed-on and held-elsewhere answers stay answered; a skip comes back only on a refusal; a frame that came in meanwhile is restored from, never overwritten (its approvals kept, the question once), and one without the question stands');
+
+        // 11. A tool permission: "Yes" that nothing took comes back as an approval; "No" is a deny, which like ✕ Deny
+        //     never goes on as a message, so a dead one dismisses the card.
+        await open97('d97-tool', 'tool permission card');
+        await setRes97(notTaken97('d97-tool'));
+        assert.ok(await evalJs(pick97('d97-tool', 'Yes')), '#97 tool Yes found');
+        assert.ok(await evalJs(submit97('d97-tool')), '#97 tool Submit found');
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool Yes dispatched');
+        assert.deepStrictEqual(
+          await evalJs(`[window.__theoLastQuarantinedCmd?.isToolPermission, window.__theoLastQuarantinedCmd?.selectedOptionIds]`),
+          [true, ['allow']],
+          '#97 tool Yes goes out as allow'
+        );
+        await waitCond97(toastHas97('The PC says that approval did not reach the session. The card is open again.'), 'tool Yes toast');
+        await waitCond97(`${cards97('d97-tool')}.some((c) => c.submit)`, 'tool Yes: the card opens again');
+        await setRes97(notTaken97('d97-tool'));
+        assert.ok(await evalJs(pick97('d97-tool', 'No')), '#97 tool No found');
+        assert.ok(await evalJs(submit97('d97-tool')), '#97 tool Submit found again');
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'tool No dispatched');
+        assert.deepStrictEqual(await evalJs(`window.__theoLastQuarantinedCmd?.selectedOptionIds`), ['deny'], '#97 tool No goes out as deny');
+        await answerTaken97('d97-tool', 'dead No on a tool permission');
+
+        // 12. No frame came, but the list itself was replaced while the answer was out: the question is added back
+        //     beside the newer list, never by putting the old list back.
+        await open97('d97-merge', 'bank feed card');
+        await mockFetch97(false);
+        await holdRes97();
+        assert.ok(await evalJs(pick97('d97-merge', 'Compact table')), '#97 merge option found');
+        assert.ok(await evalJs(submit97('d97-merge')), '#97 merge Submit found');
+        await waitCond97(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion' && typeof window.__t97Release === 'function'`, 'merge answer out');
+        const otherC97 = approval97('d97-other-c', 'Other d97-other-c', { ...q97['d97-lost'], question: 'Other question d97-other-c?' });
+        await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          st.approvals = [...(st.approvals || []), ${JSON.stringify(otherC97)}];
+          return true;
+        })()`);
+        assert.ok(await releaseRes97(notTaken97('d97-merge')), '#97 merge reply released');
+        await waitCond97(`${cards97('d97-merge')}.some((c) => c.submit)`, 'merge: the card opens again');
+        const merge97 = await evalJs(`(window.__theoTestWs.getState()?.approvals || []).map((a) => a && a.approvalId)`);
+        assert.deepStrictEqual(
+          [merge97.filter((id) => id === 'perm-d97-other-c').length, merge97.filter((id) => id === 'perm-d97-merge').length],
+          [1, 1],
+          `#97 merge: the newer list keeps its own approval and gets the question back once: ${JSON.stringify(merge97)}`
+        );
+        await mockFetch97(true);
+
+        // 13. A PC on a build from before `resolved` was sent says nothing either way: the card stays answered.
+        await open97('d97-old', 'asset register card');
+        await setRes97({ ok: true, mode: 'local_ws', out: { ok: true, provider: 'claude', sessionId: 'd97-old', skipped: false, result: null } });
+        assert.ok(await evalJs(pick97('d97-old', 'Compact table')), '#97 old option found');
+        assert.ok(await evalJs(submit97('d97-old')), '#97 old Submit found');
+        await answerTaken97('d97-old', 'older PC reply');
+        console.log('[PASS] Adversarial #97: an answer the PC could not deliver (resolved: false over a live link) opens its card again with the pick kept, the stand-in message, answered mark, approval and waiting row restored by the rollback alone and a toast that says so; a PC refusal shows its words; taken, cloud-queued, outbox, passed-on, held-elsewhere and older-PC answers stay answered; a skip, or "No" on a tool permission, comes back only on a refusal; a frame that came in meanwhile is restored from, never overwritten (its approvals kept, the question once), one without the question stands and the toast says so; a replaced list gets the question added back once');
       } finally {
         srv.mockStatePayload = prevState97;
         srv.mockThreadHandler = prevThreadHandler97;
