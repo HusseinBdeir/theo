@@ -1444,25 +1444,30 @@
   }
 
   // Release Lanes Phase 5 progress (owner 2026-12-10): each PC sends its own `tiers`, isabi's tier_shadow_report.py run
-  // on the batches that PC led (theo-hub unsaved-work.js refreshReleaseTiers). Shown: the PC whose log holds the most
-  // evidence (full runs that shipped), then the most batches, then the newest log. A PC that is offline still counts:
-  // what its log held is dated by `asOf` and stays true. Returns { tiers, devId } or null.
-  function pickFleetReleaseTiers(entries) {
-    let best = null;
-    const rankOf = (t) => [Number(t.evidence) || 0, Number(t.batches) || 0, Number(t.asOf) || 0];
+  // on its own shadow log (theo-hub unsaved-work.js refreshReleaseTiers). Shown: an online PC first (its live words
+  // and drill follow its checkout now; an offline PC's are as of its last word), then the most evidence (full runs
+  // that shipped), the most batches, the newest log, and the PC id, so the pick never flips between polls. Every
+  // other PC's copy rides along as `others` (red-team 2026-12-10: a preflight logs its miss on the PC its session ran
+  // on, so a miss there must still hold a tier back and a drill run there must still show; views.js
+  // buildReleaseTiersView). `isOnline(devId)` defaults to online. Returns { tiers, devId, others: [{ devId, tiers }] }
+  // or null.
+  function pickFleetReleaseTiers(entries, isOnline = () => true) {
+    const copies = [];
     for (const [devId, snap] of Array.isArray(entries) ? entries : []) {
       const t = snap?.releaseQueue?.tiers;
       if (!t || typeof t !== 'object' || Number(t.v) !== 1 || !Array.isArray(t.tiers) || !t.tiers.length) continue;
-      if (!best) {
-        best = { tiers: t, devId };
-        continue;
-      }
-      const a = rankOf(t);
-      const b = rankOf(best.tiers);
-      const cmp = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-      if (cmp > 0) best = { tiers: t, devId };
+      copies.push({ devId: String(devId || ''), tiers: t, online: isOnline(devId) !== false });
     }
-    return best;
+    if (!copies.length) return null;
+    const rankOf = (c) => [c.online ? 1 : 0, Number(c.tiers.evidence) || 0, Number(c.tiers.batches) || 0, Number(c.tiers.asOf) || 0];
+    copies.sort((x, y) => {
+      const a = rankOf(x);
+      const b = rankOf(y);
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i];
+      return x.devId < y.devId ? -1 : x.devId > y.devId ? 1 : 0;
+    });
+    const [best, ...rest] = copies;
+    return { tiers: best.tiers, devId: best.devId, others: rest.map((c) => ({ devId: c.devId, tiers: c.tiers })) };
   }
 
   // Release pills are decided by the hosts (owner 2026-12-08, theo-hub compat/release-marks.cjs): each row a host
@@ -1638,7 +1643,7 @@
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
     const fleetHolds = pickFleetReleaseHolds(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false, Date.now());
     const fleetStopwatch = pickFleetReleaseStopwatch(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
-    const fleetTiers = pickFleetReleaseTiers(entries);
+    const fleetTiers = pickFleetReleaseTiers(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
     // v155.26.0: a row's words beyond its place (No ticket, Held, Wakes after v...) come from its host on each entry
@@ -1891,7 +1896,9 @@
           ...(fleetHolds.mainRed ? { mainRed: fleetHolds.mainRed } : {}),
           ...(fleetHolds.gatesAside.length ? { gatesAside: fleetHolds.gatesAside } : {}),
           ...(fleetStopwatch ? { stopwatch: fleetStopwatch } : {}),
-          ...(fleetTiers ? { tiers: fleetTiers.tiers, tiersDeviceId: fleetTiers.devId || '' } : {}),
+          ...(fleetTiers
+            ? { tiers: fleetTiers.tiers, tiersDeviceId: fleetTiers.devId || '', ...(fleetTiers.others.length ? { tiersOthers: fleetTiers.others } : {}) }
+            : {}),
           bestReleaseQueueDeviceId: bestReleaseQueueDevId || '',
           leftOut: Array.isArray(bestReleaseQueue.leftOut)
             ? bestReleaseQueue.leftOut.map((le) => {

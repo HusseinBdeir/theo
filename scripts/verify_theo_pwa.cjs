@@ -39503,6 +39503,55 @@ async function main() {
         assert.ok(miss98.missRow.length === 1 && /\bis-left\b/.test(miss98.missRow[0].cls) && miss98.missRow[0].sub.endsWith('verify_x.mjs'), `#98 miss row: ${JSON.stringify(miss98)}`);
         assert.ok(miss98.drill.length === 1 && /\bis-left is-amber\|Again$/.test(miss98.drill[0]), `#98 drill row: ${JSON.stringify(miss98.drill)}`);
 
+        // 2b. Red-team 2026-12-10: a miss another PC logged in a tier the chosen report calls ready holds it back (red
+        //     "Held", no owner's-yes caption, amber item), its miss row names that PC, and that PC's drill shows.
+        await sync98({
+          ...state98(tiers98({ drill: undefined })),
+          releaseQueue: {
+            ...state98(tiers98({ drill: undefined })).releaseQueue,
+            tiersOthers: [{
+              devId: 'pc-b98',
+              tiers: {
+                v: 1, asOf: now98 - 3600 * 1000, evidence: 2, batches: 2, shared: 1,
+                tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 1, misses: 1 }],
+                missCount: 1,
+                misses: [{ at: now98 - 3600 * 1000, version: '19.6.581', tier: 'cosmetic', gate: 'isabi-app/build/verify_y.mjs' }],
+                drill: { ok: 1, devices: 2, sentAt: now98 - 5 * 3600 * 1000 }
+              }
+            }]
+          }
+        });
+        await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release')?.click(); return true; })()`);
+        await waitCond98(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-caption.is-alert'))`, 'held back caption');
+        const held98 = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const rows = [...body.querySelectorAll('.ide-rl-tier-row')].map((r) => ({ cls: r.className, badge: (r.querySelector('.ide-rl-pos')?.textContent || '').trim(), title: (r.querySelector('.ide-bg-title')?.textContent || '').trim(), sub: (r.querySelector('.ide-bg-sub')?.textContent || '').trim() }));
+          const b = document.getElementById('ide-status-release');
+          return { rows, alert: (body.querySelector('.ide-rl-caption.is-alert')?.textContent || '').trim(), yes: Boolean(body.querySelector('.ide-rl-caption.is-ready')),
+            attention: b.classList.contains('is-attention'), ready: b.classList.contains('is-ready'), cnt: (b.querySelector('.ide-status-cnt')?.textContent || '').trim(), tip: b.dataset.microTip || '' };
+        })()`);
+        const cos98 = held98.rows.find((r) => r.title === 'Cosmetic');
+        assert.ok(cos98 && cos98.badge === 'Held' && /\bis-left\b/.test(cos98.cls) && !/\bis-live\b/.test(cos98.cls), `#98 held back row: ${JSON.stringify(held98)}`);
+        assert.ok(/1 miss on another PC · held back$/.test(cos98.sub), `#98 held back sub: ${cos98.sub}`);
+        assert.ok(held98.alert === 'Cosmetic held back by a miss on another PC' && !held98.yes, `#98 no owner's yes while held back: ${JSON.stringify(held98)}`);
+        assert.ok(held98.attention && !held98.ready && held98.cnt === '1', `#98 held back item: ${JSON.stringify(held98)}`);
+        assert.ok(/Cosmetic held back/.test(held98.tip) && /1 miss/.test(held98.tip), `#98 held back tip: ${held98.tip}`);
+        assert.ok(held98.rows.some((r) => r.badge === 'Miss' && r.sub === 'verify_y.mjs · another PC'), `#98 the other PC's miss row: ${JSON.stringify(held98.rows)}`);
+        assert.ok(held98.rows.some((r) => r.badge === 'Done' && r.sub === 'Reached 1 of 2 THEO devices, from another PC'), `#98 the other PC's drill: ${JSON.stringify(held98.rows)}`);
+
+        // 2c. A miss older than 7 days stays drawn but is no news: nothing in line, no other news, no item.
+        await sync98(state98(tiers98({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic', shadow: 3, misses: 0 },
+            { key: 'local', name: 'One industry', shadow: 0, misses: 0 },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 2, misses: 1 }
+          ],
+          missCount: 1,
+          misses: [{ at: now98 - 9 * 24 * 3600 * 1000, version: '19.6.560', tier: 'propagation', gate: 'isabi-app/build/verify_z.mjs' }],
+          switchSetting: undefined
+        })));
+        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'an old miss is no news');
+
         // 3. No news (today's evidence) and nothing in line: no item. A change in line: its own words plus the block.
         await sync98(state98(quiet98));
         await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'no tier news, no item');
@@ -39519,19 +39568,25 @@ async function main() {
         assert.ok(busy98.caps.includes('Full runs that shipped 3/15') && !busy98.caps.includes('Nothing in line'), `#98 block under a busy line: ${JSON.stringify(busy98.caps)}`);
         await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (!s.hidden) document.getElementById('ide-status-release').click(); return true; })()`);
 
-        // 4. The fleet pick: most evidence, then most batches, then the newest log; a malformed copy never wins.
+        // 4. The fleet pick: an online PC first, then most evidence, most batches, the newest log, the PC id (a tie never
+        //    flips between polls); a malformed copy never wins; every other PC's copy rides along as `others`.
         const pick98 = await evalJs(`(() => {
           const t = (evidence, batches, asOf, extra = {}) => ({ v: 1, evidence, batches, asOf, tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 0, misses: 0 }], ...extra });
-          const p = (entries) => { const r = window.__theoPickFleetReleaseTiers(entries); return r ? r.devId : null; };
+          const p = (entries, isOnline) => { const r = window.__theoPickFleetReleaseTiers(entries, isOnline); return r ? r.devId : null; };
+          const both = window.__theoPickFleetReleaseTiers([['a', { releaseQueue: { tiers: t(3, 3, 5) } }], ['b', { releaseQueue: { tiers: t(16, 17, 1) } }]]);
           return [
             p([['a', { releaseQueue: { tiers: t(3, 3, 5) } }], ['b', { releaseQueue: { tiers: t(16, 17, 1) } }]]),
             p([['a', { releaseQueue: { tiers: t(5, 9, 1) } }], ['b', { releaseQueue: { tiers: t(5, 6, 9) } }]]),
             p([['a', { releaseQueue: { tiers: t(5, 6, 1) } }], ['b', { releaseQueue: { tiers: t(5, 6, 9) } }]]),
             p([['a', { releaseQueue: { tiers: t(1, 1, 1) } }], ['b', { releaseQueue: { tiers: t(99, 99, 9, { v: 2 }) } }], ['c', { releaseQueue: { tiers: t(99, 99, 9, { tiers: [] }) } }], ['d', { releaseQueue: null }]]),
-            p([['a', {}], ['b', { releaseQueue: {} }]])
+            p([['a', {}], ['b', { releaseQueue: {} }]]),
+            p([['a', { releaseQueue: { tiers: t(16, 17, 9) } }], ['b', { releaseQueue: { tiers: t(3, 3, 1) } }]], (id) => id !== 'a'),
+            p([['z', { releaseQueue: { tiers: t(5, 6, 1) } }], ['m', { releaseQueue: { tiers: t(5, 6, 1) } }]]),
+            p([['m', { releaseQueue: { tiers: t(5, 6, 1) } }], ['z', { releaseQueue: { tiers: t(5, 6, 1) } }]]),
+            both.others.map((o) => o.devId).join(',')
           ];
         })()`);
-        assert.deepStrictEqual(pick98, ['b', 'a', 'b', 'a', null], `#98 fleet pick: ${JSON.stringify(pick98)}`);
+        assert.deepStrictEqual(pick98, ['b', 'a', 'b', 'a', null, 'b', 'm', 'm', 'a'], `#98 fleet pick: ${JSON.stringify(pick98)}`);
 
         // 5. Phone Pulse: the card, open on news (a ready tier), inside 12..378 px; collapsed with no news, a tap opens it.
         await sync98(state98(tiers98()));
@@ -39565,7 +39620,7 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await evalJs(`(() => { window.dispatchEvent(new Event('resize')); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
         await waitCond98(`document.getElementById('ide-status-release')?.hidden === true && !document.querySelector('#ide-sidebar-release .ide-rl-tiers-head')`, 'Phase 5 over: no item, no block');
-        console.log('[PASS] Adversarial #98: release tiers (desktop item only for tier news, emerald when a tier is ready, amber for a miss or an unreceived drill; popover block with the green ready row and the owner\'s-yes caption; a busy line keeps its words; names and gates as text; fleet pick by evidence, batches, newest log; phone card open on news, collapsed otherwise, inside 12..378 px; nothing once Phase 5 is over)');
+        console.log('[PASS] Adversarial #98: release tiers (desktop item only for tier news, emerald when a tier is ready, amber for a recent miss or an unreceived drill; popover block with the green ready row and the owner\'s-yes caption; a miss on another PC holds a ready tier back and its drill shows; an old miss is no news; a busy line keeps its words; names and gates as text; fleet pick online first, then evidence, batches, newest log, PC id; phone card open on news, collapsed otherwise, inside 12..378 px; nothing once Phase 5 is over)');
       } finally {
         srv.mockStatePayload = prevState98;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});

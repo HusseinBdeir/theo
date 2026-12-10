@@ -346,11 +346,16 @@
   }
 
   // Release Lanes Phase 5 on the release card (owner 2026-12-10: "each tier's count, misses and drill status from the
-  // report, turning green when ready"). Every state word is isabi's tier_shadow_report.py's, as sent by the PC whose
-  // log holds the most evidence (theo-hub unsaved-work.js refreshReleaseTiers -> releaseQueue.tiers; transport.js
-  // pickFleetReleaseTiers): a tier is green when the report says ready or live; nothing here decides either.
-  // Shared by the Pulse card and the desktop release popover. Null when there is nothing to show: no report, or
-  // Phase 5 is over (every tier live with its live batches logged).
+  // report, turning green when ready"). Every state word is isabi's tier_shadow_report.py's, as sent by the PC the
+  // fleet pick chose (theo-hub unsaved-work.js refreshReleaseTiers -> releaseQueue.tiers; transport.js
+  // pickFleetReleaseTiers): a tier is green when that report says ready or live. Each PC's report reads only its own
+  // shadow log, and a preflight logs its miss on the PC its session ran on, so the other PCs' copies (`tiersOthers`)
+  // add their misses and their drill (red-team 2026-12-10): a tier the chosen report calls ready but with a miss on
+  // another PC is held back, red, and never offered for the owner's yes. A miss is news (item, open card) for 7 days;
+  // it stays drawn after that. Shared by the Pulse card and the desktop release popover. Null when there is nothing
+  // to show: no report, or Phase 5 is over (every tier live with its live batches logged).
+  const RELEASE_TIER_MISS_NEWS_MS = 7 * 24 * 3600 * 1000;
+
   function formatTierLockSecs(secs) {
     const s = Math.max(0, Math.round(Number(secs) || 0));
     if (s < 90) return `${s} s`;
@@ -358,7 +363,7 @@
     return m < 90 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   }
 
-  function buildReleaseTiersView(q) {
+  function buildReleaseTiersView(q, nowMs = Date.now()) {
     const t = q?.tiers && typeof q.tiers === 'object' && Number(q.tiers.v) === 1 ? q.tiers : null;
     const tiers = Array.isArray(t?.tiers) ? t.tiers.filter((x) => x && x.key) : [];
     if (!t || !tiers.length) return null;
@@ -370,17 +375,47 @@
     // A count toward the report's bar: "3 of 15 batches" below it, "16 batches, bar met" once past it.
     const toward = (n, total, unit) => (Number(total) > 0 ? (n < total ? `${n} of ${total} ${unit}` : `${n} ${unit}, bar met`) : `${n} ${unit}`);
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const names = (list) => list.map((x) => x.name).join(', ');
     const nameOf = (key) => tiers.find((x) => x.key === key)?.name || (key === 'shared' ? 'Shared core' : key);
+    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
+    const pcOf = (devId) => {
+      if (!devId || fleet.length <= 1) return '';
+      const d = fleet.find((x) => x && x.id === devId);
+      return d ? String(d.name || d.hostname || '').trim() : '';
+    };
+    const pcName = pcOf(q.tiersDeviceId);
+    const others = (Array.isArray(q.tiersOthers) ? q.tiersOthers : [])
+      .filter((o) => o && o.tiers && typeof o.tiers === 'object' && Number(o.tiers.v) === 1)
+      .map((o) => ({ pc: pcOf(o.devId) || 'another PC', t: o.tiers }));
+    const elsewhere = new Map(); // tier key -> [{ n, pc }]: misses the other PCs' logs hold in that tier
+    for (const o of others) {
+      for (const x of Array.isArray(o.t.tiers) ? o.t.tiers : []) {
+        const n = Number(x?.misses) || 0;
+        if (n > 0 && x.key) elsewhere.set(x.key, [...(elsewhere.get(x.key) || []), { n, pc: o.pc }]);
+      }
+    }
+    const elsewhereN = (key) => (elsewhere.get(key) || []).reduce((sum, e) => sum + e.n, 0);
+    const elsewhereWords = (key) => (elsewhere.get(key) || []).map((e) => `${plural(e.n, 'miss', 'misses')} on ${e.pc}`).join(', ');
     const ready = tiers.filter((x) => x.ready && !x.live);
+    const readyClean = ready.filter((x) => !elsewhereN(x.key));
+    const heldBack = ready.filter((x) => elsewhereN(x.key));
     const live = tiers.filter((x) => x.live);
     const evidence = Number(t.evidence) || 0;
-    const missCount = Number(t.missCount) || 0;
-    const drill = t.drill && typeof t.drill === 'object' ? t.drill : null;
+    const missTotal = (Number(t.missCount) || 0) + others.reduce((sum, o) => sum + (Number(o.t.missCount) || 0), 0);
+    const missRows = [
+      ...(Array.isArray(t.misses) ? t.misses : []).map((m) => ({ m, pc: pcName })),
+      ...others.flatMap((o) => (Array.isArray(o.t.misses) ? o.t.misses : []).map((m) => ({ m, pc: o.pc })))
+    ]
+      .filter((r) => r.m && typeof r.m === 'object')
+      .sort((a, b) => (Number(b.m.at) || 0) - (Number(a.m.at) || 0));
+    const recentMisses = missRows.filter((r) => Number(r.m.at) > 0 && nowMs - Number(r.m.at) < RELEASE_TIER_MISS_NEWS_MS).length;
+    // The drill: a phone that took it on any PC first (newest), else the newest one no phone took.
+    const drills = [{ d: t.drill, pc: '' }, ...others.map((o) => ({ d: o.t.drill, pc: o.pc }))].filter((x) => x.d && typeof x.d === 'object');
+    const byNewest = (a, b) => (Number(b.d.sentAt) || 0) - (Number(a.d.sentAt) || 0);
+    const drillPick = drills.filter((x) => Number(x.d.ok) > 0).sort(byNewest)[0] || drills.sort(byNewest)[0] || null;
+    const drill = drillPick ? drillPick.d : null;
     const drillOk = Boolean(drill && Number(drill.ok) > 0);
     const drillFailed = Boolean(drill && !drillOk);
-    const fleet = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
-    const dev = q.tiersDeviceId && fleet.length > 1 ? fleet.find((d) => d && d.id === q.tiersDeviceId) : null;
-    const pcName = dev ? String(dev.name || dev.hostname || '').trim() : '';
     const parts = [];
     const row = (cls, badge, title, sub, right, tip = '') =>
       parts.push(`
@@ -399,48 +434,63 @@
     for (const x of tiers) {
       const shadow = Number(x.shadow) || 0;
       const misses = Number(x.misses) || 0;
-      const base = `${toward(shadow, bar.tierBatches, 'in shadow')} · ${plural(misses, 'miss', 'misses')}`;
+      const other = elsewhereN(x.key);
+      const otherWords = other ? ` · ${elsewhereWords(x.key)}` : '';
+      const base = `${toward(shadow, bar.tierBatches, 'in shadow')} · ${plural(misses, 'miss', 'misses')}${otherWords}`;
       if (x.live) {
         const lb = Number(x.liveBatches) || 0;
         const lock = x.liveLockSecs !== undefined ? ` · median lock ${formatTierLockSecs(x.liveLockSecs)}` : '';
         row(
-          misses ? 'is-left' : 'is-live',
+          misses || other ? 'is-left' : 'is-live',
           'Live',
           x.name,
-          `Live · ${toward(lb, liveExit, 'live batches')}${lock}${misses ? ` · ${plural(misses, 'miss', 'misses')}` : ''}`,
+          `Live · ${toward(lb, liveExit, 'live batches')}${lock}${misses ? ` · ${plural(misses, 'miss', 'misses')}` : ''}${otherWords}`,
           slash(lb, liveExit)
         );
-      } else if (x.ready) {
+      } else if (x.ready && !other) {
         row('is-live', 'Ready', x.name, `${base} · ${t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '');
+      } else if (x.ready) {
+        row(
+          'is-left',
+          'Held',
+          x.name,
+          `${base} · held back`,
+          '',
+          `Ready on ${pcName ? `${pcName}'s` : 'its'} log, but ${elsewhereWords(x.key)}: a check this tier would skip failed there.`
+        );
       } else {
-        row(misses ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '');
+        row(misses || other ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '');
       }
     }
     const drillWhen = drill && Number(drill.sentAt) > 0 ? S.timeAgo(drill.sentAt) : '';
-    const drillWhere = pcName ? ` on ${pcName}` : '';
+    const drillFrom = drillPick && drillPick.pc ? `, from ${drillPick.pc}` : '';
     if (drillOk) {
-      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices`, drillWhen);
+      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices${drillFrom}`, drillWhen);
     } else if (drillFailed) {
-      row('is-left is-amber', 'Again', 'Phone notice drill', 'No phone took it. Run it again before a tier goes on.', drillWhen);
+      row('is-left is-amber', 'Again', 'Phone notice drill', `No phone took it${drillFrom}. Run it again before a tier goes on.`, drillWhen);
     } else {
-      row('', 'Owed', 'Phone notice drill', `Not run${drillWhere} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
+      row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
     }
-    for (const m of Array.isArray(t.misses) ? t.misses : []) {
-      const gate = String(m?.gate || '');
+    for (const { m, pc } of missRows.slice(0, 6)) {
+      const gate = String(m.gate || '');
       row(
         'is-left',
         'Miss',
-        `${nameOf(m?.tier)}${m?.version ? ` · v${m.version}` : ''}`,
-        gate.split('/').pop() || 'a check the tier would have skipped',
-        Number(m?.at) > 0 ? S.timeAgo(m.at) : '',
-        gate ? `A check this tier would have skipped failed: ${gate}` : ''
+        `${nameOf(m.tier)}${m.version ? ` · v${m.version}` : ''}`,
+        `${gate.split('/').pop() || 'a check the tier would have skipped'}${pc && (others.length || fleet.length > 1) ? ` · ${pc}` : ''}`,
+        Number(m.at) > 0 ? S.timeAgo(m.at) : '',
+        gate ? `A check this tier would have skipped failed${pc ? ` on ${pc}` : ''}: ${gate}` : ''
       );
     }
-    if (t.switchSetting && ready.length) {
+    if (heldBack.length) {
       parts.push(
-        `<div class="ide-rl-caption is-ready" data-micro-tip="${S.esc(`release_scope.py TIERS_DEFAULT = "${t.switchSetting}"`)}"><span>${S.esc(`On your yes: ${ready.map((x) => x.name).join(', ')} goes on`)}</span></div>`
+        `<div class="ide-rl-caption is-alert"><span>${S.esc(`${names(heldBack)} held back by a miss on another PC`)}</span></div>`
       );
-    } else if (t.waitsForDrill) {
+    } else if (t.switchSetting && readyClean.length) {
+      parts.push(
+        `<div class="ide-rl-caption is-ready" data-micro-tip="${S.esc(`release_scope.py TIERS_DEFAULT = "${t.switchSetting}"`)}"><span>${S.esc(`On your yes: ${names(readyClean)} goes on`)}</span></div>`
+      );
+    } else if (t.waitsForDrill && readyClean.length) {
       parts.push('<div class="ide-rl-caption"><span>Ready on the evidence. The phone drill comes first.</span></div>');
     }
     const shared = Number(t.shared) || 0;
@@ -449,18 +499,19 @@
       `<div class="ide-rl-caption"><span>${S.esc(`${plural(shared, 'Shared core batch', 'Shared core batches')}${pcName ? ` · ${pcName}'s log` : ''}`)}</span><span class="tabular">${S.esc(asOf ? `log ${S.timeAgo(asOf)}` : 'no batch yet')}</span></div>`
     );
     const subParts = [];
-    if (ready.length) subParts.push(`${ready.map((x) => x.name).join(', ')} ready`);
-    if (live.length) subParts.push(`${live.map((x) => x.name).join(', ')} live`);
+    if (readyClean.length) subParts.push(`${names(readyClean)} ready`);
+    if (heldBack.length) subParts.push(`${names(heldBack)} held back`);
+    if (live.length) subParts.push(`${names(live)} live`);
     subParts.push(toward(evidence, bar.batches, 'batches'));
-    subParts.push(plural(missCount, 'miss', 'misses'));
+    subParts.push(plural(missTotal, 'miss', 'misses'));
     if (drillFailed) subParts.push('drill not received');
     else if (!drill) subParts.push('drill owed');
     return {
       html: parts.join(''),
       sub: subParts.join(' · '),
-      tone: missCount > 0 || drillFailed ? 'is-partial' : ready.length || live.length ? 'is-ready' : '',
-      news: ready.length + missCount + (drillFailed ? 1 : 0),
-      readyCount: ready.length
+      tone: recentMisses > 0 || drillFailed || heldBack.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
+      news: readyClean.length + recentMisses + (drillFailed ? 1 : 0),
+      readyCount: readyClean.length
     };
   }
 
