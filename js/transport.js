@@ -5955,12 +5955,14 @@
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
     // The release line's Ship next and Check now (v155.28.0) run the PC's release tools against the release room before
     // answering: a 10 s wait read a slow but done change as "could not reach a PC". A sign-in code is answered once
-    // the PC has it checked (Antigravity's waits on Google, up to 25 s on the PC).
+    // the PC has it checked (Antigravity's waits on Google, up to 25 s on the PC). A Cut off Resume may wait on THEO's own
+    // resume pass (its lock, up to 10 s) and then a window send (up to 8 s) before the PC answers.
     const wsTimeoutMs =
       subActionName === 'editUserMessage' ||
       subActionName === 'releaseShipNext' ||
       subActionName === 'releaseEntryTicket' ||
-      subActionName === 'accountSignInCode'
+      subActionName === 'accountSignInCode' ||
+      subActionName === 'cutOffResume'
         ? 30000
         : subActionName === 'accountRefresh'
           ? 20000
