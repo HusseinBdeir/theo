@@ -9210,6 +9210,17 @@
     } catch {}
   }
 
+  // The new-session draft as it stands, read only: the box while it holds that draft, else the saved entry. Say yes on
+  // the release tiers card (js/views.js startTierYesSession) reads it before it touches the draft.
+  function peekNewSessionDraft() {
+    const inp = S.$('composer-input');
+    if (inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY) {
+      return { text: String(inp.value || ''), atts: composerAttachments.length };
+    }
+    const entry = readComposerDraftEntry(COMPOSER_DRAFT_NEW_KEY);
+    return { text: String(entry?.text || ''), atts: Array.isArray(entry?.atts) ? entry.atts.length : 0 };
+  }
+
   function getSavedNewDraftLinkMeta() {
     const inp = S.$('composer-input');
     const isLiveNew = Boolean(inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY);
@@ -18535,6 +18546,7 @@
     clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,
     getSavedNewDraftLinkMeta,
+    peekNewSessionDraft,
     syncComposerRecommendationUi,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,

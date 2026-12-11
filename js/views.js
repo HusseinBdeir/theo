@@ -488,11 +488,16 @@
   // session with the request to switch it on filled in. Nothing is sent: the owner reads it and taps Send. Offered only
   // where the card itself offers the switch: the tier reads ready (theo-hub strips readiness from a count not every
   // PC is in), no other PC's copy holds a miss in it, it is not live yet, and the report names a setting that holds it
-  // (so the phone drill has its receipt). The request has the session run the report again first and stop if the tier
-  // no longer reads ready, so a draft opened from an older state cannot switch anything on by itself.
+  // (so the phone drill has its receipt). The setting it pins keeps the tiers this card reads live, so the session runs
+  // the report again first, with ISABI_TIERS unset (a PC's own environment never becomes the committed default), and
+  // stops unless the tier still reads ready AND exactly those tiers read live (red-team 2026-12-11: a second yes sent
+  // before the first shipped, or a tier live only in one PC's environment, would otherwise switch a tier back off). A
+  // draft opened from an older state therefore cannot switch anything on by itself.
   const TIER_YES_KEY_RE = /^[a-z][a-z0-9_-]{0,23}$/;   // theo-hub unsaved-work.js RELEASE_TIER_KEY_RE
   const TIER_READY_PUSH_TAG_RE = /^isabi-tier-ready-([a-z][a-z0-9_-]{0,23})$/;   // unsaved-work.js buildTierReadyPushPlans
   const TIER_YES_PUSH_WAIT_MS = 15000;
+  // The request's own shape (buildTierYesPrompt), so the new-session box can tell one of these from the owner's text.
+  const TIER_YES_REQUEST_RE = /^Yes: switch the ([^\n]{1,64}) release tier on\.\n\nThe ISABI release card reads it ready for my yes: [^\n]*\n\n1\. In isabi, [^\n]*\n2\. In one change, [^\n]*\n3\. [^\n]*\n4\. [^\n]*$/;
 
   function buildTierYesPrompt(offer, nowMs = Date.now()) {
     const d = new Date(nowMs);
@@ -503,11 +508,17 @@
       '',
       `The ISABI release card reads it ready for my yes: ${offer.evidence} full runs that shipped, ${offer.shadow} ${name} batches in shadow, 0 misses.`,
       '',
-      `1. In isabi, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on; if it does not, stop and tell me why.`,
+      `1. In isabi, with ISABI_TIERS unset, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on and its "Live by this checkout's setting" reads ${offer.liveNames || 'none'}; if either differs, stop and tell me why.`,
       `2. In one change, set \`TIERS_DEFAULT = "${offer.setting}"\` in \`build/release_scope.py\` and \`OWNER_TIERS_DEFAULT = "${offer.setting}"\` in \`build/verify_release_tiers.py\`, with my yes dated ${day} beside the pin.`,
       '3. If `OWNER_PHONE_DRILL` is still empty, ask me whether the drill push reached my phone before you fill it in.',
-      '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane.'
+      '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
     ].join('\n');
+  }
+
+  // The tier a Say yes request in the new-session box is for (its name), or '' for anything else.
+  function tierYesRequestName(text) {
+    const m = TIER_YES_REQUEST_RE.exec(String(text || '').trim());
+    return m ? m[1] : '';
   }
 
   function buildReleaseTiersView(q, nowMs = Date.now()) {
@@ -585,7 +596,8 @@
     const yesOffer = (x) => {
       if (!TIER_YES_KEY_RE.test(x.key) || !switchKeys.has(x.key)) return null;
       const setting = tiers.filter((y) => (y.live || y.key === x.key) && TIER_YES_KEY_RE.test(y.key)).map((y) => y.key).join(',');
-      const offer = { key: x.key, name: String(x.name || x.key), setting, evidence, shadow: Number(x.shadow) || 0 };
+      const liveNames = tiers.filter((y) => y.live && TIER_YES_KEY_RE.test(y.key)).map((y) => String(y.name || y.key)).join(', ');
+      const offer = { key: x.key, name: String(x.name || x.key), setting, liveNames, evidence, shadow: Number(x.shadow) || 0 };
       yes.push(offer);
       return offer;
     };
@@ -690,19 +702,39 @@
     };
   }
 
-  // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. False, with
-  // nothing changed, when the card on the state this page holds does not offer that tier's yes.
+  // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. Returns true when
+  // the request is in the box; false, with nothing changed, when the card on the state this page holds does not offer
+  // that tier's yes; 'kept', with nothing changed and a toast, when the new-session draft holds anything but this
+  // tier's own request. That draft is never touched (red-team 2026-12-11): its text, files, parent link, group, model
+  // and a phase handoff still loading all stay as they are, and two tiers never share one draft. This tier's own request
+  // (an earlier tap) is replaced with today's words, so a later tap never adds a second copy.
   function startTierYesSession(key) {
     if (S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
     const offer = (buildReleaseTiersView(S.appState?.releaseQueue)?.yes || []).find((o) => o.key === String(key || ''));
     if (!offer) return false;
-    const prov = S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity';
+    const draft = S.peekNewSessionDraft?.();
+    if (!draft) return false;
+    const draftText = String(draft.text || '').trim();
+    const draftTier = tierYesRequestName(draftText);
+    if (Number(draft.atts) > 0 || (draftText && draftTier !== offer.name)) {
+      S.showToast?.(
+        draftTier
+          ? `Your new-session draft holds the ${draftTier} yes. Send or clear it first: one tier at a time.`
+          : 'Your new-session draft is kept as it is. Send or clear it, then Say yes.'
+      );
+      return 'kept';
+    }
     S.closeFloatingUiMenus?.();
     S.closeStatusPopovers?.();
     S.deactivateInbox?.();
-    // No parent: the switch is its own work. The model is the provider's default. A draft already in the new-session
-    // box is kept and the request goes below it (insertComposerPrefill); a second tap adds nothing.
-    S.enterNewSessionMode(prov, { parentId: '' });
+    // An empty draft: a new session with no parent (the switch is its own work) on the provider's default model. This
+    // tier's own request already open in the box keeps the provider and model the owner may have picked for it.
+    if (!(draftTier && S.isNewSessionMode?.())) {
+      S.enterNewSessionMode(S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
+    }
+    const box = S.$('composer-input');
+    if (!box) return false;
+    box.value = '';
     const inp = S.insertComposerPrefill?.(buildTierYesPrompt(offer));
     if (!inp) return false;
     inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -711,37 +743,95 @@
   }
 
   // A tap on a tier's ready push ("Cosmetic ready for your yes", tag isabi-tier-ready-<tier>) is that tier's Say yes
-  // (js/app.js applyNotificationNav, clicked navs only). The service worker posts one tap up to 4 times and keeps it
-  // for a cold start: one tap opens one draft. A tier this page's state does not offer opens the card instead; a
-  // cold start reads its cached state, so a fresh state that offers it within 15 s, with the owner still on that card,
-  // opens the draft then. True when the nav was one of these taps.
-  let lastTierYesNavKey = '';
+  // (js/app.js applyNotificationNav, clicked navs only). The service worker posts one tap to every THEO window up to 4
+  // times and keeps it for a cold start: one tap opens one draft, a repeat within 5 s is the same tap (the same list
+  // item tapped again later is a new one). A window the owner is not looking at acts only if it comes into view within
+  // 8 s (a phone app the tap brought back), so another tab never writes the shared draft. A tier this page's state does
+  // not offer opens the card; a cold start reads its cached state, so a fresh state that offers it within 15 s opens the
+  // draft then, unless the owner moved on (another tab or session, a key or pointer press, a focused field).
+  const TIER_YES_REPEAT_MS = 5000;
+  const TIER_YES_HIDDEN_MS = 8000;
+  let lastTierYesTap = { key: '', at: 0 };
+  let tierYesHiddenTap = null;
+  let tierYesVisibleBound = false;
   let tierYesPushWait = null;
-  function handleTierReadyPushNav(nav) {
-    const m = TIER_READY_PUSH_TAG_RE.exec(String(nav?.tag || nav?.checkedNotifTag || '').trim());
-    if (!m || !nav.clicked) return false;
-    const key = m[1];
-    const navKey = nav.ts ? `${key}|${nav.ts}` : '';
-    if (navKey && navKey === lastTierYesNavKey) return true;
-    lastTierYesNavKey = navKey;
-    if (tierYesPushWait) clearTimeout(tierYesPushWait);
+
+  function cancelTierYesPushWait() {
+    const w = tierYesPushWait;
     tierYesPushWait = null;
-    if (startTierYesSession(key)) return true;
+    if (!w) return;
+    clearTimeout(w.timer);
+    document.removeEventListener('keydown', w.cancel, true);
+    document.removeEventListener('pointerdown', w.cancel, true);
+  }
+
+  function isTierYesRepeat(navKey, nowMs) {
+    return Boolean(navKey && navKey === lastTierYesTap.key && nowMs - lastTierYesTap.at < TIER_YES_REPEAT_MS);
+  }
+
+  function runTierYesTap(key, navKey) {
+    lastTierYesTap = { key: navKey, at: Date.now() };
+    tierYesHiddenTap = null;
+    cancelTierYesPushWait();
+    const res = startTierYesSession(key);
+    if (res === true) return;
     S.pulseTiersCardOpen = true;
     S.prefs.activeTab = 'pulse';
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.switchTab('pulse');
     S.renderAll();
+    if (res === 'kept') return;
     const sel = String(S.prefs.selectedThreadId || '');
     const until = Date.now() + TIER_YES_PUSH_WAIT_MS;
-    const tick = () => {
-      tierYesPushWait = null;
-      if (Date.now() > until || S.prefs.activeTab !== 'pulse' || String(S.prefs.selectedThreadId || '') !== sel) return;
-      if (startTierYesSession(key)) return;
-      tierYesPushWait = setTimeout(tick, 500);
+    const ownerBusy = () => {
+      const ae = document.activeElement;
+      return Boolean(ae && ae !== document.body && (/^(?:INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable));
     };
-    tierYesPushWait = setTimeout(tick, 500);
+    const tick = () => {
+      if (!tierYesPushWait) return;
+      if (Date.now() > until || S.prefs.activeTab !== 'pulse' || String(S.prefs.selectedThreadId || '') !== sel || ownerBusy()) {
+        cancelTierYesPushWait();
+        return;
+      }
+      const r = startTierYesSession(key);
+      if (r === true || r === 'kept') {
+        cancelTierYesPushWait();
+        return;
+      }
+      tierYesPushWait.timer = setTimeout(tick, 500);
+    };
+    const cancel = () => cancelTierYesPushWait();
+    tierYesPushWait = { timer: setTimeout(tick, 500), cancel };
+    document.addEventListener('keydown', cancel, true);
+    document.addEventListener('pointerdown', cancel, true);
     S.syncData?.({ force: true })?.catch?.(() => {});
+  }
+
+  function onTierYesVisible() {
+    const p = tierYesHiddenTap;
+    if (!p || document.visibilityState !== 'visible') return;
+    tierYesHiddenTap = null;
+    const now = Date.now();
+    if (now > p.until || isTierYesRepeat(p.navKey, now)) return;
+    runTierYesTap(p.key, p.navKey);
+  }
+
+  function handleTierReadyPushNav(nav) {
+    const m = TIER_READY_PUSH_TAG_RE.exec(String(nav?.tag || nav?.checkedNotifTag || '').trim());
+    if (!m || !nav.clicked) return false;
+    const key = m[1];
+    const navKey = nav.ts ? `${key}|${nav.ts}` : '';
+    const now = Date.now();
+    if (isTierYesRepeat(navKey, now)) return true;
+    if (document.visibilityState === 'hidden') {
+      tierYesHiddenTap = { key, navKey, until: now + TIER_YES_HIDDEN_MS };
+      if (!tierYesVisibleBound) {
+        tierYesVisibleBound = true;
+        document.addEventListener('visibilitychange', onTierYesVisible);
+      }
+      return true;
+    }
+    runTierYesTap(key, navKey);
     return true;
   }
 
