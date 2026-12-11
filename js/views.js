@@ -2,25 +2,221 @@
   'use strict';
 
   window.__theoRegisterModule('views', (S) => {
-  function openNotifModal() {
+  // Notifications panel (owner 2026-12-12, "Build #1": the bell "opens a panel beside it (like VS Code)" instead of
+  // the centred window). It opens beside what opened it: above the sidebar status bar's bell on a desktop, under the
+  // top bar's bell on a phone or tablet, under the chat's More button where no bell shows (a phone's chat tab hides
+  // the top bar). A bell press opens it and the next closes it; a press outside, Escape or Back close it too. It
+  // lists the alerts (unread first) and every pop-up this tab has shown (showToast in app.js), so one that went after
+  // 3 seconds can be read later; Clear all empties both, and the push settings sit behind the gear. The ids keep their
+  // modal names (#notif-modal, #notif-modal-body, #notif-modal-close).
+  const NOTIF_TRIGGER_SEL = '[data-push-act="header-bell"], #btn-chat-more-alerts';
+  let notifSettingsOpen = false;
+  let notifAnchorEl = null;
+
+  function isNotifPanelOpen() {
+    const panel = S.$('notif-modal');
+    return Boolean(panel && !panel.hidden);
+  }
+
+  function syncNotifBellsExpanded(open) {
+    for (const b of document.querySelectorAll('[data-push-act="header-bell"]')) {
+      if (b.getAttribute('aria-expanded') !== (open ? 'true' : 'false')) b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  }
+
+  function openNotifModal(trigger = null) {
     const modal = S.$('notif-modal');
     if (!modal) return;
     S.seedUncheckedTheoNotifications();
-    renderNotifModal();
     const wasHidden = modal.hidden;
+    if (trigger && trigger.isConnected) notifAnchorEl = trigger;
+    else if (wasHidden) notifAnchorEl = null;
+    if (wasHidden) notifSettingsOpen = false;
+    renderNotifModal();
     modal.hidden = false;
-    if (wasHidden) S.pushUiHistoryState('notif-modal');
+    placeNotifPanel();
+    syncNotifBellsExpanded(true);
+    if (wasHidden) {
+      S.pushUiHistoryState('notif-modal');
+      try {
+        modal.focus({ preventScroll: true });
+      } catch {}
+    }
+  }
+
+  function toggleNotifModal(trigger = null) {
+    if (isNotifPanelOpen()) closeNotifModal();
+    else openNotifModal(trigger);
+  }
+
+  function toggleNotifSettings() {
+    notifSettingsOpen = !notifSettingsOpen;
+    renderNotifModal();
+  }
+
+  function firstShownEl(...els) {
+    for (const el of els) {
+      if (!el || !el.isConnected || el.hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+
+  // Placed when it opens and on every window resize. Width 380 to 440 px (the sidebar's width when wider), one
+  // column with 8 px margins on a phone; its height stops below the top bar and above the phone's bottom tabs.
+  function placeNotifPanel() {
+    const panel = S.$('notif-modal');
+    if (!panel || panel.hidden) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const narrow = vw <= 640;
+    const margin = narrow ? 8 : 12;
+    const anchor = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
+    const ar = anchor ? anchor.getBoundingClientRect() : null;
+    const shown = (el) => {
+      if (!el || el.hidden) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+    let topLimit = 0;
+    for (const el of document.querySelectorAll(TOAST_TOP_SEL)) {
+      const r = shown(el);
+      if (r && r.top < vh * 0.3) topLimit = Math.max(topLimit, r.bottom);
+    }
+    const dock = shown(S.$('mobile-bottom-dock'));
+    const footLimit = dock && dock.top > vh * 0.5 ? dock.top : vh;
+    const sideEl = anchor?.closest?.('#ide-explorer-sidebar');
+    const side = sideEl ? sideEl.getBoundingClientRect() : null;
+    const width = narrow ? vw - margin * 2 : Math.min(Math.max(380, side ? side.width - 12 : 0), 440, vw - margin * 2);
+    let left;
+    if (narrow) left = margin;
+    else if (side) left = side.left + 6;
+    else if (ar && ar.left + ar.width / 2 > vw / 2) left = ar.right - width;
+    else left = ar ? ar.left : vw - margin - width;
+    // In line with the sidebar's own popovers (6 px in) when it opens from the sidebar's bell.
+    left = Math.max(side ? 6 : margin, Math.min(left, vw - margin - width));
+    // A bell in the lower half (the sidebar status bar) opens it upwards; one at the top opens it downwards.
+    const upward = Boolean(ar && ar.top + ar.height / 2 > vh / 2);
+    const set = (prop, val) => {
+      if (panel.style[prop] !== val) panel.style[prop] = val;
+    };
+    set('left', `${Math.round(left)}px`);
+    set('right', 'auto');
+    set('width', `${Math.round(width)}px`);
+    let maxH;
+    if (upward) {
+      const bottom = vh - ar.top + 6;
+      set('top', 'auto');
+      set('bottom', `${Math.round(bottom)}px`);
+      maxH = vh - bottom - (topLimit + 8);
+    } else {
+      const top = Math.max(ar ? ar.bottom : 0, topLimit) + 6;
+      set('bottom', 'auto');
+      set('top', `${Math.round(top)}px`);
+      maxH = footLimit - margin - top;
+    }
+    set('maxHeight', `${Math.round(Math.max(160, Math.min(maxH, 560)))}px`);
+  }
+
+  window.addEventListener('resize', () => {
+    if (isNotifPanelOpen()) placeNotifPanel();
+  });
+
+  // A press anywhere outside the panel closes it (capture phase, so a handler that stops the click cannot keep it
+  // open); a bell's own press toggles it in the click handler instead.
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!isNotifPanelOpen()) return;
+      const t = e.target;
+      if (t?.closest?.('#notif-modal') || t?.closest?.(NOTIF_TRIGGER_SEL)) return;
+      closeNotifModal({ outside: true });
+    },
+    true
+  );
+
+  // Pop-ups kept for the panel: this tab's own (sessionStorage, so they survive the reload a new version makes),
+  // newest first, 40 at most. The same words again within a minute bump one entry ("3 times"). A pop-up whose target
+  // names a logged alert's tag (a usage alert) is listed once, as that alert.
+  const TOAST_HISTORY_KEY = 'theo_toast_history_v1';
+  const TOAST_HISTORY_CAP = 40;
+  let toastHistory = null;
+  let toastHistorySeq = 0;
+
+  function loadToastHistory() {
+    if (toastHistory) return toastHistory;
+    let raw = null;
+    try {
+      raw = JSON.parse(sessionStorage.getItem(TOAST_HISTORY_KEY) || 'null');
+    } catch {}
+    toastHistory = Array.isArray(raw)
+      ? raw
+          .filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.text === 'string')
+          .slice(0, TOAST_HISTORY_CAP)
+      : [];
+    return toastHistory;
+  }
+
+  function saveToastHistory() {
+    try {
+      sessionStorage.setItem(TOAST_HISTORY_KEY, JSON.stringify(toastHistory || []));
+    } catch {}
+  }
+
+  function toastNavForHistory(nav) {
+    if (!nav || typeof nav !== 'object') return null;
+    const out = Object.create(null);
+    let n = 0;
+    for (const [k, v] of Object.entries(nav)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+        out[k] = v;
+        n++;
+      }
+    }
+    return n ? { ...out } : null;
+  }
+
+  function keepToastInPanel(msg, navTarget = null) {
+    const text = String(msg ?? '').trim();
+    if (!text) return;
+    if (navTarget && typeof navTarget === 'object' && navTarget.tag) return;
+    const list = loadToastHistory();
+    const nav = toastNavForHistory(navTarget);
+    const now = Date.now();
+    const last = list[0];
+    if (last && last.text === text.slice(0, 600) && JSON.stringify(last.nav || null) === JSON.stringify(nav) && now - Number(last.ts || 0) < 60000) {
+      last.ts = now;
+      last.n = (Number(last.n) || 1) + 1;
+    } else {
+      toastHistorySeq += 1;
+      list.unshift({ id: `popup-${now.toString(36)}-${toastHistorySeq}`, text: text.slice(0, 600), ts: now, n: 1, ...(nav ? { nav } : {}) });
+      if (list.length > TOAST_HISTORY_CAP) list.length = TOAST_HISTORY_CAP;
+    }
+    saveToastHistory();
+    if (isNotifPanelOpen()) renderNotifModal();
+  }
+
+  function clearToastHistory() {
+    toastHistory = [];
+    saveToastHistory();
+  }
+
+  function getNotifPopupNav(id) {
+    const p = loadToastHistory().find((x) => x.id === String(id || ''));
+    return p && p.nav && typeof p.nav === 'object' ? { ...p.nav } : null;
   }
 
   // Toasts (showToast in app.js) sit bottom-right, as in VS Code: in the corner beside the message box when the shown
   // toasts are clear of it, else just above the highest thing at the foot of the screen they would cover (every
   // visible strip of the message box, the question panel, the background-tasks strip, the Context Window drawer,
-  // either "Jump to latest" button, the phone dock). Never above the lowest top bar: older toasts that do not fit
+  // either "Jump to latest" button, the phone dock, the notifications panel). Never above the lowest top bar: older toasts that do not fit
   // below it are held back (is-squeezed), a newest one that alone does not fit shows one line, and with no room for
   // one line the stack waits out of sight (is-held) with its toasts' time stopped. The outline rail
   // pushes the column left when it reaches the stack. Re-placed every frame while a toast shows, since what lies
   // under it can change at any time (a pill appears, split focus moves the message box, a tab switch).
-  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
+  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock', 'notif-modal'];
   const TOAST_TOP_SEL = '#wco-titlebar, #ide-workbench-topbar, .mobile-topbar';
   const TOAST_GAP = 6;
   let toastLastVw = 0;
@@ -133,104 +329,136 @@
     if (stack.style.getPropertyValue('--toast-bottom') !== bottomPx) stack.style.setProperty('--toast-bottom', bottomPx);
   }
 
-  function closeNotifModal() {
+  // opts.outside: closed by a press elsewhere, which takes the focus itself. Any other close with the focus inside
+  // the panel (Escape, the close button) hands it back to the bell that opened it.
+  function closeNotifModal(opts = {}) {
     const modal = S.$('notif-modal');
-    if (modal) modal.hidden = true;
+    if (modal && !modal.hidden) {
+      const hadFocus = modal.contains(document.activeElement);
+      modal.hidden = true;
+      if (hadFocus && !opts.outside) {
+        const back = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
+        try {
+          back?.focus({ preventScroll: true });
+        } catch {}
+      }
+    }
+    notifAnchorEl = null;
+    syncNotifBellsExpanded(false);
+  }
+
+  const NOTIF_ICON_CHECK =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3 3 6.6-7"/></svg>';
+
+  // A request's body (approval, tool permission or question: the host labels tool permissions as questions) is
+  // shown verbatim with its line breaks; a reply's words (finished or unread session alerts) take the excerpt path;
+  // any other alert (quota, briefings, host status and errors) is plain text, so a command, path or error in them
+  // never changes.
+  function notifAlertBodyHtml(it) {
+    if (!it.body) return '';
+    const tag = String(it.tag || it.id || '');
+    const body = String(it.body);
+    if (tag.startsWith('theo-app-')) {
+      return `<div class="notif-item-sub mono approval-verbatim">${S.esc(body.length > 600 ? `${body.slice(0, 599)}…` : body)}</div>`;
+    }
+    if (tag.startsWith('theo-unread-') || tag.startsWith('theo-done-')) {
+      return `<div class="notif-item-sub">${S.formatMarkdownExcerpt(body, { max: 600 })}</div>`;
+    }
+    return `<div class="notif-item-sub">${S.esc(body)}</div>`;
   }
 
   function renderNotifModal() {
-    const dotEl = S.$('notif-modal-dot');
-    const titleEl = S.$('notif-modal-title');
+    const panel = S.$('notif-modal');
     const bodyEl = S.$('notif-modal-body');
-    if (!bodyEl) return;
+    if (!panel || !bodyEl) return;
 
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const pushActive = Boolean(nf.enabled && S.pushSub && S.notifPerm() === 'granted');
-    const items = S.loadNotifLog();
-    const unchecked = items.filter((x) => x && !x.checked);
-    const checked = items.filter((x) => x && x.checked);
+    const items = S.loadNotifLog().filter((x) => x && typeof x === 'object');
+    const popups = loadToastHistory();
     const badgeCount = S.computeTheoUnreadBadgeCount(items);
+    const uncheckedCount = items.filter((x) => !x.checked).length;
 
-    if (dotEl) {
-      dotEl.className = `conn-dot ${pushActive ? 'live' : ''}`;
+    const countEl = S.$('notif-panel-count');
+    if (countEl) {
+      const txt = badgeCount > 99 ? '99+' : String(badgeCount);
+      if (countEl.textContent !== txt) countEl.textContent = txt;
+      countEl.hidden = badgeCount <= 0;
+      countEl.setAttribute('aria-label', `${badgeCount} unread`);
     }
-    if (titleEl) {
-      titleEl.textContent =
-        badgeCount > 0
-          ? `Notifications (${badgeCount} Unchecked on Home Screen)`
-          : 'Notifications & Home Screen Badge';
+    const checkAllBtn = S.$('notif-panel-check-all');
+    if (checkAllBtn) checkAllBtn.hidden = !(uncheckedCount > 0 || badgeCount > 0);
+    const clearAllBtn = S.$('notif-panel-clear-all');
+    if (clearAllBtn) clearAllBtn.hidden = items.length === 0 && popups.length === 0 && badgeCount <= 0;
+    const gearBtn = S.$('notif-panel-gear');
+    if (gearBtn) gearBtn.setAttribute('aria-expanded', notifSettingsOpen ? 'true' : 'false');
+
+    const settingsEl = S.$('notif-panel-settings');
+    if (settingsEl) {
+      settingsEl.hidden = !notifSettingsOpen;
+      if (notifSettingsOpen) {
+        S.domPatch.setHtml(
+          settingsEl,
+          `<div class="notif-settings-row"><span>Push on this device</span><strong class="${pushActive ? 'is-on' : 'is-off'}">${pushActive ? 'On' : 'Off'}</strong></div>
+          <div class="notif-settings-row"><span>Home Screen badge</span><strong class="tabular">${badgeCount}</strong></div>
+          <div class="notif-settings-acts">
+            ${
+              pushActive
+                ? '<button type="button" class="btn-ghost-sm" data-push-act="test">Send test push</button><button type="button" class="btn-ghost-sm" data-push-act="reset">Re-pair push</button>'
+                : `<button type="button" class="btn-brass-sm" data-push-act="enable">${S.pushBusy ? 'Enabling…' : 'Turn on push'}</button>`
+            }
+            <button type="button" class="btn-ghost-sm" data-notif-act="open-settings">All push settings</button>
+          </div>`
+        );
+      }
     }
 
-    const listHtml =
-      items.length === 0
-        ? `<div class="meta-timestamp" style="padding:14px 12px;border-radius:var(--r-lg);background:var(--bg-ink);border:1px solid var(--border-subtle);text-align:center">No unchecked notifications — Home Screen badge is clear (0).</div>`
-        : `<div class="notif-inbox-list">
-            ${items
-              .slice(0, 25)
-              .map(
-                (it) => `
-              <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${S.esc(it.id || it.tag)}">
-                <div class="notif-item-body">
-                  <div class="notif-item-title">${S.esc(it.title || 'THEO Notification')}</div>
-                  ${
-                    // Only a reply's words (finished or unread session alerts) take the excerpt path. A request's body
-                    // (approval, tool permission or question: the host labels tool permissions as questions) is shown
-                    // verbatim with its line breaks, and any other alert (quota, briefings, host status and errors) as
-                    // plain text, both exactly as before Phase 4, so a command, path or error in them never changes.
-                    (() => {
-                      if (!it.body) return '';
-                      const tag = String(it.tag || it.id || '');
-                      const body = String(it.body);
-                      if (tag.startsWith('theo-app-')) {
-                        return `<div class="notif-item-sub mono approval-verbatim">${S.esc(body.length > 600 ? `${body.slice(0, 599)}…` : body)}</div>`;
-                      }
-                      if (tag.startsWith('theo-unread-') || tag.startsWith('theo-done-')) {
-                        return `<div class="notif-item-sub">${S.formatMarkdownExcerpt(body, { max: 600 })}</div>`;
-                      }
-                      return `<div class="notif-item-sub">${S.esc(body)}</div>`;
-                    })()
-                  }
-                  <div class="notif-item-meta tabular">${S.timeAgo(it.ts)} · ${it.checked ? '✓ Checked' : '● Unchecked (on Home Screen badge)'}</div>
-                </div>
-                ${
-                  !it.checked
-                    ? `<button type="button" class="notif-check-btn" data-notif-check="${S.esc(it.id || it.tag)}" aria-label="Mark checked &amp; decrement Home Screen badge">✓ Check</button>`
-                    : `<span class="pill-count steel" style="font-size:var(--fs-2xs)">Done</span>`
-                }
-              </div>
-            `
-              )
-              .join('')}
+    // Unread alerts first (newest first), then read alerts and pop-ups by time.
+    const entries = [
+      ...items.slice(0, 40).map((it) => ({ kind: 'alert', ts: Number(it.ts) || 0, unread: !it.checked, it })),
+      ...popups.map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
+    ]
+      .sort((a, b) => Number(b.unread) - Number(a.unread) || b.ts - a.ts)
+      .slice(0, 50);
+
+    const rowHtml = (e) => {
+      if (e.kind === 'popup') {
+        const p = e.p;
+        const hasNav = Boolean(p.nav && typeof p.nav === 'object');
+        const times = Number(p.n) > 1 ? ` · ${Number(p.n)} times` : '';
+        return `
+          <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-notif-popup="${S.esc(p.id)}">
+            <span class="notif-item-dot" aria-hidden="true"></span>
+            <div class="notif-item-body">
+              <div class="notif-item-text">${S.esc(p.text)}</div>
+              <div class="notif-item-meta tabular">${S.esc(S.timeAgo(p.ts))}${times}${hasNav ? ' · <span class="notif-item-cta">Open</span>' : ''}</div>
+            </div>
           </div>`;
+      }
+      const it = e.it;
+      const key = S.esc(it.id || it.tag);
+      return `
+          <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${key}">
+            <span class="notif-item-dot" ${it.checked ? 'aria-hidden="true"' : 'role="img" aria-label="Unread"'}></span>
+            <div class="notif-item-body">
+              <div class="notif-item-title">${S.esc(String(it.title || 'THEO Notification').replace(/^●\s*/, ''))}</div>
+              ${notifAlertBodyHtml(it)}
+              <div class="notif-item-meta tabular">${S.esc(S.timeAgo(it.ts))}</div>
+            </div>
+            ${
+              it.checked
+                ? ''
+                : `<button type="button" class="notif-check-btn" data-notif-check="${key}" data-micro-tip="Mark read" aria-label="Mark read">${NOTIF_ICON_CHECK}</button>`
+            }
+          </div>`;
+    };
 
-    bodyEl.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span class="meta-timestamp">
-          Home Screen Badge: <strong class="tabular" style="color:${badgeCount > 0 ? 'var(--crimson)' : 'var(--emerald)'}">${badgeCount > 0 ? `${badgeCount} Unchecked` : '0 (All Clear)'}</strong> · Push: <strong style="color:${pushActive ? 'var(--emerald)' : 'var(--amber)'}">${pushActive ? 'Active' : 'Off'}</strong>
-        </span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${
-            unchecked.length > 0 || badgeCount > 0
-              ? `<button type="button" class="btn-brass-sm" data-notif-act="check-all" style="padding:5px 10px;font-size:var(--fs-sm)">✓ Mark All Checked (${badgeCount})</button>`
-              : ''
-          }
-          ${
-            checked.length > 0
-              ? `<button type="button" class="btn-ghost-sm" data-notif-act="clear-checked" style="padding:5px 10px;font-size:var(--fs-sm)">Clear Checked</button>`
-              : ''
-          }
-        </div>
-      </div>
-      ${listHtml}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;padding-top:8px;border-top:1px solid var(--border-subtle)">
-        ${
-          pushActive
-            ? `<button type="button" class="btn-brass-sm" data-push-act="test">🔔 Send Test Push</button><button type="button" class="btn-ghost-sm" data-push-act="reset">🔄 Re-Pair Push</button>`
-            : `<button type="button" class="btn-brass-sm" data-push-act="enable">${S.pushBusy ? 'Enabling…' : '🔔 Enable Web Push'}</button>`
-        }
-        <button type="button" class="btn-ghost-sm" data-notif-act="open-settings" style="margin-left:auto">⚙️ Push Settings</button>
-      </div>
-    `;
+    S.domPatch.setHtml(
+      bodyEl,
+      entries.length === 0
+        ? '<div class="notif-panel-empty">No notifications</div>'
+        : `<div class="notif-inbox-list">${entries.map(rowHtml).join('')}</div>`
+    );
   }
 
   function renderPwaReadyPulseCardHtml() {
@@ -5342,6 +5570,13 @@
     isSignedInQuotaCard,
     openCommandPalette,
     openNotifModal,
+    toggleNotifModal,
+    toggleNotifSettings,
+    isNotifPanelOpen,
+    placeNotifPanel,
+    keepToastInPanel,
+    clearToastHistory,
+    getNotifPopupNav,
     placeToastStack,
     runToastPlacement,
     positionSessFilterPopover,

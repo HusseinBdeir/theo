@@ -2755,7 +2755,23 @@
     updateAppBadgeCount(changed, checkedTags);
   }
 
+  // Mark all read (the notifications panel): every alert and every live request, unread session and usage alert is
+  // remembered as read. The rows changing are the feedback (no pop-up: it would land in the same list).
   function markAllNotificationsChecked() {
+    const checkedTags = rememberAllNotificationsChecked();
+    updateAppBadgeCount(true, checkedTags);
+  }
+
+  // Clear all (the panel's head, as in VS Code): everything read as above, then the list and this tab's pop-ups
+  // emptied. The read marks stay, so a cleared request, session or usage alert is never seeded back.
+  function clearAllNotifications() {
+    const checkedTags = rememberAllNotificationsChecked();
+    saveNotifLog([]);
+    S.clearToastHistory?.();
+    updateAppBadgeCount(true, checkedTags);
+  }
+
+  function rememberAllNotificationsChecked() {
     const items = loadNotifLog();
     const checkedTags = [];
     const next = items.map((it) => {
@@ -2785,16 +2801,7 @@
       if (q) rememberCheckedNotifKeys(q.id, q.tag);
     }
     saveNotifLog(next);
-    updateAppBadgeCount(true, checkedTags);
-    showToast('✓ All notifications marked checked — Home Screen badge cleared');
-  }
-
-  function clearCheckedNotifications() {
-    const items = loadNotifLog();
-    const unchecked = items.filter((it) => it && !it.checked);
-    saveNotifLog(unchecked);
-    updateAppBadgeCount(false);
-    showToast('Cleared checked notifications');
+    return checkedTags;
   }
 
   function swLocalNotif(payload) {
@@ -3596,6 +3603,8 @@
   }
 
   function showToast(msg, navTarget = null) {
+    // Every pop-up is kept in the notifications panel too (views.js keepToastInPanel), so one that went can be read.
+    S.keepToastInPanel?.(msg, navTarget);
     const stack = $('toast-stack');
     if (!stack) return;
     const el = document.createElement('div');
@@ -5199,14 +5208,28 @@
         return;
       }
 
+      // A kept pop-up with a target opens it, as its "Open Task" did while it showed.
+      const notifPopupRow = e.target.closest('[data-notif-popup]');
+      if (notifPopupRow) {
+        const popupNav = S.getNotifPopupNav?.(notifPopupRow.dataset.notifPopup);
+        if (popupNav) {
+          haptic(10);
+          S.closeNotifModal();
+          applyNotificationNav({ ...popupNav, clicked: true });
+        }
+        return;
+      }
+
       const notifActBtn = e.target.closest('[data-notif-act]');
       if (notifActBtn) {
         haptic(10);
         const nAct = notifActBtn.dataset.notifAct;
         if (nAct === 'check-all') {
           markAllNotificationsChecked();
-        } else if (nAct === 'clear-checked') {
-          clearCheckedNotifications();
+        } else if (nAct === 'clear-all') {
+          clearAllNotifications();
+        } else if (nAct === 'settings') {
+          S.toggleNotifSettings?.();
         } else if (nAct === 'open-settings') {
           S.closeNotifModal();
           switchTab('analytics');
@@ -5222,7 +5245,7 @@
         haptic(10);
         const act = pushBtn.dataset.pushAct;
         if (act === 'header-bell') {
-          S.openNotifModal();
+          S.toggleNotifModal(pushBtn);
           return;
         }
         if (act === 'enable' || act === 'reset') {
@@ -6602,7 +6625,7 @@
         return;
       }
 
-      if (e.target.closest('#notif-modal-close') || e.target === $('notif-modal')) {
+      if (e.target.closest('#notif-modal-close')) {
         S.closeNotifModal();
         return;
       }

@@ -5457,42 +5457,194 @@ html[data-theme="light"] .mobile-bottom-dock {
   display: none !important;
 }
 
-.notif-dialog {
-  max-width: 480px;
+/* Notifications panel: opens beside the bell, as VS Code's notification centre does (above the sidebar status bar's
+   bell on a desktop, under the top bar's bell on a phone or tablet). placeNotifPanel (js/views.js) sets its place,
+   width and height; toasts keep off it (TOAST_FOOT_IDS). Alerts and the pop-ups this tab showed, unread first. */
+.notif-panel {
+  position: fixed;
+  z-index: 115;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  outline: none;
+}
+
+.notif-panel[hidden] {
+  display: none;
+}
+
+.notif-panel-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.notif-panel-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.notif-panel-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.notif-panel-count[hidden],
+.notif-panel-btn[hidden],
+.notif-panel-settings[hidden] {
+  display: none;
+}
+
+.notif-panel-acts {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.notif-panel-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.notif-panel-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.notif-panel-btn:hover,
+.notif-panel-btn:focus-visible,
+.notif-panel-btn[aria-expanded='true'] {
+  background: var(--tint-2);
+  color: var(--text-heading);
+}
+
+/* Push settings behind the gear: two facts and their buttons, above the list. */
+.notif-panel-settings {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.notif-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.notif-settings-row strong {
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.notif-settings-row strong.is-on {
+  color: var(--emerald);
+}
+
+.notif-settings-row strong.is-off {
+  color: var(--amber);
+}
+
+.notif-settings-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.notif-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px;
+}
+
+.notif-panel-empty {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
 }
 
 .notif-inbox-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 280px;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 1px;
 }
 
 .notif-item-row {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: var(--bg-ink);
-  border: 1px solid var(--border-subtle);
+  gap: 8px;
+  padding: 8px 6px 8px 8px;
+  border-radius: var(--r-md);
+  transition: background 0.12s ease;
+}
+
+.notif-item-row[data-notif-open],
+.notif-item-row.is-nav {
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
-.notif-item-row:hover {
-  border-color: var(--brass);
+.notif-item-row[data-notif-open]:hover,
+.notif-item-row.is-nav:hover {
+  background: var(--tint-1);
 }
 
-.notif-item-row.unchecked {
-  border-left: 3px solid var(--crimson);
+/* The unread mark: a crimson dot beside an alert not read yet; a read alert or a pop-up keeps the space empty. */
+.notif-item-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: var(--r-pill);
+  background: transparent;
 }
 
-.notif-item-row.checked {
-  opacity: 0.62;
+.notif-item-row.unchecked .notif-item-dot {
+  background: var(--crimson);
 }
 
 .notif-item-body {
@@ -5501,10 +5653,23 @@ html[data-theme="light"] .mobile-bottom-dock {
 }
 
 .notif-item-title {
-  font-size: var(--fs-md);
-  font-weight: 700;
-  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-heading);
   line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.notif-item-row.checked .notif-item-title {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.notif-item-text {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .notif-item-sub {
@@ -5516,29 +5681,57 @@ html[data-theme="light"] .mobile-bottom-dock {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .notif-item-meta {
   font-size: var(--fs-xs);
   color: var(--text-muted);
-  margin-top: 4px;
+  margin-top: 3px;
+}
+
+.notif-item-cta {
+  font-weight: 600;
+  color: var(--brass);
 }
 
 .notif-check-btn {
-  flex-shrink: 0;
-  padding: 5px 10px;
-  border-radius: var(--r-md);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  background: var(--bg-plate);
-  border: 1px solid var(--border-strong);
-  color: var(--emerald);
-  transition: background 0.14s ease, border-color 0.14s ease;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
-.notif-check-btn:hover {
-  border-color: var(--emerald);
+.notif-check-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.notif-check-btn:hover,
+.notif-check-btn:focus-visible {
   background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+/* A finger gets bigger head and Mark read buttons. */
+@media (pointer: coarse) {
+  .notif-panel-head {
+    height: 44px;
+  }
+
+  .notif-panel-btn,
+  .notif-check-btn {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 /* =========================================================================

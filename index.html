@@ -307,7 +307,7 @@
             </button>
           </div>
           <div class="ide-status-right">
-            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-push-btn" data-push-act="header-bell" data-micro-tip="Alerts and notifications" aria-label="Notifications and Web Push Alerts">
+            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-push-btn" data-push-act="header-bell" data-micro-tip="Alerts and notifications" aria-label="Notifications and Web Push Alerts" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-modal">
               <svg viewBox="0 0 20 20"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.8c0 .7-.25 1.38-.7 1.9L3.8 13.4h12.4l-1-1.2a3 3 0 0 1-.7-1.9V7.5A4.5 4.5 0 0 0 10 3zm-1.8 12.2a1.8 1.8 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="conn-dot" id="rail-push-dot"></span>
               <span class="push-count-badge tabular" id="rail-push-badge" hidden>0</span>
@@ -355,7 +355,7 @@
           </div>
         </div>
         <div class="mobile-actions">
-          <button type="button" class="icon-btn" id="mobile-push-btn" data-push-act="header-bell" aria-label="Notifications" style="position:relative">
+          <button type="button" class="icon-btn" id="mobile-push-btn" data-push-act="header-bell" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-modal" style="position:relative">
             <svg viewBox="0 0 20 20"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.8c0 .7-.25 1.38-.7 1.9L3.8 13.4h12.4l-1-1.2a3 3 0 0 1-.7-1.9V7.5A4.5 4.5 0 0 0 10 3zm-1.8 12.2a1.8 1.8 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="conn-dot" id="mobile-push-dot" style="position:absolute;top:5px;right:5px;width:6px;height:6px;box-shadow:none"></span>
             <span class="push-count-badge tabular" id="mobile-push-badge" hidden>0</span>
@@ -1102,17 +1102,23 @@
     </div>
   </div>
 
-  <!-- Unchecked Notifications & Web Push Center Modal -->
-  <div class="cmd-modal" id="notif-modal" hidden>
-    <div class="cmd-dialog notif-dialog">
-      <div class="cmd-input-row">
-        <span class="conn-dot" id="notif-modal-dot"></span>
-        <strong id="notif-modal-title" style="flex:1;font-size:var(--fs-lg)">Notifications &amp; Home Screen Badge</strong>
-        <button type="button" class="cmd-esc" id="notif-modal-close">ESC</button>
-      </div>
-      <div class="brass-rule-single" style="margin:0 16px"></div>
-      <div class="conn-modal-body" id="notif-modal-body"></div>
+  <!-- Notifications panel: opens beside the bell as VS Code's notification centre does (above the sidebar status bar
+       on a desktop, under the top bar's bell on a phone or tablet; js/views.js placeNotifPanel). It lists the alerts
+       and every pop-up of this tab, so one that vanished can be read later. Push settings sit behind the gear. The
+       ids keep their modal names: tests, Back and Escape reach it by them. -->
+  <div class="notif-panel" id="notif-modal" role="dialog" aria-labelledby="notif-modal-title" tabindex="-1" hidden>
+    <div class="notif-panel-head">
+      <span class="notif-panel-title" id="notif-modal-title">Notifications</span>
+      <span class="notif-panel-count tabular" id="notif-panel-count" hidden>0</span>
+      <span class="notif-panel-acts">
+        <button type="button" class="notif-panel-btn" id="notif-panel-check-all" data-notif-act="check-all" data-micro-tip="Mark all read" aria-label="Mark all read" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8.6l2.6 2.6 5.4-6.2"/><path d="M7.6 11.2l.6.6 5.8-6.8"/></svg></button>
+        <button type="button" class="notif-panel-btn" id="notif-panel-clear-all" data-notif-act="clear-all" data-micro-tip="Clear all" aria-label="Clear all notifications" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 7.5h7M2.5 11h4.5"/><path d="M9.8 9.6l3.4 3.4M13.2 9.6l-3.4 3.4"/></svg></button>
+        <button type="button" class="notif-panel-btn" id="notif-panel-gear" data-notif-act="settings" data-micro-tip="Push settings" aria-label="Push settings" aria-expanded="false" aria-controls="notif-panel-settings"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9L5 5M11 11l1.1 1.1M3.9 12.1L5 11M11 5l1.1-1.1"/></svg></button>
+        <button type="button" class="notif-panel-btn" id="notif-modal-close" data-micro-tip="Close" aria-label="Close notifications"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
+      </span>
     </div>
+    <div class="notif-panel-settings" id="notif-panel-settings" hidden></div>
+    <div class="notif-panel-body" id="notif-modal-body"></div>
   </div>
 
   <!-- ⌘K Command Palette Modal -->
