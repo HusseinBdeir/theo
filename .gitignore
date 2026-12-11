@@ -1,6 +1,9 @@
 exports/
 scripts/*
 !scripts/verify_theo_pwa.cjs
+!scripts/_pwa_checks.cjs
+!scripts/pwa_checks/
+!scripts/verify_pwa_checks.cjs
 !scripts/deploy_cf.mjs
 !scripts/verify_theo_migration.cjs
 !scripts/verify_design_tokens.cjs

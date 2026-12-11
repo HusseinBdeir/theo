@@ -16,29 +16,27 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 // which reserves the next free one in the THEO Store, and `pwa-version.py bump theo` refuses a branch whose new check
 // number is on origin/main or held by another session. This stops a rebase that kept two checks under one number
 // before the browser starts; `--check-numbers` runs only this and lists the numbers.
-const CHECK_PASS_LINE_RE = /\[PASS\] Adversarial #(\d+):/g;
-function checkNumberProblems(src) {
-  const seen = new Map();
-  for (const m of String(src).matchAll(CHECK_PASS_LINE_RE)) {
-    const n = Number(m[1]);
-    const line = String(src).slice(0, m.index).split('\n').length;
-    seen.set(n, [...(seen.get(n) || []), line]);
-  }
-  const problems = [...seen].filter(([, lines]) => lines.length > 1).map(([n, lines]) => `#${n} is used by the checks on lines ${lines.join(', ')}`);
-  return { numbers: [...seen.keys()].sort((a, b) => a - b), problems };
-}
-{
-  const own = checkNumberProblems(fs.readFileSync(__filename, 'utf8'));
-  if (own.problems.length) {
-    console.error(`[FAIL] Check numbers: ${own.problems.join('; ')}. Renumber all but one with a number from \`python memory/Admin/pwa-version.py check-number theo\`.`);
+//
+// A new check is not written here (2026-12-11): every check after #102 is its own file, scripts/pwa_checks/<N>-<slug>.cjs
+// (template: scripts/pwa_checks/README.md), so two sessions adding checks never edit the same lines. The files run at
+// the end of this suite, in landing order, just before #4 (scripts/_pwa_checks.cjs says why never in number order).
+const pwaChecks = require('./_pwa_checks.cjs');
+const CHECK_FILES = (() => {
+  const loaded = pwaChecks.loadChecks(REPO_ROOT, fs.readFileSync(__filename, 'utf8'));
+  if (loaded.problems.length) {
+    console.error(`[FAIL] Check numbers and files:\n  - ${loaded.problems.join('\n  - ')}\n  A shared number: renumber all but one with a number from \`python memory/Admin/pwa-version.py check-number theo\`.`);
     process.exit(1);
   }
   if (process.argv.includes('--check-numbers')) {
-    const ns = own.numbers;
-    console.log(`[PASS] Check numbers: ${ns.length} checks, #${ns[0]} to #${ns[ns.length - 1]}, none shared.`);
+    const ns = loaded.numbers;
+    const order = loaded.files.length
+      ? ` ${loaded.files.length} in ${pwaChecks.CHECKS_DIR_REL}/, in the order they run: ${loaded.files.map((f) => `#${f.n}${f.landed ? '' : ' (not committed)'}`).join(', ')}.`
+      : '';
+    console.log(`[PASS] Check numbers: ${ns.length} checks, #${ns[0]} to #${ns[ns.length - 1]}, none shared.${order}`);
     process.exit(0);
   }
-}
+  return loaded.files;
+})();
 
 // A plain black RGB PNG of a real screenshot's size (#36 sent screenshots: thumbnail bounds are
 // only proved by a picture larger than the thumbnail).
@@ -41391,6 +41389,27 @@ async function main() {
         })()`).catch(() => {});
       }
     }
+
+    // Write no new check above this line (2026-12-11): each one is a file in scripts/pwa_checks/, run here in landing
+    // order on the page the checks above left, as if it had been appended at this point, and swept by #4 below. The
+    // suite refuses to start if a check other than #4 is printed below this call, or #4 above it.
+    await pwaChecks.runChecks(
+      CHECK_FILES,
+      {
+        assert,
+        cdp,
+        sessionId,
+        evalJs,
+        srv,
+        baseUrl,
+        repoRoot: REPO_ROOT,
+        withHostReleaseMarks,
+        hubReleaseMarksPageJs: HUB_RELEASE_MARKS_PAGE_JS,
+        makeSolidPng,
+        buildSeedCachePayload
+      },
+      { consoleErrors, pageExceptions, leakedExternalUrls }
+    );
 
     // Final error & network quarantine assertions (#21)
     assert.strictEqual(pageExceptions.length, 0, `Uncaught page exceptions: ${JSON.stringify(pageExceptions)}`);
