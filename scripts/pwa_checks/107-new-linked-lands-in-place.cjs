@@ -1,0 +1,202 @@
+'use strict';
+
+// Adversarial #107: a new linked session lands under its plan on the first frame that shows it (owner 2026-12-11:
+// "when i start a new linked session it goes down instead of instantly being linked i want it to instantly be
+// linked"). Started from the row menu's New Linked Session:
+//   1. The PC's frame shows the new row before its answer to the send, without the link yet, with a row time the
+//      provider-and-time guess rejects: its run list (`activeDirectRuns`, draft id + real id) binds it, so it is never
+//      drawn in Ungrouped; the late answer changes nothing.
+//   2. With the pointer resting on the session list (the list holds its order there), the new linked session still
+//      takes the top of its family at once instead of waiting at the end of it.
+//   3. A child linked by anyone else while the pointer rests there still waits at the end until the pointer leaves.
+module.exports = {
+  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
+    const prevState107 = srv.mockStatePayload;
+    const now107 = Date.now();
+    const DEV = 'host-107';
+    const PLAN = 'b1070001-0000-4000-8000-000000000001';
+    const KID = 'b1070002-0000-4000-8000-000000000002';
+    const OTHER = 'b1070003-0000-4000-8000-000000000003';
+    const NEW1 = 'd1070001-0000-4000-8000-00000000000d';
+    const NEW2 = 'd1070002-0000-4000-8000-00000000000d';
+    const ELSEWHERE = 'e1070001-0000-4000-8000-00000000000e';
+    const short = (id) => id.slice(0, 8);
+    const baseRows107 = [
+      { id: 'a1070001-0000-4000-8000-000000000001', title: 'Top one', provider: 'claude', group: 'g107-top', at: now107 - 20000, deviceId: DEV, status: 'completed', category: 'completed' },
+      { id: PLAN, title: 'Plan 107', provider: 'claude', group: 'g107-plan', at: now107 - 60000, deviceId: DEV, status: 'completed', category: 'completed', open: true },
+      { id: KID, title: 'Kid 107', provider: 'claude', group: 'g107-plan', parentId: PLAN, parentUpdatedAt: now107 - 55000, at: now107 - 50000, deviceId: DEV, status: 'completed', category: 'completed' },
+      { id: OTHER, title: 'Other 107', provider: 'claude', group: 'g107-plan', at: now107 - 30000, deviceId: DEV, status: 'completed', category: 'completed' },
+      { id: 'c1070001-0000-4000-8000-000000000001', title: 'Loose 107', provider: 'claude', at: now107 - 40000, deviceId: DEV, status: 'completed', category: 'completed', open: true }
+    ];
+    const mkState107 = (rows, runs) => ({
+      generatedAt: new Date().toISOString(),
+      device: { id: DEV, name: 'Build PC 107', online: true },
+      providers: {
+        antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+        claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+      },
+      groups: [{ id: 'g107-top', name: 'Top 107' }, { id: 'g107-plan', name: 'Plan group 107' }],
+      rows,
+      ...(runs ? { activeDirectRuns: runs } : {})
+    });
+    srv.mockStatePayload = mkState107(baseRows107);
+    const waitCond107 = async (expr, label, timeoutMs = 6000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await evalJs(expr)) return true;
+        await sleep(50);
+      }
+      const diag = await evalJs(`({ log: (window.__l107Log || []).slice(-6), sel: (JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '') })`).catch(() => null);
+      throw new Error(`Adversarial #107 timeout: ${label} ${JSON.stringify(diag)}`);
+    };
+    // Every layout the session list shows, as "group:[ids]" with linked rows marked ">".
+    const layout107 = `Array.from(document.querySelectorAll('#ide-sidebar-tree [data-ide-group]')).map((g) => g.dataset.ideGroup + ':[' + Array.from(g.querySelectorAll('.ide-tree-row')).map((r) => (r.classList.contains('is-sub-row') ? '>' : '') + (r.dataset.ideOpenSession || '').slice(0, 8)).join(',') + ']').join(' ')`;
+    const groupOf107 = (gid) => evalJs(`(() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="${gid}"]'); return g ? Array.from(g.querySelectorAll('.ide-tree-row')).map((r) => (r.classList.contains('is-sub-row') ? '>' : '') + (r.dataset.ideOpenSession || '').slice(0, 8)) : null; })()`);
+    const mouse107 = async (type, x, y, button = 'none') => {
+      await cdp.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: button === 'none' ? 0 : 1 }, sessionId);
+    };
+    const pointAt107 = (sel) =>
+      evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+    // Row menu of the plan, then New Linked Session, by real mouse presses (the pointer then rests over the list).
+    const startLinked107 = async () => {
+      const rowPt = await pointAt107(`.ide-tree-row[data-ide-open-session="${PLAN}"]`);
+      assert.ok(rowPt, '#107 the plan row is drawn');
+      await mouse107('mouseMoved', rowPt.x, rowPt.y);
+      await mouse107('mousePressed', rowPt.x, rowPt.y, 'right');
+      await mouse107('mouseReleased', rowPt.x, rowPt.y, 'right');
+      await waitCond107(`Boolean(document.querySelector('[data-ctx-menu-act="new-linked"]'))`, 'New Linked Session in the row menu');
+      const itemPt = await pointAt107('[data-ctx-menu-act="new-linked"]');
+      await mouse107('mouseMoved', itemPt.x, itemPt.y);
+      await mouse107('mousePressed', itemPt.x, itemPt.y, 'left');
+      await mouse107('mouseReleased', itemPt.x, itemPt.y, 'left');
+      await waitCond107(
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === '${PLAN}'; })()`,
+        'new linked draft open'
+      );
+    };
+    // The send waits for the test to answer it, so frames can land first.
+    const send107 = (text) =>
+      evalJs(`((text) => {
+        window.__l107Gate = null;
+        window.__l107Send = null;
+        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+          if (!cmd || cmd.type !== 'send') return { ok: true, mode: 'quarantined' };
+          window.__l107Send = { draft: cmd.draftThreadId || '', parentId: cmd.parentId || '', group: cmd.group || '' };
+          const realId = await new Promise((r) => { window.__l107Gate = r; });
+          return { ok: true, mode: 'edge_ws', out: { ok: true, id: realId, threadId: realId, draftId: cmd.draftThreadId, streaming: true } };
+        };
+        const inp = document.getElementById('composer-input');
+        inp.value = (inp.value || '') + text;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('composer-send-btn').click();
+        return true;
+      })(${JSON.stringify(text)})`);
+    const answer107 = (realId) => evalJs(`(() => { const g = window.__l107Gate; window.__l107Gate = null; if (g) g(${JSON.stringify(realId)}); return Boolean(g); })()`);
+    const frame107 = (rows, runs) =>
+      evalJs(`((st) => { window.__theoIngestHostState(st, ${JSON.stringify(DEV)}); return true; })(${JSON.stringify(mkState107(rows, runs))})`);
+
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+      await sleep(250);
+      await evalJs(`((snap) => {
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        localStorage.removeItem('theo_remote_outbox_v1');
+        localStorage.removeItem('theo_composer_drafts_v1');
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+          activeTab: 'chat',
+          composerMode: 'reply',
+          selectedThreadId: 'c1070001-0000-4000-8000-000000000001',
+          openEditorTabs: ['c1070001-0000-4000-8000-000000000001', '${PLAN}'],
+          sidebarFilter: 'all',
+          theme: 'dark',
+          themeUserSet: true
+        }));
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+      })(${JSON.stringify(srv.mockStatePayload)})`);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+      await waitCond107(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length >= 5`, 'boot list');
+      assert.deepStrictEqual(await groupOf107('g107-plan'), [short(PLAN), `>${short(KID)}`, short(OTHER)], '#107 plan group at boot');
+      await evalJs(`(() => {
+        window.__l107Log = [];
+        let last = '';
+        const rec = () => { const s = ${layout107}; if (s !== last) { last = s; window.__l107Log.push(s); } };
+        window.__l107Obs = new MutationObserver(rec);
+        window.__l107Obs.observe(document.getElementById('ide-sidebar-tree'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-ide-open-session'] });
+        rec();
+        return true;
+      })()`);
+
+      // 1. The PC's frame comes before its answer: unlinked, an old row time, and the run that names the draft.
+      await startLinked107();
+      await mouse107('mouseMoved', 900, 650); // pointer off the list for part 1
+      await send107('Build the next unit');
+      await waitCond107(`Boolean(window.__l107Send && window.__l107Send.draft)`, 'send dispatched');
+      const sent1 = await evalJs('window.__l107Send');
+      assert.strictEqual(sent1.parentId, PLAN, '#107 the send carries the plan as parent');
+      assert.strictEqual(sent1.group, 'g107-plan', '#107 the send carries the plan group');
+      const new1Unlinked = { id: NEW1, title: 'Build the next unit', provider: 'claude', at: now107 - 90000, deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
+      await frame107([...baseRows107, new1Unlinked], [
+        { runKey: 'rk107-1', id: NEW1, threadId: NEW1, draftId: sent1.draft, provider: 'claude', deviceId: DEV, status: 'working', newSession: true }
+      ]);
+      await waitCond107(`(${layout107}).includes('>${short(NEW1)}')`, 'new session drawn linked');
+      assert.deepStrictEqual(
+        await groupOf107('g107-plan'),
+        [short(PLAN), `>${short(NEW1)}`, `>${short(KID)}`, short(OTHER)],
+        '#107 the new session is the plan family\'s first child on the PC\'s first frame'
+      );
+      const sel1 = await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''`);
+      assert.strictEqual(sel1, NEW1, '#107 the open draft became the real session from the run list');
+      assert.ok(await answer107(NEW1), '#107 the send was still waiting for its answer');
+      await sleep(250);
+      const linkedRow1 = { ...new1Unlinked, group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() + 1000 };
+      await frame107([...baseRows107, linkedRow1], []);
+      await sleep(250);
+      const log1 = await evalJs('window.__l107Log.slice()');
+      const strays1 = log1.filter((s) => s.includes(short(NEW1)) && !s.includes(`g107-plan:[${short(PLAN)},>${short(NEW1)},`));
+      assert.deepStrictEqual(strays1, [], '#107 the new session was never drawn outside its plan family (no Ungrouped, no end of list)');
+
+      // 2. The pointer rests on the list while the next one is sent (the menu item sat over it).
+      await evalJs(`(() => { window.__l107Log = []; return true; })()`);
+      await startLinked107();
+      const restPt = await pointAt107(`.ide-tree-row[data-ide-open-session="${OTHER}"]`);
+      await mouse107('mouseMoved', restPt.x, restPt.y);
+      await send107('Build the unit after');
+      await waitCond107(`Boolean(window.__l107Send && window.__l107Send.draft)`, 'second send dispatched');
+      assert.ok(await answer107(NEW2), '#107 second send answered');
+      await sleep(200);
+      const new2Row = { id: NEW2, title: 'Build the unit after', provider: 'claude', at: Date.now(), deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
+      await frame107([...baseRows107, linkedRow1, new2Row], []);
+      await waitCond107(`(${layout107}).includes('${short(NEW2)}')`, 'second new session drawn');
+      assert.deepStrictEqual(
+        await groupOf107('g107-plan'),
+        [short(PLAN), `>${short(NEW2)}`, `>${short(NEW1)}`, `>${short(KID)}`, short(OTHER)],
+        '#107 with the pointer on the list the new session still takes the top of its family at once'
+      );
+      const log2 = await evalJs('window.__l107Log.slice()');
+      const strays2 = log2.filter((s) => s.includes(short(NEW2)) && !s.includes(`g107-plan:[${short(PLAN)},>${short(NEW2)},`));
+      assert.deepStrictEqual(strays2, [], '#107 the second new session never waited at the end of its family');
+
+      // 3. A child linked elsewhere while the pointer rests there still waits at the end of the family.
+      const linkedRow2 = { ...new2Row, group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() + 1000 };
+      const elsewhereRow = { id: ELSEWHERE, title: 'Linked on the other PC', provider: 'claude', group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() + 5000, at: Date.now() + 5000, deviceId: DEV, status: 'completed', category: 'completed' };
+      await frame107([...baseRows107, linkedRow1, linkedRow2, elsewhereRow], []);
+      await waitCond107(`(${layout107}).includes('${short(ELSEWHERE)}')`, 'child linked elsewhere drawn');
+      assert.deepStrictEqual(
+        await groupOf107('g107-plan'),
+        [short(PLAN), `>${short(NEW2)}`, `>${short(NEW1)}`, `>${short(KID)}`, `>${short(ELSEWHERE)}`, short(OTHER)],
+        '#107 a child this page did not start keeps the hold: it waits at the end while the pointer rests on the list'
+      );
+      await mouse107('mouseMoved', 900, 650);
+      await waitCond107(
+        `JSON.stringify((() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="g107-plan"]'); return g ? Array.from(g.querySelectorAll('.ide-tree-row')).map((r) => (r.dataset.ideOpenSession || '').slice(0, 8)) : []; })()) === ${JSON.stringify(JSON.stringify([short(PLAN), short(ELSEWHERE), short(NEW2), short(NEW1), short(KID), short(OTHER)]))}`,
+        'the held child takes its place once the pointer leaves'
+      );
+      console.log('[PASS] Adversarial #107: a new linked session lands under its plan on the first frame (run list bind, pointer on the list); other rows keep the hold');
+    } finally {
+      await evalJs(`(() => { try { window.__l107Obs && window.__l107Obs.disconnect(); } catch {} const g = window.__l107Gate; window.__l107Gate = null; if (g) g(''); window.__THEO_TEST_QUARANTINE_RES = null; return true; })()`).catch(() => {});
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 650, button: 'none' }, sessionId).catch(() => {});
+      srv.mockStatePayload = prevState107;
+    }
+  }
+};
