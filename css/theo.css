@@ -18358,9 +18358,13 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   outline-offset: 1px;
 }
 
-.turn-foot-steer {
+/* Its own line under a steered message, never inside the hover-only foot. */
+.turn-steer-mark {
+  align-self: flex-end;
+  padding-right: 2px;
   font-size: var(--fs-2xs);
   font-weight: 600;
+  line-height: 1.2;
   color: var(--steel);
   white-space: nowrap;
 }

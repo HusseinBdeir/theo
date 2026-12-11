@@ -6059,18 +6059,21 @@
           const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
             ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>${uEditBtnHtml}`
             : '';
+          // A steer is marked on its own line under the bubble, always shown: the foot below appears only on hover
+          // where there is a mouse (B9), and a steered message must read as one at a glance.
           const uSteerHtml =
             m.kind === 'steer'
-              ? '<span class="turn-foot-steer" data-micro-tip="Sent into the running turn">Steered</span>'
+              ? '<div class="turn-steer-mark" data-micro-tip="Sent into the running turn">Steered</div>'
               : '';
-          const uFootHtml = uTimeHtml || uActsHtml || uSteerHtml
-            ? `<div class="turn-foot turn-foot-user tabular">${uSteerHtml}${uTimeHtml}${uActsHtml}</div>`
+          const uFootHtml = uTimeHtml || uActsHtml
+            ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
             : '';
           const userHtml = `
             <div class="user-turn-row${uParts.isCompactCmd ? ' is-compact-cmd' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
               <div class="turn-bubble user${uParts.isCompactCmd ? ' is-compact-cmd' : ''}">
                 ${uParts.innerHtml}
               </div>
+              ${uSteerHtml}
               ${uFootHtml}
             </div>
           `;

@@ -109,17 +109,32 @@ module.exports = {
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
       await waitCond103(userBubbleHas103('also check the legend'), 'the transcript steer is drawn');
 
-      // 1. A steer from the transcript: a user bubble with a Steered tag and no edit; the prompt before it keeps its edit
+      // 1. A steer from the transcript: a user bubble with a Steered mark and no edit; the prompt before it keeps its
+      //    edit. The mark shows without hovering (never inside the hover-only foot), on its own line under the bubble.
       const tag103 = await evalJs(`(() => {
         const row = document.querySelector('#chat-stream [data-turn-anchor="q103-1"]');
+        const mark = row?.querySelector('.turn-steer-mark') || null;
+        const bubble = row?.querySelector('.turn-bubble.user') || null;
+        let shown = Boolean(mark && mark.getClientRects().length > 0);
+        for (let el = mark; shown && el && el !== row; el = el.parentElement) {
+          const cs = getComputedStyle(el);
+          if (Number(cs.opacity) < 1 || cs.visibility === 'hidden' || cs.display === 'none') shown = false;
+        }
         return {
-          tag: (row?.querySelector('.turn-foot-steer')?.textContent || '').trim(),
+          tag: (mark?.textContent || '').trim(),
+          shown,
+          inFoot: Boolean(mark?.closest('.turn-foot')),
+          underBubble: Boolean(mark && bubble && mark.getBoundingClientRect().top >= bubble.getBoundingClientRect().bottom - 1),
           steerEdit: Boolean(document.querySelector('#chat-stream [data-edit-user-turn="q103-1"]')),
           promptEdit: Boolean(document.querySelector('#chat-stream [data-edit-user-turn="u103-1"]')),
-          tags: document.querySelectorAll('#chat-stream .turn-foot-steer').length
+          tags: document.querySelectorAll('#chat-stream .turn-steer-mark').length
         };
       })()`);
-      assert.deepStrictEqual(tag103, { tag: 'Steered', steerEdit: false, promptEdit: true, tags: 1 }, `#103 transcript steer: ${JSON.stringify(tag103)}`);
+      assert.deepStrictEqual(
+        tag103,
+        { tag: 'Steered', shown: true, inFoot: false, underBubble: true, steerEdit: false, promptEdit: true, tags: 1 },
+        `#103 transcript steer: ${JSON.stringify(tag103)}`
+      );
 
       // 2. Empty box: Stop, no Steer. Typed text: Queue on the send button and Steer beside it, both with tips, no title
       await waitCond103(`document.getElementById('composer-send-btn')?.classList.contains('is-stop')`, 'running session starts in Stop mode');
@@ -154,7 +169,7 @@ module.exports = {
       const after103 = await evalJs(`({
         box: document.getElementById('composer-input').value,
         strip: document.getElementById('composer-queued-strip').hidden,
-        tags: document.querySelectorAll('#chat-stream .turn-foot-steer').length
+        tags: document.querySelectorAll('#chat-stream .turn-steer-mark').length
       })`);
       assert.deepStrictEqual(after103, { box: '', strip: true, tags: 2 }, `#103 after a steer: ${JSON.stringify(after103)}`);
 
