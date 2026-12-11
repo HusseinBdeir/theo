@@ -40746,8 +40746,8 @@ async function main() {
             await sleep102(100);
             const ready = await evalJs(
               activeTab === 'chat'
-                ? `Boolean(document.getElementById('composer-box')?.getBoundingClientRect().width > 0 && document.getElementById('toast-stack'))`
-                : `Boolean(document.getElementById('mobile-bottom-dock')?.getBoundingClientRect().height > 0 && document.getElementById('toast-stack'))`
+                ? `Boolean(window.__theoTestWs?.showToast && document.getElementById('composer-box')?.getBoundingClientRect().width > 0 && document.getElementById('toast-stack'))`
+                : `Boolean(window.__theoTestWs?.showToast && document.getElementById('mobile-bottom-dock')?.getBoundingClientRect().height > 0 && document.getElementById('toast-stack'))`
             ).catch(() => false);
             if (ready) break;
           }
@@ -40761,6 +40761,12 @@ async function main() {
           const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
           const toast = (msg, nav) => window.__theoTestWs.showToast(msg, nav);
           const shownTexts = () => Array.from(stack.querySelectorAll('.toast')).filter((t) => getComputedStyle(t).display !== 'none').map((t) => t.textContent.trim());
+          const shownRects = () => Array.from(stack.querySelectorAll('.toast')).filter((t) => getComputedStyle(t).display !== 'none').map(rect);
+          const frames = (n) => new Promise((res) => { const step = (k) => (k <= 0 ? res() : requestAnimationFrame(() => step(k - 1))); step(n); });
+          const visibleRect = (el) => { if (!el || el.hidden) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
+          const formKids = () => Array.from(document.getElementById('chat-composer-form')?.children || []).map(visibleRect).filter(Boolean);
+          const topBarBottom = () => Math.max(0, ...Array.from(document.querySelectorAll('#wco-titlebar, #ide-workbench-topbar, .mobile-topbar')).map(visibleRect).filter((r) => r && r.top < innerHeight * 0.3).map((r) => r.bottom));
+          const kidsTop = () => Math.min(innerHeight, ...formKids().map((r) => r.top));
           const LONG = 'Could not reach the PC holding that session to stop it. Try again once it is back online.';
         `;
 
@@ -40793,6 +40799,62 @@ async function main() {
           `#102 short toast in the bottom-right corner beside the message box (1707 px): ${JSON.stringify(wide102)}`
         );
 
+        // A real mouse on a toast stops its clock: it outlives its 3.2 s while an unhovered one goes on time; once the
+        // mouse leaves it gets the time it had left (the hovered one is the newest, so the other leaving does not move it).
+        const hoverAt102 = await evalJs(`(async () => {
+          ${helpers102}
+          clear();
+          toast('Hover 102 plain');
+          toast('Hover 102 kept');
+          await frames(2);
+          const r = rect(stack.lastElementChild.querySelector('.toast-msg'));
+          return { x: Math.round(r.left + 4), y: Math.round(r.top + r.height / 2) };
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hoverAt102.x, y: hoverAt102.y }, sessionId);
+        await sleep102(3800);
+        const hoverMid102 = await evalJs(`(() => { const t = document.getElementById('toast-stack').textContent; return { kept: t.includes('Hover 102 kept'), plainGone: !t.includes('Hover 102 plain') }; })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
+        await sleep102(1600);
+        const hoverLeft102 = await evalJs(`(() => ({ keptAfterLeave: document.getElementById('toast-stack').textContent.includes('Hover 102 kept') }))()`);
+        await sleep102(2000);
+        const hoverEnd102 = await evalJs(`(() => ({ keptGone: !document.getElementById('toast-stack').textContent.includes('Hover 102 kept') }))()`);
+        assert.deepStrictEqual(
+          { ...hoverMid102, ...hoverLeft102, ...hoverEnd102 },
+          { kept: true, plainGone: true, keptAfterLeave: true, keptGone: true },
+          `#102 hover pauses a toast and leaving resumes it: ${JSON.stringify({ hoverAt102, hoverMid102, hoverEnd102 })}`
+        );
+
+        // A strip above the message box that spans the pane (here the model-mismatch strip with its Switch button at the
+        // right end) is never covered by four stacked toasts.
+        const strip102 = await evalJs(`(async () => {
+          ${helpers102}
+          const strip = document.getElementById('composer-mismatch-strip');
+          const was = { hidden: strip.hidden, html: strip.innerHTML };
+          strip.innerHTML = '<span>Opus 5.5 suits this prompt better</span><button type="button">Switch</button>';
+          strip.hidden = false;
+          await frames(2);
+          clear();
+          for (let i = 1; i <= 4; i++) toast('Strip 102 #' + i);
+          await frames(3);
+          const kids = formKids();
+          const shown = shownRects();
+          const out = {
+            stripShown: Boolean(visibleRect(strip)),
+            shown: shown.length,
+            clearOfForm: shown.every((t) => kids.every((k) => !overlap(t, k))),
+            belowTopBar: shown.every((t) => t.top >= topBarBottom() - 0.5)
+          };
+          clear();
+          strip.innerHTML = was.html;
+          strip.hidden = was.hidden;
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          strip102,
+          { stripShown: true, shown: 4, clearOfForm: true, belowTopBar: true },
+          `#102 four toasts clear of a pane-wide strip above the message box (1707 px): ${JSON.stringify(strip102)}`
+        );
+
         // 1440x900: a long toast is wider than the room beside the message box, so it goes just above the box and its
         // strips, still on the right edge; a shown "Jump to latest" is never covered.
         await load102({ width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, 'chat');
@@ -40807,7 +40869,7 @@ async function main() {
           const out = {
             rightGap: Math.round(innerWidth - tr.right),
             sharesBoxColumn: tr.left < capsule.right,
-            aboveForm: tr.bottom <= form.top - 8 + 0.5,
+            aboveForm: tr.bottom <= kidsTop() - 8 + 0.5,
             lowerHalf: tr.top > innerHeight / 2,
             overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
           };
@@ -40915,9 +40977,20 @@ async function main() {
           if (!sideBtn) return { missingMenuBtn: true };
           sideBtn.click();
           await sleep(120);
+          const host = document.getElementById('chat-split-panes-host');
+          // Left pane focused: the right corner is free, so a short toast sits there; focusing the right pane moves
+          // the message box under it, and the toast moves above the box while it shows.
+          document.getElementById('split-pane-head-left')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          await sleep(100);
+          clear();
+          toast('Split short');
+          await sleep(240);
+          const focusLeft = host?.dataset.splitFocus || '';
+          const cornerGap = Math.round(innerHeight - rect(stack.lastElementChild).bottom);
           document.getElementById('split-pane-head-right')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
           await sleep(100);
-          const host = document.getElementById('chat-split-panes-host');
+          await frames(3);
+          const movedClear = formKids().every((k) => !overlap(rect(stack.lastElementChild), k));
           const jump = document.getElementById('btn-split-jump-bottom');
           const wasHidden = jump.hidden;
           jump.hidden = false;
@@ -40927,11 +41000,25 @@ async function main() {
           await sleep(240);
           const tr = rect(stack.lastElementChild);
           const jr = rect(jump);
+          // Shown first, then the right pane's Jump pill appears under it: the toast moves off it.
+          jump.hidden = true;
+          clear();
+          toast('Split toast before the pill');
+          await frames(3);
+          jump.hidden = false;
+          jump.classList.add('is-live-pill');
+          await frames(3);
+          const clearAfterPill = !overlap(rect(stack.lastElementChild), rect(jump));
+          jump.classList.remove('is-live-pill');
           const out = {
             split: Boolean(host?.classList.contains('is-split-active')),
+            focusLeft,
+            cornerGap,
             focus: host?.dataset.splitFocus || '',
+            movedClear,
             jumpShown: jr.width > 0 && jr.height > 0,
             clearOfJump: !overlap(tr, jr),
+            clearAfterPill,
             lowerHalf: tr.top > innerHeight / 2
           };
           jump.hidden = wasHidden;
@@ -40940,8 +41027,8 @@ async function main() {
         })()`);
         assert.deepStrictEqual(
           split102,
-          { split: true, focus: 'right', jumpShown: true, clearOfJump: true, lowerHalf: true },
-          `#102 split view toast clear of the right pane's Jump button: ${JSON.stringify(split102)}`
+          { split: true, focusLeft: 'left', cornerGap: 16, focus: 'right', movedClear: true, jumpShown: true, clearOfJump: true, clearAfterPill: true, lowerHalf: true },
+          `#102 split view: corner while the left pane has focus, off the message box once it moves right, clear of the right pane's Jump button before and after it shows: ${JSON.stringify(split102)}`
         );
 
         // Phone 390x844: one column inside 12..378 px above the message box; on Pulse (no message box) above the dock.
@@ -40956,13 +41043,81 @@ async function main() {
           const form = rect(document.getElementById('chat-composer-form'));
           const out = {
             inColumn: Math.round(tr.left) === 12 && Math.round(tr.right) === 378,
-            aboveForm: tr.bottom <= form.top - 8 + 0.5,
+            aboveForm: tr.bottom <= kidsTop() - 8 + 0.5,
             overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
           };
           clear();
           return out;
         })()`);
         assert.deepStrictEqual(phoneChat102, { inColumn: true, aboveForm: true, overflowX: 0 }, `#102 phone toast over the message box: ${JSON.stringify(phoneChat102)}`);
+
+        // Phone, things that show while a toast is up or under where it would go: the Jump pill appearing after the
+        // toast, the background-tasks strip and the Context Window drawer, and a tall question panel with four toasts
+        // (they stay below the top bar and off the panel, older ones held back).
+        const phoneLayers102 = await evalJs(`(async () => {
+          ${helpers102}
+          const jump = document.getElementById('btn-chat-jump-bottom');
+          const jumpWas = jump.hidden;
+          clear();
+          toast('Phone toast shown before the pill');
+          await frames(3);
+          jump.hidden = false;
+          jump.classList.add('is-live-pill');
+          await frames(3);
+          const clearAfterPill = !overlap(rect(stack.lastElementChild), rect(jump));
+          jump.classList.remove('is-live-pill');
+          jump.hidden = jumpWas;
+          const tasks = document.getElementById('chat-live-bgtasks');
+          const ctx = document.getElementById('ctx-popover');
+          const tasksWas = { hidden: tasks.hidden, html: tasks.innerHTML };
+          const ctxWas = ctx.hidden;
+          tasks.innerHTML = '<div class="live-bg-task-row">node scripts/verify_experience.cjs</div>';
+          tasks.hidden = false;
+          ctx.hidden = false;
+          clear();
+          toast('Phone toast over the strips');
+          await frames(3);
+          const tr = rect(stack.lastElementChild);
+          const tasksShown = Boolean(visibleRect(tasks));
+          const ctxShown = Boolean(visibleRect(ctx));
+          const clearOfStrips = !overlap(tr, rect(tasks)) && !overlap(tr, rect(ctx));
+          tasks.innerHTML = tasksWas.html;
+          tasks.hidden = tasksWas.hidden;
+          ctx.hidden = ctxWas;
+          const dock = document.getElementById('chat-question-dock');
+          const dockWas = { hidden: dock.hidden, html: dock.innerHTML };
+          const formTop = rect(document.getElementById('chat-composer-form')).top;
+          dock.innerHTML = '<div style="height:' + Math.max(40, Math.round(formTop - 190)) + 'px"></div>';
+          dock.hidden = false;
+          clear();
+          for (let i = 1; i <= 4; i++) toast('Tall panel toast ' + i + ': ' + LONG);
+          await frames(3);
+          const shown = shownRects();
+          const dr = rect(dock);
+          const out = {
+            clearAfterPill,
+            tasksShown,
+            ctxShown,
+            clearOfStrips,
+            panelTop: Math.round(dr.top),
+            someShown: shown.length >= 1,
+            newestShown: getComputedStyle(stack.lastElementChild).display !== 'none',
+            belowTopBar: shown.every((t) => t.top >= topBarBottom() - 0.5),
+            offPanel: shown.every((t) => !overlap(t, dr)),
+            inColumn: shown.every((t) => Math.round(t.left) === 12 && Math.round(t.right) === 378)
+          };
+          clear();
+          dock.innerHTML = dockWas.html;
+          dock.hidden = dockWas.hidden;
+          return out;
+        })()`);
+        const { panelTop: phonePanelTop102, ...phoneLayersRest102 } = phoneLayers102;
+        assert.deepStrictEqual(
+          phoneLayersRest102,
+          { clearAfterPill: true, tasksShown: true, ctxShown: true, clearOfStrips: true, someShown: true, newestShown: true, belowTopBar: true, offPanel: true, inColumn: true },
+          `#102 phone: off the Jump pill shown after it, the tasks strip, the Context Window drawer and a tall question panel (top ${phonePanelTop102}): ${JSON.stringify(phoneLayers102)}`
+        );
+
         await load102(phone102, 'pulse');
         const phonePulse102 = await evalJs(`(async () => {
           ${helpers102}
@@ -40972,12 +41127,96 @@ async function main() {
           const tr = rect(stack.lastElementChild);
           const dock = rect(document.getElementById('mobile-bottom-dock'));
           const out = { aboveDock: tr.bottom <= dock.top - 8 + 0.5, inColumn: Math.round(tr.left) === 12 && Math.round(tr.right) === 378 };
+          // Shown on Pulse, then the Chat tab opens: the message box takes the strip the toast sat in, and the toast
+          // moves above it while it shows.
+          document.querySelector('#mobile-bottom-dock .dock-btn[data-tab="chat"]')?.click();
+          const deadline = Date.now() + 2000;
+          while (Date.now() < deadline && !visibleRect(document.getElementById('composer-box'))) await sleep(40);
+          await frames(3);
+          const form = visibleRect(document.getElementById('chat-composer-form'));
+          out.chatOpened = Boolean(form);
+          out.toastKept = stack.textContent.includes('Copied');
+          out.aboveFormAfterSwitch = Boolean(form) && rect(stack.lastElementChild).bottom <= kidsTop() - 8 + 0.5;
           clear();
           return out;
         })()`);
-        assert.deepStrictEqual(phonePulse102, { aboveDock: true, inColumn: true }, `#102 phone toast over the dock: ${JSON.stringify(phonePulse102)}`);
+        assert.deepStrictEqual(
+          phonePulse102,
+          { aboveDock: true, inColumn: true, chatOpened: true, toastKept: true, aboveFormAfterSwitch: true },
+          `#102 phone toast over the dock, then over the message box after a switch to Chat: ${JSON.stringify(phonePulse102)}`
+        );
 
-        console.log('[PASS] Adversarial #102: toasts bottom-right (short one in the corner beside the message box at 1707 px, long one above the box on the right edge at 1440 px, clear of "Jump to latest" incl. the split right pane, newest four shown, Dismiss vs open, no toast on a live send, direct-host send still toasts, phone column above the message box and the dock)');
+        // Landscape phone 844x390 with the question panel filling what the message box leaves. With room for one line
+        // the newest shows on one line, below the top bar and off the panel; with no room for one line the toasts wait
+        // out of sight with their time stopped, and show (then go) once the panel goes.
+        await load102({ width: 844, height: 390, deviceScaleFactor: 2, mobile: true }, 'chat');
+        const landPanel102 = (gap) => `
+          const dock = document.getElementById('chat-question-dock');
+          const dockWas = { hidden: dock.hidden, html: dock.innerHTML };
+          const formTop = rect(document.getElementById('chat-composer-form')).top;
+          dock.innerHTML = '<div style="height:' + Math.max(20, Math.round(formTop - topBarBottom() - ${gap})) + 'px"></div>';
+          dock.hidden = false;
+          await frames(2);
+          const restore = () => { dock.innerHTML = dockWas.html; dock.hidden = dockWas.hidden; };
+        `;
+        const land102 = await evalJs(`(async () => {
+          ${helpers102}
+          ${landPanel102(90)}
+          clear();
+          for (let i = 1; i <= 4; i++) toast('Landscape toast ' + i + ': ' + LONG);
+          await frames(3);
+          const shown = shownRects();
+          const dr = rect(dock);
+          const out = {
+            panelGap: Math.round(dr.top - topBarBottom()),
+            held: stack.classList.contains('is-held'),
+            someShown: shown.length >= 1,
+            newestShown: getComputedStyle(stack.lastElementChild).display !== 'none',
+            belowTopBar: shown.every((t) => t.top >= topBarBottom() - 0.5),
+            offPanel: shown.every((t) => !overlap(t, dr)),
+            overflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
+          };
+          clear();
+          restore();
+          return out;
+        })()`);
+        const { panelGap: landGap102, ...landRest102 } = land102;
+        assert.deepStrictEqual(
+          landRest102,
+          { held: false, someShown: true, newestShown: true, belowTopBar: true, offPanel: true, overflowX: 0 },
+          `#102 landscape phone: toasts below the top bar and off a tall question panel (gap ${landGap102}): ${JSON.stringify(land102)}`
+        );
+        const landHeld102 = await evalJs(`(async () => {
+          ${helpers102}
+          ${landPanel102(20)}
+          clear();
+          toast('Landscape held toast');
+          await frames(3);
+          const heldAtOnce = stack.classList.contains('is-held') && getComputedStyle(stack.lastElementChild).visibility === 'hidden';
+          await sleep(3700);
+          const keptWhileHeld = stack.textContent.includes('Landscape held toast');
+          restore();
+          await frames(3);
+          const t = stack.lastElementChild;
+          const tr = t ? rect(t) : null;
+          const out = {
+            heldAtOnce,
+            keptWhileHeld,
+            shownAfter: Boolean(t) && !stack.classList.contains('is-held') && getComputedStyle(t).visibility === 'visible',
+            belowTopBarAfter: Boolean(tr) && tr.top >= topBarBottom() - 0.5
+          };
+          await sleep(3300);
+          out.goneLater = !stack.textContent.includes('Landscape held toast');
+          clear();
+          return out;
+        })()`);
+        assert.deepStrictEqual(
+          landHeld102,
+          { heldAtOnce: true, keptWhileHeld: true, shownAfter: true, belowTopBarAfter: true, goneLater: true },
+          `#102 landscape phone: no room for one line holds the toast (time stopped) until the panel goes: ${JSON.stringify(landHeld102)}`
+        );
+
+        console.log('[PASS] Adversarial #102: toasts bottom-right (short one in the corner beside the message box at 1707 px, long one above the box on the right edge at 1440 px, off a pane-wide strip, hover pauses and leaving resumes, newest four shown, Dismiss vs open, no toast on a live send, direct-host send still toasts; re-placed while shown: split focus moving the message box, a Jump pill appearing, a phone switch from Pulse to Chat; phone column off the tasks strip, the Context Window drawer and a tall question panel, below the top bar, landscape too)');
       } finally {
         srv.mockStatePayload = prevMock102;
         srv.mockThreadHandler = prevThread102;

@@ -4257,9 +4257,10 @@ html[data-theme="light"] .mobile-bottom-dock {
   font-weight: 700;
 }
 
-/* Toast Stack: bottom-right, as in VS Code. placeToastStack (js/app.js) sets the two offsets so the stack sits
-   beside the message box when there is room and above it (and above the question card, the background-tasks
-   strip, "Jump to latest" and the phone dock) when there is not. Newest at the bottom, at most four shown. */
+/* Toast Stack: bottom-right, as in VS Code. placeToastStack (js/views.js) sets the two offsets every frame while a
+   toast shows, so the stack sits beside the message box when there is room and above it (and above its strips, the
+   question panel, the background-tasks strip, the Context Window drawer, "Jump to latest" and the phone dock) when
+   there is not, never above the top bar. Newest at the bottom, at most four shown. */
 .toast-stack {
   position: fixed;
   top: auto;
@@ -4295,13 +4296,31 @@ html[data-theme="light"] .mobile-bottom-dock {
   transition: opacity 0.14s ease, transform 0.14s ease;
 }
 
-.toast:nth-last-child(n + 5) {
+.toast:nth-last-child(n + 5),
+.toast.is-squeezed {
   display: none;
+}
+
+/* No room for one line between the top bar and what lies at the foot (a question panel filling a landscape phone):
+   the toasts wait out of sight, their time stopped, until room returns. */
+.toast-stack.is-held {
+  visibility: hidden;
+}
+
+.toast-stack.is-held .toast {
+  pointer-events: none;
+}
+
+.toast.is-one-line .toast-msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toast.is-leaving {
   opacity: 0;
   transform: translateY(4px);
+  pointer-events: none;
 }
 
 .toast.is-nav {
@@ -4362,6 +4381,14 @@ html[data-theme="light"] .mobile-bottom-dock {
 .toast-close:hover {
   background: var(--tint-2);
   color: var(--text-heading);
+}
+
+/* A finger gets a bigger Dismiss target, so a near miss does not land on a toast body that opens a session. */
+@media (pointer: coarse) {
+  .toast-close {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 @keyframes toastIn {

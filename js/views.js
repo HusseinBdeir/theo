@@ -12,6 +12,121 @@
     if (wasHidden) S.pushUiHistoryState('notif-modal');
   }
 
+  // Toasts (showToast in app.js) sit bottom-right, as in VS Code: in the corner beside the message box when the shown
+  // toasts are clear of it, else just above the highest thing at the foot of the screen they would cover (every
+  // visible strip of the message box, the question panel, the background-tasks strip, the Context Window drawer,
+  // either "Jump to latest" button, the phone dock). Never above the lowest top bar: older toasts that do not fit
+  // below it are held back (is-squeezed), a newest one that alone does not fit shows one line, and with no room for
+  // one line the stack waits out of sight (is-held) with its toasts' time stopped. The outline rail
+  // pushes the column left when it reaches the stack. Re-placed every frame while a toast shows, since what lies
+  // under it can change at any time (a pill appears, split focus moves the message box, a tab switch).
+  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
+  const TOAST_TOP_SEL = '#wco-titlebar, #ide-workbench-topbar, .mobile-topbar';
+  const TOAST_GAP = 6;
+  let toastLastVw = 0;
+  let toastRaf = 0;
+
+  function runToastPlacement(stack) {
+    if (!stack) return;
+    placeToastStack(stack);
+    if (toastRaf) return;
+    const tick = () => {
+      toastRaf = 0;
+      if (!stack.isConnected || stack.childElementCount === 0) return;
+      placeToastStack(stack);
+      toastRaf = requestAnimationFrame(tick);
+    };
+    toastRaf = requestAnimationFrame(tick);
+  }
+
+  function placeToastStack(stack) {
+    const toasts = Array.from(stack.children);
+    if (toasts.length === 0) return;
+    const box = (el) => {
+      if (!el || el.hidden) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const narrow = vw <= 640;
+    const margin = narrow ? 12 : 16;
+    if (vw !== toastLastVw) {
+      // Widths and wraps change with the window: measure every toast again, all shown for the moment.
+      toastLastVw = vw;
+      for (const t of toasts) t.classList.remove('is-squeezed', 'is-one-line');
+      for (const t of toasts) {
+        const r = box(t);
+        if (r) {
+          t._toastW = r.width;
+          t._toastH = r.height;
+        }
+      }
+    }
+    const cands = toasts.slice(-4);
+    let topLimit = 0;
+    for (const el of document.querySelectorAll(TOAST_TOP_SEL)) {
+      const r = box(el);
+      if (r && r.top < vh * 0.3) topLimit = Math.max(topLimit, r.bottom);
+    }
+    topLimit += 8;
+    const obstacles = [];
+    const form = S.$('chat-composer-form');
+    if (box(form)) for (const c of form.children) obstacles.push(box(c));
+    for (const id of TOAST_FOOT_IDS) obstacles.push(box(S.$(id)));
+    const widest = Math.max(...cands.map((t) => t._toastW || 0)) || Math.min(380, vw - 24);
+    const bottomFor = (right) => {
+      const colRight = vw - right;
+      const colLeft = narrow ? 0 : colRight - widest;
+      let bottom = margin;
+      for (const r of obstacles) {
+        if (r && r.bottom > vh * 0.5 && r.right > colLeft && r.left < colRight) bottom = Math.max(bottom, vh - r.top + 10);
+      }
+      return bottom;
+    };
+    const fit = (bottom) => {
+      const room = vh - bottom - topLimit;
+      const shown = [];
+      let used = 0;
+      for (let i = cands.length - 1; i >= 0; i--) {
+        const h = (cands[i]._toastH || 40) + (shown.length ? TOAST_GAP : 0);
+        if (shown.length && used + h > room) break;
+        used += h;
+        shown.push(cands[i]);
+      }
+      return { room, shown, used };
+    };
+    let right = margin;
+    let bottom = bottomFor(right);
+    let placed = fit(bottom);
+    if (!narrow) {
+      // The outline rail, when the stack would reach it, moves the column to its left.
+      const top = vh - bottom - placed.used;
+      for (const rail of document.querySelectorAll('.chat-outline-rail')) {
+        const r = box(rail);
+        if (r && r.right > vw - right - widest && r.top < vh - bottom && r.bottom > top) right = Math.max(right, vw - r.left + 6);
+      }
+      if (right !== margin) {
+        bottom = bottomFor(right);
+        placed = fit(bottom);
+      }
+    }
+    const newest = toasts[toasts.length - 1];
+    // One line is the Dismiss button plus the card's padding and border (46 px on touch, 36 px with a mouse). With no
+    // room even for that, the whole stack is held out of sight (its toasts' time stops, app.js) until room returns:
+    // a toast never covers the question panel or the top bar.
+    const oneLine = Math.max(36, (newest.querySelector('.toast-close')?.offsetHeight || 22) + 14);
+    stack.classList.toggle('is-held', placed.room < oneLine);
+    for (const t of toasts) {
+      t.classList.toggle('is-squeezed', cands.includes(t) && !placed.shown.includes(t));
+      t.classList.toggle('is-one-line', t === newest && (t._toastH || 0) > placed.room);
+    }
+    const rightPx = `${Math.round(right)}px`;
+    const bottomPx = `${Math.round(Math.max(12, bottom))}px`;
+    if (stack.style.getPropertyValue('--toast-right') !== rightPx) stack.style.setProperty('--toast-right', rightPx);
+    if (stack.style.getPropertyValue('--toast-bottom') !== bottomPx) stack.style.setProperty('--toast-bottom', bottomPx);
+  }
+
   function closeNotifModal() {
     const modal = S.$('notif-modal');
     if (modal) modal.hidden = true;
@@ -4872,6 +4987,8 @@
     isSignedInQuotaCard,
     openCommandPalette,
     openNotifModal,
+    placeToastStack,
+    runToastPlacement,
     positionSessFilterPopover,
     renderAnalyticsView,
     buildReleaseTiersView,

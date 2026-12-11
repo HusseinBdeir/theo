@@ -3615,6 +3615,26 @@
       el.classList.add('is-leaving');
       setTimeout(() => el.remove(), 140);
     };
+    const ttl = hasNav ? 5500 : 3200;
+    let deadline = Date.now() + ttl;
+    let remaining = ttl;
+    let heldAtTimeout = false;
+    // While the stack is held (no room for one line, views.js placeToastStack) a toast's time does not run out: it
+    // gets 2.4 s once it shows again.
+    const autoDismiss = () => {
+      if (stack.classList.contains('is-held')) {
+        heldAtTimeout = true;
+        timer = setTimeout(autoDismiss, 500);
+        return;
+      }
+      if (heldAtTimeout) {
+        heldAtTimeout = false;
+        deadline = Date.now() + 2400;
+        timer = setTimeout(autoDismiss, 2400);
+        return;
+      }
+      dismiss();
+    };
     if (hasNav) {
       const ctaSpan = document.createElement('span');
       ctaSpan.className = 'toast-cta';
@@ -3635,65 +3655,28 @@
       dismiss();
     });
     el.appendChild(closeBtn);
-    const ttl = hasNav ? 5500 : 3200;
-    // A toast under a mouse pointer stays until the pointer leaves it (a touch tap does not pause it).
+    // A mouse on a toast stops its clock; leaving starts it again with the time that was left (at least 1.6 s). A touch
+    // tap does not pause it.
     el.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse') clearTimeout(timer);
+      if (e.pointerType !== 'mouse') return;
+      clearTimeout(timer);
+      remaining = deadline - Date.now();
     });
     el.addEventListener('pointerleave', (e) => {
       if (e.pointerType !== 'mouse' || el.classList.contains('is-leaving')) return;
       clearTimeout(timer);
-      timer = setTimeout(dismiss, 1600);
+      const ms = Math.max(1600, remaining);
+      deadline = Date.now() + ms;
+      timer = setTimeout(autoDismiss, ms);
     });
     stack.appendChild(el);
-    placeToastStack(stack);
-    timer = setTimeout(dismiss, ttl);
-  }
-
-  // Toasts sit bottom-right, as in VS Code: in the corner beside the message box when the shown toasts are clear of
-  // it, else just above the highest thing at the foot of the screen they would cover (message box with its strips,
-  // question card, background-tasks strip, either "Jump to latest" button, phone dock). The outline rail at the
-  // pane's right edge pushes the column left when it reaches down into the corner. Measured from the toasts' own
-  // widths, so a short one fits beside the message box where a long one goes above it.
-  const TOAST_FOOT_IDS = ['chat-composer-form', 'chat-question-dock', 'chat-live-bgtasks', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
-  let toastResizeBound = false;
-  function placeToastStack(stack) {
-    if (!toastResizeBound) {
-      toastResizeBound = true;
-      window.addEventListener('resize', () => {
-        if (stack.childElementCount > 0) placeToastStack(stack);
-      });
-    }
-    const box = (el) => {
-      if (!el || el.hidden) return null;
-      const r = el.getBoundingClientRect?.();
-      return r && r.width > 0 && r.height > 0 ? r : null;
-    };
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const narrow = vw <= 640;
-    const margin = narrow ? 12 : 16;
-    let right = margin;
-    if (!narrow) {
-      for (const rail of document.querySelectorAll('.chat-outline-rail')) {
-        const r = box(rail);
-        if (r && r.right > vw - 80 && r.bottom > vh - 220) right = Math.max(right, vw - r.left + 6);
-      }
-    }
-    const colRight = vw - right;
-    let widest = 0;
-    for (const t of stack.children) widest = Math.max(widest, box(t)?.width || 0);
-    const colLeft = narrow ? 0 : colRight - (widest || Math.min(380, vw - 24));
-    let bottom = margin;
-    for (const id of TOAST_FOOT_IDS) {
-      const r = box($(id));
-      if (!r || r.bottom <= vh * 0.5) continue;
-      // The message box's form spans the whole pane; what shows is its capsule (the strips above it share its width).
-      const h = id === 'chat-composer-form' ? box($('composer-box')) || r : r;
-      if (h.right > colLeft && h.left < colRight) bottom = Math.max(bottom, vh - r.top + 10);
-    }
-    stack.style.setProperty('--toast-right', `${Math.round(right)}px`);
-    stack.style.setProperty('--toast-bottom', `${Math.round(Math.max(12, Math.min(bottom, vh - 80)))}px`);
+    // Size taken once, while it is the newest (always shown): the placement fits the stack from these.
+    const r = el.getBoundingClientRect();
+    el._toastW = r.width;
+    el._toastH = r.height;
+    S.runToastPlacement?.(stack);
+    deadline = Date.now() + ttl;
+    timer = setTimeout(autoDismiss, ttl);
   }
 
   // Theme, Studio Palettes & IDE Sidebar management
