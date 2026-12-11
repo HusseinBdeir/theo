@@ -3388,11 +3388,28 @@
       if (frozenKidIds && frozenKidIds.length > 0) {
         const fRank = new Map(frozenKidIds.map((id, i) => [id, i]));
         // A draft child adopted by its real id keeps the draft's frozen place (no jump under a press)
-        const kidRank = (id) => {
+        const heldRank = (id) => {
           if (fRank.has(id)) return fRank.get(id);
           const draftId = draftAliasByRealId.get(id);
-          return draftId && fRank.has(draftId) ? fRank.get(draftId) : Number.MAX_SAFE_INTEGER;
+          return draftId && fRank.has(draftId) ? fRank.get(draftId) : -1;
         };
+        // Held children keep their places (odd keys); a child this page just started goes just ahead of the held child
+        // that follows it in the live order (even key), so it shows at the top of its family at once, as it will
+        // when the list is let go (owner 2026-12-11); any other new child waits at the end.
+        const rankKey = new Map();
+        let nextHeldKey = Number.MAX_SAFE_INTEGER - 1;
+        const liveKids = [...kids].sort(compareLinkedChildRows);
+        for (let i = liveKids.length - 1; i >= 0; i--) {
+          const kidId = liveKids[i].id;
+          const held = heldRank(kidId);
+          if (held >= 0) {
+            rankKey.set(kidId, held * 2 + 1);
+            nextHeldKey = held * 2;
+          } else {
+            rankKey.set(kidId, isRowPlacedAtOnce(kidId) ? nextHeldKey : Number.MAX_SAFE_INTEGER);
+          }
+        }
+        const kidRank = (id) => rankKey.get(id) ?? Number.MAX_SAFE_INTEGER;
         sortedKids = [...kids].sort((a, b) => {
           const ai = kidRank(a.id);
           const bi = kidRank(b.id);
@@ -4337,10 +4354,27 @@
       }
     }
     for (const r of rows) {
-      if (!seen.has(r.id)) {
+      if (!seen.has(r.id) && !isRowPlacedAtOnce(r.id)) {
         ordered.push(r);
         seen.add(r.id);
       }
+    }
+    // A session this page just started goes where the live order puts it (ahead of the row that follows it there), not
+    // after every held row: parked at the end while the pointer rested on the list, the owner's new chat read as "goes
+    // down instead of instantly being linked" (owner 2026-12-11). Every other row keeps its held place.
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (seen.has(r.id)) continue;
+      let at = ordered.length;
+      for (let j = i + 1; j < rows.length; j++) {
+        const nextIdx = ordered.indexOf(rows[j]);
+        if (nextIdx >= 0) {
+          at = nextIdx;
+          break;
+        }
+      }
+      ordered.splice(at, 0, r);
+      seen.add(r.id);
     }
     const liveIds = rows.map((r) => r.id);
     const frozenOutIds = ordered.map((r) => r.id);
@@ -4771,6 +4805,26 @@
   // A draft row ("draft-new-…") whose real session id has arrived: its tree node is adopted by the real row
   // (keyed patch alias), so a press on the row while the id changes is not lost. Set in bindDraftThreadToRealSession.
   const draftAliasByRealId = new Map();
+
+  // Sessions this page just started (a draft bound to its real id): while the list holds its order under the pointer,
+  // these still take their real place at once (applyFrozenIdeOrder, organizeSectionRowsOneLevel), for two minutes.
+  const rowPlacedAtOnceUntil = new Map();
+  function noteRowPlacedAtOnce(id) {
+    const clean = String(id || '').trim();
+    if (!clean) return;
+    rowPlacedAtOnceUntil.delete(clean);
+    rowPlacedAtOnceUntil.set(clean, Date.now() + 120000);
+    while (rowPlacedAtOnceUntil.size > 20) rowPlacedAtOnceUntil.delete(rowPlacedAtOnceUntil.keys().next().value);
+  }
+  function isRowPlacedAtOnce(id) {
+    const until = rowPlacedAtOnceUntil.get(String(id || ''));
+    if (!until) return false;
+    if (Date.now() > until) {
+      rowPlacedAtOnceUntil.delete(String(id || ''));
+      return false;
+    }
+    return true;
+  }
 
   function reconcileIdeRowsContainer(itemsEl, rows, curSelected, metaById = null) {
     S.domPatch.patchKeyed(itemsEl, rows, {
@@ -7293,6 +7347,7 @@
     if (draftId && draftId !== cleanReal) {
       draftAliasByRealId.set(cleanReal, draftId);
       while (draftAliasByRealId.size > 40) draftAliasByRealId.delete(draftAliasByRealId.keys().next().value);
+      noteRowPlacedAtOnce(cleanReal);
       S.migrateComposerDraftKey?.(draftId, cleanReal);
       const draftLive = S.liveStreamsByThreadId.get(draftId);
       if (draftLive && !S.liveStreamsByThreadId.has(cleanReal)) {
@@ -7413,7 +7468,24 @@
     return true;
   }
 
-  function reconcilePendingNewSessionBind(stateObj, queueObj = null) {
+  // The new session's group and parent go on its row as soon as the row is known to be the draft's.
+  function applyPendingNewSessionLinkToRow(row) {
+    if (!row || !pendingNewSessionBind) return;
+    if (pendingNewSessionBind.groupId) {
+      row.group = pendingNewSessionBind.groupId;
+      noteRowOverride(row.id, { group: pendingNewSessionBind.groupId });
+    }
+    if (pendingNewSessionBind.parentId && pendingNewSessionBind.parentId !== row.id) {
+      const pUpd = Date.now();
+      row.parentId = pendingNewSessionBind.parentId;
+      row.parentUpdatedAt = pUpd;
+      noteRowOverride(row.id, { parentId: pendingNewSessionBind.parentId, parentUpdatedAt: pUpd });
+    }
+  }
+
+  // `directRuns`: the headless runs every PC's latest frame lists (transport.js collectFleetActiveDirectRuns), read
+  // with the frame's own `activeDirectRuns`.
+  function reconcilePendingNewSessionBind(stateObj, queueObj = null, directRuns = null) {
     if (!pendingNewSessionBind) return;
     if (Date.now() - pendingNewSessionBind.createdAt > 90000) {
       pendingNewSessionBind = null;
@@ -7434,17 +7506,7 @@
           ''
       );
       if (resolvedId) {
-        const matchedRow = rows.find((r) => r && r.id === resolvedId);
-        if (matchedRow && pendingNewSessionBind.groupId) {
-          matchedRow.group = pendingNewSessionBind.groupId;
-          noteRowOverride(matchedRow.id, { group: pendingNewSessionBind.groupId });
-        }
-        if (matchedRow && pendingNewSessionBind.parentId && pendingNewSessionBind.parentId !== matchedRow.id) {
-          const pUpd = Date.now();
-          matchedRow.parentId = pendingNewSessionBind.parentId;
-          matchedRow.parentUpdatedAt = pUpd;
-          noteRowOverride(matchedRow.id, { parentId: pendingNewSessionBind.parentId, parentUpdatedAt: pUpd });
-        }
+        applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId));
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
           resolvedId,
@@ -7455,7 +7517,33 @@
       }
     }
 
-    // 2. Fallback: match a genuinely brand-new row whose timestamp is recent (never bind to older sessions missing from a stale cache)
+    // 2. Certain bind from the PC's own run list: a headless run names the draft it was started from and its real id
+    //    (theo-hub direct-runner _serializeRunSummary), so the first frame that shows the new session already says it
+    //    is this draft. Before, such a frame could land ahead of the send's answer and draw the row unlinked
+    //    (Ungrouped, at the bottom) until the answer came (owner 2026-12-11: "when i start a new linked session it
+    //    goes down instead of instantly being linked").
+    const draftKey = String(pendingNewSessionBind.draftThreadId || '').trim();
+    const runList = [
+      ...(Array.isArray(directRuns) ? directRuns : []),
+      ...(Array.isArray(stateObj?.activeDirectRuns) ? stateObj.activeDirectRuns : [])
+    ];
+    const startedRun = draftKey
+      ? runList.find(
+          (run) =>
+            run &&
+            String(run.draftId || '').trim() === draftKey &&
+            (run.provider === 'claude' ? 'claude' : 'antigravity') === wantProv &&
+            S.cleanTargetThreadId(run.threadId || '')
+        )
+      : null;
+    const runRealId = startedRun ? S.cleanTargetThreadId(startedRun.threadId || '') : '';
+    if (runRealId && runRealId !== draftKey) {
+      applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === runRealId));
+      bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: true });
+      return;
+    }
+
+    // 3. Fallback: match a genuinely brand-new row whose timestamp is recent (never bind to older sessions missing from a stale cache)
     const known = pendingNewSessionBind.knownIds || new Set();
     const wantDev = pendingNewSessionBind.targetDeviceId || '';
     const minRowAt = (pendingNewSessionBind.createdAt || Date.now()) - 15000;
@@ -7470,16 +7558,7 @@
         Number(r.at || 0) >= minRowAt
     );
     if (freshRow) {
-      if (pendingNewSessionBind.groupId) {
-        freshRow.group = pendingNewSessionBind.groupId;
-        noteRowOverride(freshRow.id, { group: pendingNewSessionBind.groupId });
-      }
-      if (pendingNewSessionBind.parentId && pendingNewSessionBind.parentId !== freshRow.id) {
-        const pUpd = Date.now();
-        freshRow.parentId = pendingNewSessionBind.parentId;
-        freshRow.parentUpdatedAt = pUpd;
-        noteRowOverride(freshRow.id, { parentId: pendingNewSessionBind.parentId, parentUpdatedAt: pUpd });
-      }
+      applyPendingNewSessionLinkToRow(freshRow);
       bindDraftThreadToRealSession(
         pendingNewSessionBind.draftThreadId,
         freshRow.id,

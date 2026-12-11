@@ -1557,6 +1557,19 @@
     };
   }
 
+  // The headless runs every PC's latest frame lists (the unified state keeps only the primary PC's): each names the
+  // draft it was started from and its real id, so a new session started on any PC binds from its first frame.
+  function collectFleetActiveDirectRuns() {
+    const out = [];
+    for (const snap of hostSnapshotsByDevice.values()) {
+      if (!Array.isArray(snap?.activeDirectRuns)) continue;
+      for (const run of snap.activeDirectRuns) {
+        if (run && typeof run === 'object') out.push(run);
+      }
+    }
+    return out;
+  }
+
   function rebuildUnifiedAppState(preferredDeviceId = '') {
     if (hostSnapshotsByDevice.size === 0) return S.appState;
     const entries = Array.from(hostSnapshotsByDevice.entries()).sort((a, b) => {
@@ -2282,7 +2295,7 @@
     S.applyPendingLocalOverrides(nextState);
     S.checkLiveStateNotifications(nextState);
     S.appState = nextState;
-    S.reconcilePendingNewSessionBind(nextState, lastCloudQueue);
+    S.reconcilePendingNewSessionBind(nextState, lastCloudQueue, collectFleetActiveDirectRuns());
     persistCache();
     S.renderAll();
 
@@ -4351,7 +4364,7 @@
               S.checkLiveStateNotifications(unified);
               unified.claudePermissionMode = { ...S.claudeModeState };
               S.appState = unified;
-              S.reconcilePendingNewSessionBind(unified, lastCloudQueue);
+              S.reconcilePendingNewSessionBind(unified, lastCloudQueue, collectFleetActiveDirectRuns());
             }
             if (store?.state?.workspacesDetail && typeof store.state.workspacesDetail === 'object') {
               S.workspacesDetailCache = { ...S.workspacesDetailCache, ...store.state.workspacesDetail };
