@@ -4868,9 +4868,7 @@
     rowPlacedAtOnceUntil.set(clean, Date.now() + 120000);
     while (rowPlacedAtOnceUntil.size > 20) rowPlacedAtOnceUntil.delete(rowPlacedAtOnceUntil.keys().next().value);
   }
-  // A send that failed after its draft was already bound to a real id (a PC lists a run the moment it starts, and the
-  // run can still die before its first message): the real id goes the way the draft does. Returns that id, or ''.
-  // The real id a draft was bound to on this page, or ''.
+  // The real id a draft was bound to on this page, or '' (the last bind wins: a certain bind after a guess).
   function realIdBoundFromDraft(draftId) {
     const d = String(draftId || '').trim();
     if (!d) return '';
@@ -4878,6 +4876,8 @@
     for (const [rid, did] of draftAliasByRealId) if (did === d) realId = rid;
     return realId;
   }
+  // A send that failed after its draft was already bound to a real id (a PC lists a run the moment it starts, and the
+  // run can still die before its first message): the real id goes the way the draft does. Returns that id, or ''.
   function undoDraftBind(draftId) {
     const realId = realIdBoundFromDraft(draftId);
     if (!realId) return '';
