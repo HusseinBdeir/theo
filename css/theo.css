@@ -10538,7 +10538,9 @@ html[data-theme="light"] .sb-q-btn.primary {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: min(60vh, 560px);
+  /* The panel's tallest, also the cap while it sits above a phone keyboard (.is-kb-lifted) */
+  --q-dock-cap: min(60vh, 560px);
+  max-height: var(--q-dock-cap);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -11534,13 +11536,35 @@ html[data-theme="light"] .q-dock-btn.primary {
   }
   .q-dock-card {
     /* What the top bar, changed-files strip, message box and bottom tabs leave (215 px at 844x390 and 740x360) */
-    max-height: max(120px, calc(100vh - 215px));
+    --q-dock-cap: max(120px, calc(100vh - 215px));
+    max-height: var(--q-dock-cap);
     padding: 8px 10px;
     gap: 6px;
   }
   .ide-inspector-pane {
     height: 84%;
   }
+}
+
+/* Phone keyboard over the question panel (owner 2026-12-11, "Build #2"). A phone's keyboard covers the bottom of the
+   screen without making the page shorter, so the panel, which sits above the message box, went under it with its
+   Next and Submit out of reach. While a box in the panel has focus and the keyboard is up, the card sits just above
+   the keyboard and shrinks to the height it leaves (js/chat.js syncQuestionDockKeyboard sets the numbers). The panel
+   keeps its height in the column, so the chat behind it does not move, and the card never goes lower than its own
+   place, so it comes down with the keyboard and lands where it was. */
+.chat-question-dock.is-kb-lifted {
+  height: var(--q-kb-hold-h, auto);
+}
+
+.chat-question-dock.is-kb-lifted > .q-dock-card {
+  position: fixed;
+  z-index: 30;
+  left: var(--q-kb-left, 12px);
+  right: var(--q-kb-right, 12px);
+  bottom: var(--q-kb-bottom, 0px);
+  width: auto;
+  max-height: min(var(--q-kb-max-h, 60vh), var(--q-dock-cap, 60vh));
+  box-shadow: var(--shadow-lg);
 }
 
 /* ==========================================================================

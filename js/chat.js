@@ -2603,7 +2603,161 @@
     questionDockShownSid = shown ? String(activeRow?.id || '') : '';
     questionDockShownAppId = shown ? String(shown.appId || '') : '';
     questionDockShownSig = shown ? String(shown.sig || '') : '';
+    bindQuestionDockKeyboard();
+    // A lifted card that was just redrawn (another question, or the panel closed) is fitted again or put back
+    if (qDockKbFollowing) scheduleQuestionDockKeyboardSync();
     return Boolean(shown);
+  }
+
+  // Phone keyboard over the question panel (owner 2026-12-11, "Build #2"). A phone's keyboard covers the bottom of the
+  // screen without making the page shorter (iOS, and Android Chrome by default): only window.visualViewport shrinks.
+  // The panel sits above the message box, so it went under the keyboard with its Next / Submit out of reach. While
+  // anything in the panel has focus and the keyboard is up, the card (.is-kb-lifted, css/theo.css) sits just above
+  // the keyboard and shrinks to the height the keyboard leaves. The panel keeps its height in the column, so the chat
+  // behind it does not move; the card never goes lower than its own place, so it comes down with the keyboard and
+  // lands where it was. A desktop never lifts: no keyboard covers it, and a pinch zoom is not a keyboard.
+  const Q_DOCK_KB_MIN_COVER = 100; // px the keyboard must cover (an iPad's shortcut bar over a hardware keyboard does not)
+  const Q_DOCK_KB_GAP = 6; // px kept between the card and the keyboard, and the card and the top of what shows
+  const Q_DOCK_KB_MIN_H = 120;
+  const Q_DOCK_KB_PROPS = ['--q-kb-hold-h', '--q-kb-left', '--q-kb-right', '--q-kb-bottom', '--q-kb-max-h'];
+  let qDockKbBound = false;
+  let qDockKbViewport = null; // the visualViewport followed while the panel has focus (read fresh on every focus)
+  let qDockKbFollowing = false;
+  let qDockKbFitted = { card: null, height: -1 }; // the card and visible height the typing box was last fitted to
+  let qDockKbHeldFor = ''; // the window size the panel's held height was measured at (a turned phone measures again)
+  let qDockKbRaf = 0;
+
+  function bindQuestionDockKeyboard() {
+    if (qDockKbBound || typeof document === 'undefined') return;
+    const dock = S.$('chat-question-dock');
+    if (!dock) return;
+    qDockKbBound = true;
+    dock.addEventListener('focusin', () => {
+      followQuestionDockViewport(true);
+      scheduleQuestionDockKeyboardSync();
+    });
+    // Focus moving between the panel's own boxes and buttons settles before the next frame reads it
+    dock.addEventListener('focusout', () => scheduleQuestionDockKeyboardSync());
+  }
+
+  function followQuestionDockViewport(on) {
+    const vv = on && typeof window !== 'undefined' ? window.visualViewport || null : null;
+    if (on === qDockKbFollowing && vv === qDockKbViewport) return;
+    if (qDockKbViewport) {
+      qDockKbViewport.removeEventListener('resize', onQuestionDockViewportChange);
+      qDockKbViewport.removeEventListener('scroll', onQuestionDockViewportChange);
+    }
+    if (qDockKbFollowing) window.removeEventListener('resize', onQuestionDockViewportChange);
+    qDockKbViewport = vv;
+    qDockKbFollowing = Boolean(on);
+    if (vv) {
+      vv.addEventListener('resize', onQuestionDockViewportChange);
+      vv.addEventListener('scroll', onQuestionDockViewportChange);
+    }
+    if (qDockKbFollowing) window.addEventListener('resize', onQuestionDockViewportChange);
+  }
+
+  function onQuestionDockViewportChange() {
+    scheduleQuestionDockKeyboardSync();
+  }
+
+  function scheduleQuestionDockKeyboardSync() {
+    if (qDockKbRaf) return;
+    qDockKbRaf = requestAnimationFrame(() => {
+      qDockKbRaf = 0;
+      syncQuestionDockKeyboard();
+    });
+  }
+
+  // The part of the layout the keyboard leaves showing, in the page's own coordinates (getBoundingClientRect's and
+  // position: fixed's): from the visual viewport's top to its bottom. Null while no keyboard covers the screen.
+  function questionDockKeyboardBand() {
+    const vv = qDockKbViewport;
+    if (!vv) return null;
+    const scale = Number(vv.scale) || 1;
+    if (Math.abs(scale - 1) > 0.05) return null;
+    const layoutH = Number(window.innerHeight) || 0;
+    const height = Number(vv.height) || 0;
+    if (!(layoutH > 0) || !(height > 0) || layoutH - height <= Q_DOCK_KB_MIN_COVER) return null;
+    const top = Math.max(0, Number(vv.offsetTop) || 0);
+    return { top, bottom: top + height, height };
+  }
+
+  function dropQuestionDockLift(dock) {
+    if (!dock) return;
+    dock.classList.remove('is-kb-lifted');
+    Q_DOCK_KB_PROPS.forEach((p) => dock.style.removeProperty(p));
+    qDockKbFitted = { card: null, height: -1 };
+    qDockKbHeldFor = '';
+  }
+
+  function syncQuestionDockKeyboard() {
+    const dock = S.$('chat-question-dock');
+    if (!dock) return;
+    const card = dock.querySelector(':scope > .q-dock-card');
+    const ae = document.activeElement;
+    const focusIn = Boolean(!dock.hidden && card && ae && ae !== document.body && dock.contains(ae));
+    if (!focusIn) {
+      dropQuestionDockLift(dock);
+      followQuestionDockViewport(false);
+      return;
+    }
+    const band = questionDockKeyboardBand();
+    if (!band) {
+      dropQuestionDockLift(dock);
+      return;
+    }
+    const layoutKey = `${window.innerWidth}x${window.innerHeight}`;
+    if (dock.classList.contains('is-kb-lifted') && qDockKbHeldFor !== layoutKey) {
+      // Turned with the keyboard up: the height held for the other orientation would squeeze or stretch the chat
+      dock.classList.remove('is-kb-lifted');
+      dock.style.removeProperty('--q-kb-hold-h');
+    }
+    if (!dock.classList.contains('is-kb-lifted')) {
+      // Held before the card leaves the column: the chat keeps its height and scroll while the keyboard is up
+      dock.style.setProperty('--q-kb-hold-h', `${dock.offsetHeight}px`);
+      dock.classList.add('is-kb-lifted');
+      qDockKbHeldFor = layoutKey;
+    }
+    const dr = dock.getBoundingClientRect();
+    const cs = getComputedStyle(dock);
+    const padL = parseFloat(cs.paddingLeft) || 0;
+    const padR = parseFloat(cs.paddingRight) || 0;
+    const padB = parseFloat(cs.paddingBottom) || 0;
+    const layoutW = document.documentElement.clientWidth || window.innerWidth || 0;
+    // Just above the keyboard, but never below the card's own place in the column
+    const want = Math.min(dr.bottom - padB, band.bottom - Q_DOCK_KB_GAP);
+    const maxH = Math.max(Q_DOCK_KB_MIN_H, Math.floor(want - band.top - Q_DOCK_KB_GAP));
+    dock.style.setProperty('--q-kb-left', `${Math.round(dr.left + padL)}px`);
+    dock.style.setProperty('--q-kb-right', `${Math.max(0, Math.round(layoutW - dr.right + padR))}px`);
+    dock.style.setProperty('--q-kb-max-h', `${maxH}px`);
+    // From the layout viewport's bottom, as position: fixed reads it. Never corrected from the card's own box: while
+    // the chat view plays its fadeIn (a translateY on .view-pane) that box is placed by the pane, and a correction
+    // taken then would stay wrong after the pane stops moving.
+    dock.style.setProperty('--q-kb-bottom', `${Math.round((Number(window.innerHeight) || 0) - want)}px`);
+    const fitH = Math.round(band.height);
+    if (card !== qDockKbFitted.card || fitH !== qDockKbFitted.height) {
+      qDockKbFitted = { card, height: fitH };
+      keepQuestionDockTypingBoxInView(card, ae);
+    }
+  }
+
+  // The box being typed in stays inside the shrunken card, above its pinned Skip / Next row. Only when the visible
+  // height changes (or the card is redrawn), so the owner can still scroll the card up to read the question.
+  function keepQuestionDockTypingBoxInView(card, ae) {
+    if (!card || !ae || !card.contains(ae) || !ae.matches?.('input, textarea')) return;
+    const row = ae.closest('.q-dock-other-row, .vs-q-totp-row') || ae;
+    const cr = card.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const foot = card.querySelector('.q-dock-foot');
+    const ccs = getComputedStyle(card);
+    const limitTop = cr.top + (parseFloat(ccs.paddingTop) || 0);
+    const limitBottom = foot ? Math.min(cr.bottom, foot.getBoundingClientRect().top) : cr.bottom - (parseFloat(ccs.paddingBottom) || 0);
+    if (rr.bottom > limitBottom) {
+      card.scrollTop += Math.ceil(rr.bottom - limitBottom) + 4;
+    } else if (rr.top < limitTop) {
+      card.scrollTop -= Math.ceil(limitTop - rr.top) + 4;
+    }
   }
 
   function renderChatQuestionDockPanel(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft) {

@@ -74,6 +74,11 @@
     const form = S.$('chat-composer-form');
     if (box(form)) for (const c of form.children) obstacles.push(box(c));
     for (const id of TOAST_FOOT_IDS) obstacles.push(box(S.$(id)));
+    // A question panel lifted over a phone keyboard (chat.js syncQuestionDockKeyboard) shows its card away from the
+    // place the panel keeps in the column, and above the screen's lower half in landscape: the card itself is in the
+    // way, wherever it sits, so a toast goes above it or waits.
+    const qDock = S.$('chat-question-dock');
+    const liftedCard = qDock?.classList.contains('is-kb-lifted') ? box(qDock.querySelector(':scope > .q-dock-card')) : null;
     const widest = Math.max(...cands.map((t) => t._toastW || 0)) || Math.min(380, vw - 24);
     const bottomFor = (right) => {
       const colRight = vw - right;
@@ -82,6 +87,7 @@
       for (const r of obstacles) {
         if (r && r.bottom > vh * 0.5 && r.right > colLeft && r.left < colRight) bottom = Math.max(bottom, vh - r.top + 10);
       }
+      if (liftedCard && liftedCard.right > colLeft && liftedCard.left < colRight) bottom = Math.max(bottom, vh - liftedCard.top + 10);
       return bottom;
     };
     const fit = (bottom) => {
