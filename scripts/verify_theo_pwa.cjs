@@ -39724,6 +39724,48 @@ async function main() {
         })));
         await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'an old miss is no news');
 
+        // 2d. Owner 2026-12-11 ("Build #1 and #2"): a count not every PC is in says why. The host stripped `ready` and
+        //     sent the report's first reason (`held`) and the tiers its rows call ready (`heldReady`): such a tier reads
+        //     "Held" (amber), never a bare "10/10"; a Fleet count row names the PC waited for and since when (its last
+        //     word), drawn as text; rows withdrawn on the owner's word are named; a drill another PC's phone took is
+        //     named after that PC. It is news (amber item). With nothing near ready the row says "Wait" and is no news.
+        await sync98(state98(tiers98({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0 },
+            { key: 'local', name: 'One industry', shadow: 1, misses: 0 },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }
+          ],
+          switchSetting: undefined,
+          held: { kind: 'stale', pc: 'Hussein<img src=x onerror="window.__xss98=3">', at: now98 - 30 * 3600 * 1000, more: 1 },
+          heldReady: ['cosmetic'],
+          withdrawn: 1,
+          drill: { ok: 1, devices: 2, sentAt: now98 - 20 * 3600 * 1000, own: false, pc: 'pc-b98' }
+        })));
+        await waitCond98(`(document.getElementById('ide-status-release')?.dataset.microTip || '').includes('waits for every PC')`, 'held for the fleet count');
+        await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release')?.click(); return true; })()`);
+        await waitCond98(`[...document.querySelectorAll('#ide-sidebar-release .ide-rl-tier-row .ide-bg-title')].some((e) => e.textContent.trim() === 'Fleet count')`, 'fleet count row');
+        const fl98 = await evalJs(`(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const rows = [...body.querySelectorAll('.ide-rl-tier-row')].map((r) => ({ cls: r.className, badge: (r.querySelector('.ide-rl-pos')?.textContent || '').trim(), title: (r.querySelector('.ide-bg-title')?.textContent || '').trim(), sub: (r.querySelector('.ide-bg-sub')?.textContent || '').trim(), right: (r.querySelector('.ide-bg-age')?.textContent || '').trim(), tip: r.getAttribute('data-micro-tip') || '' }));
+          const b = document.getElementById('ide-status-release');
+          return { rows, caps: [...body.querySelectorAll('.ide-rl-caption')].map((c) => [...c.children].map((x) => x.textContent.trim()).join(' ')),
+            yes: Boolean(body.querySelector('.ide-rl-caption.is-ready')), attention: b.classList.contains('is-attention'), ready: b.classList.contains('is-ready'),
+            cnt: (b.querySelector('.ide-status-cnt')?.textContent || '').trim(), tip: b.dataset.microTip || '', injected: Boolean(body.querySelector('img, script')) || Boolean(window.__xss98) };
+        })()`);
+        assert.deepStrictEqual(fl98.rows.map((r) => r.title), ['Cosmetic', 'One industry', 'Cross-industry visual', 'Fleet count', 'Phone notice drill'], `#98 held rows: ${JSON.stringify(fl98.rows)}`);
+        const cosHeld98 = fl98.rows[0];
+        assert.ok(cosHeld98.badge === 'Held' && /\bis-stale\b/.test(cosHeld98.cls) && !/\bis-live\b/.test(cosHeld98.cls), `#98 a tier held for the fleet count: ${JSON.stringify(cosHeld98)}`);
+        assert.strictEqual(cosHeld98.sub, "10 in shadow, bar met · 0 misses · waits for every PC's count");
+        const why98 = fl98.rows[3];
+        assert.ok(why98.badge === 'Held' && /\bis-stale\b/.test(why98.cls) && why98.sub === 'Waiting for Hussein<img src=x onerror="window.__xss98=3">\'s word' && why98.right === '1d ago', `#98 fleet count row: ${JSON.stringify(why98)}`);
+        assert.ok(/last said its rows are all in the release room 1d ago/.test(why98.tip) && /1 more reason: python build\/tier_shadow_report\.py lists them\.$/.test(why98.tip), `#98 fleet count tip: ${why98.tip}`);
+        assert.strictEqual(fl98.rows[4].sub, 'Reached 1 of 2 THEO devices · sent from pc-b98', `#98 a drill another PC's phone took: ${JSON.stringify(fl98.rows[4])}`);
+        assert.ok(fl98.caps.includes('1 row withdrawn on your word') && !fl98.yes, `#98 withdrawn caption, no owner's yes: ${JSON.stringify(fl98.caps)}`);
+        assert.ok(fl98.attention && !fl98.ready && fl98.cnt === '1' && /Cosmetic waits for every PC/.test(fl98.tip), `#98 held item: ${JSON.stringify(fl98)}`);
+        assert.strictEqual(fl98.injected, false, `#98 a PC name is text: ${JSON.stringify(fl98)}`);
+        await sync98(state98({ ...quiet98, held: { kind: 'room' } }));
+        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'a count not checked with nothing near ready is no news');
+
         // 3. No news (today's evidence) and nothing in line: no item. A change in line: its own words plus the block.
         await sync98(state98(quiet98));
         await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'no tier news, no item');

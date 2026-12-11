@@ -557,6 +557,11 @@
     const ready = tiers.filter((x) => x.ready && !x.live);
     const readyClean = ready.filter((x) => !elsewhereN(x.key));
     const heldBack = ready.filter((x) => elsewhereN(x.key));
+    // A count not every PC is in (owner 2026-12-11, "#2"): the host strips `ready` and says why (`held`, the report's
+    // first reason) and which tiers its rows call ready (`heldReady`), so such a tier reads "Held", never a bare "10/10".
+    const held = t.held && typeof t.held === 'object' && !Array.isArray(t.held) ? t.held : null;
+    const heldKeys = new Set(held && Array.isArray(t.heldReady) ? t.heldReady.map(String) : []);
+    const heldFleet = tiers.filter((x) => heldKeys.has(x.key) && !x.live && !x.ready);
     const live = tiers.filter((x) => x.live);
     const evidence = Number(t.evidence) || 0;
     const missTotal = (Number(t.missCount) || 0) + others.reduce((sum, o) => sum + (Number(o.t.missCount) || 0), 0);
@@ -567,8 +572,10 @@
       .filter((r) => r.m && typeof r.m === 'object')
       .sort((a, b) => (Number(b.m.at) || 0) - (Number(a.m.at) || 0));
     const recentMisses = missRows.filter((r) => Number(r.m.at) > 0 && nowMs - Number(r.m.at) < RELEASE_TIER_MISS_NEWS_MS).length;
-    // The drill as the chosen report counts it: its own PC's receipt only (isabi reads no other), so the row and the
-    // report's "drill first" never disagree (red-team round 2). A drill a phone took on another PC is named beside it.
+    // The drill as the chosen report counts it, so the row and the report's "drill first" never disagree (red-team
+    // round 2). Since isabi 2026-12-11 the report counts the newest drill a phone took on any PC (`own: false` and `pc`
+    // when it was another's); a copy from older isabi tools counts its own PC's only, so a drill a phone took on another
+    // PC is still named beside it.
     const drill = t.drill && typeof t.drill === 'object' ? t.drill : null;
     const drillOk = Boolean(drill && Number(drill.ok) > 0);
     const drillFailed = Boolean(drill && !drillOk);
@@ -635,14 +642,62 @@
           '',
           `Ready on ${pcName ? `${pcName}'s` : 'its'} log, but ${elsewhereWords(x.key)}: a check this tier would skip failed there.`
         );
+      } else if (heldKeys.has(x.key)) {
+        row(
+          'is-stale',
+          'Held',
+          x.name,
+          `${base} · waits for every PC's count`,
+          '',
+          'Ready on the rows read, but the count is not one every PC is in yet (Fleet count below says why). It reads ready again by itself once it is.'
+        );
       } else {
         row(misses || other ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '');
       }
     }
+    // Why the count is not one every PC is in: isabi's own reason (tier_shadow_report.py fleet.held), or the host's
+    // `report` when its run did not finish. The time is the reason's own (a PC's last word, its newest row).
+    if (held) {
+      const hp = String(held.pc || '').trim() || 'another PC';
+      const hn = Number(held.n) || 0;
+      const hAt = Number(held.at) > 0 ? Number(held.at) : 0;
+      const ago = hAt ? S.timeAgo(hAt) : '';
+      const why = {
+        stale: [`Waiting for ${hp}'s word`, `${hp} last said its rows are all in the release room ${ago || 'over a day ago'}. No tier reads ready until every PC has said so within a day.`],
+        newer: [`Waiting for ${hp}'s word on newer rows`, `${hp} logged rows after its last word that its rows are all in the release room.`],
+        unsent: [`${hp} has ${plural(hn, 'row', 'rows')} not in the room yet`, `${hp} said it has ${plural(hn, 'row', 'rows')} not in the release room yet; its next report run sends them.`],
+        behind: [`${hp}'s newest row is not in the room yet`, `${hp} said its rows are all in, but its newest row is not in the release room this PC read.`],
+        silent: [`${hp} never said its rows are all in`, `${hp} has rows in the release room but has never said they are all there (no THEO service on it runs the tier report).`],
+        own: hn
+          ? [`${plural(hn, 'row', 'rows')} of ${hp} not in the room yet`, `${hp} could not send ${plural(hn, 'row', 'rows')} to the release room; its next report run sends them.`]
+          : [`${hp}'s word did not reach the room`, `${hp} could not tell the release room its rows are all in; its next report run tries again.`],
+        room: ['The release room could not be read', 'The report could not read the release room and tries again in 10 minutes. The counts may lack another PC\'s rows.'],
+        'one-pc': ['Counted on one PC only', 'The report counts one PC\'s log (ISABI_TIER_FLEET=off, --local, or no release room there): no tier is offered from it.'],
+        report: ['The tier report did not finish', 'The last run of isabi\'s tier report did not finish. The counts are from before it, and nothing reads ready until a run finishes.']
+      }[String(held.kind || '')] || ['Not a count every PC is in', 'The report could not count every PC. Run python build/tier_shadow_report.py to see why.'];
+      const more = Number(held.more) || 0;
+      row(
+        'is-stale',
+        heldFleet.length ? 'Held' : 'Wait',
+        'Fleet count',
+        why[0],
+        ago,
+        `${why[1]}${more ? ` ${plural(more, 'more reason', 'more reasons')}: python build/tier_shadow_report.py lists them.` : ''}`
+      );
+    }
     const drillWhen = drill && Number(drill.sentAt) > 0 ? S.timeAgo(drill.sentAt) : '';
     const reportOf = pcName ? `${pcName}'s report` : 'this report';
+    // The drill counts fleet-wide (isabi 2026-12-11): one a phone took on another PC is named after it.
+    const drillFrom = drill && drill.own === false && drill.pc ? String(drill.pc) : '';
     if (drillOk) {
-      row('is-live', 'Done', 'Phone notice drill', `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices`, drillWhen);
+      row(
+        'is-live',
+        'Done',
+        'Phone notice drill',
+        `Reached ${of(Number(drill.ok) || 0, Number(drill.devices) || 0)} THEO devices${drillFrom ? ` · sent from ${drillFrom}` : ''}`,
+        drillWhen,
+        drillFrom ? `Every PC counts the newest drill a phone took. This one was sent from ${drillFrom}.` : ''
+      );
     } else if (drillElsewhere) {
       row(
         drillFailed ? 'is-left is-amber' : '',
@@ -653,7 +708,7 @@
         `Run python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}.`
       );
     } else if (drillFailed) {
-      row('is-left is-amber', 'Again', 'Phone notice drill', 'No phone took it. Run it again before a tier goes on.', drillWhen);
+      row('is-left is-amber', 'Again', 'Phone notice drill', `No phone took it${drillFrom ? ` (sent from ${drillFrom})` : ''}. Run it again before a tier goes on.`, drillWhen);
     } else {
       row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
     }
@@ -679,6 +734,13 @@
     } else if (t.waitsForDrill && readyClean.length) {
       parts.push('<div class="ide-rl-caption"><span>Ready on the evidence. The phone drill comes first.</span></div>');
     }
+    // Rows withdrawn on the owner's word (a false miss) count on no PC; named here as in the push, never hidden.
+    const withdrawnN = Number(t.withdrawn) || 0;
+    if (withdrawnN > 0) {
+      parts.push(
+        `<div class="ide-rl-caption" data-micro-tip="${S.esc('Withdrawn with tier_shadow_report.py --withdraw: counted on no PC. The report names each one, who withdrew it and why.')}"><span>${S.esc(`${plural(withdrawnN, 'row', 'rows')} withdrawn on your word`)}</span></div>`
+      );
+    }
     const shared = Number(t.shared) || 0;
     const asOf = Number(t.asOf) || 0;
     parts.push(
@@ -687,6 +749,7 @@
     const subParts = [];
     if (readyClean.length) subParts.push(`${names(readyClean)} ready`);
     if (heldBack.length) subParts.push(`${names(heldBack)} held back`);
+    if (heldFleet.length) subParts.push(`${names(heldFleet)} waits for every PC`);
     if (live.length) subParts.push(`${names(live)} live`);
     subParts.push(toward(evidence, bar.batches, 'batches'));
     subParts.push(plural(missTotal, 'miss', 'misses'));
@@ -695,8 +758,9 @@
     return {
       html: parts.join(''),
       sub: subParts.join(' · '),
-      tone: recentMisses > 0 || drillFailed || heldBack.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
-      news: readyClean.length + recentMisses + (drillFailed ? 1 : 0),
+      tone: recentMisses > 0 || drillFailed || heldBack.length || heldFleet.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
+      // A tier held for the fleet count is news like a ready one: it never drops back to "10/10" unexplained.
+      news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0),
       readyCount: readyClean.length,
       yes
     };
