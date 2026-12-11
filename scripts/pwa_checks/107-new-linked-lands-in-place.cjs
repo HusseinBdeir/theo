@@ -149,7 +149,8 @@ module.exports = {
       assert.strictEqual(sel1, NEW1, '#107 the open draft became the real session from the run list');
       assert.ok(await answer107(NEW1), '#107 the send was still waiting for its answer');
       await sleep(250);
-      const linkedRow1 = { ...new1Unlinked, group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() + 1000 };
+      // The PC's own link time: now (never ahead of the next send, or the live order would rank this one first).
+      const linkedRow1 = { ...new1Unlinked, group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() };
       await frame107([...baseRows107, linkedRow1], []);
       await sleep(250);
       const log1 = await evalJs('window.__l107Log.slice()');
