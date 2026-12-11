@@ -2760,6 +2760,143 @@
     }
   }
 
+  // Phone keyboard under the message box (owner 2026-12-11: "look at the difference between the keyboard and text box
+  // setup for the PWAs and the one of whatsapp"; picked one row while typing). The keyboard shrinks only
+  // window.visualViewport, so iOS slid the whole app up to show the box: the top bar went off the screen and a slice
+  // of the bottom tabs sat between the box and the keyboard. While the box has focus and a keyboard covers the screen
+  // (phone and tablet shell, 1024 px or less), html.composer-kb-open fits the app to what still shows (--kb-vv-h from
+  // its top --kb-vv-top), hides the bottom tabs and puts the box on one row: + / text / send, the way WhatsApp does
+  // (css/theo.css). The chevron (#btn-composer-kb-more) brings back mode, model and context without closing the
+  // keyboard (html.composer-kb-extras, cleared when the keyboard goes). The chat keeps what sat just above the box.
+  const COMPOSER_KB_MAX_W = 1024; // the shell with the bottom tabs; a wider window has no on-screen keyboard over it
+  const COMPOSER_KB_PROPS = ['--kb-vv-h', '--kb-vv-top'];
+  let composerKbViewport = null; // the visualViewport followed while the box has focus (read fresh on every focus)
+  let composerKbFollowing = false;
+  let composerKbRaf = 0;
+  let composerKbFitH = -1; // the visible height the app was last fitted to (-1: not fitted)
+
+  function followComposerKeyboardViewport(on) {
+    const vv = on && typeof window !== 'undefined' ? window.visualViewport || null : null;
+    if (on === composerKbFollowing && vv === composerKbViewport) return;
+    if (composerKbViewport) {
+      composerKbViewport.removeEventListener('resize', scheduleComposerKeyboardSync);
+      composerKbViewport.removeEventListener('scroll', scheduleComposerKeyboardSync);
+    }
+    if (composerKbFollowing) window.removeEventListener('resize', scheduleComposerKeyboardSync);
+    composerKbViewport = vv;
+    composerKbFollowing = Boolean(on);
+    if (vv) {
+      vv.addEventListener('resize', scheduleComposerKeyboardSync);
+      vv.addEventListener('scroll', scheduleComposerKeyboardSync);
+    }
+    if (composerKbFollowing) window.addEventListener('resize', scheduleComposerKeyboardSync);
+  }
+
+  function scheduleComposerKeyboardSync() {
+    if (composerKbRaf) return;
+    composerKbRaf = requestAnimationFrame(() => {
+      composerKbRaf = 0;
+      syncComposerKeyboard();
+    });
+  }
+
+  // A layout change under the chat (the app fitted or let go, the box one row or two) keeps what sat just above the
+  // box where it was: the distance from the stream's end is the same after as before.
+  function keepChatStreamEndWhile(change) {
+    const streamEl = S.$('chat-stream');
+    const dist = streamEl && streamEl.clientHeight > 0 ? getChatStreamDistFromBottom(streamEl) : null;
+    change();
+    if (streamEl && dist !== null && streamEl.clientHeight > 0) {
+      streamEl.scrollTop = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight - dist);
+    }
+  }
+
+  function dropComposerKeyboard() {
+    const root = document.documentElement;
+    if (!root.classList.contains('composer-kb-open') && composerKbFitH < 0) return;
+    keepChatStreamEndWhile(() => {
+      root.classList.remove('composer-kb-open', 'composer-kb-extras');
+      COMPOSER_KB_PROPS.forEach((p) => root.style.removeProperty(p));
+    });
+    composerKbFitH = -1;
+    syncComposerKeyboardMoreBtn();
+  }
+
+  function syncComposerKeyboard() {
+    if (typeof document === 'undefined') return;
+    const box = S.$('composer-box');
+    const ae = document.activeElement;
+    const focusIn = Boolean(box && ae && ae !== document.body && box.contains(ae));
+    if (!focusIn) {
+      followComposerKeyboardViewport(false);
+      dropComposerKeyboard();
+      return;
+    }
+    if (!composerKbFollowing) followComposerKeyboardViewport(true);
+    // The same band the question panel reads: no keyboard, a pinch zoom or a hardware keyboard's shortcut bar is none
+    const vv = composerKbViewport;
+    const scale = Number(vv?.scale) || 1;
+    const layoutH = Number(window.innerHeight) || 0;
+    const height = Number(vv?.height) || 0;
+    const covered = Boolean(vv) && Math.abs(scale - 1) <= 0.05 && layoutH > 0 && height > 0 && layoutH - height > Q_DOCK_KB_MIN_COVER;
+    if (!covered || (Number(window.innerWidth) || 0) > COMPOSER_KB_MAX_W) {
+      dropComposerKeyboard();
+      return;
+    }
+    const root = document.documentElement;
+    const fitH = Math.round(height);
+    const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0));
+    root.style.setProperty('--kb-vv-top', `${top}px`);
+    if (fitH !== composerKbFitH || !root.classList.contains('composer-kb-open')) {
+      keepChatStreamEndWhile(() => {
+        root.style.setProperty('--kb-vv-h', `${fitH}px`);
+        root.classList.add('composer-kb-open');
+      });
+      composerKbFitH = fitH;
+      syncComposerKeyboardMoreBtn();
+    }
+  }
+
+  function syncComposerKeyboardMoreBtn() {
+    const btn = S.$('btn-composer-kb-more');
+    if (!btn) return;
+    const open = document.documentElement.classList.contains('composer-kb-extras');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.setAttribute('aria-label', open ? 'Hide mode, model and context' : 'Show mode, model and context');
+    btn.setAttribute('data-micro-tip', open ? 'Hide mode and model' : 'Mode, model and context');
+  }
+
+  function toggleComposerKeyboardExtras() {
+    const root = document.documentElement;
+    if (!root.classList.contains('composer-kb-open')) return;
+    keepChatStreamEndWhile(() => root.classList.toggle('composer-kb-extras'));
+    syncComposerKeyboardMoreBtn();
+  }
+
+  function bindComposerKeyboard() {
+    const box = S.$('composer-box');
+    if (!box || box.dataset.kbBound === '1') return;
+    box.dataset.kbBound = '1';
+    box.addEventListener('focusin', () => {
+      followComposerKeyboardViewport(true);
+      scheduleComposerKeyboardSync();
+    });
+    // Focus moving between the box's own controls settles before the next frame reads it
+    box.addEventListener('focusout', () => scheduleComposerKeyboardSync());
+    const more = S.$('btn-composer-kb-more');
+    if (more) {
+      // A press on the chevron never takes focus from the text, so the keyboard stays up
+      const keepFocus = (ev) => ev.preventDefault();
+      more.addEventListener('pointerdown', keepFocus);
+      more.addEventListener('mousedown', keepFocus);
+      more.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        toggleComposerKeyboardExtras();
+      });
+      syncComposerKeyboardMoreBtn();
+    }
+  }
+
   function renderChatQuestionDockPanel(activeRow, messages, matchingQuestionApproval, provKey, isNewDraft) {
     const dockEl = S.$('chat-question-dock');
     if (!dockEl) return false;
@@ -18064,6 +18201,7 @@
   function bindComposerControls() {
     if (typeof document === 'undefined' || window.__theoComposerControlsBound) return;
     window.__theoComposerControlsBound = true;
+    bindComposerKeyboard();
 
     const insertComposerTriggerChar = (ch) => {
       if (S.isPinLocked?.()) return;

@@ -11567,6 +11567,99 @@ html[data-theme="light"] .q-dock-btn.primary {
   box-shadow: var(--shadow-lg);
 }
 
+/* Phone keyboard under the message box (owner 2026-12-11, set beside WhatsApp; picked one row while typing). iOS slid
+   the whole app up to show the box: the top bar went off the screen and a slice of the bottom tabs sat between the box
+   and the keyboard. While the box has focus and a keyboard covers the screen (js/chat.js syncComposerKeyboard sets the
+   numbers), the app fits what still shows, so its top bar stays at the top; the bottom tabs go; the box sits on the
+   keyboard on one row (+, text, send). The chevron brings mode, model and context back as a second row
+   (html.composer-kb-extras) without closing the keyboard. */
+.composer-kb-more-btn {
+  display: none;
+}
+
+html.composer-kb-open .app-shell,
+html.ios-standalone.composer-kb-open .app-shell {
+  top: var(--kb-vv-top, 0px);
+  height: var(--kb-vv-h, 100vh) !important;
+  min-height: 0 !important;
+  max-height: var(--kb-vv-h, 100vh) !important;
+}
+
+html.ios-standalone.composer-kb-open .main-stage {
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+}
+
+html.composer-kb-open .mobile-bottom-dock {
+  display: none !important;
+}
+
+html.composer-kb-open #view-chat .composer-kb-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-md);
+  color: var(--text-secondary);
+}
+
+html.composer-kb-open #view-chat .composer-kb-more-btn .ui-chev {
+  width: 14px;
+  height: 14px;
+  transition: transform 120ms ease;
+}
+
+html.composer-kb-extras #view-chat .composer-kb-more-btn .ui-chev {
+  transform: rotate(180deg);
+}
+
+/* One row: + on the left, the text, then the right-hand buttons; the strips above the text (queued message, files)
+   and the target row below keep rows of their own */
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-box {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: 4px;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-box > * {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-bar,
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-left {
+  display: contents;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-left > :not(#btn-composer-attach) {
+  display: none !important;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat #btn-composer-attach {
+  order: 2;
+  flex: 0 0 auto;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-input-row {
+  order: 3;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-right {
+  order: 4;
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row {
+  order: 5;
+}
+
 /* ==========================================================================
    v60 / v92 — Calm Chromatics, De-Duplication & Compact Sidebar Status Strip
    ========================================================================== */
