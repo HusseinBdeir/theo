@@ -5889,10 +5889,12 @@
           um.taskNotifications
         );
         const uParts = buildUserTurnParts(uHuman, String(um.id || `turn-${i}`), um.createdAt || '', savedOpenMap);
+        // A steer reached a turn that was already running: it starts no turn, so it takes no turn number and no edit.
         const uIsPrompt = Boolean(
           uParts.cleanPromptText &&
             !uParts.isCompactCmd &&
             !um.optimisticQuestionAnswer &&
+            um.kind !== 'steer' &&
             !String(um.id || '').startsWith('agy-q-')
         );
         if (!uIsPrompt) {
@@ -6057,8 +6059,12 @@
           const uActsHtml = !uParts.isCompactCmd && uParts.cleanPromptText
             ? `<button type="button" class="turn-copy-btn user-prompt-copy-btn" data-copy-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Copy prompt" aria-label="Copy prompt">${COPY_TURN_SVG}</button><button type="button" class="turn-copy-btn user-prompt-reuse-btn" data-reuse-user-turn="${S.esc(turnIdKey)}" data-micro-tip="Reuse in composer" aria-label="Reuse prompt in composer">${REUSE_TURN_SVG}</button>${uEditBtnHtml}`
             : '';
-          const uFootHtml = uTimeHtml || uActsHtml
-            ? `<div class="turn-foot turn-foot-user tabular">${uTimeHtml}${uActsHtml}</div>`
+          const uSteerHtml =
+            m.kind === 'steer'
+              ? '<span class="turn-foot-steer" data-micro-tip="Sent into the running turn">Steered</span>'
+              : '';
+          const uFootHtml = uTimeHtml || uActsHtml || uSteerHtml
+            ? `<div class="turn-foot turn-foot-user tabular">${uSteerHtml}${uTimeHtml}${uActsHtml}</div>`
             : '';
           const userHtml = `
             <div class="user-turn-row${uParts.isCompactCmd ? ' is-compact-cmd' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}">
@@ -12822,6 +12828,8 @@
           : 'Paused'
       : 'Queued Next';
     const preview = String(q.prompt || '').replace(/\s+/g, ' ').trim();
+    // A message waiting for the turn to end can go into it now instead (Steer), when the run can take one.
+    const canSteerQueued = !paused && canSteerSession(sid);
     strip.hidden = false;
     strip.classList.toggle('is-paused', paused);
     strip.innerHTML = `
@@ -12830,6 +12838,7 @@
         <span class="composer-queued-text">${S.esc(preview)}</span>
       </div>
       <div class="composer-queued-acts">
+        ${canSteerQueued ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="steer" data-micro-tip="Send it into the running turn now">Steer</button>' : ''}
         ${paused ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="send-now">Send Now</button>' : ''}
         <button type="button" class="composer-queued-btn" data-queued-act="edit">Edit</button>
         <button type="button" class="composer-queued-btn" data-queued-act="cancel">Cancel</button>
@@ -15579,6 +15588,23 @@
     dismissPhasePlanForSession(S.prefs.selectedThreadId);
   }
 
+  // Steer beside Queue Next (owner 2026-12-11: "why is it only queue why not steer? there should be both options"). A
+  // running Claude turn the PC can write into takes a message now: Claude Code reads it with the next tool result
+  // (theo-hub direct-runner.js steerRun). The PC marks such a run `steerable` on its row and on each live frame; any
+  // other running session (Antigravity, a chat running in a VS Code tab) only queues. The freshest word wins: a live
+  // frame from the last 45 s, else the row.
+  function canSteerSession(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-')) return false;
+    if (!(isSessionActivelyRunning(sid) || isSessionHeldForAnswer(sid))) return false;
+    const live = S.liveStreamsByThreadId?.get?.(sid) || null;
+    if (live && Date.now() - Number(live.receivedAt || 0) < 45000 && typeof live.steerable === 'boolean') {
+      return live.steerable && live.status === 'working';
+    }
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    return Boolean(row && row.steerable === true && !S.isRowHostOffline?.(row));
+  }
+
   function updateComposerActionButton(opts = {}) {
     const running =
       isSessionActivelyRunning(S.prefs.selectedThreadId) || isSessionHeldForAnswer(S.prefs.selectedThreadId);
@@ -15640,6 +15666,14 @@
         'aria-label',
         shouldShowStop ? 'Stop running session' : shouldShowQueue ? 'Queue Next follow-up prompt' : 'Dispatch Prompt'
       );
+    }
+    // Both ways for a running turn: Steer (into it now) beside the send button's Queue (after it ends).
+    const steerBtn = S.$('composer-steer-btn');
+    const showSteer = Boolean(shouldShowQueue && canSteerSession(curSelId));
+    if (steerBtn) steerBtn.hidden = !showSteer;
+    if (btn) {
+      if (showSteer) btn.setAttribute('data-micro-tip', 'Queue: send when this turn ends (Enter)');
+      else btn.removeAttribute('data-micro-tip');
     }
     syncComposerQueuedStrip();
     syncComposerPlanStrip();
@@ -15786,6 +15820,156 @@
     }
     S.showToast?.('Queued follow-up cleared');
     return res;
+  }
+
+  // The pending bubble for a steer: shown at the end until the transcript has it where the turn took it.
+  function pushOptimisticSteerMessage(sid, text) {
+    if (!sid || !text) return;
+    if (!S.threadsCache[sid]) S.threadsCache[sid] = { id: sid, messages: [] };
+    const msgs = Array.isArray(S.threadsCache[sid].messages) ? S.threadsCache[sid].messages : [];
+    msgs.push({
+      id: `local-steer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      kind: 'steer',
+      createdAt: new Date().toISOString(),
+      text,
+      toolCalls: [],
+      optimistic: true,
+      baseMsgCount: msgs.filter((m) => !m?.optimistic).length,
+      optimisticAt: Date.now()
+    });
+    S.threadsCache[sid].messages = msgs;
+  }
+
+  // Steer the message waiting in Queue Next: it goes into the running turn now. One command (`steerQueued`): the PC
+  // checks that its slot still holds this message and takes it out in the same step (theo-hub remote.js
+  // steerRunningSession), so a message the PC has just sent as the next turn is never steered in as well (red-team R1).
+  async function steerQueuedFollowUpNow(sessionId) {
+    const sid = String(sessionId || S.prefs.selectedThreadId || '').trim();
+    const q = getQueuedFollowUpForSession(sid);
+    if (!sid || !q || !q.prompt || q.paused) return;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    const provider = q.provider || row?.provider || S.threadsCache[sid]?.provider || 'claude';
+    const modelCfg = S.getEffectiveSessionModelConfig(row, provider, false);
+    const promptText = String(q.prompt || '');
+    const promptAttachments = (Array.isArray(q.attachments) && q.attachments.length ? q.attachments : q.clientAttachments || [])
+      .filter((a) => a && a.kind !== 'repo')
+      .map((a) => ({
+        name: a.name,
+        mime: a.mime || '',
+        size: Number(a.size || 0),
+        dataUrl: a.dataUrl || '',
+        textContent: a.textContent || '',
+        ...(a.stagedFile ? { stagedFile: a.stagedFile } : {})
+      }));
+    const sendFields = {
+      provider,
+      ...(q.mode ? { mode: q.mode } : {}),
+      model: q.cliModel || q.model || modelCfg.cliModel,
+      effort: q.effort || modelCfg.effort,
+      displayModel: q.displayModel || q.model || modelCfg.displayLabel,
+      ...(String(q.accountId || '').trim() ? { accountId: String(q.accountId).trim().slice(0, 120) } : {}),
+      prompt: promptText,
+      attachments: promptAttachments
+    };
+    const prevRowQueue = row ? row.queuedFollowUp : undefined;
+    const prevDetailQueue = S.threadsCache[sid] ? S.threadsCache[sid].queuedFollowUp : undefined;
+    const prevLocalQueue = localQueuedFollowUpsBySession.get(sid);
+    const dropBubble = () => {
+      if (S.threadsCache[sid]) {
+        S.threadsCache[sid].messages = (S.threadsCache[sid].messages || []).filter(
+          (m) => !(m && m.optimistic && m.kind === 'steer' && m.text === promptText)
+        );
+      }
+    };
+    if (row) delete row.queuedFollowUp;
+    if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
+    localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
+    pushOptimisticSteerMessage(sid, promptText);
+    S.persistCache?.();
+    updateComposerActionButton();
+    renderChatView(true);
+    const res = await S.dispatchRemoteCommand({
+      type: 'send',
+      id: sid,
+      threadId: sid,
+      steer: true,
+      steerQueued: true,
+      ...sendFields,
+      newSession: false
+    });
+    const out = res?.out || {};
+    if (!res || res.ok === false || out.ok === false) {
+      // Nothing was sent: the PC kept the message in its slot (or put it back paused when the next-turn send it tried
+      // did not go), so the strip comes back and the next sync shows the PC's own copy.
+      dropBubble();
+      if (prevLocalQueue !== undefined) localQueuedFollowUpsBySession.set(sid, prevLocalQueue);
+      else localQueuedFollowUpsBySession.delete(sid);
+      if (row && prevRowQueue !== undefined) row.queuedFollowUp = prevRowQueue;
+      if (S.threadsCache[sid] && prevDetailQueue !== undefined) S.threadsCache[sid].queuedFollowUp = prevDetailQueue;
+      S.persistCache?.();
+      S.syncData?.({ toast: false })?.catch?.(() => {});
+      updateComposerActionButton();
+      renderChatView(true);
+      S.showToast?.(res?.error || out.error || 'Could not steer it; it is still queued');
+      return;
+    }
+    if (out.alreadyGone) {
+      // The PC had already sent it as the next turn (or it was changed meanwhile): nothing more was sent.
+      dropBubble();
+      S.persistCache?.();
+      S.syncData?.({ toast: false })?.catch?.(() => {});
+      updateComposerActionButton();
+      renderChatView(true);
+      S.showToast?.('That message had already gone to the session');
+      return;
+    }
+    // Steered into the running turn: no turn ran on the account picked with it, so the pick waits for the next one.
+    if (out.steered) restorePickFromQueuedEntry(sid, q);
+    applySteerOutcome(sid, out, promptText, q.clientAttachments || []);
+    if (res?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
+  }
+
+  // What the PC did with a steer: took it into the turn, queued it (the run could not take it), or sent it as a new
+  // turn (the turn had ended). A queued outcome drops the pending bubble and shows the queued strip instead.
+  function applySteerOutcome(sid, out, promptText, clientAttachments) {
+    if (out && out.queued && out.queuedFollowUp && out.queuedFollowUp.prompt) {
+      if (S.threadsCache[sid]) {
+        S.threadsCache[sid].messages = (S.threadsCache[sid].messages || []).filter(
+          (m) => !(m && m.optimistic && m.kind === 'steer' && m.text === promptText)
+        );
+      }
+      const savedQ = {
+        ...out.queuedFollowUp,
+        clientAttachments: Array.isArray(clientAttachments) ? clientAttachments : [],
+        optimisticAt: Date.now()
+      };
+      localQueuedFollowUpsBySession.set(sid, savedQ);
+      const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+      if (row) row.queuedFollowUp = { ...savedQ };
+      if (S.threadsCache[sid]) S.threadsCache[sid].queuedFollowUp = { ...savedQ };
+      S.persistCache?.();
+      updateComposerActionButton();
+      renderChatView(true);
+      S.showToast?.('This run cannot take a message mid-turn, so it is queued for when the turn ends');
+      return;
+    }
+    const wentAsNewTurn = Boolean(out && !out.steered && out.ok !== false && out.executionMode);
+    if (wentAsNewTurn && S.threadsCache[sid]) {
+      // It started a turn of its own: an ordinary message, not a Steered one.
+      for (const m of S.threadsCache[sid].messages || []) {
+        if (m && m.optimistic && m.kind === 'steer' && m.text === promptText) delete m.kind;
+      }
+      renderChatView(true);
+    }
+    updateComposerActionButton();
+    S.showToast?.(
+      out && out.steered
+        ? 'Steered into the running turn'
+        : wentAsNewTurn
+          ? 'The turn had already ended, so it went as the next message'
+          : 'Steer sent'
+    );
   }
 
   async function sendQueuedFollowUpNow(sessionId) {
@@ -16025,6 +16209,52 @@
         !targetId.startsWith('draft-') &&
         (isSessionActivelyRunning(targetId) || isSessionHeldForAnswer(targetId))
     );
+    // Steer (the Steer button or Ctrl+Enter): into the running turn now, on the run it already has. Nothing about the
+    // session's next turn changes (its account pick, model, queued message), and the PC queues it instead when the run
+    // cannot take it any more (theo-hub remote.js steerRunningSession).
+    const wantsSteer = Boolean(
+      submitOpts?.steer && isRunningReply && !targetId.startsWith('draft-') && canSteerSession(targetId)
+    );
+    if (wantsSteer) {
+      const steerShownText = `${rawText || text}${attachDisplayLine}`;
+      pushOptimisticSteerMessage(targetId, steerShownText);
+      S.persistCache();
+      renderChatView(true);
+      const steerRes = await S.dispatchRemoteCommand({
+        type: 'send',
+        id: targetId,
+        threadId: targetId,
+        provider,
+        steer: true,
+        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        model: modelCfg.cliModel,
+        effort: modelCfg.effort,
+        displayModel: modelCfg.displayLabel,
+        // Used only if the PC has to queue it instead: the queued message then names the picked account, as Queue does.
+        ...(pickedExistingAccountId ? { accountId: pickedExistingAccountId } : {}),
+        prompt: text,
+        attachments: preparedFileAttachments,
+        newSession: false
+      });
+      const steerOut = steerRes?.out || {};
+      if (!steerRes || steerRes.ok === false || steerOut.ok === false) {
+        if (S.threadsCache[targetId]) {
+          S.threadsCache[targetId].messages = (S.threadsCache[targetId].messages || []).filter(
+            (m) => !(m && m.optimistic && m.kind === 'steer' && m.text === steerShownText)
+          );
+        }
+        mergeIntoComposerDraft(resolveComposerDraftKey(draftOwnerKey), rawText, sentAttachments);
+        S.persistCache();
+        renderComposerAttachments();
+        updateComposerActionButton();
+        renderChatView(true);
+        S.showToast(steerRes?.error || steerOut.error || 'Failed to steer the running turn');
+        return;
+      }
+      applySteerOutcome(targetId, steerOut, steerShownText, sentAttachments);
+      if (steerRes?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
+      return;
+    }
     if (isRunningReply) {
       const queuedNowMs = Date.now();
       const targetRow = activeRow;
@@ -17572,6 +17802,8 @@
           clearQueuedFollowUpSlot(sid);
         } else if (act === 'send-now') {
           sendQueuedFollowUpNow(sid);
+        } else if (act === 'steer') {
+          steerQueuedFollowUpNow(sid);
         } else if (act === 'edit') {
           const q = getQueuedFollowUpForSession(sid);
           if (q && q.prompt) {
@@ -18051,6 +18283,12 @@
       if (S.isPinLocked?.()) return;
       await submitComposerPrompt();
     });
+    S.$('composer-steer-btn')?.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (S.isPinLocked?.()) return;
+      await submitComposerPrompt({ steer: true });
+    });
 
     S.$('composer-input')?.addEventListener('keydown', async (e) => {
       if (S.isPinLocked?.()) return;
@@ -18093,7 +18331,10 @@
       if (handleComposerSuggestKeydown(e)) return;
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        await submitComposerPrompt();
+        // Ctrl/Cmd+Enter steers a running turn that can take it; plain Enter queues, as before.
+        const steerBtnNow = S.$('composer-steer-btn');
+        const steerNow = Boolean((e.ctrlKey || e.metaKey) && steerBtnNow && !steerBtnNow.hidden);
+        await submitComposerPrompt(steerNow ? { steer: true } : {});
       }
     });
 

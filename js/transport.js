@@ -2557,6 +2557,15 @@
     // running dot beside its own Inbox question (owner 2026-12-10). Read per frame: a frame without the count
     // (an IDE-route stream) is not held, and never inherits an older frame's count.
     const heldForAnswer = delta.status === 'working' && Number(delta.pendingPermissionCount || 0) > 0;
+    // The run took a steer (theo-hub direct-runner.js _noteClaudeReplay): its live text restarted for the part after
+    // the steer. A page that watched the run from before that point holds the earlier part in its live bubble; a page
+    // with no live entry yet holds it in a thread copy built before that split (the PC's streaming reply). Both times
+    // come from the PC's clock (the copy carries `liveSteerSplitAt`), never the page's.
+    const prevLiveEntry = liveStreamsByThreadId.get(tid) || null;
+    const deltaSplitAt = Number(delta.steerSplitAt || 0);
+    const steerSplitNow = prevLiveEntry
+      ? deltaSplitAt > Number(prevLiveEntry.steerSplitAt || 0)
+      : deltaSplitAt > 0 && deltaSplitAt > Number(S.threadsCache[tid]?.liveSteerSplitAt || 0);
     const mergedDelta = {
       ...(liveStreamsByThreadId.get(tid) || {}),
       ...delta,
@@ -2660,6 +2669,20 @@
     const errText = isFailed ? String(delta.error || mergedDelta.error || '').trim() : '';
     const msgs = Array.isArray(S.threadsCache[tid].messages) ? S.threadsCache[tid].messages : [];
     const streamMsgId = `stream-${delta.runKey || delta.runId || tid}`;
+    if (steerSplitNow) {
+      // Keep the part before the steer as it stood (the next thread read replaces it with the transcript's copy, the
+      // steer in its place), and let the part after it stream into a new bubble below the steer.
+      const before = msgs.find((m) => m && (m.id === streamMsgId || m.isStreaming));
+      if (before) {
+        before.id = `${streamMsgId}-before-${Number(delta.steerSplitAt)}`;
+        before.isStreaming = false;
+        before.activeTool = '';
+        before.focusText = '';
+      }
+      setTimeout(() => {
+        fetchThreadDetail(tid, prov).catch(() => {});
+      }, 600);
+    }
     let streamMsg = msgs.find((m) => m && (m.id === streamMsgId || m.isStreaming));
     const isWorking = delta.status === 'working';
     const incomingTrimmed = String(mergedDelta.fullText || '').trim();

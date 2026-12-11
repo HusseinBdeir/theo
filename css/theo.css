@@ -18321,6 +18321,50 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   color: var(--bg-obsidian);
 }
 
+/* Steer beside Queue (owner 2026-12-11): into the running turn now, to the left of the send button's Queue. */
+.composer-steer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--steel);
+  background: var(--steel);
+  color: var(--bg-obsidian);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.composer-steer-btn[hidden] {
+  display: none !important;
+}
+
+.composer-steer-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.composer-steer-btn:hover {
+  background: color-mix(in srgb, var(--steel) 78%, var(--text-heading));
+}
+
+.composer-steer-btn:focus-visible {
+  outline: 2px solid var(--steel-line);
+  outline-offset: 1px;
+}
+
+.turn-foot-steer {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--steel);
+  white-space: nowrap;
+}
+
 #view-chat .composer-voice-btn.is-transcribing {
   border-radius: var(--r-pill);
   color: var(--steel);
