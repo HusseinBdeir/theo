@@ -39805,6 +39805,309 @@ async function main() {
       }
     }
 
+    // Adversarial #104: "Say yes" on the release tiers card and the tier-ready push (owner 2026-12-11, "#3"). A ready
+    // tier the card offers for the owner's yes (the report names a setting that holds it, no other PC's miss in it, not
+    // live) carries a Say yes button; a tap, or a tap on that tier's ready push (tag isabi-tier-ready-<tier>), opens a
+    // new session with the switch request filled in and sends nothing. The request pins the tier's own setting (live
+    // tiers kept), today's date and the report re-run. A second tap adds nothing; a draft already in the box is kept.
+    // The service worker posts one push tap up to 4 times: one draft, no jump back to Pulse. An unclicked push never
+    // fills. A tier this page does not offer opens the card; a fresh state that offers it within 15 s opens the draft,
+    // unless the owner moved on. No button while the drill is owed, for a tier the setting does not name, a held-back or
+    // a live tier; a stale button only says so. Names are text. Phone: the button sits inside 12..378 px.
+    {
+      const prevState104 = srv.mockStatePayload;
+      const now104 = Date.now();
+      const apiHits104 = [];
+      const tiers104 = (over = {}) => ({
+        v: 1,
+        asOf: now104 - 40 * 60 * 1000,
+        evidence: 16,
+        batches: 17,
+        shared: 5,
+        bar: { batches: 15, tierBatches: 10, liveExitBatches: 10 },
+        tiers: [
+          { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, ready: true },
+          { key: 'local', name: 'One industry', shadow: 1, misses: 0 },
+          { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }
+        ],
+        missCount: 0,
+        drill: { ok: 1, devices: 2, sentAt: now104 - 20 * 3600 * 1000 },
+        switchSetting: 'cosmetic',
+        ...over
+      });
+      const state104 = (tiers) => ({
+        ok: true,
+        groups: [],
+        rows: [
+          { id: 'r104-a', title: 'Say yes card', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: true, unread: false, at: now104 - 60000 }
+        ],
+        approvals: [],
+        providers: {
+          antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+          claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+        },
+        releaseQueue: {
+          v: 1, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], leftOut: [], shipped: [],
+          changedAt: now104 - 60000,
+          ...(tiers ? { tiers } : {})
+        }
+      });
+      const request104 = (name, setting, shadow, day) => [
+        `Yes: switch the ${name} release tier on.`,
+        '',
+        `The ISABI release card reads it ready for my yes: 16 full runs that shipped, ${shadow} ${name} batches in shadow, 0 misses.`,
+        '',
+        `1. In isabi, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on; if it does not, stop and tell me why.`,
+        `2. In one change, set \`TIERS_DEFAULT = "${setting}"\` in \`build/release_scope.py\` and \`OWNER_TIERS_DEFAULT = "${setting}"\` in \`build/verify_release_tiers.py\`, with my yes dated ${day} beside the pin.`,
+        '3. If `OWNER_PHONE_DRILL` is still empty, ask me whether the drill push reached my phone before you fill it in.',
+        '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane.'
+      ].join('\n');
+      const waitCond104 = async (expr, label, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await evalJs(expr)) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const diag = await evalJs(`(() => ({ sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId, tab: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab, box: (document.getElementById('composer-input')?.value || '').slice(0, 80) }))()`).catch(() => null);
+        throw new Error(`Adversarial #104 timeout: ${label} ${JSON.stringify(diag)}`);
+      };
+      const sync104 = async (payload) => {
+        srv.mockStatePayload = payload;
+        await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+      };
+      const prefs104 = () => evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')`);
+      const box104 = () => evalJs(`document.getElementById('composer-input')?.value || ''`);
+      const openPop104 = () => evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release')?.click(); return true; })()`);
+      // The owner's own words in the new-session box, typed and given the box's 400 ms to save.
+      const typeNew104 = async (text) => {
+        await evalJs(`((text) => {
+          const inp = document.getElementById('composer-input');
+          inp.value = text;
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })(${JSON.stringify(text)})`);
+        await new Promise((r) => setTimeout(r, 550));
+      };
+      const openRow104 = () => evalJs(`(() => { window.__theoTestWs.applyNotificationNav({ tab: 'chat', threadId: 'r104-a', clicked: true }); return true; })()`);
+      const tap104 = (ts, clicked = true, key = 'cosmetic') => evalJs(`((ts, clicked, key) => window.__theoTestWs.applyNotificationNav({ type: 'theo-nav', id: 'isabi-rel-tier-ready-' + key, tag: 'isabi-tier-ready-' + key, tab: 'pulse', url: './?tab=pulse', clicked, ts }))(${ts}, ${clicked}, ${JSON.stringify(key)})`);
+      try {
+        srv.mockRequestLog = (p) => apiHits104.push(p);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise((r) => setTimeout(r, 250));
+        srv.mockStatePayload = state104(tiers104());
+        await evalJs(`((snap) => {
+          sessionStorage.removeItem('theo_pinned_nav_v1');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_remote_outbox_v1');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'chat', composerMode: 'reply', selectedThreadId: 'r104-a', openEditorTabs: ['r104-a'], theme: 'dark', themeUserSet: true }));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+        })(${JSON.stringify(srv.mockStatePayload)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond104(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
+        await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+        const day104 = await evalJs(`(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
+        const cosmetic104 = request104('Cosmetic', 'cosmetic', 10, day104);
+
+        // 1. The ready tier's row carries one Say yes inside the popover; the rows short of the bar carry none.
+        await waitCond104(`!document.getElementById('ide-status-release')?.hidden`, 'release item for the ready tier');
+        await openPop104();
+        await waitCond104(`Boolean(document.querySelector('#ide-sidebar-release [data-tier-yes]'))`, 'Say yes in the popover');
+        const pop104 = await evalJs(`(() => {
+          const pop = document.getElementById('ide-sec-release').getBoundingClientRect();
+          const rows = [...document.querySelectorAll('#ide-sidebar-release .ide-rl-tier-row')];
+          return rows.map((r) => {
+            const b = [...r.querySelectorAll('[data-tier-yes]')];
+            const br = b[0]?.getBoundingClientRect();
+            return { title: (r.querySelector('.ide-bg-title')?.textContent || '').trim(), n: b.length, text: b[0] ? b[0].textContent.trim() : '', key: b[0]?.dataset.tierYes || '', tip: b[0]?.getAttribute('data-micro-tip') || '', inRight: Boolean(b[0]?.closest('.ide-bg-right')), inside: br ? br.left >= pop.left && br.right <= pop.right && br.width > 0 : null };
+          });
+        })()`);
+        assert.deepStrictEqual(pop104.map((r) => [r.title, r.n]), [['Cosmetic', 1], ['One industry', 0], ['Cross-industry visual', 0], ['Phone notice drill', 0]], `#104 one Say yes, on the ready row: ${JSON.stringify(pop104)}`);
+        assert.ok(pop104[0].text === 'Say yes' && pop104[0].key === 'cosmetic' && pop104[0].inRight && pop104[0].inside, `#104 the button: ${JSON.stringify(pop104[0])}`);
+        assert.strictEqual(pop104[0].tip, 'Opens a new session with the request to switch Cosmetic on filled in. Nothing is sent until you tap Send.');
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-desktop-popover.png'), Buffer.from(shot.data, 'base64'));
+        }
+
+        // 2. A tap: a new Claude Code session with the request filled in, the popover closed, nothing sent.
+        const sessIds104 = `[...new Set([...document.querySelectorAll('[data-ide-open-session]')].map((el) => el.getAttribute('data-ide-open-session')).filter((id) => id && id !== '__new__' && !id.startsWith('draft-new-')))].sort().join(',')`;
+        const rowsBefore104 = await evalJs(sessIds104);
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-release [data-tier-yes="cosmetic"]').click(); return true; })()`);
+        await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the Cosmetic release tier on.')`, 'request filled in');
+        const yes104 = await evalJs(`(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const drafts = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}');
+          return { sel: p.selectedThreadId, mode: p.composerMode, tab: p.activeTab, parent: p.newSessionParentId || '', box: document.getElementById('composer-input').value, saved: drafts?.items?.__new__?.text || '', popHidden: document.getElementById('ide-sec-release').hidden, outbox: JSON.parse(localStorage.getItem('theo_remote_outbox_v1') || '[]').length };
+        })()`);
+        assert.ok(yes104.sel === '__new__' && yes104.mode === 'new-claude' && yes104.tab === 'chat' && !yes104.parent, `#104 a new session: ${JSON.stringify(yes104)}`);
+        assert.strictEqual(yes104.box, cosmetic104, '#104 the request, word for word');
+        assert.ok(yes104.saved === cosmetic104 && yes104.popHidden && yes104.outbox === 0, `#104 saved as a draft, popover closed, nothing queued: ${JSON.stringify(yes104)}`);
+        await new Promise((r) => setTimeout(r, 400));
+        assert.ok(!apiHits104.some((p) => p === '/api/send'), `#104 nothing sent: ${JSON.stringify(apiHits104)}`);
+        assert.strictEqual(await evalJs(sessIds104), rowsBefore104, `#104 no session made: ${await evalJs(`JSON.stringify([...document.querySelectorAll('[data-ide-open-session]')].map((el) => el.getAttribute('data-ide-open-session')))`)}`);
+
+        // 3. A second tap adds nothing; a draft the owner wrote is kept, with the request below it.
+        await openPop104();
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-release [data-tier-yes="cosmetic"]').click(); return true; })()`);
+        await new Promise((r) => setTimeout(r, 250));
+        assert.strictEqual(await box104(), cosmetic104, '#104 a second tap adds nothing');
+        await typeNew104('My own note on the tier.');
+        await openPop104();
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-release [data-tier-yes="cosmetic"]').click(); return true; })()`);
+        await waitCond104(`(document.getElementById('composer-input')?.value || '').includes('Yes: switch the Cosmetic')`, 'request below the owner draft');
+        assert.strictEqual(await box104(), `My own note on the tier.\n\n${cosmetic104}`, '#104 the owner draft is kept above the request');
+
+        // 4. A push tap is the Say yes: one draft though the worker posts it 4 times, and no jump back to Pulse.
+        await typeNew104('');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'r104-a'`, 'back on a session');
+        const t1 = Date.now();
+        for (let i = 0; i < 4; i += 1) assert.strictEqual(await tap104(t1), true, '#104 a tap is handled');
+        await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the Cosmetic')`, 'push tap fills');
+        await new Promise((r) => setTimeout(r, 300));
+        const push104 = await prefs104();
+        assert.ok(push104.selectedThreadId === '__new__' && push104.activeTab === 'chat', `#104 the push tap opened the draft and stayed: ${JSON.stringify(push104)}`);
+        assert.strictEqual(await box104(), cosmetic104, '#104 one request from four posts');
+
+        // 5. An unclicked push (the app resumed after it came) only shows Pulse: no draft.
+        await typeNew104('');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'r104-a'`, 'back on a session (2)');
+        await tap104(Date.now(), false);
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse'`, 'unclicked push shows Pulse');
+        const unclicked104 = await evalJs(`(() => ({ sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId, saved: JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}')?.items?.__new__?.text || '' }))()`);
+        assert.ok(unclicked104.sel === 'r104-a' && !unclicked104.saved.includes('Yes: switch'), `#104 an unclicked push fills nothing: ${JSON.stringify(unclicked104)}`);
+
+        // 6. A tap on a tier this page does not offer (a cold start's cached state, the drill still owed) opens the card;
+        //    a fresh state that offers it within 15 s opens the draft. The owner moving on first cancels that.
+        await sync104(state104(tiers104({ drill: undefined, switchSetting: undefined, waitsForDrill: true })));
+        await openPop104();
+        await waitCond104(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('phone drill first') && !document.querySelector('#ide-sidebar-release [data-tier-yes]')`, 'not offered state');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat'`, 'on a session before the cold tap');
+        await tap104(Date.now());
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse' && Boolean(document.querySelector('#pulse-release-tiers-card.is-open'))`, 'card opened for a tier not offered');
+        assert.strictEqual((await prefs104()).selectedThreadId, 'r104-a', '#104 no draft from a state that does not offer it');
+        await sync104(state104(tiers104()));
+        await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the Cosmetic') && JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '__new__'`, 'fresh state opens the draft', 8000);
+        await typeNew104('');
+        await sync104(state104(tiers104({ drill: undefined, switchSetting: undefined, waitsForDrill: true })));
+        await openPop104();
+        await waitCond104(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('phone drill first') && !document.querySelector('#ide-sidebar-release [data-tier-yes]')`, 'not offered again');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'r104-a'`, 'back on a session (3)');
+        await tap104(Date.now());
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse'`, 'card for the second cold tap');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat'`, 'the owner moved on');
+        await sync104(state104(tiers104()));
+        await new Promise((r) => setTimeout(r, 1500));
+        const moved104 = await evalJs(`(() => ({ sel: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId, saved: JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}')?.items?.__new__?.text || '' }))()`);
+        assert.ok(moved104.sel === 'r104-a' && !moved104.saved.includes('Yes: switch'), `#104 moving on cancels the wait: ${JSON.stringify(moved104)}`);
+
+        // 7. Which tiers get a yes: none while the drill is owed or for a tier the setting does not name; none on a live
+        //    tier; a tier ready beside a live one writes both (report order). A tier name is text.
+        const buttons104 = async (tiers, label) => {
+          await sync104(state104(tiers));
+          await openPop104();
+          await waitCond104(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tiers-head'))`, label);
+          await new Promise((r) => setTimeout(r, 150));
+          return evalJs(`[...document.querySelectorAll('#ide-sidebar-release [data-tier-yes]')].map((b) => b.dataset.tierYes)`);
+        };
+        assert.deepStrictEqual(await buttons104(tiers104({ switchSetting: undefined, waitsForDrill: true }), 'drill owed'), [], '#104 no yes while the drill is owed');
+        assert.deepStrictEqual(await buttons104(tiers104({ switchSetting: 'local' }), 'setting names another tier'), [], '#104 no yes for a tier the setting does not name');
+        // Held back: another PC's copy holds a miss in the ready tier (the real fleet merge, as in #98 2b).
+        const ingest104 = (devId, tiers) => evalJs(`((devId, tiers) => {
+          const now = Date.now();
+          window.__theoIngestHostState({
+            device: { id: devId, name: devId, online: true }, deviceId: devId, deviceName: devId, online: true, generatedAt: now, rows: [],
+            releaseQueue: { v: 1, changedAt: now - 3600000, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], leftOut: [], shipped: [], ...(tiers ? { tiers } : {}) }
+          }, devId);
+          return true;
+        })(${JSON.stringify(devId)}, ${JSON.stringify(tiers)})`);
+        await sync104(state104(tiers104()));
+        await ingest104('pc-a104', tiers104());
+        await ingest104('pc-b104', {
+          v: 1, asOf: now104 - 3600 * 1000, evidence: 2, batches: 2, shared: 1,
+          tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 1, misses: 1 }],
+          missCount: 1,
+          misses: [{ at: now104 - 3600 * 1000, version: '19.6.581', tier: 'cosmetic', gate: 'isabi-app/build/verify_y.mjs' }]
+        });
+        await openPop104();
+        await waitCond104(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-caption.is-alert'))`, 'held back');
+        assert.deepStrictEqual(await evalJs(`[...document.querySelectorAll('#ide-sidebar-release [data-tier-yes]')].map((b) => b.dataset.tierYes)`), [], '#104 no yes on a held-back tier');
+        await ingest104('pc-a104', null);
+        await ingest104('pc-b104', null);
+        await waitCond104(`!document.querySelector('#ide-sidebar-release .ide-rl-caption.is-alert')`, 'held back cleared');
+        const liveAnd104 = tiers104({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, live: true, liveBatches: 3 },
+            { key: 'local', name: 'One industry "x" <img src=x onerror="window.__xss104=1">', shadow: 10, misses: 0, ready: true },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }
+          ],
+          switchSetting: 'cosmetic,local'
+        });
+        assert.deepStrictEqual(await buttons104(liveAnd104, 'live and ready'), ['local'], '#104 a yes for the ready tier only, none on the live one');
+        assert.strictEqual(await evalJs(`Boolean(document.querySelector('#ide-sidebar-release img')) || Boolean(window.__xss104)`), false, '#104 the name is text');
+        await openRow104();
+        await openPop104();
+        await evalJs(`(() => { document.querySelector('#ide-sidebar-release [data-tier-yes="local"]').click(); return true; })()`);
+        await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the One industry')`, 'live tier kept in the setting');
+        assert.strictEqual(await box104(), request104('One industry "x" <img src=x onerror="window.__xss104=1">', 'cosmetic,local', 10, day104), '#104 the live tier stays on in the setting');
+        await typeNew104('');
+
+        // 8. A stale button (the card moved on before the tap) only says so: no draft.
+        await sync104(state104(tiers104({ switchSetting: undefined, waitsForDrill: true })));
+        await openPop104();
+        await waitCond104(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('phone drill first') && !document.querySelector('#ide-sidebar-release [data-tier-yes]')`, 'not offered for the stale button');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'r104-a'`, 'back on a session (4)');
+        await new Promise((r) => setTimeout(r, 300));
+        await evalJs(`(() => { const b = document.createElement('button'); b.type = 'button'; b.dataset.tierYes = 'cosmetic'; b.id = 'stale-yes-104'; document.body.appendChild(b); b.click(); b.remove(); return true; })()`);
+        await waitCond104(`[...document.querySelectorAll('#toast-stack .toast')].some((t) => t.textContent.includes('does not read ready for your yes any more'))`, 'stale button toast');
+        assert.strictEqual((await prefs104()).selectedThreadId, 'r104-a', '#104 a stale button opens no draft');
+
+        // 9. Phone Pulse: the button inside 12..378 px; a tap opens the draft.
+        await sync104(state104(tiers104()));
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+        await evalJs(`(() => { document.querySelector('[data-tab="pulse"]')?.click(); return true; })()`);
+        await waitCond104(`Boolean(document.querySelector('#pulse-release-tiers-card.is-open [data-tier-yes="cosmetic"]'))`, 'phone card button');
+        const mob104 = await evalJs(`(() => {
+          const b = document.querySelector('#pulse-release-tiers-card [data-tier-yes="cosmetic"]').getBoundingClientRect();
+          return { left: b.left, right: b.right, h: b.height, overflow: document.documentElement.scrollWidth > window.innerWidth };
+        })()`);
+        assert.ok(mob104.left >= 12 && mob104.right <= 378 && mob104.h > 0 && !mob104.overflow, `#104 phone button bounds: ${JSON.stringify(mob104)}`);
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          await evalJs(`(() => { document.querySelectorAll('#toast-stack .toast').forEach((t) => t.remove()); document.getElementById('pulse-release-tiers-card')?.scrollIntoView({ block: 'center' }); return true; })()`);
+          await new Promise((r) => setTimeout(r, 150));
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-phone-card.png'), Buffer.from(shot.data, 'base64'));
+        }
+        await evalJs(`(() => { document.querySelector('#pulse-release-tiers-card [data-tier-yes="cosmetic"]').click(); return true; })()`);
+        await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(cosmetic104)} && JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat'`, 'phone tap opens the draft');
+        if (process.env.THEO_PWA_SHOT_DIR) {
+          await new Promise((r) => setTimeout(r, 300));
+          await evalJs(`(() => { document.querySelectorAll('#toast-stack .toast').forEach((t) => t.remove()); const i = document.getElementById('composer-input'); if (i) i.scrollTop = 0; return true; })()`);
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-phone-draft.png'), Buffer.from(shot.data, 'base64'));
+        }
+        assert.ok(!apiHits104.some((p) => p === '/api/send'), `#104 nothing sent at all: ${JSON.stringify(apiHits104)}`);
+        console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word, saved as a draft, nothing sent; a second tap adds nothing; the owner\'s draft kept above it; a push tap is the same yes, one draft from four posts, no jump back; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
+      } finally {
+        srv.mockStatePayload = prevState104;
+        srv.mockRequestLog = null;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+        await evalJs(`(() => {
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          localStorage.removeItem('theo_remote_prefs_v1');
+          localStorage.removeItem('theo_remote_cache_v3');
+          localStorage.removeItem('theo_composer_drafts_v1');
+          return true;
+        })()`).catch(() => {});
+      }
+    }
+
     // Adversarial #100: the question panel above the message box (owner 2026-12-10: "Look at how the questions show.
     // They look ugly and cheap they should look intuitive"). The open session's waiting question is answered only in
     // the panel; its chat keeps one waiting line that brings the panel into focus. One question at a time under named

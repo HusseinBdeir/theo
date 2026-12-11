@@ -2019,6 +2019,16 @@
     if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
       return run(() => S.handleMfgTopupAction?.(String(mfgTopupBtn.dataset.mfgTopupAct || '').trim(), String(mfgTopupBtn.dataset.mfgDevice || '').trim()));
     }
+    // Release tiers card and popover: a ready tier's Say yes (views.js startTierYesSession), filled in, never sent.
+    const tierYesBtn = target.closest('[data-tier-yes]');
+    if (tierYesBtn) {
+      return run(() => {
+        if (!S.startTierYesSession?.(String(tierYesBtn.dataset.tierYes || '').trim())) {
+          S.showToast?.('That tier does not read ready for your yes any more. The card says where it stands.');
+          S.renderAll?.();
+        }
+      });
+    }
     return false;
   }
 

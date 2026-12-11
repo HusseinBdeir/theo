@@ -484,6 +484,32 @@
     return m < 90 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   }
 
+  // "Say yes" (owner 2026-12-11, "#3"): a ready tier's row on the card, and a tap on that tier's ready push, open a new
+  // session with the request to switch it on filled in. Nothing is sent: the owner reads it and taps Send. Offered only
+  // where the card itself offers the switch: the tier reads ready (theo-hub strips readiness from a count not every
+  // PC is in), no other PC's copy holds a miss in it, it is not live yet, and the report names a setting that holds it
+  // (so the phone drill has its receipt). The request has the session run the report again first and stop if the tier
+  // no longer reads ready, so a draft opened from an older state cannot switch anything on by itself.
+  const TIER_YES_KEY_RE = /^[a-z][a-z0-9_-]{0,23}$/;   // theo-hub unsaved-work.js RELEASE_TIER_KEY_RE
+  const TIER_READY_PUSH_TAG_RE = /^isabi-tier-ready-([a-z][a-z0-9_-]{0,23})$/;   // unsaved-work.js buildTierReadyPushPlans
+  const TIER_YES_PUSH_WAIT_MS = 15000;
+
+  function buildTierYesPrompt(offer, nowMs = Date.now()) {
+    const d = new Date(nowMs);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const name = offer.name;
+    return [
+      `Yes: switch the ${name} release tier on.`,
+      '',
+      `The ISABI release card reads it ready for my yes: ${offer.evidence} full runs that shipped, ${offer.shadow} ${name} batches in shadow, 0 misses.`,
+      '',
+      `1. In isabi, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on; if it does not, stop and tell me why.`,
+      `2. In one change, set \`TIERS_DEFAULT = "${offer.setting}"\` in \`build/release_scope.py\` and \`OWNER_TIERS_DEFAULT = "${offer.setting}"\` in \`build/verify_release_tiers.py\`, with my yes dated ${day} beside the pin.`,
+      '3. If `OWNER_PHONE_DRILL` is still empty, ask me whether the drill push reached my phone before you fill it in.',
+      '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane.'
+    ].join('\n');
+  }
+
   function buildReleaseTiersView(q, nowMs = Date.now()) {
     const t = q?.tiers && typeof q.tiers === 'object' && Number(q.tiers.v) === 1 ? q.tiers : null;
     const tiers = Array.isArray(t?.tiers) ? t.tiers.filter((x) => x && x.key) : [];
@@ -541,7 +567,7 @@
           .filter((o) => o.t.drill && typeof o.t.drill === 'object' && Number(o.t.drill.ok) > 0)
           .sort((a, b) => (Number(b.t.drill.sentAt) || 0) - (Number(a.t.drill.sentAt) || 0))[0] || null;
     const parts = [];
-    const row = (cls, badge, title, sub, right, tip = '') =>
+    const row = (cls, badge, title, sub, right, tip = '', action = '') =>
       parts.push(`
         <div class="ide-bg-row ide-rl-row ide-rl-tier-row ${cls}" data-micro-tip="${S.esc(tip || sub)}">
           ${S.renderReleaseBadgeHtml(badge, '')}
@@ -549,9 +575,24 @@
             <span class="ide-bg-title">${S.esc(title)}</span>
             <span class="ide-bg-sub">${S.esc(sub)}</span>
           </span>
-          <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(right || '')}</span></span>
+          <span class="ide-bg-right tabular">${action}<span class="ide-bg-age">${S.esc(right || '')}</span></span>
         </div>
       `);
+    // The tiers the report's setting switches on (it names every tier ready and every tier live), and the Say yes
+    // offers: one per ready tier, each with the setting that tier's yes writes (the live tiers kept, report order).
+    const switchKeys = new Set(t.switchSetting && !t.waitsForDrill ? String(t.switchSetting).split(/[\s,;+|]+/).filter(Boolean) : []);
+    const yes = [];
+    const yesOffer = (x) => {
+      if (!TIER_YES_KEY_RE.test(x.key) || !switchKeys.has(x.key)) return null;
+      const setting = tiers.filter((y) => (y.live || y.key === x.key) && TIER_YES_KEY_RE.test(y.key)).map((y) => y.key).join(',');
+      const offer = { key: x.key, name: String(x.name || x.key), setting, evidence, shadow: Number(x.shadow) || 0 };
+      yes.push(offer);
+      return offer;
+    };
+    const yesButton = (offer) =>
+      offer
+        ? `<button type="button" class="ide-link-pill ide-rl-retry-btn ide-rl-yes-btn" data-tier-yes="${S.esc(offer.key)}" data-micro-tip="${S.esc(`Opens a new session with the request to switch ${offer.name} on filled in. Nothing is sent until you tap Send.`)}">Say yes</button>`
+        : '';
     parts.push(
       `<div class="ide-rl-caption" data-micro-tip="${S.esc(`Lead batches that ran every check and shipped. A tier needs ${bar.batches || 'the bar'} of these in all.`)}"><span>Full runs that shipped</span><span class="tabular">${S.esc(Number(bar.batches) > 0 && evidence >= Number(bar.batches) ? `${evidence}, bar met` : slash(evidence, bar.batches))}</span></div>`
     );
@@ -572,7 +613,7 @@
           slash(lb, liveExit)
         );
       } else if (x.ready && !other) {
-        row('is-live', 'Ready', x.name, `${base} · ${t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '');
+        row('is-live', 'Ready', x.name, `${base} · ${t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '', '', yesButton(yesOffer(x)));
       } else if (x.ready) {
         row(
           'is-left',
@@ -644,8 +685,64 @@
       sub: subParts.join(' · '),
       tone: recentMisses > 0 || drillFailed || heldBack.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
       news: readyClean.length + recentMisses + (drillFailed ? 1 : 0),
-      readyCount: readyClean.length
+      readyCount: readyClean.length,
+      yes
     };
+  }
+
+  // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. False, with
+  // nothing changed, when the card on the state this page holds does not offer that tier's yes.
+  function startTierYesSession(key) {
+    if (S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
+    const offer = (buildReleaseTiersView(S.appState?.releaseQueue)?.yes || []).find((o) => o.key === String(key || ''));
+    if (!offer) return false;
+    const prov = S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity';
+    S.closeFloatingUiMenus?.();
+    S.closeStatusPopovers?.();
+    S.deactivateInbox?.();
+    // No parent: the switch is its own work. The model is the provider's default. A draft already in the new-session
+    // box is kept and the request goes below it (insertComposerPrefill); a second tap adds nothing.
+    S.enterNewSessionMode(prov, { parentId: '' });
+    const inp = S.insertComposerPrefill?.(buildTierYesPrompt(offer));
+    if (!inp) return false;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    S.flushComposerDraftSave?.();
+    return true;
+  }
+
+  // A tap on a tier's ready push ("Cosmetic ready for your yes", tag isabi-tier-ready-<tier>) is that tier's Say yes
+  // (js/app.js applyNotificationNav, clicked navs only). The service worker posts one tap up to 4 times and keeps it
+  // for a cold start: one tap opens one draft. A tier this page's state does not offer opens the card instead; a
+  // cold start reads its cached state, so a fresh state that offers it within 15 s, with the owner still on that card,
+  // opens the draft then. True when the nav was one of these taps.
+  let lastTierYesNavKey = '';
+  let tierYesPushWait = null;
+  function handleTierReadyPushNav(nav) {
+    const m = TIER_READY_PUSH_TAG_RE.exec(String(nav?.tag || nav?.checkedNotifTag || '').trim());
+    if (!m || !nav.clicked) return false;
+    const key = m[1];
+    const navKey = nav.ts ? `${key}|${nav.ts}` : '';
+    if (navKey && navKey === lastTierYesNavKey) return true;
+    lastTierYesNavKey = navKey;
+    if (tierYesPushWait) clearTimeout(tierYesPushWait);
+    tierYesPushWait = null;
+    if (startTierYesSession(key)) return true;
+    S.pulseTiersCardOpen = true;
+    S.prefs.activeTab = 'pulse';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.switchTab('pulse');
+    S.renderAll();
+    const sel = String(S.prefs.selectedThreadId || '');
+    const until = Date.now() + TIER_YES_PUSH_WAIT_MS;
+    const tick = () => {
+      tierYesPushWait = null;
+      if (Date.now() > until || S.prefs.activeTab !== 'pulse' || String(S.prefs.selectedThreadId || '') !== sel) return;
+      if (startTierYesSession(key)) return;
+      tierYesPushWait = setTimeout(tick, 500);
+    };
+    tierYesPushWait = setTimeout(tick, 500);
+    S.syncData?.({ force: true })?.catch?.(() => {});
+    return true;
   }
 
   function renderPulseReleaseTiersCardHtml() {
@@ -5010,6 +5107,9 @@
     positionSessFilterPopover,
     renderAnalyticsView,
     buildReleaseTiersView,
+    buildTierYesPrompt,
+    startTierYesSession,
+    handleTierReadyPushNav,
     renderHomeWorkbenchStream,
     renderHomePaneIfActive,
     triggerInstallTheo,

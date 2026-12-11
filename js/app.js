@@ -8202,6 +8202,8 @@
         navigator.serviceWorker.controller.postMessage({ type: 'clear-pending-nav' });
       }
     } catch {}
+    // A tap on a release tier's ready push is its Say yes: the switch request filled in, never sent (views.js).
+    if (!isInboxNav && !threadId && S.handleTierReadyPushNav?.(nav)) return true;
 
     if (isInboxNav && S.inboxFitsWidth?.()) {
       S.openInbox({
