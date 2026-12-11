@@ -16792,6 +16792,9 @@
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
         S.prefs.newSessionParentId = prevNewSessionParentId;
         replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
+        // Bound early to a run that then died before its first message: that id goes too (js/sidebar.js undoDraftBind).
+        const earlyRealId = S.undoDraftBind?.(draftId) || '';
+        if (earlyRealId) replaceSplitPaneThreadId(earlyRealId, prevSelectedThreadId || '__new__');
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
         S.newDraftModelOverride = prevNewDraftModelOverride;

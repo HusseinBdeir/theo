@@ -2063,6 +2063,10 @@
         (treeEl && S.domPatch?.isPointerHeldWithin?.(treeEl))
     );
   }
+  function isIdeTreePressHeld() {
+    const treeEl = S.$('ide-sidebar-tree');
+    return Boolean(treeEl && S.domPatch?.isPointerHeldWithin?.(treeEl));
+  }
   function noteIdeTreeClick() {
     lastIdeTreeClickAt = Date.now();
   }
@@ -3395,8 +3399,11 @@
         };
         // Held children keep their places (odd keys); a child this page just started goes just ahead of the held child
         // that follows it in the live order (even key), so it shows at the top of its family at once, as it will
-        // when the list is let go (owner 2026-12-11); any other new child waits at the end.
+        // when the list is let go (owner 2026-12-11), and joins the hold from then on; any other new child waits at
+        // the end. Never while a press is held on the list (the rows under it must not move before the release).
         const rankKey = new Map();
+        const placedKidIds = new Set();
+        const pressHeld = isIdeTreePressHeld();
         let nextHeldKey = Number.MAX_SAFE_INTEGER - 1;
         const liveKids = [...kids].sort(compareLinkedChildRows);
         for (let i = liveKids.length - 1; i >= 0; i--) {
@@ -3405,8 +3412,11 @@
           if (held >= 0) {
             rankKey.set(kidId, held * 2 + 1);
             nextHeldKey = held * 2;
+          } else if (!pressHeld && isRowPlacedAtOnce(kidId)) {
+            rankKey.set(kidId, nextHeldKey);
+            placedKidIds.add(kidId);
           } else {
-            rankKey.set(kidId, isRowPlacedAtOnce(kidId) ? nextHeldKey : Number.MAX_SAFE_INTEGER);
+            rankKey.set(kidId, Number.MAX_SAFE_INTEGER);
           }
         }
         const kidRank = (id) => rankKey.get(id) ?? Number.MAX_SAFE_INTEGER;
@@ -3415,6 +3425,24 @@
           const bi = kidRank(b.id);
           return ai !== bi ? ai - bi : compareLinkedChildRows(a, b);
         });
+        if (placedKidIds.size > 0) {
+          const heldKids = [...frozenKidIds];
+          for (let i = 0; i < sortedKids.length; i++) {
+            if (!placedKidIds.has(sortedKids[i].id)) continue;
+            let insertAt = heldKids.length;
+            for (let k = i + 1; k < sortedKids.length; k++) {
+              const nid = sortedKids[k].id;
+              let hIdx = heldKids.indexOf(nid);
+              if (hIdx < 0 && draftAliasByRealId.has(nid)) hIdx = heldKids.indexOf(draftAliasByRealId.get(nid));
+              if (hIdx >= 0) {
+                insertAt = hIdx;
+                break;
+              }
+            }
+            heldKids.splice(insertAt, 0, sortedKids[i].id);
+          }
+          ideFrozenKidOrderByParent.set(root.id, heldKids);
+        }
       } else {
         sortedKids = [...kids].sort(compareLinkedChildRows);
         ideFrozenKidOrderByParent.set(root.id, sortedKids.map((k) => k.id));
@@ -4353,15 +4381,18 @@
         seen.add(id);
       }
     }
+    // A session this page just started goes where the live order puts it (ahead of the row that follows it there), not
+    // after every held row: parked at the end while the pointer rested on the list, the owner's new chat read as "goes
+    // down instead of instantly being linked" (owner 2026-12-11). Never while a press is held on the list (the rows
+    // under it must not move before the release), and from then on it is part of the hold, so it stays put too.
+    const placeNow = (id) => isRowPlacedAtOnce(id) && !isIdeTreePressHeld();
     for (const r of rows) {
-      if (!seen.has(r.id) && !isRowPlacedAtOnce(r.id)) {
+      if (!seen.has(r.id) && !placeNow(r.id)) {
         ordered.push(r);
         seen.add(r.id);
       }
     }
-    // A session this page just started goes where the live order puts it (ahead of the row that follows it there), not
-    // after every held row: parked at the end while the pointer rested on the list, the owner's new chat read as "goes
-    // down instead of instantly being linked" (owner 2026-12-11). Every other row keeps its held place.
+    const placedIds = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (seen.has(r.id)) continue;
@@ -4375,6 +4406,27 @@
       }
       ordered.splice(at, 0, r);
       seen.add(r.id);
+      placedIds.push(r.id);
+    }
+    if (placedIds.length > 0) {
+      const draftByReal = new Map();
+      for (const [realId, draftId] of draftAliasByRealId) draftByReal.set(realId, draftId);
+      const held = [...frozenIds];
+      for (const pid of placedIds) {
+        const pos = ordered.findIndex((r) => r.id === pid);
+        let insertAt = held.length;
+        for (let k = pos + 1; k < ordered.length; k++) {
+          const nid = ordered[k].id;
+          let hIdx = held.indexOf(nid);
+          if (hIdx < 0 && draftByReal.has(nid)) hIdx = held.indexOf(draftByReal.get(nid));
+          if (hIdx >= 0) {
+            insertAt = hIdx;
+            break;
+          }
+        }
+        held.splice(insertAt, 0, pid);
+      }
+      ideFrozenOrderByGroup.set(secKey, held);
     }
     const liveIds = rows.map((r) => r.id);
     const frozenOutIds = ordered.map((r) => r.id);
@@ -4815,6 +4867,24 @@
     rowPlacedAtOnceUntil.delete(clean);
     rowPlacedAtOnceUntil.set(clean, Date.now() + 120000);
     while (rowPlacedAtOnceUntil.size > 20) rowPlacedAtOnceUntil.delete(rowPlacedAtOnceUntil.keys().next().value);
+  }
+  // A send that failed after its draft was already bound to a real id (a PC lists a run the moment it starts, and the
+  // run can still die before its first message): the real id goes the way the draft does. Returns that id, or ''.
+  function undoDraftBind(draftId) {
+    const d = String(draftId || '').trim();
+    if (!d) return '';
+    let realId = '';
+    for (const [rid, did] of draftAliasByRealId) if (did === d) realId = rid;
+    if (!realId) return '';
+    draftAliasByRealId.delete(realId);
+    rowPlacedAtOnceUntil.delete(realId);
+    pendingRowOverrides.delete(realId);
+    const thr = S.threadsCache[realId];
+    if (thr && !(Array.isArray(thr.messages) && thr.messages.some((m) => m && !m.optimistic))) delete S.threadsCache[realId];
+    if (S.prefs.threadModelConfig) delete S.prefs.threadModelConfig[realId];
+    S.liveStreamsByThreadId?.delete?.(realId);
+    if (S.pinnedNavThreadId === realId) S.clearPinnedNav?.();
+    return realId;
   }
   function isRowPlacedAtOnce(id) {
     const until = rowPlacedAtOnceUntil.get(String(id || ''));
@@ -7310,6 +7380,12 @@
     if (draftId && draftId !== cleanReal) {
       S.noteGroupingDraftBound?.(draftId, cleanReal, provider, { certain: Boolean(opts && opts.certain) });
     }
+    // The same pair told again (the PC's run list or a stream frame, then the send's answer): nothing left to move, and
+    // redoing the tab step would reopen a tab the owner closed in between.
+    if (draftId && draftId !== cleanReal && draftAliasByRealId.get(cleanReal) === draftId && !S.threadsCache[draftId]) {
+      if (pendingNewSessionBind && pendingNewSessionBind.draftThreadId === draftId) pendingNewSessionBind = null;
+      return true;
+    }
     const draftThread = draftId ? S.threadsCache[draftId] : null;
     if (draftThread && Array.isArray(draftThread.messages)) {
       if (!S.threadsCache[cleanReal]) {
@@ -7483,9 +7559,7 @@
     }
   }
 
-  // `directRuns`: the headless runs every PC's latest frame lists (transport.js collectFleetActiveDirectRuns), read
-  // with the frame's own `activeDirectRuns`.
-  function reconcilePendingNewSessionBind(stateObj, queueObj = null, directRuns = null) {
+  function reconcilePendingNewSessionBind(stateObj, queueObj = null) {
     if (!pendingNewSessionBind) return;
     if (Date.now() - pendingNewSessionBind.createdAt > 90000) {
       pendingNewSessionBind = null;
@@ -7521,12 +7595,10 @@
     //    (theo-hub direct-runner _serializeRunSummary), so the first frame that shows the new session already says it
     //    is this draft. Before, such a frame could land ahead of the send's answer and draw the row unlinked
     //    (Ungrouped, at the bottom) until the answer came (owner 2026-12-11: "when i start a new linked session it
-    //    goes down instead of instantly being linked").
+    //    goes down instead of instantly being linked"). A live frame is merged with its own PC as the primary snapshot
+    //    (transport.js rebuildUnifiedAppState), so the list read here is that PC's; the cloud copy carries none.
     const draftKey = String(pendingNewSessionBind.draftThreadId || '').trim();
-    const runList = [
-      ...(Array.isArray(directRuns) ? directRuns : []),
-      ...(Array.isArray(stateObj?.activeDirectRuns) ? stateObj.activeDirectRuns : [])
-    ];
+    const runList = Array.isArray(stateObj?.activeDirectRuns) ? stateObj.activeDirectRuns : [];
     const startedRun = draftKey
       ? runList.find(
           (run) =>
@@ -8487,6 +8559,7 @@
     organizeSectionRowsOneLevel,
     pendingRowOverrides,
     reconcilePendingNewSessionBind,
+    undoDraftBind,
     removeEditorTabIds,
     renderAddAccountTrayHtml,
     renderCollapsedGroupDraftBadgeHtml,
