@@ -428,6 +428,27 @@
     return resolveQuestionsForApproval(a, approvalRequestId(a) ? [] : sessionMessages);
   }
 
+  // The request the PC names for a turn's questions (theo-hub remote.js getThreadDetail `questionsRequestId`): the held
+  // request whose question it dressed the last reply in, or whose tool use the reply's own question is. '' when it names
+  // none (a PC on an older build, or one that cannot tell): the turn is then matched by its words and command.
+  function turnNamedRequestId(turn) {
+    return turn && turn.role === 'assistant' ? String(turn.questionsRequestId || '').trim() : '';
+  }
+
+  // A turn's questions are a held request's copy, not the reply's own: the PC names that request, or (a PC that names
+  // none) a request of the session asks exactly them, command included.
+  function isTurnRequestCopy(turn, sessionApprovals) {
+    if (!turn || !Array.isArray(turn.questions) || turn.questions.length === 0) return false;
+    if (turnNamedRequestId(turn)) return true;
+    const sig = requestQuestionsSignature(normalizeFrontendQuestions(turn.questions));
+    return Boolean(
+      sig &&
+        (Array.isArray(sessionApprovals) ? sessionApprovals : []).some(
+          (a) => approvalRequestId(a) && requestQuestionsSignature(questionsForRequest(a)) === sig
+        )
+    );
+  }
+
   // The last turn's question card shows one request at most. A turn that asks its own questions (the transcript's
   // AskUserQuestion, an Antigravity ask) shows the request that asks exactly those questions, or none; a turn without
   // questions of its own draws the session's first request that has some. A reply's question is never bound to a request
@@ -451,9 +472,14 @@
     if (!own || own.some((q) => Boolean(q?.answered))) {
       return reqs.find((a) => !approvalRequestId(a) || questionsForRequest(a).length > 0) || null;
     }
-    // The PC dresses the last reply in a waiting request's question (theo-hub remote.js thread view), with no id: two
-    // prompts that ask the same words tell apart only by what they would run, so the match reads the command too, and a
-    // match that is not unique binds nothing (red-team R1: the panel showed one command and sent another's id).
+    // The PC names the request these questions are (theo-hub remote.js getThreadDetail): that request, by its id, or
+    // none while this device does not list it (answered here, or not on the list yet). Never a match by words: two
+    // prompts can ask the same words and run the same command.
+    const named = turnNamedRequestId(turn);
+    if (named) return reqs.find((a) => approvalRequestId(a) === named) || null;
+    // A PC on an older build dresses the last reply in a waiting request's question with no id: two prompts that ask the
+    // same words tell apart only by what they would run, so the match reads the command too, and a match that is not
+    // unique binds nothing (red-team R1: the panel showed one command and sent another's id).
     const sig = requestQuestionsSignature(normalizeFrontendQuestions(own));
     const hits = sig ? reqs.filter((a) => requestQuestionsSignature(questionsForRequest(a)) === sig) : [];
     if (hits.length === 1) return hits[0];
@@ -1883,7 +1909,17 @@
           prev._postToolText = prev._postToolText ? `${prev._postToolText}\n\n${m.text}` : m.text;
         }
         if (Array.isArray(m.questions) && m.questions.length) {
+          const prevAsked = Array.isArray(prev.questions) && prev.questions.length > 0;
           prev.questions = [...(prev.questions || []), ...m.questions];
+          // The request the PC names for a message's questions (questionsRequestId) names the merged turn's only while
+          // every message in it that asks something names that same request.
+          const named = prevAsked
+            ? prev.questionsRequestId && prev.questionsRequestId === m.questionsRequestId
+              ? m.questionsRequestId
+              : ''
+            : m.questionsRequestId || '';
+          if (named) prev.questionsRequestId = named;
+          else delete prev.questionsRequestId;
         }
         if (Array.isArray(m.artifacts) && m.artifacts.length) {
           const nextArts = [...(prev.artifacts || [])];
@@ -2591,11 +2627,14 @@
     if (lastTurn && lastTurn.role === 'assistant') {
       const srvAns = Array.isArray(lastTurn.questions) && lastTurn.questions.some((q) => Boolean(q?.answered));
       if (!srvAns) {
-        // A request of its own shows its own questions (and command), never the reply's copy of them.
+        // A request of its own shows its own questions (and command), never the reply's copy of them. A copy of a request
+        // the PC names but this device does not list is no question of the reply's: the panel never shows it as one.
         qList =
           effectiveApproval && approvalRequestId(effectiveApproval)
             ? questionsForRequest(effectiveApproval)
-            : resolveQuestionsForTurn(lastTurn, effectiveApproval).questions;
+            : !effectiveApproval && turnNamedRequestId(lastTurn)
+              ? []
+              : resolveQuestionsForTurn(lastTurn, effectiveApproval).questions;
       }
     }
     // A turn question bound to no request while the session holds one (or no turn question at all): the panel shows
@@ -5976,21 +6015,31 @@
           isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
         const resolvedTurnQs = resolveQuestionsForTurn(m, effectiveTurnApproval);
         const cleanedText = resolvedTurnQs.cleanedText;
-        // The PC's copy of a held request's question on the last reply, bound to none because two requests ask exactly
-        // it: not drawn at all, as each of those requests has its own card (red-team R2).
+        // The request the PC names for the last reply's questions while this device does not list it: answered here (its
+        // copy stays as that request's locked card) or not on the list yet (not drawn until it is).
+        const turnNamedReqUnlisted =
+          isLastTurn && !effectiveTurnApproval && !turnQuestionsAlreadyServerAnswered ? turnNamedRequestId(m) : '';
+        const turnNamedReqAnswered = Boolean(
+          turnNamedReqUnlisted &&
+            lookupAnsweredQuestionState({
+              sessionId: paneTid,
+              approvalId: turnNamedReqUnlisted,
+              turnId: turnIdKey,
+              questions: resolvedTurnQs.questions,
+              isLastTurn
+            })?.answered
+        );
+        // The PC's copy of a held request's question on the last reply, bound to none: not drawn at all, as each request
+        // has its own card. A PC on an older build names no request, so two requests that ask exactly it bind neither
+        // (red-team R2).
         const turnIsUnboundRequestCopy = Boolean(
           isLastTurn &&
             !effectiveTurnApproval &&
             !turnQuestionsAlreadyServerAnswered &&
-            Array.isArray(m.questions) &&
-            m.questions.length > 0 &&
-            (() => {
-              const sig = requestQuestionsSignature(normalizeFrontendQuestions(m.questions));
-              return Boolean(
-                sig && sessionApprovals.some((a) => approvalRequestId(a) && requestQuestionsSignature(questionsForRequest(a)) === sig)
-              );
-            })()
+            (turnNamedReqUnlisted ? !turnNamedReqAnswered : isTurnRequestCopy(m, sessionApprovals))
         );
+        // The id the last reply's card goes under: its bound request's, or the named request it answered here.
+        const turnCardAppId = isLastTurn ? String(effectiveTurnApproval?.approvalId || turnNamedReqUnlisted || '') : '';
         // A card bound to a request of its own draws that request's questions, never the reply's copy of them: what the
         // owner sees (and the command it would run) is what goes under that request's id.
         const turnQuestions = turnIsUnboundRequestCopy
@@ -6002,7 +6051,7 @@
         const turnAnsweredState = hasTurnQuestions
           ? lookupAnsweredQuestionState({
               sessionId: paneTid,
-              approvalId: effectiveTurnApproval?.approvalId || '',
+              approvalId: turnCardAppId,
               turnId: turnIdKey,
               questions: turnQuestions,
               isLastTurn
@@ -6090,13 +6139,12 @@
         const questionCardHtml = hasTurnQuestions
           ? renderInteractiveQuestionCardHtml({
               cardKey:
-                isLastTurn && effectiveTurnApproval
-                  ? `q-chat-${paneTid}-${effectiveTurnApproval.approvalId || 'active'}`
+                isLastTurn && (effectiveTurnApproval || turnCardAppId)
+                  ? `q-chat-${paneTid}-${turnCardAppId || 'active'}`
                   : `q-turn-${paneTid}-${turnIdKey}`,
               sessionId: paneTid,
               provider: provKey,
-              approvalId:
-                (isLastTurn && effectiveTurnApproval?.approvalId) || paneTid,
+              approvalId: turnCardAppId || paneTid,
               turnId: turnIdKey,
               stepIndex: effectiveTurnApproval?.stepIndex ?? null,
               selector: (isLastTurn && effectiveTurnApproval?.selector) || '',
@@ -6104,13 +6152,13 @@
               suppressDuplicateTurnPreview,
               isLastTurn,
               hasFollowingTurn: !isLastTurn,
-              docked: isLastTurn && isQuestionDockedFor(paneTid, turnQuestions, (isLastTurn && effectiveTurnApproval?.approvalId) || ''),
+              docked: isLastTurn && isQuestionDockedFor(paneTid, turnQuestions, turnCardAppId),
               answeredState: turnAnsweredState,
               plainQuestionFallback:
-                !effectiveTurnApproval && (!Array.isArray(m.questions) || m.questions.length === 0),
-              // Bound to a request only when that request asks these questions (pickTurnQuestionRequest); a reply's own
-              // question names none, and waits while the session holds a request.
-              fromRequest: Boolean(isLastTurn && effectiveTurnApproval),
+                !effectiveTurnApproval && !turnCardAppId && (!Array.isArray(m.questions) || m.questions.length === 0),
+              // Bound to a request only when the PC names it or that request asks these questions
+              // (pickTurnQuestionRequest); a reply's own question names none, and waits while the session holds a request.
+              fromRequest: Boolean(isLastTurn && (effectiveTurnApproval || turnCardAppId)),
               questions: turnQuestions
             })
           : '';
@@ -10327,7 +10375,7 @@
     };
     const isToolPermCard = questions.some((q) => q && q.isToolPermission);
     // "No" on a tool permission is a deny, as its ✕ Deny button is: never a message in the transcript, and never sent
-    // on as one, so a dead one is dismissed like a skip.
+    // on as one, so a dead one is dismissed like a skip. A "Yes" is not a message either (see the stand-in turn below).
     const denyOnly = Boolean(
       !skipped &&
         isToolPermCard &&
@@ -10422,8 +10470,10 @@
       }
     }
 
-    // A dialog choice or a deny is not a message in the transcript: no stand-in user turn for it.
-    if (sessId && !skipped && !denyOnly && !isDialogCard) {
+    // A dialog choice or any answer to a tool's permission (allow or deny) is not a message in the transcript: no
+    // stand-in user turn for it. One read as a message the owner never typed until the PC's next frame, and made the
+    // question the reply itself asks read "Answered", as no longer the last turn (backlog 2026-12-11).
+    if (sessId && !skipped && !denyOnly && !isDialogCard && !isToolPermCard) {
       if (!S.threadsCache[sessId]) {
         S.threadsCache[sessId] = {
           id: sessId,
@@ -10511,9 +10561,18 @@
       const putBack = restoreQuestionAfterRefusal(sessId, answerUndo);
       answerUndo.frame = null;
       if (answerUndo.asstMsg) answerUndo.asstMsg.questions = answerUndo.asstQuestions;
-      // Open again: put back on the list, or asked in the reply itself (its card comes from the transcript).
+      // Open again: put back on the list, or asked in the reply itself (its card comes from the transcript). A reply copy
+      // that names a request no longer on this device's list draws no card (red-team R1 Low), so it is not open again.
+      const namedReq = turnNamedRequestId(answerUndo.asstMsg);
+      const namedReqOffList = Boolean(
+        namedReq &&
+          !(Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).some(
+            (a) => a && a.sessionId === sessId && approvalRequestId(a) === namedReq
+          )
+      );
       const reopened =
-        putBack || (Array.isArray(answerUndo.asstQuestions) && answerUndo.asstQuestions.length > 0);
+        putBack ||
+        (!namedReqOffList && Array.isArray(answerUndo.asstQuestions) && answerUndo.asstQuestions.length > 0);
       if (answerUndo.optMsgId && Array.isArray(S.threadsCache[sessId]?.messages)) {
         S.threadsCache[sessId].messages = S.threadsCache[sessId].messages.filter(
           (m) => m && m.id !== answerUndo.optMsgId
@@ -16040,8 +16099,8 @@
       const lastExistingMsg = existingMsgs.length > 0 ? existingMsgs[existingMsgs.length - 1] : null;
       // A typed message answers the session's own waiting question (a reply's, or one the PC holds no request for),
       // never a request of its own: a held request keeps waiting for its card on the PC, so it stays on the list and
-      // its cards stay open. The PC dresses the last reply (and the row) in a held request's question with no id: that
-      // copy is the request's, not the session's (red-team R1).
+      // its cards stay open. The PC dresses the last reply (and the row) in a held request's question: that copy is the
+      // request's, not the session's (red-team R1), named on the reply by a current PC, matched by words for an older one.
       const sessApprovalsNow = (Array.isArray(S.appState?.approvals) ? S.appState.approvals : []).filter(
         (a) => a && a.sessionId === targetId
       );
@@ -16055,7 +16114,9 @@
         lastExistingMsg && lastExistingMsg.role === 'assistant'
           ? resolveQuestionsForTurn(lastExistingMsg, null).questions
           : [];
-      const lastTurnQs = isHeldRequestCopy(lastTurnQsAll) ? [] : lastTurnQsAll;
+      // A copy the PC names a request for is that request's, whether or not this device lists it.
+      const lastTurnQs =
+        turnNamedRequestId(lastExistingMsg) || isHeldRequestCopy(lastTurnQsAll) ? [] : lastTurnQsAll;
       const sessionLevelPq =
         !requestIdOf(activeRow?.pendingQuestion?.approvalId, targetId) &&
         !isHeldRequestCopy(activeRow?.pendingQuestion?.questions);
@@ -18281,6 +18342,7 @@
     resolveQuestionsForApproval,
     questionsForRequest,
     approvalRequestId,
+    turnNamedRequestId,
     resolveQuestionsForTurn,
     scheduleComposerDraftSave,
     scheduleComposerRecommendationSync,

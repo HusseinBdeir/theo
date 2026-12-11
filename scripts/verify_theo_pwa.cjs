@@ -40322,7 +40322,10 @@ async function main() {
           row101('d101-same', 'Run both checks', now101 - 30000),
           row101('d101-other', 'Another session', now101 - 40000),
           row101('d101-ask', 'Ask before pushing', now101 - 50000),
-          row101('d101-twin', 'Run the tests twice', now101 - 60000)
+          row101('d101-twin', 'Run the tests twice', now101 - 60000),
+          row101('d101-named', 'Run the smoke twice', now101 - 70000),
+          row101('d101-gone', 'Clean the dist folder', now101 - 80000),
+          row101('d101-merge', 'Merge the branch', now101 - 90000)
         ],
         approvals: [
           // The command came first: it is the session's oldest open request, and the one the old binding took
@@ -40335,6 +40338,10 @@ async function main() {
           // Two prompts that would run exactly the same command
           perm101('direct-101-t1', 'd101-twin', 'Run the tests twice', bash101('npm run e2e'), now101 - 61000),
           perm101('direct-101-t2', 'd101-twin', 'Run the tests twice', bash101('npm run e2e'), now101 - 60500),
+          // Two more that run the same command, the reply naming the second (backlog 2026-12-11)
+          perm101('direct-101-n1', 'd101-named', 'Run the smoke twice', bash101('npm run smoke'), now101 - 71000),
+          perm101('direct-101-n2', 'd101-named', 'Run the smoke twice', bash101('npm run smoke'), now101 - 70500),
+          perm101('direct-101-m2', 'd101-merge', 'Merge the branch', bash101('git merge feature'), now101 - 91000),
           ...(marker ? [perm101(marker, 'd101-other', 'Another session', { ...qPush101, question: `Other ${marker}?` }, now101 - 41000)] : [])
         ],
         providers: {
@@ -40398,6 +40405,41 @@ async function main() {
             { id: 'u101-t', role: 'user', text: 'Run the tests twice', toolCalls: [] },
             { id: 'a101-t', role: 'assistant', text: 'Running them.', toolCalls: [], questions: [bash101('npm run e2e')] }
           ]
+        },
+        // A current PC names the request whose question the reply wears (theo-hub remote.js `questionsRequestId`): here
+        // the second of two prompts that run exactly the same command
+        'd101-named': {
+          id: 'd101-named',
+          provider: 'claude',
+          title: 'Run the smoke twice',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-n', role: 'user', text: 'Run the smoke twice', toolCalls: [] },
+            { id: 'a101-n', role: 'assistant', text: 'Running the smoke.', toolCalls: [], questions: [bash101('npm run smoke')], questionsRequestId: 'direct-101-n2' }
+          ]
+        },
+        // The PC names a request this device does not list (answered here, or not on its list yet)
+        'd101-gone': {
+          id: 'd101-gone',
+          provider: 'claude',
+          title: 'Clean the dist folder',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-g', role: 'user', text: 'Clean the dist folder', toolCalls: [] },
+            { id: 'a101-g', role: 'assistant', text: 'Cleaning the dist folder.', toolCalls: [], questions: [bash101('rm -rf dist')], questionsRequestId: 'direct-101-gone' }
+          ]
+        },
+        // Two assistant messages this device merges into one turn: a question of the reply's own, then a copy naming a request
+        'd101-merge': {
+          id: 'd101-merge',
+          provider: 'claude',
+          title: 'Merge the branch',
+          model: 'Claude Opus 5.5',
+          messages: [
+            { id: 'u101-mg', role: 'user', text: 'Merge the branch', toolCalls: [] },
+            { id: 'a101-mg1', role: 'assistant', text: 'One question first.', toolCalls: [], questions: [qBranch101] },
+            { id: 'a101-mg2', role: 'assistant', text: 'Merging.', toolCalls: [], questions: [bash101('git merge feature')], questionsRequestId: 'direct-101-m2' }
+          ]
         }
       };
       srv.mockThreadHandler = (sp) => thrMap101[sp.get('id')] || null;
@@ -40454,7 +40496,7 @@ async function main() {
             activeTab: 'chat',
             composerMode: 'reply',
             selectedThreadId: 'd101-mix',
-            openEditorTabs: ['d101-mix', 'd101-reply', 'd101-same', 'd101-ask', 'd101-twin'],
+            openEditorTabs: ['d101-mix', 'd101-reply', 'd101-same', 'd101-ask', 'd101-twin', 'd101-named', 'd101-gone', 'd101-merge'],
             theme: 'dark',
             themeUserSet: true
           }));
@@ -40581,6 +40623,18 @@ async function main() {
           ['direct-101b-run', true, ['allow']],
           `#101 the command's own card answers it: ${JSON.stringify(cmdRun101)}`
         );
+        // 3b2. Backlog 2026-12-11: a tool's "Yes" is no message. Before: a stand-in "Yes" user turn sat in the chat until
+        //      the PC's next frame, and the reply's own question, no longer the last turn, read "Answered". Now the reply's
+        //      question (no longer behind a held request) is open in the panel, with no stand-in turn
+        await waitCond101(
+          `${dockShown101} && ${dockText101}.includes(${JSON.stringify(qPush101.question)}) && Boolean(document.querySelector('#chat-question-dock [data-q-submit]'))`,
+          'reply: the reply\'s own question is open after the command\'s Yes'
+        );
+        const yes101 = await evalJs(`(() => ({
+          standIns: (((window.__theoTestWs.getThreadsCache() || {})['d101-reply'] || {}).messages || []).filter((m) => m && (m.optimistic || (m.role === 'user' && m.text === 'Yes'))).length,
+          answeredReplyCards: Array.from(document.querySelectorAll('#chat-stream .vs-question-card.is-answered')).filter((c) => (c.textContent || '').includes(${JSON.stringify(qPush101.question)})).length
+        }))()`);
+        assert.deepStrictEqual(yes101, { standIns: 0, answeredReplyCards: 0 }, `#101 a tool's Yes adds no message: ${JSON.stringify(yes101)}`);
         // 3c. A reply's own question with no request held goes out under a stand-in that no PC build applies to a
         //     request (never the bare session id, which an older PC gives the session's oldest request)
         await openSession101('d101-ask');
@@ -40611,15 +40665,89 @@ async function main() {
         assert.deepStrictEqual([cmdTwin101.approvalId, Boolean(cmdTwin101.isToolPermission)], ['direct-101-t1', true], `#101 twin panel sends its own id: ${JSON.stringify(cmdTwin101)}`);
         await waitCond101(`${dockShown101} && Boolean(document.querySelector('#chat-question-dock [data-q-submit]'))`, 'twin: the second prompt moves to the panel');
 
+        // 3e. Backlog 2026-12-11: a current PC names the request whose question the reply wears. Of two prompts that run
+        //     exactly the same command, the reply's card is the named one's: the panel shows it and sends its id, and
+        //     the other keeps its own full card (3d's PC named neither, so the panel took the first)
+        await openSession101('d101-named');
+        await waitCond101(`${dockShown101} && (document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim() === 'npm run smoke'`, 'named: panel shows a prompt');
+        await waitCond101(`${openCards101('#chat-stream', 'npm run smoke')}.some((c) => c.submit)`, 'named: the other prompt keeps its full card');
+        const named101 = await evalJs(`(() => ({
+          lines: document.querySelectorAll('#chat-stream .vs-q-docked-line').length,
+          fullCards: ${openCards101('#chat-stream', 'npm run smoke')}.map((c) => c.key)
+        }))()`);
+        assert.deepStrictEqual(named101, { lines: 1, fullCards: [named101.fullCards[0]] }, `#101 named: one docked line, one full card: ${JSON.stringify(named101)}`);
+        assert.ok(/direct-101-n1/.test(named101.fullCards[0] || ''), `#101 named: the unnamed prompt keeps the full card: ${JSON.stringify(named101)}`);
+        assert.ok(await panelPick101(0), '#101 named session: Yes in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'named: panel answer dispatched');
+        const cmdNamed101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdNamed101.approvalId, Boolean(cmdNamed101.isToolPermission), cmdNamed101.selectedOptionIds],
+          ['direct-101-n2', true, ['allow']],
+          `#101 the reply's card answers the request the PC names: ${JSON.stringify(cmdNamed101)}`
+        );
+        // 3e2. Red-team R1 (High): the PC's next frame still lists both prompts and its next copy of the reply still names
+        //      the answered one (it has not taken the answer yet). That copy stays the answered request's locked card
+        //      (keyed by its id: drawn from the PC's copy, not this device's stamped one), never an open one; the other
+        //      prompt, same command, is the panel's and goes under its own id
+        await frame101('mk101-n', 'named: frame with both prompts after the answer');
+        await evalJs(`window.__theoTestWs.fetchThreadDetail('d101-named', 'claude').then(() => true)`);
+        await waitCond101(
+          `(((window.__theoTestWs.getThreadsCache() || {})['d101-named'] || {}).messages || []).some((m) => m && m.questionsRequestId === 'direct-101-n2' && Array.isArray(m.questions) && m.questions.length > 0 && !m.questions.some((q) => q && q.answered))`,
+          'named: the PC\'s own copy of the reply is back'
+        );
+        await waitCond101(
+          `${dockShown101} && (document.querySelector('#chat-question-dock .q-dock-code')?.textContent || '').trim() === 'npm run smoke' && Boolean(document.querySelector('#chat-question-dock [data-q-submit]'))`,
+          'named: the other prompt is the panel\'s'
+        );
+        const afterNamed101 = await evalJs(`(() => ({
+          answeredKeys: Array.from(document.querySelectorAll('#chat-stream .vs-question-card.is-answered')).filter((c) => c.getClientRects().length > 0).map((c) => c.dataset.qCard || ''),
+          openN2: ${openCards101('#chat-stream', 'npm run smoke')}.filter((c) => /direct-101-n2/.test(c.key)).length,
+          n2Listed: (window.__theoTestWs.getState()?.approvals || []).some((a) => a.approvalId === 'direct-101-n2')
+        }))()`);
+        assert.deepStrictEqual(
+          afterNamed101,
+          { answeredKeys: ['q-chat-d101-named-direct-101-n2'], openN2: 0, n2Listed: false },
+          `#101 an answered named request's copy stays its answered card: ${JSON.stringify(afterNamed101)}`
+        );
+        assert.ok(await panelPick101(0), '#101 named session: Yes to the other prompt in the panel');
+        await waitCond101(`window.__theoLastQuarantinedCmd?.type === 'answerQuestion'`, 'named: second answer dispatched');
+        const cmdNamedOther101 = await sentCmd101();
+        assert.deepStrictEqual(
+          [cmdNamedOther101.approvalId, Boolean(cmdNamedOther101.isToolPermission)],
+          ['direct-101-n1', true],
+          `#101 the other prompt goes under its own id: ${JSON.stringify(cmdNamedOther101)}`
+        );
+
+        // 3e3. A reply whose messages merge on this device (a question of its own, then a copy naming a request) names no
+        //      request: the reply's own question is never swallowed into that request's card
+        await openSession101('d101-merge');
+        await waitCond101(`${openCards101('#chat-stream', qBranch101.question)}.length === 1`, 'merge: the reply\'s own question keeps a card');
+        const merge101 = (await evalJs(openCards101('#chat-stream', qBranch101.question)))[0];
+        assert.ok(!/direct-101-m2/.test(merge101.key) && merge101.blocked, `#101 a merged reply names no request: ${JSON.stringify(merge101)}`);
+
+        // 3f. The PC names a request this device does not list: its copy is no question of the reply's (no open card, no
+        //     panel). Before: the copy matched no listed request and was drawn as the reply's own, answerable question
+        await openSession101('d101-gone');
+        await waitCond101(`(document.getElementById('chat-stream')?.textContent || '').includes('Cleaning the dist folder.')`, 'gone: the reply is drawn');
+        await sleep101(300);
+        const gone101 = await evalJs(`(() => ({ cards: ${openCards101('#chat-stream', 'rm -rf dist')}.length, panel: ${dockShown101} }))()`);
+        assert.deepStrictEqual(gone101, { cards: 0, panel: false }, `#101 a named request not listed here draws no question: ${JSON.stringify(gone101)}`);
+
         // 4. Two prompts that ask the same words: the Inbox lists each one, with its own card
         await waitCond101(`Boolean(document.getElementById('ide-needs-you-row')) && !document.getElementById('ide-needs-you-row').hidden`, 'needs-you row');
         await evalJs(`(() => { document.getElementById('ide-needs-you-row').click(); return true; })()`);
         await waitCond101(`document.querySelectorAll('#ide-inbox-list [data-inbox-select]').length >= 3`, 'inbox lists every request');
         const inbox101 = await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).map((el) => el.dataset.inboxSelect).filter((k) => /^q:q-side-d101-(mix|reply|same|ask)-/.test(k)).sort()`);
+        // The reply session's own question is open once its command was answered (3b2: no stand-in "Yes" turn hides it)
         assert.deepStrictEqual(
           inbox101,
-          ['q:q-side-d101-mix-direct-101-run', 'q:q-side-d101-same-direct-101-s1', 'q:q-side-d101-same-direct-101-s2'],
+          ['q:q-side-d101-mix-direct-101-run', 'q:q-side-d101-reply-a101-r', 'q:q-side-d101-same-direct-101-s1', 'q:q-side-d101-same-direct-101-s2'],
           `#101 one Inbox item per waiting request: ${JSON.stringify(inbox101)}`
+        );
+        assert.strictEqual(
+          await evalJs(`Array.from(document.querySelectorAll('#ide-inbox-list [data-inbox-select]')).some((el) => /^q:q-side-d101-gone-/.test(el.dataset.inboxSelect || ''))`),
+          false,
+          '#101 the Inbox lists no question for a named request this device does not list'
         );
         await evalJs(`(() => { document.querySelector('#ide-inbox-list [data-inbox-select="q:q-side-d101-same-direct-101-s2"]')?.click(); return true; })()`);
         await waitCond101(`${openCards101('#ide-inbox-detail', 'npm run lint')}.some((c) => c.submit)`, 'inbox: second same-words prompt has its own card');

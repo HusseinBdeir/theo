@@ -1224,7 +1224,9 @@
     if (lastTurn && lastTurn.role === 'assistant') {
       const alreadySrvAns =
         Array.isArray(lastTurn.questions) && lastTurn.questions.some((q) => Boolean(q?.answered));
-      if (!alreadySrvAns) {
+      // A copy of a request the PC names (theo-hub remote.js `questionsRequestId`) that no longer waits here is that
+      // request's, never the reply's own question. `?.`: a page that paired this file with an older cached chat.js.
+      if (!alreadySrvAns && !S.turnNamedRequestId?.(lastTurn)) {
         // A question the reply asks names no request: the same card and send as the chat's.
         const one = metaFor({
           qList: S.resolveQuestionsForTurn(lastTurn, null).questions,
