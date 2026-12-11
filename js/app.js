@@ -2717,8 +2717,9 @@
     saveNotifLog(next);
     updateAppBadgeCount(true, checkedTags);
     if (opts.navigate && matchedItem) {
-      S.closeNotifModal();
+      S.closeNotifModal({ navigating: true });
       applyNotificationNav({ ...matchedItem, clicked: true });
+      S.settleNotifHistoryAfterNav?.();
     }
   }
 
@@ -3602,9 +3603,10 @@
     } catch {}
   }
 
-  function showToast(msg, navTarget = null) {
+  // opts.keep === false: shown but not kept in the notifications panel (a pairing code must not outlive its moment).
+  function showToast(msg, navTarget = null, opts = null) {
     // Every pop-up is kept in the notifications panel too (views.js keepToastInPanel), so one that went can be read.
-    S.keepToastInPanel?.(msg, navTarget);
+    S.keepToastInPanel?.(msg, navTarget, opts);
     const stack = $('toast-stack');
     if (!stack) return;
     const el = document.createElement('div');
@@ -5214,8 +5216,9 @@
         const popupNav = S.getNotifPopupNav?.(notifPopupRow.dataset.notifPopup);
         if (popupNav) {
           haptic(10);
-          S.closeNotifModal();
+          S.closeNotifModal({ navigating: true });
           applyNotificationNav({ ...popupNav, clicked: true });
+          S.settleNotifHistoryAfterNav?.();
         }
         return;
       }
@@ -5231,8 +5234,9 @@
         } else if (nAct === 'settings') {
           S.toggleNotifSettings?.();
         } else if (nAct === 'open-settings') {
-          S.closeNotifModal();
+          S.closeNotifModal({ navigating: true });
           switchTab('analytics');
+          S.settleNotifHistoryAfterNav?.();
           setTimeout(() => {
             $('push-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 60);

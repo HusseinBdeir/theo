@@ -5459,7 +5459,8 @@ html[data-theme="light"] .mobile-bottom-dock {
 
 /* Notifications panel: opens beside the bell, as VS Code's notification centre does (above the sidebar status bar's
    bell on a desktop, under the top bar's bell on a phone or tablet). placeNotifPanel (js/views.js) sets its place,
-   width and height; toasts keep off it (TOAST_FOOT_IDS). Alerts and the pop-ups this tab showed, unread first. */
+   width and height; toasts keep off it (placeToastStack treats it as in the way wherever it meets their column).
+   Alerts and the pop-ups this tab showed, unread first. */
 .notif-panel {
   position: fixed;
   z-index: 115;

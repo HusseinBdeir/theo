@@ -284,6 +284,65 @@ module.exports = {
       }
       await step108(`document.getElementById('notif-modal-close').click()`);
 
+      // 8a. Going somewhere from the panel keeps Back in the app: an alert's row (the chat is set before the tab
+      //     switch, so no entry of its own is pushed), a kept pop-up's Open, All push settings; each time Back returns
+      //     to Pulse, never out of the app (the page before it is manifest.json)
+      const nav8 = await evalJs(`(async () => {
+        const settle = () => new Promise((r) => setTimeout(r, 300));
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        const where = () => ({ view: view(), path: location.pathname, tab: history.state?.theoTab || '', overlay: history.state?.overlay || '' });
+        const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]');
+        log.unshift({ id: 'theo-done-n108-x', tag: 'theo-done-n108-unread', threadId: 'n108-unread', provider: 'claude', tab: 'chat', title: '✓ Live — Bell panel build', body: 'Shipped.', ts: Date.now(), checked: false });
+        localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log));
+        const out = {};
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        document.querySelector('#notif-modal-body [data-notif-open="theo-done-n108-x"]').click();
+        await settle();
+        out.alertOpened = where();
+        history.back();
+        await settle();
+        out.alertBack = where();
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        document.querySelector('#notif-modal-body .notif-item-row.is-nav')?.click();
+        await settle();
+        out.popupOpened = where();
+        history.back();
+        await settle();
+        out.popupBack = where();
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        document.getElementById('notif-panel-gear').click();
+        await settle();
+        document.querySelector('#notif-panel-settings [data-notif-act="open-settings"]').click();
+        await settle();
+        out.settingsOpened = where();
+        history.back();
+        await settle();
+        out.settingsBack = where();
+        return out;
+      })()`);
+      assert.deepStrictEqual(
+        {
+          alertOpened: nav8.alertOpened.view,
+          alertBack: [nav8.alertBack.view, nav8.alertBack.path],
+          popupBack: [nav8.popupBack.view, nav8.popupBack.path],
+          settingsOpened: nav8.settingsOpened.view,
+          settingsBack: [nav8.settingsBack.view, nav8.settingsBack.path],
+          noPanelEntryLeft: [nav8.alertOpened.overlay, nav8.popupOpened.overlay, nav8.settingsOpened.overlay]
+        },
+        {
+          alertOpened: 'chat',
+          alertBack: ['pulse', '/'],
+          popupBack: ['pulse', '/'],
+          settingsOpened: 'analytics',
+          settingsBack: ['pulse', '/'],
+          noPanelEntryLeft: ['', '', '']
+        },
+        `#108 going somewhere from the panel keeps Back in the app: ${JSON.stringify(nav8)}`
+      );
+
       // 8b. Tablet (820 px) and a phone in landscape (844 x 390): under the top bar's bell, 380 px wide, right edge on
       //     the bell's, inside the screen and above the bottom tabs; three toasts beside a short panel never reach it
       const toastsBeside108 = `(async () => {

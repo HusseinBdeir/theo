@@ -203,7 +203,9 @@
     return n ? { ...out } : null;
   }
 
-  function keepToastInPanel(msg, navTarget = null) {
+  // opts.keep === false: a pop-up that must not outlive its moment (a pairing code) is shown and not kept.
+  function keepToastInPanel(msg, navTarget = null, opts = null) {
+    if (opts && opts.keep === false) return;
     const text = String(msg ?? '').trim();
     if (!text) return;
     const list = loadToastHistory();
@@ -222,9 +224,23 @@
     if (isNotifPanelOpen()) renderNotifModal();
   }
 
+  // Clear all empties this tab's pop-ups and stamps the time in localStorage, so every other open tab leaves out its
+  // own pop-ups from before it too (the alert log they were hidden behind is shared and was just emptied).
+  const NOTIF_CLEARED_AT_KEY = 'theo_notif_cleared_at_v1';
   function clearToastHistory() {
     toastHistory = [];
     saveToastHistory();
+    try {
+      localStorage.setItem(NOTIF_CLEARED_AT_KEY, String(Date.now()));
+    } catch {}
+  }
+
+  function notifClearedAt() {
+    try {
+      return Number(localStorage.getItem(NOTIF_CLEARED_AT_KEY)) || 0;
+    } catch {
+      return 0;
+    }
   }
 
   function getNotifPopupNav(id) {
@@ -365,13 +381,15 @@
 
   // opts.outside: closed by a press elsewhere, which takes the focus itself. Any other close with the focus inside
   // the panel (Escape, the close button) hands it back to the bell that opened it. opts.fromBack: closed by Back,
-  // which has already left the panel's history entry.
+  // which has already left the panel's history entry. opts.navigating: closed to go somewhere (a row, a pop-up's
+  // Open, All push settings): no step back (it would land after the navigation and undo its place in history) and
+  // no focus back to the bell; settleNotifHistoryAfterNav then turns the panel's entry into the new place's.
   function closeNotifModal(opts = {}) {
     const modal = S.$('notif-modal');
     if (modal && !modal.hidden) {
       const hadFocus = modal.contains(document.activeElement);
       modal.hidden = true;
-      if (!opts.fromBack) {
+      if (!opts.fromBack && !opts.navigating) {
         try {
           if (history.state && history.state.overlay === 'notif-modal') {
             notifHistoryStepPending = true;
@@ -379,7 +397,7 @@
           }
         } catch {}
       }
-      if (hadFocus && !opts.outside) {
+      if (hadFocus && !opts.outside && !opts.navigating) {
         const back = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
         try {
           back?.focus({ preventScroll: true });
@@ -388,6 +406,17 @@
     }
     notifAnchorEl = null;
     syncNotifBellsExpanded(false);
+  }
+
+  // After a navigating close: when the navigation pushed no entry of its own (the tab did not change, or it was set
+  // before switchTab ran), the panel's entry is still the current one; it becomes the new place's, so Back goes to
+  // where the panel was opened, never out of the app.
+  function settleNotifHistoryAfterNav() {
+    try {
+      if (history.state && history.state.overlay === 'notif-modal') {
+        history.replaceState({ theoTab: S.prefs.activeTab || 'pulse', overlay: '' }, '');
+      }
+    } catch {}
   }
 
   const NOTIF_ICON_CHECK =
@@ -438,7 +467,17 @@
     const checkAllBtn = S.$('notif-panel-check-all');
     if (checkAllBtn) checkAllBtn.hidden = !(uncheckedCount > 0 || badgeCount > 0);
     const clearAllBtn = S.$('notif-panel-clear-all');
-    if (clearAllBtn) clearAllBtn.hidden = items.length === 0 && popups.length === 0 && badgeCount <= 0;
+    const clearedAt = notifClearedAt();
+    const livePopups = popups.filter((p) => Number(p.ts) > clearedAt);
+    if (clearAllBtn) clearAllBtn.hidden = items.length === 0 && livePopups.length === 0 && badgeCount <= 0;
+    // A head button that hid while it had the focus (Clear all, Mark all read) hands it to the panel, so Escape and
+    // Tab still work from there.
+    const ae = document.activeElement;
+    if (ae && ae.hidden && panel.contains(ae) && !panel.hidden) {
+      try {
+        panel.focus({ preventScroll: true });
+      } catch {}
+    }
     const gearBtn = S.$('notif-panel-gear');
     if (gearBtn) gearBtn.setAttribute('aria-expanded', notifSettingsOpen ? 'true' : 'false');
 
@@ -463,13 +502,28 @@
     }
 
     // Unread alerts first (newest first), then read alerts and pop-ups by time. A pop-up whose own alert is listed
-    // is that alert's echo and is left out.
+    // is that alert's echo and is left out, and so is one from before a Clear all made in any tab.
     const shownAlerts = items.slice(0, 40);
     const listedIds = new Set(shownAlerts.map((it) => String(it.id || '')).filter(Boolean));
+    // A turn end's pop-up whose session has a listed alert of its own from that turn or later (the turn-end alert
+    // replaced by the session's unread alert) is the same news twice.
+    const newestSessionAlertAt = new Map();
+    for (const it of shownAlerts) {
+      const sid = String(it.threadId || '');
+      if (!sid || String(it.tag || '').startsWith('theo-app-')) continue;
+      newestSessionAlertAt.set(sid, Math.max(newestSessionAlertAt.get(sid) || 0, Number(it.ts) || 0));
+    }
+    const isTurnEndEcho = (p) =>
+      Boolean(
+        p.nav &&
+          String(p.nav.tag || '').startsWith('theo-done-') &&
+          p.nav.threadId &&
+          (newestSessionAlertAt.get(String(p.nav.threadId)) || 0) >= Number(p.ts) - 120000
+      );
     const entries = [
       ...shownAlerts.map((it) => ({ kind: 'alert', ts: Number(it.ts) || 0, unread: !it.checked, it })),
-      ...popups
-        .filter((p) => !(p.nav && typeof p.nav === 'object' && p.nav.id && listedIds.has(String(p.nav.id))))
+      ...livePopups
+        .filter((p) => !(p.nav && typeof p.nav === 'object' && p.nav.id && listedIds.has(String(p.nav.id))) && !isTurnEndEcho(p))
         .map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
     ]
       .sort((a, b) => Number(b.unread) - Number(a.unread) || b.ts - a.ts)
@@ -481,7 +535,7 @@
         const hasNav = Boolean(p.nav && typeof p.nav === 'object');
         const times = Number(p.n) > 1 ? ` · ${Number(p.n)} times` : '';
         return `
-          <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-notif-popup="${S.esc(p.id)}"${hasNav ? ' tabindex="0" role="button"' : ''}>
+          <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-dp-key="p:${S.esc(p.id)}" data-notif-popup="${S.esc(p.id)}"${hasNav ? ' tabindex="0" role="button"' : ''}>
             <span class="notif-item-dot" aria-hidden="true"></span>
             <div class="notif-item-body">
               <div class="notif-item-text">${S.esc(p.text)}</div>
@@ -492,7 +546,7 @@
       const it = e.it;
       const key = S.esc(it.id || it.tag);
       return `
-          <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${key}" tabindex="0">
+          <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-dp-key="a:${key}" data-notif-open="${key}" tabindex="0">
             <span class="notif-item-dot" ${it.checked ? 'aria-hidden="true"' : 'role="img" aria-label="Unread"'}></span>
             <div class="notif-item-body">
               <div class="notif-item-title">${S.esc(String(it.title || 'THEO Notification').replace(/^●\s*/, ''))}</div>
@@ -507,12 +561,13 @@
           </div>`;
     };
 
-    S.domPatch.setHtml(
-      bodyEl,
+    // Rows are keyed and a redraw waits while a press is held in the list: a new alert arriving mid-press would
+    // otherwise move another entry under the pressed node, and the click would open or mark that one.
+    const bodyHtml =
       entries.length === 0
         ? '<div class="notif-panel-empty">No notifications</div>'
-        : `<div class="notif-inbox-list">${entries.map(rowHtml).join('')}</div>`
-    );
+        : `<div class="notif-inbox-list">${entries.map(rowHtml).join('')}</div>`;
+    S.domPatch.runWhenPointerFree(bodyEl, 'notif-panel-body', () => S.domPatch.setHtml(bodyEl, bodyHtml));
   }
 
   function renderPwaReadyPulseCardHtml() {
@@ -5632,6 +5687,7 @@
     clearToastHistory,
     getNotifPopupNav,
     consumeNotifHistoryStep,
+    settleNotifHistoryAfterNav,
     placeToastStack,
     runToastPlacement,
     positionSessFilterPopover,

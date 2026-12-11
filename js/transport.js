@@ -7563,7 +7563,7 @@
           S.renderAnalyticsView();
           renderConnModal();
           if (!silentToast) {
-            S.showToast(`🔢 6-Digit Phone Code: ${activeGeneratedPairCode.formatted} (valid 10m)`);
+            S.showToast(`🔢 6-Digit Phone Code: ${activeGeneratedPairCode.formatted} (valid 10m)`, null, { keep: false });
           }
           return activeGeneratedPairCode;
         }
@@ -7609,7 +7609,7 @@
       S.renderAnalyticsView();
       renderConnModal();
       if (!silentToast) {
-        S.showToast(`🔢 6-Digit Phone Code: ${activeGeneratedPairCode.formatted} (valid 10m)`);
+        S.showToast(`🔢 6-Digit Phone Code: ${activeGeneratedPairCode.formatted} (valid 10m)`, null, { keep: false });
       }
       return activeGeneratedPairCode;
     } catch {
