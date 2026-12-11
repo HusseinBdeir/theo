@@ -39978,6 +39978,30 @@ async function main() {
         await waitCond104(`(document.getElementById('composer-input')?.value || '').includes('11 Cosmetic batches')`, 'request renewed');
         assert.strictEqual(await box104(), request104('Cosmetic', 'cosmetic', 11, day104), '#104 a tap after the counts move replaces the request, one copy');
         await sync104(state104(tiers104()));
+        // Red-team round 2: a tap from Pulse with the request still open brings the chat to the front.
+        await evalJs(`(() => { window.__theoTestWs.applyNotificationNav({ tab: 'pulse', clicked: true }); return true; })()`);
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse'`, 'on Pulse with the request open');
+        await openPop104();
+        await waitCond104(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('10 in shadow')`, 'counts back');
+        await clickYes104('cosmetic');
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat' && (document.getElementById('composer-input')?.value || '') === ${JSON.stringify(cosmetic104)}`, 'a tap from Pulse shows the request');
+        assert.strictEqual((await prefs104()).selectedThreadId, '__new__', '#104 the same draft, now in front');
+        // An edited request is the owner's text: kept through a tap and a push tap, with a toast.
+        const edited104 = cosmetic104.replace('before you fill it in.', 'before you fill it in. The drill reached my phone on 12-10.');
+        await typeNew104(edited104);
+        await clearToasts104();
+        await clickYes104('cosmetic');
+        await waitCond104(toastSeen104('Your Cosmetic yes draft is kept as it is. Send it, or clear it for fresh words.'), 'edited request kept (button)');
+        assert.strictEqual(await box104(), edited104, '#104 an edited request is never replaced');
+        await clearToasts104();
+        await tap104(Date.now());
+        await waitCond104(toastSeen104('Your Cosmetic yes draft is kept as it is.'), 'edited request kept (push)');
+        assert.strictEqual((await stored104())?.text, edited104, '#104 a push tap keeps the edited request too');
+        await evalJs(`(() => { document.querySelector('[data-quick-new="claude"]')?.click(); return true; })()`);
+        await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(edited104)}`, 'back in the edited draft');
+        await typeNew104('');
+        await clickYes104('cosmetic');
+        await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(cosmetic104)}`, 'cleared draft takes the request again');
         await typeNew104('My own note on the tier.');
         const linkBefore104 = await prefs104();
         await clearToasts104();
@@ -40036,6 +40060,17 @@ async function main() {
         assert.ok(hidden104.selectedThreadId === 'r104-a' && hidden104.activeTab === 'chat', `#104 a hidden window writes no draft: ${JSON.stringify(hidden104)}`);
         await evalJs(`(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); return true; })()`);
         await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the Cosmetic') && JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '__new__'`, 'in view: the draft opens');
+        // A tap another window already took (its shared mark) does nothing here when this window comes into view.
+        await typeNew104('');
+        await openRow104();
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === 'r104-a'`, 'back on a session (1d)');
+        const t2 = Date.now();
+        await evalJs(`((ts) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); return true; })(${t2})`);
+        await tap104(t2);
+        await evalJs(`((ts) => { localStorage.setItem('theo_tier_yes_tap_taken_v1', 'cosmetic|' + ts); delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); return true; })(${t2})`);
+        await new Promise((r) => setTimeout(r, 600));
+        const taken104 = await prefs104();
+        assert.ok(taken104.selectedThreadId === 'r104-a' && taken104.activeTab === 'chat', `#104 a tap another window took does nothing here: ${JSON.stringify(taken104)}`);
 
         // 5. An unclicked push (the app resumed after it came) only shows Pulse: no draft.
         await typeNew104('');
@@ -40207,7 +40242,7 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-phone-draft.png'), Buffer.from(shot.data, 'base64'));
         }
         assert.ok(!apiHits104.some((p) => p === '/api/send'), `#104 nothing sent at all: ${JSON.stringify(apiHits104)}`);
-        console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (report re-run with ISABI_TIERS unset, ready and the same tiers live), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it; the owner\'s draft, another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
+        console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (report re-run with ISABI_TIERS unset, ready and the same tiers live), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it, a tap from Pulse brings it to the front; the owner\'s draft, an edited request, another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view and never on a tap another window took; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
       } finally {
         srv.mockStatePayload = prevState104;
         srv.mockRequestLog = null;

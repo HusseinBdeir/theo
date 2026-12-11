@@ -702,12 +702,30 @@
     };
   }
 
+  // The exact requests this tab wrote into the new-session box (newest last, a few kept): only one of these, unedited,
+  // may ever be replaced (red-team round 2: an owner's edit to a request is the owner's text).
+  const TIER_YES_FILLS_KEY = 'theo_tier_yes_fills_v1';
+  function readTierYesFills() {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(TIER_YES_FILLS_KEY) || '[]');
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(-6) : [];
+    } catch {
+      return [];
+    }
+  }
+  function noteTierYesFill(text) {
+    const t = String(text || '').trim();
+    try {
+      sessionStorage.setItem(TIER_YES_FILLS_KEY, JSON.stringify([...readTierYesFills().filter((x) => x !== t), t].slice(-6)));
+    } catch {}
+  }
+
   // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. Returns true when
-  // the request is in the box; false, with nothing changed, when the card on the state this page holds does not offer
-  // that tier's yes; 'kept', with nothing changed and a toast, when the new-session draft holds anything but this
-  // tier's own request. That draft is never touched (red-team 2026-12-11): its text, files, parent link, group, model
-  // and a phase handoff still loading all stay as they are, and two tiers never share one draft. This tier's own request
-  // (an earlier tap) is replaced with today's words, so a later tap never adds a second copy.
+  // the request is in the box and on screen; false, with nothing changed, when the card on the state this page holds
+  // does not offer that tier's yes; 'kept', with nothing changed and a toast, when the new-session draft holds anything
+  // but an unedited request this tab wrote for this tier. Such a draft is never touched (red-team 2026-12-11): its
+  // text (an edited request too), files, parent link, group, model and a phase handoff still loading all stay, and two
+  // tiers never share one draft. An unedited request of this tier's is replaced with today's words (one copy).
   function startTierYesSession(key) {
     if (S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
     const offer = (buildReleaseTiersView(S.appState?.releaseQueue)?.yes || []).find((o) => o.key === String(key || ''));
@@ -716,27 +734,44 @@
     if (!draft) return false;
     const draftText = String(draft.text || '').trim();
     const draftTier = tierYesRequestName(draftText);
-    if (Number(draft.atts) > 0 || (draftText && draftTier !== offer.name)) {
+    const ownFill = Boolean(draftText && draftTier === offer.name && readTierYesFills().includes(draftText));
+    if (Number(draft.atts) > 0 || (draftText && !ownFill)) {
       S.showToast?.(
-        draftTier
-          ? `Your new-session draft holds the ${draftTier} yes. Send or clear it first: one tier at a time.`
-          : 'Your new-session draft is kept as it is. Send or clear it, then Say yes.'
+        draftTier === offer.name
+          ? `Your ${draftTier} yes draft is kept as it is. Send it, or clear it for fresh words.`
+          : draftTier
+            ? `Your new-session draft holds the ${draftTier} yes. Send or clear it first: one tier at a time.`
+            : 'Your new-session draft is kept as it is. Send or clear it, then Say yes.'
       );
       return 'kept';
     }
     S.closeFloatingUiMenus?.();
     S.closeStatusPopovers?.();
     S.deactivateInbox?.();
-    // An empty draft: a new session with no parent (the switch is its own work) on the provider's default model. This
-    // tier's own request already open in the box keeps the provider and model the owner may have picked for it.
-    if (!(draftTier && S.isNewSessionMode?.())) {
+    if (S.isNewSessionMode?.()) {
+      // The new-session draft is open (empty, or this tab's unedited request): the request goes into it as the owner
+      // set it up (provider, model, link), and the chat comes to the front, wherever the owner was.
+      if (S.prefs.activeTab !== 'chat') {
+        S.prefs.activeTab = 'chat';
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.switchTab('chat');
+        S.renderChatView?.(false);
+      }
+    } else if (ownFill) {
+      // This tab's unedited request, seen from another session: opened as it was saved (link and model kept).
+      const savedProv = S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || S.prefs.newDraftTabProv || '';
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.hasSignedInProviderRemote?.('claude') ? 'antigravity' : 'claude');
+    } else {
+      // An empty draft not open anywhere: a new session with no parent (the switch is its own work), default model.
       S.enterNewSessionMode(S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
     }
     const box = S.$('composer-input');
     if (!box) return false;
+    const text = buildTierYesPrompt(offer);
     box.value = '';
-    const inp = S.insertComposerPrefill?.(buildTierYesPrompt(offer));
+    const inp = S.insertComposerPrefill?.(text);
     if (!inp) return false;
+    noteTierYesFill(text);
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     S.flushComposerDraftSave?.();
     return true;
@@ -745,12 +780,14 @@
   // A tap on a tier's ready push ("Cosmetic ready for your yes", tag isabi-tier-ready-<tier>) is that tier's Say yes
   // (js/app.js applyNotificationNav, clicked navs only). The service worker posts one tap to every THEO window up to 4
   // times and keeps it for a cold start: one tap opens one draft, a repeat within 5 s is the same tap (the same list
-  // item tapped again later is a new one). A window the owner is not looking at acts only if it comes into view within
-  // 8 s (a phone app the tap brought back), so another tab never writes the shared draft. A tier this page's state does
-  // not offer opens the card; a cold start reads its cached state, so a fresh state that offers it within 15 s opens the
-  // draft then, unless the owner moved on (another tab or session, a key or pointer press, a focused field).
+  // item tapped again later is a new one). A window the owner is not looking at acts only once it comes into view: a
+  // tap another window already took (a shared mark) does nothing there; within 20 s (a phone app the tap brought back,
+  // through a passcode) it is the yes; later it only opens the card. A tier this page's state does not offer opens the
+  // card; a cold start reads its cached state, so a fresh state that offers it within 15 s opens the draft then,
+  // unless the owner moved on (another tab or session, a key or pointer press, a focused field).
   const TIER_YES_REPEAT_MS = 5000;
-  const TIER_YES_HIDDEN_MS = 8000;
+  const TIER_YES_HIDDEN_MS = 20000;
+  const TIER_YES_TAKEN_KEY = 'theo_tier_yes_tap_taken_v1';
   let lastTierYesTap = { key: '', at: 0 };
   let tierYesHiddenTap = null;
   let tierYesVisibleBound = false;
@@ -769,17 +806,26 @@
     return Boolean(navKey && navKey === lastTierYesTap.key && nowMs - lastTierYesTap.at < TIER_YES_REPEAT_MS);
   }
 
-  function runTierYesTap(key, navKey) {
-    lastTierYesTap = { key: navKey, at: Date.now() };
-    tierYesHiddenTap = null;
-    cancelTierYesPushWait();
-    const res = startTierYesSession(key);
-    if (res === true) return;
+  function openTierCardFromTap() {
     S.pulseTiersCardOpen = true;
     S.prefs.activeTab = 'pulse';
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.switchTab('pulse');
     S.renderAll();
+  }
+
+  function runTierYesTap(key, navKey) {
+    lastTierYesTap = { key: navKey, at: Date.now() };
+    tierYesHiddenTap = null;
+    if (navKey) {
+      try {
+        localStorage.setItem(TIER_YES_TAKEN_KEY, navKey);
+      } catch {}
+    }
+    cancelTierYesPushWait();
+    const res = startTierYesSession(key);
+    if (res === true) return;
+    openTierCardFromTap();
     if (res === 'kept') return;
     const sel = String(S.prefs.selectedThreadId || '');
     const until = Date.now() + TIER_YES_PUSH_WAIT_MS;
@@ -812,7 +858,17 @@
     if (!p || document.visibilityState !== 'visible') return;
     tierYesHiddenTap = null;
     const now = Date.now();
-    if (now > p.until || isTierYesRepeat(p.navKey, now)) return;
+    if (isTierYesRepeat(p.navKey, now)) return;
+    let taken = '';
+    try {
+      taken = localStorage.getItem(TIER_YES_TAKEN_KEY) || '';
+    } catch {}
+    if (p.navKey && taken === p.navKey) return;
+    if (now > p.until) {
+      lastTierYesTap = { key: p.navKey, at: now };
+      openTierCardFromTap();
+      return;
+    }
     runTierYesTap(p.key, p.navKey);
   }
 
