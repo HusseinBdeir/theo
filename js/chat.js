@@ -14594,6 +14594,9 @@
     if (!h) return '';
     const inFlight = !h.mode && Date.now() - h.at < GROUPING_HELD_LIVE_MS;
     if (S.threadsCache?.[h.draftId] && (inFlight || S.pendingNewSessionBind?.draftThreadId === h.draftId)) return 'live';
+    // Bound early by the PC's run list (js/sidebar.js reconcilePendingNewSessionBind) while the send still waits for
+    // its answer: the draft's cache has moved to the real id, and the start is still this page's live one.
+    if (inFlight && S.realIdBoundFromDraft?.(h.draftId)) return 'live';
     if (isWaitingGroupingMode(h.mode) && h.cmdId && Date.now() - h.at < GROUPING_SENT_SHOW_MS) return 'sent';
     return '';
   }
@@ -14946,7 +14949,7 @@
     const e = loadGroupingStarts().get(startKey) || null;
     if (heldHit && (!e || heldHit.h.at > e.at)) {
       return groupingHeldState(heldHit.h) === 'live'
-        ? { state: 'started', threadId: heldHit.h.draftId, provider: heldHit.provider || '' }
+        ? { state: 'started', threadId: S.realIdBoundFromDraft?.(heldHit.h.draftId) || heldHit.h.draftId, provider: heldHit.provider || '' }
         : { state: 'sent' };
     }
     if (!e) return null;

@@ -4870,11 +4870,16 @@
   }
   // A send that failed after its draft was already bound to a real id (a PC lists a run the moment it starts, and the
   // run can still die before its first message): the real id goes the way the draft does. Returns that id, or ''.
-  function undoDraftBind(draftId) {
+  // The real id a draft was bound to on this page, or ''.
+  function realIdBoundFromDraft(draftId) {
     const d = String(draftId || '').trim();
     if (!d) return '';
     let realId = '';
     for (const [rid, did] of draftAliasByRealId) if (did === d) realId = rid;
+    return realId;
+  }
+  function undoDraftBind(draftId) {
+    const realId = realIdBoundFromDraft(draftId);
     if (!realId) return '';
     draftAliasByRealId.delete(realId);
     rowPlacedAtOnceUntil.delete(realId);
@@ -8560,6 +8565,7 @@
     openSessionContextMenu,
     organizeSectionRowsOneLevel,
     pendingRowOverrides,
+    realIdBoundFromDraft,
     reconcilePendingNewSessionBind,
     undoDraftBind,
     removeEditorTabIds,
