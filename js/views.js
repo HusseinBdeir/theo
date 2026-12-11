@@ -722,10 +722,11 @@
 
   // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. Returns true when
   // the request is in the box and on screen; false, with nothing changed, when the card on the state this page holds
-  // does not offer that tier's yes; 'kept', with nothing changed and a toast, when the new-session draft holds anything
-  // but an unedited request this tab wrote for this tier. Such a draft is never touched (red-team 2026-12-11): its
-  // text (an edited request too), files, parent link, group, model and a phase handoff still loading all stay, and two
-  // tiers never share one draft. An unedited request of this tier's is replaced with today's words (one copy).
+  // does not offer that tier's yes; 'shown', with a toast, when the draft is this tier's request edited (or written in
+  // another tab): brought to the front unchanged; 'kept', with nothing changed and a toast, when the new-session draft
+  // holds anything else. Such a draft is never touched (red-team 2026-12-11): its text, files, parent link, group,
+  // model and a phase handoff still loading all stay, and two tiers never share one draft. An unedited request this
+  // tab wrote for this tier is replaced with today's words (one copy).
   function startTierYesSession(key) {
     if (S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
     const offer = (buildReleaseTiersView(S.appState?.releaseQueue)?.yes || []).find((o) => o.key === String(key || ''));
@@ -735,34 +736,48 @@
     const draftText = String(draft.text || '').trim();
     const draftTier = tierYesRequestName(draftText);
     const ownFill = Boolean(draftText && draftTier === offer.name && readTierYesFills().includes(draftText));
+    // The new-session draft brought to the front exactly as it is: open already (the chat comes forward), or opened as
+    // it was saved (its provider, link and model restored, nothing filled).
+    const bringDraftForward = () => {
+      S.closeFloatingUiMenus?.();
+      S.closeStatusPopovers?.();
+      S.deactivateInbox?.();
+      if (S.isNewSessionMode?.()) {
+        if (S.prefs.activeTab !== 'chat') {
+          S.prefs.activeTab = 'chat';
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+          S.switchTab('chat');
+          S.renderChatView?.(false);
+        }
+        return;
+      }
+      const savedProv = S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || S.prefs.newDraftTabProv || '';
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.hasSignedInProviderRemote?.('claude') ? 'antigravity' : 'claude');
+    };
     if (Number(draft.atts) > 0 || (draftText && !ownFill)) {
+      const sameTier = draftTier === offer.name && !(Number(draft.atts) > 0);
       S.showToast?.(
-        draftTier === offer.name
+        sameTier
           ? `Your ${draftTier} yes draft is kept as it is. Send it, or clear it for fresh words.`
           : draftTier
             ? `Your new-session draft holds the ${draftTier} yes. Send or clear it first: one tier at a time.`
             : 'Your new-session draft is kept as it is. Send or clear it, then Say yes.'
       );
-      return 'kept';
+      if (!sameTier) return 'kept';
+      // This tier's own request, edited or written in another tab: the yes the owner asked for, shown, never refilled
+      // (red-team round 3).
+      bringDraftForward();
+      return 'shown';
     }
-    S.closeFloatingUiMenus?.();
-    S.closeStatusPopovers?.();
-    S.deactivateInbox?.();
-    if (S.isNewSessionMode?.()) {
-      // The new-session draft is open (empty, or this tab's unedited request): the request goes into it as the owner
-      // set it up (provider, model, link), and the chat comes to the front, wherever the owner was.
-      if (S.prefs.activeTab !== 'chat') {
-        S.prefs.activeTab = 'chat';
-        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-        S.switchTab('chat');
-        S.renderChatView?.(false);
-      }
-    } else if (ownFill) {
-      // This tab's unedited request, seen from another session: opened as it was saved (link and model kept).
-      const savedProv = S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || S.prefs.newDraftTabProv || '';
-      S.enterNewSessionMode(/*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.hasSignedInProviderRemote?.('claude') ? 'antigravity' : 'claude');
+    if (S.isNewSessionMode?.() || ownFill) {
+      // The new-session draft is open (empty, or this tab's unedited request; the request goes in as the owner set it
+      // up: provider, model, link), or this tab's unedited request is saved (reopened with its link and model).
+      bringDraftForward();
     } else {
       // An empty draft not open anywhere: a new session with no parent (the switch is its own work), default model.
+      S.closeFloatingUiMenus?.();
+      S.closeStatusPopovers?.();
+      S.deactivateInbox?.();
       S.enterNewSessionMode(S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
     }
     const box = S.$('composer-input');
@@ -824,7 +839,7 @@
     }
     cancelTierYesPushWait();
     const res = startTierYesSession(key);
-    if (res === true) return;
+    if (res === true || res === 'shown') return;
     openTierCardFromTap();
     if (res === 'kept') return;
     const sel = String(S.prefs.selectedThreadId || '');
@@ -839,8 +854,7 @@
         cancelTierYesPushWait();
         return;
       }
-      const r = startTierYesSession(key);
-      if (r === true || r === 'kept') {
+      if (startTierYesSession(key)) {
         cancelTierYesPushWait();
         return;
       }

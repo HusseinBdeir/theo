@@ -39993,12 +39993,14 @@ async function main() {
         await clickYes104('cosmetic');
         await waitCond104(toastSeen104('Your Cosmetic yes draft is kept as it is. Send it, or clear it for fresh words.'), 'edited request kept (button)');
         assert.strictEqual(await box104(), edited104, '#104 an edited request is never replaced');
+        // Red-team round 3: a push tap from Pulse shows that edited request, unchanged, rather than the card.
+        await evalJs(`(() => { window.__theoTestWs.applyNotificationNav({ tab: 'pulse', clicked: true }); return true; })()`);
+        await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse'`, 'on Pulse with the edited request');
         await clearToasts104();
         await tap104(Date.now());
-        await waitCond104(toastSeen104('Your Cosmetic yes draft is kept as it is.'), 'edited request kept (push)');
+        await waitCond104(`${toastSeen104('Your Cosmetic yes draft is kept as it is.')} && JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat'`, 'edited request shown (push)');
+        await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(edited104)}`, 'the edited draft in front');
         assert.strictEqual((await stored104())?.text, edited104, '#104 a push tap keeps the edited request too');
-        await evalJs(`(() => { document.querySelector('[data-quick-new="claude"]')?.click(); return true; })()`);
-        await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(edited104)}`, 'back in the edited draft');
         await typeNew104('');
         await clickYes104('cosmetic');
         await waitCond104(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(cosmetic104)}`, 'cleared draft takes the request again');
@@ -40242,16 +40244,17 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-phone-draft.png'), Buffer.from(shot.data, 'base64'));
         }
         assert.ok(!apiHits104.some((p) => p === '/api/send'), `#104 nothing sent at all: ${JSON.stringify(apiHits104)}`);
-        console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (report re-run with ISABI_TIERS unset, ready and the same tiers live), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it, a tap from Pulse brings it to the front; the owner\'s draft, an edited request, another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view and never on a tap another window took; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
+        console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (report re-run with ISABI_TIERS unset, ready and the same tiers live), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it, a tap from Pulse brings it to the front; the owner\'s draft, an edited request (brought to the front as it is), another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view and never on a tap another window took; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
       } finally {
         srv.mockStatePayload = prevState104;
         srv.mockRequestLog = null;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
-          try { sessionStorage.removeItem('theo_pinned_nav_v1'); sessionStorage.removeItem('__theo_test_keep_drafts'); } catch {}
+          try { sessionStorage.removeItem('theo_pinned_nav_v1'); sessionStorage.removeItem('__theo_test_keep_drafts'); sessionStorage.removeItem('theo_tier_yes_fills_v1'); } catch {}
           localStorage.removeItem('theo_remote_prefs_v1');
           localStorage.removeItem('theo_remote_cache_v3');
           localStorage.removeItem('theo_composer_drafts_v1');
+          localStorage.removeItem('theo_tier_yes_tap_taken_v1');
           return true;
         })()`).catch(() => {});
       }
