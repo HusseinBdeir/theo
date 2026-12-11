@@ -39705,7 +39705,7 @@ async function main() {
         assert.ok(/Cosmetic held back/.test(held98.tip) && /1 miss/.test(held98.tip) && /drill owed/.test(held98.tip), `#98 held back tip: ${held98.tip}`);
         assert.ok(held98.rows.some((r) => r.badge === 'Miss' && /^verify_y\.mjs · (pc-b98|another PC)$/.test(r.sub)), `#98 the other PC's miss row: ${JSON.stringify(held98.rows)}`);
         const drillRow98 = held98.rows.find((r) => r.title === 'Phone notice drill');
-        assert.ok(drillRow98 && drillRow98.badge === 'Owed' && /^Done on (pc-b98|another PC); .+ counts only a drill run on its own PC$/.test(drillRow98.sub), `#98 the drill stays the chosen report's: ${JSON.stringify(drillRow98)}`);
+        assert.ok(drillRow98 && drillRow98.badge === 'Owed' && /^Done on (pc-b98|another PC); .+ has not counted it yet$/.test(drillRow98.sub), `#98 the drill stays the chosen report's: ${JSON.stringify(drillRow98)}`);
         // Both leave the tiers (their copies without them): the steps below see this PC's report alone.
         await ingest98('pc-a98', null);
         await ingest98('pc-b98', null);
@@ -39765,6 +39765,53 @@ async function main() {
         assert.strictEqual(fl98.injected, false, `#98 a PC name is text: ${JSON.stringify(fl98)}`);
         await sync98(state98({ ...quiet98, held: { kind: 'room' } }));
         await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'a count not checked with nothing near ready is no news');
+
+        // 2e. Red-team round 1: a PC whose newest drill no phone took, while another PC's drill counts, gets its own
+        //     amber row and is news; a tier held for the fleet count that also has a miss on another PC stays red
+        //     (never "reads ready again by itself").
+        const heldState98 = tiers98({
+          tiers: [
+            { key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0 },
+            { key: 'local', name: 'One industry', shadow: 1, misses: 0 },
+            { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }
+          ],
+          switchSetting: undefined,
+          held: { kind: 'unsent', pc: 'pc-b98', n: 1 },
+          heldReady: ['cosmetic'],
+          drill: { ok: 1, devices: 2, sentAt: now98 - 20 * 3600 * 1000, own: false, pc: 'pc-b98' },
+          drillFailedOn: [{ pc: 'Theo<b>x</b>', at: now98 - 2 * 3600 * 1000 }]
+        });
+        await sync98(state98(heldState98));
+        await waitCond98(`(document.getElementById('ide-status-release')?.dataset.microTip || '').includes('drill not received on Theo')`, 'a failed drill on one PC');
+        await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release')?.click(); return true; })()`);
+        await waitCond98(`[...document.querySelectorAll('#ide-sidebar-release .ide-bg-title')].some((e) => e.textContent.trim().startsWith('Drill on '))`, 'drill-on row');
+        const readRows98 = `(() => {
+          const body = document.getElementById('ide-sidebar-release');
+          const b = document.getElementById('ide-status-release');
+          return { rows: [...body.querySelectorAll('.ide-rl-tier-row')].map((r) => ({ cls: r.className, badge: (r.querySelector('.ide-rl-pos')?.textContent || '').trim(), title: (r.querySelector('.ide-bg-title')?.textContent || '').trim(), sub: (r.querySelector('.ide-bg-sub')?.textContent || '').trim() })),
+            cnt: (b.querySelector('.ide-status-cnt')?.textContent || '').trim(), tip: b.dataset.microTip || '', attention: b.classList.contains('is-attention'), injected: Boolean(body.querySelector('.ide-rl-tier-row b, img, script')) };
+        })()`;
+        const df98 = await evalJs(readRows98);
+        const dfRow98 = df98.rows.find((r) => r.title.startsWith('Drill on '));
+        assert.ok(dfRow98 && dfRow98.title === 'Drill on Theo<b>x</b>' && dfRow98.badge === 'Again' && /\bis-left is-amber\b/.test(dfRow98.cls) && dfRow98.sub === "No phone took Theo<b>x</b>'s newest drill", `#98 a failed drill on one PC: ${JSON.stringify(df98.rows)}`);
+        assert.ok(df98.rows.find((r) => r.title === 'Phone notice drill')?.badge === 'Done' && df98.attention && df98.cnt === '2' && !df98.injected, `#98 failed drill item: ${JSON.stringify(df98)}`);
+        // The same held tier with a miss on another PC (two hosts through the real fleet merge, as in 2b).
+        await ingest98('pc-a98', heldState98);
+        await ingest98('pc-b98', {
+          v: 1, asOf: now98 - 3600 * 1000, evidence: 2, batches: 2, shared: 1,
+          tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 1, misses: 1 }],
+          missCount: 1,
+          misses: [{ at: now98 - 3600 * 1000, version: '19.6.582', tier: 'cosmetic', gate: 'isabi-app/build/verify_w.mjs' }]
+        });
+        await waitCond98(`[...document.querySelectorAll('#ide-sidebar-release .ide-rl-tier-row')].some((r) => (r.querySelector('.ide-bg-title')?.textContent || '').trim() === 'Cosmetic' && r.classList.contains('is-left'))`, 'held tier with a miss elsewhere stays red');
+        const hm98 = await evalJs(readRows98);
+        const cosHm98 = hm98.rows.find((r) => r.title === 'Cosmetic');
+        assert.ok(cosHm98 && cosHm98.badge === '10/10' && /\bis-left\b/.test(cosHm98.cls) && !/\bis-stale\b/.test(cosHm98.cls) && /1 miss on (pc-b98|another PC)$/.test(cosHm98.sub), `#98 held with a miss elsewhere: ${JSON.stringify(cosHm98)}`);
+        assert.ok(!/waits for every PC/.test(hm98.tip), `#98 not "waits for every PC" with a miss elsewhere: ${hm98.tip}`);
+        await ingest98('pc-a98', null);
+        await ingest98('pc-b98', null);
+        await sync98(state98({ ...quiet98, held: { kind: 'room' } }));
+        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'back to no news');
 
         // 3. No news (today's evidence) and nothing in line: no item. A change in line: its own words plus the block.
         await sync98(state98(quiet98));

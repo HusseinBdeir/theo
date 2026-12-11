@@ -561,7 +561,8 @@
     // first reason) and which tiers its rows call ready (`heldReady`), so such a tier reads "Held", never a bare "10/10".
     const held = t.held && typeof t.held === 'object' && !Array.isArray(t.held) ? t.held : null;
     const heldKeys = new Set(held && Array.isArray(t.heldReady) ? t.heldReady.map(String) : []);
-    const heldFleet = tiers.filter((x) => heldKeys.has(x.key) && !x.live && !x.ready);
+    // A miss on another PC outranks the wait (red-team round 1): such a tier stays red, never "reads ready by itself".
+    const heldFleet = tiers.filter((x) => heldKeys.has(x.key) && !x.live && !x.ready && !elsewhereN(x.key));
     const live = tiers.filter((x) => x.live);
     const evidence = Number(t.evidence) || 0;
     const missTotal = (Number(t.missCount) || 0) + others.reduce((sum, o) => sum + (Number(o.t.missCount) || 0), 0);
@@ -584,6 +585,9 @@
       : others
           .filter((o) => o.t.drill && typeof o.t.drill === 'object' && Number(o.t.drill.ok) > 0)
           .sort((a, b) => (Number(b.t.drill.sentAt) || 0) - (Number(a.t.drill.sentAt) || 0))[0] || null;
+    // PCs whose newest drill no phone took while another PC's counts (red-team round 1): each gets an amber row, so a
+    // PC whose own urgent notices may not arrive is never hidden behind "Done".
+    const drillFailedOn = drillOk && Array.isArray(t.drillFailedOn) ? t.drillFailedOn.filter((x) => x && x.pc).slice(0, 3) : [];
     const parts = [];
     const row = (cls, badge, title, sub, right, tip = '', action = '') =>
       parts.push(`
@@ -642,7 +646,7 @@
           '',
           `Ready on ${pcName ? `${pcName}'s` : 'its'} log, but ${elsewhereWords(x.key)}: a check this tier would skip failed there.`
         );
-      } else if (heldKeys.has(x.key)) {
+      } else if (heldKeys.has(x.key) && !other) {
         row(
           'is-stale',
           'Held',
@@ -703,14 +707,25 @@
         drillFailed ? 'is-left is-amber' : '',
         drillFailed ? 'Again' : 'Owed',
         'Phone notice drill',
-        `Done on ${drillElsewhere.pc}; ${reportOf} counts only a drill run on its own PC`,
+        `Done on ${drillElsewhere.pc}; ${reportOf} has not counted it yet`,
         Number(drillElsewhere.t.drill.sentAt) > 0 ? S.timeAgo(drillElsewhere.t.drill.sentAt) : '',
-        `Run python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}.`
+        `Every PC counts a drill a phone took once its report reads the release room (isabi tools from 2026-12-11). To count one there now: python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}.`
       );
     } else if (drillFailed) {
       row('is-left is-amber', 'Again', 'Phone notice drill', `No phone took it${drillFrom ? ` (sent from ${drillFrom})` : ''}. Run it again before a tier goes on.`, drillWhen);
     } else {
       row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
+    }
+    for (const f of drillFailedOn) {
+      const fpc = String(f.pc);
+      row(
+        'is-left is-amber',
+        'Again',
+        `Drill on ${fpc}`,
+        `No phone took ${fpc}'s newest drill`,
+        Number(f.at) > 0 ? S.timeAgo(f.at) : '',
+        `Another PC's drill reached the phone, so it counts, but ${fpc}'s own urgent notices may not arrive. Run python build/release_batch.py sweep-drill on ${fpc}.`
+      );
     }
     for (const { m, pc } of missRows.slice(0, 6)) {
       const gate = String(m.gate || '');
@@ -755,12 +770,13 @@
     subParts.push(plural(missTotal, 'miss', 'misses'));
     if (drillFailed) subParts.push('drill not received');
     else if (!drill) subParts.push('drill owed');
+    else if (drillFailedOn.length) subParts.push(`drill not received on ${drillFailedOn.map((f) => String(f.pc)).join(', ')}`);
     return {
       html: parts.join(''),
       sub: subParts.join(' · '),
-      tone: recentMisses > 0 || drillFailed || heldBack.length || heldFleet.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
+      tone: recentMisses > 0 || drillFailed || drillFailedOn.length || heldBack.length || heldFleet.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
       // A tier held for the fleet count is news like a ready one: it never drops back to "10/10" unexplained.
-      news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0),
+      news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0) + drillFailedOn.length,
       readyCount: readyClean.length,
       yes
     };
