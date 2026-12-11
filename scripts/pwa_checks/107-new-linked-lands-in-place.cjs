@@ -11,6 +11,9 @@
 //      takes the top of its family at once, and keeps it after the 2-minute mark while the pointer stays.
 //   3. A child linked by anyone else while the pointer rests there still waits at the end until the pointer leaves.
 //   4. A plain new session started in a group with the pointer resting there shows at its live place at once too.
+//   5. A listed run that dies before its first message (the send fails): the early bind is undone, nothing is left
+//      under the plan, the text goes back to the still-linked draft.
+//   6. A press held on the list when the frame lands: the new session waits at the end of its family until release.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
     const prevState107 = srv.mockStatePayload;
@@ -24,6 +27,8 @@ module.exports = {
     const NEW1 = 'd1070001-0000-4000-8000-00000000000d';
     const NEW2 = 'd1070002-0000-4000-8000-00000000000d';
     const NEW3 = 'd1070003-0000-4000-8000-00000000000d';
+    const NEW4 = 'd1070004-0000-4000-8000-00000000000d';
+    const NEW5 = 'd1070005-0000-4000-8000-00000000000d';
     const STRANGER = 'f1070001-0000-4000-8000-00000000000f';
     const ELSEWHERE = 'e1070001-0000-4000-8000-00000000000e';
     const short = (id) => id.slice(0, 8);
@@ -248,7 +253,60 @@ module.exports = {
       const liveTop = await groupOf107('g107-top');
       assert.deepStrictEqual(liveTop, [short(NEW3), short(TOP)], '#107 the plain new session is first in its group once the list is let go');
       assert.deepStrictEqual(heldTop, liveTop, '#107 with the pointer on the list the plain new session already showed at its live place');
-      console.log('[PASS] Adversarial #107: a new linked session lands under its plan on the first frame (run list bind, other drafts and id-less runs bind nothing, a closed tab stays closed, pointer on the list incl. the 2-minute mark, a plain session in a group); other rows keep the hold');
+
+      // 5. The run is listed, then dies before its first message (the send fails): the early bind is undone.
+      const rows5 = [...rowsNow, { ...new3Row, group: 'g107-top' }];
+      await frame107(rows5, []);
+      await sleep(200);
+      const planBefore5 = await groupOf107('g107-plan');
+      await startLinked107();
+      await mouse107('mouseMoved', 900, 650);
+      await send107('Dies at once');
+      await waitCond107(`Boolean(window.__l107Send && window.__l107Send.draft)`, 'dying send dispatched');
+      const sent5 = await evalJs('window.__l107Send');
+      const new4Unlinked = { id: NEW4, title: 'Dies at once', provider: 'claude', at: now107 - 90000, deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
+      await frame107([...rows5, new4Unlinked], [
+        { runKey: 'rk107-4', id: NEW4, threadId: NEW4, draftId: sent5.draft, provider: 'claude', deviceId: DEV, status: 'working', newSession: true }
+      ]);
+      await waitCond107(`(${layout107}).includes('>${short(NEW4)}')`, 'dying session drawn linked');
+      assert.strictEqual((await prefs107()).selectedThreadId, NEW4, '#107 the dying session was bound from the run list');
+      assert.ok(await answer107(''), '#107 the dying send was still waiting');
+      await waitCond107(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '__new__'`, 'failed send back to the new draft');
+      const after5 = await evalJs(`(() => ({
+        tabs: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').openEditorTabs || [],
+        box: document.getElementById('composer-input')?.value || '',
+        parent: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || ''
+      }))()`);
+      assert.ok(!after5.tabs.includes(NEW4), '#107 a failed send leaves no tab for the dead session');
+      assert.ok(after5.box.includes('Dies at once'), '#107 a failed send gives the text back');
+      assert.strictEqual(after5.parent, PLAN, '#107 a failed send keeps the new draft linked to its plan');
+      await frame107([...rows5, new4Unlinked], []);
+      await waitCond107(`(() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]'); return Boolean(g && g.querySelector('.ide-tree-row[data-ide-open-session="${NEW4}"]')); })()`, 'dead session back in Ungrouped');
+      assert.deepStrictEqual(await groupOf107('g107-plan'), planBefore5, '#107 after the failed send the plan family reads as before it (no override left on the dead id)');
+
+      // 6. A press held on the list when the new session's frame lands: it waits, and takes its place after release.
+      await frame107(rows5, []);
+      await sleep(200);
+      const planBefore6 = await groupOf107('g107-plan');
+      await send107('');
+      await waitCond107(`Boolean(window.__l107Send && window.__l107Send.draft)`, 'resent draft dispatched');
+      assert.ok(await answer107(NEW5), '#107 resend answered');
+      await sleep(200);
+      const topPt = await pointAt107(`.ide-tree-row[data-ide-open-session="${TOP}"]`);
+      await mouse107('mouseMoved', topPt.x, topPt.y);
+      await mouse107('mousePressed', topPt.x, topPt.y, 'left');
+      const new5Row = { id: NEW5, title: 'Dies at once, sent again', provider: 'claude', group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() + 60000, at: Date.now(), deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
+      await frame107([...rows5, new5Row], []);
+      await waitCond107(`(${layout107}).includes('${short(NEW5)}')`, 'resent session drawn under a press');
+      const planHeld6 = planBefore6.slice();
+      planHeld6.splice(planHeld6.length - 1, 0, `>${short(NEW5)}`);
+      assert.deepStrictEqual(await groupOf107('g107-plan'), planHeld6, '#107 while a press is held on the list the new session waits at the end of its family');
+      await mouse107('mouseReleased', topPt.x, topPt.y, 'left');
+      await waitCond107(
+        `(() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="g107-plan"]'); const ids = g ? Array.from(g.querySelectorAll('.ide-tree-row')).map((r) => (r.dataset.ideOpenSession || '').slice(0, 8)) : []; return ids[0] === '${short(PLAN)}' && ids[1] === '${short(NEW5)}'; })()`,
+        'after the release the new session takes the top of its family (pointer still on the list)'
+      );
+      console.log('[PASS] Adversarial #107: a new linked session lands under its plan on the first frame (run list bind, other drafts and id-less runs bind nothing, a closed tab stays closed, pointer on the list incl. the 2-minute mark, a plain session in a group, a run that dies is undone, a held press waits); other rows keep the hold');
     } finally {
       srv.mockStatePayload = prevState107;
       await evalJs(`(() => {

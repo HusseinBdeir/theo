@@ -7611,7 +7611,9 @@
     const runRealId = startedRun ? S.cleanTargetThreadId(startedRun.threadId || '') : '';
     if (runRealId && runRealId !== draftKey) {
       applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === runRealId));
-      bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: true });
+      // Not `certain` for grouping starts: a listed run can still die before its first message (the send then fails),
+      // so a grouping button's start is recorded by the send's answer or a stream frame naming the draft, as before.
+      bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: false });
       return;
     }
 
