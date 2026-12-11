@@ -130,9 +130,9 @@ module.exports = {
       // Unread first: the waiting command and the unread session (seeded when it opened) above the read quota alert
       const kinds1 = d1.rows.map((r) => `${r.unread ? 'U' : 'R'}:${r.key}`);
       assert.ok(kinds1.includes('U:theo-app-ap108') && kinds1.includes('U:theo-unread-n108-unread') && kinds1[kinds1.length - 1] === 'R:theo-quota-n108', `#108 unread first: ${JSON.stringify(kinds1)}`);
-      // (the phone bell's badge counts what the Home Screen badge counts, live requests included, as the head does)
-      const badge1 = await evalJs(`(document.getElementById('mobile-push-badge')?.textContent || '').trim()`);
-      assert.ok(Number(d1.count) >= 2 && d1.count === badge1, `#108 the head counts the unread as the badge does: ${JSON.stringify({ count: d1.count, badge1 })}`);
+      // (the sidebar's bell leaves out requests still waiting, whose home is the Inbox: the head under it counts the same)
+      const badge1 = await evalJs(`(() => { const b = document.getElementById('rail-push-badge'); return b && !b.hidden ? b.textContent.trim() : ''; })()`);
+      assert.ok(Number(d1.count) >= 1 && d1.count === badge1, `#108 the head counts what the bell under it counts: ${JSON.stringify({ count: d1.count, badge1 })}`);
 
       // 2. The bell again closes it
       const d2 = await step108(`document.getElementById('rail-push-btn').click()`);
@@ -147,18 +147,20 @@ module.exports = {
         window.__theoTestWs.showToast('<img src=x onerror="window.__n108Xss=1">Could not reach the PC');
         window.__theoTestWs.showToast('Claude 5-hour limit at 92% — tap to inspect', { id: 'theo-quota-n108', tag: 'theo-quota-n108', tab: 'pulse' });
         window.__theoTestWs.showToast('Session finished: Bell panel build', { threadId: 'n108-unread', provider: 'claude', tab: 'chat' });
+        // A turn end's pop-up whose alert was never logged (its chat was open, or the alert was replaced): kept
+        window.__theoTestWs.showToast('✓ Live (Bell panel build): shipped', { id: 'done-n108-unread-9', tag: 'theo-done-n108-unread', threadId: 'n108-unread', provider: 'claude', tab: 'chat' });
         stack.textContent = '';
         await ${frames108};
         document.getElementById('rail-push-btn').click()`);
       // (only this step's own pop-ups: the app may have shown others since the page loaded)
-      const own3 = ['Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.', 'Claude 5-hour limit at 92% — tap to inspect'];
+      const own3 = ['✓ Live (Bell panel build): shipped', 'Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.', 'Claude 5-hour limit at 92% — tap to inspect'];
       const pops3 = d3.rows.filter((r) => r.kind === 'popup' && own3.includes(r.text));
       assert.deepStrictEqual(
         pops3.map((r) => r.text),
-        ['Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.'],
-        `#108 the pop-ups are listed, newest first, the alert's own once: ${JSON.stringify(d3.rows)}`
+        ['✓ Live (Bell panel build): shipped', 'Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.'],
+        `#108 the pop-ups are listed, newest first, one whose alert is listed only as that alert: ${JSON.stringify(d3.rows)}`
       );
-      assert.ok(/2 times/.test(pops3[1].meta) && /Open/.test(pops3[0].meta) && !/Open/.test(pops3[2].meta), `#108 repeats counted, a target offers Open: ${JSON.stringify(pops3)}`);
+      assert.ok(/2 times/.test(pops3[2].meta) && /Open/.test(pops3[0].meta) && /Open/.test(pops3[1].meta) && !/Open/.test(pops3[3].meta), `#108 repeats counted, a target offers Open: ${JSON.stringify(pops3)}`);
       assert.deepStrictEqual([d3.imgs, await evalJs('Boolean(window.__n108Xss)')], [0, false], '#108 a pop-up is shown as text');
       const firstPop3 = d3.rows.findIndex((r) => r.kind === 'popup');
       assert.ok(d3.rows.slice(0, firstPop3).every((r) => r.unread) && d3.rows[d3.rows.length - 1].key === 'theo-quota-n108', `#108 unread alerts above the pop-ups, the read alert by time: ${JSON.stringify(d3.rows)}`);
@@ -177,6 +179,30 @@ module.exports = {
       await step108(`document.getElementById('rail-push-btn').click()`);
       const d4c = await step108(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
       assert.deepStrictEqual([d4c.open, d4c.focusId], [false, 'rail-push-btn'], `#108 Escape closes, focus back on the bell: ${JSON.stringify(d4c)}`);
+      // Back closes it and leaves the view where it was; a close that is not Back steps off the panel's history entry,
+      // so no dead Back press is left behind
+      const hist4 = await evalJs(`(async () => {
+        const settle = () => new Promise((r) => setTimeout(r, 200));
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        const before = { len: history.length, view: view() };
+        document.getElementById('rail-push-btn').click();
+        await settle();
+        const opened = { overlay: history.state?.overlay || '', open: !document.getElementById('notif-modal').hidden };
+        history.back();
+        await settle();
+        const afterBack = { open: !document.getElementById('notif-modal').hidden, view: view(), overlay: history.state?.overlay || '' };
+        document.getElementById('rail-push-btn').click();
+        await settle();
+        document.getElementById('notif-modal-close').click();
+        await settle();
+        const afterClose = { open: !document.getElementById('notif-modal').hidden, view: view(), overlay: history.state?.overlay || '' };
+        return { before, opened, afterBack, afterClose };
+      })()`);
+      assert.deepStrictEqual(
+        { opened: hist4.opened, afterBack: hist4.afterBack, afterClose: hist4.afterClose },
+        { opened: { overlay: 'notif-modal', open: true }, afterBack: { open: false, view: hist4.before.view, overlay: '' }, afterClose: { open: false, view: hist4.before.view, overlay: '' } },
+        `#108 Back and the history entry: ${JSON.stringify(hist4)}`
+      );
 
       // 5. The gear shows the push settings (push is off in the suite) and hides them again
       await step108(`document.getElementById('rail-push-btn').click()`);
@@ -189,8 +215,12 @@ module.exports = {
       const d5b = await step108(`document.getElementById('notif-panel-gear').click()`);
       assert.deepStrictEqual([d5b.settingsShown, d5b.gearExpanded], [false, 'false'], '#108 the gear hides them again');
 
-      // 6. A kept pop-up with a target opens its session and closes the panel
-      const d6 = await step108(`document.querySelector('#notif-modal-body .notif-item-row.is-nav').click(); await new Promise((r) => setTimeout(r, 200))`);
+      // 6. A kept pop-up with a target opens its session and closes the panel (from the keyboard: Enter on the row)
+      const d6 = await step108(`
+        const row = document.querySelector('#notif-modal-body .notif-item-row.is-nav');
+        row.focus();
+        row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 200))`);
       const sel6 = await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''`);
       assert.deepStrictEqual([d6.open, sel6], [false, 'n108-unread'], `#108 a pop-up's Open: ${JSON.stringify({ open: d6.open, sel6 })}`);
 
@@ -204,13 +234,19 @@ module.exports = {
         { rows: 0, empty: 'No notifications', count: '', clearShown: false, log: 0, pops: 0, rail: true },
         `#108 Clear all: ${JSON.stringify({ d7, stored7 })}`
       );
+      // The service worker's copy of the list (what a push and the next boot merge back in) is emptied too
+      await waitCond108(`(async () => { const c = await caches.open('theo-nav-handoff-v1'); const r = await c.match('./__theo_unread_notifs.json'); const d = r ? await r.json() : null; return Boolean(d && Array.isArray(d.items) && d.items.length === 0); })()`, 'service worker copy emptied');
       const d7b = await step108(`
         document.getElementById('notif-modal-close').click();
         window.__theoTestWs.checkLiveStateNotifications(${JSON.stringify(srv.mockStatePayload)});
         window.__theoTestWs.renderAll();
+        // A usage alert in a new window after Clear all: its tag is read, so no alert is logged; its pop-up is listed
+        window.__theoTestWs.showToast('Claude 5-hour limit at 95% — tap to inspect', { id: 'quota90:n108:2', tag: 'theo-quota-n108', tab: 'pulse' });
+        document.getElementById('toast-stack').textContent = '';
         document.getElementById('rail-push-btn').click()`);
       const alerts7b = d7b.rows.filter((r) => r.kind === 'alert');
       assert.deepStrictEqual([d7b.open, alerts7b.length, d7b.count], [true, 0, ''], `#108 nothing cleared comes back: ${JSON.stringify(d7b.rows)}`);
+      assert.ok(d7b.rows.some((r) => r.kind === 'popup' && r.text === 'Claude 5-hour limit at 95% — tap to inspect' && /Open/.test(r.meta)), `#108 a pop-up whose alert was not logged is listed: ${JSON.stringify(d7b.rows)}`);
       await step108(`document.getElementById('notif-modal-close').click()`);
 
       // 8. Phone, Pulse: under the top bar's bell, one column (8 px margins), above the bottom tabs; a toast while it
@@ -248,6 +284,42 @@ module.exports = {
       }
       await step108(`document.getElementById('notif-modal-close').click()`);
 
+      // 8b. Tablet (820 px) and a phone in landscape (844 x 390): under the top bar's bell, 380 px wide, right edge on
+      //     the bell's, inside the screen and above the bottom tabs; three toasts beside a short panel never reach it
+      const toastsBeside108 = `(async () => {
+        const stack = document.getElementById('toast-stack');
+        stack.textContent = '';
+        for (const m of ['Sent to Theo. The PC is running it now.', 'Copied the session link', 'Synced with the PC']) window.__theoTestWs.showToast(m);
+        await ${frames108};
+        await ${frames108};
+        const panel = document.getElementById('notif-modal').getBoundingClientRect();
+        const shown = Array.from(stack.querySelectorAll('.toast')).filter((t) => getComputedStyle(t).display !== 'none' && getComputedStyle(t).visibility !== 'hidden').map((t) => t.getBoundingClientRect());
+        const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const out = { held: stack.classList.contains('is-held'), shown: shown.length, offPanel: shown.every((t) => !overlap(t, panel)) };
+        stack.textContent = '';
+        return out;
+      })()`;
+      for (const [w108, h108] of [[820, 1180], [844, 390]]) {
+        await load108(w108, h108, true, { activeTab: 'pulse', theme: 'dark', themeUserSet: true });
+        const t8 = await step108(`document.getElementById('mobile-push-btn').click()`);
+        assert.ok(t8.open && t8.panel && t8.mobileBell, `#108 ${w108}x${h108} opened: ${JSON.stringify(t8)}`);
+        const footTop = t8.dock && t8.dock.top > h108 / 2 ? t8.dock.top : h108;
+        assert.deepStrictEqual(
+          {
+            underBell: t8.panel.top >= t8.mobileBell.bottom && t8.panel.top - t8.mobileBell.bottom <= 14,
+            width: t8.panel.right - t8.panel.left,
+            onBellEdge: Math.abs(t8.panel.right - t8.mobileBell.right) <= 1,
+            inside: t8.panel.left >= 12 && t8.panel.right <= w108 - 12 && t8.panel.bottom <= footTop,
+            noOverflow: t8.scrollW <= t8.vw
+          },
+          { underBell: true, width: 380, onBellEdge: true, inside: true, noOverflow: true },
+          `#108 ${w108}x${h108} place: ${JSON.stringify(t8)}`
+        );
+        const beside8 = await evalJs(toastsBeside108);
+        assert.ok(beside8.offPanel && (beside8.held || beside8.shown >= 1), `#108 ${w108}x${h108} toasts keep off a short panel: ${JSON.stringify(beside8)}`);
+        await step108(`document.getElementById('notif-modal-close').click()`);
+      }
+
       // 9. Phone, chat tab (no top bar): More > Alerts & Push opens it under the More button; the pop-ups survive the
       //    reload a new version makes (this tab's own list)
       await load108(390, 844, true, { activeTab: 'chat', selectedThreadId: 'n108-open', openEditorTabs: ['n108-open'], theme: 'dark', themeUserSet: true });
@@ -263,7 +335,7 @@ module.exports = {
       );
       await step108(`document.getElementById('notif-modal-close').click()`);
 
-      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under the chat\'s More button), the next press, a press outside and Escape close it (focus back to the bell); every pop-up is kept after it goes, as text, repeats as one entry, an alert\'s own pop-up once, unread alerts first, a pop-up\'s Open opens its session; the gear shows push settings; Clear all empties alerts and pop-ups, clears the badge and nothing comes back; a toast never covers the open panel)');
+      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged still listed; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge and nothing comes back; a toast never covers the open panel)');
     } finally {
       srv.mockStatePayload = prevState108;
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});

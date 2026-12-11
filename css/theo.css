@@ -5633,6 +5633,12 @@ html[data-theme="light"] .mobile-bottom-dock {
   background: var(--tint-1);
 }
 
+.notif-item-row:focus-visible {
+  outline: none;
+  background: var(--tint-1);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
 /* The unread mark: a crimson dot beside an alert not read yet; a read alert or a pop-up keeps the space empty. */
 .notif-item-dot {
   flex: 0 0 auto;

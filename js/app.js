@@ -8038,6 +8038,8 @@
     window.addEventListener('hashchange', () => { S.consumeHashAuthCodeIfPresent?.(true); ingestLocationPairHash(true); });
 
     window.addEventListener('popstate', (ev) => {
+      // The notifications panel stepping back off its own entry after a close that was not Back (views.js).
+      if (S.consumeNotifHistoryStep?.()) return;
       if (isPinLocked()) return;
       const palPop = $('theme-palette-popover');
       const ctxMenu = $('ide-context-menu');
@@ -8078,7 +8080,7 @@
       }
       const notifModal = $('notif-modal');
       if (notifModal && !notifModal.hidden) {
-        S.closeNotifModal();
+        S.closeNotifModal({ fromBack: true });
         return;
       }
       const shortcutsModal = $('shortcuts-modal');

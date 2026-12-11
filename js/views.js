@@ -119,9 +119,32 @@
     set('maxHeight', `${Math.round(Math.max(160, Math.min(maxH, 560)))}px`);
   }
 
-  window.addEventListener('resize', () => {
+  // Also on a visual-viewport resize: a phone keyboard closing (focus moving into the panel) brings the bottom tabs
+  // back without a window resize on iOS.
+  const replaceNotifPanelIfOpen = () => {
     if (isNotifPanelOpen()) placeNotifPanel();
+  };
+  window.addEventListener('resize', replaceNotifPanelIfOpen);
+  window.visualViewport?.addEventListener?.('resize', replaceNotifPanelIfOpen);
+
+  // Enter or Space on a focused row opens it, as a click does (rows are focusable; their Mark read button is its own
+  // stop).
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target?.closest?.('#notif-modal .notif-item-row[tabindex]');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    row.click();
   });
+
+  // Opening pushes a history entry so a phone's Back closes the panel. Any other close steps back off that entry
+  // (its popstate is swallowed, app.js), so no dead Back press is left behind each open.
+  let notifHistoryStepPending = false;
+  function consumeNotifHistoryStep() {
+    if (!notifHistoryStepPending) return false;
+    notifHistoryStepPending = false;
+    return true;
+  }
 
   // A press anywhere outside the panel closes it (capture phase, so a handler that stops the click cannot keep it
   // open); a bell's own press toggles it in the click handler instead.
@@ -137,8 +160,10 @@
   );
 
   // Pop-ups kept for the panel: this tab's own (sessionStorage, so they survive the reload a new version makes),
-  // newest first, 40 at most. The same words again within a minute bump one entry ("3 times"). A pop-up whose target
-  // names a logged alert's tag (a usage alert) is listed once, as that alert.
+  // newest first, 40 at most. The same words again within a minute bump one entry ("3 times"). Every pop-up is kept;
+  // one whose target names an alert (usage, request, turn end: nav.id is the id the alert is logged under) is drawn
+  // only while that alert is not listed (renderNotifModal), so an alert never logged, cleared or replaced still
+  // leaves its pop-up.
   const TOAST_HISTORY_KEY = 'theo_toast_history_v1';
   const TOAST_HISTORY_CAP = 40;
   let toastHistory = null;
@@ -181,7 +206,6 @@
   function keepToastInPanel(msg, navTarget = null) {
     const text = String(msg ?? '').trim();
     if (!text) return;
-    if (navTarget && typeof navTarget === 'object' && navTarget.tag) return;
     const list = loadToastHistory();
     const nav = toastNavForHistory(navTarget);
     const now = Date.now();
@@ -211,12 +235,12 @@
   // Toasts (showToast in app.js) sit bottom-right, as in VS Code: in the corner beside the message box when the shown
   // toasts are clear of it, else just above the highest thing at the foot of the screen they would cover (every
   // visible strip of the message box, the question panel, the background-tasks strip, the Context Window drawer,
-  // either "Jump to latest" button, the phone dock, the notifications panel). Never above the lowest top bar: older toasts that do not fit
+  // either "Jump to latest" button, the phone dock; the open notifications panel). Never above the lowest top bar: older toasts that do not fit
   // below it are held back (is-squeezed), a newest one that alone does not fit shows one line, and with no room for
   // one line the stack waits out of sight (is-held) with its toasts' time stopped. The outline rail
   // pushes the column left when it reaches the stack. Re-placed every frame while a toast shows, since what lies
   // under it can change at any time (a pill appears, split focus moves the message box, a tab switch).
-  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock', 'notif-modal'];
+  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
   const TOAST_TOP_SEL = '#wco-titlebar, #ide-workbench-topbar, .mobile-topbar';
   const TOAST_GAP = 6;
   let toastLastVw = 0;
@@ -275,19 +299,29 @@
     // way, wherever it sits, so a toast goes above it or waits.
     const qDock = S.$('chat-question-dock');
     const liftedCard = qDock?.classList.contains('is-kb-lifted') ? box(qDock.querySelector(':scope > .q-dock-card')) : null;
+    // The open notifications panel (placeNotifPanel), wherever it meets the toast column: one opened upwards from the
+    // sidebar's bell is in the way at the foot (a toast goes above it or waits); one dropped from a bell at the top
+    // moves the stack's top limit below it (toasts that do not fit under it wait).
+    const notifPanel = box(S.$('notif-modal'));
+    const notifUp = Boolean(notifPanel && notifPanel.top + notifPanel.height / 2 > vh / 2);
     const widest = Math.max(...cands.map((t) => t._toastW || 0)) || Math.min(380, vw - 24);
-    const bottomFor = (right) => {
+    const meetsColumn = (r, right) => {
       const colRight = vw - right;
       const colLeft = narrow ? 0 : colRight - widest;
+      return Boolean(r && r.right > colLeft && r.left < colRight);
+    };
+    const bottomFor = (right) => {
       let bottom = margin;
       for (const r of obstacles) {
-        if (r && r.bottom > vh * 0.5 && r.right > colLeft && r.left < colRight) bottom = Math.max(bottom, vh - r.top + 10);
+        if (r && r.bottom > vh * 0.5 && meetsColumn(r, right)) bottom = Math.max(bottom, vh - r.top + 10);
       }
-      if (liftedCard && liftedCard.right > colLeft && liftedCard.left < colRight) bottom = Math.max(bottom, vh - liftedCard.top + 10);
+      if (meetsColumn(liftedCard, right)) bottom = Math.max(bottom, vh - liftedCard.top + 10);
+      if (notifUp && meetsColumn(notifPanel, right)) bottom = Math.max(bottom, vh - notifPanel.top + 10);
       return bottom;
     };
-    const fit = (bottom) => {
-      const room = vh - bottom - topLimit;
+    const topFor = (right) => (notifPanel && !notifUp && meetsColumn(notifPanel, right) ? Math.max(topLimit, notifPanel.bottom + 8) : topLimit);
+    const fit = (bottom, right) => {
+      const room = vh - bottom - topFor(right);
       const shown = [];
       let used = 0;
       for (let i = cands.length - 1; i >= 0; i--) {
@@ -300,7 +334,7 @@
     };
     let right = margin;
     let bottom = bottomFor(right);
-    let placed = fit(bottom);
+    let placed = fit(bottom, right);
     if (!narrow) {
       // The outline rail, when the stack would reach it, moves the column to its left.
       const top = vh - bottom - placed.used;
@@ -310,7 +344,7 @@
       }
       if (right !== margin) {
         bottom = bottomFor(right);
-        placed = fit(bottom);
+        placed = fit(bottom, right);
       }
     }
     const newest = toasts[toasts.length - 1];
@@ -330,12 +364,21 @@
   }
 
   // opts.outside: closed by a press elsewhere, which takes the focus itself. Any other close with the focus inside
-  // the panel (Escape, the close button) hands it back to the bell that opened it.
+  // the panel (Escape, the close button) hands it back to the bell that opened it. opts.fromBack: closed by Back,
+  // which has already left the panel's history entry.
   function closeNotifModal(opts = {}) {
     const modal = S.$('notif-modal');
     if (modal && !modal.hidden) {
       const hadFocus = modal.contains(document.activeElement);
       modal.hidden = true;
+      if (!opts.fromBack) {
+        try {
+          if (history.state && history.state.overlay === 'notif-modal') {
+            notifHistoryStepPending = true;
+            history.back();
+          }
+        } catch {}
+      }
       if (hadFocus && !opts.outside) {
         const back = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
         try {
@@ -378,13 +421,19 @@
     const popups = loadToastHistory();
     const badgeCount = S.computeTheoUnreadBadgeCount(items);
     const uncheckedCount = items.filter((x) => !x.checked).length;
+    // The head counts what the bell it hangs from counts: the desktop sidebar's bell leaves out requests still
+    // waiting (the Inbox is their home, app.js updateAppBadgeCount); the phone's bell and the Home Screen badge do not.
+    const fromSidebarBell = Boolean(
+      firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'))?.closest?.('#ide-explorer-sidebar')
+    );
+    const headCount = fromSidebarBell ? S.computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true }) : badgeCount;
 
     const countEl = S.$('notif-panel-count');
     if (countEl) {
-      const txt = badgeCount > 99 ? '99+' : String(badgeCount);
+      const txt = headCount > 99 ? '99+' : String(headCount);
       if (countEl.textContent !== txt) countEl.textContent = txt;
-      countEl.hidden = badgeCount <= 0;
-      countEl.setAttribute('aria-label', `${badgeCount} unread`);
+      countEl.hidden = headCount <= 0;
+      countEl.setAttribute('aria-label', `${headCount} unread`);
     }
     const checkAllBtn = S.$('notif-panel-check-all');
     if (checkAllBtn) checkAllBtn.hidden = !(uncheckedCount > 0 || badgeCount > 0);
@@ -413,10 +462,15 @@
       }
     }
 
-    // Unread alerts first (newest first), then read alerts and pop-ups by time.
+    // Unread alerts first (newest first), then read alerts and pop-ups by time. A pop-up whose own alert is listed
+    // is that alert's echo and is left out.
+    const shownAlerts = items.slice(0, 40);
+    const listedIds = new Set(shownAlerts.map((it) => String(it.id || '')).filter(Boolean));
     const entries = [
-      ...items.slice(0, 40).map((it) => ({ kind: 'alert', ts: Number(it.ts) || 0, unread: !it.checked, it })),
-      ...popups.map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
+      ...shownAlerts.map((it) => ({ kind: 'alert', ts: Number(it.ts) || 0, unread: !it.checked, it })),
+      ...popups
+        .filter((p) => !(p.nav && typeof p.nav === 'object' && p.nav.id && listedIds.has(String(p.nav.id))))
+        .map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
     ]
       .sort((a, b) => Number(b.unread) - Number(a.unread) || b.ts - a.ts)
       .slice(0, 50);
@@ -427,7 +481,7 @@
         const hasNav = Boolean(p.nav && typeof p.nav === 'object');
         const times = Number(p.n) > 1 ? ` · ${Number(p.n)} times` : '';
         return `
-          <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-notif-popup="${S.esc(p.id)}">
+          <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-notif-popup="${S.esc(p.id)}"${hasNav ? ' tabindex="0" role="button"' : ''}>
             <span class="notif-item-dot" aria-hidden="true"></span>
             <div class="notif-item-body">
               <div class="notif-item-text">${S.esc(p.text)}</div>
@@ -438,7 +492,7 @@
       const it = e.it;
       const key = S.esc(it.id || it.tag);
       return `
-          <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${key}">
+          <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-notif-open="${key}" tabindex="0">
             <span class="notif-item-dot" ${it.checked ? 'aria-hidden="true"' : 'role="img" aria-label="Unread"'}></span>
             <div class="notif-item-body">
               <div class="notif-item-title">${S.esc(String(it.title || 'THEO Notification').replace(/^●\s*/, ''))}</div>
@@ -5577,6 +5631,7 @@
     keepToastInPanel,
     clearToastHistory,
     getNotifPopupNav,
+    consumeNotifHistoryStep,
     placeToastStack,
     runToastPlacement,
     positionSessFilterPopover,
