@@ -1,0 +1,282 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+// Adversarial #108: the bell opens a notifications panel beside it (owner 2026-12-12, "Build #1": "Bell opens a panel
+// beside it (like VS Code) instead of the centred window, with Clear all and push settings behind a gear. Every
+// pop-up would also be kept there, so one that vanished after 3 seconds can be read later"). On a desktop the panel
+// sits on the sidebar status bar's bell, 6 px in from the sidebar's edge; on a phone it drops under the top bar's bell
+// in one column above the bottom tabs, and on the phone's chat tab (no top bar) under the More button. The next bell
+// press, a press outside and Escape close it (Escape hands the focus back to the bell). Every pop-up is listed after
+// it has gone, as text, the same words within a minute as one entry, one that mirrors a logged alert only as that
+// alert; unread alerts come first; a kept pop-up with a target opens it. The gear shows the push settings. Clear all
+// empties the alerts and the pop-ups, clears the badge, and nothing cleared is seeded back. A toast never covers the
+// open panel.
+module.exports = {
+  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl }) {
+    const prevState108 = srv.mockStatePayload;
+    const now108 = Date.now();
+    const providers108 = {
+      antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
+      claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
+    };
+    srv.mockStatePayload = {
+      ok: true,
+      groups: [],
+      rows: [
+        { id: 'n108-open', title: 'Release tiers', provider: 'antigravity', folder: 'bhfirms/isabi', model: 'Gemini 3.1 Pro (High)', status: 'idle', dot: 'idle', open: true, unread: false, at: now108 - 900000 },
+        { id: 'n108-unread', title: 'Bell panel build', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: false, unread: true, stepCount: 4, at: now108 - 120000, lastAssistantText: 'The panel opens beside the bell now.' }
+      ],
+      approvals: [
+        { id: 'ap108', approvalId: 'ap108', sessionId: 'n108-unread', provider: 'claude', kind: 'command', toolName: 'Bash', title: 'Bell panel build', detail: 'npm run build', createdAt: now108 - 60000 }
+      ],
+      providers: providers108
+    };
+    const thr108 = {
+      'n108-open': { id: 'n108-open', provider: 'antigravity', title: 'Release tiers', messages: [{ id: 'u108', role: 'user', text: 'is the tier ready?', toolCalls: [] }, { id: 'a108', role: 'assistant', text: 'Tier 2 is ready.', toolCalls: [] }] }
+    };
+    const waitCond108 = async (expr, label, timeoutMs = 5000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await evalJs(expr)) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`Adversarial #108 timeout: ${label} ${JSON.stringify(await evalJs('window.__n108Probe ? window.__n108Probe() : null').catch(() => null))}`);
+    };
+    const probe108 = `window.__n108Probe = () => {
+      const p = document.getElementById('notif-modal');
+      const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 ? { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom) } : null; };
+      const rows = Array.from(document.querySelectorAll('#notif-modal-body .notif-item-row'));
+      return {
+        open: Boolean(p && !p.hidden),
+        modalClass: p ? p.className : '',
+        panel: r(p),
+        rail: r(document.getElementById('rail-push-btn')),
+        mobileBell: r(document.getElementById('mobile-push-btn')),
+        more: r(document.getElementById('btn-chat-more')),
+        side: r(document.getElementById('ide-explorer-sidebar')),
+        dock: r(document.getElementById('mobile-bottom-dock')),
+        expanded: Array.from(document.querySelectorAll('[data-push-act="header-bell"]')).map((b) => b.getAttribute('aria-expanded')),
+        focusIn: Boolean(p && p.contains(document.activeElement)),
+        focusId: document.activeElement?.id || '',
+        rows: rows.map((x) => ({ kind: x.dataset.notifPopup ? 'popup' : 'alert', key: x.dataset.notifPopup || x.dataset.notifOpen || '', unread: x.classList.contains('unchecked'), text: (x.querySelector('.notif-item-text, .notif-item-title')?.textContent || '').trim(), meta: (x.querySelector('.notif-item-meta')?.textContent || '').replace(/\\s+/g, ' ').trim() })),
+        imgs: document.querySelectorAll('#notif-modal img').length,
+        count: document.getElementById('notif-panel-count')?.hidden ? '' : (document.getElementById('notif-panel-count')?.textContent || ''),
+        clearShown: !document.getElementById('notif-panel-clear-all')?.hidden,
+        gearExpanded: document.getElementById('notif-panel-gear')?.getAttribute('aria-expanded'),
+        settingsShown: !document.getElementById('notif-panel-settings')?.hidden,
+        settingsText: (document.getElementById('notif-panel-settings')?.innerText || '').replace(/\\s+/g, ' ').trim(),
+        settingsActs: Array.from(document.querySelectorAll('#notif-panel-settings [data-push-act], #notif-panel-settings [data-notif-act]')).map((b) => b.dataset.pushAct || b.dataset.notifAct),
+        empty: (document.querySelector('#notif-modal-body .notif-panel-empty')?.textContent || '').trim(),
+        scrollW: document.documentElement.scrollWidth,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        titles: document.querySelectorAll('#notif-modal [title]').length
+      };
+    };`;
+    const frames108 = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))`;
+    const step108 = async (body) => evalJs(`(async () => { ${body}; await ${frames108}; return window.__n108Probe(); })()`);
+    const load108 = async (width, height, mobile, prefs) => {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+      await new Promise((r) => setTimeout(r, 250));
+      await evalJs(`((snap, thrs, prefs) => {
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        return true;
+      })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thr108)}, ${JSON.stringify(prefs)})`);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile, ...(mobile ? { hasTouch: true } : {}) }, sessionId);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+      await waitCond108(`Boolean(document.getElementById('notif-modal') && window.__theoTestWs)`, 'boot');
+      await evalJs(`(() => { ${probe108}; return true; })()`);
+    };
+    try {
+      // Fixture: a quota alert read three hours ago, an unread session the PC reports, a waiting command, and the
+      // pop-ups of this tab (none yet).
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+      await new Promise((r) => setTimeout(r, 250));
+      await evalJs(`((now) => {
+        sessionStorage.removeItem('theo_toast_history_v1');
+        localStorage.removeItem('theo_remote_checked_notifs_v1');
+        localStorage.setItem('theo_remote_notifications_v1', JSON.stringify([
+          { id: 'theo-quota-n108', tag: 'theo-quota-n108', title: 'Claude 5-hour limit at 92%', body: 'Resets in 1 h 40 min.', tab: 'pulse', ts: now - 3 * 3600000, checked: true }
+        ]));
+        return true;
+      })(${now108})`);
+      await load108(1440, 900, false, { activeTab: 'chat', selectedThreadId: 'n108-open', openEditorTabs: ['n108-open'], theme: 'dark', themeUserSet: true });
+      await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; return true; })()`);
+
+      // 1. Desktop: the bell opens the panel on the status bar, 6 px in from the sidebar's edge, no backdrop
+      const d1 = await step108(`document.getElementById('rail-push-btn').click()`);
+      assert.ok(d1.open && d1.panel && d1.rail && d1.side, `#108 desktop opened: ${JSON.stringify(d1)}`);
+      assert.deepStrictEqual(
+        {
+          noBackdrop: !/\bcmd-modal\b/.test(d1.modalClass),
+          onTheBell: d1.panel.bottom <= d1.rail.top && d1.rail.top - d1.panel.bottom <= 8,
+          sidebarEdge: Math.abs(d1.panel.left - (d1.side.left + 6)) <= 1,
+          notCentred: d1.panel.left < d1.vw / 4,
+          belowTop: d1.panel.top >= 0,
+          expanded: d1.expanded.includes('true'),
+          focusIn: d1.focusIn,
+          noOverflow: d1.scrollW <= d1.vw,
+          noTitles: d1.titles === 0
+        },
+        { noBackdrop: true, onTheBell: true, sidebarEdge: true, notCentred: true, belowTop: true, expanded: true, focusIn: true, noOverflow: true, noTitles: true },
+        `#108 desktop place: ${JSON.stringify(d1)}`
+      );
+      // Unread first: the waiting command and the unread session (seeded when it opened) above the read quota alert
+      const kinds1 = d1.rows.map((r) => `${r.unread ? 'U' : 'R'}:${r.key}`);
+      assert.ok(kinds1.includes('U:theo-app-ap108') && kinds1.includes('U:theo-unread-n108-unread') && kinds1[kinds1.length - 1] === 'R:theo-quota-n108', `#108 unread first: ${JSON.stringify(kinds1)}`);
+      // (the phone bell's badge counts what the Home Screen badge counts, live requests included, as the head does)
+      const badge1 = await evalJs(`(document.getElementById('mobile-push-badge')?.textContent || '').trim()`);
+      assert.ok(Number(d1.count) >= 2 && d1.count === badge1, `#108 the head counts the unread as the badge does: ${JSON.stringify({ count: d1.count, badge1 })}`);
+
+      // 2. The bell again closes it
+      const d2 = await step108(`document.getElementById('rail-push-btn').click()`);
+      assert.deepStrictEqual([d2.open, d2.expanded.includes('true')], [false, false], `#108 a second press closes: ${JSON.stringify(d2)}`);
+
+      // 3. Pop-ups are kept after they go: as text (markup in one stays text), the same words twice as one entry, one
+      //    that mirrors a logged alert (its target names the alert's tag) only as that alert, and above read alerts
+      const d3 = await step108(`
+        const stack = document.getElementById('toast-stack');
+        window.__theoTestWs.showToast('Sent to Theo. The PC is running it now.');
+        window.__theoTestWs.showToast('<img src=x onerror="window.__n108Xss=1">Could not reach the PC');
+        window.__theoTestWs.showToast('<img src=x onerror="window.__n108Xss=1">Could not reach the PC');
+        window.__theoTestWs.showToast('Claude 5-hour limit at 92% — tap to inspect', { id: 'theo-quota-n108', tag: 'theo-quota-n108', tab: 'pulse' });
+        window.__theoTestWs.showToast('Session finished: Bell panel build', { threadId: 'n108-unread', provider: 'claude', tab: 'chat' });
+        stack.textContent = '';
+        await ${frames108};
+        document.getElementById('rail-push-btn').click()`);
+      // (only this step's own pop-ups: the app may have shown others since the page loaded)
+      const own3 = ['Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.', 'Claude 5-hour limit at 92% — tap to inspect'];
+      const pops3 = d3.rows.filter((r) => r.kind === 'popup' && own3.includes(r.text));
+      assert.deepStrictEqual(
+        pops3.map((r) => r.text),
+        ['Session finished: Bell panel build', '<img src=x onerror="window.__n108Xss=1">Could not reach the PC', 'Sent to Theo. The PC is running it now.'],
+        `#108 the pop-ups are listed, newest first, the alert's own once: ${JSON.stringify(d3.rows)}`
+      );
+      assert.ok(/2 times/.test(pops3[1].meta) && /Open/.test(pops3[0].meta) && !/Open/.test(pops3[2].meta), `#108 repeats counted, a target offers Open: ${JSON.stringify(pops3)}`);
+      assert.deepStrictEqual([d3.imgs, await evalJs('Boolean(window.__n108Xss)')], [0, false], '#108 a pop-up is shown as text');
+      const firstPop3 = d3.rows.findIndex((r) => r.kind === 'popup');
+      assert.ok(d3.rows.slice(0, firstPop3).every((r) => r.unread) && d3.rows[d3.rows.length - 1].key === 'theo-quota-n108', `#108 unread alerts above the pop-ups, the read alert by time: ${JSON.stringify(d3.rows)}`);
+
+      if (process.env.THEO_PWA_SHOT_DIR) {
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.mkdirSync(process.env.THEO_PWA_SHOT_DIR, { recursive: true });
+        fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'bell-panel-desktop.png'), Buffer.from(shot.data, 'base64'));
+      }
+
+      // 4. A press inside keeps it; a press outside closes it; Escape closes it and gives the focus back to the bell
+      const press = (sel) => `document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }))`;
+      const d4a = await step108(press('#notif-modal-body'));
+      const d4b = await step108(press('#chat-stream'));
+      assert.deepStrictEqual([d4a.open, d4b.open], [true, false], `#108 inside keeps, outside closes: ${JSON.stringify({ d4a: d4a.open, d4b: d4b.open })}`);
+      await step108(`document.getElementById('rail-push-btn').click()`);
+      const d4c = await step108(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      assert.deepStrictEqual([d4c.open, d4c.focusId], [false, 'rail-push-btn'], `#108 Escape closes, focus back on the bell: ${JSON.stringify(d4c)}`);
+
+      // 5. The gear shows the push settings (push is off in the suite) and hides them again
+      await step108(`document.getElementById('rail-push-btn').click()`);
+      const d5 = await step108(`document.getElementById('notif-panel-gear').click()`);
+      assert.deepStrictEqual(
+        { shown: d5.settingsShown, expanded: d5.gearExpanded, off: /Push on this device Off/.test(d5.settingsText), acts: d5.settingsActs },
+        { shown: true, expanded: 'true', off: true, acts: ['enable', 'open-settings'] },
+        `#108 gear: ${JSON.stringify(d5)}`
+      );
+      const d5b = await step108(`document.getElementById('notif-panel-gear').click()`);
+      assert.deepStrictEqual([d5b.settingsShown, d5b.gearExpanded], [false, 'false'], '#108 the gear hides them again');
+
+      // 6. A kept pop-up with a target opens its session and closes the panel
+      const d6 = await step108(`document.querySelector('#notif-modal-body .notif-item-row.is-nav').click(); await new Promise((r) => setTimeout(r, 200))`);
+      const sel6 = await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || ''`);
+      assert.deepStrictEqual([d6.open, sel6], [false, 'n108-unread'], `#108 a pop-up's Open: ${JSON.stringify({ open: d6.open, sel6 })}`);
+
+      // 7. Clear all: alerts and pop-ups gone, the badge clear, the panel says so; a waiting request, an unread
+      //    session and the next state frame bring nothing back
+      await step108(`document.getElementById('rail-push-btn').click()`);
+      const d7 = await step108(`document.querySelector('#notif-modal [data-notif-act="clear-all"]').click()`);
+      const stored7 = await evalJs(`({ log: JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]').length, pops: JSON.parse(sessionStorage.getItem('theo_toast_history_v1') || '[]').length, rail: document.getElementById('rail-push-badge').hidden })`);
+      assert.deepStrictEqual(
+        { rows: d7.rows.length, empty: d7.empty, count: d7.count, clearShown: d7.clearShown, ...stored7 },
+        { rows: 0, empty: 'No notifications', count: '', clearShown: false, log: 0, pops: 0, rail: true },
+        `#108 Clear all: ${JSON.stringify({ d7, stored7 })}`
+      );
+      const d7b = await step108(`
+        document.getElementById('notif-modal-close').click();
+        window.__theoTestWs.checkLiveStateNotifications(${JSON.stringify(srv.mockStatePayload)});
+        window.__theoTestWs.renderAll();
+        document.getElementById('rail-push-btn').click()`);
+      const alerts7b = d7b.rows.filter((r) => r.kind === 'alert');
+      assert.deepStrictEqual([d7b.open, alerts7b.length, d7b.count], [true, 0, ''], `#108 nothing cleared comes back: ${JSON.stringify(d7b.rows)}`);
+      await step108(`document.getElementById('notif-modal-close').click()`);
+
+      // 8. Phone, Pulse: under the top bar's bell, one column (8 px margins), above the bottom tabs; a toast while it
+      //    is open never covers it
+      await load108(390, 844, true, { activeTab: 'pulse', theme: 'dark', themeUserSet: true });
+      const p8 = await step108(`document.getElementById('mobile-push-btn').click()`);
+      assert.ok(p8.open && p8.panel && p8.mobileBell && p8.dock, `#108 phone opened: ${JSON.stringify(p8)}`);
+      assert.deepStrictEqual(
+        {
+          underBell: p8.panel.top >= p8.mobileBell.bottom && p8.panel.top - p8.mobileBell.bottom <= 14,
+          column: p8.panel.left === 8 && p8.panel.right === 382,
+          aboveDock: p8.panel.bottom <= p8.dock.top,
+          noOverflow: p8.scrollW <= p8.vw
+        },
+        { underBell: true, column: true, aboveDock: true, noOverflow: true },
+        `#108 phone place: ${JSON.stringify(p8)}`
+      );
+      const toast8 = await evalJs(`(async () => {
+        const stack = document.getElementById('toast-stack');
+        stack.textContent = '';
+        window.__theoTestWs.showToast('Could not reach the PC holding that session. Try again once it is back online.');
+        await ${frames108};
+        await ${frames108};
+        const panel = document.getElementById('notif-modal').getBoundingClientRect();
+        const shown = Array.from(stack.querySelectorAll('.toast')).filter((t) => getComputedStyle(t).display !== 'none' && getComputedStyle(t).visibility !== 'hidden').map((t) => t.getBoundingClientRect());
+        const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const out = { held: stack.classList.contains('is-held'), shown: shown.length, offPanel: shown.every((t) => !overlap(t, panel)), listed: Array.from(document.querySelectorAll('#notif-modal-body .notif-item-text')).some((el) => el.textContent.startsWith('Could not reach the PC holding')) };
+        stack.textContent = '';
+        return out;
+      })()`);
+      assert.ok(toast8.offPanel && (toast8.held || toast8.shown >= 1) && toast8.listed, `#108 a toast keeps off the open panel and is listed in it: ${JSON.stringify(toast8)}`);
+      if (process.env.THEO_PWA_SHOT_DIR) {
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'bell-panel-phone.png'), Buffer.from(shot.data, 'base64'));
+      }
+      await step108(`document.getElementById('notif-modal-close').click()`);
+
+      // 9. Phone, chat tab (no top bar): More > Alerts & Push opens it under the More button; the pop-ups survive the
+      //    reload a new version makes (this tab's own list)
+      await load108(390, 844, true, { activeTab: 'chat', selectedThreadId: 'n108-open', openEditorTabs: ['n108-open'], theme: 'dark', themeUserSet: true });
+      const p9 = await step108(`
+        document.getElementById('btn-chat-more').click();
+        await ${frames108};
+        document.getElementById('btn-chat-more-alerts').click()`);
+      assert.ok(p9.open && p9.more && !p9.mobileBell, `#108 chat tab opened without a bell: ${JSON.stringify(p9)}`);
+      assert.deepStrictEqual(
+        { underMore: p9.panel.top >= p9.more.bottom && p9.panel.top - p9.more.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text.startsWith('Could not reach the PC holding')) },
+        { underMore: true, column: true, kept: true },
+        `#108 chat tab place and kept pop-ups: ${JSON.stringify(p9)}`
+      );
+      await step108(`document.getElementById('notif-modal-close').click()`);
+
+      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under the chat\'s More button), the next press, a press outside and Escape close it (focus back to the bell); every pop-up is kept after it goes, as text, repeats as one entry, an alert\'s own pop-up once, unread alerts first, a pop-up\'s Open opens its session; the gear shows push settings; Clear all empties alerts and pop-ups, clears the badge and nothing comes back; a toast never covers the open panel)');
+    } finally {
+      srv.mockStatePayload = prevState108;
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
+      await evalJs(`(() => {
+        document.getElementById('notif-modal-close')?.click();
+        try { sessionStorage.removeItem('theo_pinned_nav_v1'); sessionStorage.removeItem('theo_toast_history_v1'); } catch {}
+        localStorage.removeItem('theo_remote_prefs_v1');
+        localStorage.removeItem('theo_remote_cache_v3');
+        localStorage.removeItem('theo_remote_notifications_v1');
+        localStorage.removeItem('theo_remote_checked_notifs_v1');
+        return true;
+      })()`).catch(() => {});
+    }
+  }
+};
