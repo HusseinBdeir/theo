@@ -71,6 +71,7 @@ module.exports = {
         approvals: (window.__theoTestWs.getState()?.approvals || []).map((a) => a.id).sort(),
         pendingLogin: window.__theoTestWs.getState()?.pendingAccountLogin || null,
         top: (window.__theoTestWs.getState()?.topSessions || []).map((r) => r.id).sort(),
+        savedHistories: Object.keys(window.__theoTestWs.getThreadsCache() || {}).filter((k) => /^t114-saved-/.test(k)).sort(),
         composerMode: window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode,
         selected: window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId,
         approvalEls: Array.from(document.querySelectorAll('[data-app-id], [data-inbox-approval], [data-approval-id]'))
@@ -96,7 +97,14 @@ module.exports = {
       await evalJs(`((snap) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', theme: 'dark', themeUserSet: true, composerMode: 'new-codex', selectedThreadId: '__new__', lastReplyThreadId: 'p114-claude', openEditorTabs: ['p114-claude'] }));
-        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+        // The saved histories ride the same copy: one of a refused provider is dropped at boot, the others kept.
+        const savedThreads = {
+          't114-saved-codex': { id: 't114-saved-codex', provider: 'codex', title: 'saved codex', messages: [{ id: 's1', role: 'user', text: 'saved-codex-114' }] },
+          't114-saved-bogus': { id: 't114-saved-bogus', provider: 'gemini-cli', title: 'saved bogus', messages: [{ id: 's2', role: 'user', text: 'saved-bogus-114' }] },
+          't114-saved-claude': { id: 't114-saved-claude', provider: 'claude', title: 'saved claude', messages: [{ id: 's3', role: 'user', text: 'saved-claude-114' }] },
+          't114-saved-legacy': { id: 't114-saved-legacy', title: 'saved legacy', messages: [{ id: 's4', role: 'user', text: 'saved-legacy-114' }] }
+        };
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: savedThreads, updatedAt: Date.now() }));
         return true;
       })(${JSON.stringify(srv.mockStatePayload)})`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
@@ -107,6 +115,11 @@ module.exports = {
         [boot114.top, boot114.composerMode, boot114.selected === '__new__'],
         [['p114-claude'], 'reply', false],
         `#114 the saved copy's Codex top session is left out, and a saved composer mode for another provider is a reply on a real chat, never the new-session tab (which would send as a new Antigravity session): ${JSON.stringify([boot114.top, boot114.composerMode, boot114.selected])}`
+      );
+      assert.deepStrictEqual(
+        boot114.savedHistories,
+        ['t114-saved-claude', 't114-saved-legacy'],
+        `#114 the saved histories of a refused provider are dropped at boot, the others kept: ${JSON.stringify(boot114.savedHistories)}`
       );
       assert.deepStrictEqual(
         [boot114.approvals, boot114.pendingLogin],
@@ -218,7 +231,7 @@ module.exports = {
             rows: (w.getState()?.rows || []).map((r) => r.id).sort(),
             refusedStreams: ['codex', 'gemini-cli', 'Claude', 'unknown'].filter((prov) => streams.has('s114-' + prov)),
             claudeStream: streams.has('p114-claude'),
-            cachedRefused: Object.keys(w.getThreadsCache() || {}).filter((id) => /^(s114-|t114-)/.test(id)),
+            cachedRefused: Object.keys(w.getThreadsCache() || {}).filter((id) => /^(s114-|t114-codex)/.test(id)),
             navTaken,
             selectedMoved: w.getModelRecommenderApi().getPrefs().selectedThreadId !== selectedBefore,
             claudeHistory: JSON.stringify((w.getThreadsCache() || {})['p114-claude'] || null).includes('claude-history-114'),
@@ -245,6 +258,20 @@ module.exports = {
         `#114 a live provider's history and link are still taken: ${JSON.stringify({ ...door114, text: undefined })}`
       );
       assert.ok(!/stream-114|chunk-114|codex-history-114|A Codex history/.test(door114.text), '#114 none of their words show anywhere');
+      // The new-session tab: asked for a provider the app does not run, nothing changes (it was the Antigravity
+      // tab); asked for one it runs, the tab opens.
+      const newTab114 = await evalJs(`(async () => {
+        const w = window.__theoTestWs;
+        const prefs = w.getModelRecommenderApi().getPrefs();
+        const before = [prefs.composerMode, prefs.selectedThreadId, prefs.newSessionParentId || ''];
+        for (const prov of ['codex', 'gemini-cli', 'unknown']) w.enterNewSessionMode(prov, {});
+        const afterRefused = [prefs.composerMode, prefs.selectedThreadId, prefs.newSessionParentId || ''];
+        w.enterNewSessionMode('claude', {});
+        const afterLive = [prefs.composerMode, prefs.selectedThreadId];
+        return { before, afterRefused, afterLive };
+      })()`);
+      assert.deepStrictEqual(newTab114.afterRefused, newTab114.before, `#114 no new-session tab for a refused provider: ${JSON.stringify(newTab114)}`);
+      assert.deepStrictEqual(newTab114.afterLive, ['new-claude', '__new__'], `#114 a live provider's new-session tab still opens: ${JSON.stringify(newTab114)}`);
       // From here every command that gets past the door is caught at the app's own send point (the stand-in the
       // suite gives a headless page instead of a PC), so "nothing was sent" and "it was sent" are both seen.
       await evalJs(`(() => {

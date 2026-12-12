@@ -7402,6 +7402,12 @@
   }
 
   function enterNewSessionMode(provider = 'antigravity', opts = {}) {
+    // No new-session tab for a provider this app does not run (it would be the Antigravity tab): refused before
+    // anything changes.
+    if (S.liveProviderOf(provider) === S.REFUSED_PROVIDER) {
+      S.showToast?.(S.commandProviderRefusal({ provider })?.error || 'THEO does not run that provider.');
+      return;
+    }
     const wasNewMode = isNewSessionMode();
     const explicitClearParent = Boolean(opts && opts.clearParent);
     const hasGroups = Array.isArray(S.appState?.groups);
@@ -7441,11 +7447,6 @@
       S.notePhaseHandoffDraftReplaced?.();
     }
     const prov = S.liveProviderOf(provider);
-    // No new-session tab for a provider this app does not run (it would be the Antigravity tab).
-    if (prov === S.REFUSED_PROVIDER) {
-      S.showToast?.(S.commandProviderRefusal({ provider })?.error || 'THEO does not run that provider.');
-      return;
-    }
     if (!opts.preserveOpusRoute) {
       const wasOpusRoute = Boolean(S.activeOpusRouteWorkload);
       S.activeOpusRouteWorkload = '';
