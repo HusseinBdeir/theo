@@ -210,13 +210,15 @@ module.exports = {
       await waitCond113(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes("waits for every PC's count")`, 'held row');
       const rows6 = await rowsOf113();
       assert.ok(rows6[0].title === 'Cosmetic' && rows6[0].sent?.open === 't113-yes' && rows6[0].yes === 0, `#113 a Held row keeps Yes sent: ${JSON.stringify(rows6)}`);
+      // (One industry ready beside it keeps the desktop item up: a live tier alone is no news.)
       await sync113(state113(tiers113({
-        tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, live: true, liveBatches: 1 }, { key: 'local', name: 'One industry', shadow: 1, misses: 0 }, { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }],
-        switchSetting: ''
+        tiers: [{ key: 'cosmetic', name: 'Cosmetic', shadow: 10, misses: 0, live: true, liveBatches: 1 }, { key: 'local', name: 'One industry', shadow: 10, misses: 0, ready: true }, { key: 'propagation', name: 'Cross-industry visual', shadow: 4, misses: 0 }],
+        switchSetting: 'cosmetic,local'
       }), ['t113-yes']));
       await openPop113();
       await waitCond113(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('1 of 10 live batches')`, 'live row');
-      assert.strictEqual(await evalJs(`document.querySelectorAll('#ide-sidebar-release [data-tier-yes-sent], #ide-sidebar-release [data-tier-yes]').length`), 0, '#113 a live tier has neither button');
+      const rows6b = await rowsOf113();
+      assert.ok(rows6b[0].title === 'Cosmetic' && rows6b[0].yes === 0 && !rows6b[0].sent && rows6b[1].yes === 1 && !rows6b[1].sent, `#113 a live tier has neither button: ${JSON.stringify(rows6b)}`);
 
       // 7. A yes given while other tiers were live does not count for another setting; a yes past 3 days lapses.
       await sync113(state113(tiers113({
