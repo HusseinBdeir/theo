@@ -8493,15 +8493,24 @@
 
   // A sign-in the PC reports for another provider (another sheet or another phone started one there) is never drawn
   // under this sheet's title: the sheet ends, and closing it cancels nothing on the PC. True when it ended.
+  // The sheet follows one sign-in. Another provider's ends it. A device-code sign-in keeps one start time for its
+  // whole life, so a new start time there is a new sign-in from another device (the PC cancels the first): that ends
+  // the sheet too, which never shows another device's code as its own. (Antigravity's sign-in restarts its clock at
+  // Google's verification step, so the start-time rule is for device-code sign-ins only.)
   function endIfAnotherSignIn(session) {
     const p = session?.progress?.pending;
-    if (!session || session.phase !== 'pending' || !p || !p.provider || p.provider === session.provider) return false;
+    if (!session || session.phase !== 'pending' || !p || !p.provider) return false;
+    const startedAt = p.deviceCode === true ? Number(p.startedAt || 0) : 0;
+    if (p.provider === session.provider) {
+      if (!session.followedStartedAt && startedAt) session.followedStartedAt = startedAt;
+      if (!startedAt || !session.followedStartedAt || startedAt === session.followedStartedAt) return false;
+    }
     if (session.pollTimer) {
       clearInterval(session.pollTimer);
       session.pollTimer = null;
     }
     session.phase = 'failed';
-    session.error = 'Another sign-in started on that PC.';
+    session.error = 'Another sign-in started on that PC. Start again stops it.';
     return true;
   }
 

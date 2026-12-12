@@ -785,6 +785,35 @@ module.exports = {
         [true, 'failed'],
         `#118 another provider's success is not read as this sign-in's: ${JSON.stringify(other118.finished)}`
       );
+      // A new Codex sign-in started on that PC from another device (the PC cancels this one): the sheet ends and never
+      // shows the other device's code as its own.
+      const restart118 = await evalJs(`(async () => {
+        const first = { active: true, provider: 'codex', deviceCode: true, verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'FRST-11111', startedAt: 1000, needsCode: false };
+        const second = { ...first, userCode: 'SCND-22222', startedAt: 2000 };
+        let polls = 0;
+        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+          if (cmd.subAction === 'accountAdd') return { ok: true, mode: 'edge_ws', out: { ok: true, started: true, progress: { pending: first, lastFailure: null, lastSuccess: null } } };
+          if (cmd.subAction === 'accountSignInStatus') {
+            polls += 1;
+            return { ok: true, mode: 'edge_ws', out: { ok: true, progress: { pending: polls > 1 ? second : first, lastFailure: null, lastSuccess: null } } };
+          }
+          return { ok: true, mode: 'quarantined' };
+        };
+        const api = window.__theoAccountSignIn;
+        const text = () => (document.getElementById('acct-signin-body')?.textContent || '').replace(/\\s+/g, ' ');
+        await api.start('codex', '', { id: ${JSON.stringify(PC.id)}, name: ${JSON.stringify(PC.name)} });
+        const sawFirst = text().includes('FRST-11111');
+        const end = Date.now() + 6000;
+        while (Date.now() < end && api.get()?.phase === 'pending') await new Promise((r) => setTimeout(r, 100));
+        const out = { sawFirst, phase: api.get()?.phase || '', text: text(), showsSecond: text().includes('SCND-22222') };
+        api.close();
+        return out;
+      })()`);
+      assert.deepStrictEqual(
+        [restart118.sawFirst, restart118.phase, /Another sign-in started on that PC\. Start again stops it\./.test(restart118.text), restart118.showsSecond],
+        [true, 'failed', true, false],
+        `#118 a new Codex sign-in from another device ends this sheet and its code is never shown here: ${JSON.stringify(restart118)}`
+      );
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
           window.__sent118.push({ type: cmd.type, subAction: cmd.subAction || '', provider: cmd.provider === undefined ? null : cmd.provider, accountId: cmd.accountId || '', liveOnly: cmd.liveOnly === true });
