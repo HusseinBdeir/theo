@@ -48,7 +48,9 @@ module.exports = {
         { id: 'a114-bogus', approvalId: 'a114-bogus', sessionId: 'p114-bogus', provider: 'gemini-cli', toolName: 'Bash', command: 'echo bogus-114', title: 'Nobody knows this one' },
         { id: 'a114-claude', approvalId: 'a114-claude', sessionId: 'p114-claude', provider: 'claude', toolName: 'Bash', command: 'echo claude-114', title: 'Claude wants to run a command' }
       ],
-      pendingAccountLogin: { active: true, provider: 'codex', label: 'Codex sign-in', startedAt: now114, hostId: 'pc-114' },
+      // A Codex sign-in is offered since Codex plan Phase 3 (#118): the waiting sign-in left out here is a name THEO
+      // does not know.
+      pendingAccountLogin: { active: true, provider: 'gemini-cli', label: 'Bogus sign-in', startedAt: now114, hostId: 'pc-114' },
       topSessions: [
         { id: 'p114-codex', provider: 'codex', title: 'A Codex session from a newer PC', tokens: 9000 },
         { id: 'p114-claude', provider: 'claude', title: 'A Claude session', tokens: 8000 }
@@ -127,7 +129,7 @@ module.exports = {
       assert.deepStrictEqual(
         [boot114.approvals, boot114.pendingLogin],
         [['a114-claude'], null],
-        `#114 the saved copy's Codex and unknown requests and its Codex sign-in are left out at boot: ${JSON.stringify([boot114.approvals, boot114.pendingLogin])}`
+        `#114 the saved copy's Codex and unknown requests and its unknown provider's sign-in are left out at boot: ${JSON.stringify([boot114.approvals, boot114.pendingLogin])}`
       );
       assert.deepStrictEqual(
         boot114.ids,
@@ -197,13 +199,13 @@ module.exports = {
       // The requests and the waiting sign-in of those providers: not in the state, no card or button anywhere, and
       // nothing offered as an Antigravity approval or sign-in. Claude's own request is still there.
       assert.deepStrictEqual(live114.approvals, ['a114-claude'], `#114 only the live provider's request is kept: ${JSON.stringify(live114.approvals)}`);
-      assert.strictEqual(live114.pendingLogin, null, `#114 a Codex sign-in waiting on a PC is not offered: ${JSON.stringify(live114.pendingLogin)}`);
+      assert.strictEqual(live114.pendingLogin, null, `#114 a sign-in of a provider THEO does not know, waiting on a PC, is not offered: ${JSON.stringify(live114.pendingLogin)}`);
       assert.deepStrictEqual(live114.top, ['p114-claude', 'p114-codex'], `#114 a PC's Codex top session is kept as Codex: ${JSON.stringify(live114.top)}`);
       assert.ok(
         !live114.approvalEls.some((id) => /a114-(codex|bogus)/.test(id)),
         `#114 no card or button for a refused provider's request: ${JSON.stringify(live114.approvalEls)}`
       );
-      assert.ok(!/codex-114|bogus-114|Codex wants to run|Nobody knows this one|Codex sign-in/.test(live114.text), '#114 none of their words show anywhere');
+      assert.ok(!/codex-114|bogus-114|Codex wants to run|Nobody knows this one|Bogus sign-in/.test(live114.text), '#114 none of their words show anywhere');
       // A live frame of a run on such a provider (a newer PC's, passed on by the relay or by this PC), a link that
       // names one, and a history read that comes back as one: no row, no live stream, no saved history, no chat.
       const prevThread114 = srv.mockThreadHandler;
@@ -284,10 +286,11 @@ module.exports = {
         await new Promise((r) => setTimeout(r, 250));
         return evalJs(`(() => { const s = window.__sent114.slice(); window.__sent114.length = 0; return s; })()`);
       };
-      // A sign-in for such a provider starts nothing, whoever asks for it.
+      // A sign-in for a provider THEO does not know starts nothing, whoever asks for it. (A Codex account is added from
+      // the phone since Codex plan Phase 3: #118.)
       const signInTry114 = await evalJs(`(async () => {
         const w = window.__theoTestWs;
-        await w.startAccountSignIn('codex', 'x', { id: 'pc-114', name: 'PC' });
+        await w.startAccountSignIn('Codex', 'x', { id: 'pc-114', name: 'PC' });
         await w.startAccountSignIn('gemini-cli', 'x', { id: 'pc-114', name: 'PC' });
         await w.startAccountSignIn('unknown', 'x', { id: 'pc-114', name: 'PC' });
         await new Promise((r) => setTimeout(r, 150));

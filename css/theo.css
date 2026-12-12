@@ -1363,6 +1363,11 @@ html[data-theme="light"] .kpi-tile {
   background: linear-gradient(90deg, var(--brass), var(--claude));
 }
 
+/* Codex (Codex plan Phase 3): a neutral ink of its own, never Antigravity's blue or Claude's orange */
+.q-fill.codex {
+  background: var(--text-secondary);
+}
+
 .q-fill.third-party {
   background: var(--3p-pool);
 }
@@ -9235,6 +9240,7 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
 .ide-qfill.warn { background: var(--amber); }
 .ide-qfill.crit { background: var(--crimson); }
 .ide-qfill.claude { background: var(--claude); }
+.ide-qfill.codex { background: var(--text-secondary); }
 
 .ide-qpool-group {
   display: flex;
@@ -13684,6 +13690,27 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 .acct-signin-code-row button:disabled {
   opacity: 0.6;
 }
+/* Codex device-code sign-in: the code the owner types into OpenAI's page */
+.acct-signin-code-row.is-device {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.acct-signin-device-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 6px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--chip-border);
+  background: var(--chip-bg);
+  color: var(--text-heading);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
 
 /* v89 — First-Class Deliverable Viewer (.html, .pdf, .pptx, .xlsx) in #ide-inspector-pane */
 .md-chip-ico.pdf {
@@ -14174,6 +14201,16 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 .ide-add-tray-tab.claude.active {
   background: var(--claude-soft);
   border-color: var(--claude-line);
+}
+
+/* A PC that lists Codex adds a third tab (Codex plan Phase 3) */
+.ide-add-tray-prov.has-codex {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ide-add-tray-tab.codex.active {
+  background: var(--tint-2);
+  border-color: var(--border-strong);
 }
 
 .ide-add-tray-input {
@@ -21424,6 +21461,10 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 .ide-acct-mfill.claude {
   background: var(--claude);
+}
+
+.ide-acct-mfill.codex {
+  background: var(--text-secondary);
 }
 
 .ide-acct-mfill.warn {

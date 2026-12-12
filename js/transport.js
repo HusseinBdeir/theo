@@ -1905,9 +1905,9 @@
           }
         : null;
 
-    // A sign-in waiting on a PC for a provider this app does not run is not offered here: resuming it would start
-    // an Antigravity sign-in.
-    const isOfferedLogin = (pl) => Boolean(pl?.active) && S.isDoorProvider(pl.provider);
+    // A sign-in waiting on a PC is offered here for an account provider (Antigravity, Claude Code, Codex since Phase
+    // 3 of the Codex plan), never for another name: resuming it would start an Antigravity sign-in.
+    const isOfferedLogin = (pl) => Boolean(pl?.active) && S.isAccountDoorProvider(pl.provider);
     let activePendingLogin = isOfferedLogin(primarySnap?.pendingAccountLogin) ? primarySnap.pendingAccountLogin : null;
     // Every host polls the same ISABI release room and dates a change by the room's own clock: keep the newest copy
     // (one that reached Cloudflare beats one that did not), and never take it from a host that is offline now (its
@@ -8478,7 +8478,7 @@
   }
 
   function accountSignInProviderName(provider) {
-    return /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
+    return S.providerLabel(provider) || 'THEO';
   }
 
   async function sendAccountSignInStep(subAction, extra = {}) {
@@ -8512,15 +8512,16 @@
   }
 
   async function startAccountSignIn(provider, label, host) {
-    // The sign-in door: nothing is started for a provider this app does not run (never Antigravity's sign-in).
-    const providerRefused = S.commandProviderRefusal({ provider });
+    // The sign-in door: nothing is started for a provider this app does not add accounts for (never Antigravity's
+    // sign-in). Codex passes since Phase 3 of the Codex plan; its sheet shows a device code.
+    const providerRefused = S.commandProviderRefusal({ type: 'sessionAction', action: 'accountAdd', subAction: 'accountAdd', provider });
     if (providerRefused) {
       S.showToast?.(providerRefused.error);
       return;
     }
     stopAccountSignInPolling();
     acctSignIn = {
-      provider: S.liveProviderOf(provider),
+      provider: S.accountProviderOf(provider),
       label: String(label || ''),
       hostId: host.id,
       hostName: host.name || 'the PC',
@@ -8681,6 +8682,46 @@
       <div class="acct-signin-actions acct-signin-foot">
         <button type="button" class="btn-ghost-sm" data-acct-signin-act="cancel">Cancel sign-in</button>
       </div>`;
+    // Codex signs in with a device code, the reverse of Claude's: the owner opens OpenAI's page on any device, signs in
+    // to ChatGPT and types there the code this sheet shows. Nothing is typed here and nothing opens on the PC. The code
+    // runs out after about 15 minutes; the PC then ends the sign-in and its words come back as the failure.
+    if (pending.deviceCode) {
+      const userCode = String(pending.userCode || '').trim().slice(0, 64);
+      const html = userCode
+        ? `
+        <div class="acct-signin-step">
+          <span class="acct-signin-n">1</span>
+          <div class="acct-signin-copy">
+            <div>Open the ChatGPT sign-in page and sign in. Any device works.</div>
+            ${
+              verifyUrl
+                ? `<div class="acct-signin-actions">
+              <a class="btn-brass-sm" href="${S.esc(verifyUrl)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+              <button type="button" class="btn-ghost-sm" data-acct-signin-act="copy-link">Copy link</button>
+            </div>`
+                : `<div class="acct-signin-wait">The link ${host} sent is not one THEO opens. Cancel the sign-in and start again.</div>`
+            }
+          </div>
+        </div>
+        <div class="acct-signin-step">
+          <span class="acct-signin-n">2</span>
+          <div class="acct-signin-copy">
+            <div>Enter this code on that page. This sheet closes by itself when the account is added.</div>
+            <div class="acct-signin-code-row is-device">
+              <span class="acct-signin-device-code" id="acct-signin-device-code">${S.esc(userCode)}</span>
+              <button type="button" class="btn-ghost-sm" data-acct-signin-act="copy-code">Copy code</button>
+            </div>
+          </div>
+        </div>
+        ${statusLine}${cancelRow}
+      `
+        : `<div class="acct-signin-wait">Preparing the sign-in code on ${host}…</div>${statusLine}${cancelRow}`;
+      // The status poll redraws every 2 s: the same sheet is left in place, so a press on Copy code is never lost.
+      if (body.__deviceCodeHtml === html && body.querySelector('#acct-signin-device-code')) return;
+      body.__deviceCodeHtml = html;
+      body.innerHTML = html;
+      return;
+    }
     if (!authUrl && !verifyUrl) {
       body.innerHTML = s.viaVsCode
         ? `<div class="acct-signin-wait">The sign-in opened in the VS Code window on ${host}. Finish it in the browser there; this sheet closes when the account is added. To sign in from here instead, close VS Code on ${host} and start again.</div>${statusLine}${cancelRow}`
@@ -8712,7 +8753,8 @@
       const pageName = /*parity:provider_ui_label*/ s.provider === 'claude' ? 'Anthropic' : s.provider === 'codex' ? 'OpenAI' : 'Google';
       // Claude's sign-in command also finishes by itself when its page is opened on that PC; Google's code page
       // only shows the code, so Antigravity offers its link to copy (another browser, another profile) instead.
-      const finishesOnPc = /*parity:account_signin_from_phone*/ s.provider === 'claude';
+      // Codex never takes a code here: its device-code sheet is drawn above.
+      const finishesOnPc = /*parity:account_signin_from_phone*/ /*codex:own*/ s.provider === 'claude';
       const secondAction = finishesOnPc
         ? `<button type="button" class="btn-ghost-sm" data-acct-signin-act="open-on-pc">Open on ${host}</button>`
         : '<button type="button" class="btn-ghost-sm" data-acct-signin-act="copy-link">Copy link</button>';
@@ -8786,8 +8828,21 @@
       S.showToast('Sign-in cancelled');
       return;
     }
+    if (act === 'copy-code') {
+      const code = String(s.progress?.pending?.userCode || '').trim().slice(0, 64);
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        S.showToast('Sign-in code copied');
+      } catch {
+        S.showToast('Could not copy the code on this device');
+      }
+      return;
+    }
     if (act === 'copy-link') {
-      const link = s.progress?.pending?.authUrl;
+      // A device-code sign-in (Codex) copies the page the code is typed into.
+      const pendingNow = s.progress?.pending || {};
+      const link = pendingNow.deviceCode ? pendingNow.verificationUrl : pendingNow.authUrl;
       if (!isSafeHttpsLink(link)) return;
       try {
         await navigator.clipboard.writeText(link);
@@ -9086,7 +9141,11 @@
         set: (v) => {
           acctSignIn = v;
         },
-        close: closeAccountSignInModal
+        close: closeAccountSignInModal,
+        // Check #118: the account door (Codex accounts pass, Codex sessions do not) and the account-id reader.
+        door: (cmd) => S.commandProviderRefusal(cmd),
+        providerOfAccountId: (id) => S.providerOfAccountId(id),
+        accountProviderOf: (v) => S.accountProviderOf(v)
       };
     } catch {}
   }

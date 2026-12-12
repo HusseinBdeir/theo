@@ -3278,9 +3278,10 @@
       const { ordered } = getOrderedPulseQuotaCards();
       const signedInCounts = { antigravity: 0, claude: 0 };
       const htmlCards = ordered.map(({ acct, provKey }, index) => {
+        // The standby notice weighs Antigravity against Claude Code only: a Codex card counts for neither.
         if (isSignedInQuotaCard(acct)) {
           if (/*parity:provider_standby_notice*/ provKey === 'claude') signedInCounts.claude += 1;
-          else signedInCounts.antigravity += 1;
+          else if (/*parity:provider_standby_notice*/ provKey === 'antigravity') signedInCounts.antigravity += 1;
         }
         const sameCnt = ordered.filter((x) => x.provKey === provKey).length;
         return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
@@ -3402,19 +3403,27 @@
     }
   }
 
+  // Every account card in the owner's order: Antigravity, Claude Code and, from a PC that sends providers.codex
+  // (Codex plan Phase 3), Codex. A PC on an older build sends none, so no Codex card is drawn at all.
   function getOrderedPulseQuotaCards() {
     const agy = S.appState?.providers?.antigravity;
     const claude = S.appState?.providers?.claude;
+    const codex = S.appState?.providers?.codex;
     const agyList = Array.isArray(agy?.accounts) && agy.accounts.length ? agy.accounts : [agy || {}];
     const claudeList = Array.isArray(claude?.accounts) && claude.accounts.length ? claude.accounts : [claude || {}];
+    const codexList =
+      codex && typeof codex === 'object' ? (Array.isArray(codex.accounts) && codex.accounts.length ? codex.accounts : [codex]) : [];
     const agySignedIn = agyList.filter(isSignedInQuotaCard);
     const claudeSignedIn = claudeList.filter(isSignedInQuotaCard);
-    const totalSignedIn = agySignedIn.length + claudeSignedIn.length;
+    const codexSignedIn = codexList.filter(isSignedInQuotaCard);
+    const totalSignedIn = agySignedIn.length + claudeSignedIn.length + codexSignedIn.length;
     const visAgy = totalSignedIn > 0 ? agySignedIn : agyList;
     const visClaude = totalSignedIn > 0 ? claudeSignedIn : claudeList;
+    const visCodex = totalSignedIn > 0 ? codexSignedIn : codexList;
     const combined = [
       ...visAgy.map((acct) => ({ acct, provKey: 'antigravity', id: acct?.id || 'antigravity:default' })),
-      ...visClaude.map((acct) => ({ acct, provKey: 'claude', id: acct?.id || 'claude:default' }))
+      ...visClaude.map((acct) => ({ acct, provKey: 'claude', id: acct?.id || 'claude:default' })),
+      ...visCodex.map((acct) => ({ acct, provKey: 'codex', id: acct?.id || 'codex:default' }))
     ];
     const orderSource =
       Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
@@ -3446,7 +3455,8 @@
       ordered,
       sameProvCounts: {
         antigravity: visAgy.length,
-        claude: visClaude.length
+        claude: visClaude.length,
+        codex: visCodex.length
       }
     };
   }
@@ -3479,7 +3489,7 @@
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     if (S.appState) {
       S.appState.accountOrder = fullOrder;
-      for (const pk of ['antigravity', 'claude']) {
+      for (const pk of S.ACCOUNT_PROVIDERS) {
         const list = S.appState.providers?.[pk]?.accounts;
         if (Array.isArray(list)) {
           list.sort((a, b) => {
@@ -3510,7 +3520,7 @@
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {
     const acctId = provInfo?.id || `${key}:default`;
-    const label = /*parity:provider_ui_label*/ key === 'claude' ? 'Claude Code' : key === 'codex' ? 'Codex' : 'Antigravity';
+    const label = S.providerLabel(key);
     if (!isSignedInQuotaCard(provInfo)) {
       return `
         <div class="quota-card is-secondary" data-quota-card-id="${S.esc(acctId)}">
@@ -3529,7 +3539,7 @@
         </div>
       `;
     }
-    const plan = provInfo?.account?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? 'Claude Max' : 'Google AI Pro');
+    const plan = provInfo?.account?.plan || S.providerPlanFallback(key);
     const email = provInfo?.account?.email || '';
     const nick = String(provInfo?.nickname || provInfo?.account?.nickname || '').trim();
     const isActive = provInfo?.active !== false;
@@ -3569,7 +3579,8 @@
       const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
       const pct = passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
       const pctTxt = known ? `${pct}%` : '—';
-      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? 'claude' : '';
+      // A Codex bar wears its own tone (css .q-fill.codex); the plain fill is Antigravity's blue.
+      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ key === 'claude' ? 'claude' : key === 'codex' ? 'codex' : '';
       const resetTxt = S.formatQuotaResetLine(l, nowMs);
       return `
         <div class="q-bar-row tabular">

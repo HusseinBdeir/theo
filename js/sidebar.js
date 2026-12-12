@@ -2408,15 +2408,30 @@
     );
   }
 
+  // True when the PC an account would be added on can sign in to this provider: Antigravity and Claude Code on any PC;
+  // Codex (Codex plan Phase 3) only on a PC whose own state lists providers.codex, since an older PC cannot sign in
+  // to Codex. A PC whose state this page does not hold offers no Codex.
+  function hostOffersAccountProvider(host, prov) {
+    if (!host || !host.id) return false;
+    if (S.LIVE_PROVIDERS.includes(prov)) return true;
+    if (!S.ACCOUNT_PROVIDERS.includes(prov)) return false;
+    const provs = S.hostSnapshotsByDevice?.get?.(host.id)?.providers;
+    return Boolean(provs && typeof provs === 'object' && provs[prov] && typeof provs[prov] === 'object');
+  }
+
   function renderAddAccountTrayHtml(targetMode = 'tray') {
     const st = addAccountTrayState || { provider: 'antigravity', label: '', surface: targetMode };
     const host = resolveLiveAccountHostForAdd();
     const hostTxt = host ? `on ${host.name || host.id}` : 'No PC online';
+    const offersCodex = hostOffersAccountProvider(host, 'codex');
+    // A tab that PC cannot add (Codex on an older PC) is not the chosen one: the form signs in to what it shows.
+    if (host && !hostOffersAccountProvider(host, st.provider)) st.provider = 'antigravity';
     return `
       <form class="ide-add-account-form" data-add-acct-form="1">
-        <div class="ide-add-tray-prov">
-          <button type="button" class="ide-add-tray-tab${/*parity:account_add_flow*/ st.provider === 'antigravity' ? ' active' : ''}" data-add-tray-prov="antigravity">Antigravity</button>
-          <button type="button" class="ide-add-tray-tab claude${/*parity:account_add_flow*/ st.provider === 'claude' ? ' active' : ''}" data-add-tray-prov="claude">Claude Code</button>
+        <div class="ide-add-tray-prov${offersCodex ? ' has-codex' : ''}">
+          <button type="button" class="ide-add-tray-tab${/*parity:account_add_flow*/ /*codex:own*/ st.provider === 'antigravity' ? ' active' : ''}" data-add-tray-prov="antigravity">Antigravity</button>
+          <button type="button" class="ide-add-tray-tab claude${/*parity:account_add_flow*/ /*codex:own*/ st.provider === 'claude' ? ' active' : ''}" data-add-tray-prov="claude">Claude Code</button>
+          ${offersCodex ? `<button type="button" class="ide-add-tray-tab codex${/*parity:account_add_flow*/ st.provider === 'codex' ? ' active' : ''}" data-add-tray-prov="codex">Codex</button>` : ''}
         </div>
         <input type="text" class="ide-add-tray-input" id="${targetMode === 'modal' ? 'acct-modal-add-label' : 'ide-add-tray-label'}" placeholder="Optional label (e.g. Work, Personal)" value="${S.esc(st.label || '')}" maxlength="32" autocomplete="off">
         <div class="ide-add-tray-actions">
@@ -2434,12 +2449,10 @@
       S.showToast('A PC has to be online to add an account. Nothing was sent.');
       return;
     }
-    const prov =
-      /*parity:account_add_flow*/ defaultProv === 'claude'
-        ? 'claude'
-        : /*parity:account_add_flow*/ defaultProv === 'antigravity'
-          ? 'antigravity'
-          : addAccountTrayState?.provider || 'antigravity';
+    // The tab asked for (a row's + Sign in: Antigravity, Claude Code or Codex) when that PC can add it, else the tab
+    // used last, else Antigravity. A name THEO does not know asks for nothing.
+    const asked = defaultProv ? S.accountProviderOf(defaultProv) : '';
+    const prov = asked && hostOffersAccountProvider(host, asked) ? asked : addAccountTrayState?.provider || 'antigravity';
     const trayEl = S.$('ide-add-account-tray');
     const sidebarHost = trayEl?.closest('#ide-explorer-sidebar');
     const sidebarVisible = Boolean(
@@ -2494,7 +2507,7 @@
       addAccountTrayState.surface === 'modal'
         ? S.$('acct-modal-add-label')
         : S.$('ide-add-tray-label');
-    const provider = S.liveProviderOf(addAccountTrayState.provider);
+    const provider = S.accountProviderOf(addAccountTrayState.provider);
     const label = String(labelEl?.value ?? addAccountTrayState.label ?? '').trim();
     const acctHosts = S.getUnifiedFleetDevices().filter((d) => d && d.online && d.pwaReady && d.pwaReady.signIn);
     const acctFilterDev =
@@ -2511,6 +2524,12 @@
       S.showToast('A PC has to be online to add an account. Nothing was sent.');
       return;
     }
+    // Codex signs in only from this sheet, on a PC that lists it (never the older PC's own sign-in below).
+    if (!S.LIVE_PROVIDERS.includes(provider) && !hostOffersAccountProvider(acctSignInHost, provider)) {
+      const pcName = acctSignInHost?.name || acctSignInHost?.id || 'This PC';
+      S.showToast(`${pcName} cannot add a ${S.providerLabel(provider) || 'new'} account yet: its THEO is older. Nothing was sent.`);
+      return;
+    }
     closeAddAccountTray();
     if (acctSignInHost) {
       S.startAccountSignIn(provider, label, acctSignInHost);
@@ -2524,7 +2543,7 @@
       label,
       switchOnComplete: true
     }).catch(() => null);
-    const acctProvName = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
+    const acctProvName = S.providerLabel(provider);
     const acctReplyInfo = S.readDirectPcReply(acctRes);
     const acctReply = acctReplyInfo.reply || {};
     S.showToast(
@@ -2548,7 +2567,8 @@
       slot.innerHTML = '';
       return;
     }
-    const provLabel = /*parity:provider_ui_label*/ pl.provider === 'claude' ? 'Claude Code' : pl.provider === 'codex' ? 'Codex' : 'Antigravity';
+    // A waiting sign-in is kept only for an account provider (transport.js isOfferedLogin): Codex reads as Codex.
+    const provLabel = S.providerLabel(S.accountProviderOf(pl.provider)) || 'an account';
     const labelBadge = pl.label ? ` (${S.esc(pl.label)})` : '';
     const msg =
       String(pl.error || pl.message || '').trim() ||
@@ -2611,10 +2631,10 @@
     const acctsHtml = signedInRows.length
       ? signedInRows
           .map(({ acct, provKey }) => {
-            const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
+            const label = S.providerLabel(provKey);
             const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
             const email = String(acct?.account?.email || acct?.email || '').trim();
-            const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ provKey === 'claude' ? 'Max' : 'Pro')).trim();
+            const plan = String(acct?.account?.plan || acct?.plan || S.providerPlanFallback(provKey).replace(/^(?:Google AI|Claude)\s+/i, '')).trim();
             const isActive = acct?.active !== false;
             const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
             const limSummary = limits.length
@@ -2845,10 +2865,11 @@
   function syncAccountStandbyNotice(signedInCards) {
     const el = S.$('ide-acct-standby-note');
     if (!el) return;
+    // Antigravity against Claude Code only: a Codex card counts for neither.
     const counts = { antigravity: 0, claude: 0 };
     for (const entry of Array.isArray(signedInCards) ? signedInCards : []) {
       if (/*parity:provider_standby_notice*/ entry?.provKey === 'claude') counts.claude += 1;
-      else if (entry?.provKey) counts.antigravity += 1;
+      else if (/*parity:provider_standby_notice*/ entry?.provKey === 'antigravity') counts.antigravity += 1;
     }
     const notice = S.computeProviderStandbyNotice?.(counts) || null;
     if (!notice) {
@@ -2999,7 +3020,10 @@
     const entry = idx >= 0 ? ordered[idx] : null;
     if (!entry) return;
     const { acct } = entry;
-    const prov = S.liveProviderOf(provKey);
+    // The card's own provider (an account provider: Codex too), not the button's attribute.
+    const prov = S.accountProviderOf(entry.provKey || provKey);
+    // A new session on this account only for a provider this app runs sessions for (never Codex yet).
+    const canNewSession = S.LIVE_PROVIDERS.includes(prov);
     const isActive = acct?.active !== false;
     const email = String(acct?.account?.email || acct?.email || '').trim();
     const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
@@ -3022,9 +3046,13 @@
           ? `<button type="button" class="ctx-menu-item" data-acct-menu-act="switch" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.swap}</span><span>Set Active Account</span></span></button>`
           : ''
       }
-      <button type="button" class="ctx-menu-item" data-acct-menu-act="new-session" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
+      ${
+        canNewSession
+          ? `<button type="button" class="ctx-menu-item" data-acct-menu-act="new-session" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.plus}</span><span>New Session with Account</span></span>
-      </button>
+      </button>`
+          : ''
+      }
       <button type="button" class="ctx-menu-item" data-acct-menu-act="label" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}" data-account-nick="${S.esc(nick)}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Edit Label…</span></span>
       </button>
@@ -6661,11 +6689,12 @@
         const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
         return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
       };
+      // Each provider's bars wear its own tone; a Codex bar its own neutral one (css .ide-qfill.codex).
       const toneOf = (pct, provKey, isThirdParty = false) =>
-        pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ provKey === 'claude' ? 'claude' : provKey === 'antigravity' ? 'agy' : '';
+        pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ provKey === 'claude' ? 'claude' : provKey === 'antigravity' ? 'agy' : provKey === 'codex' ? 'codex' : '';
       const cardHtmlFor = ({ acct, provKey }, cardIdx) => {
         const acctId = acct?.id || `${provKey}:default`;
-        const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
+        const label = S.providerLabel(provKey);
         if (!S.isSignedInQuotaCard(acct)) {
           return `
             <div class="ide-acct-card is-compact is-offline" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
@@ -6686,7 +6715,7 @@
         const isExpanded = isSideExpanded(acctId);
         const email = String(acct?.account?.email || acct?.email || '').trim();
         const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ provKey === 'claude' ? 'Max' : 'Pro'))
+        const plan = String(acct?.account?.plan || acct?.plan || S.providerPlanFallback(provKey))
           .replace(/^Google AI\s+/i, '')
           .replace(/^Claude\s+/i, '')
           .trim();

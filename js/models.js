@@ -28,11 +28,14 @@
   // OPEN_FEATURES: the features (theo-hub matrix rows) a provider that is not live already has, by the row's own
   // 'impl' (check #116 holds this list equal to the matrix). Codex Phase 4 opened the read-only ones: the session
   // list, a session's history, search, the session reader and THEO's own filing of a session (archive, rename,
-  // groups, pin, read marks, a parent link). A Codex session opens read-only: nothing is sent to it.
+  // groups, pin, read marks, a parent link). A Codex session opens read-only: nothing is sent to it. Codex Phase 3
+  // opened its accounts: sign-in from the phone, the account vault and usage bars.
   const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
   const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
   const OPEN_FEATURES = Object.freeze({
     codex: Object.freeze([
+      'account_add_flow',
+      'account_signin_from_phone',
       'collapsed_group_unread_badge',
       'collapsed_group_working_badge',
       'cross_session_context_reader',
@@ -40,7 +43,9 @@
       'group_reorder',
       'open_session_and_draft',
       'programmatic_direct_listed',
+      'provider_account_vault',
       'provider_filter',
+      'provider_quota_bars',
       'provider_ui_label',
       'session_content_search',
       'session_rename_archive_groups',
@@ -104,6 +109,52 @@
   function keepsProviderRecord(record, key = '') {
     return Boolean(record) && typeof record === 'object' && isDoorProvider(record.provider, key);
   }
+  // The account features (Codex plan Phase 3: the matrix rows provider_account_vault, provider_quota_bars,
+  // account_add_flow and account_signin_from_phone say 'impl' for Codex): ACCOUNT_PROVIDERS are the providers whose
+  // accounts this app lists, signs in from the phone, switches, labels, removes, reorders and refreshes. Sessions,
+  // sending, models and new sessions stay with LIVE_PROVIDERS.
+  const ACCOUNT_PROVIDERS = Object.freeze(PROVIDERS.filter((name) => isProviderOpenFor(name, 'provider_account_vault')));
+  // The plan a signed-in card shows when its PC sends none.
+  const PROVIDER_PLAN_FALLBACK = Object.freeze({ antigravity: 'Google AI Pro', claude: 'Claude Max', codex: 'ChatGPT' });
+  // liveProviderOf for account code (the PC's liveProviderFor(value, 'provider_account_vault')): 'antigravity' |
+  // 'claude' | 'codex', no value is Antigravity, anything else REFUSED_PROVIDER. Code past it names every provider.
+  function accountProviderOf(value) {
+    return providerOfFeature(value, 'provider_account_vault');
+  }
+  // isDoorProvider for account records and commands: none at all, or an account provider written as THEO writes it.
+  function isAccountDoorProvider(value) {
+    return isDoorProvider(value, 'provider_account_vault');
+  }
+  function providerPlanFallback(value) {
+    const name = knownProvider(value);
+    return name ? PROVIDER_PLAN_FALLBACK[name] : '';
+  }
+  // The account steps a command may take for an account provider that is not live (Codex): sign-in from the phone
+  // (account_add_flow, account_signin_from_phone) and the account vault (provider_account_vault). Never a new session
+  // on an account (accountNewSession), a Claude mode or anything else.
+  // Each step's feature (matrix row), as theo-hub remote.js ACCOUNT_COMMAND_KEYS.
+  const ACCOUNT_COMMAND_KEYS = Object.freeze({
+    accountAdd: 'account_add_flow',
+    accountSignInStatus: 'account_signin_from_phone',
+    accountSignInCode: 'account_signin_from_phone',
+    accountSignInOpenOnPc: 'account_signin_from_phone',
+    accountVerifyContinue: 'account_signin_from_phone',
+    accountSignInCancel: 'account_signin_from_phone',
+    accountCancelLogin: 'account_signin_from_phone',
+    accountSwitch: 'provider_account_vault',
+    accountLabel: 'provider_account_vault',
+    accountRemove: 'provider_account_vault',
+    accountReorder: 'provider_account_vault',
+    accountRefresh: 'provider_quota_bars'
+  });
+  const ACCOUNT_SUB_ACTIONS = Object.freeze(Object.keys(ACCOUNT_COMMAND_KEYS));
+  function isAccountCommand(cmdObj) {
+    if (!cmdObj || typeof cmdObj !== 'object' || cmdObj.type !== 'sessionAction') return false;
+    const sub = String(cmdObj.subAction || cmdObj.action || '').trim();
+    // Both names, when both are given, name the same step (the PC reads subAction first, then action).
+    if (cmdObj.subAction && cmdObj.action && String(cmdObj.action).trim() !== sub) return false;
+    return ACCOUNT_SUB_ACTIONS.includes(sub);
+  }
   S.PROVIDERS = PROVIDERS;
   S.LIVE_PROVIDERS = LIVE_PROVIDERS;
   S.OPEN_FEATURES = OPEN_FEATURES;
@@ -124,9 +175,15 @@
       const action = String(cmdObj.subAction || cmdObj.action || '').trim();
       if (READ_ONLY_SESSION_ACTIONS.includes(action)) return 'session_rename_archive_groups';
     }
+    // An account step (Codex Phase 3): its own row, as the PC reads it.
+    if (isAccountCommand(cmdObj)) return ACCOUNT_COMMAND_KEYS[String(cmdObj.subAction || cmdObj.action || '').trim()];
     return '';
   }
   S.commandFeatureKey = commandFeatureKey;
+  S.ACCOUNT_PROVIDERS = ACCOUNT_PROVIDERS;
+  S.accountProviderOf = accountProviderOf;
+  S.isAccountDoorProvider = isAccountDoorProvider;
+  S.providerPlanFallback = providerPlanFallback;
   // The session lists' provider filter (provider_filter): rows per provider (Codex rows count as Codex since Codex
   // Phase 4), the scope a saved filter keeps (a provider with no rows falls back to All), whether a row is in it, and
   // the providers that have rows (the filter bar shows when two or more do; each provider's button when it has rows).
@@ -166,7 +223,8 @@
     // Another spelling of a provider this app runs ('Claude', 'agy') is refused as unknown: the PC compares with the
     // exact words.
     const name = knownProvider(raw);
-    const known = name && !LIVE_PROVIDERS.includes(name) ? name : '';
+    const runsHere = LIVE_PROVIDERS.includes(name) || isProviderOpenFor(name, key);
+    const known = name && !runsHere ? name : '';
     return {
       ok: false,
       noRetry: true,
@@ -177,24 +235,26 @@
         : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
     };
   }
-  // The provider an account id names ('claude:<email>', 'antigravity:<email>'): the part before the colon, read
-  // by the same rule; an id with no such part is an Antigravity one, as it was before providers were named.
+  // The provider an account id names ('claude:<email>', 'antigravity:<email>', 'codex:<email>'): the part before the
+  // colon, read by the account rule (its only callers build account commands); an id with no such part is an
+  // Antigravity one, as it was before providers were named.
   function providerOfAccountId(accountId) {
     const id = String(accountId || '');
     const at = id.indexOf(':');
-    return at > 0 ? liveProviderOf(id.slice(0, at)) : 'antigravity';
+    return at > 0 ? accountProviderOf(id.slice(0, at)) : 'antigravity';
   }
   S.providerOfAccountId = providerOfAccountId;
   S.REFUSED_PROVIDER = REFUSED_PROVIDER;
-  // The saved copy of the app's state, read at boot: rows, requests, top sessions and a waiting sign-in of a
-  // provider this app does not run (a newer app may have saved them) are left out, as from a PC's snapshot.
+  // The saved copy of the app's state, read at boot: rows, requests and top sessions of a provider this app does not
+  // run (a newer app may have saved them) are left out, as from a PC's snapshot; a waiting sign-in is kept for an
+  // account provider (Codex since Phase 3) and left out for any other.
   function keepLiveProviderState(state) {
     if (!state || typeof state !== 'object') return state;
     // Rows and top sessions pass the list's door (Codex rows since Codex Phase 4); requests stay live providers' only.
     for (const [key, door] of [['rows', 'programmatic_direct_listed'], ['approvals', ''], ['topSessions', 'programmatic_direct_listed']]) {
       if (Array.isArray(state[key])) state[key] = state[key].filter((r) => keepsProviderRecord(r, door));
     }
-    if (state.pendingAccountLogin && !isDoorProvider(state.pendingAccountLogin.provider)) state.pendingAccountLogin = null;
+    if (state.pendingAccountLogin && !isAccountDoorProvider(state.pendingAccountLogin.provider)) state.pendingAccountLogin = null;
     return state;
   }
   // The saved histories, read at boot: one of a provider this app does not run is dropped with its row.
@@ -4182,7 +4242,7 @@
   }
 
   async function switchAccountFromUi({ provider, accountId, targetDeviceId = '', force = false } = {}) {
-    const cleanProv = S.liveProviderOf(provider);
+    const cleanProv = accountProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
     const provObj = S.appState?.providers?.[cleanProv];
@@ -4240,17 +4300,16 @@
       S.showToast?.(errMsg);
       return { ...(innerRes || rawRes || {}), ok: false, error: errMsg };
     }
-    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : cleanProv === 'codex' ? 'Codex' : 'Antigravity';
-    S.showToast?.(`Switched active ${provLabel} account`);
+    S.showToast?.(`Switched active ${providerLabel(cleanProv) || 'provider'} account`);
     return innerRes || rawRes || { ok: true };
   }
 
   async function removeAccountFromUi({ provider, accountId, email = '', signedInCount = 2 } = {}) {
-    const cleanProv = S.liveProviderOf(provider);
+    const cleanProv = accountProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
     const provObj = S.appState?.providers?.[cleanProv];
-    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : cleanProv === 'codex' ? 'Codex' : 'Antigravity';
+    const provLabel = providerLabel(cleanProv);
     const victimIdx = Array.isArray(provObj?.accounts)
       ? provObj.accounts.findIndex((x) => x && x.id === cleanAcctId)
       : -1;

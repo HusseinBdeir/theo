@@ -71,7 +71,8 @@
   const PROVIDER_ICONS = {
     codex: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.5"/><path d="M4.75 6.25 7 8.25l-2.25 2M8.5 10.5h2.75"/></svg>',
     antigravity: `<svg viewBox="6 8 100 100" aria-hidden="true"><path d="M89.7 93.7C94.4 97.2 101.4 94.9 94.9 88.4C75.7 69.8 79.8 18.4 55.9 18.4C31.9 18.4 36 69.8 16.8 88.4C9.8 95.4 17.4 97.2 22 93.7C40.1 81.4 38.9 59.9 55.9 59.9C72.8 59.9 71.6 81.4 89.7 93.7Z" fill="#3186FF"/></svg>`,
-    claude: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757"/></svg>`
+    claude: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757"/></svg>`,
+    codex: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="17" rx="4"/><path d="M7.5 9.5l3 2.5-3 2.5M13 15h3.5"/></svg>`
   };
 
   const PIN_OUTLINE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.85 3.25l3.9 3.9M9.6 4L7.6 6 4.4 7l4.6 4.6 1-3.2 2-2M6.7 9.3L3.2 12.8"/></svg>';
@@ -3969,7 +3970,7 @@
   function hydrateStaticIcons() {
     document.querySelectorAll('[data-prov-icon]').forEach((el) => {
       const k = el.getAttribute('data-prov-icon');
-      el.innerHTML = PROVIDER_ICONS[k] || PROVIDER_ICONS.antigravity;
+      el.innerHTML = PROVIDER_ICONS[k] || '';
     });
   }
 
@@ -5628,7 +5629,7 @@
       if (acctSwitchBtn) {
         e.stopPropagation();
         const accountId = acctSwitchBtn.dataset.accountSwitch;
-        const provider = S.liveProviderOf(acctSwitchBtn.dataset.accountProv);
+        const provider = S.accountProviderOf(acctSwitchBtn.dataset.accountProv);
         await S.switchAccountFromUi({ provider, accountId });
         return;
       }
@@ -5641,7 +5642,7 @@
         }
         const dir = acctMoveBtn.dataset.accountMove;
         const accountId = acctMoveBtn.dataset.accountId;
-        const provider = S.liveProviderOf(acctMoveBtn.dataset.accountProv);
+        const provider = S.accountProviderOf(acctMoveBtn.dataset.accountProv);
         if (accountId && (dir === 'up' || dir === 'down')) {
           await S.reorderPulseQuotaCard(accountId, { direction: dir, provider });
           S.renderIdeSidebar();
@@ -5653,7 +5654,7 @@
       if (acctLabelBtn) {
         e.stopPropagation();
         const accountId = acctLabelBtn.dataset.accountLabel;
-        const provider = S.liveProviderOf(acctLabelBtn.dataset.accountProv);
+        const provider = S.accountProviderOf(acctLabelBtn.dataset.accountProv);
         const curNick = acctLabelBtn.dataset.accountNick || '';
         const surface = acctLabelBtn.dataset.accountSurface === 'sidebar' ? 'sidebar' : 'pulse';
         S.activeInlineAcctEdit = { accountId, provider, surface, value: curNick };
@@ -5697,14 +5698,14 @@
         S.closeIdeContextMenu();
         const act = acctMenuAct.dataset.acctMenuAct;
         const accountId = acctMenuAct.dataset.accountId || '';
-        const provider = S.liveProviderOf(acctMenuAct.dataset.accountProv);
+        const provider = S.accountProviderOf(acctMenuAct.dataset.accountProv);
         if (act === 'claude-mode') {
           await setFleetClaudeModeRemote(acctMenuAct.dataset.claudeMode || '');
           return;
         }
         if (act === 'switch' && accountId) {
           await S.switchAccountFromUi({ provider, accountId });
-        } else if (act === 'new-session' && accountId) {
+        } else if (act === 'new-session' && accountId && S.LIVE_PROVIDERS.includes(provider)) {
           const curGrp = S.resolveCurrentActiveSessionGroupId();
           S.dispatchRemoteCommand({
             type: 'sessionAction',
@@ -5715,7 +5716,7 @@
             group: curGrp
           }).catch(() => {});
           S.enterNewSessionMode(provider, { groupId: curGrp });
-          showToast(`+ Starting new ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'} session`);
+          showToast(`+ Starting new ${S.providerLabel(provider)} session`);
         } else if (act === 'label' && accountId) {
           const curNick = acctMenuAct.dataset.accountNick || '';
           S.activeInlineAcctEdit = { accountId, provider, surface: 'sidebar', value: curNick };
@@ -5750,9 +5751,9 @@
       if (acctRemoveBtn) {
         e.stopPropagation();
         const accountId = acctRemoveBtn.dataset.accountRemove;
-        const provider = S.liveProviderOf(acctRemoveBtn.dataset.accountProv);
+        const provider = S.accountProviderOf(acctRemoveBtn.dataset.accountProv);
         const email = acctRemoveBtn.dataset.accountEmail || accountId;
-        const provLabel = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
+        const provLabel = S.providerLabel(provider) || 'THEO';
         const provList = appState?.providers?.[provider]?.accounts;
         const signedInCount = Array.isArray(provList)
           ? provList.filter(S.isSignedInQuotaCard).length
@@ -5789,7 +5790,7 @@
             : $('ide-add-tray-label');
         S.addAccountTrayState.label = String(inpEl?.value || S.addAccountTrayState.label || '');
         S.addAccountTrayState.provider =
-          S.liveProviderOf(addTrayProvTab.dataset.addTrayProv);
+          S.accountProviderOf(addTrayProvTab.dataset.addTrayProv);
         const hostBox =
           S.addAccountTrayState.surface === 'modal' ? $('acct-signin-body') : $('ide-add-account-tray');
         if (hostBox) {
@@ -5810,7 +5811,7 @@
         e.preventDefault();
         e.stopPropagation();
         const hintProv = addAcctRemoteBtn.dataset.accountAddRemote;
-        S.openAddAccountTray(hintProv === 'claude' ? 'claude' : hintProv === 'antigravity' ? 'antigravity' : '', {
+        S.openAddAccountTray(hintProv || '', {
           preferModal: !addAcctRemoteBtn.closest('#ide-explorer-sidebar')
         });
         return;
@@ -5893,7 +5894,7 @@
             S.renderAccountSignInModal();
           } else if (host && pl) {
             S.acctSignIn = {
-              provider: S.liveProviderOf(pl.provider),
+              provider: S.accountProviderOf(pl.provider),
               label: String(pl.label || ''),
               hostId: host.id,
               hostName: host.name || 'the PC',
@@ -7194,7 +7195,7 @@
       if (acctForm) {
         e.preventDefault();
         const accountId = acctForm.dataset.acctLabelForm || '';
-        const provider = S.liveProviderOf(acctForm.dataset.acctProv);
+        const provider = S.accountProviderOf(acctForm.dataset.acctProv);
         const inp = acctForm.querySelector('.ide-acct-inline-edit');
         const cleanLabel = String(inp?.value || '').trim();
         S.activeInlineAcctEdit = null;
