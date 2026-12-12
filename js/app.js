@@ -6493,6 +6493,8 @@
             if (!val && targetRow.dot === 'unread') targetRow.dot = targetRow.open ? 'idle' : null;
             S.noteRowOverride(id, { unread: val });
             if (!val) markNotificationsCheckedForSession(id);
+            // Marked unread while open: leaving it keeps it unread (js/sidebar.js syncLeftSessionRead).
+            S.keepLeftSessionUnread?.(id, val);
           }
           S.persistCache();
           renderAll();
@@ -8122,6 +8124,8 @@
       }
       const targetTab = ev.state?.theoTab || (window.innerWidth >= 1025 ? 'chat' : 'pulse');
       if (targetTab && targetTab !== prefs.activeTab) {
+        // The phone's Back is the owner leaving the chat (no press in the page): js/sidebar.js syncLeftSessionRead.
+        S.noteOwnerNavigation?.();
         suppressHistoryPush = true;
         try {
           switchTab(targetTab);
@@ -8211,6 +8215,8 @@
         explicitAppId
     );
     if (!threadId && !reminderId && !tab && !isInboxNav) return false;
+    // Opened without a tap (resume, the server's last push): the session it replaces was not left by the owner.
+    if (!nav.clicked) S.forgetShownSessionForRead?.();
 
     const notifKey = notifId || notifTag;
     if (notifId || notifTag) {
@@ -8855,6 +8861,17 @@
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
+          // Check #110: a PC shown offline gets no Mark as Read when a session is left.
+          setFleetDeviceOnline: (id, online) => {
+            const d = S.fleetDevicesMap?.get?.(id);
+            if (d) S.fleetDevicesMap.set(id, { ...d, online: Boolean(online) });
+            // The state's own list is re-applied on renders (getUnifiedFleetDevices): patch it too.
+            const devs = Array.isArray(S.appState?.devices) ? S.appState.devices : [];
+            devs.forEach((x, i) => {
+              if (x && x.id === id) devs[i] = { ...x, online: Boolean(online) };
+            });
+            return Boolean(d);
+          },
           scrollIdeTreeRowIntoView: (sid, opts) => S.scrollIdeTreeRowIntoView?.(sid, opts),
           getModelRecommenderApi: () => ({
             getSignedInProviderAccounts: S.getSignedInProviderAccounts,

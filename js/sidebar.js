@@ -190,6 +190,11 @@
   // rowless tab or an archived row sends nothing. Each command also names its first session as `id`: a PC running the
   // THEO service passes only that id on to its VS Code window, which clears Claude Code's own unread mark with it.
   function markClosedTabSessionsRead(ids) {
+    sendMarkReadCommands(markSessionsReadHere(ids));
+  }
+
+  // The local half: the rows read on this screen now (kept through PC snapshots by the row override), grouped by PC.
+  function markSessionsReadHere(ids) {
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const byPc = new Map();
     for (const rawId of Array.isArray(ids) ? ids : [ids]) {
@@ -204,12 +209,15 @@
       noteRowOverride(id, { unread: false });
       const pc = String(r.deviceId || '').trim();
       const key = pc ? `pc:${pc}` : `row:${id}`;
-      if (!byPc.has(key)) byPc.set(key, { pc, ids: [], provider: r.provider || 'antigravity' });
+      if (!byPc.has(key)) byPc.set(key, { key, pc, ids: [], provider: r.provider || 'antigravity' });
       byPc.get(key).ids.push(id);
     }
-    if (!byPc.size) return;
-    S.persistCache?.();
-    for (const grp of byPc.values()) {
+    if (byPc.size) S.persistCache?.();
+    return [...byPc.values()];
+  }
+
+  function sendMarkReadCommands(groups) {
+    for (const grp of groups) {
       Promise.resolve(
         S.dispatchRemoteCommand?.({
           type: 'sessionAction',
@@ -224,6 +232,98 @@
         })
       ).catch(() => {});
     }
+  }
+
+  // Leaving an unread session marks it read (owner 2026-12-12: "once i tap on it and then tap elsewhere it should go
+  // back to being a faded gray"). The session shown in the chat view is remembered; when the owner's tap, click or
+  // key puts something else in its place (another session, Home, the Inbox, a new session, another view), it is read
+  // on this screen at once and its PC is told as closing its tab tells it (the PC's seen time moves to now). While
+  // shown it keeps its bright unread dot. Runs first in each renderer that draws the dot, so the same paint shows it.
+  // Not taken as seen:
+  //   - a move the app makes by itself (a push opened on resume, the pinned session snapping back, a message from the
+  //     service worker, boot): only a trusted press, click or shortcut in the last LEFT_SESSION_OWNER_INPUT_MS counts;
+  //   - a session on screen under LEFT_SESSION_READ_MIN_MS (Ctrl+Tab passing over tabs), counted again from the moment
+  //     the page comes back into view, and any move while the page is hidden;
+  //   - a session the owner marked unread while it was shown (Mark as Unread is kept, keepLeftSessionUnread).
+  // The PC command goes at the moment of the leave (its seen time is the PC's time of processing, so a late command
+  // could swallow a turn finished after the leave). A PC shown offline gets none: it would sit in the Cloud Relay queue,
+  // which keeps only the newest 15 commands, and could push out a prompt; the row is read here only, and shows unread
+  // again if the PC still says so once the row override ends.
+  const LEFT_SESSION_READ_MIN_MS = 700;
+  const LEFT_SESSION_OWNER_INPUT_MS = 1500;
+  let shownSessionForRead = { id: '', since: 0, keepUnread: false };
+  let lastOwnerInputAt = 0;
+
+  // In a text box only Enter (the command palette's pick) and a Ctrl/Cmd/Alt shortcut count (Ctrl+Tab, a tab digit,
+  // Alt+`, reopen closed tab); typing, and the editing shortcuts (copy, paste, undo, select, caret moves), do not.
+  const OWNER_EDIT_KEY_RE = /^([acvxyz]|Arrow\w+|Backspace|Delete|Home|End|Shift|Control|Alt|Meta)$/i;
+  function noteOwnerInput(e) {
+    if (!e || !e.isTrusted) return;
+    if (e.type === 'keydown') {
+      const t = e.target;
+      const inBox = Boolean(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(String(t.tagName || ''))));
+      const key = String(e.key || '');
+      const navKey = key === 'Enter' || ((e.ctrlKey || e.metaKey || e.altKey) && !OWNER_EDIT_KEY_RE.test(key));
+      if (inBox && !navKey) return;
+    }
+    lastOwnerInputAt = Date.now();
+  }
+  for (const type of ['pointerdown', 'click', 'keydown']) {
+    window.addEventListener(type, noteOwnerInput, { capture: true, passive: true });
+  }
+  document.addEventListener('visibilitychange', () => {
+    lastOwnerInputAt = 0;
+    if (document.visibilityState === 'visible') shownSessionForRead.since = Date.now();
+  });
+
+  // The phone's Back (gesture or button) arrives as popstate with no press in the page: the owner's move all the same.
+  function noteOwnerNavigation() {
+    lastOwnerInputAt = Date.now();
+  }
+
+  // A move the app makes by itself (a push opened without a tap, the pinned session snapping back): whatever was shown
+  // is not counted as left by the owner, even right after an unrelated press. If the same session is still shown on
+  // the next look (the push was for it, or the move did not happen), its entry comes back as it was (time shown,
+  // Mark as Unread kept).
+  let forgottenShownSession = null;
+  function forgetShownSessionForRead() {
+    if (shownSessionForRead.id) forgottenShownSession = shownSessionForRead;
+    shownSessionForRead = { id: '', since: 0, keepUnread: false };
+  }
+
+  function getShownChatSessionId() {
+    if (S.prefs.activeTab !== 'chat' || isNewSessionMode() || isInboxActive()) return '';
+    const id = String(S.prefs.selectedThreadId || '').trim();
+    if (!id || id.startsWith('__') || id.startsWith('draft-new-') || id.startsWith('cmd-')) return '';
+    return id;
+  }
+
+  function syncLeftSessionRead() {
+    try {
+      const id = getShownChatSessionId();
+      const prev = shownSessionForRead;
+      if (id === prev.id) return;
+      const forgotten = forgottenShownSession;
+      forgottenShownSession = null;
+      if (!prev.id && forgotten && forgotten.id === id) {
+        shownSessionForRead = forgotten;
+        return;
+      }
+      const now = Date.now();
+      // Moved on before marking: the mark's own renders re-enter here and must find nothing left to do.
+      shownSessionForRead = { id, since: now, keepUnread: false };
+      if (!prev.id || prev.keepUnread || now - prev.since < LEFT_SESSION_READ_MIN_MS) return;
+      if (document.visibilityState === 'hidden' || now - lastOwnerInputAt > LEFT_SESSION_OWNER_INPUT_MS) return;
+      const groups = markSessionsReadHere([prev.id]);
+      sendMarkReadCommands(groups.filter((g) => !g.pc || S.fleetDevicesMap?.get?.(g.pc)?.online !== false));
+    } catch (err) {
+      console.warn('[THEO] Left-session read error:', err?.message || err);
+    }
+  }
+
+  // Mark as Unread on the session shown: leaving it keeps it unread; Mark as Read lets the next leave count again.
+  function keepLeftSessionUnread(id, keep = true) {
+    if (id && shownSessionForRead.id === String(id)) shownSessionForRead.keepUnread = Boolean(keep);
   }
 
   function closeEditorTab(tid) {
@@ -291,6 +391,7 @@
   }
 
   function syncAndRenderEditorTabs() {
+    syncLeftSessionRead();
     const tabsEl = S.$('ide-editor-tabs');
     if (!tabsEl) return;
     syncClosedEditorTabIds();
@@ -6331,6 +6432,7 @@
   }
 
   function renderIdeSidebar() {
+    syncLeftSessionRead();
     return S.runViewBoundary('sidebar', 'Explorer Sidebar', { elId: 'ide-sidebar-tree', mode: 'replace' }, () => {
     const accountsEl = S.$('ide-sidebar-accounts');
     const acctsCountEl = S.$('ide-accounts-count');
@@ -8490,6 +8592,10 @@
     closeAddAccountTray,
     clearSmartFoldOverrides,
     closeEditorTab,
+    syncLeftSessionRead,
+    keepLeftSessionUnread,
+    noteOwnerNavigation,
+    forgetShownSessionForRead,
     closeIdeContextMenu,
     closeOtherEditorTabs,
     closeReadEditorTabs,

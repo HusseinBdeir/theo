@@ -4367,6 +4367,8 @@
                 (S.prefs.selectedThreadId || '__home__') === focusedSplitTid
             );
             if (!S.hasExplicitBootUrlNav && S.pinnedNavThreadId && Date.now() < S.pinnedNavUntil && !keepFocusedSplit) {
+              // The app snapping back to the pinned session is not the owner leaving the one shown.
+              if (S.prefs.selectedThreadId !== S.pinnedNavThreadId || S.prefs.activeTab !== 'chat') S.forgetShownSessionForRead?.();
               S.prefs.selectedThreadId = S.pinnedNavThreadId;
               S.prefs.activeTab = 'chat';
               S.noteSplitActiveThreadSelected?.(S.pinnedNavThreadId);

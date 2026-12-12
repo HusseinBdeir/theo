@@ -5402,6 +5402,8 @@
 
   // VIEW 3: Render Live Chat Workbench
   function renderChatView(forceScroll = false) {
+    // A session left for another (or for Home) is marked read before any dot here is drawn (js/sidebar.js).
+    S.syncLeftSessionRead?.();
     return S.runViewBoundary('chat', 'Chat Workbench', { elId: 'chat-stream', mode: 'replace' }, () => {
     S.ensureSelectedThread();
     const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft);

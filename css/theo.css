@@ -9439,12 +9439,15 @@ html[data-theme="light"] .ide-group-pin-badge {
   opacity: 0.56;
 }
 
+/* Unread is full strength (owner 2026-12-12: "the faded orange dot doesnt make sense, i want it to be bright"): the
+   base .ide-dot rule's 0.45 opacity had turned it a dim brown. Once read it is the faded gray .open dot. */
 .ide-dot.unread {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--claude);
+  opacity: 1;
   flex-shrink: 0;
 }
 

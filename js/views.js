@@ -3738,6 +3738,8 @@
 
   // VIEW 2: Render Sessions List
   function renderSessionsView() {
+    // Leaving a chat for this list marks an unread session read before its card is drawn (js/sidebar.js).
+    S.syncLeftSessionRead?.();
     try {
       syncProviderNewSessionButtons();
     } catch (err) {
