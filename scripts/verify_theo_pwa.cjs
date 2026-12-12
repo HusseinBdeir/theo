@@ -15332,7 +15332,8 @@ async function main() {
           };
         })()`);
         assert.ok(mobDiag.hitCards >= 2, `Mobile Mentioned cards missing: ${JSON.stringify(mobDiag)}`);
-        assert.ok(/^sess-status-dot\s*$/.test(mobDiag.histDot) && mobDiag.arcBox, `Mobile Mentioned cards must carry the Sessions card dot and the archive box: ${JSON.stringify(mobDiag)}`);
+        // s37-hist's tab was opened by the desktop hit click above: its card, and so its hit, has the open (gray) dot.
+        assert.ok(mobDiag.histDot === 'sess-status-dot open' && mobDiag.arcBox, `Mobile Mentioned cards must carry the Sessions card dot and the archive box: ${JSON.stringify(mobDiag)}`);
         if (process.env.THEO_PWA_SHOT_DIR) {
           const shotM37 = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'mentioned-lights-mobile.png'), Buffer.from(shotM37.data, 'base64'));
