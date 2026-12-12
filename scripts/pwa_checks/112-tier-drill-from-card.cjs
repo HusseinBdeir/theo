@@ -89,6 +89,7 @@ module.exports = {
     const show112 = async (a, b, label, aOnline = true, bOnline = true) => {
       await ingest112('pc-a112', a, aOnline);
       await ingest112('pc-b112', b, bOnline);
+      await waitCond112(`!document.getElementById('ide-status-release')?.hidden`, `release item (${label})`);
       await openPop112();
       await waitCond112(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tier-row'))`, label);
       await new Promise((r) => setTimeout(r, 200));
@@ -106,7 +107,8 @@ module.exports = {
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
       await waitCond112(`Boolean(document.getElementById('mobile-sync-btn'))`, 'boot sync btn');
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-      await waitCond112(`!document.getElementById('ide-status-release')?.hidden`, 'release item after boot');
+      // The mock host's own copy is no news, so the release item shows only once the PCs' copies below arrive.
+      await waitCond112(`(window.__theoTestWs?.getState?.()?.rows || []).some((r) => r && r.id === 'r112-a')`, 'state after boot');
 
       // 1. Owed: one Send drill, on the drill row, for the shown copy's PC (Theo), inside the popover.
       await show112(tiers112(), laptop112(), 'owed');
@@ -168,6 +170,10 @@ module.exports = {
       assert.deepStrictEqual((await drillRow112('Phone notice drill')).pills, ['Asked'], '#112 the PC\'s line says the drill is asked');
       await show112(tiers112({ drillAsk: { state: 'sent', at: Date.now() } }), laptop112(), 'sent');
       assert.deepStrictEqual((await drillRow112('Phone notice drill')).pills, ['Sent'], '#112 then sent, until its report counts it');
+      // An old word (an offline PC's last copy) ages out: asked 30 min, sent 10 min; the button is back.
+      await show112(tiers112({ drillAsk: { state: 'asked', at: Date.now() - 31 * 60 * 1000 } }), laptop112(), 'asked long ago');
+      const aged112 = await drillRow112('Phone notice drill');
+      assert.ok(!aged112.pills.length && aged112.drill.length === 1, `#112 an asked word 31 min old is no word: ${JSON.stringify(aged112)}`);
       await show112(tiers112({ drill: { ok: 1, devices: 1, sentAt: Date.now() - 60000 }, waitsForDrill: undefined, switchSetting: 'cosmetic' }), laptop112(), 'counted');
       const done112 = await drillRow112('Phone notice drill');
       assert.ok(done112 && /Reached 1 of 1 THEO devices/.test(done112.sub) && !done112.drill.length && !done112.pills.length, `#112 counted: Done, nothing to press: ${JSON.stringify(done112)}`);

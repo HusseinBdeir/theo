@@ -1052,7 +1052,11 @@
     const drillAction = (copy) => {
       if (!copy || !copy.devId) return '';
       const where = String(copy.t.pc || pcOf(copy.devId) || 'that PC');
-      const ask = copy.t.drillAsk && typeof copy.t.drillAsk === 'object' ? copy.t.drillAsk : null;
+      const ask0 = copy.t.drillAsk && typeof copy.t.drillAsk === 'object' ? copy.t.drillAsk : null;
+      // A PC's word that a drill is on its way ages out as the PC's own does (asked 30 min, sent 10 min): an offline
+      // PC's last copy must not say "in a moment" for good (red-team round 1, Low).
+      const askAge = ask0 ? Date.now() - (Number(ask0.at) || 0) : Infinity;
+      const ask = ask0 && askAge < (ask0.state === 'asked' ? 30 : 10) * 60 * 1000 ? ask0 : null;
       if (ask && (ask.state === 'asked' || ask.state === 'sent')) {
         tierDrillStarts.delete(copy.devId);   // the host's own word now: never "Asking" after it
         return ask.state === 'asked'
@@ -1152,7 +1156,7 @@
         behind: [`${hp}'s newest row is not in the room yet`, `${hp} said its rows are all in, but its newest row is not in the release room this PC read.`],
         silent: [`${hp} never said its rows are all in`, `${hp} has rows in the release room but has never said they are all there (no THEO service on it runs the tier report).`],
         // Owner 2026-12-12 ("#1"): a PC THEO pairs counts too, rows or none.
-        unheard: [`${hp} never said a word`, `THEO pairs ${hp}, but its THEO service has never told the release room its rows are all there (it runs no tier report that reads the room yet). A batch it led would be missing, so no tier reads ready until it says so.`],
+        unheard: [`${hp} never said a word`, `THEO pairs ${hp}, but its THEO service has never told the release room its rows are all there (it runs no tier report that reads the room yet). A batch it led or a miss it found may be missing, so no tier reads ready until it says so.`],
         paired: ['THEO\'s list of paired PCs is not read', 'The tier report could not read THEO\'s list of the PCs it pairs: none written yet, or not renewed within a day (the THEO service renews it while it reads its fleet). No tier reads ready until it can.'],
         own: hn
           ? [`${plural(hn, 'row', 'rows')} of ${hp} not in the room yet`, `${hp} could not send ${plural(hn, 'row', 'rows')} to the release room; its next report run sends them.`]
