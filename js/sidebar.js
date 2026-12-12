@@ -3924,12 +3924,13 @@
   // spelled as the send writes them (a prompt with nothing else named after them), one 120-character cut. The draft row
   // and tab then carry the very name the PC gives the session, so nothing flips when its real row arrives (check #116
   // compares this with the PC's own cleaner). Every pattern is linear (bounded classes, a 64 K read; no space class
-  // before the mention words, which would overlap theirs).
+  // before the mention words, which would overlap theirs; no U+2028 / U+2029 in the edges, which `^` and `$` take for
+  // line breaks: a run of them went quadratic).
   const SESSION_TITLE_MAX = 120;
   const SESSION_TITLE_CONTEXT_LINE_RE = /^[ \t]*Context:[ \t]*\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*/gim;
   const SESSION_TITLE_LINK_RE = /\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)/gi;
   const SESSION_TITLE_BARE_LINK_RE = /\(conversation:\/\/[^)\s]{0,200}\)?/gi;
-  const SESSION_TITLE_MENTION_LINE_RE = /^[^\S\r\n]*\[(?:Repo|File):([^[\]\r\n]{1,2000})\][^\S\r\n]*$/gm;
+  const SESSION_TITLE_MENTION_LINE_RE = /^[^\S\r\n\u2028\u2029]*\[(?:Repo|File):([^[\]\r\n\u2028\u2029]{1,2000})\][^\S\r\n\u2028\u2029]*$/gm;
 
   function sessionTitleFromPrompt(raw) {
     let text = String(raw || '');

@@ -102,7 +102,10 @@ module.exports = {
           ('[Repo:' + ' '.repeat(1999) + '\\n').repeat(30),
           '[Repo: x'.repeat(30000) + ']',
           '[File: '.repeat(30000) + 'x]',
-          '\\n[Repo: a]'.repeat(20000) + 'x'
+          '\\n[Repo: a]'.repeat(20000) + 'x',
+          String.fromCharCode(0x2028).repeat(65536),
+          '[Repo: theo (bhfirms/theo)]\\n' + String.fromCharCode(0x2028).repeat(65530) + 'x',
+          (String.fromCharCode(0x2029) + ' ').repeat(32768)
         ];
         return {
           repo: T('[Repo: theo (bhfirms/theo)]\\ncommence phase 8'),
@@ -178,9 +181,10 @@ module.exports = {
         `[Repo: theo (bhfirms/theo)]\n${'word '.repeat(40)}`
       ];
       const phone116 = await evalJs(`((list) => list.map((p) => { const a = window.__theoGrouping.promptTitle(p); return [a, window.__theoGrouping.promptTitle(a)]; }))(${JSON.stringify(corpus116)})`);
+      const staleHub116 = `(${hub116.file}; a sibling theo-hub older than its origin/main names differently: fast-forward it)`;
       corpus116.forEach((p, i) => {
         const pc = hub116.clean(p);
-        assert.strictEqual(phone116[i][0], pc, `#116 the page names ${JSON.stringify(p)} as the PC does (${hub116.file})`);
+        assert.strictEqual(phone116[i][0], pc, `#116 the page names ${JSON.stringify(p)} as the PC does ${staleHub116}`);
         assert.strictEqual(phone116[i][1], hub116.clean(pc), `#116 the page names the name ${JSON.stringify(pc)} again as the PC does`);
         assert.strictEqual(hub116.clean(pc), pc, `#116 the PC's name for ${JSON.stringify(p)} stays the same when cleaned again`);
       });
