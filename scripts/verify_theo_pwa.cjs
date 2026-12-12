@@ -10678,7 +10678,7 @@ async function main() {
         new Promise((resolve) => {
           execFile(
             process.execPath,
-            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-vscode-parity', '--skip-experience-gate', ...args],
+            [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-experience-gate', ...args],
             { cwd: REPO_ROOT, timeout: 45000, windowsHide: true },
             (err, stdout, stderr) => {
               resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });

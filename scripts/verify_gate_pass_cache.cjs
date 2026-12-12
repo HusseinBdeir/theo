@@ -2,11 +2,13 @@
 
 /**
  * Unit checks for scripts/_gate_pass_cache.cjs (no browser, no network):
- *   1. The key ignores theo-hub-bundle.zip and moves with every PWA file, sidebar file, gate module and browser.
+ *   1. The key ignores theo-hub-bundle.zip and moves with every PWA file, gate module and browser; it covers the
+ *      experience gate alone and reads nothing from theo-hub (the VS Code parity gate was retired 2026-12-12).
  *   2. The gate-script set follows ./ requires and imports, ignores ../ modules, and refuses a missing entry.
- *   3. A recorded pass is found for the same inputs only: never once expired, dated ahead, tampered, partial or corrupt.
+ *   3. A recorded pass is found for the same inputs only: never once expired, dated ahead, tampered, partial, corrupt
+ *      or from the two-gate schema 1.
  *   4. A miss names what changed since the newest pass; records are written atomically and pruned.
- * deploy_cf.mjs wiring (skip on --redeploy only, record after both gates) is checked end to end in
+ * deploy_cf.mjs wiring (skip on --redeploy only, record after the gate) is checked end to end in
  * verify_deploy_gate_sharing.cjs.
  */
 
@@ -31,31 +33,32 @@ function write(fp, text) {
   fs.writeFileSync(fp, text);
 }
 
+// The experience gate stand-in loads a ./ helper (which loads another), a ../ module and names a missing file only in
+// a comment, so the module walk is tested through the one gate that is left.
+const EXP_SRC = "require('./_gate_browser.cjs');\nrequire('./_helper');\nrequire('../theo-hub/resources/hub.js');\n// require('./not_there.cjs')\n";
+
 function makeFixture(root) {
   const dist = path.join(root, 'dist');
   write(path.join(dist, 'index.html'), '<!doctype html><title>THEO</title>');
   write(path.join(dist, 'js', 'app.js'), 'console.log("app");\n');
   write(path.join(dist, 'css', 'theo.css'), 'body{margin:0}\n');
   write(path.join(dist, 'theo-hub-bundle.zip'), 'bundle-1');
-  const hub = path.join(root, 'theo-hub', 'resources');
-  write(path.join(hub, 'hub.html'), '<html>hub</html>');
-  write(path.join(hub, 'hub.css'), '.hub{}');
-  write(path.join(hub, 'hub.js'), 'hub();');
   const scripts = path.join(root, 'scripts');
   write(path.join(scripts, 'deploy_cf.mjs'), "const { x } = require('./_gate_browser.cjs');\nimport y from './_helper_esm.mjs';\n");
   write(path.join(scripts, '_gate_pass_cache.cjs'), '// cache\n');
-  write(path.join(scripts, 'verify_vscode_parity.cjs'), "require('./_helper');\nrequire('../theo-hub/resources/hub.js');\n");
-  write(path.join(scripts, 'verify_experience.cjs'), "require('./_gate_browser.cjs');\n// require('./not_there.cjs')\n");
+  write(path.join(scripts, 'verify_experience.cjs'), EXP_SRC);
   write(path.join(scripts, '_gate_browser.cjs'), '// browser\n');
   write(path.join(scripts, '_helper.cjs'), "await import('./_nested.cjs');\n");
   write(path.join(scripts, '_nested.cjs'), '// nested\n');
   write(path.join(scripts, '_helper_esm.mjs'), '// esm\n');
   write(path.join(scripts, 'unrelated.cjs'), '// not loaded by any gate\n');
+  // An old checkout can still hold the retired VS Code parity gate: it is not gate code any more.
+  write(path.join(scripts, 'verify_vscode_parity.cjs'), "require('./_helper');\nrequire('../theo-hub/resources/hub.js');\n");
   const exe = path.join(root, 'Edge', 'Application', 'msedge.exe');
   write(exe, 'edge-binary-v158');
   fs.mkdirSync(path.join(root, 'Edge', 'Application', '158.0.4370.61'), { recursive: true });
   const staged = ['index.html', 'js/app.js', 'css/theo.css', 'theo-hub-bundle.zip'];
-  return { dist, hub, scripts, exe, staged };
+  return { dist, scripts, exe, staged };
 }
 
 const FIXED_SYSTEM = Object.freeze({ platform: 'win32', release: '10.0.26300', fonts: 'f'.repeat(64), fontCount: 300 });
@@ -64,7 +67,6 @@ function inputsOf(fx, extra = {}) {
   return cache.computeGateInputs({
     distDir: fx.dist,
     stagedFiles: fx.staged,
-    hubResourcesDir: fx.hub,
     scriptsDir: fx.scripts,
     browserExe: fx.exe,
     system: FIXED_SYSTEM,
@@ -102,14 +104,15 @@ function main() {
       assert.strictEqual(inputsOf(fx, { stagedFiles: null }).key, base.key);
     });
 
-    check('a changed or added sidebar resource moves the key', () => {
-      write(path.join(fx.hub, 'hub.css'), '.hub{color:red}');
-      assert.notStrictEqual(inputsOf(fx).key, base.key);
-      write(path.join(fx.hub, 'hub.css'), '.hub{}');
-      write(path.join(fx.hub, 'icons', 'new.svg'), '<svg/>');
-      assert.notStrictEqual(inputsOf(fx).key, base.key);
-      fs.rmSync(path.join(fx.hub, 'icons'), { recursive: true });
-      assert.strictEqual(inputsOf(fx).key, base.key);
+    check('the experience gate alone is keyed; nothing from theo-hub or the retired VS Code gate is read', () => {
+      assert.deepStrictEqual([...cache.REQUIRED_GATES], ['experience']);
+      assert.ok(!cache.GATE_SCRIPT_ENTRIES.includes('verify_vscode_parity.cjs'), 'the retired gate is no entry');
+      assert.deepStrictEqual(Object.keys(base.parts), ['pwa', 'gates', 'browser', 'system']);
+      assert.deepStrictEqual(Object.keys(base.files), ['pwa', 'gates']);
+      // An older caller that still passes the sidebar folder gets the same key: the folder is never read.
+      assert.strictEqual(inputsOf(fx, { hubResourcesDir: path.join(root, 'no-such-hub', 'resources') }).key, base.key);
+      write(path.join(fx.scripts, 'verify_vscode_parity.cjs'), '// the retired gate, edited\n');
+      assert.strictEqual(inputsOf(fx).key, base.key, 'the retired gate script is not gate code');
     });
 
     check('the gate-script set follows ./ loads, skips ../ and comments that name missing files', () => {
@@ -120,29 +123,30 @@ function main() {
         '_helper_esm.mjs',
         '_nested.cjs',
         'deploy_cf.mjs',
-        'verify_experience.cjs',
-        'verify_vscode_parity.cjs'
+        'verify_experience.cjs'
       ]);
       write(path.join(fx.scripts, '_nested.cjs'), '// nested v2\n');
       assert.notStrictEqual(inputsOf(fx).key, base.key, 'a module two loads deep is gate code');
       write(path.join(fx.scripts, '_nested.cjs'), '// nested\n');
       write(path.join(fx.scripts, 'unrelated.cjs'), '// changed, still not gate code\n');
       assert.strictEqual(inputsOf(fx).key, base.key);
-      write(path.join(fx.scripts, 'verify_experience.cjs'), "require('./_gate_browser.cjs');\n// require('./not_there.cjs')\n// baseline moved\n");
+      write(path.join(fx.scripts, 'verify_experience.cjs'), `${EXP_SRC}// baseline moved\n`);
       assert.notStrictEqual(inputsOf(fx).key, base.key, 'a gate script edit (its pinned baseline included) moves the key');
-      write(path.join(fx.scripts, 'verify_experience.cjs'), "require('./_gate_browser.cjs');\n// require('./not_there.cjs')\n");
+      write(path.join(fx.scripts, 'verify_experience.cjs'), EXP_SRC);
       assert.strictEqual(inputsOf(fx).key, base.key);
       fs.renameSync(path.join(fx.scripts, 'verify_experience.cjs'), path.join(fx.scripts, 'verify_experience.off'));
       assert.throws(() => inputsOf(fx), /gate script missing: scripts\/verify_experience\.cjs/);
       fs.renameSync(path.join(fx.scripts, 'verify_experience.off'), path.join(fx.scripts, 'verify_experience.cjs'));
     });
 
-    check('the real deploy gate scripts are all keyed', () => {
+    check('the real deploy gate scripts are all keyed; the retired VS Code gate is gone', () => {
       const real = cache.collectGateScripts(__dirname);
-      for (const f of ['deploy_cf.mjs', '_gate_pass_cache.cjs', '_gate_browser.cjs', 'verify_vscode_parity.cjs', 'verify_experience.cjs']) {
+      for (const f of ['deploy_cf.mjs', '_gate_pass_cache.cjs', '_gate_browser.cjs', 'verify_experience.cjs']) {
         assert.ok(real.includes(f), `real gate script set misses ${f}: ${real.join(', ')}`);
       }
       assert.ok(!real.includes('verify_theo_pwa.cjs'), 'the PWA suite is not a deploy gate');
+      assert.ok(!real.includes('verify_vscode_parity.cjs'), `the retired gate is keyed: ${real.join(', ')}`);
+      assert.ok(!fs.existsSync(path.join(__dirname, 'verify_vscode_parity.cjs')), 'scripts/verify_vscode_parity.cjs was retired');
     });
 
     check('a browser update (new version folder or binary) moves the key; no browser, no key', () => {
@@ -200,12 +204,12 @@ function main() {
     check('sameInputs passes identical inputs and names what moved otherwise', () => {
       const before = inputsOf(fx);
       assert.deepStrictEqual(cache.sameInputs(before, inputsOf(fx)), { same: true, changes: '' });
-      write(path.join(fx.hub, 'hub.js'), 'hub("edited during the seat wait");');
+      write(path.join(fx.dist, 'css', 'theo.css'), 'body{margin:0} /* edited during the seat wait */\n');
       const after = inputsOf(fx);
       const res = cache.sameInputs(before, after);
       assert.strictEqual(res.same, false);
-      assert.strictEqual(res.changes, 'sidebar resources (hub.js)');
-      write(path.join(fx.hub, 'hub.js'), 'hub();');
+      assert.strictEqual(res.changes, 'PWA files (css/theo.css)');
+      write(path.join(fx.dist, 'css', 'theo.css'), 'body{margin:0}\n');
       assert.strictEqual(cache.sameInputs(before, null).same, false);
       assert.strictEqual(cache.sameInputs({ key: 'x' }, before).same, false);
     });
@@ -224,7 +228,7 @@ function main() {
       write(path.join(fx.dist, 'js', 'app.js'), 'console.log("app");\n');
       assert.strictEqual(moved.recorded, false);
       assert.strictEqual(moved.warn, true);
-      assert.ok(moved.line.includes('these changed while the browser gates ran: PWA files (js/app.js).'), moved.line);
+      assert.ok(moved.line.includes('these changed while the browser gate ran: PWA files (js/app.js).'), moved.line);
       assert.ok(!fs.existsSync(dir), 'nothing written for moved inputs');
       const thrown = cache.recordIfUnchanged({ before, recompute: () => { throw new Error('browser vanished'); }, opts: { dir } });
       assert.deepStrictEqual([thrown.recorded, thrown.warn], [false, true]);
@@ -233,7 +237,7 @@ function main() {
       write(blocker, 'not a folder');
       const unwritable = cache.recordIfUnchanged({ before, recompute: () => inputsOf(fx), opts: { dir: path.join(blocker, 'passes') } });
       assert.deepStrictEqual([unwritable.recorded, unwritable.warn], [false, true], 'a folder that cannot be made is reported, not thrown');
-      assert.match(unwritable.line, /^Browser gate pass not recorded \(.*(ENOTDIR|EEXIST|ENOENT).*\); the next --redeploy runs the gates again\.$/);
+      assert.match(unwritable.line, /^Browser gate pass not recorded \(.*(ENOTDIR|EEXIST|ENOENT).*\); the next --redeploy runs the gate again\.$/);
       const bad = cache.recordIfUnchanged({ before: { key: 'bogus' }, recompute: () => before, opts: { dir } });
       assert.strictEqual(bad.recorded, false);
       const ok = cache.recordIfUnchanged({ before, recompute: () => inputsOf(fx), meta: { pwaVersion: '1.2.3' }, opts: { dir } });
@@ -261,7 +265,8 @@ function main() {
       assert.ok(r.pass, `expected a pass, got: ${r.reason}`);
       assert.strictEqual(r.pass.pwaVersion, '155.27.0');
       const msg = cache.describePass(r.pass, later);
-      assert.match(msg, /both passed 2 h 14 min ago on these exact inputs/);
+      assert.match(msg, /^the experience gate passed 2 h 14 min ago on these exact inputs/);
+      assert.ok(!/sidebar|VS Code/.test(msg), msg);
       assert.match(msg, /Edge 158\.0\.4370\.61/);
       assert.ok(msg.includes(`pass ${cur.key.slice(0, 12)}`));
       // A new bundle still hits.
@@ -270,15 +275,15 @@ function main() {
     });
 
     check('a miss names what changed since the newest pass', () => {
-      write(path.join(fx.hub, 'hub.js'), 'hub(2);');
       write(path.join(fx.dist, 'css', 'theo.css'), 'body{margin:1px}\n');
+      write(path.join(fx.scripts, '_gate_browser.cjs'), '// browser v2\n');
       const r = cache.findGatePass(inputsOf(fx), { dir: passes, now: now0 + 60000 });
       assert.strictEqual(r.pass, null);
       assert.match(r.reason, /^no pass for these inputs; since the newest one \(1 min ago\) these changed: /);
       assert.ok(r.reason.includes('PWA files (css/theo.css)'), r.reason);
-      assert.ok(r.reason.includes('sidebar resources (hub.js)'), r.reason);
-      assert.ok(!r.reason.includes('gate scripts'), r.reason);
-      write(path.join(fx.hub, 'hub.js'), 'hub();');
+      assert.ok(r.reason.includes('gate scripts (_gate_browser.cjs)'), r.reason);
+      assert.ok(!r.reason.includes('sidebar'), r.reason);
+      write(path.join(fx.scripts, '_gate_browser.cjs'), '// browser\n');
       write(path.join(fx.dist, 'css', 'theo.css'), 'body{margin:0}\n');
       fs.mkdirSync(path.join(root, 'Edge', 'Application', '159.0.1000.1'));
       const b = cache.findGatePass(inputsOf(fx), { dir: passes, now: now0 + 60000 });
@@ -324,13 +329,15 @@ function main() {
       const other = '0'.repeat(64);
       fs.writeFileSync(fp, JSON.stringify({ ...rec, key: other }));
       assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).pass, null, 'record whose key is not its file name');
-      fs.writeFileSync(fp, JSON.stringify({ ...rec, parts: { ...rec.parts, sidebar: other } }));
+      fs.writeFileSync(fp, JSON.stringify({ ...rec, parts: { ...rec.parts, gates: other } }));
       assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).reason, 'its parts do not match its key');
       fs.writeFileSync(fp, JSON.stringify({ ...rec, gates: ['vscode-parity'] }));
-      assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).reason, 'it does not cover both gates');
-      fs.writeFileSync(fp, JSON.stringify({ ...rec, schema: 2 }));
+      assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).reason, 'it does not cover the experience gate');
+      fs.writeFileSync(fp, JSON.stringify({ ...rec, schema: 1, gates: ['vscode-parity', 'experience'] }));
+      assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).pass, null, 'a two-gate schema 1 record is never read');
+      fs.writeFileSync(fp, JSON.stringify({ ...rec, schema: 3 }));
       assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).pass, null, 'unknown schema');
-      fs.writeFileSync(fp, '{"schema":1,"key":');
+      fs.writeFileSync(fp, '{"schema":2,"key":');
       assert.strictEqual(cache.findGatePass(cur, { dir: passes, now: now0 }).pass, null, 'corrupt JSON');
       assert.strictEqual(cache.findGatePass({ key: '../../evil', parts: {} }, { dir: passes, now: now0 }).pass, null);
       assert.strictEqual(cache.findGatePass(null, { dir: passes, now: now0 }).pass, null);
@@ -339,15 +346,17 @@ function main() {
       assert.ok(cache.findGatePass(cur, { dir: passes, now: now0 }).pass);
     });
 
-    check('a link inside the sidebar folder stops the keying', () => {
-      const link = path.join(fx.hub, 'linked');
+    check('a link inside a walked PWA folder stops the keying', () => {
+      const walked = inputsOf(fx, { stagedFiles: null }).key;
+      const link = path.join(fx.dist, 'linked');
       fs.symlinkSync(path.join(root, 'Edge'), link, 'junction');
       try {
-        assert.throws(() => inputsOf(fx), /is not a plain file or folder/);
+        assert.throws(() => inputsOf(fx, { stagedFiles: null }), /is not a plain file or folder/);
       } finally {
         fs.rmSync(link, { recursive: false, force: true });
         try { fs.rmdirSync(link); } catch {}
       }
+      assert.strictEqual(inputsOf(fx, { stagedFiles: null }).key, walked);
       assert.strictEqual(inputsOf(fx).key, cur.key);
     });
 
@@ -356,7 +365,7 @@ function main() {
       fs.mkdirSync(pruneDir);
       const mk = (i, at) => {
         const key = i.toString(16).padStart(64, 'a');
-        fs.writeFileSync(path.join(pruneDir, `theo-${key}.json`), JSON.stringify({ schema: 1, key, passedAt: at }));
+        fs.writeFileSync(path.join(pruneDir, `theo-${key}.json`), JSON.stringify({ schema: 2, key, passedAt: at }));
         return key;
       };
       const ancient = mk(1, now0 - 15 * DAY);

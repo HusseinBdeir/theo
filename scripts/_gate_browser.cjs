@@ -4,8 +4,9 @@
  * Shared headless Chromium + _browser_slot lifecycle helper for THEO PWA gates.
  *
  * Lets deploy_cf.mjs acquire one enterLightSuiteSync seat and one headless Chromium CDP
- * session, then run verify_vscode_parity.cjs and verify_experience.cjs sequentially in
- * isolated Target.createBrowserContext() sessions without queueing twice or leaking seats.
+ * session, then run verify_experience.cjs in isolated Target.createBrowserContext() sessions
+ * without queueing twice or leaking seats. (The VS Code parity gate that shared this seat was
+ * retired on 2026-12-12.)
  */
 
 const { spawn, spawnSync } = require('node:child_process');

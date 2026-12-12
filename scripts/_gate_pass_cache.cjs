@@ -4,24 +4,28 @@
  * Remembered browser-gate passes for scripts/deploy_cf.mjs.
  *
  * Every theo-hub bundle release (build_vsix.py) runs `deploy_cf.mjs --redeploy` on the PWA version that is already
- * live. Only theo-hub-bundle.zip differs, yet the deploy waited for the shared browser seat and reran both browser
- * gates (1,111 s of the 1,230 s release of theo-hub 2a03315, the seat held by ISABI suites). Now, when both gates
- * pass, deploy_cf.mjs records what they were shown, and a later --redeploy that would show them exactly the same
- * thing skips them and says so.
+ * live. Only theo-hub-bundle.zip differs, yet the deploy waited for the shared browser seat and reran the browser
+ * gates (1,111 s of the 1,230 s release of theo-hub 2a03315, the seat held by ISABI suites). Now, when the gate
+ * passes, deploy_cf.mjs records what it was shown, and a later --redeploy that would show it exactly the same thing
+ * skips it and says so.
  *
- * What the gates are shown, each part a sha-256 over its sorted (path, content sha-256) pairs:
- *   pwa      every staged public file except theo-hub-bundle.zip (no gate loads it; every bundle release changes it)
- *   sidebar  every file in the theo-hub resources folder the parity gate resolved (it serves hub.html, .css, .js)
- *   gates    deploy_cf.mjs, this file, both gate scripts and every ./ module they load (the experience gate's
- *            baseline is a commit pinned inside verify_experience.cjs, so its hash covers the baseline too)
- *   browser  the Edge or Chrome binary the gates launch: path, size, modified time and version folders
- *   system   the OS build and revision (ntoskrnl.exe), the installed font files and text engine (DWrite.dll; both
- *            gates measure text), the locale and time zone, and the Node or Electron runtime that drives the gates
+ * The browser gate is the experience gate (verify_experience.cjs). Until 2026-12-12 a VS Code sidebar parity gate ran
+ * beside it and the theo-hub sidebar folder was keyed too; that gate was retired when the owner stopped using VS Code,
+ * so schema 2 keys no sidebar and a schema 1 (two-gate) record is never read.
+ *
+ * What the gate is shown, each part a sha-256 over its sorted (path, content sha-256) pairs:
+ *   pwa      every staged public file except theo-hub-bundle.zip (the gate never loads it; every bundle release
+ *            changes it)
+ *   gates    deploy_cf.mjs, this file, the gate script and every ./ module they load (the experience gate's baseline
+ *            is a commit pinned inside verify_experience.cjs, so its hash covers the baseline too)
+ *   browser  the Edge or Chrome binary the gate launches: path, size, modified time and version folders
+ *   system   the OS build and revision (ntoskrnl.exe), the installed font files and text engine (DWrite.dll; the gate
+ *            measures text), the locale and time zone, and the Node or Electron runtime that drives the gate
  * A gate that fails on inputs with a recorded pass deletes that pass (forgetGatePass), so the latest result counts.
  * A pass counts for 7 days. The deploy keys the inputs before the browser seat wait and records a pass only if the
- * files the gates then served still give the same key (sameInputs), so an edit made during the wait is never
- * recorded as passed. Records live in ~/.theo/deploy-gate-passes (THEO_DEPLOY_GATE_PASS_DIR overrides), one file
- * per key. A record is local evidence, trusted as far as the user account that can write this checkout.
+ * files the gate then served still give the same key (sameInputs), so an edit made during the wait is never recorded
+ * as passed. Records live in ~/.theo/deploy-gate-passes (THEO_DEPLOY_GATE_PASS_DIR overrides), one file per key. A
+ * record is local evidence, trusted as far as the user account that can write this checkout.
  */
 
 const crypto = require('node:crypto');
@@ -29,23 +33,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const SCHEMA = 1;
+// 2: the experience gate alone, no sidebar part (2026-12-12). 1 was both gates with the sidebar keyed.
+const SCHEMA = 2;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const KEEP_RECORDS = 40;
 const STALE_TMP_MS = 60 * 60 * 1000;
-const REQUIRED_GATES = Object.freeze(['vscode-parity', 'experience']);
+const REQUIRED_GATES = Object.freeze(['experience']);
 const BUNDLE_FILE = 'theo-hub-bundle.zip';
-const GATE_SCRIPT_ENTRIES = Object.freeze([
-  'deploy_cf.mjs',
-  '_gate_pass_cache.cjs',
-  'verify_vscode_parity.cjs',
-  'verify_experience.cjs'
-]);
-const PART_ORDER = Object.freeze(['pwa', 'sidebar', 'gates', 'browser', 'system']);
+const GATE_SCRIPT_ENTRIES = Object.freeze(['deploy_cf.mjs', '_gate_pass_cache.cjs', 'verify_experience.cjs']);
+const PART_ORDER = Object.freeze(['pwa', 'gates', 'browser', 'system']);
 const PART_LABELS = Object.freeze({
   pwa: 'PWA files',
-  sidebar: 'sidebar resources',
   gates: 'gate scripts',
   browser: 'browser',
   system: 'installed fonts or text engine'
@@ -120,8 +119,7 @@ function collectGateScripts(scriptsDir, entries = GATE_SCRIPT_ENTRIES) {
     for (const re of LOCAL_LOAD_RES) {
       for (const m of src.matchAll(re)) {
         const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]));
-        // A module outside scripts/ (../theo-hub, ../isabi-app) is the browser seat or another repo's tool, not
-        // gate code; the parts above cover what the gates read from theo-hub.
+        // A module outside scripts/ (../isabi-app) is the browser seat or another repo's tool, not gate code.
         if (target.startsWith('../') || target === '..') continue;
         queue.push(target);
       }
@@ -227,25 +225,23 @@ function systemIdentity(folders = fontFolders()) {
 }
 
 /**
- * The inputs both browser gates would see in this deploy, and their key.
+ * The inputs the browser gate would see in this deploy, and their key.
  * stagedFiles: the posix paths buildDist() copied into distDir (walked when omitted).
  * system: tests pass a fixed one; the deploy reads systemIdentity().
  */
-function computeGateInputs({ distDir, stagedFiles = null, hubResourcesDir, scriptsDir, browserExe, entries = GATE_SCRIPT_ENTRIES, system = null } = {}) {
-  if (!distDir || !hubResourcesDir || !scriptsDir || !browserExe) {
-    throw new Error('computeGateInputs needs distDir, hubResourcesDir, scriptsDir and browserExe');
+function computeGateInputs({ distDir, stagedFiles = null, scriptsDir, browserExe, entries = GATE_SCRIPT_ENTRIES, system = null } = {}) {
+  if (!distDir || !scriptsDir || !browserExe) {
+    throw new Error('computeGateInputs needs distDir, scriptsDir and browserExe');
   }
   const pwaRels = (Array.isArray(stagedFiles) ? stagedFiles : listFilesRecursive(distDir)).filter((rel) => rel !== BUNDLE_FILE);
   const files = {
     pwa: hashFiles(distDir, pwaRels),
-    sidebar: hashFiles(hubResourcesDir, listFilesRecursive(hubResourcesDir)),
     gates: hashFiles(scriptsDir, collectGateScripts(scriptsDir, entries))
   };
   const browser = browserIdentity(browserExe);
   const sys = system && typeof system === 'object' ? system : systemIdentity();
   const parts = {
     pwa: digestOf(files.pwa),
-    sidebar: digestOf(files.sidebar),
     gates: digestOf(files.gates),
     browser: digestOf(browser),
     system: digestOf(sys)
@@ -350,7 +346,7 @@ function describeChanges(rec, inputs) {
 function whyNotUsable(rec, inputs, now, maxAgeMs) {
   if (rec.key !== inputs.key) return 'its key does not match';
   const gates = Array.isArray(rec.gates) ? rec.gates : [];
-  if (!REQUIRED_GATES.every((g) => gates.includes(g))) return 'it does not cover both gates';
+  if (!REQUIRED_GATES.every((g) => gates.includes(g))) return 'it does not cover the experience gate';
   if (PART_ORDER.some((p) => (rec.parts || {})[p] !== inputs.parts[p])) return 'its parts do not match its key';
   const age = now - rec.passedAt;
   if (age < -CLOCK_SKEW_MS) return 'it is dated in the future';
@@ -384,8 +380,8 @@ function findGatePass(inputs, opts = {}) {
 
 function describePass(pass, now = Date.now()) {
   return (
-    `VS Code parity and experience both passed ${fmtAge(now - pass.passedAt)} ago on these exact inputs ` +
-    `(PWA files apart from ${BUNDLE_FILE}, sidebar resources, gate scripts, ${browserLabel(pass.browser)}; pass ${String(pass.key).slice(0, 12)})`
+    `the experience gate passed ${fmtAge(now - pass.passedAt)} ago on these exact inputs ` +
+    `(PWA files apart from ${BUNDLE_FILE}, gate scripts, ${browserLabel(pass.browser)}; pass ${String(pass.key).slice(0, 12)})`
   );
 }
 
@@ -482,7 +478,7 @@ function recordGatePass(inputs, meta = {}, opts = {}) {
 }
 
 /**
- * A gate failed on these inputs: drop any pass recorded for them, so the latest result is what a --redeploy sees.
+ * The gate failed on these inputs: drop any pass recorded for them, so the latest result is what a --redeploy sees.
  * Never throws. { removed, error }: error is set only when a record is there and could not be deleted (a busy or
  * locked file is retried first), so the deploy can say the next --redeploy must force the gates.
  */
@@ -510,8 +506,8 @@ function forgetGatePass(inputs, opts = {}) {
 }
 
 /**
- * After both gates passed: key again what they were served (recompute()), and record the pass keyed before the seat
- * wait only when nothing moved. Never throws, so a recording problem can never fail a deploy.
+ * After the gate passed: key again what it was served (recompute()), and record the pass keyed before the seat wait
+ * only when nothing moved. Never throws, so a recording problem can never fail a deploy.
  * Returns { recorded, warn, line } for the deploy to print.
  */
 function recordIfUnchanged({ before, recompute, meta = {}, opts = {} } = {}) {
@@ -522,20 +518,20 @@ function recordIfUnchanged({ before, recompute, meta = {}, opts = {} } = {}) {
       return {
         recorded: false,
         warn: true,
-        line: `Browser gate pass not recorded: these changed while the browser gates ran: ${check.changes}. The next --redeploy runs the gates again.`
+        line: `Browser gate pass not recorded: these changed while the browser gate ran: ${check.changes}. The next --redeploy runs the gate again.`
       };
     }
     recordGatePass(before, meta, opts);
     return {
       recorded: true,
       warn: false,
-      line: `Browser gate pass recorded (${before.key.slice(0, 12)}): a --redeploy of these same inputs within 7 days skips both browser gates.`
+      line: `Browser gate pass recorded (${before.key.slice(0, 12)}): a --redeploy of these same inputs within 7 days skips the browser gate.`
     };
   } catch (err) {
     return {
       recorded: false,
       warn: true,
-      line: `Browser gate pass not recorded (${(err && err.message) || err}); the next --redeploy runs the gates again.`
+      line: `Browser gate pass not recorded (${(err && err.message) || err}); the next --redeploy runs the gate again.`
     };
   }
 }
