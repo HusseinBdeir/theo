@@ -37351,7 +37351,7 @@ async function main() {
             .filter((el) => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1)
             .map((el) => (el.id || el.className) + ' ' + el.scrollWidth + '>' + el.clientWidth);
           const chips = [...document.querySelectorAll('#ide-sidebar-filters .ide-fchip')].filter((c) => c.getClientRects().length);
-          const provNames = [...side.querySelectorAll('.ide-provider-tab .prov-glyph + span')].map((s) => ({ text: s.textContent.trim(), w: Math.round(s.getBoundingClientRect().width) }));
+          const provNames = [...side.querySelectorAll('.ide-provider-tab:not([hidden]) .prov-glyph + span')].map((s) => ({ text: s.textContent.trim(), w: Math.round(s.getBoundingClientRect().width) }));
           const useBtns = [...side.querySelectorAll('.ide-acct-use-btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().right));
           const worst = [...side.querySelectorAll('.ide-acct-worst')].filter((b) => b.getClientRects().length).map((b) => b.scrollWidth <= b.clientWidth + 1);
           return { past, clipped, chipsInside: chips.every((c) => c.getBoundingClientRect().right <= sr.right + 0.5), chipCount: chips.length, provNames, useBtns, worst, sideOverflowX: side.scrollWidth > side.clientWidth };
