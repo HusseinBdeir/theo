@@ -27,11 +27,12 @@
 //      shown after an archive with an empty closed list fills none in either (step 9).
 //  12. Text that starts on Home is Home's: shown and sent as Antigravity, unlinked, whatever provider was left over.
 //  13. The last session archived: Home, and a session arriving later neither takes the view nor gets a tab.
-// Red-team round 4:
-//   -  A draft left on Home goes out on its own model (steps 5 to 7).
-//  14. Text typed on Home goes out unlinked, not into the group an abandoned empty new session left behind.
+// Red-team rounds 4 and 5:
+//   -  A Claude draft left on Home is not sent from Home: a send opens its own new-session view as itself (provider,
+//      link, group, model, text) and it goes out from there (steps 6, 7).
+//  14. Text typed on Home goes out unlinked, not into the group an abandoned empty new session left behind; 14b: so
+//      does text typed in an unlinked new session started after it.
 //  15. /recommend from Home with a hidden draft is answered here: Home stays, the draft stays hidden, nothing is sent.
-//  16. A Home send of that draft the PC refuses: Home comes back and the draft is hidden again.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, baseUrl, sleep }) {
     const now117 = Date.now();
@@ -205,6 +206,26 @@ module.exports = {
         };
       })()`);
     const isSonnet117 = (sent) => /sonnet/i.test(sent.model);
+    // Send from Home with the Claude draft left on it: nothing goes out, its own new-session view opens as itself
+    // (Claude, linked under 2, in g117, on Sonnet, the text in the box) with a word why; a send from there goes so.
+    const homeRedirect117 = async (label) => {
+      await evalJs(`(() => { window.__theoLastQuarantinedCmd = null; document.getElementById('composer-send-btn')?.click(); return true; })()`);
+      await sleep(400);
+      const r = await look117();
+      const sentNone = await evalJs(`!window.__theoLastQuarantinedCmd`);
+      const toast = await evalJs(`document.getElementById('toast-stack')?.textContent || ''`);
+      assert.strictEqual(sentNone, true, `#117 ${label}: nothing is sent from Home`);
+      assert.ok(r.selected === '__new__' && r.composerMode === 'new-claude', `#117 ${label}: its own new-session view opens: ${JSON.stringify(r)}`);
+      assert.ok(r.parent === 2 && r.group === 'g117', `#117 ${label}: with its link and group: ${JSON.stringify(r)}`);
+      assert.strictEqual(r.model, 'claude:claude-sonnet-5-5', `#117 ${label}: on its own model: ${JSON.stringify(r)}`);
+      assert.strictEqual(r.box, 'claude draft 117', `#117 ${label}: the text in the box: ${JSON.stringify(r)}`);
+      assert.ok(/new session of its own/.test(toast), `#117 ${label}: a toast says why: ${toast}`);
+      const sent = await send117();
+      assert.ok(
+        sent.provider === 'claude' && sent.prompt.includes('claude draft 117') && sent.parentId === id117(2) && sent.group === 'g117' && isSonnet117(sent),
+        `#117 ${label}: sent from there as Claude, under 2, in g117, on Sonnet: ${JSON.stringify(sent)}`
+      );
+    };
     const homeLaunchpadProv117 = () =>
       evalJs(`document.querySelector('#home-launchpad-slot .new-session-launchpad')?.dataset.launchpadProv || ''`);
     const sessionTabs117 = (s) => s.tabs.filter((t) => typeof t === 'number');
@@ -333,14 +354,9 @@ module.exports = {
       await sleep(300);
       const t6 = await look117();
       assert.deepStrictEqual(t6.strip, ['__home__'], `#117 hidden draft: Home alone in the strip: ${JSON.stringify(t6)}`);
-      // Round 3: Home shows that draft as Claude and sends it so, with its link and group.
+      // Rounds 3 and 4: Home shows that draft as Claude; a send opens its own view instead of sending it as Home would.
       assert.strictEqual(await homeLaunchpadProv117(), 'claude', '#117 hidden draft: Home shows the draft as Claude');
-      const sent6 = await send117();
-      assert.ok(
-        sent6.provider === 'claude' && sent6.prompt.includes('claude draft 117') && sent6.parentId === id117(2) && sent6.group === 'g117',
-        `#117 hidden draft: sent from Home as Claude, linked under 2 in g117: ${JSON.stringify(sent6)}`
-      );
-      assert.ok(isSonnet117(sent6), `#117 hidden draft: on its own model, as Home showed (round 4): ${JSON.stringify(sent6)}`);
+      await homeRedirect117('hidden draft');
 
       // 7. New-session mode with a typed draft and nothing else open: its x closes the tab (Home), the text kept.
       await boot117({
@@ -362,12 +378,7 @@ module.exports = {
       assert.ok(x7.box === 'claude draft 117' && x7.savedDraft === 'claude draft 117', `#117 typed draft: its text is kept: ${JSON.stringify(x7)}`);
       assert.deepStrictEqual(sessionTabs117(x7), [], `#117 typed draft: no session tab opened: ${JSON.stringify(x7)}`);
       assert.strictEqual(await homeLaunchpadProv117(), 'claude', '#117 typed draft: Home shows it as Claude');
-      const sent7 = await send117();
-      assert.ok(
-        sent7.provider === 'claude' && sent7.parentId === id117(2) && sent7.group === 'g117',
-        `#117 typed draft: sent from Home as Claude, linked under 2 in g117: ${JSON.stringify(sent7)}`
-      );
-      assert.ok(isSonnet117(sent7), `#117 typed draft: on its own model (round 4): ${JSON.stringify(sent7)}`);
+      await homeRedirect117('typed draft');
 
       // 8. A just-sent session (still on its draft id) is the only tab; the owner closes it, then its real id (9) arrives.
       const draft8 = 'draft-new-117x';
@@ -524,6 +535,29 @@ module.exports = {
         `#117 stale link: Home's text goes out unlinked, in no group: ${JSON.stringify(sent14)}`
       );
 
+      // 14b. The same group left behind, but the text typed in an unlinked new session started from Home, then Home
+      //      again: still unlinked (the draft keeps the link its view showed, none).
+      await boot117({ phone: false, activeTab: 'chat', tabs: [id117(2)], selected: id117(2), rows: baseRows117 });
+      assert.strictEqual(await press117('#rail-new-agy'), 'ok', '#117 stale link b: the sidebar has + Antigravity');
+      await sleep(250);
+      assert.strictEqual(await press117('#ide-editor-tabs [data-close-editor-tab="__new__"]'), 'ok', '#117 stale link b: the new-session tab has its x');
+      await sleep(250);
+      await evalJs(`(() => { window.__theoTestWs.openHomeTab(); return true; })()`);
+      await sleep(250);
+      assert.strictEqual(await press117('#home-launchpad-slot [data-comp-mode="new-antigravity"]'), 'ok', "#117 stale link b: Home has its Antigravity pill");
+      await sleep(250);
+      const v14b = await look117();
+      assert.ok(v14b.selected === '__new__' && v14b.group === '' && v14b.parent === '', `#117 stale link b: an unlinked new session: ${JSON.stringify(v14b)}`);
+      await evalJs(`(() => { const i = document.getElementById('composer-input'); i.focus(); i.value = 'unlinked new 117'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await sleep(700);
+      await evalJs(`(() => { window.__theoTestWs.openHomeTab(); return true; })()`);
+      await sleep(250);
+      const sent14b = await send117();
+      assert.ok(
+        sent14b.provider === 'antigravity' && sent14b.prompt.includes('unlinked new 117') && !sent14b.parentId && !sent14b.group,
+        `#117 stale link b: sent from Home unlinked, in no group: ${JSON.stringify(sent14b)}`
+      );
+
       // 15. Round 4: /recommend from Home with a hidden Claude draft is answered here and changes nothing: Home stays,
       //     the draft stays hidden.
       const homeBoot117 = (text) =>
@@ -546,20 +580,8 @@ module.exports = {
       const p15 = await evalJs(`(window.__theoTestWs?.getModelRecommenderApi?.()?.getPrefs?.() || {}).newDraftTabClosed === true`);
       assert.strictEqual(p15, true, '#117 /recommend: the draft stays hidden');
 
-      // 16. Round 4: the same Claude draft sent from Home and refused by the PC: Home comes back, the draft hidden again.
-      await homeBoot117('claude draft 117');
-      await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = { ok: false, error: 'refused 117' }; return true; })()`);
-      const sent16 = await send117();
-      assert.strictEqual(sent16.provider, 'claude', `#117 refused: it went out as Claude: ${JSON.stringify(sent16)}`);
-      await sleep(400);
-      const r16 = await look117();
-      const closed16 = await evalJs(`(window.__theoTestWs?.getModelRecommenderApi?.()?.getPrefs?.() || {}).newDraftTabClosed === true`);
-      assert.ok(r16.selected === '__home__' && r16.composerMode === 'reply', `#117 refused: Home comes back: ${JSON.stringify(r16)}`);
-      assert.strictEqual(closed16, true, '#117 refused: the draft is hidden again');
-      assert.ok(!r16.strip.includes('__new__'), `#117 refused: no new-session tab left in the strip: ${JSON.stringify(r16)}`);
-      await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = async () => ({ ok: true, mode: 'quarantined' }); return true; })()`);
 
-      console.log('[PASS] Adversarial #117: closing the last open tab opens no other session: the phone Close Tab and the desktop x show Home with no tab open and no card or row lit (a running session never closed here is not taken as a tab), or the kept new-session tab as itself (provider, link, group, model; it sends so); a hidden draft stays hidden as a tab; the new-session tab\'s x goes back to the session it came from, else Home, its text kept; a just-sent session closed before its id arrived stays closed; the session shown archived opens no other, whatever the closed list holds, nor does a session arriving after the last one went; a session open in VS Code (lit already) is still shown next; Home shows and sends a draft left on it as the provider it was typed for with its link, and text started on Home as Antigravity; no empty strip beside Home or a new session fills itself');
+      console.log('[PASS] Adversarial #117: closing the last open tab opens no other session: the phone Close Tab and the desktop x show Home with no tab open and no card or row lit (a running session never closed here is not taken as a tab), or the kept new-session tab as itself (provider, link, group, model; it sends so); a hidden draft stays hidden as a tab; the new-session tab\'s x goes back to the session it came from, else Home, its text kept; a just-sent session closed before its id arrived stays closed; the session shown archived opens no other, whatever the closed list holds, nor does a session arriving after the last one went; a session open in VS Code (lit already) is still shown next; Home shows a draft left on it as the provider it was typed for and opens its own view to send it (link, group, model kept), while text started on Home goes as Antigravity, unlinked, whatever an abandoned new session left behind; no empty strip beside Home or a new session fills itself');
     } finally {
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = null;
