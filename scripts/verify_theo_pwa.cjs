@@ -28724,9 +28724,10 @@ async function main() {
         assert.strictEqual(p69NewSession.launchpadProvAfterClaude, 'claude');
         assert.strictEqual(p69NewSession.draftPreservedAfterAcct, 'Keep my draft across account switch');
         assert.strictEqual(p69NewSession.parentPreservedAfterAcct, 'p69-parent');
-        assert.deepStrictEqual(p69NewSession.claudeGroupHdrs, ['Frontier Reasoning', 'Fast & Sweeps', 'Legacy & Experimental']);
+        // Fable 5.2 is a frontier model since #120 (owner 2026-12-12: "it is showing fable 5.2 as a legacy model").
+        assert.deepStrictEqual(p69NewSession.claudeGroupHdrs, ['Frontier Reasoning', 'Fast & Sweeps']);
         assert.strictEqual(p69NewSession.opusQuotaText, '92%', 'Claude picker rows must show live quota bar for selected account');
-        assert.strictEqual(p69NewSession.fableHasQuotaBar, false, 'Fable must never show a fabricated Opus/Sonnet quota bar');
+        assert.strictEqual(p69NewSession.fableHasQuotaBar, false, 'Fable must never show a fabricated Opus/Sonnet quota bar (this account reports no Fable limit; #120 shows the bar from one)');
         assert.strictEqual(p69NewSession.popClosedAfterChip, true);
         assert.strictEqual(p69NewSession.pillAfterChip, 'Claude Opus 5.5 (High)');
         assert.strictEqual(p69NewSession.stagedAcctAfterChip, 'claude:hb22@example.com', 'Effort chip pick must retain staged accountId');

@@ -3333,7 +3333,8 @@
 
     // The "Fable limit" bar (key fable / claude-fable) limits Fable only, as the PC's own pools have it
     // (theo-hub account limits: core and fable): Fable running out leaves Opus and Sonnet free, and Fable is held by
-    // both its own bar and the account's shared ones.
+    // both its own bar and the account's shared ones. An account that reports no Fable bar shows Fable no number:
+    // the shared bars alone would overstate what Fable has left.
     const coreEvals = [];
     const opusEvals = [];
     const sonnetEvals = [];
@@ -3350,7 +3351,7 @@
     return {
       claudeOpus: buildSubPoolMetric([...coreEvals, ...opusEvals]),
       claudeSonnet: buildSubPoolMetric([...coreEvals, ...sonnetEvals]),
-      claudeFable: buildSubPoolMetric([...coreEvals, ...fableEvals])
+      claudeFable: buildSubPoolMetric(fableEvals.length ? [...coreEvals, ...fableEvals] : [])
     };
   }
 
