@@ -10823,7 +10823,9 @@ async function main() {
               fs.mkdirSync(path.join(tmpEmptyHub, 'scripts'), { recursive: true });
               fs.copyFileSync(realGenScript, path.join(tmpEmptyHub, 'scripts', 'generate_design_tokens.cjs'));
             }
-            const failHubRes = await new Promise((resolve) => {
+            // The VS Code sidebar parity gate was retired on 2026-12-12: a theo-hub with no resources/ folder (no
+            // hub.html) no longer stops a deploy, which used to fail here with "Extension resources missing".
+            const noHubRes = await new Promise((resolve) => {
               execFile(
                 process.execPath,
                 [path.join(REPO_ROOT, 'scripts', 'deploy_cf.mjs'), '--dry', '--skip-experience-gate', '--dist', tmpNoHubDist],
@@ -10831,15 +10833,15 @@ async function main() {
                 (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout || ''), stderr: String(stderr || '') })
               );
             });
-            assert.notStrictEqual(failHubRes.code, 0, 'deploy_cf.mjs --dry must fail when hub.html is missing');
+            assert.strictEqual(noHubRes.code, 0, `deploy_cf.mjs --dry must not need the sidebar's hub.html: ${noHubRes.stderr}\n${noHubRes.stdout}`);
             assert.ok(
-              (failHubRes.stderr + failHubRes.stdout).includes('Extension resources missing'),
-              `Expected Extension resources missing error, got: ${failHubRes.stderr}`
+              !(noHubRes.stderr + noHubRes.stdout).includes('Extension resources missing'),
+              `The retired VS Code gate still ran: ${noHubRes.stderr}`
             );
             const leftoverDirs = fs
               .readdirSync(os.tmpdir())
               .filter((n) => n.startsWith('theo-deploy-edge-') && !tmpDirBefore.has(n));
-            assert.deepStrictEqual(leftoverDirs, [], `Missing hub.html must fail before spawning headless browser: ${leftoverDirs.join(', ')}`);
+            assert.deepStrictEqual(leftoverDirs, [], `A skipped browser gate must not spawn a headless browser: ${leftoverDirs.join(', ')}`);
           } finally {
             fs.rmSync(tmpEmptyHub, { recursive: true, force: true });
           }

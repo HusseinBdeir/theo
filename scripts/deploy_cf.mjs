@@ -275,7 +275,17 @@ execFileSync(process.execPath, [resolveProviderParityGuard(), '--pwa-root', REPO
 // 2026-12-12, when the owner stopped using VS Code: the phone app is no longer compared with the sidebar, and nothing
 // here reads theo-hub's resources/ folder. An old --skip-vscode-parity flag is ignored.
 const expScript = path.join(__dirname, 'verify_experience.cjs');
-const wantExperienceGate = !process.argv.includes('--skip-experience-gate') && fs.existsSync(expScript);
+const SKIP_EXPERIENCE_GATE = process.argv.includes('--skip-experience-gate');
+// Since the VS Code gate left, the experience gate is the only check that renders the PWA: a live deploy never drops
+// it silently. A checkout without it is broken (refused); an explicit skip is said out loud.
+if (!IS_DRY && !SKIP_EXPERIENCE_GATE && !fs.existsSync(expScript)) {
+  console.error(`[deploy_cf:theo] ${expScript} is missing: not deploying without the browser gate.`);
+  process.exit(1);
+}
+if (!IS_DRY && SKIP_EXPERIENCE_GATE) {
+  console.warn('[deploy_cf:theo] WARNING: --skip-experience-gate: this live deploy is not checked in a browser at all.');
+}
+const wantExperienceGate = !SKIP_EXPERIENCE_GATE && fs.existsSync(expScript);
 
 // Whether this run may reuse, or later record, a pass of the browser gate (scripts/_gate_pass_cache.cjs). Only a run
 // on inputs this file can key is remembered; only a --redeploy reuses one. A run that may not record still keys its
