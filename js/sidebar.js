@@ -7631,7 +7631,8 @@
       return;
     }
     S.activeOpusRouteWorkload = '';
-    S.newDraftModelOverride = null;
+    // Home shows and sends on the shared draft's own model, as openHomeTab sets it.
+    S.newDraftModelOverride = S.homeDraftModelOverride?.() || null;
     Object.assign(S.prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
     S.noteSplitActiveThreadSelected?.('__home__');
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
