@@ -323,7 +323,9 @@ module.exports = {
       assert.ok(/Codex is not set up in THEO yet/.test(sent114.codex.error), sent114.codex.error);
       assert.strictEqual(sent114.bogus.blocked, 'provider-unknown', JSON.stringify(sent114.bogus));
       assert.strictEqual(sent114.spelled.blocked, 'provider-unknown', JSON.stringify(sent114.spelled));
-      assert.strictEqual(sent114.codexAction.blocked, 'provider-not-live', JSON.stringify(sent114.codexAction));
+      // Archive is open to Codex (Phase 4), so 'Codex' here is a wrong spelling of a provider the door takes, refused
+      // as unknown, the PC's own answer (theo-hub readProviderAtDoor).
+      assert.strictEqual(sent114.codexAction.blocked, 'provider-unknown', JSON.stringify(sent114.codexAction));
       assert.ok(/does not know the provider "gemini-cli"/.test(sent114.bogus.error), sent114.bogus.error);
       assert.deepStrictEqual(await sentNow114(), [], '#114 nothing was sent to the PC');
       const outboxAfter114 = await evalJs(`JSON.stringify(Object.keys(localStorage).filter((k) => /outbox/i.test(k)).map((k) => [k, (localStorage.getItem(k) || '').length]))`);

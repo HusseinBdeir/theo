@@ -417,13 +417,16 @@ module.exports = {
             send: brief(api.door({ type: 'send', provider: 'codex', newSession: true, prompt: 'hi' })),
             newSession: brief(step('accountNewSession', 'codex')),
             claudeMode: brief(step('setClaudePermissionMode', 'codex')),
-            archive: brief(step('archive', 'codex')),
+            ownType: brief(api.door({ type: 'accountSwitch', action: 'accountSwitch', provider: 'codex' })),
             mixed: brief(api.door({ type: 'sessionAction', action: 'archive', subAction: 'accountSwitch', provider: 'codex' })),
-            notAction: brief(api.door({ type: 'requestThread', subAction: 'accountSwitch', provider: 'codex' })),
             spelled: brief(step('accountSwitch', 'Codex')),
             unknown: brief(step('accountSwitch', 'gemini-cli'))
           },
           refusalShape: api.door({ type: 'send', provider: 'codex', prompt: 'hi' }),
+          // Archive is THEO's own filing of a Codex session, open since Codex Phase 4.
+          archiveOpen: brief(step('archive', 'codex')),
+          // A thread read is open to Codex since Phase 4; a subAction on it is no account step and changes nothing.
+          readWithStep: brief(api.door({ type: 'requestThread', subAction: 'accountSwitch', provider: 'codex' })),
           live: [brief(step('accountSwitch', 'claude')), brief(step('accountNewSession', 'antigravity')), brief(step('accountSwitch', ''))],
           ids: ['codex:a@example.com', 'claude:b@example.com', 'antigravity:c@example.com', 'Codex:d@example.com', 'nobody:e@example.com', 'plain-id', '', ${JSON.stringify(CODEX_A2)}, 'codex', 'claude', 'agy'].map((id) => api.providerOfAccountId(id)),
           sessionReader: window.__theoTestWs.liveProviderOf('codex'),
@@ -437,9 +440,8 @@ module.exports = {
           send: 'provider-not-live',
           newSession: 'provider-not-live',
           claudeMode: 'provider-not-live',
-          archive: 'provider-not-live',
+          ownType: 'provider-not-live',
           mixed: 'provider-not-live',
-          notAction: 'provider-not-live',
           spelled: 'provider-unknown',
           unknown: 'provider-unknown'
         },
@@ -451,6 +453,8 @@ module.exports = {
         `#118 the refusal keeps its do-not-retry shape: ${JSON.stringify(door118.refusalShape)}`
       );
       assert.deepStrictEqual(door118.live, [null, null, null], `#118 the live providers' steps still pass: ${JSON.stringify(door118.live)}`);
+      assert.strictEqual(door118.archiveOpen, null, '#118 archiving a Codex session (THEO\'s own filing, Codex Phase 4) still passes');
+      assert.strictEqual(door118.readWithStep, null, '#118 a Codex thread read (Codex Phase 4) passes as a read, whatever subAction it carries');
       assert.deepStrictEqual(
         door118.ids,
         ['codex', 'claude', 'antigravity', 'codex', 'unknown', 'antigravity', 'antigravity', 'codex', 'codex', 'claude', 'antigravity'],
