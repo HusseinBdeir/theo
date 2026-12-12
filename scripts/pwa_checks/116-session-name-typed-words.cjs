@@ -1,17 +1,39 @@
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// The PC's one name cleaner, from theo-hub found as the suite finds it (THEO_HUB_ROOT, the sibling checkout, the main
+// one). A session worktree's sibling must be at theo-hub origin/main or newer, as for the parity guard.
+function loadHubSessionTitleCleaner(repoRoot) {
+  const cands = [
+    process.env.THEO_HUB_ROOT ? path.resolve(process.env.THEO_HUB_ROOT) : '',
+    path.resolve(repoRoot, '..', 'theo-hub'),
+    path.join(os.homedir(), 'bhfirms', 'theo-hub')
+  ].filter(Boolean);
+  for (const c of cands) {
+    const p = path.join(c, 'data.js');
+    if (fs.existsSync(p)) return { file: p, clean: require(p).cleanSessionTitleText };
+  }
+  throw new Error(`#116 theo-hub data.js not found under ${cands.join(', ')}. Set THEO_HUB_ROOT.`);
+}
+
 // Adversarial #116: a session's name is the words typed, from the draft to the real row (2026-12-12, from the owner's
 // "the side bar is lagging a bit ... the locations are moving"; session 2155d3d9's ideas #1 and #2). Holds:
 //   1. The page's namer (sidebar.js sessionTitleFromPrompt) drops the send's "[Repo: …]" / "[File: …]" mention lines
-//      as whole lines, by the PC's rules (theo-hub data.js cleanSessionTitleText; test/session-title.test.cjs holds
-//      the same cases with the same names): wherever they sit, beside a Context line, a prompt of only mentions named
-//      after them, a mention typed inside a line kept, linear on hostile input.
+//      as whole lines, by the PC's rules: wherever they sit, with any spaces around them, beside a Context line, a
+//      prompt of only mentions named after them, a mention typed inside a line or spelled otherwise kept, linear on
+//      hostile input. Every prompt the page can send is named exactly as theo-hub data.js cleanSessionTitleText names
+//      it (loaded and run here); the PC's own extra rules (engine wrappers) are for text the page never sends.
 //   2. A send with an @workspace chip and an @file chip: the PC is sent one marked line per chip above the typed
 //      words, and the new session's draft tab is named by the typed words alone, never "theo (bhfirms/theo) …".
 //   3. A stand-in row for a running session the list does not show yet keeps the PC's whole name (the PC names at
 //      120 characters; the stand-in cut at 64, so a long name grew when the real row landed), and never passes 120.
 module.exports = {
-  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
+  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep, repoRoot }) {
+    const hub116 = loadHubSessionTitleCleaner(repoRoot);
+    assert.strictEqual(typeof hub116.clean, 'function', `#116 ${hub116.file} has cleanSessionTitleText`);
     const prevState116 = srv.mockStatePayload;
     const prevThreadHandler116 = srv.mockThreadHandler;
     const now116 = Date.now();
@@ -96,6 +118,10 @@ module.exports = {
           onlyRepo: T('[Repo: theo (bhfirms/theo)]'),
           onlyMentions: T('[Repo: theo (bhfirms/theo)]\\n[File: js/chat.js]\\n'),
           mentionsAndContext: T('[Repo: theo (bhfirms/theo)]\\n' + link + '\\n\\n'),
+          noBreakSpaces: T('\\u00a0[Repo: theo (bhfirms/theo)]\\u3000\\nfix it'),
+          noBreakOnly: T('[File: notes.md]\\u00a0'),
+          contextSameLine: T(link + ' [Repo: theo]\\nfix it'),
+          otherCase: T('[repo: theo]\\n[FILE: x]\\nship it'),
           slowMs: Math.round(Math.max(...hostile.map(timed)))
         };
       })()`);
@@ -116,11 +142,48 @@ module.exports = {
           empty: '[Repo:] ship it',
           onlyRepo: 'theo (bhfirms/theo)',
           onlyMentions: 'theo (bhfirms/theo), js/chat.js',
-          mentionsAndContext: 'Plan: Bazooka client page insights'
+          mentionsAndContext: 'Plan: Bazooka client page insights',
+          noBreakSpaces: 'fix it',
+          noBreakOnly: 'notes.md',
+          contextSameLine: 'fix it',
+          otherCase: '[repo: theo] [FILE: x] ship it'
         },
         JSON.stringify(rules116)
       );
       assert.ok(slowMs116 < 200, `#116 the namer is linear on hostile input (${slowMs116} ms)`);
+      // The same name as the PC's own cleaner for every kind of prompt the page sends, and for that name again.
+      const link116 = 'Context: [Plan: Bazooka client page insights](conversation://8598f232-dbd0-4b86-9836-5b8f93532237)';
+      const corpus116 = [
+        'commence phase 8',
+        '[Repo: theo (bhfirms/theo)]\ncommence phase 8',
+        '[Repo: theo (bhfirms/theo)]\n[File: js/chat.js]\r\n[Repo: isabi-app (bhfirms/isabi-app)]\nfix the tabs',
+        `[Repo: theo (bhfirms/theo)]\n${link116}\n\ncommence phase 8`,
+        `${link116}\n\n[Repo: theo]\n`,
+        `Commence Phase 9: built\n\n${link116}`,
+        `${link116}\n\n[@Phase 5 recommendation #2](conversation://aa50313c-0000) is it done?\n\n[Referenced Session Context]:\n### x\ny`,
+        '[Repo: theo (bhfirms/theo)]\nwhy?\n\n[Attached Files saved on workstation]:\n- a.png: `C:/x/a.png`',
+        '[Repo: theo (bhfirms/theo)]\nPlease inspect the attached file(s): a.png',
+        '[Repo: theo (bhfirms/theo)]',
+        '[Repo: theo (bhfirms/theo)]\n[File: js/chat.js]\n',
+        '\u00a0[Repo: theo]\u3000\nfix it',
+        '[File: notes.md]\u00a0',
+        `${link116} [Repo: theo]\nfix it`,
+        '[repo: theo]\n[FILE: x]\nship it',
+        'look at [Repo: theo] first',
+        '[Repo: theo] look at this',
+        '[Repo: a [b] c]\nship it',
+        '[Repo:]\nship it',
+        '[Folder: theo]\nship it',
+        'Fix [the] "quoted" bits',
+        `[Repo: theo (bhfirms/theo)]\n${'word '.repeat(40)}`
+      ];
+      const phone116 = await evalJs(`((list) => list.map((p) => { const a = window.__theoGrouping.promptTitle(p); return [a, window.__theoGrouping.promptTitle(a)]; }))(${JSON.stringify(corpus116)})`);
+      corpus116.forEach((p, i) => {
+        const pc = hub116.clean(p);
+        assert.strictEqual(phone116[i][0], pc, `#116 the page names ${JSON.stringify(p)} as the PC does (${hub116.file})`);
+        assert.strictEqual(phone116[i][1], hub116.clean(pc), `#116 the page names the name ${JSON.stringify(pc)} again as the PC does`);
+        assert.strictEqual(hub116.clean(pc), pc, `#116 the PC's name for ${JSON.stringify(p)} stays the same when cleaned again`);
+      });
 
       // 2. A send with an @workspace chip (the command palette's Attach) and an @file chip (a step's @ Mention).
       await evalJs(`(() => {
@@ -173,6 +236,14 @@ module.exports = {
       })()`);
       assert.strictEqual(draftName116.cached, 'commence phase 8', `#116 the draft is named by the typed words: ${JSON.stringify(draftName116)}`);
       assert.ok(draftName116.tab.includes('commence phase 8') && !/bhfirms|Repo|File:/.test(draftName116.tab), JSON.stringify(draftName116));
+      // A picture of the named draft for a hand-off (THEO_SESSION_NAME_SHOT_DIR), taken while the send is held.
+      const shotDir116 = process.env.THEO_SESSION_NAME_SHOT_DIR || '';
+      if (shotDir116) {
+        fs.mkdirSync(shotDir116, { recursive: true });
+        await sleep(250);
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.writeFileSync(path.join(shotDir116, 'draft-named-by-typed-words.png'), Buffer.from(shot.data, 'base64'));
+      }
       await evalJs(`(() => { const g = window.__s116Gate; window.__s116Gate = null; if (g) g(); return true; })()`);
       await waitCond116(`!document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${sent116.draft}"]')`, 'failed send removes its draft tab');
 
@@ -233,6 +304,12 @@ module.exports = {
         { a: { row: LONG_NAME, thread: LONG_NAME }, b: { row: TOO_LONG.slice(0, 120), thread: TOO_LONG.slice(0, 120) } },
         `#116 a stand-in row and its thread keep the PC's whole name, never past its 120: ${JSON.stringify(standIn116)}`
       );
+      if (shotDir116) {
+        await evalJs(`(() => { document.querySelector('.ide-tree-row[data-ide-open-session="${LIVE_A}"]')?.scrollIntoView({ block: 'center' }); return true; })()`);
+        await sleep(250);
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.writeFileSync(path.join(shotDir116, 'stand-in-row-whole-name.png'), Buffer.from(shot.data, 'base64'));
+      }
       await frame116(LIVE_A, LONG_NAME, 'done');
       await frame116(LIVE_B, TOO_LONG, 'done');
 
