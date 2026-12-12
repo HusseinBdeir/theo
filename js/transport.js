@@ -3973,8 +3973,6 @@
       if (storedCopy) {
         // Older than the history held, the same, or behind a live copy: the held one stays as it is.
         if (existing && typeof existing === 'object' && !storedThreadCopyIsTaken(tid, existing, remoteThread, now)) continue;
-        // Taken: what is held is a stored copy from here on, and the next newer one follows it.
-        lastLiveThreadCopyAtById.delete(tid);
       } else {
         S.setBoundedMap(lastLiveThreadCopyAtById, tid, now, 240);
       }

@@ -35880,7 +35880,7 @@ async function main() {
         Boolean,
         Math
       };
-      vm.runInNewContext(`${tpText86.slice(hStart86, hEnd86)}\n${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;`, box86);
+      vm.runInNewContext(`${tpText86.slice(hStart86, hEnd86)}\n${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;\nthis.__quiet86 = () => lastLiveThreadCopyAtById.clear();`, box86);
       const q86 = { id: 'u1', role: 'user', text: 'is it live', createdAt: '2026-12-09T15:00:00.000Z' };
       const final86 = { id: 'a1', role: 'assistant', text: 'Yes. The release is live and its checks passed.', createdAt: '2026-12-09T15:01:00.000Z' };
       const partial86 = () => ({ id: 'stream-run-86', role: 'assistant', text: 'Yes. The release is live', isStreaming: true, createdAt: '2026-12-09T15:00:30.000Z' });
@@ -35936,8 +35936,10 @@ async function main() {
       box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86 });
       assert.deepStrictEqual(shape86(), kept86, '#86 an answer from another PC ends nothing');
       box86.liveStreamsByThreadId.clear();
-      // Kept: a cloud copy (never fresh), and a PC that sends no status.
+      // Kept: a cloud copy (never fresh), and a PC that sends no status. No PC answered for the session in the
+      // last two minutes (a stored copy waits behind one that did: check #109).
       seed86([q86, partial86()]);
+      box86.__quiet86();
       box86.__merge86(answer86('idle'));
       assert.deepStrictEqual(shape86(), kept86, '#86 a cloud copy ends nothing');
       seed86([q86, partial86()]);
@@ -35945,6 +35947,7 @@ async function main() {
       assert.deepStrictEqual(shape86(), kept86, '#86 an answer without a status ends nothing');
       // Kept: the relay's saved copy, sent while the PC is away, with its live entry left alone.
       seed86([q86, partial86()]);
+      box86.__quiet86();
       live86(now86 - 60_000);
       box86.__merge86(answer86('idle'), { markFresh: true, requestedAt: now86, cached: true });
       assert.deepStrictEqual(shape86(), kept86, '#86 the relay\'s saved copy ends nothing');

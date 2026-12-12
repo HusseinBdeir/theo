@@ -56,12 +56,13 @@ module.exports = {
     const GONE = 'a1090003-0000-4000-8000-00000000000a';
     const ARCH = 'a1090004-0000-4000-8000-00000000000a';
     const RUN = 'a1090005-0000-4000-8000-00000000000a';
+    const PINNED = 'a1090006-0000-4000-8000-00000000000a';
     const KID_TITLE = 'Context: [Plan: Plan 109] build the first unit';
     const TAIL = 'TAIL-MARK-109';
     const short = (id) => id.slice(0, 8);
     const ids = (...list) => list.map(short).sort();
     const done = { status: 'completed', category: 'completed' };
-    const planRow = { id: PLAN, title: 'Plan 109', provider: 'claude', group: 'g109', at: t(-60000), deviceId: DEV, open: true, ...done };
+    const planRow = { id: PLAN, title: 'Plan 109', provider: 'claude', group: 'g109', at: t(-2000000), deviceId: DEV, open: true, ...done };
     const kidRow = { id: KID, title: KID_TITLE, provider: 'claude', group: 'g109', parentId: PLAN, parentUpdatedAt: t(-50000), at: t(-1000), deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
     const otherRow = { id: OTHER, title: 'Other 109', provider: 'claude', at: t(-40000), deviceId: DEV, open: true, ...done };
     const lateRow = { id: LATE, title: 'Late 109', provider: 'claude', at: t(29000), deviceId: DEV, open: true, ...done };
@@ -72,6 +73,7 @@ module.exports = {
     const oldRow = { id: OLD, title: 'Old grouped 109', provider: 'claude', group: 'g109', at: t(-900000), deviceId: DEV, ...done };
     const goneRow = { id: GONE, title: 'Gone 109', provider: 'claude', at: t(-50000), deviceId: DEV, ...done };
     const draftRow = { id: 'draft-new-109', draft: true, title: 'Draft 109', provider: 'claude', at: t(-950000), deviceId: DEV, ...done };
+    const liveDraftRow = { id: 'draft-direct-109', draft: true, title: 'Starting 109', provider: 'claude', at: t(103000), deviceId: DEV, status: 'working', dot: 'running', category: 'working' };
     const archRow = { id: ARCH, title: 'Archived 109', provider: 'claude', archived: true, at: t(-200000), deviceId: DEV, ...done };
     const baseRows = [planRow, kidRow, otherRow];
     const topRows = [planRow, kidRow, otherRow, tailRow];
@@ -321,6 +323,10 @@ module.exports = {
       assert.strictEqual((await history(RUN)).last, 'Yes, the release is live and its checks passed', '#109 the stored history with the finished answer is taken though it is dated before the copy made while the run went on');
       await storedThread(RUN, runThread([before, ask, answer('Yes, the release')], 'working', runAt + 4000));
       assert.strictEqual((await history(RUN)).last, 'Yes, the release is live and its checks passed', '#109 an earlier copy of the run does not come back over the finished answer');
+      // The same finished answer in a shorter copy with an earlier time (a PC's time for an idle session steps back
+      // when its run record goes): not later, so the fuller copy stays.
+      await storedThread(RUN, runThread([ask, answer('Yes, the release is live and its checks passed')], 'completed', runAt + 3000));
+      assert.strictEqual((await history(RUN)).count, 3, '#109 a shorter copy of the same finished answer, dated earlier, replaces nothing');
       const next = { id: 'r109-n', role: 'user', createdAt: new Date(runAt + 9000).toISOString(), text: 'And the next one?', toolCalls: [] };
       await storedThread(RUN, runThread([before, ask, answer('Yes, the release is live and its checks passed'), next], 'working', runAt + 4500));
       assert.strictEqual((await history(RUN)).last, 'And the next one?', '#109 a stored history with a later message is taken whatever its own time says');
@@ -364,6 +370,9 @@ module.exports = {
       await evalJs(`((later, dev) => { window.__theoIngestSavedHostState(later, dev); return true; })(${JSON.stringify(mkState([planRow, kidRow, otherRow, lateRow], t(60000)))}, ${JSON.stringify(DEV)})`);
       await waitCond(rowDrawn(LATE), 'the relay\'s later saved list is drawn');
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, LATE), '#109 the relay\'s saved list is used when it is later than the list held');
+      // The saved list is not a live one: a store copy later still speaks alone at once, its fields too.
+      await storeRead(storeDocs({ own: mkState([planRow, otherRow], t(60500), DEV, { summary: { week: { tokens: 9 } } }) }), 'a store copy later than the saved list');
+      assert.deepStrictEqual([await heldRows(), await tokens()], [ids(PLAN, OTHER), 9], '#109 behind the relay\'s saved list a later store copy speaks alone at once, its fields too');
       await liveList(baseRows, t(61000));
       await storedThread(KID, threadOf(cutMsgs(fullMsgs), U0 - 60000), { markFresh: true, cached: true });
       await storedThread(KID, threadOf(cutMsgs(newerMsgs), U0 + 90000), { markFresh: true, cached: true });
@@ -385,6 +394,19 @@ module.exports = {
       assert.deepStrictEqual(await listIds(), ids(PLAN, KID, OTHER, PEER, SAVED), '#109 the older shared list changes no row');
       const peerMark = await evalJs(`(((window.__theoTestWs.getState() || {}).rows || []).find((r) => r.id === ${JSON.stringify(PEER)}) || {}).releaseMark || null`);
       assert.strictEqual(peerMark && peerMark.text, 'Live 109', `#109 the release pill the shared list decided for another PC's session is still shown: ${JSON.stringify(peerMark)}`);
+      await storeRead(
+        storeDocs({
+          shared: mkState(
+            [planRow, otherRow, { ...peerRow, releaseMark: { cls: 'rel-stale', glyph: 'stale', text: 'Stale 109', tip: 'An earlier view' } }],
+            t(14000),
+            DEV,
+            { rowReleaseMarks: 1 }
+          )
+        }),
+        'a still older shared list with another pill'
+      );
+      const peerMarkAfter = await evalJs(`(((window.__theoTestWs.getState() || {}).rows || []).find((r) => r.id === ${JSON.stringify(PEER)}) || {}).releaseMark || null`);
+      assert.strictEqual(peerMarkAfter && peerMarkAfter.text, 'Live 109', '#109 an older view of the release pills never replaces the one kept');
 
       // 9. The PC's own list drops the running session; its stream draws a stand-in.
       const stream = (id, prompt) =>
@@ -419,6 +441,23 @@ module.exports = {
       await evalJs(`((id) => { window.__theoTestWs.noteRowOverride(id, { title: 'Renamed 109' }); return true; })(${JSON.stringify(KID)})`);
       await dropAndStream(t(65000), 'renamed');
       assert.ok((await rowTitle(KID)).includes('Renamed 109'), '#109 the stand-in row takes the name the owner just gave the session');
+      // A pinned session keeps its pin and group on the stand-in; an unpin, then an archive, the owner just made
+      // come first (an archived session takes nothing from its old row).
+      const pinRow = { id: PINNED, title: 'Pinned 109', provider: 'claude', group: 'g109', pinned: true, pinnedAt: t(-5000), pinUpdatedAt: t(-5000), at: t(-3000), deviceId: DEV, status: 'working', dot: 'running', category: 'working', open: true };
+      const standIn = (id) => evalJs(`((id) => { const r = ((window.__theoTestWs.getState() || {}).rows || []).find((x) => x.id === id); return r ? { title: r.title, group: r.group || '', pinned: Boolean(r.pinned) } : null; })(${JSON.stringify(id)})`);
+      const override = (id, patch) => evalJs(`((id, patch) => { window.__theoTestWs.noteRowOverride(id, patch); return true; })(${JSON.stringify(id)}, ${JSON.stringify(patch)})`);
+      const dropPinned = async (at) => {
+        await liveList([planRow, otherRow], at);
+        assert.strictEqual(await standIn(PINNED), null, '#109 the pinned session is not in the list the PC sent');
+        await stream(PINNED, 'typed pinned 109');
+        return standIn(PINNED);
+      };
+      await liveList([planRow, otherRow, pinRow], t(66000));
+      assert.deepStrictEqual(await dropPinned(t(67000)), { title: 'Pinned 109', group: 'g109', pinned: true }, '#109 the stand-in row keeps the session\'s pin and group');
+      await override(PINNED, { pinned: false, pinnedAt: 0, pinUpdatedAt: t(67500) });
+      assert.deepStrictEqual(await dropPinned(t(68000)), { title: 'Pinned 109', group: 'g109', pinned: false }, '#109 an unpin the owner just made comes first on the stand-in row');
+      await override(PINNED, { archived: true });
+      assert.deepStrictEqual(await dropPinned(t(69000)), { title: 'typed pinned 109', group: '', pinned: false }, '#109 a session the owner just archived takes nothing from its old row');
       await evalJs(`(() => { window.__theoTestWs.getLiveStreams().clear(); return true; })()`);
 
       // 10. What the live list does not carry still comes from the store. The live list is the top of the PC's list
@@ -455,10 +494,11 @@ module.exports = {
       assert.strictEqual((await held('releaseLine109')).value, 'two', '#109 an older store copy does not take that field back');
       // The store keeps its own choice of sessions (at most 20 archived ones): a later store copy drops none of a
       // live list's; two minutes after the last live list only the archived ones stay.
-      await liveList([...topRows, archRow], t(104000));
+      await liveList([...topRows, archRow, liveDraftRow], t(104000));
+      assert.ok((await heldRows()).includes(short(liveDraftRow.id)), '#109 a live list\'s own draft row is listed');
       const afterLive = storeDocs({ own: mkState([planRow, otherRow, tailRow, oldRow], t(105000)) });
       await storeRead(afterLive, 'a later store copy without two of the live list\'s sessions');
-      assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD, ARCH), '#109 a later store copy drops no session of a live list');
+      assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD, ARCH), '#109 a later store copy drops no session of a live list, only its draft row');
       await advance(121000);
       await storeRead(afterLive, 'the same store copy two minutes on');
       assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, TAILROW, OLD, ARCH), '#109 two minutes after the last live list only its archived sessions stay beside the later store copy');
