@@ -37,11 +37,8 @@
     placeNotifPanel();
     syncNotifBellsExpanded(true);
     if (wasHidden) {
-      // Reopened before the step back off the last entry has landed (a close and an open in one task): pushing now
-      // would be undone by that step, leaving the panel open with no entry of its own (the next Back would then go
-      // past it). Push once the step has landed instead (consumeNotifHistoryStep).
-      if (notifHistoryStepPending) notifPushAfterStep = true;
-      else S.pushUiHistoryState('notif-modal');
+      // (held back by pushUiHistoryState while a step back off the last entry is on its way: deferNotifHistoryPush)
+      S.pushUiHistoryState('notif-modal');
       try {
         modal.focus({ preventScroll: true });
       } catch {}
@@ -144,28 +141,42 @@
   // Opening pushes a history entry so a phone's Back closes the panel. Any other close steps back off that entry
   // (its popstate is swallowed, app.js), so no dead Back press is left behind each open.
   // One step back at a time: while one is on its way, no other close steps back again (it would step twice for one
-  // entry and could leave the app) and a reopen pushes only once it has landed. A step whose popstate never comes is
-  // given up after 3 s.
+  // entry and could leave the app), and every history push the app makes meanwhile (the panel reopened, a tab
+  // switched by the same press that closed the panel, another overlay) is held and made once the step has landed:
+  // pushed before it, the step would undo it and leave the view with no entry of its own (the next Back would go
+  // past it, out of the app). Once the step lands, a view left on another tab without an entry of its own gets one.
+  // A step whose popstate never comes is given up after 3 s and the held pushes are made then.
   let notifHistoryStepPending = false;
-  let notifPushAfterStep = false;
+  let notifHeldPushes = [];
   let notifStepTimer = 0;
   function startNotifHistoryStep() {
     notifHistoryStepPending = true;
     clearTimeout(notifStepTimer);
-    notifStepTimer = setTimeout(() => {
-      notifHistoryStepPending = false;
-      notifPushAfterStep = false;
-    }, 3000);
+    notifStepTimer = setTimeout(finishNotifHistoryStep, 3000);
     history.back();
+  }
+  function deferNotifHistoryPush(overlay) {
+    if (!notifHistoryStepPending) return false;
+    notifHeldPushes.push(String(overlay || ''));
+    return true;
+  }
+  function finishNotifHistoryStep() {
+    notifHistoryStepPending = false;
+    clearTimeout(notifStepTimer);
+    const held = notifHeldPushes;
+    notifHeldPushes = [];
+    for (const overlay of held) {
+      if (overlay === 'notif-modal' && !isNotifPanelOpen()) continue;
+      S.pushUiHistoryState(overlay);
+    }
+    try {
+      const tab = S.prefs.activeTab || 'pulse';
+      if (history.state && history.state.theoTab && history.state.theoTab !== tab) S.pushUiHistoryState('');
+    } catch {}
   }
   function consumeNotifHistoryStep() {
     if (!notifHistoryStepPending) return false;
-    notifHistoryStepPending = false;
-    clearTimeout(notifStepTimer);
-    if (notifPushAfterStep) {
-      notifPushAfterStep = false;
-      if (isNotifPanelOpen()) S.pushUiHistoryState('notif-modal');
-    }
+    finishNotifHistoryStep();
     return true;
   }
 
@@ -438,11 +449,9 @@
   // the panel was opened, never out of the app. Not current: the navigation pushed its own entry; leave history be.
   function settleNotifHistoryAfterNav() {
     try {
-      // A step back already on its way takes the panel's entry away; a reopen waiting for it is called off.
-      if (notifHistoryStepPending) {
-        notifPushAfterStep = false;
-        return;
-      }
+      // A step back already on its way takes the panel's entry away; when it lands, a held reopen of a panel that is
+      // closed again is dropped and a tab changed meanwhile gets its entry (finishNotifHistoryStep).
+      if (notifHistoryStepPending) return;
       const st = history.state;
       if (!st || st.overlay !== 'notif-modal') return;
       const tab = S.prefs.activeTab || 'pulse';
@@ -540,15 +549,27 @@
     // is that alert's echo and is left out, and so is one from before a Clear all made in any tab.
     const shownAlerts = items.slice(0, 40);
     const listedIds = new Set(shownAlerts.map((it) => String(it.id || '')).filter(Boolean));
-    // Echoes: the newest pop-up whose nav.id is a listed alert's id is that alert; and the newest turn-end pop-up of a
-    // session whose listed alert came within 2 minutes of it (the turn-end alert replaced by the session's unread
-    // alert) is the same news twice. One echo per alert and per session: the alert log keeps one entry per session,
-    // so an earlier pop-up of that session (an earlier turn, an earlier question) is its only record and stays.
+    // Echoes, pop-ups that repeat a listed alert (the alert log keeps one entry per session, so an earlier pop-up of
+    // that session, an earlier turn or question, is its only record and stays):
+    // - Requests by tag (theo-app-<session>, shared by the PC's push, id app-<request>, and the state frame, id =
+    //   tag): the newest pop-up of a listed request tag, and any within 2 minutes of it (the same request shown by
+    //   its push and by the frame). Older ones are earlier requests of that session.
+    // - Turn-end and usage ids name their turn or window: every pop-up carrying a listed one is that alert.
+    // - The newest turn-end pop-up of a session whose listed turn-end or unread alert came within 2 minutes of it (the
+    //   turn-end alert replaced by the session's unread alert).
     const sessionAlertAt = new Map();
+    const listedRequestTags = new Set();
     for (const it of shownAlerts) {
+      const tag = String(it.tag || '');
+      if (tag.startsWith('theo-app-')) listedRequestTags.add(tag);
       const sid = String(it.threadId || '');
-      if (!sid || String(it.tag || '').startsWith('theo-app-')) continue;
+      if (!sid || !(tag.startsWith('theo-done-') || tag.startsWith('theo-unread-'))) continue;
       sessionAlertAt.set(sid, Math.max(sessionAlertAt.get(sid) || 0, Number(it.ts) || 0));
+    }
+    const newestRequestPopupAt = new Map();
+    for (const p of livePopups) {
+      const tag = p.nav && typeof p.nav === 'object' ? String(p.nav.tag || '') : '';
+      if (listedRequestTags.has(tag)) newestRequestPopupAt.set(tag, Math.max(newestRequestPopupAt.get(tag) || 0, Number(p.ts) || 0));
     }
     const echoUsed = new Set();
     const isEcho = (p) => {
@@ -556,16 +577,10 @@
       if (!nav) return false;
       const sid = String(nav.threadId || '');
       const id = String(nav.id || '');
-      const turnEnd = String(nav.tag || '').startsWith('theo-done-');
-      if (id && listedIds.has(id)) {
-        // A request's alert id is the session's (theo-app-<session>), reused by its next request: only the newest
-        // pop-up is this alert's. Turn-end and usage ids name their turn or window, so every pop-up carrying a listed
-        // one is that alert (a push and the next state frame can each show one for the same turn).
-        if (id.startsWith('theo-app-')) {
-          if (echoUsed.has(`id:${id}`)) return false;
-          echoUsed.add(`id:${id}`);
-          return true;
-        }
+      const tag = String(nav.tag || '');
+      const turnEnd = tag.startsWith('theo-done-');
+      if (newestRequestPopupAt.has(tag)) return Number(p.ts) >= newestRequestPopupAt.get(tag) - 120000;
+      if (id && listedIds.has(id) && !id.startsWith('theo-app-')) {
         if (turnEnd && sid) echoUsed.add(`sess:${sid}`);
         return true;
       }
@@ -5757,6 +5772,7 @@
     clearToastHistory,
     getNotifPopupNav,
     consumeNotifHistoryStep,
+    deferNotifHistoryPush,
     settleNotifHistoryAfterNav,
     placeToastStack,
     runToastPlacement,

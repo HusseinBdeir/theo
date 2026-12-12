@@ -3970,6 +3970,8 @@
 
   function pushUiHistoryState(overlay = '') {
     if (suppressHistoryPush) return;
+    // Held while the notifications panel's step back off its own entry is on its way, made once it lands (views.js).
+    if (S.deferNotifHistoryPush?.(overlay)) return;
     try {
       const fallbackTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
       history.pushState({ theoTab: prefs.activeTab || fallbackTab, overlay }, '');

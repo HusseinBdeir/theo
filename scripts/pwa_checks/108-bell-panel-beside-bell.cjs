@@ -542,6 +542,65 @@ module.exports = {
       );
       await step108(`document.getElementById('notif-modal-close').click()`);
 
+      // 10. Phone, Pulse. (a) A request shown by its push (id app-<request>) and by the state frame (id = its session's
+      //     tag) is that alert once; an earlier request of the session, ten minutes before, is its only record and stays.
+      stage108 = '10';
+      await load108(390, 844, true, { activeTab: 'pulse', theme: 'dark', themeUserSet: true }, `
+        localStorage.removeItem('theo_notif_cleared_at_v1');
+        const now = Date.now();
+        const req = (id) => ({ id, tag: 'theo-app-n108-q', threadId: 'n108-q', provider: 'claude', tab: 'chat' });
+        sessionStorage.setItem('theo_toast_history_v1', JSON.stringify([
+          { id: 'popup-n108-req-frame', text: 'Approval Needed (Docs): Bash, from the frame', ts: now - 2000, n: 1, nav: req('theo-app-n108-q') },
+          { id: 'popup-n108-req-push', text: 'Approval Needed (Docs): Bash, from the push', ts: now - 4000, n: 1, nav: req('app-r108') },
+          { id: 'popup-n108-req-old', text: 'Question (Docs): which folder?', ts: now - 600000, n: 1, nav: req('theo-app-n108-q') }
+        ]));
+        const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]').filter((x) => x && x.tag !== 'theo-app-n108-q');
+        log.unshift({ id: 'theo-app-n108-q', tag: 'theo-app-n108-q', threadId: 'n108-q', provider: 'claude', tab: 'chat', title: 'Approval Needed · Docs', body: 'Bash', ts: now - 4000, checked: false });
+        localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log));`);
+      const r10 = await step108(`document.getElementById('mobile-push-btn').click()`);
+      assert.deepStrictEqual(
+        {
+          alert: r10.rows.some((r) => r.kind === 'alert' && r.key === 'theo-app-n108-q'),
+          earlier: r10.rows.some((r) => r.kind === 'popup' && r.text === 'Question (Docs): which folder?'),
+          sameRequest: r10.rows.filter((r) => r.kind === 'popup' && r.text.startsWith('Approval Needed (Docs)')).length
+        },
+        { alert: true, earlier: true, sameRequest: 0 },
+        `#108 a request's push and frame pop-ups are its alert, an earlier request stays: ${JSON.stringify(r10.rows)}`
+      );
+      // (b) A push that opens a chat while the panel is up (the phone's top bar goes): the panel moves under the
+      //     chat's More button at once
+      const moved10 = await step108(`
+        window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
+        await new Promise((r) => setTimeout(r, 300))`);
+      assert.ok(moved10.open && moved10.more && !moved10.mobileBell && moved10.panel.top >= moved10.more.bottom && moved10.panel.top - moved10.more.bottom <= 14, `#108 the panel follows a layout change while open: ${JSON.stringify(moved10)}`);
+      await step108(`document.getElementById('notif-modal-close').click(); await new Promise((r) => setTimeout(r, 200))`);
+      // (c) Back on Pulse, a tap on a bottom tab while the panel is open: the press closes the panel and the same tap
+      //     switches the tab before the panel's step back has landed; the tab still gets its own entry, and Back
+      //     returns to Pulse inside the app
+      const tab10 = await evalJs(`(async () => {
+        const settle = () => new Promise((r) => setTimeout(r, 300));
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        if (view() !== 'pulse') { history.back(); await settle(); }
+        const start = { view: view(), tab: history.state?.theoTab || '' };
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        const dockBtn = document.querySelector('.mobile-bottom-dock [data-tab="sessions"]');
+        dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+        dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+        dockBtn.click();
+        await settle();
+        const switched = { view: view(), tab: history.state?.theoTab || '', overlay: history.state?.overlay || '', open: !document.getElementById('notif-modal').hidden };
+        history.back();
+        await settle();
+        const back = { view: view(), path: location.pathname, overlay: history.state?.overlay || '' };
+        return { start, switched, back };
+      })()`);
+      assert.deepStrictEqual(
+        { start: tab10.start.view, switched: tab10.switched, back: tab10.back },
+        { start: 'pulse', switched: { view: 'sessions', tab: 'sessions', overlay: '', open: false }, back: { view: 'pulse', path: '/', overlay: '' } },
+        `#108 a tab tapped through the open panel keeps Back in the app: ${JSON.stringify(tab10)}`
+      );
+
       console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged or was replaced by a later one still listed, a pairing code never kept; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; going somewhere from the panel, or a push opened while it is up, keeps Back in the app; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge, nothing comes back, and another tab\'s Clear all hides this tab\'s older pop-ups; a toast never covers the open panel)');
     } catch (err) {
       // Name the step a failure happened in (a navigation or an eval error carries no step of its own).
