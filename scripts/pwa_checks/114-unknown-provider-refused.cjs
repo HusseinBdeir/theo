@@ -196,7 +196,9 @@ module.exports = {
       srv.mockThreadHandler = (sp) =>
         sp.get('id') === 't114-codex'
           ? { id: 't114-codex', provider: 'codex', title: 'A Codex history', messages: [{ id: 'm1', role: 'user', text: 'codex-history-114', toolCalls: [] }] }
-          : null;
+          : sp.get('id') === 'p114-claude'
+            ? { id: 'p114-claude', provider: 'claude', title: 'A Claude session', messages: [{ id: 'm2', role: 'user', text: 'claude-history-114', toolCalls: [] }] }
+            : null;
       let door114;
       try {
         door114 = await evalJs(`(async () => {
@@ -208,6 +210,8 @@ module.exports = {
           w.handleStreamDelta({ type: 'stream_delta', threadId: 'p114-claude', provider: 'claude', status: 'working', text: 'live claude chunk' });
           const navTaken = w.applyNotificationNav({ threadId: 'p114-agy', provider: 'codex' });
           await w.fetchThreadDetail('t114-codex', '').catch(() => null);
+          // The same read for a live provider is kept: the refusals above are the door's, not a read that never ran.
+          await w.fetchThreadDetail('p114-claude', 'claude').catch(() => null);
           await new Promise((r) => setTimeout(r, 200));
           const streams = w.getLiveStreams();
           const out = {
@@ -217,9 +221,13 @@ module.exports = {
             cachedRefused: Object.keys(w.getThreadsCache() || {}).filter((id) => /^(s114-|t114-)/.test(id)),
             navTaken,
             selectedMoved: w.getModelRecommenderApi().getPrefs().selectedThreadId !== selectedBefore,
+            claudeHistory: JSON.stringify((w.getThreadsCache() || {})['p114-claude'] || null).includes('claude-history-114'),
             text: document.body.innerText
           };
           streams.delete('p114-claude');
+          // The same link for a live provider is taken: navigation was not blocked for another reason.
+          out.navLive = w.applyNotificationNav({ threadId: 'p114-agy', provider: 'antigravity' });
+          out.selectedAfterLive = w.getModelRecommenderApi().getPrefs().selectedThreadId;
           return out;
         })()`);
       } finally {
@@ -231,6 +239,11 @@ module.exports = {
         `#114 a refused provider's stream frame, link and history add nothing: ${JSON.stringify({ ...door114, text: undefined })}`
       );
       assert.strictEqual(door114.claudeStream, true, '#114 a live provider\'s frame is still taken');
+      assert.deepStrictEqual(
+        [door114.claudeHistory, door114.navLive, door114.selectedAfterLive],
+        [true, true, 'p114-agy'],
+        `#114 a live provider's history and link are still taken: ${JSON.stringify({ ...door114, text: undefined })}`
+      );
       assert.ok(!/stream-114|chunk-114|codex-history-114|A Codex history/.test(door114.text), '#114 none of their words show anywhere');
       // From here every command that gets past the door is caught at the app's own send point (the stand-in the
       // suite gives a headless page instead of a PC), so "nothing was sent" and "it was sent" are both seen.

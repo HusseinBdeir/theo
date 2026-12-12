@@ -92,6 +92,35 @@
   }
   S.providerOfAccountId = providerOfAccountId;
   S.REFUSED_PROVIDER = REFUSED_PROVIDER;
+  // The saved copy of the app's state, read at boot: rows, requests, top sessions and a waiting sign-in of a
+  // provider this app does not run (a newer app may have saved them) are left out, as from a PC's snapshot.
+  function keepLiveProviderState(state) {
+    if (!state || typeof state !== 'object') return state;
+    for (const key of ['rows', 'approvals', 'topSessions']) {
+      if (Array.isArray(state[key])) state[key] = state[key].filter((r) => keepsProviderRecord(r));
+    }
+    if (state.pendingAccountLogin && !isDoorProvider(state.pendingAccountLogin.provider)) state.pendingAccountLogin = null;
+    return state;
+  }
+  // The saved histories, read at boot: one of a provider this app does not run is dropped with its row.
+  function keepLiveProviderThreads(threads) {
+    if (!threads || typeof threads !== 'object') return threads;
+    for (const id of Object.keys(threads)) {
+      if (threads[id] && typeof threads[id] === 'object' && !isDoorProvider(threads[id].provider)) delete threads[id];
+    }
+    return threads;
+  }
+  S.keepLiveProviderThreads = keepLiveProviderThreads;
+  // A composer mode this app does not know (a newer app may save one for another provider) is a reply, never a
+  // new Antigravity session; the new-session tab saved with it goes back to the last chat, because that tab
+  // sends as a new Antigravity session whatever the mode says.
+  function cleanSavedComposerMode(prefs) {
+    if (!prefs || ['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) return;
+    prefs.composerMode = 'reply';
+    if (prefs.selectedThreadId === '__new__') prefs.selectedThreadId = String(prefs.lastReplyThreadId || '') || '__home__';
+  }
+  S.keepLiveProviderState = keepLiveProviderState;
+  S.cleanSavedComposerMode = cleanSavedComposerMode;
   S.liveProviderOf = liveProviderOf;
   S.isDoorProvider = isDoorProvider;
   S.keepsProviderRecord = keepsProviderRecord;

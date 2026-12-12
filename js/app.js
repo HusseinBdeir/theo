@@ -396,13 +396,7 @@
   prefs.newDraftTabProv = /*parity:open_session_and_draft*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
     ? prefs.newDraftTabProv
     : '';
-  // A composer mode this app does not know (a newer app may save one for another provider) is a reply: it is
-  // never read as a new Antigravity session.
-  if (!['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) {
-    prefs.composerMode = 'reply';
-    // The new-session tab it was saved with would send as a new Antigravity session: back to the last chat.
-    if (prefs.selectedThreadId === '__new__') prefs.selectedThreadId = String(prefs.lastReplyThreadId || '') || '__home__';
-  }
+  S.cleanSavedComposerMode(prefs); // a mode saved for a provider this app does not run is a reply (js/models.js)
   prefs.newDraftTabClosed = prefs.newDraftTabClosed === true;
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
@@ -993,14 +987,10 @@
     cachedStore.state && typeof cachedStore.state === 'object' && !Array.isArray(cachedStore.state)
       ? cachedStore.state
       : null;
-  // A saved copy may hold a row of a provider this app does not run (written by a newer app): left out at boot.
-  if (appState && Array.isArray(appState.rows)) appState.rows = appState.rows.filter((r) => S.keepsProviderRecord(r));
-  if (appState && Array.isArray(appState.approvals)) appState.approvals = appState.approvals.filter((a) => S.keepsProviderRecord(a));
-  if (appState && Array.isArray(appState.topSessions)) appState.topSessions = appState.topSessions.filter((r) => S.keepsProviderRecord(r));
-  if (appState?.pendingAccountLogin && !S.isDoorProvider(appState.pendingAccountLogin.provider)) appState.pendingAccountLogin = null;
+  S.keepLiveProviderState(appState); // the saved copy passes the provider door at boot (js/models.js)
   let threadsCache =
     cachedStore.threads && typeof cachedStore.threads === 'object' && !Array.isArray(cachedStore.threads)
-      ? cachedStore.threads
+      ? S.keepLiveProviderThreads(cachedStore.threads)
       : {};
   let workspacesDetailCache =
     cachedStore.workspacesDetail &&
