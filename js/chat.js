@@ -5409,9 +5409,11 @@
                 at: Date.now()
               }
             : null);
+    // Home shows the shared new-session draft as the provider it was typed for (its send goes so, submitComposerPrompt).
+    const homeDraftProv = isHomeSelected ? sharedNewDraftProvider() : '';
     const provKey = isNewDraft
       ? newProv
-      : /*parity:composer_mode_pill*/ S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
+      : homeDraftProv || /*parity:composer_mode_pill*/ S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
     // The provider the view shows (a Codex session as Codex since Codex Phase 4), and whether its box is shut: a
     // provider listed read-only has its history shown and nothing sent (isReadOnlySession).
     const viewProv = isNewDraft
@@ -9424,6 +9426,20 @@
     return { text: String(entry?.text || ''), atts: Array.isArray(entry?.atts) ? entry.atts.length : 0 };
   }
 
+  // The provider the shared new-session draft was typed for, when it has saved text (Home and the new-session view share
+  // it): prefs.newDraftTabProv, kept by the new-session view and set to Antigravity when text starts on Home
+  // (writeComposerDraftEntry). '' with no saved text. Reads the saved copy only (no marks, no load side effects), so a
+  // render can ask; red-team round 3 on the last-tab fix (Home showed and sent a Claude draft as Antigravity).
+  function sharedNewDraftProvider() {
+    const entry = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY) || readComposerDraftStore().items[COMPOSER_DRAFT_NEW_KEY] || null;
+    const hasText = Boolean(
+      entry && (String(entry.text || '').trim() || (entry.atts && entry.atts.length) || (entry.refs && entry.refs.length))
+    );
+    if (!hasText) return '';
+    const prov = S.prefs?.newDraftTabProv;
+    return /*parity:open_session_and_draft*/ prov === 'claude' || prov === 'antigravity' ? prov : '';
+  }
+
   function getSavedNewDraftLinkMeta() {
     const inp = S.$('composer-input');
     const isLiveNew = Boolean(inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY);
@@ -9446,6 +9462,19 @@
     const fullAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
     const hasDraftBody = Boolean(fullText.trim() || fullAtts.length);
     const isNewKey = key === COMPOSER_DRAFT_NEW_KEY;
+    // Text that starts on Home is Home's (Antigravity): the shared draft's provider is set so, read before this write
+    // replaces the saved copy. A draft typed elsewhere and edited on Home keeps its own (sharedNewDraftProvider).
+    if (isNewKey && hasDraftBody && !S.isNewSessionMode?.() && S.prefs?.selectedThreadId === '__home__') {
+      const prevEntry = composerDraftMemByKey.get(key) || readComposerDraftStore().items[key] || null;
+      const prevHadText = Boolean(
+        prevEntry &&
+          (String(prevEntry.text || '').trim() || (prevEntry.atts && prevEntry.atts.length) || (prevEntry.refs && prevEntry.refs.length))
+      );
+      if (!prevHadText && S.prefs.newDraftTabProv !== /*parity:open_session_and_draft*/ 'antigravity') {
+        S.prefs.newDraftTabProv = 'antigravity';
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+    }
     const effPid = isNewKey && hasDraftBody
       ? String((S.isNewSessionMode?.() && S.prefs?.newSessionParentId) || newDraftSavedLink.parentId || '').trim()
       : '';
@@ -16315,6 +16344,21 @@
         await stopActiveSession();
       }
       return;
+    }
+
+    // Home's box is the shared new-session draft. One typed for Claude, or linked under a session or into a group, goes
+    // out as itself, as from its own new-session tab (red-team round 3 on the last-tab fix: closing every tab leaves such
+    // a draft on Home, which sent it to Antigravity, unlinked). The mode is entered in place with its link; the model
+    // stays the one Home shows (preserveOpusRoute), so what Home shows is what is sent.
+    if (S.prefs.selectedThreadId === '__home__' && !S.isNewSessionMode?.() && draftOwnerKey === COMPOSER_DRAFT_NEW_KEY) {
+      const homeDraftProv = sharedNewDraftProvider();
+      const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
+      if (
+        homeDraftProv &&
+        (/*parity:open_session_and_draft*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
+      ) {
+        S.enterNewSessionMode?.(homeDraftProv, { inPlace: true, preserveOpusRoute: true });
+      }
     }
 
     const activeRowPre = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null;

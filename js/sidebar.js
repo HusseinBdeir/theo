@@ -425,10 +425,12 @@
     }
 
     const smartFoldOn = isSmartFoldEnabled();
-    // Home is the page with no tab open: its empty strip stays empty (owner 2026-12-12: closing the last tab must leave
-    // none open; red-team round 2: the first-start fill still ran there once the closed list was empty again).
+    // Home is the page with no tab open, and the new-session view a page of its own: an empty strip beside either stays
+    // empty (owner 2026-12-12: closing the last tab must leave none open; red-team rounds 2 and 3: the first-start fill
+    // still ran there once the closed list was empty again). A first start opens on a session (prefs.selectedThreadId
+    // is '' and composerMode 'reply' by default), so it still fills.
     const homeShown = String(S.prefs.selectedThreadId || '').trim() === '__home__';
-    if (list.length === 0 && rows.length > 0 && !homeShown && !(isNewDraft && (closedEditorTabIds.size > 0 || smartFoldOn))) {
+    if (list.length === 0 && rows.length > 0 && !homeShown && !isNewDraft) {
       // Once a tab was closed here, an empty strip takes only sessions already lit as open (open in VS Code and not
       // closed here): a running or waiting one would light up without the owner opening it.
       const litOnly = smartFoldOn || closedEditorTabIds.size > 0;
@@ -7539,13 +7541,18 @@
       S.newDraftModelOverride = restoreSavedMod;
       S.syncSavedNewDraftModelOverride?.();
     }
-    S.clearPinnedNav();
-    S.recentResumeUntil = 0;
-    if ('caches' in window) {
-      caches
-        .open(S.NAV_HANDOFF_CACHE)
-        .then((c) => c.delete(S.LAST_PUSH_NAV_CACHE_URL))
-        .catch(() => {});
+    // An entry the app makes in place (the kept tab shown after the last tab closed or the shown session was archived, a
+    // Home send going out as its draft) leaves push navigation alone: the owner did not ask for a new session there
+    // (red-team round 3).
+    if (!opts.inPlace) {
+      S.clearPinnedNav();
+      S.recentResumeUntil = 0;
+      if ('caches' in window) {
+        caches
+          .open(S.NAV_HANDOFF_CACHE)
+          .then((c) => c.delete(S.LAST_PUSH_NAV_CACHE_URL))
+          .catch(() => {});
+      }
     }
     const parentRow = nextParentId
       ? (S.appState?.rows || []).find((r) => r && r.id === nextParentId) || null
@@ -8029,7 +8036,8 @@
       if (openOrRecent) {
         S.prefs.selectedThreadId = openOrRecent.id;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-      } else if (openTabsOnly && rows.length > 0) {
+      } else if (openTabsOnly && (rows.length > 0 || hadSelection)) {
+        // The last session archived leaves no rows: Home too, so a row arriving later is not taken as a first start.
         showNoSessionTabInPlace(parkedProv ?? getParkedNewDraftProv());
       }
     }
