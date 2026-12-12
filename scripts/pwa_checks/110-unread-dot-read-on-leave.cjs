@@ -148,6 +148,14 @@ module.exports = {
           for (const card of document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="11000000"]')) {
             cards[num(card.dataset.sessionId)] = card.querySelector('.sess-status-dot')?.className || '';
           }
+          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          return { claude, muted, rows, tabs, cards, sel: num(prefs.selectedThreadId), view: prefs.activeTab };
+        })()`);
+      // The Mark as Read / Unread commands sent since the last call (after SETTLE110 for the last one to arrive).
+      const sent110 = async () => {
+        await sleep(SETTLE110);
+        return evalJs(`(() => {
+          const num = (id) => Number(String(id || '').slice(-2));
           const sent = (window.__sent110 || [])
             .filter((c) => c && c.type === 'sessionAction' && c.action === 'unread')
             .map((c) => ({
@@ -158,9 +166,9 @@ module.exports = {
               id: num(c.threadId)
             }));
           window.__sent110 = [];
-          const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-          return { claude, muted, rows, tabs, cards, sent, sel: num(prefs.selectedThreadId), view: prefs.activeTab };
+          return sent;
         })()`);
+      };
       const cmd110 = (n) => ({ ids: [n], to: 'pc110', value: false, id: n });
       const isBright110 = (dot, s) => Boolean(dot && dot.shown && /\bunread\b/.test(dot.cls) && dot.opacity === 1 && dot.bg === s.claude);
       const isFadedGray110 = (dot, s) => Boolean(dot && dot.shown && /\bopen\b/.test(dot.cls) && dot.opacity > 0 && dot.opacity < 0.7 && dot.bg === s.muted);
@@ -176,7 +184,7 @@ module.exports = {
       await evalJs('window.__theoTestWs?.renderSidebar?.()');
       const still110 = await look110();
       assert.ok(still110.rows[1]?.unread && isBright110(still110.rows[1]?.dot, still110), `#110 while shown the session keeps its bright dot: ${JSON.stringify(still110.rows[1])}`);
-      assert.deepStrictEqual(still110.sent, [], '#110 showing a session sends nothing');
+      assert.deepStrictEqual(await sent110(), [], '#110 showing a session sends nothing');
 
       // 2. An unrelated press, then the app opens a push by itself: 1 stays unread, nothing is sent.
       await press110('#chat-stream');
@@ -185,7 +193,7 @@ module.exports = {
       const auto110 = await look110();
       assert.strictEqual(auto110.sel, 2, `#110 the push opened session 2: ${JSON.stringify(auto110)}`);
       assert.ok(auto110.rows[1]?.unread && isBright110(auto110.rows[1]?.dot, auto110), `#110 a move the app made by itself leaves the session unread: ${JSON.stringify(auto110.rows[1])}`);
-      assert.deepStrictEqual(auto110.sent, [], '#110 a move the app made by itself sends nothing');
+      assert.deepStrictEqual(await sent110(), [], '#110 a move the app made by itself sends nothing');
 
       // 3. The owner presses tab 1: 2 (shown long enough) is read in the same paint, 1 is shown and stays bright.
       await sleep(DWELL110);
@@ -195,8 +203,7 @@ module.exports = {
       assert.ok(!left110.rows[2]?.unread && isFadedGray110(left110.rows[2]?.dot, left110), `#110 the session left reads read with the faded gray dot: ${JSON.stringify(left110.rows[2])}`);
       assert.strictEqual(left110.tabs[2]?.dot, null, `#110 its tab has no unread dot: ${JSON.stringify(left110.tabs[2])}`);
       assert.ok(left110.rows[1]?.unread && isBright110(left110.rows[1]?.dot, left110), `#110 the session now shown keeps its bright dot: ${JSON.stringify(left110.rows[1])}`);
-      await sleep(SETTLE110);
-      assert.deepStrictEqual((await look110()).sent, [cmd110(2)], '#110 leaving it sends Mark as Read to its PC for that session only');
+      assert.deepStrictEqual(await sent110(), [cmd110(2)], '#110 leaving it sends Mark as Read to its PC for that session only');
 
       // 4. Passed over: 4 is shown for a moment on the way to 3 (1 was shown long enough). Both presses go back to back.
       await sleep(DWELL110);
@@ -208,8 +215,7 @@ module.exports = {
       assert.strictEqual(passed110.sel, 3, '#110 session 3 is shown');
       assert.ok(!passed110.rows[1]?.unread, `#110 session 1, shown long enough, is read: ${JSON.stringify(passed110.rows[1])}`);
       assert.ok(passed110.rows[4]?.unread && isBright110(passed110.rows[4]?.dot, passed110), `#110 a session passed over stays unread and bright: ${JSON.stringify(passed110.rows[4])}`);
-      await sleep(SETTLE110);
-      assert.deepStrictEqual((await look110()).sent, [cmd110(1)], '#110 only the session shown long enough is marked');
+      assert.deepStrictEqual(await sent110(), [cmd110(1)], '#110 only the session shown long enough is marked');
 
       // 5. Mark as Unread on the session shown (3), then the owner leaves it: it stays unread.
       await press110(rowSel110(3), 'right');
@@ -217,16 +223,17 @@ module.exports = {
       await sleep(DWELL110);
       const markUnread110 = await look110();
       assert.ok(markUnread110.rows[3]?.unread, `#110 Mark as Unread on the shown session reads unread: ${JSON.stringify(markUnread110.rows[3])}`);
+      const markSent110 = await sent110();
       assert.ok(
-        markUnread110.sent.length === 1 && markUnread110.sent[0].value === true && markUnread110.sent[0].id === 3,
-        `#110 Mark as Unread sends its own command: ${JSON.stringify(markUnread110.sent)}`
+        markSent110.length === 1 && markSent110[0].value === true && markSent110[0].id === 3,
+        `#110 Mark as Unread sends its own command: ${JSON.stringify(markSent110)}`
       );
       await press110(tabSel110(4));
       await sleep(SETTLE110);
       const kept110 = await look110();
       assert.strictEqual(kept110.sel, 4, '#110 session 4 is shown');
       assert.ok(kept110.rows[3]?.unread && isBright110(kept110.rows[3]?.dot, kept110), `#110 Mark as Unread is kept when the owner leaves the session: ${JSON.stringify(kept110.rows[3])}`);
-      assert.deepStrictEqual(kept110.sent, [], '#110 leaving a session marked unread sends nothing');
+      assert.deepStrictEqual(await sent110(), [], '#110 leaving a session marked unread sends nothing');
 
       // 6a. Leaving for Settings.
       await sleep(DWELL110);
@@ -234,8 +241,7 @@ module.exports = {
       const view110 = await look110();
       assert.strictEqual(view110.view, 'analytics', '#110 Settings is shown');
       assert.ok(!view110.rows[4]?.unread, `#110 leaving for Settings reads the session: ${JSON.stringify(view110.rows[4])}`);
-      await sleep(SETTLE110);
-      assert.deepStrictEqual((await look110()).sent, [cmd110(4)], '#110 one Mark as Read for the session left for Settings');
+      assert.deepStrictEqual(await sent110(), [cmd110(4)], '#110 one Mark as Read for the session left for Settings');
 
       // 6b. Back through the sidebar row of 5, then Home (a press, then Home opens).
       await press110(rowSel110(5));
@@ -248,8 +254,7 @@ module.exports = {
       await evalJs('window.__theoTestWs.openHomeTab()');
       const home110 = await look110();
       assert.ok(!home110.rows[5]?.unread, `#110 leaving for Home reads the session: ${JSON.stringify(home110.rows[5])}`);
-      await sleep(SETTLE110);
-      assert.deepStrictEqual((await look110()).sent, [cmd110(5)], '#110 one Mark as Read for the session left for Home');
+      assert.deepStrictEqual(await sent110(), [cmd110(5)], '#110 one Mark as Read for the session left for Home');
 
       // 7. Hidden page: 6 is shown long enough, a press is fresh, and the move comes while the page is hidden.
       await press110(tabSel110(6));
@@ -264,7 +269,7 @@ module.exports = {
       const hidden110 = await look110();
       assert.strictEqual(hidden110.sel, 1, '#110 session 1 is shown');
       assert.ok(hidden110.rows[6]?.unread && isBright110(hidden110.rows[6]?.dot, hidden110), `#110 a change while the page is hidden leaves the session unread: ${JSON.stringify(hidden110.rows[6])}`);
-      assert.deepStrictEqual(hidden110.sent, [], '#110 a change while the page is hidden sends nothing');
+      assert.deepStrictEqual(await sent110(), [], '#110 a change while the page is hidden sends nothing');
 
       // 8. A PC snapshot from before the marks still says unread: the rows marked here stay read.
       await evalJs(`((rows) => {
@@ -279,7 +284,7 @@ module.exports = {
       const stale110 = await look110();
       assert.ok([1, 2, 4, 5].every((n) => stale110.rows[n] && !stale110.rows[n].unread), `#110 a PC snapshot from before the marks keeps them read: ${JSON.stringify(stale110.rows)}`);
       assert.ok(stale110.rows[6]?.unread, '#110 the session left while hidden is still unread');
-      assert.deepStrictEqual(stale110.sent, [], '#110 the stale snapshot sends nothing');
+      assert.deepStrictEqual(await sent110(), [], '#110 the stale snapshot sends nothing');
 
       // 9. The PC shown offline: 6 is read here when left, and nothing is queued for that PC.
       await press110(tabSel110(6));
@@ -290,7 +295,7 @@ module.exports = {
       const offline110 = await look110();
       assert.strictEqual(offline110.sel, 3, '#110 session 3 is shown');
       assert.ok(!offline110.rows[6]?.unread, `#110 a session of an offline PC is read here when left: ${JSON.stringify(offline110.rows[6])}`);
-      assert.deepStrictEqual(offline110.sent, [], '#110 no Mark as Read is queued for an offline PC');
+      assert.deepStrictEqual(await sent110(), [], '#110 no Mark as Read is queued for an offline PC');
       await evalJs(`window.__theoTestWs.setFleetDeviceOnline('pc110', true)`);
 
       // 6c. Phone: 3 (unread again) shown, then Back to the Sessions list; the card is drawn read.
@@ -301,7 +306,7 @@ module.exports = {
       const list110 = await look110();
       assert.strictEqual(list110.view, 'sessions', '#110 Back shows the Sessions list');
       assert.ok(list110.cards[3] !== undefined && !/\bunread\b/.test(list110.cards[3]), `#110 the session left by Back is drawn read there: ${JSON.stringify(list110.cards)}`);
-      assert.deepStrictEqual(list110.sent, [cmd110(3)], '#110 one Mark as Read for the session left by Back');
+      assert.deepStrictEqual(await sent110(), [cmd110(3)], '#110 one Mark as Read for the session left by Back');
 
       console.log('[PASS] Adversarial #110: the unread dot is full strength (row and tab, kept while shown); a tap elsewhere (another tab, Settings, Home, the phone Back to the Sessions list) reads the session left in the same paint with the faded gray dot and sends one Mark as Read to its PC at once (none to an offline PC); a move the app makes by itself, a session passed over, one left while the page is hidden, and one the owner marked unread stay unread; a stale PC snapshot keeps the marks');
     } finally {
