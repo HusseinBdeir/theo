@@ -153,11 +153,13 @@
     const stillNeedsAdvance = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
 
     if (advanceIfActive && stillNeedsAdvance) {
-      const smartFoldOn = isSmartFoldEnabled();
-      const nonArchived = (S.appState?.rows || []).filter(
-        (r) => r && r.id && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
+      // The next session shown is one whose tab is already open: another strip tab, else a session open in VS Code and
+      // not closed here (isSessionOpenTab lights both). With none left the new-session view shows and no tab is open
+      // (owner 2026-12-12, after v155.58.5): with Smart Fold off the first session never closed here used to be opened,
+      // so the last tab could never be closed and that session's card turned Open Tab with the gray dot.
+      const openFallbackRow = (S.appState?.rows || []).find(
+        (r) => r && r.id && r.open && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
       );
-      const openFallbackRow = nonArchived.find((r) => Boolean(r.open));
       const mruFallback = (Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : []).find((id) =>
         nextList.includes(id)
       );
@@ -165,7 +167,7 @@
         mruFallback ||
         (nextList.length > 0
           ? nextList[Math.max(0, Math.min(removedIdx, nextList.length - 1))]
-          : openFallbackRow?.id || (smartFoldOn ? '' : nonArchived[0]?.id || ''));
+          : openFallbackRow?.id || '');
       if (fallbackTabId) {
         S.prefs.selectedThreadId = fallbackTabId;
         S.prefs.lastReplyThreadId = fallbackTabId;
@@ -348,7 +350,7 @@
         syncAndRenderEditorTabs();
         return;
       }
-      exitNewSessionModeToReply('', { allowResurrectClosed: false });
+      exitNewSessionModeToReply('', { fromTabClose: true });
       renderIdeSidebar();
       S.renderSessionsView();
       return;
@@ -424,12 +426,16 @@
 
     const smartFoldOn = isSmartFoldEnabled();
     if (list.length === 0 && rows.length > 0 && !(isNewDraft && (closedEditorTabIds.size > 0 || smartFoldOn))) {
+      // Once a tab was closed here, an empty strip (Home after the last tab closed) takes only sessions already lit as
+      // open (open in VS Code and not closed here): a running or waiting one would light up without the owner opening
+      // it, and the strip could never be left with no tab open (owner 2026-12-12).
+      const litOnly = smartFoldOn || closedEditorTabIds.size > 0;
       const candidates = rows
         .filter(
           (r) =>
             !r.archived &&
             !closedEditorTabIds.has(r.id) &&
-            (smartFoldOn ? Boolean(r.open) : r.open || r.status === 'working' || r.status === 'waiting')
+            (litOnly ? Boolean(r.open) : r.open || r.status === 'working' || r.status === 'waiting')
         )
         .slice(0, 6);
       const seedRows = candidates.length > 0
@@ -7604,7 +7610,11 @@
     S.activeOpusRouteWorkload = '';
     S.newDraftModelOverride = null;
     syncClosedEditorTabIds();
-    const allowResurrectClosed = opts.allowResurrectClosed !== false;
+    // Closing the new-session tab (fromTabClose) goes back only to a session whose tab is open (a strip tab, or open in
+    // VS Code and not closed here, as isSessionOpenTab lights it); with none, Home. It never opens another session's
+    // tab: closing the last session tab lands on the new-session tab (removeEditorTabIds), and closing that one too
+    // must leave no tab open (owner 2026-12-12).
+    const fromTabClose = opts.fromTabClose === true;
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
     const isUsableReplyTarget = (id, respectClosed = true) => {
       const clean = String(id || '').trim();
@@ -7616,18 +7626,31 @@
           !(S.appState?.rows || []).some((x) => x && x.id === clean && x.archived)
       );
     };
-    const openTabsRev = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs].reverse() : [];
+    const openTabsNow = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
+    const openTabsRev = [...openTabsNow].reverse();
+    const isOpenTabTarget = (id) =>
+      isUsableReplyTarget(id, true) && (openTabsNow.includes(id) || rows.some((x) => x.id === id && x.open));
     const candidateId =
       (explicitThreadId && isUsableReplyTarget(explicitThreadId, false) ? explicitThreadId : '') ||
-      (isUsableReplyTarget(S.prefs.lastReplyThreadId, true) ? S.prefs.lastReplyThreadId : '') ||
-      openTabsRev.find((id) => isUsableReplyTarget(id, true)) ||
-      (
-        rows.find((r) => !closedEditorTabIds.has(r.id) && r.active) ||
-        rows.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
-        rows.find((r) => !closedEditorTabIds.has(r.id))
-      )?.id ||
-      (allowResurrectClosed ? rows[0]?.id || '' : '');
+      (fromTabClose
+        ? [S.prefs.lastReplyThreadId, ...openTabsRev].find((id) => isOpenTabTarget(id)) ||
+          rows.find((r) => r.open && !closedEditorTabIds.has(r.id))?.id ||
+          ''
+        : (isUsableReplyTarget(S.prefs.lastReplyThreadId, true) ? S.prefs.lastReplyThreadId : '') ||
+          openTabsRev.find((id) => isUsableReplyTarget(id, true)) ||
+          (
+            rows.find((r) => !closedEditorTabIds.has(r.id) && r.active) ||
+            rows.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
+            rows.find((r) => !closedEditorTabIds.has(r.id))
+          )?.id ||
+          rows[0]?.id ||
+          '');
 
+    if (!candidateId && fromTabClose && typeof S.openHomeTab === 'function') {
+      // Home is the strip's page with no tab open; its box holds the same new-session draft, kept as typed.
+      S.openHomeTab();
+      return;
+    }
     if (!candidateId) {
       S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity') ? 'new-antigravity' : 'new-claude';
       S.prefs.selectedThreadId = '__new__';

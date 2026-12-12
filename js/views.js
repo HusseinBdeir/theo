@@ -4030,8 +4030,8 @@
     renderSessionsView();
   }
 
-  // While held, the held set alone: a tab opened meanwhile (closing the last tab opens the first session never closed
-  // here, removeEditorTabIds) must not lift its card under the finger either (red-team round 2).
+  // While held, the held set alone: a tab opened meanwhile must not lift its card under the finger either (red-team
+  // round 2; closing the last tab opened the first session never closed here until removeEditorTabIds stopped it).
   function getSessionCardOpenSortIds() {
     return phoneCloseHeldIds.size ? new Set(phoneCloseHeldIds) : S.getOpenTabSortIds();
   }
