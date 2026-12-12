@@ -9,9 +9,11 @@
 //   2. Pools: the "Fable limit" bar limits Fable only; Fable is held by it and by the shared bars; an account that
 //      reports no Fable bar shows Fable no number.
 //   3. A card with no pick names the PC's model and nothing else.
-//   4. A pick made on a session running Fable: the card still names Fable and adds "Next: Claude Opus 5.5"; the PC's
-//      next Fable reply (a newer date, same model) leaves the pick standing, so the next message goes on Opus (before:
-//      dropped at that reply); a reload keeps it (ranModelAtPick survives the prefs clean-up).
+//   4. A pick made on a session running Fable: the card still names Fable and adds "Next: Claude Opus 5.5", also
+//      while the PC echoes the pick as the row's `model` (its ranModel still Fable); a pick the PC reports from
+//      another device shows as the other card's Next; a second pick during the echo keeps Fable as the model it was
+//      made over; the PC's next Fable reply (a newer date, same model) leaves the pick standing, so the next message
+//      goes on Opus (before: dropped at that reply); a reload keeps it (ranModelAtPick survives the prefs clean-up).
 //   5. The PC reports the session on Opus (the pick went out): the pick is spent, the card names Opus alone.
 //   6. The rule itself: a pick yields when the session changed model elsewhere; one saved before the rule keeps the
 //      old date rule.
@@ -67,13 +69,15 @@ module.exports = {
       { key: 'claude-fable', label: 'Fable limit', pct: 92, reset: resetAt120, expired: false }
     ];
     const baseRow120 = { provider: 'claude', folder: 'theo', branch: 'main', status: 'completed', dot: 'idle', at: T0 };
-    const stateWith = (fableRow) => ({
+    // As the PC sends them (theo-hub data.js): `model` is what the session is set to (a pick shows there until a newer
+    // reply), `ranModel` what its replies came from.
+    const stateWith = (fableRow, opusRow = {}) => ({
       ok: true,
       groups: [],
       groupOrder: [],
       rows: [
-        { ...baseRow120, id: FABLE_S, title: 'Commence Phase 10 check 120', model: 'Fable 5.2', modelUpdatedAt: T0, ...fableRow },
-        { ...baseRow120, id: OPUS_S, title: 'For the accounts check 120', model: 'Claude Opus 5.5', modelUpdatedAt: T0 }
+        { ...baseRow120, id: FABLE_S, title: 'Commence Phase 10 check 120', model: 'Fable 5.2', modelUpdatedAt: T0, ranModel: 'Fable 5.2', ranModelAt: T0, ...fableRow },
+        { ...baseRow120, id: OPUS_S, title: 'For the accounts check 120', model: 'Claude Opus 5.5', modelUpdatedAt: T0, ranModel: 'Claude Opus 5.5', ranModelAt: T0, ...opusRow }
       ],
       workspaces: [{ id: 'w120-theo', name: 'theo', path: 'C:/x/bhfirms/theo', branch: 'main', dirtyCount: 0 }],
       approvals: [],
@@ -105,8 +109,8 @@ module.exports = {
       throw new Error(`Adversarial #120 timeout: ${label} ${diag}`);
     };
     // The PC's list comes in through the app's own sync, so the picks are laid on it as they are live.
-    const syncTo120 = async (fableRow, label) => {
-      srv.mockStatePayload = stateWith(fableRow);
+    const syncTo120 = async (fableRow, label, opusRow = {}) => {
+      srv.mockStatePayload = stateWith(fableRow, opusRow);
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
       await waitCond120(
         `(() => { const r = (window.__theoTestWs.getState()?.rows || []).find((x) => x && x.id === ${JSON.stringify(FABLE_S)}); return Boolean(r && Number(r.modelUpdatedAt) === ${Number(fableRow.modelUpdatedAt || T0)}); })()`,
@@ -216,9 +220,43 @@ module.exports = {
       assert.ok(fableCard1.includes('Fable 5.2') && fableCard1.includes('Next: Claude Opus 5.5'), JSON.stringify(fableCard1));
       assert.ok(!(await readCard120(OPUS_S)).includes('Next:'), 'the other card has no pick');
 
-      //    The PC's next Fable reply: a newer date, the same model. The pick stands.
+      //    The PC echoes the pick (the phone's setModel): its row's `model` is the pick, dated after it, and its
+      //    ranModel still Fable. A pick from another device shows on the other card as its Next.
+      const echoAt120 = Date.now() + 5000;
+      await syncTo120(
+        { model: 'Claude Opus 5.5 (XHigh)', effort: 'xhigh', modelUpdatedAt: echoAt120 },
+        'the PC echoes the pick',
+        { model: 'Claude Sonnet 5.5 (High)', modelUpdatedAt: echoAt120 }
+      );
+      const echoed120 = await pickState120();
+      assert.deepStrictEqual(
+        { ran: echoed120.ran, stands: echoed120.stands, nextModelId: echoed120.nextModelId },
+        { ran: 'Fable 5.2', stands: true, nextModelId: 'claude-opus-5-5' },
+        `the PC's echo of the pick is not a run on it: ${JSON.stringify(echoed120)}`
+      );
+      const fableCardEcho = await readCard120(FABLE_S);
+      assert.ok(
+        fableCardEcho.includes('Fable 5.2') && fableCardEcho.includes('Next: Claude Opus 5.5') && !/Opus 5\.5 \(XHigh\)/.test(fableCardEcho),
+        JSON.stringify(fableCardEcho)
+      );
+      const opusCardElsewhere = await readCard120(OPUS_S);
+      assert.ok(opusCardElsewhere.includes('Claude Opus 5.5') && opusCardElsewhere.includes('Next: Claude Sonnet 5.5'), JSON.stringify(opusCardElsewhere));
+      //    A second pick while the echo shows (an effort change) keeps the model it was made over: still Fable.
+      await evalJs(`(() => {
+        window.__theoTestWs.getModelRecommenderApi().setSessionModelConfig({ threadId: ${JSON.stringify(FABLE_S)}, provider: 'claude', modelId: 'claude-opus-5-5', effort: 'high' });
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`);
+      const repicked120 = await pickState120();
+      assert.deepStrictEqual(
+        { ranAtPick: repicked120.ranAtPick, stands: repicked120.stands, nextModelId: repicked120.nextModelId },
+        { ranAtPick: 'claude-fable-5-2', stands: true, nextModelId: 'claude-opus-5-5' },
+        JSON.stringify(repicked120)
+      );
+
+      //    The PC's next Fable reply: a newer date, the same model (the PC drops its echo). The pick stands.
       const replyAt120 = Date.now() + 30000;
-      await syncTo120({ modelUpdatedAt: replyAt120 }, 'a newer Fable reply');
+      await syncTo120({ modelUpdatedAt: replyAt120, ranModelAt: replyAt120 }, 'a newer Fable reply');
       const afterReply120 = await pickState120();
       assert.deepStrictEqual(
         { ran: afterReply120.ran, stands: afterReply120.stands, nextModelId: afterReply120.nextModelId },
@@ -232,7 +270,7 @@ module.exports = {
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
       await waitCond120(`Boolean(document.getElementById('mobile-sync-btn')) && Boolean(window.__theoTestWs && window.__theoTestWs.getModelRecommenderApi)`, 'reboot');
       await evalJs(`((cat) => { window.__theoTestWs.getModelRecommenderApi().ingestLiveClaudeCatalog(cat); return true; })(${JSON.stringify(catalog120)})`);
-      await syncTo120({ modelUpdatedAt: replyAt120 }, 'list after reload');
+      await syncTo120({ modelUpdatedAt: replyAt120, ranModelAt: replyAt120 }, 'list after reload');
       const reloaded120 = await pickState120();
       assert.deepStrictEqual(
         { ran: reloaded120.ran, stands: reloaded120.stands, ranAtPick: reloaded120.ranAtPick, nextModelId: reloaded120.nextModelId },
@@ -243,7 +281,10 @@ module.exports = {
       assert.ok(fableCard3.includes('Fable 5.2') && fableCard3.includes('Next: Claude Opus 5.5'), JSON.stringify(fableCard3));
 
       // 5. The PC reports the session on Opus: the pick went out and is spent.
-      await syncTo120({ model: 'Claude Opus 5.5', modelUpdatedAt: replyAt120 + 30000 }, 'the session on Opus');
+      await syncTo120(
+        { model: 'Claude Opus 5.5', ranModel: 'Claude Opus 5.5', modelUpdatedAt: replyAt120 + 30000, ranModelAt: replyAt120 + 30000 },
+        'the session on Opus'
+      );
       const spent120 = await pickState120();
       assert.deepStrictEqual(
         { ran: spent120.ran, stands: spent120.stands, nextModelId: spent120.nextModelId },
@@ -266,13 +307,26 @@ module.exports = {
           sameModelNewer: ask({ ...pick, ranModelAtPick: 'claude-opus-5-5' }, { model: 'Claude Opus 5.5', modelUpdatedAt: t + 10 }),
           changedElsewhere: ask({ ...pick, ranModelAtPick: 'claude-opus-5-5' }, { model: 'Fable 5.2', modelUpdatedAt: t + 10 }),
           overLaidPick: ask({ ...pick, ranModelAtPick: 'claude-opus-5-5' }, { model: 'Claude Sonnet 5.5 (High)', hostModel: 'Claude Opus 5.5', modelUpdatedAt: t + 10 }),
+          echoedPick: ask({ ...pick, ranModelAtPick: 'claude-opus-5-5' }, { model: 'Claude Sonnet 5.5 (High)', ranModel: 'Claude Opus 5.5', modelUpdatedAt: t + 10 }),
+          sameModelPickNewer: ask({ ...pick, modelId: 'claude-opus-5-5', ranModelAtPick: 'claude-opus-5-5' }, { model: 'Claude Opus 5.5', modelUpdatedAt: t + 10 }),
+          sameModelPickOlder: ask({ ...pick, modelId: 'claude-opus-5-5', ranModelAtPick: 'claude-opus-5-5' }, { model: 'Claude Opus 5.5', modelUpdatedAt: t - 10 }),
           oldPickNewer: ask(pick, { model: 'Claude Opus 5.5', modelUpdatedAt: t + 10 }),
           oldPickOlder: ask(pick, { model: 'Claude Opus 5.5', modelUpdatedAt: t - 10 })
         };
       })()`);
       assert.deepStrictEqual(
         rule120,
-        { olderList: true, sameModelNewer: true, changedElsewhere: false, overLaidPick: true, oldPickNewer: false, oldPickOlder: true },
+        {
+          olderList: true,
+          sameModelNewer: true,
+          changedElsewhere: false,
+          overLaidPick: true,
+          echoedPick: true,
+          sameModelPickNewer: false,
+          sameModelPickOlder: true,
+          oldPickNewer: false,
+          oldPickOlder: true
+        },
         JSON.stringify(rule120)
       );
 
