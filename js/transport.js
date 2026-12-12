@@ -2805,6 +2805,9 @@
   function handleStreamDelta(rawDelta) {
     const delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
     if (!delta || typeof delta !== 'object') return;
+    // The stream door: a frame of a provider this app does not run (a newer PC's run, passed on by the relay or by
+    // this PC) adds no row and opens no chat.
+    if (!S.isDoorProvider(delta.provider)) return;
     const prov = S.liveProviderOf(delta.provider);
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
@@ -4034,6 +4037,8 @@
     const storedCopy = !markFresh || Boolean(opts && opts.cached);
     for (const [tid, remoteThread] of Object.entries(incomingThreads)) {
       if (!remoteThread || typeof remoteThread !== 'object') continue;
+      // A history of a provider this app does not run is not kept (it would open as an Antigravity chat).
+      if (!S.isDoorProvider(remoteThread.provider)) continue;
       const streamEnded = remoteThreadEndsStream(tid, remoteThread, opts, now);
       if (streamEnded && liveStreamsByThreadId.get(tid)?.status === 'working') {
         // The PC says the run is over after the last word this page heard from it: its live entry would otherwise
@@ -4868,6 +4873,7 @@
       if (!threadObj || typeof threadObj !== 'object' || (threadObj.error && !Array.isArray(threadObj.messages))) {
         return null;
       }
+      if (!S.isDoorProvider(threadObj.provider)) return null;
       S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
       if (threadObj.isHistoricalWindow) {
         S.setBoundedMap(historicalThreadWindowById, threadId, threadObj, 12);
@@ -8941,6 +8947,7 @@
     sanitizeFleetPcSetup,
     sanitizeFleetUnsavedWork,
     saveEdgeRelayConfig,
+    handleStreamDelta,
     scheduleTranscriptSearch,
     sendWsRpc,
     setQuietHostRemote,

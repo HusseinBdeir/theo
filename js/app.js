@@ -398,7 +398,11 @@
     : '';
   // A composer mode this app does not know (a newer app may save one for another provider) is a reply: it is
   // never read as a new Antigravity session.
-  if (!['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) prefs.composerMode = 'reply';
+  if (!['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) {
+    prefs.composerMode = 'reply';
+    // The new-session tab it was saved with would send as a new Antigravity session: back to the last chat.
+    if (prefs.selectedThreadId === '__new__') prefs.selectedThreadId = String(prefs.lastReplyThreadId || '') || '__home__';
+  }
   prefs.newDraftTabClosed = prefs.newDraftTabClosed === true;
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
@@ -8203,6 +8207,8 @@
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;
     if (isShellNavigationBlocked()) return false;
+    // A link or notice that names a provider this app does not run opens nothing (never an Antigravity chat).
+    if (!S.isDoorProvider(nav.provider)) return false;
     const threadId = String(nav.threadId || nav.sessionId || '').trim();
     const reminderId = String(nav.reminderId || '').trim();
     const tab = String(nav.tab || '').trim();
@@ -8868,7 +8874,7 @@
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
           // Check #114: the real command door and the provider reader.
-          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h),
+          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h), handleStreamDelta: (d) => S.handleStreamDelta(d),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),

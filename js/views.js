@@ -1465,7 +1465,9 @@
         return;
       }
       const savedProv = S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || S.prefs.newDraftTabProv || '';
-      S.enterNewSessionMode(/*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.hasSignedInProviderRemote?.('claude') ? 'antigravity' : 'claude');
+      // A saved draft for a provider this app does not run is not a wish for Claude: only the two it runs are read.
+      const preferAgy = /*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.isDoorProvider(savedProv) || !S.hasSignedInProviderRemote?.('claude');
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ preferAgy ? 'antigravity' : 'claude');
     };
     if (Number(draft.atts) > 0 || (draftText && !ownFill)) {
       const sameTier = draftTier === offer.name && !(Number(draft.atts) > 0);

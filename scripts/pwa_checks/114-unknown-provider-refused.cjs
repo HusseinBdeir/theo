@@ -72,6 +72,7 @@ module.exports = {
         pendingLogin: window.__theoTestWs.getState()?.pendingAccountLogin || null,
         top: (window.__theoTestWs.getState()?.topSessions || []).map((r) => r.id).sort(),
         composerMode: window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode,
+        selected: window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId,
         approvalEls: Array.from(document.querySelectorAll('[data-app-id], [data-inbox-approval], [data-approval-id]'))
           .map((el) => el.getAttribute('data-app-id') || el.getAttribute('data-inbox-approval') || el.getAttribute('data-approval-id'))
           .filter((id) => /a114-/.test(id || ''))
@@ -94,7 +95,7 @@ module.exports = {
       // before the first frame from a PC arrives.
       await evalJs(`((snap) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
-        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', theme: 'dark', themeUserSet: true, composerMode: 'new-codex' }));
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', theme: 'dark', themeUserSet: true, composerMode: 'new-codex', selectedThreadId: '__new__', lastReplyThreadId: 'p114-claude', openEditorTabs: ['p114-claude'] }));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
         return true;
       })(${JSON.stringify(srv.mockStatePayload)})`);
@@ -103,9 +104,9 @@ module.exports = {
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; return true; })()`);
       const boot114 = await evalJs(listed114);
       assert.deepStrictEqual(
-        [boot114.top, boot114.composerMode],
-        [['p114-claude'], 'reply'],
-        `#114 the saved copy's Codex top session is left out, and a saved composer mode for another provider is a reply, never a new Antigravity session: ${JSON.stringify([boot114.top, boot114.composerMode])}`
+        [boot114.top, boot114.composerMode, boot114.selected === '__new__'],
+        [['p114-claude'], 'reply', false],
+        `#114 the saved copy's Codex top session is left out, and a saved composer mode for another provider is a reply on a real chat, never the new-session tab (which would send as a new Antigravity session): ${JSON.stringify([boot114.top, boot114.composerMode, boot114.selected])}`
       );
       assert.deepStrictEqual(
         [boot114.approvals, boot114.pendingLogin],
@@ -189,6 +190,48 @@ module.exports = {
         `#114 no card or button for a refused provider's request: ${JSON.stringify(live114.approvalEls)}`
       );
       assert.ok(!/codex-114|bogus-114|Codex wants to run|Nobody knows this one|Codex sign-in/.test(live114.text), '#114 none of their words show anywhere');
+      // A live frame of a run on such a provider (a newer PC's, passed on by the relay or by this PC), a link that
+      // names one, and a history read that comes back as one: no row, no live stream, no saved history, no chat.
+      const prevThread114 = srv.mockThreadHandler;
+      srv.mockThreadHandler = (sp) =>
+        sp.get('id') === 't114-codex'
+          ? { id: 't114-codex', provider: 'codex', title: 'A Codex history', messages: [{ id: 'm1', role: 'user', text: 'codex-history-114', toolCalls: [] }] }
+          : null;
+      let door114;
+      try {
+        door114 = await evalJs(`(async () => {
+          const w = window.__theoTestWs;
+          const selectedBefore = w.getModelRecommenderApi().getPrefs().selectedThreadId;
+          for (const prov of ['codex', 'gemini-cli', 'Claude', 'unknown']) {
+            w.handleStreamDelta({ type: 'stream_delta', threadId: 's114-' + prov, provider: prov, status: 'working', prompt: 'stream-114', text: 'chunk-114' });
+          }
+          w.handleStreamDelta({ type: 'stream_delta', threadId: 'p114-claude', provider: 'claude', status: 'working', text: 'live claude chunk' });
+          const navTaken = w.applyNotificationNav({ threadId: 'p114-agy', provider: 'codex' });
+          await w.fetchThreadDetail('t114-codex', '').catch(() => null);
+          await new Promise((r) => setTimeout(r, 200));
+          const streams = w.getLiveStreams();
+          const out = {
+            rows: (w.getState()?.rows || []).map((r) => r.id).sort(),
+            refusedStreams: ['codex', 'gemini-cli', 'Claude', 'unknown'].filter((prov) => streams.has('s114-' + prov)),
+            claudeStream: streams.has('p114-claude'),
+            cachedRefused: Object.keys(w.getThreadsCache() || {}).filter((id) => /^(s114-|t114-)/.test(id)),
+            navTaken,
+            selectedMoved: w.getModelRecommenderApi().getPrefs().selectedThreadId !== selectedBefore,
+            text: document.body.innerText
+          };
+          streams.delete('p114-claude');
+          return out;
+        })()`);
+      } finally {
+        srv.mockThreadHandler = prevThread114;
+      }
+      assert.deepStrictEqual(
+        [door114.rows, door114.refusedStreams, door114.cachedRefused, door114.navTaken, door114.selectedMoved],
+        [['p114-agy', 'p114-claude', 'p114-legacy'], [], [], false, false],
+        `#114 a refused provider's stream frame, link and history add nothing: ${JSON.stringify({ ...door114, text: undefined })}`
+      );
+      assert.strictEqual(door114.claudeStream, true, '#114 a live provider\'s frame is still taken');
+      assert.ok(!/stream-114|chunk-114|codex-history-114|A Codex history/.test(door114.text), '#114 none of their words show anywhere');
       // From here every command that gets past the door is caught at the app's own send point (the stand-in the
       // suite gives a headless page instead of a PC), so "nothing was sent" and "it was sent" are both seen.
       await evalJs(`(() => {
@@ -278,7 +321,7 @@ module.exports = {
       console.log(
         '[PASS] Adversarial #114: a provider THEO does not run is refused, never shown or sent as Antigravity ' +
           '(Codex is known and not live, any other name is unknown; the saved copy at boot and a PC snapshot leave ' +
-          'their rows, requests and waiting sign-in out of the state and the page while a row with no provider stays an Antigravity row; a command ' +
+          'their rows, requests, top sessions and waiting sign-in out of the state and the page while a row with no provider stays an Antigravity row; a live frame, a link or a history of one adds nothing; a command ' +
           'naming one is answered do-not-retry by the app with nothing sent, queued or put in the outbox; the reader ' +
           'answers as the PC rule does)'
       );
