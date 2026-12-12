@@ -115,7 +115,7 @@
   // The feature a command serves when it only reads or files a session (the same as theo-hub remote.js
   // commandFeatureKey), else '': a command with no feature acts through the engine and is never sent for a provider
   // that is not live.
-  const READ_ONLY_SESSION_ACTIONS = Object.freeze(['archive', 'rename', 'unread', 'groupAdd', 'groupRemove', 'pin', 'setParent']);
+  const READ_ONLY_SESSION_ACTIONS = Object.freeze(['archive', 'rename', 'unread', 'groupAdd', 'groupCreate', 'groupRemove', 'pin', 'setParent']);
   function commandFeatureKey(cmdObj) {
     const type = String((cmdObj && cmdObj.type) || '').trim();
     if (type === 'requestThread' || type === 'getThread') return 'open_session_and_draft';

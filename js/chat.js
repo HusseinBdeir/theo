@@ -5310,10 +5310,27 @@
     const id = String(sessionId || '').trim();
     if (!id || id === '__new__' || id === '__home__') return false;
     const row = (S.appState?.rows || []).find((r) => r && r.id === id) || null;
-    const prov = (row && row.provider) || S.threadsCache?.[id]?.provider || '';
+    // Its row, else any history of it this page holds (a search hit opens one with no row), else the view pinned to it.
+    const prov =
+      (row && row.provider) ||
+      S.threadsCache?.[id]?.provider ||
+      S.historicalThreadWindowById?.get?.(id)?.provider ||
+      (S.pinnedNavThreadId === id ? S.pinnedNavProvider : '') ||
+      '';
     return S.isReadOnlyProvider(S.providerOfFeature(prov, 'open_session_and_draft'));
   }
   S.isReadOnlySession = isReadOnlySession;
+  // The command door's second half: a command that acts through the engine (no read-only feature, js/models.js
+  // commandFeatureKey) on a session listed read-only is refused whatever provider it names, so a reply typed for a Codex
+  // session can never go out as an Antigravity or Claude send (red-team 2026-12-12). Same answer as the PC's.
+  function readOnlySessionCommandRefusal(cmdObj) {
+    if (!cmdObj || typeof cmdObj !== 'object' || S.commandFeatureKey(cmdObj)) return null;
+    const ids = [cmdObj.threadId, cmdObj.id, cmdObj.sessionId, cmdObj.approvalId, ...(Array.isArray(cmdObj.ids) ? cmdObj.ids.slice(0, 200) : [])];
+    const hit = ids.map((x) => String(x || '').trim()).find((x) => x && isReadOnlySession(x));
+    if (!hit) return null;
+    return { ok: false, noRetry: true, blocked: 'provider-not-live', provider: 'codex', error: readOnlySessionNote(hit) };
+  }
+  S.readOnlySessionCommandRefusal = readOnlySessionCommandRefusal;
   function readOnlySessionNote(sessionIdOrProv) {
     const row = (S.appState?.rows || []).find((r) => r && r.id === sessionIdOrProv) || null;
     const label = S.providerLabel((row && row.provider) || S.threadsCache?.[sessionIdOrProv]?.provider || sessionIdOrProv) || 'This';

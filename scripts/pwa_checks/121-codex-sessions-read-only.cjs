@@ -184,6 +184,10 @@ module.exports = {
         const d = window.__theoTestWs.dispatchRemoteCommand;
         const out = {};
         out.send = await d({ type: 'send', provider: 'codex', threadId: 'p121-codex-a', prompt: 'hello' });
+        // The same reply naming no provider, or a live one: refused by the session's own provider (red-team 2026-12-12).
+        out.sendBare = await d({ type: 'send', threadId: 'p121-codex-a', prompt: 'hello' });
+        out.sendAgy = await d({ type: 'send', provider: 'antigravity', threadId: 'p121-codex-a', prompt: 'hello' });
+        out.groupNew = await d({ type: 'sessionAction', subAction: 'groupCreate', provider: 'codex', ids: ['p121-codex-a'], name: 'Codex work' });
         out.interrupt = await d({ type: 'interrupt', provider: 'codex', threadId: 'p121-codex-a' });
         out.archive = await d({ type: 'sessionAction', subAction: 'archive', provider: 'codex', id: 'p121-codex-a', ids: ['p121-codex-a'], value: true });
         out.rename = await d({ type: 'sessionAction', subAction: 'rename', provider: 'codex', id: 'p121-codex-a', name: 'Renamed 121' });
@@ -193,13 +197,14 @@ module.exports = {
         return out;
       })()`);
       assert.deepStrictEqual(
-        [cmds.send.blocked, cmds.interrupt.blocked],
-        ['provider-not-live', 'provider-not-live'],
-        `#121 a reply or a stop through Codex's engine is refused: ${JSON.stringify([cmds.send, cmds.interrupt])}`
+        [cmds.send.blocked, cmds.interrupt.blocked, cmds.sendBare.blocked, cmds.sendAgy.blocked],
+        ['provider-not-live', 'provider-not-live', 'provider-not-live', 'provider-not-live'],
+        `#121 a reply or a stop through Codex's engine is refused, whatever provider it names: ${JSON.stringify([cmds.send, cmds.interrupt, cmds.sendBare, cmds.sendAgy])}`
       );
       assert.deepStrictEqual(
         cmds.sent.map((c) => [c.type, c.provider, c.subAction]),
         [
+          ['sessionAction', 'codex', 'groupCreate'],
           ['sessionAction', 'codex', 'archive'],
           ['sessionAction', 'codex', 'rename'],
           ['requestThread', 'codex', '']

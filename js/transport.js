@@ -6334,7 +6334,7 @@
   async function dispatchRemoteCommand(cmdObj) {
     // The command door (js/models.js commandProviderRefusal): a command that names a provider this app does not run
     // is answered "do not retry" here; it is neither sent, queued nor put in the outbox.
-    const providerRefused = S.commandProviderRefusal(cmdObj);
+    const providerRefused = S.commandProviderRefusal(cmdObj) || S.readOnlySessionCommandRefusal?.(cmdObj);
     if (providerRefused) return providerRefused;
     refreshCloudConfig();
     const targetThreadId =
