@@ -250,20 +250,22 @@
   // drew a stand-in row elsewhere, under another name) and text left the open chat. Now each copy is used for what
   // it is the newest word on:
   //   - A PC's list. Two copies are held: the top-of-list copy (the live list, or the relay's saved one) and the
-  //     newest store copy. Rows: the newer of the two by the PC's clock speaks for every session it lists, and the
-  //     other adds the sessions only it has (joinHostListRows). Fields: a live list's are always taken; a store copy
-  //     supplies the fields the top-of-list copy does not carry, and replaces the others only when it is the newer
-  //     one and no live list came in the last two minutes; a copy that is the newest in neither way only fills a
-  //     field that is missing. What a live list says, an empty value included, is never replaced by an older copy.
+  //     newest store copy. Rows (joinHostListRows): a live list speaks for the sessions it lists while it is live (a
+  //     live list in the last two minutes), the later copy by the PC's clock otherwise, and each adds the sessions
+  //     only it has. Fields: a live list's are always taken; the newest store copy supplies the fields the
+  //     top-of-list copy does not carry, and replaces the others only when it is the later one and no live list
+  //     came in the last two minutes; any other copy only fills a field no copy has said anything about. What a
+  //     live list says, an empty value included, is never replaced by an older copy.
   //   - A session's history. A PC's answer is always taken. A stored copy is taken where nothing is held, or when
-  //     it is the later one (storedThreadCopyIsTaken) and no PC answered and no stream was heard in the last two
-  //     minutes.
+  //     it is the later one (storedThreadCopyIsTaken), no PC answered in the last two minutes and no stream is
+  //     live (heard in the last 45 s, as everywhere a stream counts as live).
   //   - A stored copy that carries no time proves nothing: it only fills what is missing, or follows another such
   //     copy.
   // The times compared are the PC's own (`generatedAt` on a list, `updatedAt` and message times on a history), never
   // this device's clock against a PC's; the two minutes are counted on this device's clock alone. A PC whose clock is
-  // set back: a live list that comes in dated more than two minutes before the store copy held ends that copy's
-  // lead, so the list is at most two minutes behind.
+  // set back leaves a store copy dated after everything it sends next: a live list still speaks for its own
+  // sessions while it is live, and the first store copy dated more than two minutes before that one is taken as
+  // the newest (a PC's own store entry otherwise only moves forward).
   const LIVE_COPY_HOLD_MS = 120000;
   // deviceId -> the copies held for that PC's list:
   //   liveRows    the rows of the top-of-list copy: a live list, or the relay's saved one (null: none held)
@@ -298,15 +300,15 @@
   // A PC's top-of-list copy with the sessions below it that an older store copy holds. A PC lists its pinned
   // sessions first and the rest by last activity (theo-hub data.js compareProjectedSessionRows), and a live link
   // carries the top of that list. A stored row that list does not have belongs below it when it is older than every
-  // row of the list's own tail (unpinned, not open); a newer one is missing because the PC no longer lists it and
-  // stays out. A draft row never comes from a stored copy.
+  // unpinned row the list has; a newer one is missing because the PC no longer lists it and stays out. A draft row
+  // never comes from a stored copy.
   function withStoredRowsBelow(liveRows, storedRows) {
     if (!Array.isArray(liveRows) || !liveRows.length || !Array.isArray(storedRows) || !storedRows.length) return liveRows;
     const liveIds = new Set();
     let tailAt = Infinity;
     for (const r of liveRows) {
       liveIds.add(r.id);
-      if (!r.pinned && !r.open && !r.draft) tailAt = Math.min(tailAt, Number(r.at || 0));
+      if (!r.pinned && !r.draft) tailAt = Math.min(tailAt, Number(r.at || 0));
     }
     if (!Number.isFinite(tailAt)) return liveRows;
     const below = storedRows.filter(
@@ -328,13 +330,13 @@
   //   - The store copy is dated later. While the top-of-list copy is live (a live list in the last two minutes) it
   //     still speaks for the sessions it lists: a PC stamps a store copy some seconds after it reads its rows, so a
   //     copy dated later can hold an earlier word on a session (its old plan, its old name). The store's row wins
-  //     there only when it shows later activity (`at`), and the store adds the sessions the live list lacks, except
-  //     a draft (the live list may already show the session it became).
+  //     there only when it shows later activity (`at`), the store adds the sessions the live list lacks, except a
+  //     draft (the live list may already show the session it became), and every row of the live list stays.
   //   - The store copy is dated later and no live list came for two minutes: it speaks for every session it lists.
   //     Of the sessions only the top-of-list copy has, those the store would hold if the PC still listed them are
   //     gone (one it always keeps, or one newer than the store copy's own tail); the archived ones (the store holds
   //     at most 20) and the ones below the store's cut (it shares 280 places among every PC's sessions) stay.
-  //   - A draft row is never kept past its own copy.
+  //   - A draft row is the live list's to show while it is live, and is never kept past that.
   function joinHostListRows(marks, nowMs = Date.now()) {
     const top = marks.liveRows;
     const stored = marks.storedRows;
@@ -360,8 +362,8 @@
       rows.push(r);
     }
     for (const r of top) {
-      if (storedIds.has(r.id) || r.draft) continue;
-      if (live || r.archived || (!isStoreKeptRow(r) && Number(r.at || 0) < cutAt)) rows.push(r);
+      if (storedIds.has(r.id)) continue;
+      if (live || (!r.draft && (r.archived || (!isStoreKeptRow(r) && Number(r.at || 0) < cutAt)))) rows.push(r);
     }
     return rows;
   }
@@ -1526,18 +1528,15 @@
       marks.liveAt = copyAt;
       marks.liveKeys = new Set(Object.keys(snap));
       marks.liveSeenAt = nowMs;
-      // A store copy dated more than two minutes after a live list that has only now come in was stamped by a
-      // clock that has since been set back: it is not the later copy.
-      if (copyAt > 0 && Number(marks.storedAt || 0) > copyAt + LIVE_COPY_HOLD_MS) marks.storedAt = copyAt;
     } else if (kind === 'relay') {
       // The relay's saved copy is a PC's own earlier live list: the top-of-list copy when none is held or it is
-      // the later one, never a live one (no hold), and the newest word on the fields only against an older store
-      // copy.
+      // the later one, and the newest word on the fields only against an older store copy. It is not a live list
+      // itself: it starts no two minutes, and leaves running the ones a live list started.
       if (!held || !prev.liveRows || (copyAt > 0 && copyAt > Number(prev.liveAt || 0))) {
         marks.liveRows = normalizedRows;
         marks.liveAt = copyAt;
         marks.liveKeys = new Set(Object.keys(snap));
-        marks.liveSeenAt = 0;
+        marks.liveSeenAt = isWithinLiveCopyHold(prev.liveSeenAt, nowMs) ? prev.liveSeenAt : 0;
         use = !held || !prev.storedRows || (copyAt > 0 && copyAt > Number(prev.storedAt || 0)) ? 'all' : 'fill';
       } else {
         use = 'fill';
@@ -1568,7 +1567,9 @@
     const rows =
       kind === 'boot' ? normalizedRows : copyUsedForRows || !held ? joinHostListRows(marks, nowMs) : held.rows || [];
 
-    if (use === 'all' && Array.isArray(snap.devices)) {
+    // The fleet list a copy carries (the store's shared list has every PC; an Edge list has none): taken from every
+    // copy but one that only fills.
+    if (use !== 'fill' && Array.isArray(snap.devices)) {
       updateFleetDevices(snap.devices);
     }
 
@@ -1633,7 +1634,7 @@
       // ended, a top-up that finished); any other copy only fills a field no copy has said anything about.
       let next = null;
       for (const [k, v] of Object.entries(snap)) {
-        if (k === 'rows' || k === 'devices' || k === 'device' || k === 'generatedAt' || v === undefined) continue;
+        if (k === 'rows' || k === 'device' || k === 'generatedAt' || v === undefined) continue;
         if (prev.liveKeys && prev.liveKeys.has(k)) continue;
         if (use === 'beside') {
           const heldEmpty = held[k] === undefined || held[k] === null;
@@ -3943,13 +3944,19 @@
     return askedAt > 0 ? heardAt < askedAt : nowMs - heardAt >= 45000;
   }
 
-  // What a copy of a session's history holds: its messages from a PC or the store (never this page's own unsent or
-  // streaming bubbles) and the length of their text.
+  // A bubble this page made itself: an unsent message, or a stream's text (streaming or ended; dated by this
+  // device's clock, never a PC's).
+  function isOwnThreadBubble(m) {
+    return Boolean(m.optimistic || m.isStreaming || String(m.id || '').startsWith('stream-'));
+  }
+
+  // What a copy of a session's history holds: its messages from a PC or the store (never this page's own bubbles)
+  // and the length of their text.
   function threadCopyWeight(threadObj) {
     let count = 0;
     let chars = 0;
     for (const m of Array.isArray(threadObj?.messages) ? threadObj.messages : []) {
-      if (!m || m.optimistic || m.isStreaming) continue;
+      if (!m || isOwnThreadBubble(m)) continue;
       count += 1;
       chars += String(m.text || '').length;
     }
@@ -3960,7 +3967,7 @@
   function threadCopyLastMessageAt(threadObj) {
     let at = 0;
     for (const m of Array.isArray(threadObj?.messages) ? threadObj.messages : []) {
-      if (!m || m.optimistic || m.isStreaming) continue;
+      if (!m || isOwnThreadBubble(m)) continue;
       at = Math.max(at, hostCopyTimeMs(m.createdAt));
     }
     return at;
@@ -3969,8 +3976,8 @@
   // Whether a stored copy of a session's history (the store's `threads`, or the relay's saved copy for a PC that is
   // away) replaces the one held: see "The newest copy per PC and per session" at the top.
   //   - Nothing from a PC or the store is held: taken. It holds no message: never.
-  //   - A PC answered for the session, or its stream was heard, in the last two minutes: never (a stored copy is cut
-  //     down: its last 14 or 22 messages, long text cut).
+  //   - A PC answered for the session in the last two minutes, or its stream is live (heard in the last 45 s):
+  //     never (a stored copy is cut down: its last 14 or 22 messages, long text cut).
   //   - It is the later copy: taken. Later by its own time; or, when its time is not later, by what it holds. A PC
   //     dates a running session's history by its run (to the millisecond) and an idle one by its transcript (to the
   //     second, never after the run's last word), so the copy with the finished answer can carry an earlier time
@@ -8990,6 +8997,7 @@
       window.__theoIngestThreadDetailFrame = ingestIncomingThreadDetailFrame;
       window.__theoMergeRemoteThreads = mergeRemoteThreads;
       window.__theoIngestSavedHostState = (snap, devId) => recordWsFullState(null, snap, devId, null, 'edge', { saved: true });
+      window.__theoFleetDevice = (devId) => fleetDevicesMap.get(devId) || null;
       window.__theoHeldHostCopy = (devId) => {
         const held = hostSnapshotsByDevice.get(devId);
         return held ? { ...held, rows: (held.rows || []).map((r) => r.id) } : null;
