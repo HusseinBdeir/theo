@@ -20,6 +20,13 @@
 //   9. The session shown archived (by the PC or elsewhere) with no other tab open: Home, never another session's tab,
 //      whether or not this device's closed list holds anything.
 //  10. The new-session tab's x with session tabs open goes back to the session it was opened from.
+//  11. A session shown with an empty strip on a device that closed a tab: the strip takes that session alone.
+// Red-team round 3:
+//   -  Home shows a Claude draft left on it (steps 6, 7) as Claude and sends it so, with its link and group.
+//   -  From Home (empty closed list), its Claude Code pill starts a new session with no tab filled in; the kept draft
+//      shown after an archive with an empty closed list fills none in either (step 9).
+//  12. Text that starts on Home is Home's: shown and sent as Antigravity, unlinked, whatever provider was left over.
+//  13. The last session archived: Home, and a session arriving later neither takes the view nor gets a tab.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, baseUrl, sleep }) {
     const now117 = Date.now();
@@ -177,6 +184,17 @@ module.exports = {
         b.click();
         return 'ok';
       })()`);
+    // Press send and read the command the page put out (quarantined: nothing leaves the page).
+    const send117 = () =>
+      evalJs(`(async () => {
+        window.__theoLastQuarantinedCmd = null;
+        document.getElementById('composer-send-btn')?.click();
+        for (let i = 0; i < 40 && !window.__theoLastQuarantinedCmd; i++) await new Promise((r) => setTimeout(r, 50));
+        const c = window.__theoLastQuarantinedCmd || {};
+        return { provider: c.provider || '', prompt: String(c.prompt || ''), parentId: c.parentId || '', group: c.group || '' };
+      })()`);
+    const homeLaunchpadProv117 = () =>
+      evalJs(`document.querySelector('#home-launchpad-slot .new-session-launchpad')?.dataset.launchpadProv || ''`);
     const sessionTabs117 = (s) => s.tabs.filter((t) => typeof t === 'number');
     const sessionStrip117 = (s) => s.strip.filter((t) => typeof t === 'number');
     const cardClose117 = (n) => `#sessions-full-list .session-card[data-session-id="${id117(n)}"] [data-close-editor-tab]`;
@@ -279,12 +297,7 @@ module.exports = {
       await sleep(300);
       const t5 = await look117();
       assert.strictEqual(t5.box, 'claude draft 117', `#117 kept draft: the box holds its text: ${JSON.stringify(t5)}`);
-      const sent5 = await evalJs(`(async () => {
-        document.getElementById('composer-send-btn')?.click();
-        for (let i = 0; i < 40 && !window.__theoLastQuarantinedCmd; i++) await new Promise((r) => setTimeout(r, 50));
-        const c = window.__theoLastQuarantinedCmd || {};
-        return { provider: c.provider || '', prompt: String(c.prompt || ''), parentId: c.parentId || '', group: c.group || '' };
-      })()`);
+      const sent5 = await send117();
       assert.strictEqual(sent5.provider, 'claude', `#117 kept draft: its send goes to Claude: ${JSON.stringify(sent5)}`);
       assert.ok(sent5.prompt.includes('claude draft 117'), `#117 kept draft: with its text: ${JSON.stringify(sent5)}`);
       assert.ok(sent5.parentId === id117(2) && sent5.group === 'g117', `#117 kept draft: and its link and group: ${JSON.stringify(sent5)}`);
@@ -307,6 +320,13 @@ module.exports = {
       await sleep(300);
       const t6 = await look117();
       assert.deepStrictEqual(t6.strip, ['__home__'], `#117 hidden draft: Home alone in the strip: ${JSON.stringify(t6)}`);
+      // Round 3: Home shows that draft as Claude and sends it so, with its link and group.
+      assert.strictEqual(await homeLaunchpadProv117(), 'claude', '#117 hidden draft: Home shows the draft as Claude');
+      const sent6 = await send117();
+      assert.ok(
+        sent6.provider === 'claude' && sent6.prompt.includes('claude draft 117') && sent6.parentId === id117(2) && sent6.group === 'g117',
+        `#117 hidden draft: sent from Home as Claude, linked under 2 in g117: ${JSON.stringify(sent6)}`
+      );
 
       // 7. New-session mode with a typed draft and nothing else open: its x closes the tab (Home), the text kept.
       await boot117({
@@ -327,6 +347,12 @@ module.exports = {
       assert.deepStrictEqual(x7.strip, ['__home__'], `#117 typed draft: Home alone in the strip: ${JSON.stringify(x7)}`);
       assert.ok(x7.box === 'claude draft 117' && x7.savedDraft === 'claude draft 117', `#117 typed draft: its text is kept: ${JSON.stringify(x7)}`);
       assert.deepStrictEqual(sessionTabs117(x7), [], `#117 typed draft: no session tab opened: ${JSON.stringify(x7)}`);
+      assert.strictEqual(await homeLaunchpadProv117(), 'claude', '#117 typed draft: Home shows it as Claude');
+      const sent7 = await send117();
+      assert.ok(
+        sent7.provider === 'claude' && sent7.parentId === id117(2) && sent7.group === 'g117',
+        `#117 typed draft: sent from Home as Claude, linked under 2 in g117: ${JSON.stringify(sent7)}`
+      );
 
       // 8. A just-sent session (still on its draft id) is the only tab; the owner closes it, then its real id (9) arrives.
       const draft8 = 'draft-new-117x';
@@ -371,6 +397,37 @@ module.exports = {
         assert.deepStrictEqual(sessionTabs117(a9), [], `#117 archived (${label9}): no tab opened: ${JSON.stringify(a9)}`);
         assert.deepStrictEqual(a9.litRows, [], `#117 archived (${label9}): no sidebar row lit: ${JSON.stringify(a9)}`);
       }
+      // Round 3: from that Home (empty closed list), Home's Claude Code pill starts a new session with no tab filled in.
+      assert.strictEqual(await press117('#home-launchpad-slot [data-comp-mode="new-claude"]'), 'ok', '#117 archived: Home has its Claude Code pill');
+      await sleep(250);
+      const p9 = await look117();
+      assert.ok(p9.selected === '__new__' && p9.composerMode === 'new-claude', `#117 archived: the pill starts a new Claude session: ${JSON.stringify(p9)}`);
+      assert.deepStrictEqual(sessionTabs117(p9), [], `#117 archived: no session tab filled in beside it (not running 4): ${JSON.stringify(p9)}`);
+      assert.deepStrictEqual(p9.litRows, [], `#117 archived: no sidebar row lit beside it: ${JSON.stringify(p9)}`);
+      // Round 3: the kept Claude draft beside tab 1 on the phone, empty closed list, the PC archives 1: the kept tab as
+      // itself, and nothing filled in beside it.
+      await boot117({
+        phone: true,
+        activeTab: 'sessions',
+        tabs: [id117(1)],
+        selected: id117(1),
+        rows: baseRows117,
+        drafts: { __new__: claudeDraft117 },
+        prefsExtra: { newDraftTabProv: 'claude', newDraftTabClosed: false }
+      });
+      await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        const r = (st.rows || []).find((x) => x && x.id === ${JSON.stringify(id117(1))});
+        if (r) r.archived = true;
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`);
+      await sleep(300);
+      const k9 = await look117();
+      assert.ok(k9.selected === '__new__' && k9.composerMode === 'new-claude', `#117 archived, kept draft: the kept tab as itself: ${JSON.stringify(k9)}`);
+      assert.deepStrictEqual(sessionTabs117(k9), [], `#117 archived, kept draft: no session tab filled in: ${JSON.stringify(k9)}`);
+      assert.deepStrictEqual(k9.litCards, [], `#117 archived, kept draft: no card reads Open Tab: ${JSON.stringify(k9)}`);
+      assert.strictEqual(k9.view, 'sessions', `#117 archived, kept draft: the Sessions list stays on screen: ${JSON.stringify(k9)}`);
 
       // 10. Session tabs 1 and 5 open, the new-session tab opened from 1: its x goes back to 1 (not the right-most 5).
       await boot117({
@@ -394,7 +451,44 @@ module.exports = {
       assert.deepStrictEqual(sessionStrip117(f11), [1], `#117 fill: the strip takes the session shown alone: ${JSON.stringify(f11)}`);
       assert.deepStrictEqual(f11.litRows, [1], `#117 fill: row 1 alone lit: ${JSON.stringify(f11)}`);
 
-      console.log('[PASS] Adversarial #117: closing the last open tab opens no other session: the phone Close Tab and the desktop x show Home with no tab open and no card or row lit (a running session never closed here is not taken as a tab), or the kept new-session tab as itself (provider, link, group, model; it sends so); a hidden draft stays hidden as a tab; the new-session tab\'s x goes back to the session it came from, else Home, its text kept; a just-sent session closed before its id arrived stays closed; the session shown archived opens no other, whatever the closed list holds; a session open in VS Code (lit already) is still shown next');
+      // 12. Text that starts on Home is Home's: with a Claude provider left over from an earlier draft, it shows and
+      //     sends as Antigravity, unlinked (round 3).
+      await boot117({ phone: false, activeTab: 'chat', tabs: [], selected: '__home__', rows: baseRows117, prefsExtra: { newDraftTabProv: 'claude', closedEditorTabIds: [id117(1)] } });
+      await evalJs(`(() => { const i = document.getElementById('composer-input'); i.focus(); i.value = 'typed on home 117'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await sleep(700);
+      const h12 = await look117();
+      assert.ok(h12.selected === '__home__' && h12.draftTabProv === 'antigravity', `#117 home text: Home's own, Antigravity: ${JSON.stringify(h12)}`);
+      assert.strictEqual(await homeLaunchpadProv117(), 'antigravity', '#117 home text: Home shows Antigravity');
+      const sent12 = await send117();
+      assert.ok(
+        sent12.provider === 'antigravity' && sent12.prompt.includes('typed on home 117') && !sent12.parentId && !sent12.group,
+        `#117 home text: sent as Antigravity, unlinked: ${JSON.stringify(sent12)}`
+      );
+
+      // 13. The last session archived leaves no rows: Home, and a session arriving later is not taken up by itself.
+      await boot117({ phone: false, activeTab: 'chat', tabs: [id117(1)], selected: id117(1), rows: [row117(1)] });
+      await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        const r = (st.rows || []).find((x) => x && x.id === ${JSON.stringify(id117(1))});
+        if (r) r.archived = true;
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`);
+      await sleep(250);
+      const a13 = await look117();
+      assert.strictEqual(a13.selected, '__home__', `#117 last session archived: Home: ${JSON.stringify(a13)}`);
+      await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        st.rows.push(${JSON.stringify(row117(7))});
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`);
+      await sleep(250);
+      const n13 = await look117();
+      assert.strictEqual(n13.selected, '__home__', `#117 a new session arriving does not take the view: ${JSON.stringify(n13)}`);
+      assert.deepStrictEqual(sessionTabs117(n13), [], `#117 nor gets a tab: ${JSON.stringify(n13)}`);
+
+      console.log('[PASS] Adversarial #117: closing the last open tab opens no other session: the phone Close Tab and the desktop x show Home with no tab open and no card or row lit (a running session never closed here is not taken as a tab), or the kept new-session tab as itself (provider, link, group, model; it sends so); a hidden draft stays hidden as a tab; the new-session tab\'s x goes back to the session it came from, else Home, its text kept; a just-sent session closed before its id arrived stays closed; the session shown archived opens no other, whatever the closed list holds, nor does a session arriving after the last one went; a session open in VS Code (lit already) is still shown next; Home shows and sends a draft left on it as the provider it was typed for with its link, and text started on Home as Antigravity; no empty strip beside Home or a new session fills itself');
     } finally {
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = null;
