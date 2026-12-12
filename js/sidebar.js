@@ -8296,6 +8296,8 @@
       }
       if ('model' in rec && rec.model) {
         if (r.model !== rec.model) {
+          // The pick is shown over the PC's word, which the card still names as what the session ran on.
+          if (!r.hostModel) r.hostModel = r.model;
           r.model = rec.model;
           if (rec.effort) r.effort = rec.effort;
           if (Number(rec.limitTokens || 0) > 0) {

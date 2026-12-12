@@ -3693,24 +3693,33 @@
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
     const td = S.threadsCache[r.id];
     const ctxW = td?.contextWindow;
-    const savedCardOverride = r.id && S.prefs.threadModelConfig ? S.prefs.threadModelConfig[r.id] : null;
-    const hasThreadModelOverride = Boolean(
-      savedCardOverride && !(Number(r.modelUpdatedAt || 0) > Number(savedCardOverride.updatedAt || 0))
-    );
-    const cardCfg = hasThreadModelOverride
-      ? S.getEffectiveSessionModelConfig(r, provKey, false)
-      : null;
-    const rawCardModel = hasThreadModelOverride
-      ? cardCfg.displayLabel
-      : ctxW?.modelLabel || ctxW?.modelName || td?.model || r.model;
-    const displayModel = hasThreadModelOverride
-      ? cardCfg.displayLabel
-      : S.normalizeDisplayModel(rawCardModel, provKey);
+    // The card names the model the session ran on, the PC's word (owner 2026-12-12: a card read Opus on a session
+    // whose every reply came from Fable). A model picked here for its next message shows beside it as "Next" when it
+    // is another model; the composer and the send follow the pick (models.js savedSessionModelPick).
+    const savedCardPick = r.id ? S.savedSessionModelPick(r, provKey) : null;
+    const cardCfg = savedCardPick ? S.getEffectiveSessionModelConfig(r, provKey, false) : null;
+    const pickLaid = Boolean(savedCardPick || r.hostModel);
+    // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
+    // (a card for a session not opened since would name the model of its last visit).
+    const rowModelNewer = Boolean(r.model) && Number(r.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
+    const rawCardModel = pickLaid
+      ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
+      : rowModelNewer
+        ? r.model
+        : ctxW?.modelLabel || ctxW?.modelName || td?.model || r.model;
+    const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
+    const nextPickKey = cardCfg ? cardCfg.modelId || S.modelPickKey(cardCfg.displayLabel, provKey) : '';
+    const nextModelLabel =
+      nextPickKey && nextPickKey !== S.modelPickKey(rawCardModel, provKey)
+        ? String(cardCfg.modelEntry?.label || cardCfg.displayLabel || '')
+            .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
+            .trim()
+        : '';
     const showNeonCardPill = Boolean(
       !r.archived && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(displayModel || '')))
     );
     const rawUsedTok = ctxW?.usedTokens ?? r.usedTokens ?? r.contextTokens ?? 0;
-    const rawLimTok = hasThreadModelOverride
+    const rawLimTok = pickLaid
       ? S.inferDefaultContextLimit(provKey, displayModel)
       : ctxW?.limitTokens || ctxW?.maxContextTokens || r.limitTokens || r.contextLimit || 0;
     const {
@@ -3783,6 +3792,11 @@
               ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
               ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}
               <span>${S.esc(displayModel)}</span>
+              ${
+                nextModelLabel
+                  ? `<span class="tag-pill sess-next-model" data-micro-tip="Your next message here runs on ${S.esc(nextModelLabel)}" aria-label="Next message runs on ${S.esc(nextModelLabel)}">Next: ${S.esc(nextModelLabel)}</span>`
+                  : ''
+              }
               ${
                 showNeonCardPill && r.id
                   ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
@@ -5012,7 +5026,7 @@
             const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
             const folder = String(r.folder || '').trim();
             const bgInfo = getSessionBackgroundTasks(r, S.threadsCache?.[r.id]);
-            const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : r.model || '']
+            const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : S.rowRanModel(r)]
               .filter(Boolean);
             const age = r.at ? S.timeAgo(r.at) : '';
             return DP.setOuterHtml(

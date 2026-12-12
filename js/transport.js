@@ -1836,6 +1836,16 @@
     };
   }
 
+  // A row's model is its PC's word for what the session ran on. A model picked on this page for the next message is
+  // shown over it, with the PC's word kept in hostModel (models.js rowRanModel); this page's own saved list (the boot
+  // copy) can hold such a row, so every rebuild starts from the PC's word and the picks are laid on again
+  // (sidebar.js applyPendingLocalOverrides).
+  function withHostModelRestored(r) {
+    if (!r || !r.hostModel) return r;
+    const { hostModel, ...rest } = r;
+    return { ...rest, model: hostModel };
+  }
+
   function rebuildUnifiedAppState(preferredDeviceId = '') {
     if (hostSnapshotsByDevice.size === 0) return S.appState;
     const entries = Array.from(hostSnapshotsByDevice.entries()).sort((a, b) => {
@@ -2217,7 +2227,10 @@
       fleetReleaseMarkViews
     );
 
-    const unifiedRows = Array.from(rowMap.values()).map(withFleetReleaseMark).sort(S.compareRowsPinnedFirst);
+    const unifiedRows = Array.from(rowMap.values())
+      .map(withHostModelRestored)
+      .map(withFleetReleaseMark)
+      .sort(S.compareRowsPinnedFirst);
     noteListedRows(unifiedRows);
     return {
       ...primarySnap,

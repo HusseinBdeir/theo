@@ -671,6 +671,29 @@
     return stripped ? liveClaudeCatalog.byAlias.get(stripped) || null : null;
   }
 
+  // A Fable name says its version ("Fable 5.2", "claude-fable-5-2[1m]", "fable-5") or none ("fable"). One without a
+  // version is the newest Fable the PC lists (its catalog's latestPerFamily), never an older one (owner 2026-12-12: a
+  // card read "Fable 5.1" on a session the owner runs only on Fable 5.2).
+  const NEWEST_FABLE_FALLBACK_ID = 'claude-fable-5-2';
+  function fableVersionOfRaw(raw) {
+    const m = /fable[\s_-]*(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/.exec(String(raw || '').toLowerCase());
+    return m ? { major: m[1], minor: m[2] || '' } : null;
+  }
+  function newestFableModelId() {
+    return String(liveClaudeCatalog.latestPerFamily?.fable || '').trim() || NEWEST_FABLE_FALLBACK_ID;
+  }
+  function fableModelIdOfRaw(raw) {
+    const ver = fableVersionOfRaw(raw);
+    return ver ? `claude-fable-${ver.major}${ver.minor ? `-${ver.minor}` : ''}` : newestFableModelId();
+  }
+  function fableLabelOfRaw(raw) {
+    const id = fableModelIdOfRaw(raw);
+    const hit = (Array.isArray(liveClaudeCatalog.models) ? liveClaudeCatalog.models : []).find((m) => m && m.modelId === id);
+    if (hit && hit.label) return hit.label;
+    const ver = fableVersionOfRaw(id);
+    return ver ? `Fable ${ver.major}${ver.minor ? `.${ver.minor}` : ''}` : 'Fable';
+  }
+
   function getEffectiveModelCatalog(provKey = 'antigravity') {
     const cleanProv = S.liveProviderOf(provKey);
     const base = MODEL_CATALOG[cleanProv] || MODEL_CATALOG.antigravity;
@@ -880,7 +903,15 @@
       );
       if (slugMatch) return slugMatch.id;
       if (low.includes('fable')) {
-        return effCatalog.find((m) => m.id.includes('fable'))?.id || 'fable-5-1';
+        const wantId = fableModelIdOfRaw(low);
+        const newestId = newestFableModelId();
+        return (
+          (
+            effCatalog.find((m) => m.id === wantId) ||
+            effCatalog.find((m) => m.id === newestId) ||
+            effCatalog.find((m) => m.id.includes('fable'))
+          )?.id || wantId
+        );
       }
       if (low.includes('haiku')) {
         return effCatalog.find((m) => m.id.includes('haiku'))?.id || '';
@@ -1129,12 +1160,9 @@
     if (low.includes('opus-5-5') || low.includes('opus 5.5')) return `Claude Opus 5.5${claudeSuffix}`;
     if (low.includes('sonnet-5-5') || low.includes('sonnet 5.5')) return `Claude Sonnet 5.5${claudeSuffix}`;
     if (low.includes('haiku-5-5') || low.includes('haiku 5.5')) return `Claude Haiku 5.5${claudeSuffix}`;
-    if (low.includes('fable-5-2') || low.includes('fable 5.2')) return `Fable 5.2${claudeSuffix}`;
+    if (low.includes('fable')) return `${fableLabelOfRaw(low)}${claudeSuffix}`;
     if (low.includes('sonnet-4-6') || low.includes('sonnet 4.6') || low.includes('sonnet')) {
       return `Claude Sonnet 4.6${claudeSuffix}`;
-    }
-    if (low.includes('fable')) {
-      return `Fable 5.1${claudeSuffix}`;
     }
     if (!s || /*parity:not_a_provider*/ low === 'claude' || low.includes('opus')) {
       return `Claude Opus 5.5${claudeSuffix}`;
@@ -1291,20 +1319,46 @@
     };
   }
 
+  // The model a session's replies came from, as its PC reports it. A model picked for the session's next message is
+  // shown over the row (setSessionModelConfig, sidebar.js applyPendingLocalOverrides), which keeps the PC's word in
+  // hostModel (transport.js rebuilds every list from the PC's word again).
+  function rowRanModel(row) {
+    return String(row?.hostModel || row?.model || '').trim();
+  }
+
+  // One key per model, whatever form its name takes ("Fable 5.2 (XHigh)", "claude-fable-5-2").
+  function modelPickKey(raw, provKey = 'claude') {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return inferModelIdFromRaw(s, provKey) || normalizeCatalogLookupKey(stripEffortSuffixForCatalog(s));
+  }
+
+  // A model picked for a session's next message (prefs.threadModelConfig) stands until the session runs on a model
+  // other than the one it ran when the pick was made: the pick went out with a message, or the session changed model
+  // elsewhere. The PC dates a row's model by its last reply (theo-hub store.js), so a newer date alone is no change: a
+  // pick made while replies were still coming was dropped at the next one and the next message went out on the model
+  // that was running (owner 2026-12-12: "there is an issue with model selector"). A pick saved without ranModelAtPick
+  // (before this rule) stands until the PC's date is newer, as before. Sending, the composer, the chat header and the
+  // session card all ask this one rule.
+  function savedSessionModelPick(row, provKey = 'claude', tidArg = '') {
+    const tid = String(tidArg || row?.id || '').trim();
+    const cfgMap = S.prefs?.threadModelConfig;
+    const saved = tid && cfgMap && typeof cfgMap === 'object' ? cfgMap[tid] || null : null;
+    if (!saved || typeof saved !== 'object') return null;
+    const serverAt = Number(row?.modelUpdatedAt || 0);
+    if (!(serverAt > 0 && serverAt > Number(saved.updatedAt || 0))) return saved;
+    const ranAtPick = String(saved.ranModelAtPick || '').trim();
+    if (!ranAtPick) return null;
+    return modelPickKey(rowRanModel(row), S.liveProviderOf(provKey)) === ranAtPick ? saved : null;
+  }
+
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
     const cleanProv = S.liveProviderOf(provKey);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
     const isEffectiveDraft = Boolean(isNewDraft || !rawTid || rawTid === '__new__' || rawTid === '__home__');
     const tid = isEffectiveDraft ? '' : rawTid;
-    const rawSavedThreadCfg =
-      tid && S.prefs.threadModelConfig && typeof S.prefs.threadModelConfig === 'object'
-        ? S.prefs.threadModelConfig[tid] || null
-        : null;
-    const serverModelAt = !isEffectiveDraft ? Number(activeRow?.modelUpdatedAt || 0) : 0;
-    const savedAt = Number(rawSavedThreadCfg?.updatedAt || 0);
-    const savedThreadCfg =
-      rawSavedThreadCfg && !(serverModelAt > 0 && serverModelAt > savedAt) ? rawSavedThreadCfg : null;
+    const savedThreadCfg = tid ? savedSessionModelPick(activeRow, cleanProv, tid) : null;
     const savedCustomModel = String(savedThreadCfg?.customModel || '').trim();
     const savedScopedEntry =
       !isEffectiveDraft && savedThreadCfg
@@ -1322,7 +1376,7 @@
     const draftCustomModel = !draftOvModelEntry ? String(draftOvRaw?.customModel || '').trim() : '';
     const draftOv = draftOvRaw && (draftOvModelEntry || draftCustomModel) ? draftOvRaw : null;
 
-    const rawRowModel = draftCustomModel || savedCustomModel || String(activeRow?.model || '').trim();
+    const rawRowModel = draftCustomModel || savedCustomModel || rowRanModel(activeRow);
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
     const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, draftOv?.effort || activeRow?.effort || '');
 
@@ -1608,6 +1662,8 @@
           ? Number(S.prefs.threadModelConfig[targetTid]?.accountPickedAt || 0)
           : 0;
       const effPickedAt = cleanAcctId ? nowAt : prevPickedAt;
+      // The model the session runs on now, so the pick stands until it runs on another (savedSessionModelPick).
+      const ranModelAtPick = activeRow?.id === targetTid ? modelPickKey(rowRanModel(activeRow), cleanProv) : '';
       S.prefs.threadModelConfig[targetTid] = {
         modelId: nextModelId,
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
@@ -1616,6 +1672,7 @@
         ...(effThreadAcctId ? { accountId: effThreadAcctId } : {}),
         ...(effThreadAcctId && effPickedAt > 0 ? { accountPickedAt: effPickedAt } : {}),
         ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {}),
+        ...(ranModelAtPick ? { ranModelAtPick } : {}),
         updatedAt: nowAt
       };
       const keys = Object.keys(S.prefs.threadModelConfig);
@@ -1645,6 +1702,7 @@
     const updatedCfg = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const nextLimit = inferDefaultContextLimit(cleanProv, updatedCfg.displayLabel);
     if (activeRow) {
+      if (!activeRow.hostModel) activeRow.hostModel = activeRow.model;
       activeRow.model = updatedCfg.displayLabel;
       activeRow.effort = updatedCfg.effort;
       activeRow.modelUpdatedAt = nowAt;
@@ -1749,9 +1807,10 @@
   function classifyPickerModelGroup(provKey, modelEntry) {
     const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
     const tagMeta = `${modelEntry?.tagTitle || ''} ${modelEntry?.badge || ''}`.toLowerCase();
+    // Fable is a frontier model with its own limit (owner 2026-12-12: "it is showing fable 5.2 as a legacy model").
     if (
       Boolean(modelEntry?.isNeon) ||
-      /\b(neon|fable)\b/.test(idLbl) ||
+      /\bneon\b/.test(idLbl) ||
       /\bneon\b/.test(tagMeta) ||
       /leaving\s+soon|deprecated|retiring/.test(tagMeta)
     ) {
@@ -1818,9 +1877,6 @@
         return Math.max(0, Math.min(100, Math.round(modelEntry.quotaRemainingFraction * 100)));
       }
       return acctPools?.[resolveModelSubPoolKey('antigravity', modelEntry)]?.remainingPct ?? null;
-    }
-    if (/\bfable\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
-      return null;
     }
     return acctPools?.[resolveModelSubPoolKey('claude', modelEntry)]?.remainingPct ?? null;
   }
@@ -2172,6 +2228,7 @@
     if (subPoolKey === 'thirdParty') return '3P';
     if (subPoolKey === 'argon') return 'Argon';
     if (subPoolKey === 'flash') return 'Flash';
+    if (subPoolKey === 'claudeFable') return 'Fable';
     if (subPoolKey === 'claudeOpus' || subPoolKey === 'claudeSonnet') return 'Weekly';
     return 'Gemini';
   }
@@ -3274,20 +3331,26 @@
       };
     }
 
+    // The "Fable limit" bar (key fable / claude-fable) limits Fable only, as the PC's own pools have it
+    // (theo-hub account limits: core and fable): Fable running out leaves Opus and Sonnet free, and Fable is held by
+    // both its own bar and the account's shared ones.
     const coreEvals = [];
     const opusEvals = [];
     const sonnetEvals = [];
+    const fableEvals = [];
     for (const b of rawLimits) {
       const ev = evaluateQuotaBar(b, nowMs);
       if (!ev) continue;
       const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
       if (/opus/.test(kl)) opusEvals.push(ev);
       else if (/sonnet/.test(kl)) sonnetEvals.push(ev);
+      else if (/\bfable\b/.test(kl)) fableEvals.push(ev);
       else coreEvals.push(ev);
     }
     return {
       claudeOpus: buildSubPoolMetric([...coreEvals, ...opusEvals]),
-      claudeSonnet: buildSubPoolMetric([...coreEvals, ...sonnetEvals])
+      claudeSonnet: buildSubPoolMetric([...coreEvals, ...sonnetEvals]),
+      claudeFable: buildSubPoolMetric([...coreEvals, ...fableEvals])
     };
   }
 
@@ -3450,9 +3513,9 @@
 
   function resolveModelSubPoolKey(provKey, modelEntry) {
     if (/*parity:model_recommendation*/ provKey === 'claude') {
-      return /opus/i.test(`${modelEntry?.id || ''} ${modelEntry?.label || ''}`)
-        ? 'claudeOpus'
-        : 'claudeSonnet';
+      const clIdLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`;
+      if (/\bfable\b/i.test(clIdLbl)) return 'claudeFable';
+      return /opus/i.test(clIdLbl) ? 'claudeOpus' : 'claudeSonnet';
     }
     const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
     if (/argon/.test(idLbl)) return 'argon';
@@ -4636,6 +4699,7 @@
     inspectHostBusySessions,
     isAccountQuotaProbing,
     markAccountSwitchOptimistic,
+    modelPickKey,
     normalizeDisplayModel,
     positionModelPickerPopover,
     probeStandbyAccountQuota,
@@ -4646,6 +4710,8 @@
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     resolveScopedModelEntry,
+    rowRanModel,
+    savedSessionModelPick,
     scoreRegisteredAccountPools,
     setSessionModelConfig,
     switchAccountFromUi

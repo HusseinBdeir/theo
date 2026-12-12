@@ -536,6 +536,7 @@
         // An account the owner picked for this chat and has not sent with yet survives a reload (js/chat.js).
         ...(stagedAccountId && Number(cfg.accountPickedAt) > 0 ? { accountPickedAt: Number(cfg.accountPickedAt) } : {}),
         ...(cfg.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {}),
+        ...(typeof cfg.ranModelAtPick === 'string' && cfg.ranModelAtPick.trim() ? { ranModelAtPick: cfg.ranModelAtPick.trim().slice(0, 80) } : {}),
         updatedAt: Number(cfg.updatedAt || Date.now())
       };
     }
@@ -8901,6 +8902,8 @@
               }
             },
             setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog, ingestLiveClaudeCatalog: S.ingestLiveClaudeCatalog, latestModelVersionsOnly: S.latestModelVersionsOnly,
+            // Check #120: what a session ran on, the pick for its next message, Fable's name and pool.
+            normalizeDisplayModel: S.normalizeDisplayModel, getEffectiveSessionModelConfig: S.getEffectiveSessionModelConfig, savedSessionModelPick: S.savedSessionModelPick, rowRanModel: S.rowRanModel, renderModelPickerPopover: S.renderModelPickerPopover,
             getNewDraftModelOverride: () => S.newDraftModelOverride || null, probeStandbyAccountQuota: S.probeStandbyAccountQuota, isAccountQuotaProbing: S.isAccountQuotaProbing,
             getPrefs: () => S.prefs
           }),

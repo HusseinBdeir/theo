@@ -5601,9 +5601,8 @@
     S.renderModelPickerPopover(provKey, modelCfg);
 
     const activeTidForOv = !isEffectiveDraftModel ? activeRow?.id || S.prefs.selectedThreadId || '' : '';
-    const savedHeaderOv = !isEffectiveDraftModel && activeTidForOv ? S.prefs.threadModelConfig?.[activeTidForOv] : null;
     const hasThreadModelOverride = Boolean(
-      savedHeaderOv && !(Number(activeRow?.modelUpdatedAt || 0) > Number(savedHeaderOv.updatedAt || 0))
+      !isEffectiveDraftModel && activeTidForOv && S.savedSessionModelPick(activeRow, provKey, activeTidForOv)
     );
     const modelForLimit =
       !isEffectiveDraftModel && !hasThreadModelOverride
