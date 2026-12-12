@@ -315,24 +315,55 @@
     return below.length ? liveRows.concat(below) : liveRows;
   }
 
+  // A session the store keeps whenever its PC lists it, whatever its place in the list (theo-hub remote.js picks
+  // these before it cuts the rest at 280).
+  function isStoreKeptRow(r) {
+    return Boolean(
+      (r.pinned && !r.archived) || r.group || r.open || r.active || r.unread || r.status === 'waiting' || r.status === 'working'
+    );
+  }
+
   // The rows shown for a PC: its top-of-list copy joined with the newest store copy.
-  //   - The store copy is the later one: it speaks for every session it lists. A session only the top-of-list copy
-  //     has stays while that copy is live (the store may not keep it: it holds at most 20 archived sessions); two
-  //     minutes after the last live list only the archived ones stay, since the PC's later list has none of the
-  //     others. A draft row is never kept past its own copy.
-  //   - Otherwise the top-of-list copy speaks, and the store copy adds the sessions below it.
+  //   - The top-of-list copy is the later one, or as late: it speaks, and the store copy adds the sessions below it.
+  //   - The store copy is dated later. While the top-of-list copy is live (a live list in the last two minutes) it
+  //     still speaks for the sessions it lists: a PC stamps a store copy some seconds after it reads its rows, so a
+  //     copy dated later can hold an earlier word on a session (its old plan, its old name). The store's row wins
+  //     there only when it shows later activity (`at`), and the store adds the sessions the live list lacks, except
+  //     a draft (the live list may already show the session it became).
+  //   - The store copy is dated later and no live list came for two minutes: it speaks for every session it lists.
+  //     Of the sessions only the top-of-list copy has, those the store would hold if the PC still listed them are
+  //     gone (one it always keeps, or one newer than the store copy's own tail); the archived ones (the store holds
+  //     at most 20) and the ones below the store's cut (it shares 280 places among every PC's sessions) stay.
+  //   - A draft row is never kept past its own copy.
   function joinHostListRows(marks, nowMs = Date.now()) {
     const top = marks.liveRows;
     const stored = marks.storedRows;
     if (!top) return stored || [];
     if (!stored || !stored.length) return top;
-    if (Number(marks.storedAt || 0) > Number(marks.liveAt || 0)) {
-      const storedIds = new Set(stored.map((r) => r.id));
-      const live = isWithinLiveCopyHold(marks.liveSeenAt, nowMs);
-      const rest = top.filter((r) => !storedIds.has(r.id) && !r.draft && (live || r.archived));
-      return rest.length ? stored.concat(rest) : stored;
+    if (!(Number(marks.storedAt || 0) > Number(marks.liveAt || 0))) return withStoredRowsBelow(top, stored);
+    const live = isWithinLiveCopyHold(marks.liveSeenAt, nowMs);
+    const topById = new Map(top.map((r) => [r.id, r]));
+    const storedIds = new Set();
+    const rows = [];
+    let cutAt = Infinity;
+    for (const r of stored) {
+      storedIds.add(r.id);
+      if (!r.archived && !isStoreKeptRow(r)) cutAt = Math.min(cutAt, Number(r.at || 0));
+      if (live) {
+        const liveRow = topById.get(r.id);
+        if (liveRow) {
+          rows.push(Number(r.at || 0) > Number(liveRow.at || 0) ? r : liveRow);
+          continue;
+        }
+        if (r.draft || String(r.id).startsWith('draft-')) continue;
+      }
+      rows.push(r);
     }
-    return withStoredRowsBelow(top, stored);
+    for (const r of top) {
+      if (storedIds.has(r.id) || r.draft) continue;
+      if (live || r.archived || (!isStoreKeptRow(r) && Number(r.at || 0) < cutAt)) rows.push(r);
+    }
+    return rows;
   }
 
   function noteListedRows(rows) {
@@ -1444,8 +1475,9 @@
 
   // One copy of a PC's list comes in (see "The newest copy per PC and per session" at the top of this file).
   // opts.stored: 'store' for a copy read from the THEO Store (opts.storedAt: the store's stamp on its entry, used
-  // when the list carries no time), 'relay' for the relay's saved copy; without it the copy is a live list. Returns
-  // the PC's id.
+  // when the list carries no time), 'relay' for the relay's saved copy, 'boot' for the state this page saved before
+  // it was closed (every PC's sessions in one list: shown until a PC's first copy comes, which is then used whole, as
+  // if nothing were held); without it the copy is a live list. Returns the PC's id.
   function storeHostSnapshotEntry(snap, hintDeviceId = '', opts = {}) {
     if (!snap || typeof snap !== 'object') return '';
     const devObj = snap.device || snap.connection?.device || {};
@@ -1453,11 +1485,15 @@
     const devName = String(
       devObj.name || snap.connection?.hostname || fleetDevicesMap.get(devId)?.name || devId
     ).trim();
-    const kind = opts && opts.stored === 'relay' ? 'relay' : opts && opts.stored ? 'store' : 'live';
+    const kind =
+      opts && opts.stored === 'relay' ? 'relay' : opts && opts.stored === 'boot' ? 'boot' : opts && opts.stored ? 'store' : 'live';
     const nowMs = Date.now();
     const copyAt = hostCopyTimeMs(snap.generatedAt) || (kind === 'store' ? hostCopyTimeMs(opts.storedAt) : 0);
-    const held = hostSnapshotsByDevice.get(devId) || null;
-    const prev = hostCopyMarksByDevice.get(devId) || {
+    const heldEntry = hostSnapshotsByDevice.get(devId) || null;
+    const heldMarks = hostCopyMarksByDevice.get(devId) || null;
+    // The state saved at the last close has no marks: no copy of this PC's list has come yet.
+    const held = heldMarks ? heldEntry : null;
+    const prev = heldMarks || {
       liveRows: null,
       liveAt: 0,
       liveKeys: null,
@@ -1483,7 +1519,9 @@
     //   'beside'  the fields the top-of-list copy held does not carry
     //   'fill'    only a field the list held does not have at all
     let use = 'all';
-    if (kind === 'live') {
+    if (kind === 'boot') {
+      // Shown as saved; nothing is marked, so the first copy of this PC's list is used whole.
+    } else if (kind === 'live') {
       marks.liveRows = normalizedRows;
       marks.liveAt = copyAt;
       marks.liveKeys = new Set(Object.keys(snap));
@@ -1506,9 +1544,13 @@
       }
     } else {
       // A store copy is used when it is the newest one so far (the same one read again counts: its rows are joined
-      // afresh). One that carries no time follows only another such copy.
+      // afresh). One that carries no time follows only another such copy. A PC's own entry only moves forward, and
+      // its shared list is written with it, so a store copy dated more than two minutes before the newest one used
+      // means the PC's clock was set back since: it is the newest.
+      const clockSetBack = copyAt > 0 && Number(prev.storedAt || 0) > copyAt + LIVE_COPY_HOLD_MS;
       const newestStoreCopy =
         !held ||
+        clockSetBack ||
         (copyAt > 0
           ? copyAt >= Number(prev.storedAt || 0)
           : !prev.liveRows && !(Number(prev.storedAt || 0) > 0));
@@ -1523,7 +1565,8 @@
     }
 
     const copyUsedForRows = marks.liveRows !== prev.liveRows || marks.storedRows !== prev.storedRows;
-    const rows = copyUsedForRows || !held ? joinHostListRows(marks, nowMs) : held.rows || [];
+    const rows =
+      kind === 'boot' ? normalizedRows : copyUsedForRows || !held ? joinHostListRows(marks, nowMs) : held.rows || [];
 
     if (use === 'all' && Array.isArray(snap.devices)) {
       updateFleetDevices(snap.devices);
@@ -1551,7 +1594,7 @@
     // A host's fleet-wide view of the release pills (noteFleetReleaseMarkView) is a fact of its own: a live link may
     // carry only this PC's own sessions, and the store's shared list is then the one place the pills it decided for
     // other PCs' sessions come from. A stored copy's view is kept when it is not older than the view already kept.
-    if (kind === 'live') {
+    if (kind === 'live' || kind === 'boot') {
       noteFleetReleaseMarkView(devId, snap, normalizedRows);
     } else {
       const viewAt = hostCopyTimeMs(snap.generatedAt);
@@ -1562,7 +1605,7 @@
     }
 
     if (use === 'all') {
-      const prevSnap = held || {};
+      const prevSnap = heldEntry || {};
       hostSnapshotsByDevice.set(devId, {
         ...prevSnap,
         ...snap,
@@ -1586,13 +1629,18 @@
       });
     } else {
       // The fields the top-of-list copy carried before this copy came are that copy's to say, an empty value
-      // included.
+      // included. Of the others, the newest store copy says what they are, an empty value included (a sign-in that
+      // ended, a top-up that finished); any other copy only fills a field no copy has said anything about.
       let next = null;
       for (const [k, v] of Object.entries(snap)) {
-        if (k === 'rows' || k === 'devices' || k === 'device' || k === 'generatedAt' || v === undefined || v === null) continue;
+        if (k === 'rows' || k === 'devices' || k === 'device' || k === 'generatedAt' || v === undefined) continue;
         if (prev.liveKeys && prev.liveKeys.has(k)) continue;
-        const heldHas = held[k] !== undefined && held[k] !== null;
-        if (!heldHas || (use === 'beside' && held[k] !== v)) {
+        if (use === 'beside') {
+          const heldEmpty = held[k] === undefined || held[k] === null;
+          if (v === null ? heldEmpty : held[k] === v) continue;
+          next = next || { ...held };
+          next[k] = v === null ? null : listFieldForDevice(k, v, devId, devName);
+        } else if (v !== null && held[k] === undefined) {
           next = next || { ...held };
           next[k] = listFieldForDevice(k, v, devId, devName);
         }
@@ -1603,7 +1651,8 @@
       }
       if (next) hostSnapshotsByDevice.set(devId, next);
     }
-    hostCopyMarksByDevice.set(devId, marks);
+    if (kind === 'boot') hostCopyMarksByDevice.delete(devId);
+    else hostCopyMarksByDevice.set(devId, marks);
 
     if (hostSnapshotsByDevice.get(devId)?.providers) {
       hasProvidersHydrated = true;

@@ -8689,7 +8689,8 @@
 
     try {
       if (appState && typeof appState === 'object') {
-        S.storeHostSnapshotEntry(appState, appState?.device?.id || '');
+        // The state saved at the last close: shown until each PC's first copy comes (transport.js).
+        S.storeHostSnapshotEntry(appState, appState?.device?.id || '', { stored: 'boot' });
       }
       if (localBootInfo?.device?.id) {
         S.localWsDevice = localBootInfo.device;

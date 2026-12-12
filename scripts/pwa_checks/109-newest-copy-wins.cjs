@@ -5,13 +5,16 @@
 // appear again"). A PC's session list and a session's history come over a live link and, every 60 s, from the store,
 // whose copy was written earlier and covers other ground (js/transport.js, "The newest copy per PC and per
 // session"). The PC's clock here runs an hour behind this device's: only the PC's own times are compared.
+//   0. The state saved before the page was closed is shown at start; a PC's first copy then replaces it whole.
 //   1. Older store copies (the shared list, the PC's own entry with its time as text, the session's last 14 messages
 //      with long text cut): the running linked session stays under its plan and the open chat keeps every message
 //      and all of its text. The store still supplies a field the live list does not carry, and replaces none it does.
 //   2. Store copies of the same time change nothing.
-//   3. A later store copy while the live list is live: its sessions are added, the session only the live list has
-//      stays, a field the live list carries is not replaced, and the open chat (a PC answered within two minutes)
-//      is left alone.
+//   3. A store copy dated later while the live list is live (a PC stamps it seconds after it reads its rows): the
+//      live list keeps its word on the sessions it lists (the running session's plan and name) unless the store's
+//      row shows later activity; the store's new session is added, the session only the live list has stays, a
+//      field the live list carries is not replaced, and the open chat (a PC answered within two minutes) is left
+//      alone.
 //   4. Two minutes without a live list: the later store copy speaks (a session the PC's later list does not have
 //      goes, its fields are taken) and the later stored history is taken.
 //   5. Stored after stored: an older copy only fills a missing field, a copy that carries no time and a history
@@ -29,11 +32,13 @@
 //      session no list showed is drawn as before; a name the owner just gave it comes first.
 //  10. Behind a live list the store supplies what that list does not carry: a session below its last row (kept when
 //      the next live list comes), a field no live frame has (kept current, never taken back by an older copy). A
-//      session the PC no longer lists, a draft, and a value for a field the live list says is empty stay out. A
-//      later store copy drops no session of a live list; two minutes after the last live list only its archived
-//      ones stay.
+//      session the PC no longer lists, a draft, and a value for a field the live list says is empty stay out; a
+//      field the store says is empty is cleared. A store copy dated later drops no session of a live list; two
+//      minutes after the last live list, of that list's own sessions only the archived one and the one below the
+//      store's cut stay.
 //  11. A PC whose clock was set back: a live list dated more than two minutes before the store copy held ends that
-//      copy's lead, and store copies stamped by the corrected clock are used again.
+//      copy's lead, and store copies stamped by the corrected clock are used again; the same for a PC seen only
+//      through the store.
 //  12. Over the Edge socket, a list the relay replays from its saved copies (`cached`) is a saved copy, not a live
 //      one; a live frame after it is taken.
 module.exports = {
@@ -57,6 +62,8 @@ module.exports = {
     const ARCH = 'a1090004-0000-4000-8000-00000000000a';
     const RUN = 'a1090005-0000-4000-8000-00000000000a';
     const PINNED = 'a1090006-0000-4000-8000-00000000000a';
+    const DEEP = 'a1090007-0000-4000-8000-00000000000a';
+    const PEER2 = 'e1090003-0000-4000-8000-00000000000e';
     const KID_TITLE = 'Context: [Plan: Plan 109] build the first unit';
     const TAIL = 'TAIL-MARK-109';
     const short = (id) => id.slice(0, 8);
@@ -74,7 +81,11 @@ module.exports = {
     const goneRow = { id: GONE, title: 'Gone 109', provider: 'claude', at: t(-50000), deviceId: DEV, ...done };
     const draftRow = { id: 'draft-new-109', draft: true, title: 'Draft 109', provider: 'claude', at: t(-950000), deviceId: DEV, ...done };
     const liveDraftRow = { id: 'draft-direct-109', draft: true, title: 'Starting 109', provider: 'claude', at: t(103000), deviceId: DEV, status: 'working', dot: 'running', category: 'working' };
-    const archRow = { id: ARCH, title: 'Archived 109', provider: 'claude', archived: true, at: t(-200000), deviceId: DEV, ...done };
+    const storeDraftRow = { id: 'draft-queued-109', draft: true, title: 'Queued 109', provider: 'claude', at: t(104500), deviceId: DEV, status: 'working', dot: 'running', category: 'working' };
+    // Ungrouped and not open, older than Tail: below the store's own cut when the store keeps Tail as its last row.
+    const deepRow = { id: DEEP, title: 'Deep 109', provider: 'claude', at: t(-150000), deviceId: DEV, ...done };
+    const peer2Row = { id: PEER2, title: 'Peer two 109', provider: 'claude', at: t(-20000), deviceId: DEV2, open: true, ...done };
+    const archRow = { id: ARCH, title: 'Archived 109', provider: 'claude', archived: true, at: t(-60000), deviceId: DEV, ...done };
     const baseRows = [planRow, kidRow, otherRow];
     const topRows = [planRow, kidRow, otherRow, tailRow];
     const mkState = (rows, at, dev = DEV, extra = {}) => ({
@@ -178,7 +189,8 @@ module.exports = {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
       await sleep(250);
-      srv.mockStatePayload = mkState(baseRows, pc0);
+      // The state this page saved before it was closed: every PC's sessions in one list.
+      srv.mockStatePayload = mkState([...baseRows, peerRow], t(-600000), DEV, { bootProbe109: 'saved' });
       await evalJs(`((snap, storeUrl) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
         localStorage.removeItem('theo_remote_outbox_v1');
@@ -197,7 +209,7 @@ module.exports = {
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
       })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(`${baseUrl}/mock-store-109`)})`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
-      await waitCond(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length >= 3 && Boolean(window.__theoIngestThreadDetailFrame)`, 'boot list');
+      await waitCond(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length >= 4 && Boolean(window.__theoIngestThreadDetailFrame)`, 'boot list');
       // The store: an in-page stand-in that hands over the documents the check sets. No PC answers on a local link.
       await evalJs(`(() => {
         window.__s109 = { docs: {}, calls: 0 };
@@ -219,6 +231,12 @@ module.exports = {
         window.__theoTestWs.disconnectAll?.();
         return true;
       })()`);
+
+      // 0. The saved state is shown until a PC's first copy comes; that copy is then used whole: nothing of the saved
+      //    state (another PC's session, an old field) stands in its way.
+      assert.ok((await listIds()).includes(short(PEER)), '#109 the saved state is shown at start');
+      await storeRead(storeDocs({ own: mkState(baseRows, t(-90000), DEV, { bootProbe109: 'store' }) }), 'the first copy after start');
+      assert.deepStrictEqual([await heldRows(), (await held('bootProbe109')).value], [ids(PLAN, KID, OTHER), 'store'], '#109 a first copy after start replaces the saved state whole');
 
       // The live link: the PC's list, and its answer for the open session.
       await liveList(baseRows, t(0), DEV, { summary: { week: { tokens: 1090 } } });
@@ -265,17 +283,23 @@ module.exports = {
       assert.deepStrictEqual(await listIds(), ids(PLAN, KID, OTHER), '#109 a store copy of the same time leaves the live list as it is');
       assert.deepStrictEqual(await kidHistory(), kept, '#109 a cut-down stored history of the same time changed nothing');
 
-      // 3. A later store copy while the live list is live. It does not have the running session (the store keeps its
-      //    own choice of sessions), has a new one, and carries another value for a field the live list has.
+      // 3. A store copy dated later while the live list is live. A PC stamps a store copy some seconds after it reads
+      //    its rows, so this one still has the running session's earlier name and no plan; it shows later activity on
+      //    the plan, has a new session, lacks one of the live list's, and has another value for a field the live list
+      //    carries.
+      const staleKid = { ...kidRow, title: 'An earlier name 109', parentId: '', parentUpdatedAt: t(-55000) };
+      const planMoved = { ...planRow, title: 'Plan 109, moved on', at: t(25000) };
       const laterDocs = storeDocs({
-        shared: mkState([planRow, otherRow, lateRow], t(29500)),
-        own: mkState([planRow, otherRow, lateRow], t(30000), DEV, { summary: { week: { tokens: 7 } } }),
+        shared: mkState([planMoved, staleKid, lateRow], t(29500)),
+        own: mkState([planMoved, staleKid, lateRow], t(30000), DEV, { summary: { week: { tokens: 7 } } }),
         thread: threadOf(cutMsgs(newerMsgs), U0 + 30000)
       });
       await storeRead(laterDocs, 'later copies behind a live list');
       await waitCond(rowDrawn(LATE), 'the later store copy\'s new session is drawn');
       assert.deepStrictEqual(await listIds(), ids(PLAN, KID, OTHER, LATE), '#109 a later store copy adds its sessions and drops none of a live list');
-      assert.deepStrictEqual(await strays(), [], '#109 the running session stayed under its plan while the later store copy came in');
+      assert.deepStrictEqual(await strays(), [], '#109 the running session stayed under its plan while the store copy dated later came in');
+      assert.ok((await rowTitle(KID)).includes('build the first unit'), '#109 a live list keeps its word on a session over a store copy dated later');
+      assert.ok((await rowTitle(PLAN)).includes('moved on'), '#109 the store copy\'s row is used where it shows later activity');
       assert.strictEqual(await tokens(), 1090, '#109 a field the live list carries is not replaced within two minutes of that list');
       assert.deepStrictEqual(await kidHistory(), kept, '#109 a later stored history waits while the PC answered in the last two minutes');
 
@@ -283,13 +307,14 @@ module.exports = {
       await evalJs(`(() => { try { window.__c109Obs.disconnect(); } catch {} return true; })()`);
       await advance(121000);
       await storeRead(laterDocs, 'later copies two minutes on');
-      await waitCond(`!${rowDrawn(KID)}`, 'the session the later list does not have leaves');
-      assert.deepStrictEqual(await listIds(), ids(PLAN, OTHER, LATE), '#109 two minutes after the last live list, a session the PC\'s later list does not have is gone');
+      await waitCond(`!${rowDrawn(OTHER)}`, 'the session the later list does not have leaves');
+      assert.deepStrictEqual(await listIds(), ids(PLAN, KID, LATE), '#109 two minutes after the last live list, a session the PC\'s later list does not have is gone');
+      assert.deepStrictEqual([...(await groupOf('g109'))].sort(), [short(PLAN), short(KID)].sort(), '#109 two minutes after the last live list the later store copy speaks for the sessions it lists (here: no plan link)');
       assert.strictEqual(await tokens(), 7, '#109 two minutes after the last live list the later store copy\'s fields are taken');
       const taken4 = await kidHistory();
       assert.deepStrictEqual({ count: taken4.count, newer: taken4.newer }, { count: 14, newer: true }, `#109 the later stored history is taken: ${JSON.stringify(taken4)}`);
       await storeRead(storeDocs({ own: mkState([planRow, kidRow, otherRow, lateRow], t(31000)) }), 'a still later store copy');
-      await waitCond(rowDrawn(KID), 'the session is back with the still later store copy');
+      await waitCond(rowDrawn(OTHER), 'the session is back with the still later store copy');
       assert.deepStrictEqual(await groupOf('g109'), planFamily, '#109 a later store copy puts the session back under its plan');
 
       // 5. Stored after stored: older, then without any time, then no messages, then a fuller copy of the same time.
@@ -467,7 +492,7 @@ module.exports = {
       await liveList(topRows, t(100000), DEV, { liveSays109: null });
       await storeRead(
         storeDocs({
-          shared: mkState([planRow, otherRow], t(97500), DEV, { releaseLine109: 'one' }),
+          shared: mkState([planRow, otherRow], t(97500), DEV, { releaseLine109: 'one', signIn109: { active: true } }),
           own: mkState([planRow, otherRow, tailRow, oldRow, goneRow, draftRow], t(98000), DEV, { liveSays109: 'stored' })
         }),
         'a store copy behind a live list'
@@ -475,6 +500,7 @@ module.exports = {
       await waitCond(rowDrawn(OLD), 'the session below the live list is drawn');
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD), '#109 behind a live list the store copy adds the session below its last row, never one the PC no longer lists, never a draft');
       assert.strictEqual((await held('releaseLine109')).value, 'one', '#109 a field no live frame carries comes from the store\'s shared list');
+      assert.deepStrictEqual((await held('signIn109')).value, { active: true }, '#109 so does a sign-in in progress');
       const says = await held('liveSays109');
       assert.deepStrictEqual([says.has, says.value], [true, null], '#109 a field the live list says is empty is not replaced by a stored value');
       await evalJs(`(() => { window.__l109Log.length = 0; return true; })()`);
@@ -484,33 +510,46 @@ module.exports = {
       assert.deepStrictEqual((await evalJs('window.__l109Log.slice()')).filter((s) => !s.includes(short(OLD))), [], '#109 the session below the live list never left the sidebar when the next live list came');
       await storeRead(
         storeDocs({
-          shared: mkState([planRow, otherRow], t(101000), DEV, { releaseLine109: 'two' }),
+          shared: mkState([planRow, otherRow], t(101000), DEV, { releaseLine109: 'two', signIn109: null }),
           own: mkState([planRow, otherRow, tailRow, oldRow], t(101500))
         }),
         'a later store copy behind the live list'
       );
       assert.strictEqual((await held('releaseLine109')).value, 'two', '#109 a later store copy keeps that field current');
-      await storeRead(storeDocs({ shared: mkState([planRow, otherRow], t(99000), DEV, { releaseLine109: 'three' }) }), 'an older store copy behind the live list');
-      assert.strictEqual((await held('releaseLine109')).value, 'two', '#109 an older store copy does not take that field back');
-      // The store keeps its own choice of sessions (at most 20 archived ones): a later store copy drops none of a
-      // live list's; two minutes after the last live list only the archived ones stay.
-      await liveList([...topRows, archRow, liveDraftRow], t(104000));
+      const signIn = await held('signIn109');
+      assert.deepStrictEqual([signIn.has, signIn.value], [true, null], '#109 a later store copy clears a field it says is empty (a sign-in that ended)');
+      await storeRead(storeDocs({ shared: mkState([planRow, otherRow], t(99000), DEV, { releaseLine109: 'three', signIn109: { active: true } }) }), 'an older store copy behind the live list');
+      assert.deepStrictEqual([(await held('releaseLine109')).value, (await held('signIn109')).value], ['two', null], '#109 an older store copy takes no field back, a cleared one included');
+      // The store keeps its own choice of sessions: the ones it always keeps (grouped, pinned, open, running), the
+      // newest of the rest (here down to Tail) and at most 20 archived ones. A store copy dated later drops no
+      // session of a live list, only its draft row, and adds no draft of its own. Two minutes after the last live
+      // list the live list's sessions that the store would hold if the PC still listed them are gone (a running one,
+      // one newer than Tail); the archived one and the one below the store's cut stay.
+      await liveList([...topRows, archRow, liveDraftRow, deepRow, goneRow], t(104000));
       assert.ok((await heldRows()).includes(short(liveDraftRow.id)), '#109 a live list\'s own draft row is listed');
-      const afterLive = storeDocs({ own: mkState([planRow, otherRow, tailRow, oldRow], t(105000)) });
-      await storeRead(afterLive, 'a later store copy without two of the live list\'s sessions');
-      assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD, ARCH), '#109 a later store copy drops no session of a live list, only its draft row');
+      const afterLive = storeDocs({ own: mkState([planRow, otherRow, tailRow, oldRow, storeDraftRow], t(105000)) });
+      await storeRead(afterLive, 'a store copy dated later, without four of the live list\'s sessions');
+      assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD, ARCH, DEEP, GONE), '#109 a store copy dated later drops no session of a live list, only its draft row, and adds no draft');
       await advance(121000);
       await storeRead(afterLive, 'the same store copy two minutes on');
-      assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, TAILROW, OLD, ARCH), '#109 two minutes after the last live list only its archived sessions stay beside the later store copy');
+      assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, TAILROW, OLD, ARCH, DEEP, storeDraftRow.id), '#109 two minutes after the last live list its archived session and the one below the store\'s cut stay; the running one and the one the store would hold are gone');
 
       // 11. The PC's clock was set back after it wrote a store copy: the live list that comes next is dated long
       //     before that copy, which then stops speaking for the list; store copies by the corrected clock follow.
       await storeRead(storeDocs({ own: mkState([planRow, otherRow], t(900000)) }), 'a store copy stamped by a clock later set back');
-      assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, ARCH), '#109 the store copy dated latest speaks for the list');
+      assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, TAILROW, ARCH, DEEP, GONE), '#109 the store copy dated latest speaks for the sessions it lists (it shows no cut, so the others stay)');
       await liveList(topRows, t(106000));
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW), '#109 a live list dated more than two minutes before the store copy held ends that copy\'s lead');
       await storeRead(storeDocs({ own: mkState([planRow, kidRow, otherRow, tailRow, oldRow], t(107000)) }), 'a store copy stamped by the corrected clock');
       assert.ok((await heldRows()).includes(short(OLD)), '#109 store copies stamped by the corrected clock are used again');
+      // The same for a PC seen only through the store: a copy dated more than two minutes before the last one is its
+      // newest; one a second older is just an older copy.
+      const peerEntry = (rows, at) => ({ extra: { device_states: { [DEV2]: { device: { id: DEV2, name: 'Peer PC 109' }, snapshot: mkState(rows, at, DEV2) } } } });
+      await storeRead(storeDocs(peerEntry([peerRow], t(900000))), 'a store-only PC, before its clock was set back');
+      await storeRead(storeDocs(peerEntry([peerRow, peer2Row], t(200000))), 'a store-only PC, after its clock was set back');
+      assert.ok((await listIds()).includes(short(PEER2)), '#109 a store-only PC whose clock was set back is not stuck on its last copy');
+      await storeRead(storeDocs(peerEntry([peerRow], t(199000))), 'a store-only PC, a copy one second older');
+      assert.ok((await listIds()).includes(short(PEER2)), '#109 a copy one second older is not taken for a clock set back');
 
       await liveList(topRows, t(110000));
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD), '#109 the live list with the store copy\'s session below it, before the Edge socket');
