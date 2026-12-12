@@ -26,7 +26,7 @@ module.exports = {
       groups: [],
       rows: [
         { id: 'n108-open', title: 'Release tiers', provider: 'antigravity', folder: 'bhfirms/isabi', model: 'Gemini 3.1 Pro (High)', status: 'idle', dot: 'idle', open: true, unread: false, at: now108 - 900000 },
-        { id: 'n108-unread', title: 'Bell panel build', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: false, unread: true, stepCount: 4, at: now108 - 120000, lastAssistantText: 'The panel opens beside the bell now.' }
+        { id: 'n108-unread', title: 'Bell panel build', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: false, unread: true, stepCount: 4, at: now108 - 600000, lastAssistantText: 'The panel opens beside the bell now.' }
       ],
       approvals: [
         { id: 'ap108', approvalId: 'ap108', sessionId: 'n108-unread', provider: 'claude', kind: 'command', toolName: 'Bash', title: 'Bell panel build', detail: 'npm run build', createdAt: now108 - 60000 }
@@ -77,7 +77,8 @@ module.exports = {
     };`;
     const frames108 = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))`;
     const step108 = async (body) => evalJs(`(async () => { ${body}; await ${frames108}; return window.__n108Probe(); })()`);
-    const load108 = async (width, height, mobile, prefs) => {
+    // seedJs: more storage set up on the page before the app's (a pop-up list seen by the next document)
+    const load108 = async (width, height, mobile, prefs, seedJs = '') => {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
       await new Promise((r) => setTimeout(r, 250));
@@ -85,6 +86,7 @@ module.exports = {
         sessionStorage.removeItem('theo_pinned_nav_v1');
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
+        ${seedJs}
         return true;
       })(${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thr108)}, ${JSON.stringify(prefs)})`);
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile, ...(mobile ? { hasTouch: true } : {}) }, sessionId);
@@ -165,6 +167,34 @@ module.exports = {
       const firstPop3 = d3.rows.findIndex((r) => r.kind === 'popup');
       assert.ok(d3.rows.slice(0, firstPop3).every((r) => r.unread) && d3.rows[d3.rows.length - 1].key === 'theo-quota-n108', `#108 unread alerts above the pop-ups, the read alert by time: ${JSON.stringify(d3.rows)}`);
 
+      // 3b. Two turn ends of one session: the log keeps one alert per session (the later one), so the earlier turn's
+      //     pop-up is its only record and stays; the later turn's pop-up is that alert's echo and is left out
+      const d3b = await step108(`
+        const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]');
+        log.unshift({ id: 'done-n108-a-22', tag: 'theo-done-n108-a', threadId: 'n108-a', provider: 'claude', tab: 'chat', title: '✓ Done — Plan review', body: 'reply two', ts: Date.now(), checked: false });
+        localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log));
+        window.__theoTestWs.showToast('✓ Done (Plan review): reply one', { id: 'done-n108-a-21', tag: 'theo-done-n108-a', threadId: 'n108-a', provider: 'claude', tab: 'chat' });
+        window.__theoTestWs.showToast('✓ Done (Plan review): reply two', { id: 'done-n108-a-22', tag: 'theo-done-n108-a', threadId: 'n108-a', provider: 'claude', tab: 'chat' });
+        document.getElementById('toast-stack').textContent = ''`);
+      assert.deepStrictEqual(
+        {
+          alert: d3b.rows.some((r) => r.kind === 'alert' && r.key === 'done-n108-a-22'),
+          earlier: d3b.rows.some((r) => r.kind === 'popup' && r.text === '✓ Done (Plan review): reply one'),
+          echo: d3b.rows.some((r) => r.kind === 'popup' && r.text === '✓ Done (Plan review): reply two')
+        },
+        { alert: true, earlier: true, echo: false },
+        `#108 an earlier turn's pop-up stays, the later one's echo goes: ${JSON.stringify(d3b.rows)}`
+      );
+
+      // 3c. A pairing code is shown as a pop-up and never kept (shown with keep: false)
+      const code3c = await evalJs(`(() => {
+        window.__theoTestWs.showToast('🔢 6-Digit Phone Code: 123-456 (valid 10m)', null, { keep: false });
+        const shown = Array.from(document.querySelectorAll('#toast-stack .toast-msg')).some((m) => m.textContent.includes('123-456'));
+        document.getElementById('toast-stack').textContent = '';
+        return { shown, kept: (sessionStorage.getItem('theo_toast_history_v1') || '').includes('123-456'), listed: (document.getElementById('notif-modal-body')?.textContent || '').includes('123-456') };
+      })()`);
+      assert.deepStrictEqual(code3c, { shown: true, kept: false, listed: false }, `#108 a pairing code is not kept: ${JSON.stringify(code3c)}`);
+
       if (process.env.THEO_PWA_SHOT_DIR) {
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
         fs.mkdirSync(process.env.THEO_PWA_SHOT_DIR, { recursive: true });
@@ -172,7 +202,8 @@ module.exports = {
       }
 
       // 4. A press inside keeps it; a press outside closes it; Escape closes it and gives the focus back to the bell
-      const press = (sel) => `document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }))`;
+      const press = (sel) =>
+        `(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse' })); })()`;
       const d4a = await step108(press('#notif-modal-body'));
       const d4b = await step108(press('#chat-stream'));
       assert.deepStrictEqual([d4a.open, d4b.open], [true, false], `#108 inside keeps, outside closes: ${JSON.stringify({ d4a: d4a.open, d4b: d4b.open })}`);
@@ -217,7 +248,7 @@ module.exports = {
 
       // 6. A kept pop-up with a target opens its session and closes the panel (from the keyboard: Enter on the row)
       const d6 = await step108(`
-        const row = document.querySelector('#notif-modal-body .notif-item-row.is-nav');
+        const row = Array.from(document.querySelectorAll('#notif-modal-body .notif-item-row.is-nav')).find((r) => (r.querySelector('.notif-item-text')?.textContent || '').startsWith('✓ Live (Bell panel build)'));
         row.focus();
         row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         await new Promise((r) => setTimeout(r, 200))`);
@@ -303,9 +334,11 @@ module.exports = {
         history.back();
         await settle();
         out.alertBack = where();
+        window.__theoTestWs.showToast('Session finished: Bell panel build', { threadId: 'n108-unread', provider: 'claude', tab: 'chat' });
+        document.getElementById('toast-stack').textContent = '';
         document.getElementById('mobile-push-btn').click();
         await settle();
-        document.querySelector('#notif-modal-body .notif-item-row.is-nav')?.click();
+        Array.from(document.querySelectorAll('#notif-modal-body .notif-item-row.is-nav')).find((r) => (r.querySelector('.notif-item-text')?.textContent || '') === 'Session finished: Bell panel build')?.click();
         await settle();
         out.popupOpened = where();
         history.back();
@@ -321,24 +354,42 @@ module.exports = {
         history.back();
         await settle();
         out.settingsBack = where();
+        // A push opened while the panel is up (the app opens its chat without an entry of its own), then a plain close:
+        // the panel's entry becomes the chat's, so Back still returns to Pulse inside the app
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
+        await settle();
+        document.getElementById('notif-modal-close').click();
+        await settle();
+        out.pushClosed = where();
+        history.back();
+        await settle();
+        out.pushBack = where();
         return out;
       })()`);
       assert.deepStrictEqual(
         {
           alertOpened: nav8.alertOpened.view,
           alertBack: [nav8.alertBack.view, nav8.alertBack.path],
+          popupOpened: nav8.popupOpened.view,
           popupBack: [nav8.popupBack.view, nav8.popupBack.path],
           settingsOpened: nav8.settingsOpened.view,
           settingsBack: [nav8.settingsBack.view, nav8.settingsBack.path],
-          noPanelEntryLeft: [nav8.alertOpened.overlay, nav8.popupOpened.overlay, nav8.settingsOpened.overlay]
+          pushClosed: [nav8.pushClosed.view, nav8.pushClosed.tab],
+          pushBack: [nav8.pushBack.view, nav8.pushBack.path],
+          noPanelEntryLeft: [nav8.alertOpened, nav8.alertBack, nav8.popupOpened, nav8.popupBack, nav8.settingsOpened, nav8.settingsBack, nav8.pushClosed, nav8.pushBack].map((w) => w.overlay)
         },
         {
           alertOpened: 'chat',
           alertBack: ['pulse', '/'],
+          popupOpened: 'chat',
           popupBack: ['pulse', '/'],
           settingsOpened: 'analytics',
           settingsBack: ['pulse', '/'],
-          noPanelEntryLeft: ['', '', '']
+          pushClosed: ['chat', 'chat'],
+          pushBack: ['pulse', '/'],
+          noPanelEntryLeft: ['', '', '', '', '', '', '', '']
         },
         `#108 going somewhere from the panel keeps Back in the app: ${JSON.stringify(nav8)}`
       );
@@ -381,20 +432,35 @@ module.exports = {
 
       // 9. Phone, chat tab (no top bar): More > Alerts & Push opens it under the More button; the pop-ups survive the
       //    reload a new version makes (this tab's own list)
-      await load108(390, 844, true, { activeTab: 'chat', selectedThreadId: 'n108-open', openEditorTabs: ['n108-open'], theme: 'dark', themeUserSet: true });
+      // A Clear all made in another tab (its stamp in localStorage): this tab's pop-ups from before it are left out,
+      // later ones stay, and the same words again start a new entry rather than reviving the cleared one
+      await load108(390, 844, true, { activeTab: 'chat', selectedThreadId: 'n108-open', openEditorTabs: ['n108-open'], theme: 'dark', themeUserSet: true }, `
+        const T = Date.now() - 5000;
+        // 'Before the clear' first and under a minute old: the same words again would merge into it, but must not
+        const kept = [{ id: 'popup-n108-before', text: 'Before the clear', ts: T - 5000, n: 1 }, { id: 'popup-n108-after', text: 'After the clear', ts: T + 3000, n: 1 }];
+        sessionStorage.setItem('theo_toast_history_v1', JSON.stringify(kept));
+        localStorage.setItem('theo_notif_cleared_at_v1', String(T));`);
       const p9 = await step108(`
         document.getElementById('btn-chat-more').click();
         await ${frames108};
         document.getElementById('btn-chat-more-alerts').click()`);
       assert.ok(p9.open && p9.more && !p9.mobileBell, `#108 chat tab opened without a bell: ${JSON.stringify(p9)}`);
       assert.deepStrictEqual(
-        { underMore: p9.panel.top >= p9.more.bottom && p9.panel.top - p9.more.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text.startsWith('Could not reach the PC holding')) },
+        { underMore: p9.panel.top >= p9.more.bottom && p9.panel.top - p9.more.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text === 'After the clear') },
         { underMore: true, column: true, kept: true },
         `#108 chat tab place and kept pop-ups: ${JSON.stringify(p9)}`
       );
+      const stamp9 = { after: p9.rows.some((r) => r.text === 'After the clear'), before: p9.rows.some((r) => r.text === 'Before the clear') };
+      const p9b = await step108(`window.__theoTestWs.showToast('Before the clear'); document.getElementById('toast-stack').textContent = ''`);
+      const again9 = p9b.rows.filter((r) => r.text === 'Before the clear');
+      assert.deepStrictEqual(
+        { ...stamp9, againOnce: again9.length === 1, notCounted: again9.every((r) => !/times/.test(r.meta)) },
+        { after: true, before: false, againOnce: true, notCounted: true },
+        `#108 another tab's Clear all: ${JSON.stringify({ stamp9, again9 })}`
+      );
       await step108(`document.getElementById('notif-modal-close').click()`);
 
-      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged still listed; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge and nothing comes back; a toast never covers the open panel)');
+      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged or was replaced by a later one still listed, a pairing code never kept; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; going somewhere from the panel, or a push opened while it is up, keeps Back in the app; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge, nothing comes back, and another tab\'s Clear all hides this tab\'s older pop-ups; a toast never covers the open panel)');
     } finally {
       srv.mockStatePayload = prevState108;
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});
@@ -406,6 +472,7 @@ module.exports = {
         localStorage.removeItem('theo_remote_cache_v3');
         localStorage.removeItem('theo_remote_notifications_v1');
         localStorage.removeItem('theo_remote_checked_notifs_v1');
+        localStorage.removeItem('theo_notif_cleared_at_v1');
         return true;
       })()`).catch(() => {});
     }

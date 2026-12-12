@@ -5235,6 +5235,9 @@
           S.toggleNotifSettings?.();
         } else if (nAct === 'open-settings') {
           S.closeNotifModal({ navigating: true });
+          // Set first, as applyNotificationNav does: switchTab then pushes no entry and the panel's own becomes
+          // Settings', so Back returns to where the panel was opened with no dead step between.
+          prefs.activeTab = 'analytics';
           switchTab('analytics');
           S.settleNotifHistoryAfterNav?.();
           setTimeout(() => {
@@ -8879,7 +8882,7 @@
             getPrefs: () => S.prefs
           }),
           renderAll: () => renderAll(),
-          showToast: (msg, nav) => showToast(msg, nav),
+          showToast: (msg, nav, opts) => showToast(msg, nav, opts),
           setAppStateForTest: (st) => {
             appState = st;
             S.appState = st;

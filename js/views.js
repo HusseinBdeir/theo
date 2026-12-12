@@ -212,7 +212,14 @@
     const nav = toastNavForHistory(navTarget);
     const now = Date.now();
     const last = list[0];
-    if (last && last.text === text.slice(0, 600) && JSON.stringify(last.nav || null) === JSON.stringify(nav) && now - Number(last.ts || 0) < 60000) {
+    // (never into an entry from before a Clear all: it would come back counting repeats the owner cleared)
+    if (
+      last &&
+      last.text === text.slice(0, 600) &&
+      JSON.stringify(last.nav || null) === JSON.stringify(nav) &&
+      now - Number(last.ts || 0) < 60000 &&
+      Number(last.ts || 0) > notifClearedAt()
+    ) {
       last.ts = now;
       last.n = (Number(last.n) || 1) + 1;
     } else {
@@ -389,14 +396,7 @@
     if (modal && !modal.hidden) {
       const hadFocus = modal.contains(document.activeElement);
       modal.hidden = true;
-      if (!opts.fromBack && !opts.navigating) {
-        try {
-          if (history.state && history.state.overlay === 'notif-modal') {
-            notifHistoryStepPending = true;
-            history.back();
-          }
-        } catch {}
-      }
+      if (!opts.fromBack && !opts.navigating) settleNotifHistoryAfterNav();
       if (hadFocus && !opts.outside && !opts.navigating) {
         const back = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
         try {
@@ -408,13 +408,21 @@
     syncNotifBellsExpanded(false);
   }
 
-  // After a navigating close: when the navigation pushed no entry of its own (the tab did not change, or it was set
-  // before switchTab ran), the panel's entry is still the current one; it becomes the new place's, so Back goes to
-  // where the panel was opened, never out of the app.
+  // The panel's history entry, after any close that was not Back (a plain close, or a navigating close once its
+  // navigation ran). Still the current entry and still on the tab it was pushed for: nothing moved, so step back off
+  // it (its popstate swallowed). Still current but the tab changed without an entry of its own (a row's session, a
+  // push opened while the panel was up, All push settings): it becomes the new place's entry, so Back goes to where
+  // the panel was opened, never out of the app. Not current: the navigation pushed its own entry; leave history be.
   function settleNotifHistoryAfterNav() {
     try {
-      if (history.state && history.state.overlay === 'notif-modal') {
-        history.replaceState({ theoTab: S.prefs.activeTab || 'pulse', overlay: '' }, '');
+      const st = history.state;
+      if (!st || st.overlay !== 'notif-modal') return;
+      const tab = S.prefs.activeTab || 'pulse';
+      if (st.theoTab === tab) {
+        notifHistoryStepPending = true;
+        history.back();
+      } else {
+        history.replaceState({ theoTab: tab, overlay: '' }, '');
       }
     } catch {}
   }
@@ -505,26 +513,39 @@
     // is that alert's echo and is left out, and so is one from before a Clear all made in any tab.
     const shownAlerts = items.slice(0, 40);
     const listedIds = new Set(shownAlerts.map((it) => String(it.id || '')).filter(Boolean));
-    // A turn end's pop-up whose session has a listed alert of its own from that turn or later (the turn-end alert
-    // replaced by the session's unread alert) is the same news twice.
-    const newestSessionAlertAt = new Map();
+    // Echoes: the newest pop-up whose nav.id is a listed alert's id is that alert; and the newest turn-end pop-up of a
+    // session whose listed alert came within 2 minutes of it (the turn-end alert replaced by the session's unread
+    // alert) is the same news twice. One echo per alert and per session: the alert log keeps one entry per session,
+    // so an earlier pop-up of that session (an earlier turn, an earlier question) is its only record and stays.
+    const sessionAlertAt = new Map();
     for (const it of shownAlerts) {
       const sid = String(it.threadId || '');
       if (!sid || String(it.tag || '').startsWith('theo-app-')) continue;
-      newestSessionAlertAt.set(sid, Math.max(newestSessionAlertAt.get(sid) || 0, Number(it.ts) || 0));
+      sessionAlertAt.set(sid, Math.max(sessionAlertAt.get(sid) || 0, Number(it.ts) || 0));
     }
-    const isTurnEndEcho = (p) =>
-      Boolean(
-        p.nav &&
-          String(p.nav.tag || '').startsWith('theo-done-') &&
-          p.nav.threadId &&
-          (newestSessionAlertAt.get(String(p.nav.threadId)) || 0) >= Number(p.ts) - 120000
-      );
+    const echoUsed = new Set();
+    const isEcho = (p) => {
+      const nav = p.nav && typeof p.nav === 'object' ? p.nav : null;
+      if (!nav) return false;
+      const sid = String(nav.threadId || '');
+      const id = String(nav.id || '');
+      if (id && listedIds.has(id) && !echoUsed.has(`id:${id}`)) {
+        echoUsed.add(`id:${id}`);
+        if (sid) echoUsed.add(`sess:${sid}`);
+        return true;
+      }
+      if (sid && String(nav.tag || '').startsWith('theo-done-') && !echoUsed.has(`sess:${sid}`) && sessionAlertAt.has(sid)) {
+        if (Math.abs(sessionAlertAt.get(sid) - Number(p.ts)) < 120000) {
+          echoUsed.add(`sess:${sid}`);
+          return true;
+        }
+      }
+      return false;
+    };
     const entries = [
       ...shownAlerts.map((it) => ({ kind: 'alert', ts: Number(it.ts) || 0, unread: !it.checked, it })),
-      ...livePopups
-        .filter((p) => !(p.nav && typeof p.nav === 'object' && p.nav.id && listedIds.has(String(p.nav.id))) && !isTurnEndEcho(p))
-        .map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
+      // (livePopups is newest first, so the newest match of each alert or session is the one taken as its echo)
+      ...livePopups.filter((p) => !isEcho(p)).map((p) => ({ kind: 'popup', ts: Number(p.ts) || 0, unread: false, p }))
     ]
       .sort((a, b) => Number(b.unread) - Number(a.unread) || b.ts - a.ts)
       .slice(0, 50);
