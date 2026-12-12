@@ -63,7 +63,7 @@ module.exports = {
       `The ISABI release card reads it ready for my yes: 16 full runs that shipped, ${shadow} ${name} batches in shadow, 0 misses. Live now: ${liveNames}.`,
       '',
       `1. In isabi, on a fresh branch from main, run \`python build/tier_shadow_report.py --switch ${key} --live ${liveKeys}\`. It counts again with ISABI_TIERS unset and writes both pins, dated, only if ${name} still reads ready and the same tiers are live. If it refuses, stop and tell me why.`,
-      '2. If it asks about the phone drill, ask me whether the drill push reached my phone, then run it again with `--drill-word "<my answer>"`. Never answer that for me.',
+      '2. If it asks about the phone drill, ask me whether the drill push reached my phone. Only if I say it did, run the command it prints, with my answer as `--drill-word`; if it did not, stop and tell me (the drill runs again first). Never answer that for me.',
       '3. Run `python build/verify_release_tiers.py`, commit both files in one change, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
     ].join('\n');
     const toastSeen104 = (text) => `[...document.querySelectorAll('#toast-stack .toast')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`;

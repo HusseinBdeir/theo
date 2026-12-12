@@ -960,10 +960,12 @@
       `The ISABI release card reads it ready for my yes: ${offer.evidence} full runs that shipped, ${offer.shadow} ${name} batches in shadow, 0 misses. Live now: ${offer.liveNames || 'none'}.`,
       '',
       `1. In isabi, on a fresh branch from main, run \`python build/tier_shadow_report.py --switch ${offer.key} --live ${offer.liveKeys || 'none'}\`. It counts again with ISABI_TIERS unset and writes both pins, dated, only if ${name} still reads ready and the same tiers are live. If it refuses, stop and tell me why.`,
-      '2. If it asks about the phone drill, ask me whether the drill push reached my phone, then run it again with `--drill-word "<my answer>"`. Never answer that for me.',
+      '2. If it asks about the phone drill, ask me whether the drill push reached my phone. Only if I say it did, run the command it prints, with my answer as `--drill-word`; if it did not, stop and tell me (the drill runs again first). Never answer that for me.',
       '3. Run `python build/verify_release_tiers.py`, commit both files in one change, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
     ].join('\n');
   }
+
+  let tierYesSyncQueued = false;
 
   // The tier a Say yes request in the new-session box is for (its name), or '' for anything else.
   function tierYesRequestName(text) {
@@ -1107,6 +1109,16 @@
       if (!s) continue;
       sentOf.set(x.key, s);
       yesSent.push({ key: x.key, name: String(x.name || x.key), start: s });
+    }
+    // A yes sent from another device reaches this card by itself (red-team 2026-12-12, High: a desktop on the local
+    // bridge reads `grouping_starts` only with a grouping bar on screen): while a tier could take a yes, the card asks
+    // the store, at most every 45 s (js/chat.js syncGroupingStarts), off the render.
+    if (!tierYesSyncQueued && tiers.some((x) => !x.live && (x.ready || heldKeys.has(x.key)))) {
+      tierYesSyncQueued = true;
+      setTimeout(() => {
+        tierYesSyncQueued = false;
+        S.syncTierYesStarts?.();
+      }, 0);
     }
     const yes = [];
     const yesOffer = (x) => {
@@ -1322,7 +1334,8 @@
       html: parts.join(''),
       sub: subParts.join(' · '),
       tone: recentMisses > 0 || drillFailed || drillFailedOn.length || heldBack.length || heldFleet.length ? 'is-partial' : readyClean.length || live.length ? 'is-ready' : '',
-      // A tier held for the fleet count is news like a ready one: it never drops back to "10/10" unexplained.
+      // A tier held for the fleet count is news like a ready one: it never drops back to "10/10" unexplained. A tier
+      // whose yes is sent stays news until it reads live, so its "Yes sent" (the session) stays one tap away on a desktop.
       news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0) + drillFailedOn.length,
       readyCount: readyClean.length,
       yes,

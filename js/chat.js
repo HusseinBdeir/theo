@@ -19014,6 +19014,7 @@
     tierYesStartKey,
     noteTierYesPending,
     tierYesStartFor,
+    syncTierYesStarts: () => syncGroupingStarts(false),
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,

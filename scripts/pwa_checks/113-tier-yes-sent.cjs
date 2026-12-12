@@ -154,7 +154,7 @@ module.exports = {
       })()`);
       assert.ok(tap1.pending.length === 1 && /^isabi-tier-yes:cosmetic\|[a-z0-9]{14}$/.test(tap1.pending[0].key) && tap1.pending[0].head === tap1.head, `#113 the tap notes the request's first line: ${JSON.stringify(tap1)}`);
       assert.ok(Object.keys(tap1.starts).length === 0 && tap1.patches === 0, `#113 a tap records nothing: ${JSON.stringify(tap1)}`);
-      assert.ok(tap1.box.includes('`python build/tier_shadow_report.py --switch cosmetic --live none`') && tap1.box.includes('Live now: none.') && tap1.box.includes('`--drill-word "<my answer>"`') && !/[—→]/.test(tap1.box), `#113 the request is the one command: ${tap1.box}`);
+      assert.ok(tap1.box.includes('`python build/tier_shadow_report.py --switch cosmetic --live none`') && tap1.box.includes('Live now: none.') && tap1.box.includes('Only if I say it did, run the command it prints, with my answer as `--drill-word`') && !/[—→]/.test(tap1.box), `#113 the request is the one command: ${tap1.box}`);
       const key113 = tap1.pending[0].key;
 
       // 2. The send that carries it: recorded against the real session and sent to the store once.
@@ -191,15 +191,20 @@ module.exports = {
       const push4 = await evalJs(`(() => ({ mode: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode, draft: JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}')?.items?.__new__?.text || '' }))()`);
       assert.ok(push4.mode === 'reply' && !push4.draft.includes('Yes: switch'), `#113 no second draft from the push: ${JSON.stringify(push4)}`);
 
-      // 5. Another device: nothing known here until the store says so, then the row flips in place.
+      // 5. Another device (a fresh page on the local bridge, no grouping bar on screen): nothing known until the store
+      //    says so; the tiers card asks the store by itself and the row flips in place (red-team 2026-12-12).
       const held5 = await evalJs(`(() => { window.__theoStore113.held = window.__theoStore113.items; window.__theoStore113.items = {}; localStorage.removeItem('theo_grouping_starts_v1'); localStorage.removeItem('theo_grouping_pending_v1'); window.__theoGrouping.reload(); return Object.keys(window.__theoStore113.held).length; })()`);
       assert.strictEqual(held5, 1, '#113 the store holds the one yes');
       await openRow113('on a session as the other device');
       await sync113(state113(tiers113(), ['t113-yes']));
       await openPop113();
       await waitCond113(`Boolean(document.querySelector('#ide-sidebar-release [data-tier-yes="cosmetic"]')) && !document.querySelector('#ide-sidebar-release [data-tier-yes-sent]')`, 'the other device offers Say yes before it knows');
-      await evalJs(`(() => { window.__theoStore113.items = window.__theoStore113.held; window.__theoGrouping.sync(true); return true; })()`);
-      await waitCond113(`document.querySelector('#ide-sidebar-release [data-tier-yes-sent="cosmetic"]')?.getAttribute('data-ide-open-session') === 't113-yes' && !document.querySelector('#ide-sidebar-release [data-tier-yes]')`, 'the store flips the row to Yes sent');
+      const reads5 = await evalJs(`(() => { window.__theoStore113.items = window.__theoStore113.held; window.__theoGrouping.reload(); return window.__theoStore113.calls.filter((c) => c.op === 'get_docs' && Array.isArray(c.keys) && c.keys.join() === 'grouping_starts').length; })()`);
+      await sync113(state113(tiers113(), ['t113-yes']));
+      await openPop113();
+      await waitCond113(`document.querySelector('#ide-sidebar-release [data-tier-yes-sent="cosmetic"]')?.getAttribute('data-ide-open-session') === 't113-yes' && !document.querySelector('#ide-sidebar-release [data-tier-yes]')`, 'the card reads the store and flips the row to Yes sent');
+      const reads5b = await evalJs(`window.__theoStore113.calls.filter((c) => c.op === 'get_docs' && Array.isArray(c.keys) && c.keys.join() === 'grouping_starts').length`);
+      assert.ok(reads5b > reads5, `#113 the card itself asked the store (${reads5} -> ${reads5b} reads)`);
 
       // 6. A Held row (the count not every PC's) keeps Yes sent; once live, it is gone.
       await sync113(state113(tiers113({
