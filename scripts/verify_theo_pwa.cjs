@@ -32047,8 +32047,10 @@ async function main() {
           label
         );
       };
+      // The head quotes the family root's short title (2026-12-12, linked titles never pile up); the Context line still
+      // names and links the session the reply is in.
       const expectedA77 = [
-        'Build #2 and #3 from "Header fixes" (Session A of its recommended grouping: same header, one release).',
+        'Build #2 and #3 from "Daily Ops plan" (Session A of its recommended grouping: same header, one release).',
         'Build both in this session and release them together.',
         '',
         '#2: Needs Attention gets cut off. Impact: Moderate. Timing: Now. Build: S (Daily Ops header layout)',
@@ -32058,7 +32060,7 @@ async function main() {
         'Context: [Header fixes](conversation://g77-src)'
       ].join('\n');
       const expectedB77 = [
-        'Build #1 from "Header fixes" (Session B of its recommended grouping).',
+        'Build #1 from "Daily Ops plan" (Session B of its recommended grouping).',
         '',
         '#1: Company buttons show all-time figures in 5 industries. Impact: Moderate. Timing: Now. Build: M (company switch, 5 industries) <img src=x onerror="window.__XSS77=1">',
         '',
@@ -33625,7 +33627,8 @@ async function main() {
         '',
         'Recommended grouping: Session A = #2 + #3 (same header, one release). Session B = #1 alone.'
       ].join('\n');
-      const headA80 = 'Build #2 and #3 from "Backlog ideas" (Session A of its recommended grouping: same header, one release).';
+      // The source is linked under "Grouping plan": the head quotes that family root (2026-12-12).
+      const headA80 = 'Build #2 and #3 from "Grouping plan" (Session A of its recommended grouping: same header, one release).';
       const baseRow80 = { provider: 'claude', folder: 'theo', model: 'Claude Opus 4.6', status: 'completed', dot: 'idle', group: 'grp80' };
       const rows80 = [
         { ...baseRow80, id: 'g80-root', title: 'Grouping plan', open: true, at: now80 - 90000 },

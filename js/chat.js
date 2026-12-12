@@ -13476,7 +13476,11 @@
       : lastPhaseHandoffPress.rootId === rootId && lastPhaseHandoffPress.gen === phaseHandoffGen
         ? lastPhaseHandoffPress.fromSessionId
         : '';
-    const safeTitle = String(ownerRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
+    // The family root by its short title (sidebar.js familyShortTitle): never a title that already quotes another.
+    const safeTitle =
+      (typeof S.familyShortTitle === 'function'
+        ? S.familyShortTitle(ownerRow?.title || '')
+        : String(ownerRow?.title || '').replace(/[\[\]]/g, '').trim()) || 'Parent Plan';
     const contextLine = rootId ? `Context: [Plan: ${safeTitle}](conversation://${rootId})` : '';
     const prefill = rootId ? `${clean}\n\n${contextLine}` : clean;
     const plan = planRow?.phasePlan;
@@ -14420,17 +14424,21 @@
     return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   }
 
-  // The draft a button writes. Each idea's own words, where they came from, and THEO's Context line.
-  function buildGroupingPrompt({ label, explicit, note, items, sourceTitle, sourceId }) {
+  // The draft a button writes. Each idea's own words, where they came from, and THEO's Context line. The first line
+  // becomes the new session's name, so it quotes the family's short title when the caller gives one (2026-12-12: a
+  // reply in a session that was itself started from a grouping quoted that session's whole title, and names piled up:
+  // "Build #1 from "Build #3 and #4 from …""); the Context line still names and links the session the reply is in.
+  function buildGroupingPrompt({ label, explicit, note, items, sourceTitle, sourceId, familyTitle }) {
     const list = Array.isArray(items) ? items : [];
     const names = list.map((it) => it.name);
     const allUnits = list.length > 0 && list.every((it) => it.kind === 'unit');
     const title = String(sourceTitle || 'Session').replace(/["[\]]/g, '').replace(/\s+/g, ' ').trim() || 'Session';
+    const headTitle = String(familyTitle || '').replace(/["[\]]/g, '').replace(/\s+/g, ' ').trim() || title;
     const cleanNote = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     const where = explicit
       ? `Session ${label} of its recommended grouping${cleanNote ? `: ${cleanNote}` : ''}`
       : `from its recommended grouping${cleanNote ? `: ${cleanNote}` : ''}`;
-    const head = `${allUnits ? 'Run' : 'Build'} ${groupingJoinNames(names)} from "${title}" (${where}).`;
+    const head = `${allUnits ? 'Run' : 'Build'} ${groupingJoinNames(names)} from "${headTitle}" (${where}).`;
     const together =
       list.length > 1 && !allUnits
         ? `\n${list.length === 2 ? 'Build both' : 'Build them'} in this session and release them together.`
@@ -15171,7 +15179,15 @@
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const srcRow = rows.find((r) => r && r.id === entry.sourceId) || null;
     const title = srcRow?.title || S.threadsCache?.[entry.sourceId]?.title || 'Session';
-    const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle: title, sourceId: entry.sourceId });
+    // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
+    const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
+    const rootRow = rows.find((r) => r && r.id === rootId) || srcRow;
+    // The new session's name quotes the family root's short title, never the source's whole one (sidebar.js
+    // familyShortTitle); the Context line keeps the source's own words without its links, and still points at it.
+    const shortTitle = typeof S.familyShortTitle === 'function' ? S.familyShortTitle : null;
+    const familyTitle = shortTitle ? shortTitle(rootRow?.title || title) : '';
+    const sourceTitle = (shortTitle ? shortTitle(title, { peel: false, max: 120 }) : '') || title;
+    const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle, sourceId: entry.sourceId, familyTitle });
     const srcProv = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
     let targetModel = entry.session.model ? resolveGroupingModelTarget(entry.session.model) : null;
     if (
@@ -15186,8 +15202,6 @@
       targetModel = null;
     }
     const prov = targetModel ? targetModel.provider : srcProv;
-    // Linked to the family the reply belongs to; the group follows that family (enterNewSessionMode).
-    const rootId = S.getEffectiveParentIdOrSelf?.(entry.sourceId, rows) || entry.sourceId;
     const route = groupingRouteForRow(srcRow);
     clearSavedNewDraftModelOverride();
     S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
@@ -19061,6 +19075,8 @@
         parseModel: parseGroupingModelChip,
         resolveModel: resolveGroupingModelTarget,
         prompt: buildGroupingPrompt,
+        // 2026-12-12: the family root's short title a new linked session's draft names (sidebar.js).
+        familyTitle: (t, o) => (typeof S.familyShortTitle === 'function' ? S.familyShortTitle(t, o) : null),
         route: groupingRouteForRow,
         keys: () => Array.from(groupingStartByKey.keys()),
         // v155.19.0: what a button started.

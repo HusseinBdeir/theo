@@ -3842,6 +3842,82 @@
     linkParentModalSessionId = '';
   }
 
+  // ---- A family's name in a new linked session's draft (2026-12-12) ----
+  // A session started from a linked session quoted that session's whole title, which already quoted its own source:
+  // "Build #1 from "Build #3 and #4 from Context: Plan: Hospitality…"". Drafts now name the family root by its short
+  // title: the typed words of its title (THEO's Context line and session-link markup dropped, as the PC names sessions
+  // since theo-hub's one clean title; an older PC or a cached row may still send them), THEO's own grouping heads
+  // ("Build #1 and #2 from "…" (Session A of its recommended grouping…)") peeled back to the words they quote, cut at
+  // 80 characters on a word. A typed sentence is never peeled: only a head that quotes its source opens the peel.
+  const FAMILY_TITLE_MAX = 80;
+  const FAMILY_TITLE_NAME = '(?:#\\d{1,2}|(?:Phase|Wave|Stage|Milestone|Sprint) (?:\\d{1,2}(?:\\.\\d{1,2})?[a-z]?|[A-H]))';
+  const FAMILY_TITLE_HEAD_RE = new RegExp(`^(?:Build|Run) ${FAMILY_TITLE_NAME}(?:(?:, | and )${FAMILY_TITLE_NAME})* from (")?`);
+  // The "(Session A of its recommended grouping: …)" an unquoted (older) head carries, even when the PC's cut fell in it.
+  const FAMILY_TITLE_WHERE_RE = /"?\s*\((?:Session [A-Za-z0-9]{1,3}(?: of its)?|from its)\b.*$/;
+  // "Context: [Plan: X](conversation://id) typed" and the older bracket-stripped "Context: Plan: X(conversation://i…":
+  // the typed words after it, else X.
+  const FAMILY_TITLE_CONTEXT_RE = /^Context: ?\[?(?:Plan: )?(.*?)\]?\(conversation:\/\/[^)\s]*\)?\s*(.*)$/;
+
+  function familyTitleDropContext(text) {
+    let t = String(text || '').trim();
+    // An older linked title may nest its parent's Context line inside its own.
+    for (let i = 0; i < 4 && /^Context: /.test(t); i += 1) {
+      const m = t.match(FAMILY_TITLE_CONTEXT_RE);
+      if (!m) {
+        // Without the link (it was past the PC's cut) what is left is the linked title itself.
+        t = t.replace(/^Context: ?\[?(?:Plan: )?/, '').trim();
+        continue;
+      }
+      const typed = String(m[2] || '').trim();
+      const linked = String(m[1] || '').trim();
+      // An older PC cut the title 120 characters in, often a few words past the link ("commence p…"): the linked
+      // plan names the family better than that stub.
+      t = typed && !(typed.endsWith('…') && typed.length < 30 && linked) ? typed : linked || typed;
+    }
+    return t;
+  }
+
+  function familyShortTitle(rawTitle, opts = {}) {
+    const max = Math.max(8, Number(opts.max) || FAMILY_TITLE_MAX);
+    let t = familyTitleDropContext(String(rawTitle || '').replace(/\s+/g, ' '));
+    if (opts.peel !== false) {
+      for (let i = 0; i < 8; i += 1) {
+        const m = t.match(FAMILY_TITLE_HEAD_RE);
+        // The outermost head must quote its source; inside one, older titles lost their quotes.
+        if (!m || (i === 0 && !m[1])) break;
+        let rest = t.slice(m[0].length);
+        const q = m[1] ? rest.indexOf('"') : -1;
+        rest = q >= 0 ? rest.slice(0, q) : rest.replace(FAMILY_TITLE_WHERE_RE, '');
+        const next = familyTitleDropContext(rest);
+        if (!next || next === t) break;
+        t = next;
+      }
+    }
+    t = t
+      .replace(/\[([^\]]*)\]\(conversation:\/\/[^)\s]*\)?/g, '$1')
+      .replace(/\(conversation:\/\/[^)\s]*\)?/g, ' ')
+      // A link the PC's cut fell inside: "… scoping(conversa…".
+      .replace(/\s*\(con[\w:/.-]*…$/, '')
+      .replace(/[[\]"]/g, '')
+      .replace(/^Plan: /, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (t.length <= max) return t;
+    const cut = t.slice(0, max - 1);
+    const sp = cut.lastIndexOf(' ');
+    return `${(sp >= Math.floor(max / 2) ? cut.slice(0, sp) : cut).replace(/[\s,;:.–-]+$/, '')}…`;
+  }
+
+  // The short title of the family a session belongs to (its root's), or '' when the root is not in the list.
+  function familyShortTitleFor(sessionId, rows = S.appState?.rows || []) {
+    const list = Array.isArray(rows) ? rows : [];
+    const sid = String(sessionId || '').trim();
+    if (!sid) return '';
+    const rootId = getEffectiveParentIdOrSelf(sid, list) || sid;
+    const rootRow = list.find((x) => x && x.id === rootId) || list.find((x) => x && x.id === sid) || null;
+    return familyShortTitle(rootRow?.title || '');
+  }
+
   function openNewLinkedSession(sessionId, fallbackProv = '') {
     const sid = String(sessionId || '').trim();
     if (!sid) return false;
@@ -3849,7 +3925,7 @@
     const rRow = rows.find((x) => x && x.id === sid) || null;
     const rootId = getEffectiveParentIdOrSelf(sid, rows) || sid;
     const rootRow = rows.find((x) => x && x.id === rootId) || rRow;
-    const safeTitle = String(rootRow?.title || 'Parent Plan').replace(/[\[\]]/g, '').trim() || 'Parent Plan';
+    const safeTitle = familyShortTitle(rootRow?.title || '') || 'Parent Plan';
     const prov = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
     enterNewSessionMode(prov, {
       parentId: rootId,
@@ -8606,6 +8682,8 @@
     ensureSelectedThread,
     enterNewSessionMode,
     exitNewSessionModeToReply,
+    familyShortTitle,
+    familyShortTitleFor,
     filterArchivableUngroupedRows,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
