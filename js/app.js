@@ -8908,7 +8908,7 @@
                 S.dispatchRemoteCommand = orig;
               }
             },
-            setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog,
+            setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog, ingestLiveClaudeCatalog: S.ingestLiveClaudeCatalog, latestModelVersionsOnly: S.latestModelVersionsOnly,
             getNewDraftModelOverride: () => S.newDraftModelOverride || null, probeStandbyAccountQuota: S.probeStandbyAccountQuota, isAccountQuotaProbing: S.isAccountQuotaProbing,
             getPrefs: () => S.prefs
           }),

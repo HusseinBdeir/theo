@@ -1671,6 +1671,44 @@
     return 'frontier';
   }
 
+  // The picker and the Compare card list each model once, at the newest version the PC offers (owner 2026-12-12:
+  // "let them show the latest version of any model instead of all the selections"). A model is its name without the
+  // version number and the maker's word: Claude Opus 4.6, 4.7 and 5.5 are one model, Gemini 4 Carbon and Gemini 4
+  // Hydrogen are two. A name with no version number (Orchestrator (Carbon), GPT-OSS 120B) is never folded. Only what
+  // is offered changes: lookups keep the whole catalog, so a chat already on an older version still runs on it.
+  const MODEL_VERSION_WORD_RE = /^v?\d+(?:\.\d+)*$/;
+  const MODEL_MAKER_WORD_RE = /^(?:claude|gemini|google|anthropic|openai)$/;
+  function modelNameAndVersion(m) {
+    const name = stripEffortSuffixForCatalog(String(m?.label || m?.shortLabel || m?.id || '')).toLowerCase();
+    const words = name.split(/[\s_-]+/).filter(Boolean);
+    const at = words.findIndex((w) => MODEL_VERSION_WORD_RE.test(w));
+    if (at < 0) return null;
+    const rest = words.filter((w, i) => i !== at && !MODEL_MAKER_WORD_RE.test(w));
+    if (!rest.length) return null;
+    return { name: rest.join(' '), version: words[at].replace(/^v/, '').split('.').map((n) => Number(n) || 0) };
+  }
+  function compareModelVersions(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+      const d = (a[i] || 0) - (b[i] || 0);
+      if (d) return d;
+    }
+    return 0;
+  }
+  function latestModelVersionsOnly(catalog) {
+    const list = Array.isArray(catalog) ? catalog : [];
+    const parsed = list.map((m) => (m ? modelNameAndVersion(m) : null));
+    const newest = new Map();
+    list.forEach((m, i) => {
+      const nv = parsed[i];
+      if (!nv) return;
+      const cur = newest.get(nv.name);
+      const cmp = cur ? compareModelVersions(nv.version, cur.version) : 1;
+      // Two rows of one version (a 1M copy): the PC's default, else the first it lists.
+      if (cmp > 0 || (cmp === 0 && m.isDefault && !list[cur.index].isDefault)) newest.set(nv.name, { index: i, version: nv.version });
+    });
+    return list.filter((m, i) => !parsed[i] || newest.get(parsed[i].name).index === i);
+  }
+
   function resolveModelPickerQuotaPct(provKey, modelEntry, selectedAcct, acctPools) {
     if (!modelEntry) return null;
     if (/*parity:model_picker_catalog*/ provKey === 'antigravity') {
@@ -1907,7 +1945,7 @@
     const titleEl = S.$('model-popover-title');
     if (!bodyEl) return;
     const cleanProv = S.liveProviderOf(provKey);
-    const catalog = getEffectiveModelCatalog(cleanProv);
+    const catalog = latestModelVersionsOnly(getEffectiveModelCatalog(cleanProv));
     if (titleEl) {
       titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
@@ -3594,8 +3632,8 @@
       claude: getSignedInProviderAccounts('claude')
     };
     const catalogs = {
-      antigravity: getEffectiveModelCatalog('antigravity').filter((m) => !isExcludedCandidateModel(m)),
-      claude: getEffectiveModelCatalog('claude').filter((m) => !isExcludedCandidateModel(m))
+      antigravity: latestModelVersionsOnly(getEffectiveModelCatalog('antigravity')).filter((m) => !isExcludedCandidateModel(m)),
+      claude: latestModelVersionsOnly(getEffectiveModelCatalog('claude')).filter((m) => !isExcludedCandidateModel(m))
     };
 
     const candidates = [];
@@ -4259,8 +4297,8 @@
     const spec = OPUS_WORKLOAD_ROUTES.find((w) => w.id === workloadId) || OPUS_WORKLOAD_ROUTES[0];
     const nowMs = Date.now();
     const hostBusy = inspectHostBusySessions();
-    const agyCat = getEffectiveModelCatalog('antigravity').filter((m) => !isExcludedCandidateModel(m));
-    const clCat = getEffectiveModelCatalog('claude').filter((m) => !isExcludedCandidateModel(m));
+    const agyCat = latestModelVersionsOnly(getEffectiveModelCatalog('antigravity')).filter((m) => !isExcludedCandidateModel(m));
+    const clCat = latestModelVersionsOnly(getEffectiveModelCatalog('claude')).filter((m) => !isExcludedCandidateModel(m));
     const agyOpusEntry = agyCat.find((m) => m.id.includes('opus')) || null;
     const clOpusEntry =
       clCat.find((m) => m.id === 'claude-opus-5-5') ||
@@ -4498,6 +4536,7 @@
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
+    latestModelVersionsOnly,
     inspectAccountFailoverLimits,
     inspectHostBusySessions,
     isAccountQuotaProbing,
