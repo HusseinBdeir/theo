@@ -263,7 +263,10 @@ module.exports = {
       await tap113(Date.now());
       await waitCond113(`${toastSeen113('Your yes for Cosmetic is sent and waits for a PC to start its session.')} && JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'pulse'`, 'queued push tap: toast and the card');
       assert.strictEqual((await prefs113()).selectedThreadId, 'r113-a', '#113 a queued yes opens no draft');
-      await evalJs(`(() => { window.__theoGrouping.resolveQueue({ results: { 'cmd-113q': { ok: true, result: { id: 't113-yes2' } } } }); return true; })()`);
+      // The command id the page keeps for that send (as #80 reads it), then its result naming the session.
+      const cmd8 = await evalJs(`(window.__theoGrouping.held().find((h) => h.keys.some((k) => k.key === ${JSON.stringify(key113)}))?.cmdId) || ''`);
+      assert.ok(cmd8, '#113 the queued send keeps its command id');
+      await evalJs(`((id) => { window.__theoGrouping.resolveQueue({ results: { [id]: { ok: true, id, result: { ok: true, id: 't113-yes2' } } } }); return true; })(${JSON.stringify(cmd8)})`);
       await sync113(state113(tiers113(), ['t113-yes', 't113-yes2']));
       await openPop113();
       await waitCond113(`document.querySelector('#ide-sidebar-release [data-tier-yes-sent="cosmetic"]')?.getAttribute('data-ide-open-session') === 't113-yes2'`, 'the queue result names the session');
