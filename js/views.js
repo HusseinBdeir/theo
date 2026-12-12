@@ -157,17 +157,31 @@
   }
   function deferNotifHistoryPush(overlay) {
     if (!notifHistoryStepPending) return false;
-    notifHeldPushes.push(String(overlay || ''));
+    notifHeldPushes.push({ overlay: String(overlay || ''), tab: S.prefs.activeTab || 'pulse' });
     return true;
   }
+  // Each held push is made with the tab it was asked for, unless it no longer stands: an overlay closed meanwhile,
+  // the panel's own entry asked for twice, or an entry the history already ends on (a tab switched away and back).
   function finishNotifHistoryStep() {
     notifHistoryStepPending = false;
     clearTimeout(notifStepTimer);
     const held = notifHeldPushes;
     notifHeldPushes = [];
-    for (const overlay of held) {
-      if (overlay === 'notif-modal' && !isNotifPanelOpen()) continue;
-      S.pushUiHistoryState(overlay);
+    let panelPushed = false;
+    for (const h of held) {
+      if (h.overlay) {
+        const el = S.$(h.overlay);
+        if (el && el.hidden) continue;
+        if (h.overlay === 'notif-modal') {
+          if (panelPushed) continue;
+          panelPushed = true;
+        }
+      }
+      const st = history.state;
+      if (st && st.theoTab === h.tab && (st.overlay || '') === h.overlay) continue;
+      try {
+        history.pushState({ theoTab: h.tab, overlay: h.overlay }, '');
+      } catch {}
     }
     try {
       const tab = S.prefs.activeTab || 'pulse';

@@ -573,7 +573,19 @@ module.exports = {
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
         await new Promise((r) => setTimeout(r, 300))`);
       assert.ok(moved10.open && moved10.more && !moved10.mobileBell && moved10.panel.top >= moved10.more.bottom && moved10.panel.top - moved10.more.bottom <= 14, `#108 the panel follows a layout change while open: ${JSON.stringify(moved10)}`);
-      await step108(`document.getElementById('notif-modal-close').click(); await new Promise((r) => setTimeout(r, 200))`);
+      //     Back then closes the panel and the chat keeps an entry of its own: a second Back returns to Pulse, inside
+      //     the app (it went below Pulse's entry, out of the app, before)
+      const back10 = await evalJs(`(async () => {
+        const settle = () => new Promise((r) => setTimeout(r, 300));
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        history.back();
+        await settle();
+        const first = { open: !document.getElementById('notif-modal').hidden, view: view(), tab: history.state?.theoTab || '' };
+        history.back();
+        await settle();
+        return { first, second: { view: view(), path: location.pathname } };
+      })()`);
+      assert.deepStrictEqual(back10, { first: { open: false, view: 'chat', tab: 'chat' }, second: { view: 'pulse', path: '/' } }, `#108 Back after a push opened a chat behind the panel: ${JSON.stringify(back10)}`);
       // (c) Back on Pulse, a tap on a bottom tab while the panel is open: the press closes the panel and the same tap
       //     switches the tab before the panel's step back has landed; the tab still gets its own entry, and Back
       //     returns to Pulse inside the app
@@ -599,6 +611,82 @@ module.exports = {
         { start: tab10.start.view, switched: tab10.switched, back: tab10.back },
         { start: 'pulse', switched: { view: 'sessions', tab: 'sessions', overlay: '', open: false }, back: { view: 'pulse', path: '/', overlay: '' } },
         `#108 a tab tapped through the open panel keeps Back in the app: ${JSON.stringify(tab10)}`
+      );
+      // (d) The press that closes the panel opens another overlay (the search palette): its entry is made once the
+      //     panel's step has landed, and Back closes the palette with the view where it was. (e) A session opened in
+      //     the same task as a plain close gets its own entry, and Back returns to Pulse.
+      const more10 = await evalJs(`(async () => {
+        const settle = () => new Promise((r) => setTimeout(r, 300));
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        const out = {};
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        const cmdBtn = document.getElementById('mobile-cmd-btn');
+        cmdBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+        cmdBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+        cmdBtn.click();
+        await settle();
+        out.palette = { open: !document.getElementById('cmd-modal').hidden, overlay: history.state?.overlay || '', panel: !document.getElementById('notif-modal').hidden };
+        history.back();
+        await settle();
+        out.paletteBack = { open: !document.getElementById('cmd-modal').hidden, view: view(), path: location.pathname, overlay: history.state?.overlay || '' };
+        document.getElementById('mobile-push-btn').click();
+        await settle();
+        document.getElementById('notif-modal-close').click();
+        window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
+        await settle();
+        out.sameTask = { view: view(), tab: history.state?.theoTab || '', overlay: history.state?.overlay || '' };
+        history.back();
+        await settle();
+        out.sameTaskBack = { view: view(), path: location.pathname };
+        return out;
+      })()`);
+      assert.deepStrictEqual(
+        more10,
+        {
+          palette: { open: true, overlay: 'cmd-modal', panel: false },
+          paletteBack: { open: false, view: 'pulse', path: '/', overlay: '' },
+          sameTask: { view: 'chat', tab: 'chat', overlay: '' },
+          sameTaskBack: { view: 'pulse', path: '/' }
+        },
+        `#108 an overlay or a session opened as the panel closes keeps Back right: ${JSON.stringify(more10)}`
+      );
+      // (f) A turn end's pop-up whose alert was replaced by a stalled alert of the same session stays (only turn-end
+      //     and unread alerts make a turn end's pop-up an echo)
+      const stall10 = await step108(`
+        const log = JSON.parse(localStorage.getItem('theo_remote_notifications_v1') || '[]');
+        log.unshift({ id: 'stalled-n108-s', tag: 'theo-stalled-n108-s', threadId: 'n108-s', provider: 'claude', tab: 'chat', title: 'Stalled Session · Docs', body: 'No progress for 20 min.', ts: Date.now(), checked: false });
+        localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log));
+        window.__theoTestWs.showToast('✓ Done (Docs): the turn before it stalled', { id: 'done-n108-s-3', tag: 'theo-done-n108-s', threadId: 'n108-s', provider: 'claude', tab: 'chat' });
+        document.getElementById('toast-stack').textContent = '';
+        document.getElementById('mobile-push-btn').click()`);
+      assert.ok(
+        stall10.rows.some((r) => r.kind === 'alert' && r.key === 'stalled-n108-s') && stall10.rows.some((r) => r.kind === 'popup' && r.text === '✓ Done (Docs): the turn before it stalled'),
+        `#108 a stalled alert never hides a turn end's only pop-up: ${JSON.stringify(stall10.rows)}`
+      );
+      // (g) A step back whose popstate never comes is given up after 3 s and what it held is made then: a tab tapped
+      //     through the panel still gets its entry
+      const giveUp10 = await evalJs(`(async () => {
+        const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
+        const realBack = History.prototype.back;
+        history.back = function () {};
+        try {
+          const dockBtn = document.querySelector('.mobile-bottom-dock [data-tab="sessions"]');
+          dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+          dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+          dockBtn.click();
+          const held = { view: view(), tab: history.state?.theoTab || '', open: !document.getElementById('notif-modal').hidden };
+          await new Promise((r) => setTimeout(r, 3300));
+          return { held, after: { view: view(), tab: history.state?.theoTab || '', overlay: history.state?.overlay || '' } };
+        } finally {
+          delete history.back;
+          if (history.back !== realBack) history.back = realBack;
+        }
+      })()`);
+      assert.deepStrictEqual(
+        giveUp10,
+        { held: { view: 'sessions', tab: 'pulse', open: false }, after: { view: 'sessions', tab: 'sessions', overlay: '' } },
+        `#108 a step that never lands is given up and its held push made: ${JSON.stringify(giveUp10)}`
       );
 
       console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged or was replaced by a later one still listed, a pairing code never kept; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; going somewhere from the panel, or a push opened while it is up, keeps Back in the app; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge, nothing comes back, and another tab\'s Clear all hides this tab\'s older pop-ups; a toast never covers the open panel)');

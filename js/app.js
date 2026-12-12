@@ -8090,6 +8090,9 @@
       const notifModal = $('notif-modal');
       if (notifModal && !notifModal.hidden) {
         S.closeNotifModal({ fromBack: true });
+        // Something opened another tab while the panel was up (a push opening a chat): the view stays there, so it
+        // gets its own entry again, or the next Back would go below the entry it landed on and out of the app.
+        if (ev.state?.theoTab && ev.state.theoTab !== prefs.activeTab) pushUiHistoryState('');
         return;
       }
       const shortcutsModal = $('shortcuts-modal');
