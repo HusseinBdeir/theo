@@ -4282,9 +4282,7 @@
   }
   function openHomeTab() {
     S.flushComposerDraftSave?.();
-    // Home's box is the shared new-session draft: it shows and sends on that draft's own model (js/chat.js
-    // homeDraftModelOverride; none without one).
-    S.newDraftModelOverride = S.homeDraftModelOverride?.() || null;
+    S.newDraftModelOverride = null;
     recentResumeUntil = 0;
     clearPinnedNav();
     S.deactivateInbox?.();

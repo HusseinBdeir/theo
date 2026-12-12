@@ -9440,17 +9440,6 @@
     return /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' || prov === 'antigravity' ? prov : '';
   }
 
-  // The model the shared draft was saved with, when it is the draft's own provider's: Home shows it and sends on it
-  // (red-team round 4: a Sonnet draft left on Home showed and went out on the default model). Read as
-  // getSavedNewDraftLinkMeta reads it, without loading anything, so a render may ask.
-  function homeDraftModelOverride() {
-    const prov = sharedNewDraftProvider();
-    if (!prov) return null;
-    const entry = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY) || readComposerDraftStore().items[COMPOSER_DRAFT_NEW_KEY] || null;
-    const mod = sanitizeSavedDraftModelOverride(entry?.modelOverride || newDraftSavedLink.modelOverride);
-    return mod && mod.provider === prov ? { ...mod } : null;
-  }
-
   function getSavedNewDraftLinkMeta() {
     const inp = S.$('composer-input');
     const isLiveNew = Boolean(inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY);
@@ -9491,11 +9480,15 @@
         }
       }
     }
+    // In the new-session view the link it shows is the draft's (prefs); a link kept from an earlier empty new session
+    // is not (red-team round 4: text typed in an unlinked new session was saved into the group a new session left
+    // empty before had). Elsewhere (Home, a kept draft) the saved link stands.
+    const inNewSessionView = Boolean(S.isNewSessionMode?.());
     const effPid = isNewKey && hasDraftBody
-      ? String((S.isNewSessionMode?.() && S.prefs?.newSessionParentId) || newDraftSavedLink.parentId || '').trim()
+      ? String((inNewSessionView ? S.prefs?.newSessionParentId : newDraftSavedLink.parentId) || '').trim()
       : '';
     const effGid = isNewKey && hasDraftBody
-      ? String((S.isNewSessionMode?.() && S.prefs?.newSessionGroupId) || newDraftSavedLink.groupId || '').trim()
+      ? String((inNewSessionView ? S.prefs?.newSessionGroupId : newDraftSavedLink.groupId) || '').trim()
       : '';
     const effMod = isNewKey && hasDraftBody
       ? sanitizeSavedDraftModelOverride(
@@ -9596,18 +9589,6 @@
         const compModelEl = S.$('composer-model-label');
         if (compModelEl && typeof S.getEffectiveSessionModelConfig === 'function') {
           compModelEl.textContent = S.getEffectiveSessionModelConfig(null, curProv, true).displayLabel;
-        }
-      }
-    }
-    // Home shows and sends the shared draft on its own model too (homeDraftModelOverride), at a reload on Home or when
-    // the box comes to Home from a session (red-team round 4 on the last-tab fix).
-    if (key === COMPOSER_DRAFT_NEW_KEY && !S.isNewSessionMode?.() && S.prefs?.selectedThreadId === '__home__' && !S.newDraftModelOverride) {
-      const homeMod = homeDraftModelOverride();
-      if (homeMod) {
-        S.newDraftModelOverride = homeMod;
-        const compModelEl = S.$('composer-model-label');
-        if (compModelEl && typeof S.getEffectiveSessionModelConfig === 'function') {
-          compModelEl.textContent = S.getEffectiveSessionModelConfig(null, homeMod.provider, true).displayLabel;
         }
       }
     }
@@ -16448,6 +16429,26 @@
       }
     }
 
+    // Home's box is the shared new-session draft, and Home sends as Antigravity with no link. A draft typed for Claude,
+    // or linked under a session or into a group, is not sent from here: its own new-session view opens, as its kept tab
+    // opens it (provider, link and model back), with the text, and the owner sends from there (red-team rounds 3 and 4
+    // on the last-tab fix: closing every tab leaves such a draft on Home, which sent it to Antigravity, unlinked; sending
+    // it in place lost its link or model on the way). Nothing has changed yet at this point.
+    if (S.prefs.selectedThreadId === '__home__' && !S.isNewSessionMode?.() && draftOwnerKey === COMPOSER_DRAFT_NEW_KEY) {
+      // Saved first, so text just started on Home is classed as Home's (writeComposerDraftEntry).
+      flushComposerDraftSave();
+      const homeDraftProv = sharedNewDraftProvider();
+      const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
+      if (
+        homeDraftProv &&
+        (/*parity:open_session_and_draft*/ /*codex:none*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
+      ) {
+        S.enterNewSessionMode?.(homeDraftProv);
+        S.showToast?.('This draft is a new session of its own: check it here, then send.');
+        return;
+      }
+    }
+
     const sentAttachments = [...composerAttachments];
     const prevSelectedThreadId = S.prefs.selectedThreadId;
     const prevComposerMode = S.prefs.composerMode;
@@ -16456,25 +16457,7 @@
     const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const prevNewDraftModelOverride = S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null;
     const prevActiveOpusRouteWorkload = S.activeOpusRouteWorkload || '';
-    const prevNewDraftTabClosed = S.prefs.newDraftTabClosed === true;
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
-    // Home's box is the shared new-session draft. One typed for Claude, or linked under a session or into a group, goes
-    // out as itself, as from its own new-session tab (red-team round 3 on the last-tab fix: closing every tab leaves such
-    // a draft on Home, which sent it to Antigravity, unlinked). The mode is entered in place with its link, here: after
-    // every way out without a send (round 4: /recommend, a slash action or a size refusal left new-session mode on) and
-    // after the snapshot above, so a refused send puts Home back; before the box is emptied, which the link is read
-    // from. The model is the one Home shows (openHomeTab loads the draft's own, homeDraftModelOverride).
-    if (S.prefs.selectedThreadId === '__home__' && !S.isNewSessionMode?.() && draftOwnerKey === COMPOSER_DRAFT_NEW_KEY) {
-      const homeDraftProv = sharedNewDraftProvider();
-      const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
-      if (
-        homeDraftProv &&
-        (/*parity:open_session_and_draft*/ /*codex:none*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
-      ) {
-        S.enterNewSessionMode?.(homeDraftProv, { inPlace: true, preserveOpusRoute: true });
-      }
-    }
 
     composerAttachments = [];
     renderComposerAttachments();
@@ -17010,8 +16993,6 @@
         S.prefs.composerMode = prevComposerMode;
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
         S.prefs.newSessionParentId = prevNewSessionParentId;
-        // A hidden draft sent from Home and refused stays hidden (the new-session view drawn meanwhile showed its tab).
-        S.prefs.newDraftTabClosed = prevNewDraftTabClosed;
         replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
         // Bound early to a run that then died before its first message: that id goes too (js/sidebar.js undoDraftBind).
         const earlyRealId = S.undoDraftBind?.(draftId) || '';
@@ -19152,7 +19133,6 @@
     clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,
     getSavedNewDraftLinkMeta,
-    homeDraftModelOverride,
     peekNewSessionDraft,
     syncComposerRecommendationUi,
     syncComposerRoutingSelectors,
