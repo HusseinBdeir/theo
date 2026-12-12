@@ -9488,7 +9488,7 @@
     if (!inp) return;
     const entry = readComposerDraftEntry(key);
     if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.() && !S.newDraftModelOverride && entry?.modelOverride) {
-      const curProv = S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+      const curProv = /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
       if (entry.modelOverride.provider === curProv) {
         S.newDraftModelOverride = { ...entry.modelOverride };
         const compModelEl = S.$('composer-model-label');
@@ -10210,7 +10210,7 @@
       } else if (item.act === 'recommend') {
         openComposerRecommendCard({ source: 'slash' });
       } else if (item.act === 'new-agy' || item.act === 'new-claude') {
-        const nextProv = item.act === 'new-claude' ? 'claude' : 'antigravity';
+        const nextProv = /*parity:open_session_and_draft*/ item.act === 'new-claude' ? 'claude' : 'antigravity';
         S.activeOpusRouteWorkload = '';
         if (S.isNewSessionMode?.()) {
           S.enterNewSessionMode(nextProv);

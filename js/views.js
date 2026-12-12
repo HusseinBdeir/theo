@@ -810,7 +810,7 @@
       parts.push(`
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${S.renderReleaseBadgeHtml(badge, lm?.icon || glyph)}
-          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          ${S.PROVIDER_ICONS[prov] ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
             <span class="ide-bg-sub">${S.esc(e?.summary || e?.branch || '')}</span>
@@ -1491,7 +1491,7 @@
       S.closeFloatingUiMenus?.();
       S.closeStatusPopovers?.();
       S.deactivateInbox?.();
-      S.enterNewSessionMode(S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
     }
     const box = S.$('composer-input');
     if (!box) return false;
@@ -3498,7 +3498,7 @@
       action: 'accountReorder',
       subAction: 'accountReorder',
       accountId,
-      provider: opts.provider || (accountId.startsWith('claude:') ? 'claude' : 'antigravity'),
+      provider: opts.provider || S.providerOfAccountId(accountId),
       direction: opts.direction || '',
       targetAccountId: opts.targetAccountId || '',
       position: opts.position || '',

@@ -1474,7 +1474,10 @@
   // A list field that names its PC on every item, as a whole copy does.
   function listFieldForDevice(key, value, devId, devName) {
     if ((key !== 'approvals' && key !== 'workspaces') || !Array.isArray(value)) return value;
-    return value.map((item) => ({
+    // The approval door: a request of a provider this app does not run is left out with its session's row, so no
+    // card is drawn for it and no answer can be sent for it as an Antigravity one.
+    const kept = key === 'approvals' ? value.filter((item) => S.keepsProviderRecord(item)) : value;
+    return kept.map((item) => ({
       ...item,
       deviceId: item.deviceId || devId,
       deviceName: item.deviceName || devName
@@ -1890,8 +1893,10 @@
           }
         : null;
 
-    let activePendingLogin =
-      primarySnap?.pendingAccountLogin?.active ? primarySnap.pendingAccountLogin : null;
+    // A sign-in waiting on a PC for a provider this app does not run is not offered here: resuming it would start
+    // an Antigravity sign-in.
+    const isOfferedLogin = (pl) => Boolean(pl?.active) && S.isDoorProvider(pl.provider);
+    let activePendingLogin = isOfferedLogin(primarySnap?.pendingAccountLogin) ? primarySnap.pendingAccountLogin : null;
     // Every host polls the same ISABI release room and dates a change by the room's own clock: keep the newest copy
     // (one that reached Cloudflare beats one that did not), and never take it from a host that is offline now (its
     // last snapshot stays here and would show an old line as current).
@@ -1965,7 +1970,7 @@
           bestReleaseQueueDevId = devId;
         }
       }
-      if (!activePendingLogin && snap?.pendingAccountLogin?.active) {
+      if (!activePendingLogin && isOfferedLogin(snap?.pendingAccountLogin)) {
         activePendingLogin = { ...snap.pendingAccountLogin, hostId: snap.pendingAccountLogin.hostId || devId };
       }
       if (snap?.mfgTopup && typeof snap.mfgTopup === 'object' && fleetDevicesMap.get(devId)?.online !== false) {
@@ -2113,7 +2118,7 @@
       }
 
       for (const a of snap.approvals || []) {
-        if (!a) continue;
+        if (!a || !S.keepsProviderRecord(a)) continue;
         const aKey = String(a.id || a.approvalId || `${devId}:${a.sessionId || ''}`);
         if (aKey && !appMap.has(aKey)) {
           appMap.set(aKey, { ...a });
@@ -2240,7 +2245,8 @@
       accountOrder: chosenAccountOrder.length ? chosenAccountOrder : S.appState?.accountOrder || [],
       summary: chosenSummary || S.appState?.summary || null,
       summaryByProvider: chosenSummaryByProv || S.appState?.summaryByProvider || null,
-      topSessions: chosenTopSessions.length ? chosenTopSessions : S.appState?.topSessions || [],
+      // The same door as the rows: a top session of a provider this app does not run is not listed.
+      topSessions: (chosenTopSessions.length ? chosenTopSessions : S.appState?.topSessions || []).filter((r) => S.keepsProviderRecord(r)),
       antigravityModelCatalog: bestModelCatalog || S.appState?.antigravityModelCatalog || null,
       claudeModelCatalog: bestClaudeCatalog || S.appState?.claudeModelCatalog || null,
       claudePermissionMode: { ...S.claudeModeState },
@@ -3420,7 +3426,7 @@
       ...(msg.pendingActiveKey !== undefined ? { pendingActiveKey: msg.pendingActiveKey } : {}),
       ...(msg.summary !== undefined ? { summary: msg.summary } : {}),
       ...(msg.summaryByProvider !== undefined ? { summaryByProvider: msg.summaryByProvider } : {}),
-      ...(Array.isArray(msg.topSessions) ? { topSessions: msg.topSessions } : {}),
+      ...(Array.isArray(msg.topSessions) ? { topSessions: msg.topSessions.filter((r) => S.keepsProviderRecord(r)) } : {}),
       ...(msg.connection !== undefined && msg.connection !== null ? { connection: msg.connection } : {})
     };
 
@@ -5213,7 +5219,7 @@
         /*parity:session_content_search*/ thread.provider === 'claude' || row?.provider === 'claude'
           ? 'claude'
           : S.liveProviderOf(thread.provider || row?.provider);
-      if (!prov) continue;
+      if (prov === S.REFUSED_PROVIDER) continue;
       if (provider !== 'all' && prov !== provider) continue;
       const devId = row?.deviceId || thread.deviceId || '';
       if (deviceId && deviceId !== 'all' && devId && devId !== deviceId) continue;
@@ -5309,12 +5315,15 @@
     for (const item of Array.isArray(rawResults) ? rawResults : []) {
       if (!item || !item.sessionId) continue;
       const row = rowsById.get(item.sessionId);
+      const hitProvider =
+        /*parity:session_content_search*/ item.provider === 'claude' || row?.provider === 'claude'
+          ? 'claude'
+          : S.liveProviderOf(item.provider || row?.provider);
+      // A hit in a session of a provider this app does not run (a PC's saved copy may hold one) is not listed.
+      if (hitProvider === S.REFUSED_PROVIDER) continue;
       const merged = {
         ...item,
-        provider:
-          /*parity:session_content_search*/ item.provider === 'claude' || row?.provider === 'claude'
-            ? 'claude'
-            : S.liveProviderOf(item.provider || row?.provider),
+        provider: hitProvider,
         title: row?.title || item.title || item.fallbackTitle || item.sessionId.slice(0, 8),
         folder: row?.folder || item.folder || '',
         branch: row?.branch || item.branch || '',
@@ -6308,29 +6317,10 @@
     return out;
   }
 
-  // The refusal for a command that names a provider this app does not run (Codex until its phases land, or a name
-  // THEO does not know), else null. None, or the list filter 'all', names no provider. The shape is the PC's own
-  // "do not retry" answer, so the command is neither sent, queued nor put in the outbox.
-  function commandProviderRefusal(cmdObj) {
-    const raw = cmdObj ? cmdObj.provider : '';
-    if (raw === 'all' || S.isDoorProvider(raw)) return null;
-    // Another spelling of a provider this app runs ('Claude', 'agy') is refused as unknown: the PC compares with the
-    // exact words.
-    const name = S.knownProvider(raw);
-    const known = name && !S.LIVE_PROVIDERS.includes(name) ? name : '';
-    return {
-      ok: false,
-      noRetry: true,
-      blocked: known ? 'provider-not-live' : 'provider-unknown',
-      provider: known,
-      error: known
-        ? `${known.charAt(0).toUpperCase()}${known.slice(1)} is not set up in THEO yet.`
-        : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
-    };
-  }
-
   async function dispatchRemoteCommand(cmdObj) {
-    const providerRefused = commandProviderRefusal(cmdObj);
+    // The command door (js/models.js commandProviderRefusal): a command that names a provider this app does not run
+    // is answered "do not retry" here; it is neither sent, queued nor put in the outbox.
+    const providerRefused = S.commandProviderRefusal(cmdObj);
     if (providerRefused) return providerRefused;
     refreshCloudConfig();
     const targetThreadId =
@@ -8491,6 +8481,12 @@
   }
 
   async function startAccountSignIn(provider, label, host) {
+    // The sign-in door: nothing is started for a provider this app does not run (never Antigravity's sign-in).
+    const providerRefused = S.commandProviderRefusal({ provider });
+    if (providerRefused) {
+      S.showToast?.(providerRefused.error);
+      return;
+    }
     stopAccountSignInPolling();
     acctSignIn = {
       provider: S.liveProviderOf(provider),

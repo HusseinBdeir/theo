@@ -396,6 +396,9 @@
   prefs.newDraftTabProv = /*parity:open_session_and_draft*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
     ? prefs.newDraftTabProv
     : '';
+  // A composer mode this app does not know (a newer app may save one for another provider) is a reply: it is
+  // never read as a new Antigravity session.
+  if (!['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) prefs.composerMode = 'reply';
   prefs.newDraftTabClosed = prefs.newDraftTabClosed === true;
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
@@ -988,6 +991,9 @@
       : null;
   // A saved copy may hold a row of a provider this app does not run (written by a newer app): left out at boot.
   if (appState && Array.isArray(appState.rows)) appState.rows = appState.rows.filter((r) => S.keepsProviderRecord(r));
+  if (appState && Array.isArray(appState.approvals)) appState.approvals = appState.approvals.filter((a) => S.keepsProviderRecord(a));
+  if (appState && Array.isArray(appState.topSessions)) appState.topSessions = appState.topSessions.filter((r) => S.keepsProviderRecord(r));
+  if (appState?.pendingAccountLogin && !S.isDoorProvider(appState.pendingAccountLogin.provider)) appState.pendingAccountLogin = null;
   let threadsCache =
     cachedStore.threads && typeof cachedStore.threads === 'object' && !Array.isArray(cachedStore.threads)
       ? cachedStore.threads
@@ -6268,7 +6274,7 @@
         }
         if (act === 'new-in-group') {
           S.enterNewSessionMode(
-            S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude',
+            /*parity:open_session_and_draft*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude',
             { groupId: gId }
           );
           return;
@@ -7113,7 +7119,7 @@
         } else if (act === 'open-memory-vault') {
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'new-agy' || act === 'new-claude') {
-          S.enterNewSessionMode(act === 'new-claude' ? 'claude' : 'antigravity');
+          S.enterNewSessionMode(/*parity:open_session_and_draft*/ act === 'new-claude' ? 'claude' : 'antigravity');
         } else if (act === 'recommend') {
           switchTab('chat');
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
@@ -7290,7 +7296,7 @@
         await S.reorderPulseQuotaCard(srcId, {
           targetAccountId: targetId,
           position,
-          provider: srcId.startsWith('claude:') ? 'claude' : 'antigravity'
+          provider: S.providerOfAccountId(srcId)
         });
         S.renderIdeSidebar();
       });
@@ -7687,7 +7693,7 @@
         return;
       }
       if (isNewDraft) {
-        const prov = prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+        const prov = /*parity:open_session_and_draft*/ prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
         const newTabRes = await S.dispatchRemoteCommand({
           type: 'sessionAction',
           action: 'openNew',
@@ -8418,7 +8424,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.58.3', { updateViaCache: 'none' })
+        .register('sw.js?v=155.58.4', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8862,7 +8868,7 @@
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
           // Check #114: the real command door and the provider reader.
-          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v),
+          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),

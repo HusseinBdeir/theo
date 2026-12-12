@@ -1483,7 +1483,7 @@
       parts.push(`
         <div class="ide-bg-row ide-rl-row ${m.cls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${renderReleaseBadgeHtml(m.label, m.icon)}
-          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          ${S.PROVIDER_ICONS[prov] ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e.label || e.app || '')}</span>
             <span class="ide-bg-sub">${S.esc(sub)}</span>
@@ -5392,7 +5392,7 @@
       return `
         <div class="ide-bg-row ide-rl-row ${cls}${toneCls}" data-dp-key="rl:${S.esc(e.id || e.label || '')}"${openAttrs} data-micro-tip="${S.esc(tip)}">
           ${renderReleaseBadgeHtml(badge, lm?.icon || glyph)}
-          ${prov ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
+          ${S.PROVIDER_ICONS[prov] ? `<span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span>` : ''}
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e.label || e.id)}</span>
             <span class="ide-bg-sub">${S.esc(e.summary || e.branch || '')}</span>

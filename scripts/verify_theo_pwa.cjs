@@ -10,6 +10,18 @@ const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+// The app's own provider rule (js/models.js, PROVIDERS down to S.commandProviderRefusal), put on the stand-in `S` of
+// a static check that runs a slice of the app's code outside a page. The real code runs, never a copy of it.
+function installProviderRule(standInS) {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'js', 'models.js'), 'utf8');
+  const from = src.indexOf('  const PROVIDERS = Object.freeze(');
+  const endMark = '  S.commandProviderRefusal = commandProviderRefusal;';
+  const to = src.indexOf(endMark);
+  if (!(from > 0 && to > from)) throw new Error('js/models.js: the provider rule was not found');
+  require('vm').runInNewContext(src.slice(from, to + endMark.length), { S: standInS }, { filename: 'models-provider-rule.js' });
+  return standInS;
+}
+
 // Check numbers (owner 2026-12-10: "reserve the version number and test number when bumping, so parallel sessions
 // can't take the same one"). Each check prints one `[PASS] Adversarial #<number>:` line under a number no other check
 // uses (#16b is a part of #16). A session takes its number from `python memory/Admin/pwa-version.py check-number theo`,
@@ -1464,6 +1476,7 @@ async function main() {
       }
     };
     attBox.S = attBox;
+    installProviderRule(attBox);
     vm.runInNewContext(attSlice, attBox, { filename: 'app-attachment-extract.js' });
     const attApi = attBox.__attApi;
 
@@ -27575,6 +27588,7 @@ async function main() {
         clearTimeout,
         AbortController
       };
+      installProviderRule(vmBox67.S);
       vm.runInNewContext(`${tpText.slice(dStart, dEnd)}\nthis.__dispatch67 = dispatchRemoteCommand;`, vmBox67);
       const vmErrRes = await vmBox67.__dispatch67({
         type: 'send',
@@ -27657,6 +27671,7 @@ async function main() {
         Promise,
         setTimeout
       };
+      installProviderRule(deltaBox67.S);
       vm.runInNewContext(`${tpText.slice(hStart, hEnd)}\nthis.__handleDelta67 = handleStreamDelta;`, deltaBox67);
       deltaBox67.__handleDelta67({
         type: 'stream_delta',
@@ -35725,6 +35740,7 @@ async function main() {
         Number,
         String
       };
+      installProviderRule(box85.S);
       vm.runInNewContext(
         `${tpText85.slice(rStart, rEnd)}\nthis.__refresh85 = refreshRowlessOpenThreads; this.__maybe85 = maybeFetchRowlessOpenThread;`,
         box85
@@ -35883,6 +35899,7 @@ async function main() {
         Boolean,
         Math
       };
+      installProviderRule(box86.S);
       vm.runInNewContext(`${tpText86.slice(hStart86, hEnd86)}\n${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;\nthis.__quiet86 = () => lastLiveThreadCopyAtById.clear();`, box86);
       const q86 = { id: 'u1', role: 'user', text: 'is it live', createdAt: '2026-12-09T15:00:00.000Z' };
       const final86 = { id: 'a1', role: 'assistant', text: 'Yes. The release is live and its checks passed.', createdAt: '2026-12-09T15:01:00.000Z' };

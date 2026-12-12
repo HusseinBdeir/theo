@@ -14,7 +14,6 @@ const path = require('path');
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, repoRoot }) {
     const prevState114 = srv.mockStatePayload;
-    const prevLog114 = srv.mockRequestLog;
     const now114 = Date.now();
     const row114 = (id, provider, title) => ({
       id,
@@ -40,14 +39,22 @@ module.exports = {
       ok: true,
       groups: [],
       rows: rows114,
-      approvals: [],
+      // A request and a waiting sign-in ride the same snapshot as the rows: both pass the same door.
+      approvals: [
+        { id: 'a114-codex', approvalId: 'a114-codex', sessionId: 'p114-codex', provider: 'codex', toolName: 'Bash', command: 'echo codex-114', title: 'Codex wants to run a command' },
+        { id: 'a114-bogus', approvalId: 'a114-bogus', sessionId: 'p114-bogus', provider: 'gemini-cli', toolName: 'Bash', command: 'echo bogus-114', title: 'Nobody knows this one' },
+        { id: 'a114-claude', approvalId: 'a114-claude', sessionId: 'p114-claude', provider: 'claude', toolName: 'Bash', command: 'echo claude-114', title: 'Claude wants to run a command' }
+      ],
+      pendingAccountLogin: { active: true, provider: 'codex', label: 'Codex sign-in', startedAt: now114, hostId: 'pc-114' },
+      topSessions: [
+        { id: 'p114-codex', provider: 'codex', title: 'A Codex session from a newer PC', tokens: 9000 },
+        { id: 'p114-claude', provider: 'claude', title: 'A Claude session', tokens: 8000 }
+      ],
       providers: {
         antigravity: { signedIn: true, account: { email: 'test@example.com' }, models: ['Gemini 3.1 Pro (High)'] },
         claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
       }
     };
-    const apiHits114 = [];
-    srv.mockRequestLog = (p) => apiHits114.push(p);
     const waitCond114 = async (expr, label, timeoutMs = 6000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
@@ -61,6 +68,15 @@ module.exports = {
       return {
         ids: rows.map((r) => r.id).sort(),
         providers: Object.fromEntries(rows.map((r) => [r.id, r.provider === undefined ? null : r.provider])),
+        approvals: (window.__theoTestWs.getState()?.approvals || []).map((a) => a.id).sort(),
+        pendingLogin: window.__theoTestWs.getState()?.pendingAccountLogin || null,
+        top: (window.__theoTestWs.getState()?.topSessions || []).map((r) => r.id).sort(),
+        composerMode: window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode,
+        approvalEls: Array.from(document.querySelectorAll('[data-app-id], [data-inbox-approval], [data-approval-id]'))
+          .map((el) => el.getAttribute('data-app-id') || el.getAttribute('data-inbox-approval') || el.getAttribute('data-approval-id'))
+          .filter((id) => /a114-/.test(id || ''))
+          .filter((id, i, a) => a.indexOf(id) === i)
+          .sort(),
         drawn: Array.from(document.querySelectorAll('[data-session-id], [data-thread-id], [data-id]'))
           .map((el) => el.getAttribute('data-session-id') || el.getAttribute('data-thread-id') || el.getAttribute('data-id'))
           .filter((id) => /^p114-/.test(id || ''))
@@ -78,7 +94,7 @@ module.exports = {
       // before the first frame from a PC arrives.
       await evalJs(`((snap) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
-        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', theme: 'dark', themeUserSet: true }));
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', theme: 'dark', themeUserSet: true, composerMode: 'new-codex' }));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
         return true;
       })(${JSON.stringify(srv.mockStatePayload)})`);
@@ -86,6 +102,16 @@ module.exports = {
       await waitCond114(`Boolean(window.__theoTestWs && window.__theoTestWs.getState && window.__theoTestWs.getState())`, 'boot state');
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; return true; })()`);
       const boot114 = await evalJs(listed114);
+      assert.deepStrictEqual(
+        [boot114.top, boot114.composerMode],
+        [['p114-claude'], 'reply'],
+        `#114 the saved copy's Codex top session is left out, and a saved composer mode for another provider is a reply, never a new Antigravity session: ${JSON.stringify([boot114.top, boot114.composerMode])}`
+      );
+      assert.deepStrictEqual(
+        [boot114.approvals, boot114.pendingLogin],
+        [['a114-claude'], null],
+        `#114 the saved copy's Codex and unknown requests and its Codex sign-in are left out at boot: ${JSON.stringify([boot114.approvals, boot114.pendingLogin])}`
+      );
       assert.deepStrictEqual(
         boot114.ids,
         ['p114-agy', 'p114-claude', 'p114-legacy'],
@@ -100,17 +126,21 @@ module.exports = {
         ['antigravity', 'antigravity'],
         ['claude', 'claude'],
         ['antigravity', 'antigravity'],
-        ['', 'codex'],
-        ['', 'codex'],
-        ['', ''],
-        ['', ''],
+        ['unknown', 'codex'],
+        ['unknown', 'codex'],
+        ['unknown', ''],
+        ['unknown', ''],
         ['antigravity', ''],
         ['antigravity', ''],
         ['antigravity', ''],
-        ['', ''],
-        ['', ''],
-        ['', '']
+        ['unknown', ''],
+        ['unknown', ''],
+        ['unknown', '']
       ];
+      // What it answers for a refused name is refused again when read again, and by the doors: never '' (which
+      // reads as no provider, so Antigravity, one step later).
+      const again114 = await evalJs(`(() => { const w = window.__theoTestWs; const r = w.liveProviderOf('codex'); return [r, w.liveProviderOf(r), w.liveProviderOf(r || ''), Boolean(r)]; })()`);
+      assert.deepStrictEqual(again114, ['unknown', 'unknown', 'unknown', true], `#114 a refused name stays refused when read again: ${JSON.stringify(again114)}`);
       assert.deepStrictEqual(page114, want114, `#114 the provider reader: ${JSON.stringify(page114)}`);
       const hubCap114 = path.resolve(repoRoot, '..', 'theo-hub', 'compat', 'provider-capabilities.cjs');
       if (fs.existsSync(hubCap114)) {
@@ -149,10 +179,42 @@ module.exports = {
         '#114 neither title shows anywhere on the page'
       );
       assert.ok(/A session from before providers were named/.test(live114.text), '#114 a row with no provider is still listed');
+      // The requests and the waiting sign-in of those providers: not in the state, no card or button anywhere, and
+      // nothing offered as an Antigravity approval or sign-in. Claude's own request is still there.
+      assert.deepStrictEqual(live114.approvals, ['a114-claude'], `#114 only the live provider's request is kept: ${JSON.stringify(live114.approvals)}`);
+      assert.strictEqual(live114.pendingLogin, null, `#114 a Codex sign-in waiting on a PC is not offered: ${JSON.stringify(live114.pendingLogin)}`);
+      assert.deepStrictEqual(live114.top, ['p114-claude'], `#114 a PC's Codex top session is left out: ${JSON.stringify(live114.top)}`);
+      assert.ok(
+        !live114.approvalEls.some((id) => /a114-(codex|bogus)/.test(id)),
+        `#114 no card or button for a refused provider's request: ${JSON.stringify(live114.approvalEls)}`
+      );
+      assert.ok(!/codex-114|bogus-114|Codex wants to run|Nobody knows this one|Codex sign-in/.test(live114.text), '#114 none of their words show anywhere');
+      // From here every command that gets past the door is caught at the app's own send point (the stand-in the
+      // suite gives a headless page instead of a PC), so "nothing was sent" and "it was sent" are both seen.
+      await evalJs(`(() => {
+        window.__sent114 = [];
+        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => { window.__sent114.push({ type: cmd.type, provider: cmd.provider === undefined ? null : cmd.provider, subAction: cmd.subAction || '' }); return { ok: true, mode: 'quarantined' }; };
+        return true;
+      })()`);
+      const sentNow114 = async () => {
+        await new Promise((r) => setTimeout(r, 250));
+        return evalJs(`(() => { const s = window.__sent114.slice(); window.__sent114.length = 0; return s; })()`);
+      };
+      // A sign-in for such a provider starts nothing, whoever asks for it.
+      const signInTry114 = await evalJs(`(async () => {
+        const w = window.__theoTestWs;
+        await w.startAccountSignIn('codex', 'x', { id: 'pc-114', name: 'PC' });
+        await w.startAccountSignIn('gemini-cli', 'x', { id: 'pc-114', name: 'PC' });
+        await w.startAccountSignIn('unknown', 'x', { id: 'pc-114', name: 'PC' });
+        await new Promise((r) => setTimeout(r, 150));
+        const modal = document.getElementById('acct-signin-modal');
+        return { modalShown: Boolean(modal && modal.hidden === false) };
+      })()`);
+      assert.strictEqual(signInTry114.modalShown, false, '#114 no sign-in sheet opens for a provider the app does not run');
+      assert.deepStrictEqual(await sentNow114(), [], '#114 no sign-in step was sent to the PC');
 
       // 3. The command door: a command that names Codex, or a provider nobody knows, is answered "do not retry" by the
       // app itself; nothing reaches a PC, the cloud queue or the outbox. A command for a live provider still goes.
-      apiHits114.length = 0;
       const outboxBefore114 = await evalJs(`JSON.stringify(Object.keys(localStorage).filter((k) => /outbox/i.test(k)).map((k) => [k, (localStorage.getItem(k) || '').length]))`);
       const sent114 = await evalJs(`(async () => {
         const d = window.__theoTestWs.dispatchRemoteCommand;
@@ -176,30 +238,56 @@ module.exports = {
       assert.strictEqual(sent114.spelled.blocked, 'provider-unknown', JSON.stringify(sent114.spelled));
       assert.strictEqual(sent114.codexAction.blocked, 'provider-not-live', JSON.stringify(sent114.codexAction));
       assert.ok(/does not know the provider "gemini-cli"/.test(sent114.bogus.error), sent114.bogus.error);
-      await new Promise((r) => setTimeout(r, 200));
-      const cmdHits114 = apiHits114.filter((p) => /\/api\/(command|rpc|send|queue)/.test(p));
-      assert.deepStrictEqual(cmdHits114, [], `#114 nothing was sent to the PC: ${JSON.stringify(apiHits114)}`);
+      assert.deepStrictEqual(await sentNow114(), [], '#114 nothing was sent to the PC');
       const outboxAfter114 = await evalJs(`JSON.stringify(Object.keys(localStorage).filter((k) => /outbox/i.test(k)).map((k) => [k, (localStorage.getItem(k) || '').length]))`);
       assert.strictEqual(outboxAfter114, outboxBefore114, '#114 nothing was put in the outbox');
-      // The list filter 'all' and a command with no provider name are not refused by the door.
-      const passes114 = await evalJs(`(() => {
-        const src = String(window.__theoTestWs.dispatchRemoteCommand);
-        return typeof window.__theoTestWs.dispatchRemoteCommand === 'function' && src.length > 0;
+      // The list filter 'all', a command with no provider name and a live provider are not refused by the door: each
+      // goes on to the PC, named as it was.
+      const passes114 = await evalJs(`(async () => {
+        const d = window.__theoTestWs.dispatchRemoteCommand;
+        const out = [];
+        for (const cmd of [
+          { type: 'requestThread', provider: 'all', threadId: 'p114-claude' },
+          { type: 'requestThread', threadId: 'p114-legacy' },
+          { type: 'requestThread', provider: '', threadId: 'p114-legacy' },
+          { type: 'requestThread', provider: 'claude', threadId: 'p114-claude' },
+          { type: 'requestThread', provider: 'antigravity', threadId: 'p114-agy' }
+        ]) {
+          const res = await d(cmd).catch((e) => ({ threw: String(e && e.message || e) }));
+          out.push(String((res && res.blocked) || ''));
+        }
+        return out;
       })()`);
-      assert.strictEqual(passes114, true);
+      assert.ok(
+        passes114.length === 5 && passes114.every((b) => !/^provider-/.test(b)),
+        `#114 'all', no provider and the live providers pass the door: ${JSON.stringify(passes114)}`
+      );
+      const went114 = await sentNow114();
+      assert.deepStrictEqual(
+        went114.map((c) => [c.type, c.provider]),
+        [
+          ['requestThread', 'all'],
+          ['requestThread', null],
+          ['requestThread', ''],
+          ['requestThread', 'claude'],
+          ['requestThread', 'antigravity']
+        ],
+        `#114 all five commands reached the PC: ${JSON.stringify(went114)}`
+      );
 
       console.log(
         '[PASS] Adversarial #114: a provider THEO does not run is refused, never shown or sent as Antigravity ' +
           '(Codex is known and not live, any other name is unknown; the saved copy at boot and a PC snapshot leave ' +
-          'their rows out of the state and the page while a row with no provider stays an Antigravity row; a command ' +
+          'their rows, requests and waiting sign-in out of the state and the page while a row with no provider stays an Antigravity row; a command ' +
           'naming one is answered do-not-retry by the app with nothing sent, queued or put in the outbox; the reader ' +
           'answers as the PC rule does)'
       );
     } finally {
       srv.mockStatePayload = prevState114;
-      srv.mockRequestLog = prevLog114;
       await evalJs(`(() => {
         try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+        delete window.__THEO_TEST_QUARANTINE_RES;
+        delete window.__sent114;
         localStorage.removeItem('theo_remote_prefs_v1');
         localStorage.removeItem('theo_remote_cache_v3');
         return true;

@@ -37,12 +37,16 @@
   function knownProvider(value) {
     return (typeof value === 'string' && PROVIDER_NAME_OF.get(value.trim().toLowerCase())) || '';
   }
+  // What liveProviderOf answers for a name this app does not run. A word, not '': an empty value means "no
+  // provider named" (Antigravity) wherever it is read again or falls to an `||`, so a refused name kept as ''
+  // would come back as Antigravity one step later. This word is refused again by every reader and every door.
+  const REFUSED_PROVIDER = 'unknown';
   // 'antigravity' | 'claude' for a provider this app runs (no value: Antigravity, as before providers were named),
-  // else '' (Codex for now, or a name THEO does not know). Never Antigravity by default.
+  // else REFUSED_PROVIDER (Codex for now, or a name THEO does not know). Never Antigravity by default.
   function liveProviderOf(value) {
     if (!value) return 'antigravity';
     const name = knownProvider(value);
-    return name && LIVE_PROVIDERS.includes(name) ? name : '';
+    return name && LIVE_PROVIDERS.includes(name) ? name : REFUSED_PROVIDER;
   }
   // True for a provider name a door lets through: none at all, or one this app runs written as THEO writes it
   // ('claude', 'antigravity'). The code behind a door compares with those exact words, so 'Claude' or 'agy' let
@@ -51,17 +55,47 @@
   function isDoorProvider(value) {
     return !value || (typeof value === 'string' && LIVE_PROVIDERS.includes(value));
   }
-  // True for a session row, account or other record of a provider this app runs; one that fails is left out where
-  // it comes in (a PC's snapshot, a saved copy), never drawn as another provider's.
+  // True for a session row, approval, pending sign-in or other record of a provider this app runs; one that fails
+  // is left out where it comes in (a PC's snapshot, a saved copy), never drawn as another provider's.
   function keepsProviderRecord(record) {
     return Boolean(record) && typeof record === 'object' && isDoorProvider(record.provider);
   }
   S.PROVIDERS = PROVIDERS;
   S.LIVE_PROVIDERS = LIVE_PROVIDERS;
   S.knownProvider = knownProvider;
+  // The refusal for a command that names a provider this app does not run (Codex until its phases land, or a name
+  // THEO does not know), else null. None, or the list filter 'all', names no provider. The shape is the PC's own
+  // "do not retry" answer (theo-hub remote.js commandProviderRefusal).
+  function commandProviderRefusal(cmdObj) {
+    const raw = cmdObj ? cmdObj.provider : '';
+    if (raw === 'all' || isDoorProvider(raw)) return null;
+    // Another spelling of a provider this app runs ('Claude', 'agy') is refused as unknown: the PC compares with the
+    // exact words.
+    const name = knownProvider(raw);
+    const known = name && !LIVE_PROVIDERS.includes(name) ? name : '';
+    return {
+      ok: false,
+      noRetry: true,
+      blocked: known ? 'provider-not-live' : 'provider-unknown',
+      provider: known,
+      error: known
+        ? `${known.charAt(0).toUpperCase()}${known.slice(1)} is not set up in THEO yet.`
+        : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
+    };
+  }
+  // The provider an account id names ('claude:<email>', 'antigravity:<email>'): the part before the colon, read
+  // by the same rule; an id with no such part is an Antigravity one, as it was before providers were named.
+  function providerOfAccountId(accountId) {
+    const id = String(accountId || '');
+    const at = id.indexOf(':');
+    return at > 0 ? liveProviderOf(id.slice(0, at)) : 'antigravity';
+  }
+  S.providerOfAccountId = providerOfAccountId;
+  S.REFUSED_PROVIDER = REFUSED_PROVIDER;
   S.liveProviderOf = liveProviderOf;
   S.isDoorProvider = isDoorProvider;
   S.keepsProviderRecord = keepsProviderRecord;
+  S.commandProviderRefusal = commandProviderRefusal;
 
   const MODEL_CATALOG = {
     antigravity: [
@@ -1296,7 +1330,7 @@
       ? (S.appState?.rows || []).find((r) => r && r.id === lookupTid)
       : null;
     const cleanProv =
-      S.liveProviderOf((provider || (isNewDraft ? (S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
+      S.liveProviderOf((provider || (isNewDraft ? (/*parity:open_session_and_draft*/ S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const draftPrevModelId =
@@ -2349,7 +2383,7 @@
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
       const provKey = isNewDraft
-        ? S.prefs?.composerMode === 'new-claude'
+        ? /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
         : activeRow?.provider || lastPickerRenderMeta?.provKey || 'antigravity';
@@ -3521,7 +3555,7 @@
     const currentProvider =
       options.currentProvider ||
       (isNewDraft
-        ? S.prefs?.composerMode === 'new-claude'
+        ? /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
         : /*parity:model_recommendation*/ S.liveProviderOf(activeRow?.provider));
@@ -4301,13 +4335,13 @@
     } else if (effClRem < MIN_OPUS_HEADROOM && effAgyRem >= MIN_OPUS_HEADROOM) {
       provider = 'antigravity';
     } else if (effAgyRem < MIN_OPUS_HEADROOM && effClRem < MIN_OPUS_HEADROOM) {
-      provider = effClRem > effAgyRem ? 'claude' : 'antigravity';
+      provider = /*parity:model_recommendation*/ effClRem > effAgyRem ? 'claude' : 'antigravity';
     } else if (spec.id === 'propagate') {
-      provider = effClRem >= 15 && effAgyRem - effClRem < 35 ? 'claude' : 'antigravity';
+      provider = /*parity:model_recommendation*/ effClRem >= 15 && effAgyRem - effClRem < 35 ? 'claude' : 'antigravity';
     } else if (spec.id === 'prose') {
-      provider = effAgyRem >= effClRem ? 'antigravity' : 'claude';
+      provider = /*parity:model_recommendation*/ effAgyRem >= effClRem ? 'antigravity' : 'claude';
     } else {
-      provider = effAgyRem >= 15 || effAgyRem >= effClRem - 15 ? 'antigravity' : 'claude';
+      provider = /*parity:model_recommendation*/ effAgyRem >= 15 || effAgyRem >= effClRem - 15 ? 'antigravity' : 'claude';
     }
 
     const winner = /*parity:model_recommendation*/ provider === 'claude' ? bestCl : bestAgy;
