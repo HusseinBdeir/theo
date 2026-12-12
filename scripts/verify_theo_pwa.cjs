@@ -35856,10 +35856,20 @@ async function main() {
         '#86 a pushed answer is fresh but has no request time'
       );
       assert.ok(/mergeRemoteThreads\(store\.threads\);/.test(tpText86), '#86 the cloud copy is never fresh');
+      // The merge also reads the newest-copy helpers kept near the top of transport.js (check #109).
+      const hStart86 = tpText86.indexOf('  const LIVE_COPY_HOLD_MS = ');
+      const hEnd86 = tpText86.indexOf('  // (Check #86 runs the helpers above, with mergeRemoteThreads, outside the page.)', hStart86);
+      assert.ok(hStart86 !== -1 && hEnd86 > hStart86, '#86 newest-copy helpers found in transport.js');
 
       let now86 = 50_000_000;
       const box86 = {
-        S: { threadsCache: {} },
+        S: {
+          threadsCache: {},
+          setBoundedMap: (map, key, val) => {
+            map.delete(key);
+            map.set(key, val);
+          }
+        },
         liveStreamsByThreadId: new Map(),
         pendingThreadRequests: new Map(),
         Date: { now: () => now86, parse: (s) => Date.parse(s) },
@@ -35870,7 +35880,7 @@ async function main() {
         Boolean,
         Math
       };
-      vm.runInNewContext(`${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;`, box86);
+      vm.runInNewContext(`${tpText86.slice(hStart86, hEnd86)}\n${tpText86.slice(mStart, mEnd)}\nthis.__merge86 = mergeRemoteThreads;`, box86);
       const q86 = { id: 'u1', role: 'user', text: 'is it live', createdAt: '2026-12-09T15:00:00.000Z' };
       const final86 = { id: 'a1', role: 'assistant', text: 'Yes. The release is live and its checks passed.', createdAt: '2026-12-09T15:01:00.000Z' };
       const partial86 = () => ({ id: 'stream-run-86', role: 'assistant', text: 'Yes. The release is live', isStreaming: true, createdAt: '2026-12-09T15:00:30.000Z' });
