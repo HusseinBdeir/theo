@@ -5887,36 +5887,8 @@
           S.renderIdePendingLoginBanner();
           showToast('Cancelled pending sign-in');
         } else if (pAct === 'resume') {
-          const host = S.resolveLiveAccountHostForAdd();
-          if (S.acctSignIn) {
-            const modal = $('acct-signin-modal');
-            if (modal) modal.hidden = false;
-            S.renderAccountSignInModal();
-          } else if (host && pl) {
-            S.acctSignIn = {
-              provider: S.accountProviderOf(pl.provider),
-              label: String(pl.label || ''),
-              hostId: host.id,
-              hostName: host.name || 'the PC',
-              phase: 'pending',
-              progress: { pending: { ...pl } },
-              error: '',
-              note: '',
-              linkLost: false,
-              pollTimer: null
-            };
-            const modal = $('acct-signin-modal');
-            if (modal) {
-              const wasHidden = modal.hidden;
-              modal.hidden = false;
-              if (wasHidden) pushUiHistoryState('acct-signin-modal');
-            }
-            S.renderAccountSignInModal();
-            S.acctSignIn.pollTimer = setInterval(() => S.pollAccountSignIn(S.acctSignIn), 2000);
-            S.pollAccountSignIn(S.acctSignIn);
-          } else {
-            S.openAddAccountTray(pl?.provider || '', { preferModal: true });
-          }
+          // Followed on the PC it waits on (pl.hostId), never another PC (transport.js resumeAccountSignIn).
+          S.resumeAccountSignIn(pl);
         }
         return;
       }

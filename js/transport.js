@@ -8477,6 +8477,34 @@
     return /^https:\/\/[^\s"'<>]+$/i.test(String(url || ''));
   }
 
+  // The page a device code is typed into (Codex: OpenAI's own). The PC checks it too; this is the second line: plain
+  // https, no user or password, a host of openai.com or chatgpt.com or one under them. Anything else is no link.
+  function isDeviceCodeLink(url) {
+    if (!isSafeHttpsLink(url)) return false;
+    try {
+      const u = new URL(String(url));
+      if (u.protocol !== 'https:' || u.username || u.password) return false;
+      const h = u.hostname.toLowerCase();
+      return h === 'openai.com' || h.endsWith('.openai.com') || h === 'chatgpt.com' || h.endsWith('.chatgpt.com');
+    } catch {
+      return false;
+    }
+  }
+
+  // A sign-in the PC reports for another provider (another sheet or another phone started one there) is never drawn
+  // under this sheet's title: the sheet ends, and closing it cancels nothing on the PC. True when it ended.
+  function endIfAnotherSignIn(session) {
+    const p = session?.progress?.pending;
+    if (!session || session.phase !== 'pending' || !p || !p.provider || p.provider === session.provider) return false;
+    if (session.pollTimer) {
+      clearInterval(session.pollTimer);
+      session.pollTimer = null;
+    }
+    session.phase = 'failed';
+    session.error = 'Another sign-in started on that PC.';
+    return true;
+  }
+
   function accountSignInProviderName(provider) {
     return S.providerLabel(provider) || 'THEO';
   }
@@ -8509,6 +8537,16 @@
     if (reply.progress && typeof reply.progress === 'object') {
       acctSignIn.progress = reply.progress;
     }
+    endIfAnotherSignIn(acctSignIn);
+  }
+
+  // Why a PC cannot start this sign-in (a provider not every build adds, Codex, on a PC whose state does not list it:
+  // an older PC would start an Antigravity sign-in), else ''. Every start passes here: the add form, Start again, a
+  // resumed sign-in.
+  function signInHostRefusal(provider, host) {
+    if (!host || !host.id) return 'A PC has to be online to add an account. Nothing was sent.';
+    if (S.LIVE_PROVIDERS.includes(provider) || S.hostOffersAccountProvider?.(host, provider)) return '';
+    return `${host.name || host.id} cannot add a ${S.providerLabel(provider) || 'new'} account yet. Nothing was sent.`;
   }
 
   async function startAccountSignIn(provider, label, host) {
@@ -8517,6 +8555,11 @@
     const providerRefused = S.commandProviderRefusal({ type: 'sessionAction', action: 'accountAdd', subAction: 'accountAdd', provider });
     if (providerRefused) {
       S.showToast?.(providerRefused.error);
+      return;
+    }
+    const hostRefused = signInHostRefusal(S.accountProviderOf(provider), host);
+    if (hostRefused) {
+      S.showToast?.(hostRefused);
       return;
     }
     stopAccountSignInPolling();
@@ -8574,6 +8617,64 @@
     session.phase = 'pending';
     applyAccountSignInReply(reply);
     renderAccountSignInModal();
+    if (session.phase !== 'pending') return;
+    session.pollTimer = setInterval(() => pollAccountSignIn(session), 2000);
+    pollAccountSignIn(session);
+  }
+
+  // The pending-login banner's Open Sign-In follows the sign-in on the PC it waits on (pl.hostId), never another PC:
+  // another PC's status reads "ended", and its Start again would start the sign-in there. That PC offline: say so and
+  // ask nothing of any PC. A sign-in that names no PC (an older build): the PC accounts are added on, as before.
+  function resumeAccountSignIn(pl) {
+    if (acctSignIn) {
+      const modal = S.$('acct-signin-modal');
+      if (modal) modal.hidden = false;
+      renderAccountSignInModal();
+      return;
+    }
+    if (!pl) {
+      S.openAddAccountTray?.('', { preferModal: true });
+      return;
+    }
+    const provider = S.accountProviderOf(pl.provider);
+    const hostId = String(pl.hostId || '').trim();
+    const fleet = getUnifiedFleetDevices();
+    const host = hostId
+      ? fleet.find((d) => d && d.id === hostId && d.online) || null
+      : S.resolveLiveAccountHostForAdd?.() || null;
+    if (!host && hostId) {
+      const named = fleet.find((d) => d && d.id === hostId);
+      S.showToast(
+        `${named?.name || pl.hostName || 'The PC this sign-in waits on'} is offline, so its sign-in cannot be followed from here. Nothing was asked of another PC.`
+      );
+      return;
+    }
+    const hostRefused = signInHostRefusal(provider, host);
+    if (hostRefused) {
+      S.showToast(hostRefused);
+      return;
+    }
+    acctSignIn = {
+      provider,
+      label: String(pl.label || ''),
+      hostId: host.id,
+      hostName: host.name || 'the PC',
+      phase: 'pending',
+      progress: { pending: { ...pl } },
+      error: '',
+      note: '',
+      linkLost: false,
+      pollTimer: null
+    };
+    const modal = S.$('acct-signin-modal');
+    if (modal) {
+      const wasHidden = modal.hidden;
+      modal.hidden = false;
+      if (wasHidden) S.pushUiHistoryState('acct-signin-modal');
+    }
+    renderAccountSignInModal();
+    const session = acctSignIn;
+    if (session.phase !== 'pending') return;
     session.pollTimer = setInterval(() => pollAccountSignIn(session), 2000);
     pollAccountSignIn(session);
   }
@@ -8604,8 +8705,12 @@
           setTimeout(() => syncData(), 400);
           return;
         }
+        // Another provider's success on that PC is not this sign-in's (both times are the PC's own clock).
+        const fail = progress.lastFailure;
+        const win = progress.lastSuccess;
+        const otherWin = Boolean(win && win.provider && win.provider !== session.provider && (!fail || Number(win.at || 0) >= Number(fail.at || 0)));
         session.phase = 'failed';
-        session.error = String(progress.lastFailure?.message || 'The sign-in ended before it finished.');
+        session.error = otherWin ? 'Another sign-in finished on that PC.' : String(fail?.message || 'The sign-in ended before it finished.');
       }
       // Do not redraw under the user's fingers while the code is being typed.
       const codeInput = S.$('acct-signin-code');
@@ -8653,6 +8758,7 @@
       body.innerHTML = '';
       return;
     }
+    endIfAnotherSignIn(s);
     const provName = accountSignInProviderName(s.provider);
     const host = S.esc(s.hostName);
     if (title) title.textContent = `Add a ${provName} account on ${s.hostName}`;
@@ -8687,6 +8793,7 @@
     // runs out after about 15 minutes; the PC then ends the sign-in and its words come back as the failure.
     if (pending.deviceCode) {
       const userCode = String(pending.userCode || '').trim().slice(0, 64);
+      const deviceLink = isDeviceCodeLink(pending.verificationUrl) ? pending.verificationUrl : '';
       const html = userCode
         ? `
         <div class="acct-signin-step">
@@ -8694,9 +8801,9 @@
           <div class="acct-signin-copy">
             <div>Open the ChatGPT sign-in page and sign in. Any device works.</div>
             ${
-              verifyUrl
+              deviceLink
                 ? `<div class="acct-signin-actions">
-              <a class="btn-brass-sm" href="${S.esc(verifyUrl)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+              <a class="btn-brass-sm" href="${S.esc(deviceLink)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
               <button type="button" class="btn-ghost-sm" data-acct-signin-act="copy-link">Copy link</button>
             </div>`
                 : `<div class="acct-signin-wait">The link ${host} sent is not one THEO opens. Cancel the sign-in and start again.</div>`
@@ -8842,7 +8949,9 @@
     if (act === 'copy-link') {
       // A device-code sign-in (Codex) copies the page the code is typed into.
       const pendingNow = s.progress?.pending || {};
-      const link = pendingNow.deviceCode ? pendingNow.verificationUrl : pendingNow.authUrl;
+      const link = pendingNow.deviceCode
+        ? isDeviceCodeLink(pendingNow.verificationUrl) ? pendingNow.verificationUrl : ''
+        : pendingNow.authUrl;
       if (!isSafeHttpsLink(link)) return;
       try {
         await navigator.clipboard.writeText(link);
@@ -9013,6 +9122,7 @@
     readDirectPcReply,
     refreshCloudConfig,
     renderAccountSignInModal,
+    resumeAccountSignIn,
     renderApplyPcSetupButtonHtml,
     renderFleetPcSetupPillHtml,
     renderFleetPcSetupPulseBannerHtml,

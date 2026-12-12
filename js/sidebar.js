@@ -2449,9 +2449,14 @@
       S.showToast('A PC has to be online to add an account. Nothing was sent.');
       return;
     }
-    // The tab asked for (a row's + Sign in: Antigravity, Claude Code or Codex) when that PC can add it, else the tab
-    // used last, else Antigravity. A name THEO does not know asks for nothing.
+    // The tab asked for (a row's + Sign in: Antigravity, Claude Code or Codex), else the tab used last, else
+    // Antigravity. A name THEO does not know asks for nothing. An account provider this PC cannot add (Codex on an
+    // older PC) opens no form at all: another provider's tab in its place would sign in to the wrong thing.
     const asked = defaultProv ? S.accountProviderOf(defaultProv) : '';
+    if (asked && S.ACCOUNT_PROVIDERS.includes(asked) && !hostOffersAccountProvider(host, asked)) {
+      S.showToast(`${host.name || host.id} cannot add a ${S.providerLabel(asked)} account yet. Nothing was sent.`);
+      return;
+    }
     const prov = asked && hostOffersAccountProvider(host, asked) ? asked : addAccountTrayState?.provider || 'antigravity';
     const trayEl = S.$('ide-add-account-tray');
     const sidebarHost = trayEl?.closest('#ide-explorer-sidebar');
@@ -2527,7 +2532,7 @@
     // Codex signs in only from this sheet, on a PC that lists it (never the older PC's own sign-in below).
     if (!S.LIVE_PROVIDERS.includes(provider) && !hostOffersAccountProvider(acctSignInHost, provider)) {
       const pcName = acctSignInHost?.name || acctSignInHost?.id || 'This PC';
-      S.showToast(`${pcName} cannot add a ${S.providerLabel(provider) || 'new'} account yet: its THEO is older. Nothing was sent.`);
+      S.showToast(`${pcName} cannot add a ${S.providerLabel(provider) || 'new'} account yet. Nothing was sent.`);
       return;
     }
     closeAddAccountTray();
@@ -8864,6 +8869,7 @@
     reorderSessionGroup,
     resolveCurrentActiveSessionGroupId,
     resolveLiveAccountHostForAdd,
+    hostOffersAccountProvider,
     resolveSmartFoldCollapsed,
     setSessionParent,
     setSmartFoldRemote,

@@ -235,13 +235,16 @@
         : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
     };
   }
-  // The provider an account id names ('claude:<email>', 'antigravity:<email>', 'codex:<email>'): the part before the
-  // colon, read by the account rule (its only callers build account commands); an id with no such part is an
-  // Antigravity one, as it was before providers were named.
+  // The provider an account id names ('claude:<email>', 'antigravity:<email>', 'codex:<email>' or
+  // 'codex:<email>#<workspace>'; ids are opaque past the colon): the part before the colon, read by the account rule
+  // (its only callers build account commands). A bare provider name (a card drawn from providers.<name> itself, with
+  // no accounts list) is that provider; any other id with no such part is an Antigravity one, as it was before
+  // providers were named.
   function providerOfAccountId(accountId) {
     const id = String(accountId || '');
     const at = id.indexOf(':');
-    return at > 0 ? accountProviderOf(id.slice(0, at)) : 'antigravity';
+    if (at > 0) return accountProviderOf(id.slice(0, at));
+    return knownProvider(id) ? accountProviderOf(id) : 'antigravity';
   }
   S.providerOfAccountId = providerOfAccountId;
   S.REFUSED_PROVIDER = REFUSED_PROVIDER;
