@@ -37,7 +37,11 @@
     placeNotifPanel();
     syncNotifBellsExpanded(true);
     if (wasHidden) {
-      S.pushUiHistoryState('notif-modal');
+      // Reopened before the step back off the last entry has landed (a close and an open in one task): pushing now
+      // would be undone by that step, leaving the panel open with no entry of its own (the next Back would then go
+      // past it). Push once the step has landed instead (consumeNotifHistoryStep).
+      if (notifHistoryStepPending) notifPushAfterStep = true;
+      else S.pushUiHistoryState('notif-modal');
       try {
         modal.focus({ preventScroll: true });
       } catch {}
@@ -139,10 +143,29 @@
 
   // Opening pushes a history entry so a phone's Back closes the panel. Any other close steps back off that entry
   // (its popstate is swallowed, app.js), so no dead Back press is left behind each open.
+  // One step back at a time: while one is on its way, no other close steps back again (it would step twice for one
+  // entry and could leave the app) and a reopen pushes only once it has landed. A step whose popstate never comes is
+  // given up after 3 s.
   let notifHistoryStepPending = false;
+  let notifPushAfterStep = false;
+  let notifStepTimer = 0;
+  function startNotifHistoryStep() {
+    notifHistoryStepPending = true;
+    clearTimeout(notifStepTimer);
+    notifStepTimer = setTimeout(() => {
+      notifHistoryStepPending = false;
+      notifPushAfterStep = false;
+    }, 3000);
+    history.back();
+  }
   function consumeNotifHistoryStep() {
     if (!notifHistoryStepPending) return false;
     notifHistoryStepPending = false;
+    clearTimeout(notifStepTimer);
+    if (notifPushAfterStep) {
+      notifPushAfterStep = false;
+      if (isNotifPanelOpen()) S.pushUiHistoryState('notif-modal');
+    }
     return true;
   }
 
@@ -415,12 +438,16 @@
   // the panel was opened, never out of the app. Not current: the navigation pushed its own entry; leave history be.
   function settleNotifHistoryAfterNav() {
     try {
+      // A step back already on its way takes the panel's entry away; a reopen waiting for it is called off.
+      if (notifHistoryStepPending) {
+        notifPushAfterStep = false;
+        return;
+      }
       const st = history.state;
       if (!st || st.overlay !== 'notif-modal') return;
       const tab = S.prefs.activeTab || 'pulse';
       if (st.theoTab === tab) {
-        notifHistoryStepPending = true;
-        history.back();
+        startNotifHistoryStep();
       } else {
         history.replaceState({ theoTab: tab, overlay: '' }, '');
       }
@@ -529,12 +556,20 @@
       if (!nav) return false;
       const sid = String(nav.threadId || '');
       const id = String(nav.id || '');
-      if (id && listedIds.has(id) && !echoUsed.has(`id:${id}`)) {
-        echoUsed.add(`id:${id}`);
-        if (sid) echoUsed.add(`sess:${sid}`);
+      const turnEnd = String(nav.tag || '').startsWith('theo-done-');
+      if (id && listedIds.has(id)) {
+        // A request's alert id is the session's (theo-app-<session>), reused by its next request: only the newest
+        // pop-up is this alert's. Turn-end and usage ids name their turn or window, so every pop-up carrying a listed
+        // one is that alert (a push and the next state frame can each show one for the same turn).
+        if (id.startsWith('theo-app-')) {
+          if (echoUsed.has(`id:${id}`)) return false;
+          echoUsed.add(`id:${id}`);
+          return true;
+        }
+        if (turnEnd && sid) echoUsed.add(`sess:${sid}`);
         return true;
       }
-      if (sid && String(nav.tag || '').startsWith('theo-done-') && !echoUsed.has(`sess:${sid}`) && sessionAlertAt.has(sid)) {
+      if (sid && turnEnd && !echoUsed.has(`sess:${sid}`) && sessionAlertAt.has(sid)) {
         if (Math.abs(sessionAlertAt.get(sid) - Number(p.ts)) < 120000) {
           echoUsed.add(`sess:${sid}`);
           return true;
@@ -588,7 +623,21 @@
       entries.length === 0
         ? '<div class="notif-panel-empty">No notifications</div>'
         : `<div class="notif-inbox-list">${entries.map(rowHtml).join('')}</div>`;
-    S.domPatch.runWhenPointerFree(bodyEl, 'notif-panel-body', () => S.domPatch.setHtml(bodyEl, bodyHtml));
+    S.domPatch.runWhenPointerFree(bodyEl, 'notif-panel-body', () => {
+      // A focused control the redraw removes (a row's Mark read button once it is read) hands the focus to its row,
+      // or to the panel when the row went too, so the keyboard never drops to the page.
+      const ae = document.activeElement;
+      const focusRowKey = ae && bodyEl.contains(ae) ? ae.closest('.notif-item-row')?.getAttribute('data-dp-key') || '' : null;
+      S.domPatch.setHtml(bodyEl, bodyHtml);
+      if (focusRowKey !== null && !bodyEl.contains(document.activeElement) && !panel.hidden) {
+        const row = focusRowKey ? Array.from(bodyEl.querySelectorAll('.notif-item-row')).find((r) => r.getAttribute('data-dp-key') === focusRowKey) : null;
+        try {
+          (row || panel).focus({ preventScroll: true });
+        } catch {}
+      }
+    });
+    // What the panel hangs from can change while it is open (a push opening a chat hides a phone's top bar).
+    if (!panel.hidden) placeNotifPanel();
   }
 
   function renderPwaReadyPulseCardHtml() {
