@@ -154,9 +154,10 @@
 
     if (advanceIfActive && stillNeedsAdvance) {
       // The next session shown is one whose tab is already open: another strip tab, else a session open in VS Code and
-      // not closed here (isSessionOpenTab lights both). With none left the new-session view shows and no tab is open
-      // (owner 2026-12-12, after v155.58.5): with Smart Fold off the first session never closed here used to be opened,
-      // so the last tab could never be closed and that session's card turned Open Tab with the gray dot.
+      // not closed here (isSessionOpenTab lights both). With none left, showNoSessionTabInPlace (Home, or the kept
+      // new-session tab) and no session tab is open (owner 2026-12-12, after v155.58.5): with Smart Fold off the first
+      // session never closed here used to be opened, so the last tab could never be closed and that session's card
+      // turned Open Tab with the gray dot.
       const openFallbackRow = (S.appState?.rows || []).find(
         (r) => r && r.id && r.open && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
       );
@@ -177,7 +178,7 @@
           S.fetchThreadDetail(fallbackTabId).catch(() => {});
         }
       } else {
-        enterNewSessionViewInPlace();
+        showNoSessionTabInPlace(getParkedNewDraftProv());
       }
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -424,10 +425,12 @@
     }
 
     const smartFoldOn = isSmartFoldEnabled();
-    if (list.length === 0 && rows.length > 0 && !(isNewDraft && (closedEditorTabIds.size > 0 || smartFoldOn))) {
-      // Once a tab was closed here, an empty strip (Home after the last tab closed) takes only sessions already lit as
-      // open (open in VS Code and not closed here): a running or waiting one would light up without the owner opening
-      // it, and the strip could never be left with no tab open (owner 2026-12-12).
+    // Home is the page with no tab open: its empty strip stays empty (owner 2026-12-12: closing the last tab must leave
+    // none open; red-team round 2: the first-start fill still ran there once the closed list was empty again).
+    const homeShown = String(S.prefs.selectedThreadId || '').trim() === '__home__';
+    if (list.length === 0 && rows.length > 0 && !homeShown && !(isNewDraft && (closedEditorTabIds.size > 0 || smartFoldOn))) {
+      // Once a tab was closed here, an empty strip takes only sessions already lit as open (open in VS Code and not
+      // closed here): a running or waiting one would light up without the owner opening it.
       const litOnly = smartFoldOn || closedEditorTabIds.size > 0;
       const candidates = rows
         .filter(
@@ -7592,7 +7595,7 @@
       S.prefs.composerRepoPrefix = opts.repoPrefix;
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-    // In place (enterNewSessionViewInPlace): the prefs only; the caller draws, and the owner stays on the view they are on.
+    // In place (showNoSessionTabInPlace): the prefs only; the caller draws, and the owner stays on the view they are on.
     if (opts.inPlace) return;
     S.switchTab('chat');
     S.updateComposerModePills();
@@ -7607,25 +7610,31 @@
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
-  // The new-session view when no tab is left to show (the last tab closed, or the session shown archived): entered as
-  // + New enters it, so a saved new-session draft comes back with its own provider, link and model (red-team round 1 on
-  // the last-tab fix: a Claude draft came back as Antigravity, unlinked, on Antigravity's model), and nothing is taken
-  // from the session that was shown (its group, its id as the one to return to). Prefs only: the caller draws, and the
-  // owner stays where they are (the phone keeps its Sessions list).
-  function enterNewSessionViewInPlace() {
-    const draftProv = S.getSavedNewDraftLinkMeta?.()?.hasContent ? S.prefs.newDraftTabProv : '';
-    const fallbackProv = /*parity:open_session_and_draft*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude';
-    const prov = /*parity:open_session_and_draft*/ draftProv === 'claude' || draftProv === 'antigravity' ? draftProv : fallbackProv;
-    S.prefs.selectedThreadId = '';
-    enterNewSessionMode(prov, { inPlace: true });
+  // No session tab left to show (the last tab closed, or the session shown archived or gone; owner 2026-12-12: "you can
+  // never get to zero open tabs"). The kept new-session tab, when the strip shows one (`parkedProv`, read while the
+  // session that was shown was still selected), is an open tab, so it is shown next, entered as its own tab click enters
+  // it (its provider, link and model). Otherwise Home, the page with no tab open. Never the new-session view by itself:
+  // it would bring back a draft the owner hid, and new-session mode reads as the owner composing (a push no longer jumps
+  // to its session); red-team round 2. Prefs only: the caller draws, and the owner stays on the view they are on (the
+  // phone keeps its Sessions list).
+  function showNoSessionTabInPlace(parkedProv) {
+    if (parkedProv) {
+      S.prefs.selectedThreadId = '';
+      enterNewSessionMode(parkedProv, { inPlace: true });
+      return;
+    }
+    S.activeOpusRouteWorkload = '';
+    S.newDraftModelOverride = null;
+    Object.assign(S.prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    S.noteSplitActiveThreadSelected?.('__home__');
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
   }
 
   function exitNewSessionModeToReply(explicitThreadId = '', opts = {}) {
     syncClosedEditorTabIds();
     // Closing the new-session tab (fromTabClose) goes back only to a session whose tab is open (a strip tab, or open in
     // VS Code and not closed here, as isSessionOpenTab lights it); with none, Home. It never opens another session's
-    // tab: closing the last session tab lands on the new-session tab (removeEditorTabIds), and closing that one too
-    // must leave no tab open (owner 2026-12-12).
+    // tab: closing the last tabs one by one must end with none open (owner 2026-12-12).
     const fromTabClose = opts.fromTabClose === true;
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
     const isUsableReplyTarget = (id, respectClosed = true) => {
@@ -7658,25 +7667,14 @@
           rows[0]?.id ||
           '');
 
-    if (!candidateId && fromTabClose) {
-      // Home's box is this same new-session draft and Home sends as Antigravity (js/chat.js submitComposerPrompt), so a
-      // typed draft is the last thing open and stays on its own view, with its provider, link and model (red-team
-      // round 1: a Claude draft moved under Home went to Antigravity). Decided before anything below clears its model.
-      if (S.getSavedNewDraftLinkMeta?.()?.hasContent) {
-        S.prefs.newDraftTabClosed = false;
-        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-        S.showToast?.('Nothing else is open, so this unsent new session stays. Send it or clear its text to close it.');
-        return;
-      }
-      // Empty: Home, the strip's page with no tab open.
-      if (typeof S.openHomeTab === 'function') {
-        S.activeOpusRouteWorkload = '';
-        S.openHomeTab();
-        return;
-      }
-    }
     S.activeOpusRouteWorkload = '';
     S.newDraftModelOverride = null;
+    if (!candidateId && fromTabClose && typeof S.openHomeTab === 'function') {
+      // Home, the strip's page with no tab open. Its box is the same new-session draft, so the text is kept; the x still
+      // closes the tab (red-team round 2: refusing it while a draft had text left a tab that could not be closed).
+      S.openHomeTab();
+      return;
+    }
     if (!candidateId) {
       S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity') ? 'new-antigravity' : 'new-claude';
       S.prefs.selectedThreadId = '__new__';
@@ -7991,7 +7989,11 @@
     const smartFoldOn = isSmartFoldEnabled();
     const rows = (S.appState?.rows || []).filter((r) => r.id && !r.draft && !r.archived);
     const curRowObj = (S.appState?.rows || []).find((r) => r && r.id === S.prefs.selectedThreadId);
+    const hadSelection = Boolean(String(S.prefs.selectedThreadId || '').trim());
+    // The kept new-session tab shows only beside a selected session, so it is read before the selection is cleared.
+    let parkedProv = null;
     if (curRowObj?.archived) {
+      parkedProv = getParkedNewDraftProv();
       S.prefs.selectedThreadId = '';
     }
     const hasPinned =
@@ -8013,11 +8015,12 @@
         .map((id) => rowById.get(id))
         .find(Boolean);
       const openCandidates = rows.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
-      // Once a tab was closed here, a session whose tab is not open is never picked to fill the view (the session shown
-      // archived, by the owner elsewhere or by the PC): the new-session view shows, as with Smart Fold (red-team round 1
-      // on the last-tab fix: it opened another session, even one closed here). A device that never closed a tab still
-      // opens on its first session.
-      const openTabsOnly = smartFoldOn || closedEditorTabIds.size > 0;
+      // A session whose tab is not open is never picked to fill the view once the session shown is gone (archived by the
+      // owner elsewhere or by the PC, or off the PC's list) or a tab was closed here: showNoSessionTabInPlace, as with
+      // Smart Fold (red-team rounds 1 and 2: it opened another session, even one closed here; the closed list can be
+      // empty again after reopening, so it alone is no test). Only a first start (nothing selected, no tab ever closed
+      // here) opens on the first session.
+      const openTabsOnly = smartFoldOn || hadSelection || closedEditorTabIds.size > 0;
       const openOrRecent =
         existingTabRow ||
         openCandidates.find((r) => r.active) ||
@@ -8027,7 +8030,7 @@
         S.prefs.selectedThreadId = openOrRecent.id;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       } else if (openTabsOnly && rows.length > 0) {
-        enterNewSessionViewInPlace();
+        showNoSessionTabInPlace(parkedProv ?? getParkedNewDraftProv());
       }
     }
   }
