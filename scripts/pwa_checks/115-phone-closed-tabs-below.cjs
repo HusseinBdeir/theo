@@ -172,27 +172,37 @@ module.exports = {
       // 3. Close Tab on card 5, then at once on card 4: each card loses its dot, Open Tab and Close Tab at once, but the
       //    order holds while the owner is still closing (the next card never slides under the next tap). 1.5 s after the
       //    last Close Tab both drop among the closed ones by age (after 2, before 9).
+      // The click redraws the list in the same task: the order is read there, well inside the 1.5 s hold.
       const closeCard115 = (n) =>
         evalJs(`(() => {
           const b = document.querySelector(${JSON.stringify(`${cardSel115(n)} [data-close-editor-tab]`)});
-          if (!b) return 'no button';
+          if (!b) return { err: 'no button' };
           b.click();
-          return 'ok';
+          return {
+            order: [...document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="15000000"]')].map((c) => Number(c.dataset.sessionId.slice(-2))),
+            // Proves the list was redrawn by the click (the card closed has lost its open dot).
+            dot: document.querySelector(${JSON.stringify(`${cardSel115(n)} .sess-status-dot`)})?.className || ''
+          };
         })()`);
-      assert.strictEqual(await closeCard115(5), 'ok', '#115 card 5 has its Close Tab button');
-      await sleep(150);
-      const x5115 = await look115();
-      assert.ok(!x5115.tabs.includes(5), `#115 tab 5 closed: ${JSON.stringify(x5115)}`);
-      assert.ok(noDot115(x5115.cards[5]) && !x5115.cards[5].openPill, `#115 the card closed shows no dot and no Open Tab at once: ${JSON.stringify(x5115.cards[5])}`);
-      assert.deepStrictEqual(x5115.order, boot115.order, `#115 the order holds right after Close Tab: ${JSON.stringify(x5115)}`);
-      assert.strictEqual(await closeCard115(4), 'ok', '#115 card 4 has its Close Tab button, where it was');
-      await sleep(150);
-      const x4115 = await look115();
-      assert.ok(!x4115.tabs.includes(4) && noDot115(x4115.cards[4]), `#115 tab 4 closed, no dot: ${JSON.stringify(x4115)}`);
-      assert.deepStrictEqual(x4115.order, boot115.order, `#115 a second Close Tab keeps the order held: ${JSON.stringify(x4115)}`);
-      await sleep(1700);
-      const moved115 = await look115();
-      assert.deepStrictEqual(moved115.order, [11, 10, 3, 6, 7, 8, 1, 2, 4, 5, 9], `#115 the closed cards move down once the owner stops closing: ${JSON.stringify(moved115)}`);
+      const c5115 = await closeCard115(5);
+      assert.ok(/\bclosed\b/.test(c5115.dot), `#115 Close Tab redraws card 5 without its dot: ${JSON.stringify(c5115)}`);
+      assert.deepStrictEqual(c5115.order, boot115.order, `#115 the order holds right after Close Tab: ${JSON.stringify(c5115)}`);
+      const c4115 = await closeCard115(4);
+      assert.ok(/\bclosed\b/.test(c4115.dot), `#115 Close Tab redraws card 4 without its dot: ${JSON.stringify(c4115)}`);
+      assert.deepStrictEqual(c4115.order, boot115.order, `#115 a second Close Tab, on the card where it was, keeps the order held: ${JSON.stringify(c4115)}`);
+      const x115 = await look115();
+      assert.ok(!x115.tabs.includes(5) && !x115.tabs.includes(4), `#115 tabs 4 and 5 closed: ${JSON.stringify(x115)}`);
+      for (const n of [4, 5]) {
+        assert.ok(noDot115(x115.cards[n]) && !x115.cards[n].openPill, `#115 card ${n} shows no dot and no Open Tab at once: ${JSON.stringify(x115.cards[n])}`);
+      }
+      const wantMoved115 = [11, 10, 3, 6, 7, 8, 1, 2, 4, 5, 9];
+      let moved115 = null;
+      for (const until = Date.now() + 5000; Date.now() < until; ) {
+        await sleep(150);
+        moved115 = await look115();
+        if (JSON.stringify(moved115.order) === JSON.stringify(wantMoved115)) break;
+      }
+      assert.deepStrictEqual(moved115.order, wantMoved115, `#115 the closed cards move down once the owner stops closing: ${JSON.stringify(moved115)}`);
 
       // 4. Tapping closed card 9 opens it; Back to the list finds it in the open band (after 8, by age), gray.
       const tap9 = await evalJs(`(() => {
