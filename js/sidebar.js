@@ -177,8 +177,7 @@
           S.fetchThreadDetail(fallbackTabId).catch(() => {});
         }
       } else {
-        S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity') ? 'new-antigravity' : 'new-claude';
-        S.prefs.selectedThreadId = '__new__';
+        enterNewSessionViewInPlace();
       }
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -7593,6 +7592,8 @@
       S.prefs.composerRepoPrefix = opts.repoPrefix;
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    // In place (enterNewSessionViewInPlace): the prefs only; the caller draws, and the owner stays on the view they are on.
+    if (opts.inPlace) return;
     S.switchTab('chat');
     S.updateComposerModePills();
     S.renderChatView(true);
@@ -7606,9 +7607,24 @@
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
+  // The new-session view when no tab is left to show (the last tab closed, or the session shown archived): entered as
+  // + New enters it, so a saved new-session draft comes back with its own provider, link and model (red-team round 1 on
+  // the last-tab fix: a Claude draft came back as Antigravity, unlinked, on Antigravity's model), and nothing is taken
+  // from the session that was shown (its group, its id as the one to return to). Prefs only: the caller draws, and the
+  // owner stays where they are (the phone keeps its Sessions list).
+  function enterNewSessionViewInPlace() {
+    const draftProv = S.getSavedNewDraftLinkMeta?.()?.hasContent ? S.prefs.newDraftTabProv : '';
+    const prov =
+      /*parity:open_session_and_draft*/ draftProv === 'claude' || draftProv === 'antigravity'
+        ? draftProv
+        : S.hasSignedInProviderRemote('antigravity')
+          ? 'antigravity'
+          : 'claude';
+    S.prefs.selectedThreadId = '';
+    enterNewSessionMode(prov, { inPlace: true });
+  }
+
   function exitNewSessionModeToReply(explicitThreadId = '', opts = {}) {
-    S.activeOpusRouteWorkload = '';
-    S.newDraftModelOverride = null;
     syncClosedEditorTabIds();
     // Closing the new-session tab (fromTabClose) goes back only to a session whose tab is open (a strip tab, or open in
     // VS Code and not closed here, as isSessionOpenTab lights it); with none, Home. It never opens another session's
@@ -7646,11 +7662,25 @@
           rows[0]?.id ||
           '');
 
-    if (!candidateId && fromTabClose && typeof S.openHomeTab === 'function') {
-      // Home is the strip's page with no tab open; its box holds the same new-session draft, kept as typed.
-      S.openHomeTab();
-      return;
+    if (!candidateId && fromTabClose) {
+      // Home's box is this same new-session draft and Home sends as Antigravity (js/chat.js submitComposerPrompt), so a
+      // typed draft is the last thing open and stays on its own view, with its provider, link and model (red-team
+      // round 1: a Claude draft moved under Home went to Antigravity). Decided before anything below clears its model.
+      if (S.getSavedNewDraftLinkMeta?.()?.hasContent) {
+        S.prefs.newDraftTabClosed = false;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.showToast?.('Nothing else is open, so this unsent new session stays. Send it or clear its text to close it.');
+        return;
+      }
+      // Empty: Home, the strip's page with no tab open.
+      if (typeof S.openHomeTab === 'function') {
+        S.activeOpusRouteWorkload = '';
+        S.openHomeTab();
+        return;
+      }
     }
+    S.activeOpusRouteWorkload = '';
+    S.newDraftModelOverride = null;
     if (!candidateId) {
       S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity') ? 'new-antigravity' : 'new-claude';
       S.prefs.selectedThreadId = '__new__';
@@ -7764,7 +7794,8 @@
     // v155.36.3: a sent session whose tab the owner closed before its real id arrived stays closed under the real id
     // (a rowless live tab is now kept, so reopening it here would bring back a tab the owner closed).
     syncClosedEditorTabIds();
-    if (draftId && draftId !== cleanReal && closedEditorTabIds.has(draftId)) {
+    const draftTabClosedHere = Boolean(draftId && draftId !== cleanReal && closedEditorTabIds.has(draftId));
+    if (draftTabClosedHere) {
       closedEditorTabIds.add(cleanReal);
       persistClosedEditorTabIds();
     } else {
@@ -7780,8 +7811,11 @@
         S.prefs.selectedThreadId !== '__new__' &&
         S.prefs.selectedThreadId !== '__home__'
     );
+    // Nor does it take the view: closing that tab left the owner on the new-session view or Home (the last tab closed),
+    // and the real id arriving seconds later must not pull them away (red-team round 1 on the last-tab fix).
     if (
       !splitHoldingOtherFocus &&
+      !draftTabClosedHere &&
       (!S.prefs.selectedThreadId ||
         S.prefs.selectedThreadId === draftId ||
         S.prefs.selectedThreadId === '__new__' ||
@@ -7983,20 +8017,21 @@
         .map((id) => rowById.get(id))
         .find(Boolean);
       const openCandidates = rows.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
+      // Once a tab was closed here, a session whose tab is not open is never picked to fill the view (the session shown
+      // archived, by the owner elsewhere or by the PC): the new-session view shows, as with Smart Fold (red-team round 1
+      // on the last-tab fix: it opened another session, even one closed here). A device that never closed a tab still
+      // opens on its first session.
+      const openTabsOnly = smartFoldOn || closedEditorTabIds.size > 0;
       const openOrRecent =
         existingTabRow ||
         openCandidates.find((r) => r.active) ||
         openCandidates.find((r) => r.open) ||
-        (smartFoldOn ? null : rows.find((r) => r.active) || rows.find((r) => r.open) || rows[0]);
+        (openTabsOnly ? null : rows.find((r) => r.active) || rows.find((r) => r.open) || rows[0]);
       if (openOrRecent) {
         S.prefs.selectedThreadId = openOrRecent.id;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-      } else if (smartFoldOn && rows.length > 0) {
-        S.prefs.composerMode = S.hasSignedInProviderRemote('antigravity')
-          ? 'new-antigravity'
-          : 'new-claude';
-        S.prefs.selectedThreadId = '__new__';
-        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      } else if (openTabsOnly && rows.length > 0) {
+        enterNewSessionViewInPlace();
       }
     }
   }
