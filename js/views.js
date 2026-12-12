@@ -3715,8 +3715,12 @@
             .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
             .trim()
         : '';
+    // The Neon pill offers a switch away from Neon, so it asks what the session runs on next: a pick standing over a
+    // Neon session (the pill's own one-tap switch) hides it at once.
     const showNeonCardPill = Boolean(
-      !r.archived && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(displayModel || '')))
+      !r.archived &&
+        /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
+        (cardCfg ? /neon/i.test(String(cardCfg.displayLabel || '')) : r.neonWarning || /neon/i.test(String(displayModel || '')))
     );
     const rawUsedTok = ctxW?.usedTokens ?? r.usedTokens ?? r.contextTokens ?? 0;
     const rawLimTok = pickLaid
