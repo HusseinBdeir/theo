@@ -300,8 +300,9 @@
   // A PC's top-of-list copy with the sessions below it that an older store copy holds. A PC lists its pinned
   // sessions first and the rest by last activity (theo-hub data.js compareProjectedSessionRows), and a live link
   // carries the top of that list. A stored row that list does not have belongs below it when it is older than every
-  // unpinned row the list has; a newer one is missing because the PC no longer lists it and stays out. A draft row
-  // never comes from a stored copy.
+  // unpinned row the list has; a newer one is missing because the PC no longer lists it and stays out. So does a
+  // pinned one (a PC's list has every pinned session at its head: one it lacks was unpinned or archived since), and
+  // a draft row never comes from a stored copy.
   function withStoredRowsBelow(liveRows, storedRows) {
     if (!Array.isArray(liveRows) || !liveRows.length || !Array.isArray(storedRows) || !storedRows.length) return liveRows;
     const liveIds = new Set();
@@ -312,7 +313,12 @@
     }
     if (!Number.isFinite(tailAt)) return liveRows;
     const below = storedRows.filter(
-      (r) => !liveIds.has(r.id) && !r.draft && !String(r.id).startsWith('draft-') && Number(r.at || 0) < tailAt
+      (r) =>
+        !liveIds.has(r.id) &&
+        !r.draft &&
+        !String(r.id).startsWith('draft-') &&
+        !(r.pinned && !r.archived) &&
+        Number(r.at || 0) < tailAt
     );
     return below.length ? liveRows.concat(below) : liveRows;
   }
@@ -1477,7 +1483,7 @@
 
   // One copy of a PC's list comes in (see "The newest copy per PC and per session" at the top of this file).
   // opts.stored: 'store' for a copy read from the THEO Store (opts.storedAt: the store's stamp on its entry, used
-  // when the list carries no time), 'relay' for the relay's saved copy, 'boot' for the state this page saved before
+  // when the list carries no time; opts.shared: the store's shared list, not the PC's own entry), 'relay' for the relay's saved copy, 'boot' for the state this page saved before
   // it was closed (every PC's sessions in one list: shown until a PC's first copy comes, which is then used whole, as
   // if nothing were held); without it the copy is a live list. Returns the PC's id.
   function storeHostSnapshotEntry(snap, hintDeviceId = '', opts = {}) {
@@ -1544,9 +1550,10 @@
     } else {
       // A store copy is used when it is the newest one so far (the same one read again counts: its rows are joined
       // afresh). One that carries no time follows only another such copy. A PC's own entry only moves forward, and
-      // its shared list is written with it, so a store copy dated more than two minutes before the newest one used
-      // means the PC's clock was set back since: it is the newest.
-      const clockSetBack = copyAt > 0 && Number(prev.storedAt || 0) > copyAt + LIVE_COPY_HOLD_MS;
+      // a copy of it dated more than two minutes before the newest one used means the PC's clock was set back
+      // since: it is the newest. The store's shared list (opts.shared) is another matter: a PC that stopped
+      // writing it leaves an old one there.
+      const clockSetBack = !opts.shared && copyAt > 0 && Number(prev.storedAt || 0) > copyAt + LIVE_COPY_HOLD_MS;
       const newestStoreCopy =
         !held ||
         clockSetBack ||
@@ -4679,7 +4686,7 @@
               storeHostSnapshotEntry(
                 store.state.snapshot,
                 store.state.snapshot?.device?.id || '',
-                { stored: 'store' }
+                { stored: 'store', shared: true }
               );
             }
             if (store?.device_states && typeof store.device_states === 'object') {

@@ -65,6 +65,7 @@ module.exports = {
     const DEEP = 'a1090007-0000-4000-8000-00000000000a';
     const PINOLD = 'a1090008-0000-4000-8000-00000000000a';
     const RUN2 = 'a1090009-0000-4000-8000-00000000000a';
+    const STALEPIN = 'a109000a-0000-4000-8000-00000000000a';
     const PEER2 = 'e1090003-0000-4000-8000-00000000000e';
     const KID_TITLE = 'Context: [Plan: Plan 109] build the first unit';
     const TAIL = 'TAIL-MARK-109';
@@ -91,6 +92,9 @@ module.exports = {
     const baseRows = [planRow, kidRow, otherRow];
     // Pinned long ago: a PC lists its pinned sessions first, so this one says nothing of where the list ends.
     const pinnedOldRow = { id: PINOLD, title: 'Pinned long ago 109', provider: 'claude', pinned: true, pinnedAt: t(-3000000), pinUpdatedAt: t(-3000000), at: t(-3000000), deviceId: DEV, ...done };
+    // Pinned when an older store copy was written, unpinned since: the live list (which has every pinned session)
+    // no longer has it.
+    const stalePinnedRow = { id: STALEPIN, title: 'Unpinned since 109', provider: 'claude', pinned: true, pinnedAt: t(-960000), pinUpdatedAt: t(-960000), at: t(-950000), deviceId: DEV, ...done };
     const topRows = [planRow, kidRow, otherRow, tailRow, pinnedOldRow];
     const TOP = [PLAN, KID, OTHER, TAILROW, PINOLD];
     const mkState = (rows, at, dev = DEV, extra = {}) => ({
@@ -134,7 +138,7 @@ module.exports = {
         if (await evalJs(expr)) return true;
         await sleep(50);
       }
-      const diag = await evalJs(`({ log: (window.__l109Log || []).slice(-6), calls: (window.__s109 || {}).calls, rows: ((window.__theoTestWs.getState() || {}).rows || []).map((r) => r.id.slice(0, 8)) })`).catch(() => null);
+      const diag = await evalJs(`({ log: (window.__l109Log || []).slice(-6), calls: (window.__s109 || {}).calls, ws: window.__theoWsDeltaStats, rows: ((window.__theoTestWs.getState() || {}).rows || []).map((r) => r.id.slice(0, 8)) })`).catch(() => null);
       throw new Error(`Adversarial #109 timeout: ${label} ${JSON.stringify(diag)}`);
     };
     // Every layout the session list shows, as "group:[ids]" with linked rows marked ">".
@@ -506,12 +510,12 @@ module.exports = {
       await storeRead(
         storeDocs({
           shared: mkState([planRow, otherRow], t(97500), DEV, { releaseLine109: 'one', signIn109: { active: true } }),
-          own: mkState([planRow, otherRow, tailRow, oldRow, goneRow, draftRow], t(98000), DEV, { liveSays109: 'stored' })
+          own: mkState([planRow, otherRow, tailRow, oldRow, goneRow, draftRow, stalePinnedRow], t(98000), DEV, { liveSays109: 'stored' })
         }),
         'a store copy behind a live list'
       );
       await waitCond(rowDrawn(OLD), 'the session below the live list is drawn');
-      assert.deepStrictEqual(await heldRows(), ids(...TOP, OLD), '#109 behind a live list the store copy adds the session below its last unpinned row, never one the PC no longer lists, never a draft');
+      assert.deepStrictEqual(await heldRows(), ids(...TOP, OLD), '#109 behind a live list the store copy adds the session below its last unpinned row, never one the PC no longer lists, never a draft, never a pinned one the live list lacks');
       assert.strictEqual((await held('releaseLine109')).value, 'one', '#109 a field no live frame carries comes from the store\'s shared list');
       assert.deepStrictEqual((await held('signIn109')).value, { active: true }, '#109 so does a sign-in in progress');
       const says = await held('liveSays109');
@@ -540,6 +544,9 @@ module.exports = {
       await storeRead(storeDocs({ shared: mkState([planRow, otherRow], t(99000), DEV, { releaseLine109: 'three', signIn109: { active: true }, devices: [{ id: DEV3, name: 'Saved PC 109', online: true }] }) }), 'an older store copy behind the live list');
       assert.deepStrictEqual([(await held('releaseLine109')).value, (await held('signIn109')).value], ['two', null], '#109 an older store copy takes no field back, a cleared one included');
       assert.strictEqual((await evalJs(`(window.__theoFleetDevice(${JSON.stringify(DEV3)}) || {}).online`)), false, '#109 an older store copy\'s fleet list is left out');
+      // A shared list left in the store long ago (its PC stopped writing it): never taken for a clock set back.
+      await storeRead(storeDocs({ shared: mkState([planRow, otherRow], t(-500000), DEV, { releaseLine109: 'four', devices: [{ id: DEV3, name: 'Saved PC 109', online: true }] }) }), 'a shared list from long ago');
+      assert.deepStrictEqual([(await held('releaseLine109')).value, (await evalJs(`(window.__theoFleetDevice(${JSON.stringify(DEV3)}) || {}).online`))], ['two', false], '#109 a shared list from long ago changes nothing');
       // The store keeps its own choice of sessions: the ones it always keeps (grouped, pinned, open, running), the
       // newest of the rest (here down to Tail) and at most 20 archived ones. A store copy dated later drops no row
       // of a live list, its draft included, and adds no draft of its own. Two minutes after the last live list the
@@ -596,23 +603,29 @@ module.exports = {
         };
         window.__THEO_MOCK_BRIDGE_TOKEN = 'token-109';
         window.__THEO_ALLOW_MOCK_WS = true;
-        window.__theoTestWs.connectEdgeWs('ws://127.0.0.1:9/edge/ws');
+        // The page's own relay address, so a store read in between finds the link up and leaves it alone. The
+        // stand-in class above takes the place of the socket: nothing leaves this page.
+        window.__theoTestWs.connectEdgeWs();
         return true;
       })()`);
       await waitCond(`Boolean(window.__ws109 && window.__ws109.sent.some((s) => s.includes('auth_client')))`, 'the page signs in on the Edge socket');
-      const cachedFrame = (rows, at) =>
-        evalJs(`((saved, dev) => { window.__ws109.deliver({ type: 'host_state', deviceId: dev, snapshot: saved, cached: true, ts: Date.now() }); return true; })(${JSON.stringify(mkState(rows, at))}, ${JSON.stringify(DEV)})`);
+      const cachedFrame = (rows, at, seq) =>
+        evalJs(`((saved, dev, seq) => { window.__ws109.deliver({ type: 'host_state', deviceId: dev, seq, snapshot: saved, cached: true, ts: Date.now() }); return true; })(${JSON.stringify(mkState(rows, at))}, ${JSON.stringify(DEV)}, ${seq})`);
       await evalJs(`(() => { window.__ws109.deliver({ type: 'auth_ok', role: 'client', devices: [], cachedSnapshots: {} }); return true; })()`);
-      await cachedFrame([planRow, otherRow], t(109000));
+      await cachedFrame([planRow, otherRow], t(109000), 4);
       await sleep(150);
       assert.deepStrictEqual(await heldRows(), ids(...TOP, OLD), '#109 a list the relay replays from its saved copies does not replace a later live list');
-      await cachedFrame(baseRows, t(111000));
+      await cachedFrame(baseRows, t(111000), 7);
       await sleep(150);
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, TAILROW, OLD), '#109 the relay\'s later saved list is the PC\'s later list (the store\'s sessions below it)');
       await storeRead(storeDocs({ own: mkState([planRow, otherRow], t(111500)) }), 'a store copy dated after the relay\'s saved list, inside the live list\'s two minutes');
       assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER), '#109 a saved list that follows a live one leaves its two minutes running: the running session stays');
-      await evalJs(`((live, dev) => { window.__ws109.deliver({ type: 'host_state', deviceId: dev, seq: 1, snapshot: live, ts: Date.now() }); return true; })(${JSON.stringify(mkState([planRow, otherRow, lateRow], t(112000)))}, ${JSON.stringify(DEV)})`);
-      await waitCond(rowDrawn(LATE), 'the live frame over the Edge socket is drawn');
+      // The PC's next frame is a row patch on top of the list the relay replayed: a live list.
+      await evalJs(`((row, dev, at) => { window.__ws109.deliver({ type: 'host_row_patch', deviceId: dev, seq: 8, generatedAt: at, upserts: [row], removedIds: [], removedKeys: [], ts: Date.now() }); return true; })(${JSON.stringify(lateRow)}, ${JSON.stringify(DEV)}, ${t(111800)})`);
+      await waitCond(rowDrawn(LATE), 'the row patch over the Edge socket is drawn');
+      assert.deepStrictEqual(await heldRows(), ids(PLAN, KID, OTHER, LATE), '#109 a row patch on top of the relay\'s replayed list is a live list');
+      await evalJs(`((live, dev) => { window.__ws109.deliver({ type: 'host_state', deviceId: dev, seq: 9, snapshot: live, ts: Date.now() }); return true; })(${JSON.stringify(mkState([planRow, otherRow, lateRow], t(112000)))}, ${JSON.stringify(DEV)})`);
+      await waitCond(`!${rowDrawn(KID)}`, 'the live frame over the Edge socket is drawn');
       assert.deepStrictEqual(await heldRows(), ids(PLAN, OTHER, LATE), '#109 a live frame over the Edge socket is the last word on the PC\'s sessions');
 
       console.log('[PASS] Adversarial #109: the newest copy per PC and per session is kept (older and same-time store copies change nothing, the open chat keeps all its text; a later store copy adds its sessions and drops none of a live list, and speaks alone two minutes after the last live list; stored after stored: older and timeless left out, a fuller same-time history and the finished answer taken; gaps filled; a later live list and a PC\'s answer are the last word; the relay\'s saved copies, by frame too; a stand-in row keeps the session\'s name and plan, an unlinked one stays unlinked, a new name comes first; behind a live list the store supplies the sessions below it and the fields it does not carry; a clock set back)');
