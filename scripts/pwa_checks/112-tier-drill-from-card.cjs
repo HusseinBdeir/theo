@@ -87,8 +87,9 @@ module.exports = {
     })))()`);
     const drillRow112 = async (title) => (await rows112()).find((r) => r.title === title) || null;
     const show112 = async (a, b, label, aOnline = true, bOnline = true) => {
-      await ingest112('pc-a112', a, aOnline);
+      // Laptop first: the state taken last is the app's current host, which always reads online.
       await ingest112('pc-b112', b, bOnline);
+      await ingest112('pc-a112', a, aOnline);
       await waitCond112(`!document.getElementById('ide-status-release')?.hidden`, `release item (${label})`);
       await openPop112();
       await waitCond112(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tier-row'))`, label);
@@ -213,7 +214,12 @@ module.exports = {
       assert.deepStrictEqual(old112.drill, [], '#112 a copy whose service does not take the drill offers none');
       assert.strictEqual(old112.rowTip, 'python build/release_batch.py sweep-drill', '#112 and its tip names only the command');
       await show112(tiers112({ drill: { ok: 0, devices: 1, sentAt: Date.now() - 60000, own: false, pc: 'Laptop' } }), laptop112(), 'laptop offline', true, false);
+      // The fleet list a host reports says Laptop is offline (as the store's presence does).
+      const setLaptopOnline112 = (online) => evalJs(`((online) => { const st = window.__theoTestWs.getState(); st.devices = [{ id: 'pc-b112', name: 'pc-b112', online }]; window.__theoTestWs.renderSidebar(); return true; })(${online})`);
+      await setLaptopOnline112(false);
+      await new Promise((r) => setTimeout(r, 250));
       assert.deepStrictEqual((await drillRow112('Phone notice drill')).drill, [], '#112 an offline PC offers none');
+      await setLaptopOnline112(true);
       await show112(tiers112({ drill: { ok: 0, devices: 1, sentAt: Date.now() - 60000, own: false, pc: 'Desk' } }), laptop112(), 'no copy of the PC');
       assert.deepStrictEqual((await drillRow112('Phone notice drill')).drill, [], '#112 a PC with no copy on the line offers none');
 
