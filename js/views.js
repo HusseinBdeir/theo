@@ -912,6 +912,19 @@
   // it stays drawn after that. Shared by the Pulse card and the desktop release popover. Null when there is nothing
   // to show: no report, or Phase 5 is over (every tier live with its live batches logged).
   const RELEASE_TIER_MISS_NEWS_MS = 7 * 24 * 3600 * 1000;
+  // A Send drill tap (runTierDrill below): its row reads "Asking" until that PC's line says the drill is asked or sent
+  // (90 s at most), so a second tap never asks twice.
+  const TIER_DRILL_START_MS = 90 * 1000;
+  const tierDrillStarts = new Map(); // device id -> until (ms)
+  function isTierDrillStarting(devId) {
+    const until = tierDrillStarts.get(devId) || 0;
+    if (!until) return false;
+    if (Date.now() > until) {
+      tierDrillStarts.delete(devId);
+      return false;
+    }
+    return true;
+  }
 
   function formatTierLockSecs(secs) {
     const s = Math.max(0, Math.round(Number(secs) || 0));
@@ -1024,6 +1037,36 @@
     // PCs whose newest drill no phone took while another PC's counts (red-team round 1): each gets an amber row, so a
     // PC whose own urgent notices may not arrive is never hidden behind "Done".
     const drillFailedOn = drillOk && Array.isArray(t.drillFailedOn) ? t.drillFailedOn.filter((x) => x && x.pc).slice(0, 3) : [];
+    // The drill from the card (owner 2026-12-12, "#2"): a drill row asks one PC's THEO service for the drill, as
+    // `python build/release_batch.py sweep-drill` typed there would (theo-hub requestReleaseTierDrill). Each PC's copy
+    // names itself as the release room does (`pc`), says whether its service takes the drill (`canDrill`) and whether
+    // one it was asked for is on its way (`drillAsk`). The row's PC is the chosen copy's, or the one the row names.
+    const tierCopies = [
+      { devId: String(q.tiersDeviceId || ''), t },
+      ...(Array.isArray(q.tiersOthers) ? q.tiersOthers : [])
+        .filter((o) => o && o.tiers && typeof o.tiers === 'object' && Number(o.tiers.v) === 1)
+        .map((o) => ({ devId: String(o.devId || ''), t: o.tiers }))
+    ];
+    const copyOfPc = (name) => (name ? tierCopies.find((c) => typeof c.t.pc === 'string' && c.t.pc === name) || null : null);
+    const drillTargets = [];
+    const drillAction = (copy) => {
+      if (!copy || !copy.devId) return '';
+      const where = String(copy.t.pc || pcOf(copy.devId) || 'that PC');
+      const ask = copy.t.drillAsk && typeof copy.t.drillAsk === 'object' ? copy.t.drillAsk : null;
+      if (ask && (ask.state === 'asked' || ask.state === 'sent')) {
+        tierDrillStarts.delete(copy.devId);   // the host's own word now: never "Asking" after it
+        return ask.state === 'asked'
+          ? `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(`${where}'s THEO service has the drill and pushes it to every THEO phone in a moment.`)}">Asked</span>`
+          : `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(`${where} pushed the drill. Its tier report counts it within a minute or two.`)}">Sent</span>`;
+      }
+      if (isTierDrillStarting(copy.devId)) {
+        return `<span class="ide-rl-wake-pill is-wait" data-micro-tip="${S.esc(`Asking ${where}'s THEO service for the drill`)}">Asking</span>`;
+      }
+      const dev = fleet.find((d) => d && d.id === copy.devId);
+      if (copy.t.canDrill !== true || (dev && dev.online === false)) return '';
+      if (!drillTargets.includes(copy.devId)) drillTargets.push(copy.devId);
+      return `<button type="button" class="ide-link-pill ide-rl-retry-btn ide-rl-drill-btn" data-tier-drill="${S.esc(copy.devId)}" data-micro-tip="${S.esc(`Asks ${where}'s THEO service to send the drill now: one urgent notice marked DRILL to every THEO phone, as python build/release_batch.py sweep-drill would there. Nothing fails and no lane freezes.`)}">Send drill</button>`;
+    };
     const parts = [];
     const row = (cls, badge, title, sub, right, tip = '', action = '') =>
       parts.push(`
@@ -1108,6 +1151,9 @@
         unsent: [`${hp} has ${plural(hn, 'row', 'rows')} not in the room yet`, `${hp} said it has ${plural(hn, 'row', 'rows')} not in the release room yet; its next report run sends them.`],
         behind: [`${hp}'s newest row is not in the room yet`, `${hp} said its rows are all in, but its newest row is not in the release room this PC read.`],
         silent: [`${hp} never said its rows are all in`, `${hp} has rows in the release room but has never said they are all there (no THEO service on it runs the tier report).`],
+        // Owner 2026-12-12 ("#1"): a PC THEO pairs counts too, rows or none.
+        unheard: [`${hp} never said a word`, `THEO pairs ${hp}, but its THEO service has never told the release room its rows are all there (it runs no tier report that reads the room yet). A batch it led would be missing, so no tier reads ready until it says so.`],
+        paired: ['THEO\'s list of paired PCs is not read', 'The tier report could not read THEO\'s list of the PCs it pairs: none written yet, or not renewed within a day (the THEO service renews it while it reads its fleet). No tier reads ready until it can.'],
         own: hn
           ? [`${plural(hn, 'row', 'rows')} of ${hp} not in the room yet`, `${hp} could not send ${plural(hn, 'row', 'rows')} to the release room; its next report run sends them.`]
           : [`${hp}'s word did not reach the room`, `${hp} could not tell the release room its rows are all in; its next report run tries again.`],
@@ -1139,28 +1185,43 @@
         drillFrom ? `Every PC counts the newest drill a phone took. This one was sent from ${drillFrom}.` : ''
       );
     } else if (drillElsewhere) {
+      const act = drillAction(tierCopies[0]);
       row(
         drillFailed ? 'is-left is-amber' : '',
         drillFailed ? 'Again' : 'Owed',
         'Phone notice drill',
         `Done on ${drillElsewhere.pc}; ${reportOf} has not counted it yet`,
         Number(drillElsewhere.t.drill.sentAt) > 0 ? S.timeAgo(drillElsewhere.t.drill.sentAt) : '',
-        `Every PC counts a drill a phone took once its report reads the release room (isabi tools from 2026-12-11). To count one there now: python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}.`
+        `Every PC counts a drill a phone took once its report reads the release room (isabi tools from 2026-12-11). To count one there now: python build/release_batch.py sweep-drill on ${pcName || 'the PC whose log is shown'}${act.includes('data-tier-drill') ? ', or Send drill' : ''}.`,
+        act
       );
     } else if (drillFailed) {
-      row('is-left is-amber', 'Again', 'Phone notice drill', `No phone took it${drillFrom ? ` (sent from ${drillFrom})` : ''}. Run it again before a tier goes on.`, drillWhen);
+      // The drill no phone took was sent from the PC it names (another PC's), else from the chosen copy's PC.
+      const act = drillAction(drillFrom ? copyOfPc(drillFrom) : tierCopies[0]);
+      row(
+        'is-left is-amber',
+        'Again',
+        'Phone notice drill',
+        `No phone took it${drillFrom ? ` (sent from ${drillFrom})` : ''}. Run it again before a tier goes on.`,
+        drillWhen,
+        `No phone took the drill. Run python build/release_batch.py sweep-drill on ${drillFrom || pcName || 'that PC'}${act.includes('data-tier-drill') ? ', or Send drill' : ''}.`,
+        act
+      );
     } else {
-      row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', 'python build/release_batch.py sweep-drill');
+      const act = drillAction(tierCopies[0]);
+      row('', 'Owed', 'Phone notice drill', `Not run${pcName ? ` on ${pcName}` : ''} yet. It comes before any tier goes on.`, '', `python build/release_batch.py sweep-drill${act.includes('data-tier-drill') ? ', or Send drill' : ''}`, act);
     }
     for (const f of drillFailedOn) {
       const fpc = String(f.pc);
+      const act = drillAction(copyOfPc(fpc));
       row(
         'is-left is-amber',
         'Again',
         `Drill on ${fpc}`,
         `No phone took ${fpc}'s newest drill`,
         Number(f.at) > 0 ? S.timeAgo(f.at) : '',
-        `Another PC's drill reached the phone, so it counts, but ${fpc}'s own urgent notices may not arrive. Run python build/release_batch.py sweep-drill on ${fpc}.`
+        `Another PC's drill reached the phone, so it counts, but ${fpc}'s own urgent notices may not arrive. Run python build/release_batch.py sweep-drill on ${fpc}${act.includes('data-tier-drill') ? ', or Send drill' : ''}.`,
+        act
       );
     }
     for (const { m, pc } of missRows.slice(0, 6)) {
@@ -1214,8 +1275,48 @@
       // A tier held for the fleet count is news like a ready one: it never drops back to "10/10" unexplained.
       news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0) + drillFailedOn.length,
       readyCount: readyClean.length,
-      yes
+      yes,
+      drillTargets
     };
+  }
+
+  // Send drill (owner 2026-12-12, "#2"): asks the PC the button names for the phone notice drill. Only a PC the card on
+  // this page's state offers it for; one tap at a time (tierDrillStarts above). The PC itself refuses one while another
+  // waits, or within 2 minutes of its last drill's push.
+  let tierDrillBusy = false;
+  async function runTierDrill(devId) {
+    const id = String(devId || '').trim();
+    if (!id || tierDrillBusy || S.isPinLocked?.()) return;
+    const offered = (buildReleaseTiersView(S.appState?.releaseQueue)?.drillTargets || []).includes(id);
+    if (!offered) {
+      S.showToast?.('That PC does not offer the drill from here any more. The card says where it stands.');
+      S.renderAll?.();
+      return;
+    }
+    tierDrillBusy = true;
+    tierDrillStarts.set(id, Date.now() + TIER_DRILL_START_MS);
+    S.renderAll?.();
+    try {
+      const res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'releaseTierDrill',
+        subAction: 'releaseTierDrill',
+        liveOnly: true,
+        targetDeviceId: id
+      }).catch(() => null);
+      const reply = S.readDirectPcReply ? S.readDirectPcReply(res)?.reply : res?.out;
+      const ok = Boolean(res && res.ok !== false && reply && reply.ok !== false && reply.changed === true && reply.skipped !== 'live_only');
+      if (ok) {
+        S.showToast?.('The drill is on its way: one urgent notice marked DRILL reaches every THEO phone in a moment.');
+        S.syncData?.({ force: true })?.catch?.(() => {});
+        return;
+      }
+      tierDrillStarts.delete(id);
+      S.renderAll?.();
+      S.showToast?.(String(reply?.error || res?.error || 'Could not reach that PC to send the drill'));
+    } finally {
+      tierDrillBusy = false;
+    }
   }
 
   // The exact requests this tab wrote into the new-session box (newest last, a few kept): only one of these, unedited,
@@ -5797,6 +5898,7 @@
     buildReleaseTiersView,
     buildTierYesPrompt,
     startTierYesSession,
+    runTierDrill,
     handleTierReadyPushNav,
     renderHomeWorkbenchStream,
     renderHomePaneIfActive,

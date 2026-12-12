@@ -2120,6 +2120,9 @@
     if (mfgTopupBtn && mfgTopupBtn.dataset.mfgTopupAct) {
       return run(() => S.handleMfgTopupAction?.(String(mfgTopupBtn.dataset.mfgTopupAct || '').trim(), String(mfgTopupBtn.dataset.mfgDevice || '').trim()));
     }
+    // Release tiers card and popover: Send drill asks the row's PC for the phone notice drill (views.js runTierDrill).
+    const tierDrillBtn = target.closest('[data-tier-drill]');
+    if (tierDrillBtn) return run(() => S.runTierDrill?.(String(tierDrillBtn.dataset.tierDrill || '').trim()));
     // Release tiers card and popover: a ready tier's Say yes (views.js startTierYesSession), filled in, never sent.
     const tierYesBtn = target.closest('[data-tier-yes]');
     if (tierYesBtn) {
