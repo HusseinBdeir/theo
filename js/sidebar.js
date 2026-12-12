@@ -7614,12 +7614,8 @@
   // owner stays where they are (the phone keeps its Sessions list).
   function enterNewSessionViewInPlace() {
     const draftProv = S.getSavedNewDraftLinkMeta?.()?.hasContent ? S.prefs.newDraftTabProv : '';
-    const prov =
-      /*parity:open_session_and_draft*/ draftProv === 'claude' || draftProv === 'antigravity'
-        ? draftProv
-        : S.hasSignedInProviderRemote('antigravity')
-          ? 'antigravity'
-          : 'claude';
+    const fallbackProv = /*parity:open_session_and_draft*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude';
+    const prov = /*parity:open_session_and_draft*/ draftProv === 'claude' || draftProv === 'antigravity' ? draftProv : fallbackProv;
     S.prefs.selectedThreadId = '';
     enterNewSessionMode(prov, { inPlace: true });
   }
