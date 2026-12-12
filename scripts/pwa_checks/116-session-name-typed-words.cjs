@@ -178,7 +178,12 @@ module.exports = {
         '[Repo:]\nship it',
         '[Folder: theo]\nship it',
         'Fix [the] "quoted" bits',
-        `[Repo: theo (bhfirms/theo)]\n${'word '.repeat(40)}`
+        `[Repo: theo (bhfirms/theo)]\n${'word '.repeat(40)}`,
+        '[File: notes\nv2]',
+        '[Repo:\n]',
+        `[Repo:${String.fromCharCode(0x2028)}x]`,
+        `[Repo:${' '.repeat(2001)}x]`,
+        'fix it\n[File: notes\nv2]'
       ];
       const phone116 = await evalJs(`((list) => list.map((p) => { const a = window.__theoGrouping.promptTitle(p); return [a, window.__theoGrouping.promptTitle(a)]; }))(${JSON.stringify(corpus116)})`);
       const staleHub116 = `(${hub116.file}; a sibling theo-hub older than its origin/main names differently: fast-forward it)`;

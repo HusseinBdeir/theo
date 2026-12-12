@@ -3945,16 +3945,24 @@
     });
     text = text.replace(SESSION_TITLE_LINK_RE, '$1').replace(SESSION_TITLE_BARE_LINK_RE, ' ');
     const mentionWords = [];
-    text = text.replace(SESSION_TITLE_MENTION_LINE_RE, (_m, words) => {
-      if (mentionWords.length < 8) mentionWords.push(String(words || '').trim());
-      return '';
-    });
+    const dropMentionLines = (s) =>
+      s.replace(SESSION_TITLE_MENTION_LINE_RE, (_m, words) => {
+        if (mentionWords.length < 8) mentionWords.push(String(words || '').trim());
+        return '';
+      });
     const cut = (s) => {
       const c = String(s || '').replace(/\s+/g, ' ').trim();
       return c.length > SESSION_TITLE_MAX ? `${c.slice(0, SESSION_TITLE_MAX - 1)}…` : c;
     };
+    let name = cut(dropMentionLines(text));
+    // A bracket a line break split is a whole mention line once joined: dropped then too, as the PC does (it cleans a
+    // name a second time).
+    if (name) {
+      const again = dropMentionLines(name);
+      if (again !== name) name = cut(again);
+    }
     return (
-      cut(text) ||
+      name ||
       cut(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' ')) ||
       cut(mentionWords.filter(Boolean).join(', '))
     );
