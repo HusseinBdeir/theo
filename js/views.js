@@ -3954,15 +3954,32 @@
   // first, the card closed would drop at once and the card below slide into its place, so a quick second tap (closing
   // the next tab) could land on that card's first button, Stop on a running session. The desktop tree holds its order
   // while the pointer is in it; the phone has no pointer to leave, so the order of the last Close Tab is held until
-  // no Close Tab has come for PHONE_CLOSE_HOLD_MS and no press is held in the list. The card's dot, Open Tab mark and
-  // Close Tab button go at once.
+  // no Close Tab or other press in the list has come for PHONE_CLOSE_HOLD_MS and no press is held there. The card's
+  // dot, Open Tab mark and Close Tab button go at once.
   const PHONE_CLOSE_HOLD_MS = 1500;
   const phoneCloseHeldIds = new Set();
   let phoneCloseHoldTimer = 0;
+  let phoneCloseHoldPressHooked = false;
 
   // Called before the tab closes: the open set it holds (getOpenTabSortIds) still has that card and its family root.
   function holdSessionCardOrder() {
     for (const id of S.getOpenTabSortIds()) phoneCloseHeldIds.add(id);
+    restartSessionCardHold();
+    if (!phoneCloseHoldPressHooked) {
+      phoneCloseHoldPressHooked = true;
+      // Red-team round 2: any press in the list while the order is held (Pin, the start of a scroll) restarts the wait,
+      // so the release never lands while the owner is still working the list.
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (phoneCloseHeldIds.size && e.target?.closest?.('#sessions-full-list')) restartSessionCardHold();
+        },
+        true
+      );
+    }
+  }
+
+  function restartSessionCardHold() {
     clearTimeout(phoneCloseHoldTimer);
     phoneCloseHoldTimer = setTimeout(releaseSessionCardOrder, PHONE_CLOSE_HOLD_MS);
   }
@@ -3979,10 +3996,10 @@
     renderSessionsView();
   }
 
+  // While held, the held set alone: a tab opened meanwhile (closing the last tab opens the first session never closed
+  // here, removeEditorTabIds) must not lift its card under the finger either (red-team round 2).
   function getSessionCardOpenSortIds() {
-    const ids = S.getOpenTabSortIds();
-    for (const id of phoneCloseHeldIds) ids.add(id);
-    return ids;
+    return phoneCloseHeldIds.size ? new Set(phoneCloseHeldIds) : S.getOpenTabSortIds();
   }
 
   // VIEW 2: Render Sessions List
