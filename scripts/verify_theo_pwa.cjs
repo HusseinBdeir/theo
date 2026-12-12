@@ -17868,7 +17868,8 @@ async function main() {
           return { tabs: p.openEditorTabs || [], selected: p.selectedThreadId };
         })()`);
         assert.deepStrictEqual(noFabCheck42.tabs, [], 'Closing last open tab under Smart Fold must NOT fabricate closed rows into openEditorTabs');
-        assert.strictEqual(noFabCheck42.selected, '__new__', 'Closing last open tab under Smart Fold must switch to __new__ draft');
+        // Since the last-tab fix (#117, 2026-12-12) every device lands on Home, the page with no tab open, not the new-session draft.
+        assert.strictEqual(noFabCheck42.selected, '__home__', 'Closing last open tab under Smart Fold must switch to Home');
 
         // Creating a new empty group under Smart Fold with 0 open tabs shows the new group on both Mobile & Desktop instead of empty state
         await evalJs(`(() => {
@@ -17883,7 +17884,7 @@ async function main() {
           'Mobile Sessions renders newly created group even with 0 open tabs under Smart Fold'
         );
 
-        // Archiving the sole selected/open tab on host push while Smart Fold is ON must switch ensureSelectedThread to __new__ and NEVER fabricate closed rows[0] into openEditorTabs
+        // Archiving the sole selected/open tab on host push while Smart Fold is ON must switch ensureSelectedThread to Home (#117; was __new__) and NEVER fabricate closed rows[0] into openEditorTabs
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await evalJs(`(() => {
           document.querySelector('[data-tab="chat"]')?.click();
@@ -17921,9 +17922,9 @@ async function main() {
         await waitCond42(
           () => evalJs(`(() => {
             const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-            return p.selectedThreadId === '__new__' && (!Array.isArray(p.openEditorTabs) || p.openEditorTabs.length === 0) && Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group')).some((el) => el.textContent.includes('ZeroTab Group'));
+            return p.selectedThreadId === '__home__' && (!Array.isArray(p.openEditorTabs) || p.openEditorTabs.length === 0) && Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group')).some((el) => el.textContent.includes('ZeroTab Group'));
           })()`),
-          'ensureSelectedThread switches to __new__ with 0 fabricated tabs and Desktop sidebar keeps ZeroTab Group visible'
+          'ensureSelectedThread switches to Home (#117) with 0 fabricated tabs and Desktop sidebar keeps ZeroTab Group visible'
         );
 
         // 8. Reload continuity keeps smartFoldGroups=true
