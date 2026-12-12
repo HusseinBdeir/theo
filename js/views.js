@@ -3693,37 +3693,41 @@
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
     const td = S.threadsCache[r.id];
     const ctxW = td?.contextWindow;
-    // The card names the model the session ran on, the PC's word (owner 2026-12-12: a card read Opus on a session
-    // whose every reply came from Fable). A model picked here for its next message shows beside it as "Next" when it
-    // is another model; the composer and the send follow the pick (models.js savedSessionModelPick).
+    // The card names the model the session ran on (owner 2026-12-12: a card read Opus on a session whose every reply
+    // came from Fable): the PC's transcript word, ranModel (theo-hub data.js), since the PC's row `model` shows a pick
+    // until a newer reply. A model picked for the next message shows beside it as "Next" when it is another model:
+    // this page's standing pick (models.js savedSessionModelPick, which the composer and the send follow), else one
+    // the PC reports from another device.
     const savedCardPick = r.id ? S.savedSessionModelPick(r, provKey) : null;
     const cardCfg = savedCardPick ? S.getEffectiveSessionModelConfig(r, provKey, false) : null;
     const pickLaid = Boolean(savedCardPick || r.hostModel);
     // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
     // (a card for a session not opened since would name the model of its last visit).
     const rowModelNewer = Boolean(r.model) && Number(r.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
-    const rawCardModel = pickLaid
-      ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
-      : rowModelNewer
-        ? r.model
-        : ctxW?.modelLabel || ctxW?.modelName || td?.model || r.model;
+    const rawCardModel = r.ranModel
+      ? r.ranModel
+      : pickLaid
+        ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
+        : rowModelNewer
+          ? r.model
+          : ctxW?.modelLabel || ctxW?.modelName || td?.model || r.model;
     const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
-    const nextPickKey = cardCfg ? cardCfg.modelId || S.modelPickKey(cardCfg.displayLabel, provKey) : '';
-    const nextModelLabel =
-      nextPickKey && nextPickKey !== S.modelPickKey(rawCardModel, provKey)
-        ? String(cardCfg.modelEntry?.label || cardCfg.displayLabel || '')
-            .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
-            .trim()
-        : '';
-    // The Neon pill offers a switch away from Neon, so it asks what the session runs on next: a pick standing over a
-    // Neon session (the pill's own one-tap switch) hides it at once.
+    const modelNameOf = (raw) =>
+      String(S.normalizeDisplayModel(raw, provKey) || '')
+        .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
+        .trim();
+    const forwardModel = cardCfg ? cardCfg.modelEntry?.label || cardCfg.displayLabel || '' : r.ranModel ? S.rowPcModel(r) : '';
+    const forwardName = forwardModel ? modelNameOf(forwardModel) : '';
+    const nextModelLabel = forwardName && forwardName.toLowerCase() !== modelNameOf(rawCardModel).toLowerCase() ? forwardName : '';
+    // The Neon pill offers a switch away from Neon, so it asks what the session is set to run on next: a pick standing
+    // over a Neon session (the pill's own one-tap switch) hides it at once.
     const showNeonCardPill = Boolean(
       !r.archived &&
         /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
-        (cardCfg ? /neon/i.test(String(cardCfg.displayLabel || '')) : r.neonWarning || /neon/i.test(String(displayModel || '')))
+        (forwardModel ? /neon/i.test(String(cardCfg?.displayLabel || forwardModel)) : r.neonWarning || /neon/i.test(String(displayModel || '')))
     );
     const rawUsedTok = ctxW?.usedTokens ?? r.usedTokens ?? r.contextTokens ?? 0;
-    const rawLimTok = pickLaid
+    const rawLimTok = pickLaid || nextModelLabel
       ? S.inferDefaultContextLimit(provKey, displayModel)
       : ctxW?.limitTokens || ctxW?.maxContextTokens || r.limitTokens || r.contextLimit || 0;
     const {

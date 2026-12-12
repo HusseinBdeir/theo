@@ -2055,7 +2055,10 @@
       }
 
       const snapAt = Number(snap?.generatedAt || Date.now());
-      for (const r of snap.rows || []) {
+      for (const snapRow of snap.rows || []) {
+        // Each copy speaks with its PC's word before copies are joined (a boot copy's pick must not ride onto a
+        // newer live row through the field merge below).
+        const r = withHostModelRestored(snapRow);
         if (!r || !r.id) continue;
         const prev = rowMap.get(r.id);
         if (!prev) {
@@ -2100,7 +2103,8 @@
             }
           }
           if (rWinsRow) {
-            const { promptSuggestion: _dropPrevSug, ...prevBase } = prev;
+            // What the session ran on is the winning copy's word alone (a PC too old to send ranModel leaves none).
+            const { promptSuggestion: _dropPrevSug, ranModel: _dropPrevRan, ranModelAt: _dropPrevRanAt, ...prevBase } = prev;
             rowMap.set(r.id, {
               ...prevBase,
               ...r,

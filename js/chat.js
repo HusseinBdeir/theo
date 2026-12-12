@@ -16645,6 +16645,7 @@
           at: activeRow.at,
           lastWorkedAt: activeRow.lastWorkedAt,
           model: activeRow.model,
+          hostModel: activeRow.hostModel,
           effort: activeRow.effort
         }
       : null;
@@ -16841,6 +16842,8 @@
         activeRow.dot = 'running';
         activeRow.at = workedNowMs;
         activeRow.lastWorkedAt = workedNowMs;
+        // The PC's word stays for the card until its list names the model this message runs on (models.js rowRanModel).
+        if (!activeRow.hostModel) activeRow.hostModel = activeRow.model;
         activeRow.model = modelCfg.displayLabel;
         activeRow.effort = modelCfg.effort;
         if (Array.isArray(S.appState?.rows)) {

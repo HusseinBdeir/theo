@@ -1319,10 +1319,18 @@
     };
   }
 
-  // The model a session's replies came from, as its PC reports it. A model picked for the session's next message is
-  // shown over the row (setSessionModelConfig, sidebar.js applyPendingLocalOverrides), which keeps the PC's word in
-  // hostModel (transport.js rebuilds every list from the PC's word again).
+  // The model a session's replies came from. The PC's row `model` is the model the session is set to: a pick from
+  // the phone shows there until a newer reply (theo-hub relay_keepalive.cjs / remote.js), so the PC also sends the
+  // transcript's own model as `ranModel` (theo-hub data.js). An older PC sends no ranModel: then the PC's `model`,
+  // kept in hostModel while this page shows a pick over the row (setSessionModelConfig, sidebar.js
+  // applyPendingLocalOverrides; transport.js rebuilds every list from the PC's word again).
   function rowRanModel(row) {
+    return String(row?.ranModel || row?.hostModel || row?.model || '').trim();
+  }
+
+  // The PC's word on the model a session is set to (a pick made on another device included), under any pick this
+  // page lays over the row: what the composer offers when no pick of this page's stands.
+  function rowPcModel(row) {
     return String(row?.hostModel || row?.model || '').trim();
   }
 
@@ -1338,8 +1346,9 @@
   // elsewhere. The PC dates a row's model by its last reply (theo-hub store.js), so a newer date alone is no change: a
   // pick made while replies were still coming was dropped at the next one and the next message went out on the model
   // that was running (owner 2026-12-12: "there is an issue with model selector"). A pick saved without ranModelAtPick
-  // (before this rule) stands until the PC's date is newer, as before. Sending, the composer, the chat header and the
-  // session card all ask this one rule.
+  // (before this rule) stands until the PC's date is newer, as before, and so does a pick of the model the session
+  // already ran (an effort change): once sent, its model never changes, and it would hold forever. Sending, the
+  // composer, the chat header and the session card all ask this one rule.
   function savedSessionModelPick(row, provKey = 'claude', tidArg = '') {
     const tid = String(tidArg || row?.id || '').trim();
     const cfgMap = S.prefs?.threadModelConfig;
@@ -1349,7 +1358,10 @@
     if (!(serverAt > 0 && serverAt > Number(saved.updatedAt || 0))) return saved;
     const ranAtPick = String(saved.ranModelAtPick || '').trim();
     if (!ranAtPick) return null;
-    return modelPickKey(rowRanModel(row), S.liveProviderOf(provKey)) === ranAtPick ? saved : null;
+    const cleanProv = S.liveProviderOf(provKey);
+    const pickKey = modelPickKey(saved.modelId || saved.customModel, cleanProv);
+    if (!pickKey || pickKey === ranAtPick) return null;
+    return modelPickKey(rowRanModel(row), cleanProv) === ranAtPick ? saved : null;
   }
 
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
@@ -1376,7 +1388,7 @@
     const draftCustomModel = !draftOvModelEntry ? String(draftOvRaw?.customModel || '').trim() : '';
     const draftOv = draftOvRaw && (draftOvModelEntry || draftCustomModel) ? draftOvRaw : null;
 
-    const rawRowModel = draftCustomModel || savedCustomModel || rowRanModel(activeRow);
+    const rawRowModel = draftCustomModel || savedCustomModel || rowPcModel(activeRow);
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
     const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, draftOv?.effort || activeRow?.effort || '');
 
@@ -2038,7 +2050,8 @@
     );
     const curPools = curAcct ? extractAccountPoolSnapshot(curAcct, nowMs) : null;
     const curMeta = curAcct ? resolveAccountPillMeta(curAcct) : null;
-    const curSubRem = curPools?.[subKey]?.remainingPct ?? curMeta?.pct ?? null;
+    // Fable's number is its own pool's or none: the account's headline number is the Opus pool's.
+    const curSubRem = curPools?.[subKey]?.remainingPct ?? (subKey === 'claudeFable' ? null : curMeta?.pct ?? null);
     const poolName = formatPoolShortLabel(subKey);
     const curFailover = curAcct ? inspectAccountFailoverLimits(curAcct, nowMs) : null;
     const curToneCls =
@@ -3100,6 +3113,17 @@
 
   function evaluateQuotaBar(bar, nowMs = Date.now()) {
     if (!bar || typeof bar !== 'object' || isExcludedQuotaBar(bar)) return null;
+    return evaluateQuotaBarPct(bar, nowMs);
+  }
+
+  // A "Fable limit" bar, which every shared pool leaves out (isExcludedQuotaBar): only Fable's own pool reads it.
+  function isFableQuotaBar(bar) {
+    const key = String(bar?.key || bar?.bucketId || '').toLowerCase();
+    return key === 'fable' || key === 'claude-fable' || /\bfable\b/.test(String(bar?.label || '').toLowerCase());
+  }
+
+  function evaluateQuotaBarPct(bar, nowMs = Date.now()) {
+    if (!bar || typeof bar !== 'object') return null;
     const resetRaw = Number(bar.reset || 0);
     const passed = Boolean(bar.expired || (resetRaw > 0 && resetRaw <= nowMs));
     if (passed) {
@@ -3340,12 +3364,16 @@
     const sonnetEvals = [];
     const fableEvals = [];
     for (const b of rawLimits) {
+      if (isFableQuotaBar(b)) {
+        const fev = evaluateQuotaBarPct(b, nowMs);
+        if (fev) fableEvals.push(fev);
+        continue;
+      }
       const ev = evaluateQuotaBar(b, nowMs);
       if (!ev) continue;
       const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
       if (/opus/.test(kl)) opusEvals.push(ev);
       else if (/sonnet/.test(kl)) sonnetEvals.push(ev);
-      else if (/\bfable\b/.test(kl)) fableEvals.push(ev);
       else coreEvals.push(ev);
     }
     return {
@@ -4711,6 +4739,7 @@
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     resolveScopedModelEntry,
+    rowPcModel,
     rowRanModel,
     savedSessionModelPick,
     scoreRegisteredAccountPools,
