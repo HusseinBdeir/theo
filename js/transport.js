@@ -2802,6 +2802,9 @@
     }
   }
 
+  // The length the PC names a session at (theo-hub data.js SESSION_TITLE_MAX; this page's sidebar.js the same).
+  const STAND_IN_TITLE_MAX = 120;
+
   function handleStreamDelta(rawDelta) {
     const delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
     if (!delta || typeof delta !== 'object') return;
@@ -2885,7 +2888,9 @@
             : null;
         row = {
           id: realId,
-          title: String(keptTitle || delta.prompt || delta.title || 'Live Session').slice(0, keptTitle ? 400 : 64),
+          // Cut where the PC cuts (STAND_IN_TITLE_MAX), so the name stays the same when the real row lands; a 64 cut
+          // grew a long name then.
+          title: String(keptTitle || delta.prompt || delta.title || 'Live Session').slice(0, keptTitle ? 400 : STAND_IN_TITLE_MAX),
           provider: prov,
           folder: delta.folder || delta.workspaceName || known?.folder || '',
           model: delta.model || known?.model || '',
@@ -2956,7 +2961,7 @@
       S.threadsCache[tid] = {
         id: tid,
         provider: prov,
-        title: String(delta.title || 'Live Session').slice(0, 64),
+        title: String(delta.title || 'Live Session').slice(0, STAND_IN_TITLE_MAX),
         messages: []
       };
     }
