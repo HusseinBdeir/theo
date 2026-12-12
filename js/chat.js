@@ -16613,8 +16613,13 @@
         updatedAt: Date.now()
       };
       const knownIds = new Set((S.appState?.rows || []).map((r) => r && r.id).filter(Boolean));
+      // The name the PC will give it (sidebar.js sessionTitleFromPrompt, its rules), from the very text the PC is sent
+      // (a repo line or the files-only line included), so the row keeps one name from the draft to the real session:
+      // never "Context: [Plan: …](conversa" first.
       const cleanTitle =
-        (rawText || text).replace(/\s+/g, ' ').trim().slice(0, 56) || 'New Session';
+        (typeof S.sessionTitleFromPrompt === 'function'
+          ? S.sessionTitleFromPrompt(text)
+          : (rawText || text).replace(/\s+/g, ' ').trim().slice(0, 56)) || 'New Session';
       S.threadsCache[draftId] = {
         id: draftId,
         provider,
@@ -19077,6 +19082,8 @@
         prompt: buildGroupingPrompt,
         // 2026-12-12: the family root's short title a new linked session's draft names (sidebar.js).
         familyTitle: (t, o) => (typeof S.familyShortTitle === 'function' ? S.familyShortTitle(t, o) : null),
+        // The name a new session's draft gets from its prompt, by the PC's rules (sidebar.js sessionTitleFromPrompt).
+        promptTitle: (t) => (typeof S.sessionTitleFromPrompt === 'function' ? S.sessionTitleFromPrompt(t) : null),
         route: groupingRouteForRow,
         keys: () => Array.from(groupingStartByKey.keys()),
         // v155.19.0: what a button started.

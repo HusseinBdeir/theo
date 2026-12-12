@@ -113,6 +113,12 @@ module.exports = {
           cutWhere: F('Build #1 from "Context: Plan: Build #1 from Build #1 from Theo PWA sessions closing automatically (Session A of its rec…'),
           typedBuild: F('Build Phase 2 from scratch with a cleaner schema'),
           typedFrom: F('Build #1 from scratch please'),
+          typedQuote: F('Build #1 from "scratch" please'),
+          typedNested: F('Build #1 from "Build #2 from "X" (Session A of its recommended grouping)" again'),
+          promptName: window.__theoGrouping.promptTitle(${JSON.stringify(`Context: [Plan: Bazooka client page insights](conversation://8598f232-dbd0)\n\n[@Phase 5 rec](conversation://aa50) is it done?\n\n[Referenced Session Context]:\nx`)}),
+          promptOnlyContext: window.__theoGrouping.promptTitle(${JSON.stringify('Context: [Plan: Bazooka client page insights](conversation://8598f232-dbd0)\n\n')}),
+          promptLong: window.__theoGrouping.promptTitle('word '.repeat(40)).length,
+          promptHostileMs: (() => { const t0 = performance.now(); window.__theoGrouping.promptTitle('x ' + '['.repeat(200000)); return performance.now() - t0 < 200; })(),
           planPrefix: F('Plan: Bazooka client page insights'),
           long: F(long),
           noPeel: F('Build #1 from "Root idea" (Session A of its recommended grouping).', { peel: false, max: 120 }),
@@ -135,6 +141,12 @@ module.exports = {
           cutWhere: 'Theo PWA sessions closing automatically',
           typedBuild: 'Build Phase 2 from scratch with a cleaner schema',
           typedFrom: 'Build #1 from scratch please',
+          typedQuote: 'Build #1 from scratch please',
+          typedNested: 'Build #1 from Build #2 from X (Session A of its recommended grouping) again',
+          promptName: '@Phase 5 rec is it done?',
+          promptOnlyContext: 'Plan: Bazooka client page insights',
+          promptLong: 120,
+          promptHostileMs: true,
           planPrefix: 'Bazooka client page insights',
           long: `${'word '.repeat(15).trim()}…`,
           noPeel: 'Build #1 from Root idea (Session A of its recommended grouping).',
@@ -186,12 +198,45 @@ module.exports = {
       const linked111 = await evalJs(`document.getElementById('composer-input')?.value || ''`);
       assert.strictEqual(linked111, `Context: [Plan: Release pipeline browser suite scoping](conversation://${ROOT})\n\n`, JSON.stringify(linked111));
 
+      // 4. Sent, the draft is named as the PC will name the session (its typed words, by the PC's rules), never the
+      //    raw "Context: [Plan: …](conversa" first. The send is held, then fails, so nothing is left behind.
+      await evalJs(`(() => {
+        window.__s111Gate = null;
+        window.__s111Send = null;
+        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+          if (!cmd || cmd.type !== 'send') return { ok: true, mode: 'quarantined' };
+          window.__s111Send = { draft: cmd.draftThreadId || '' };
+          await new Promise((r) => { window.__s111Gate = r; });
+          return { ok: false, mode: 'edge_ws', noRetry: true, error: 'Check #111 ended' };
+        };
+        const inp = document.getElementById('composer-input');
+        inp.value = (inp.value || '') + 'commence phase 8';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('composer-send-btn').click();
+        return true;
+      })()`);
+      await waitCond111(`Boolean(window.__s111Send && window.__s111Send.draft)`, 'send dispatched');
+      const draft111 = await evalJs(`window.__s111Send.draft`);
+      await waitCond111(
+        `Boolean(document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${draft111}"]'))`,
+        'draft tab drawn'
+      );
+      const draftName111 = await evalJs(`(document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${draft111}"]')?.textContent || '').replace(/\\s+/g, ' ').trim()`);
+      assert.ok(draftName111.includes('commence phase 8'), JSON.stringify(draftName111));
+      assert.ok(!/Context|conversa/.test(draftName111), JSON.stringify(draftName111));
+      await evalJs(`(() => { const g = window.__s111Gate; window.__s111Gate = null; if (g) g(); return true; })()`);
+      await waitCond111(`!document.querySelector('#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${draft111}"]')`, 'failed send removes its draft tab');
+
       console.log('[PASS] Adversarial #111: a new linked session names its family by the root\'s short title (grouping head, New Linked Session); THEO\'s Context lines and grouping heads never pile up in a name');
     } finally {
       srv.mockStatePayload = prevState111;
       srv.mockThreadHandler = prevThreadHandler111;
       await mouse111('mouseMoved', 2, 2).catch(() => {});
       await evalJs(`(() => {
+        const g = window.__s111Gate;
+        window.__s111Gate = null;
+        if (g) g();
+        window.__THEO_TEST_QUARANTINE_RES = null;
         try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
         document.querySelectorAll('.ide-ctx-menu, [data-ctx-menu]').forEach((m) => m.remove?.());
         localStorage.removeItem('theo_composer_drafts_v1');

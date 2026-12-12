@@ -3854,6 +3854,12 @@
   const FAMILY_TITLE_HEAD_RE = new RegExp(`^(?:Build|Run) ${FAMILY_TITLE_NAME}(?:(?:, | and )${FAMILY_TITLE_NAME})* from (")?`);
   // The "(Session A of its recommended grouping: …)" an unquoted (older) head carries, even when the PC's cut fell in it.
   const FAMILY_TITLE_WHERE_RE = /"?\s*\((?:Session [A-Za-z0-9]{1,3}(?: of its)?|from its)\b.*$/;
+  function familyTitleQuoteEndsHead(after) {
+    const a = String(after || '').trim();
+    if (!a || /^\((?:Session [A-Za-z0-9]{1,3}\b|from its\b)/.test(a)) return true;
+    const cutAt = a.endsWith('…') ? a.slice(0, -1) : '';
+    return Boolean(a.endsWith('…') && ('(Session '.startsWith(cutAt) || '(from its '.startsWith(cutAt)));
+  }
   // "Context: [Plan: X](conversation://id) typed" and the older bracket-stripped "Context: Plan: X(conversation://i…":
   // the typed words after it, else X.
   const FAMILY_TITLE_CONTEXT_RE = /^Context: ?\[?(?:Plan: )?(.*?)\]?\(conversation:\/\/[^)\s]*\)?\s*(.*)$/;
@@ -3887,6 +3893,10 @@
         if (!m || (i === 0 && !m[1])) break;
         let rest = t.slice(m[0].length);
         const q = m[1] ? rest.indexOf('"') : -1;
+        // THEO's quote closes before "(Session X of its…" / "(from its…" (or what the PC's cut left of it) or at the
+        // title's end; a quote the cut fell inside never closes. A closed quote followed by anything else is a typed
+        // title that quotes something ('Build #1 from "scratch" please'): left as typed.
+        if (q >= 0 && !familyTitleQuoteEndsHead(rest.slice(q + 1))) break;
         rest = q >= 0 ? rest.slice(0, q) : rest.replace(FAMILY_TITLE_WHERE_RE, '');
         const next = familyTitleDropContext(rest);
         if (!next || next === t) break;
@@ -3908,14 +3918,32 @@
     return `${(sp >= Math.floor(max / 2) ? cut.slice(0, sp) : cut).replace(/[\s,;:.–-]+$/, '')}…`;
   }
 
-  // The short title of the family a session belongs to (its root's), or '' when the root is not in the list.
-  function familyShortTitleFor(sessionId, rows = S.appState?.rows || []) {
-    const list = Array.isArray(rows) ? rows : [];
-    const sid = String(sessionId || '').trim();
-    if (!sid) return '';
-    const rootId = getEffectiveParentIdOrSelf(sid, list) || sid;
-    const rootRow = list.find((x) => x && x.id === rootId) || list.find((x) => x && x.id === sid) || null;
-    return familyShortTitle(rootRow?.title || '');
+  // A new session's name from its prompt, by the PC's rules (theo-hub data.js cleanSessionTitleText, one clean title):
+  // the typed words, THEO's Context lines dropped wherever they sit, a session link kept as its words, a Context-only
+  // prompt named after the link, one 120-character cut. The draft row and tab then carry the very name the PC gives
+  // the session, so nothing flips when its real row arrives. Every pattern is linear (bounded classes, a 64 K read).
+  const SESSION_TITLE_MAX = 120;
+  const SESSION_TITLE_CONTEXT_LINE_RE = /^[ \t]*Context:[ \t]*\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*/gim;
+  const SESSION_TITLE_LINK_RE = /\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)/gi;
+  const SESSION_TITLE_BARE_LINK_RE = /\(conversation:\/\/[^)\s]{0,200}\)?/gi;
+
+  function sessionTitleFromPrompt(raw) {
+    let text = String(raw || '');
+    if (text.length > 65536) text = text.slice(0, 65536);
+    text = text
+      .replace(/\[Referenced Session Context\]:[\s\S]*$/i, ' ')
+      .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ');
+    let contextWords = '';
+    text = text.replace(SESSION_TITLE_CONTEXT_LINE_RE, (_m, words) => {
+      if (!contextWords) contextWords = String(words || '');
+      return '';
+    });
+    text = text.replace(SESSION_TITLE_LINK_RE, '$1').replace(SESSION_TITLE_BARE_LINK_RE, ' ');
+    const cut = (s) => {
+      const c = String(s || '').replace(/\s+/g, ' ').trim();
+      return c.length > SESSION_TITLE_MAX ? `${c.slice(0, SESSION_TITLE_MAX - 1)}…` : c;
+    };
+    return cut(text) || cut(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' '));
   }
 
   function openNewLinkedSession(sessionId, fallbackProv = '') {
@@ -8683,7 +8711,7 @@
     enterNewSessionMode,
     exitNewSessionModeToReply,
     familyShortTitle,
-    familyShortTitleFor,
+    sessionTitleFromPrompt,
     filterArchivableUngroupedRows,
     finishIdeInlineRename,
     flushDeferredIdeTreeOrder,
