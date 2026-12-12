@@ -880,7 +880,8 @@
                 .slice(0, 6)
                 .map((it) => ({
                   key: clip(it.key, 64),
-                  provider: S.liveProviderOf(it.provider),
+                  // A parity date names its provider as THEO knows it (Codex's gaps included), never as Antigravity.
+                  provider: S.knownProvider(it.provider) || S.REFUSED_PROVIDER,
                   kind: it.kind === 'review' ? 'review' : 'gap',
                   date: clip(it.date, 16),
                   days: Math.trunc(Number(it.days || 0) || 0),
@@ -1515,9 +1516,10 @@
     const marks = { ...prev };
 
     // The row door: a session of a provider this app does not run (a PC on a newer build may list one) is left out
-    // here, so nothing after it can draw or send to it as an Antigravity session.
+    // here, so nothing after it can draw or send to it as an Antigravity session. Codex rows pass since Codex Phase 4
+    // (listed and opened read-only).
     const normalizedRows = (Array.isArray(snap.rows) ? snap.rows : [])
-      .filter((r) => r && r.id && S.keepsProviderRecord(r))
+      .filter((r) => r && r.id && S.keepsProviderRecord(r, 'programmatic_direct_listed'))
       .map((r) => {
         const owner = inferFrontendRowDeviceId(r, devId, devName);
         return {
@@ -2246,7 +2248,7 @@
       summary: chosenSummary || S.appState?.summary || null,
       summaryByProvider: chosenSummaryByProv || S.appState?.summaryByProvider || null,
       // The same door as the rows: a top session of a provider this app does not run is not listed.
-      topSessions: (chosenTopSessions.length ? chosenTopSessions : S.appState?.topSessions || []).filter((r) => S.keepsProviderRecord(r)),
+      topSessions: (chosenTopSessions.length ? chosenTopSessions : S.appState?.topSessions || []).filter((r) => S.keepsProviderRecord(r, 'programmatic_direct_listed')),
       antigravityModelCatalog: bestModelCatalog || S.appState?.antigravityModelCatalog || null,
       claudeModelCatalog: bestClaudeCatalog || S.appState?.claudeModelCatalog || null,
       claudePermissionMode: { ...S.claudeModeState },
@@ -3434,7 +3436,7 @@
       ...(msg.pendingActiveKey !== undefined ? { pendingActiveKey: msg.pendingActiveKey } : {}),
       ...(msg.summary !== undefined ? { summary: msg.summary } : {}),
       ...(msg.summaryByProvider !== undefined ? { summaryByProvider: msg.summaryByProvider } : {}),
-      ...(Array.isArray(msg.topSessions) ? { topSessions: msg.topSessions.filter((r) => S.keepsProviderRecord(r)) } : {}),
+      ...(Array.isArray(msg.topSessions) ? { topSessions: msg.topSessions.filter((r) => S.keepsProviderRecord(r, 'programmatic_direct_listed')) } : {}),
       ...(msg.connection !== undefined && msg.connection !== null ? { connection: msg.connection } : {})
     };
 
@@ -4042,8 +4044,9 @@
     const storedCopy = !markFresh || Boolean(opts && opts.cached);
     for (const [tid, remoteThread] of Object.entries(incomingThreads)) {
       if (!remoteThread || typeof remoteThread !== 'object') continue;
-      // A history of a provider this app does not run is not kept (it would open as an Antigravity chat).
-      if (!S.isDoorProvider(remoteThread.provider)) continue;
+      // A history of a provider this app does not run is not kept (it would open as an Antigravity chat); a Codex
+      // history is, read-only, since Codex Phase 4.
+      if (!S.isDoorProvider(remoteThread.provider, 'open_session_and_draft')) continue;
       const streamEnded = remoteThreadEndsStream(tid, remoteThread, opts, now);
       if (streamEnded && liveStreamsByThreadId.get(tid)?.status === 'working') {
         // The PC says the run is over after the last word this page heard from it: its live entry would otherwise
@@ -4878,7 +4881,7 @@
       if (!threadObj || typeof threadObj !== 'object' || (threadObj.error && !Array.isArray(threadObj.messages))) {
         return null;
       }
-      if (!S.isDoorProvider(threadObj.provider)) return null;
+      if (!S.isDoorProvider(threadObj.provider, 'open_session_and_draft')) return null;
       S.setBoundedMap(lastThreadDetailReceivedAtById, threadId, Date.now());
       if (threadObj.isHistoricalWindow) {
         S.setBoundedMap(historicalThreadWindowById, threadId, threadObj, 12);
@@ -5217,7 +5220,7 @@
     const tokens = Array.from(new Set(qLower.split(/\s+/).filter((w) => w.length >= 2)));
     if (!q || (qLower.length < 3 && tokens.length === 0)) return [];
     const includeOutput = Boolean(opts.includeOutput);
-    const provider = opts.provider === 'claude' || opts.provider === 'antigravity' ? opts.provider : 'all';
+    const provider = /*parity:session_content_search*/ ['claude', 'antigravity', 'codex'].includes(opts.provider) ? opts.provider : 'all';
     const deviceId = String(opts.deviceId || 'all').trim();
     const hideDesktop = Boolean(opts.hideClaudeDesktop);
     const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
@@ -5227,9 +5230,9 @@
       if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) continue;
       const row = rowsById.get(sid);
       const prov =
-        /*parity:session_content_search*/ thread.provider === 'claude' || row?.provider === 'claude'
+        /*parity:session_content_search*/ /*codex:own*/ thread.provider === 'claude' || row?.provider === 'claude'
           ? 'claude'
-          : S.liveProviderOf(thread.provider || row?.provider);
+          : S.providerOfFeature(thread.provider || row?.provider, 'session_content_search');
       if (prov === S.REFUSED_PROVIDER) continue;
       if (provider !== 'all' && prov !== provider) continue;
       const devId = row?.deviceId || thread.deviceId || '';
@@ -5327,9 +5330,9 @@
       if (!item || !item.sessionId) continue;
       const row = rowsById.get(item.sessionId);
       const hitProvider =
-        /*parity:session_content_search*/ item.provider === 'claude' || row?.provider === 'claude'
+        /*parity:session_content_search*/ /*codex:own*/ item.provider === 'claude' || row?.provider === 'claude'
           ? 'claude'
-          : S.liveProviderOf(item.provider || row?.provider);
+          : S.providerOfFeature(item.provider || row?.provider, 'session_content_search');
       // A hit in a session of a provider this app does not run (a PC's saved copy may hold one) is not listed.
       if (hitProvider === S.REFUSED_PROVIDER) continue;
       const merged = {
@@ -8458,7 +8461,7 @@
   }
 
   function accountSignInProviderName(provider) {
-    return /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity';
+    return /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
   }
 
   async function sendAccountSignInStep(subAction, extra = {}) {
@@ -8689,7 +8692,7 @@
     if (pending.needsCode) {
       const keptCode = String(S.$('acct-signin-code')?.value || '');
       const checking = Boolean(pending.codeSubmitted || s.codeSending);
-      const pageName = /*parity:provider_ui_label*/ s.provider === 'claude' ? 'Anthropic' : 'Google';
+      const pageName = /*parity:provider_ui_label*/ s.provider === 'claude' ? 'Anthropic' : s.provider === 'codex' ? 'OpenAI' : 'Google';
       // Claude's sign-in command also finishes by itself when its page is opened on that PC; Google's code page
       // only shows the code, so Antigravity offers its link to copy (another browser, another profile) instead.
       const finishesOnPc = /*parity:account_signin_from_phone*/ s.provider === 'claude';

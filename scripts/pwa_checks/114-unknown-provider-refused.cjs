@@ -11,6 +11,9 @@ const path = require('path');
 // (js/models.js liveProviderOf): Codex is known and not live, anything else is unknown, and both are left out where
 // they come in (a PC's snapshot, the saved copy read at boot) and refused where they would go out (the command door).
 // A row from before providers were named (no provider at all) is still an Antigravity row.
+// Since Codex Phase 4 a Codex row, top session and history are kept as Codex (listed and opened read-only: #121);
+// everything else of Codex (requests, a sign-in, a live frame, a command through its engine) is still refused here,
+// and any name THEO does not know is refused everywhere.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, repoRoot }) {
     const prevState114 = srv.mockStatePayload;
@@ -113,12 +116,12 @@ module.exports = {
       const boot114 = await evalJs(listed114);
       assert.deepStrictEqual(
         [boot114.top, boot114.composerMode, boot114.selected === '__new__'],
-        [['p114-claude'], 'reply', false],
+        [['p114-claude', 'p114-codex'], 'reply', false],
         `#114 the saved copy's Codex top session is left out, and a saved composer mode for another provider is a reply on a real chat, never the new-session tab (which would send as a new Antigravity session): ${JSON.stringify([boot114.top, boot114.composerMode, boot114.selected])}`
       );
       assert.deepStrictEqual(
         boot114.savedHistories,
-        ['t114-saved-claude', 't114-saved-legacy'],
+        ['t114-saved-claude', 't114-saved-codex', 't114-saved-legacy'],
         `#114 the saved histories of a refused provider are dropped at boot, the others kept: ${JSON.stringify(boot114.savedHistories)}`
       );
       assert.deepStrictEqual(
@@ -128,8 +131,8 @@ module.exports = {
       );
       assert.deepStrictEqual(
         boot114.ids,
-        ['p114-agy', 'p114-claude', 'p114-legacy'],
-        `#114 the saved copy's Codex and unknown rows are left out at boot: ${JSON.stringify(boot114.ids)}`
+        ['p114-agy', 'p114-claude', 'p114-codex', 'p114-legacy'],
+        `#114 the saved copy's unknown rows are left out at boot, its Codex row kept as Codex: ${JSON.stringify(boot114.ids)}`
       );
 
       const samples114 = ['claude', 'antigravity', 'agy', ' Claude ', 'AGY', 'codex', 'Codex', 'bogus', 'all', '', null, 0, 5, 'constructor', '__proto__'];
@@ -181,23 +184,21 @@ module.exports = {
       const live114 = await evalJs(listed114);
       assert.deepStrictEqual(
         live114.ids,
-        ['p114-agy', 'p114-claude', 'p114-legacy'],
-        `#114 a PC's Codex and unknown rows are left out of the list: ${JSON.stringify(live114.ids)}`
+        ['p114-agy', 'p114-claude', 'p114-codex', 'p114-legacy'],
+        `#114 a PC's unknown rows are left out of the list, its Codex row listed: ${JSON.stringify(live114.ids)}`
       );
+      assert.strictEqual(live114.providers['p114-codex'], 'codex', '#114 the Codex row is a Codex row, never an Antigravity one');
       assert.ok(
-        !live114.drawn.includes('p114-codex') && !live114.drawn.includes('p114-bogus') && !live114.drawn.includes('p114-case'),
-        `#114 neither row is drawn: ${JSON.stringify(live114.drawn)}`
+        !live114.drawn.includes('p114-bogus') && !live114.drawn.includes('p114-case'),
+        `#114 no unknown row is drawn: ${JSON.stringify(live114.drawn)}`
       );
-      assert.ok(
-        !/A Codex session from a newer PC/.test(live114.text) && !/A session of a provider nobody knows/.test(live114.text),
-        '#114 neither title shows anywhere on the page'
-      );
+      assert.ok(!/A session of a provider nobody knows/.test(live114.text), '#114 the unknown title shows nowhere on the page');
       assert.ok(/A session from before providers were named/.test(live114.text), '#114 a row with no provider is still listed');
       // The requests and the waiting sign-in of those providers: not in the state, no card or button anywhere, and
       // nothing offered as an Antigravity approval or sign-in. Claude's own request is still there.
       assert.deepStrictEqual(live114.approvals, ['a114-claude'], `#114 only the live provider's request is kept: ${JSON.stringify(live114.approvals)}`);
       assert.strictEqual(live114.pendingLogin, null, `#114 a Codex sign-in waiting on a PC is not offered: ${JSON.stringify(live114.pendingLogin)}`);
-      assert.deepStrictEqual(live114.top, ['p114-claude'], `#114 a PC's Codex top session is left out: ${JSON.stringify(live114.top)}`);
+      assert.deepStrictEqual(live114.top, ['p114-claude', 'p114-codex'], `#114 a PC's Codex top session is kept as Codex: ${JSON.stringify(live114.top)}`);
       assert.ok(
         !live114.approvalEls.some((id) => /a114-(codex|bogus)/.test(id)),
         `#114 no card or button for a refused provider's request: ${JSON.stringify(live114.approvalEls)}`
@@ -248,8 +249,8 @@ module.exports = {
       }
       assert.deepStrictEqual(
         [door114.rows, door114.refusedStreams, door114.cachedRefused, door114.navTaken, door114.selectedMoved],
-        [['p114-agy', 'p114-claude', 'p114-legacy'], [], [], false, false],
-        `#114 a refused provider's stream frame, link and history add nothing: ${JSON.stringify({ ...door114, text: undefined })}`
+        [['p114-agy', 'p114-claude', 'p114-codex', 'p114-legacy'], [], ['t114-codex'], false, false],
+        `#114 a refused provider's stream frame and link add nothing (a Codex history is kept, read-only): ${JSON.stringify({ ...door114, text: undefined })}`
       );
       assert.strictEqual(door114.claudeStream, true, '#114 a live provider\'s frame is still taken');
       assert.deepStrictEqual(
@@ -257,7 +258,7 @@ module.exports = {
         [true, true, 'p114-agy'],
         `#114 a live provider's history and link are still taken: ${JSON.stringify({ ...door114, text: undefined })}`
       );
-      assert.ok(!/stream-114|chunk-114|codex-history-114|A Codex history/.test(door114.text), '#114 none of their words show anywhere');
+      assert.ok(!/stream-114|chunk-114/.test(door114.text), '#114 none of the refused frames\' words show anywhere');
       // The new-session tab: asked for a provider the app does not run, nothing changes (it was the Antigravity
       // tab); asked for one it runs, the tab opens.
       const newTab114 = await evalJs(`(async () => {
@@ -361,7 +362,7 @@ module.exports = {
       console.log(
         '[PASS] Adversarial #114: a provider THEO does not run is refused, never shown or sent as Antigravity ' +
           '(Codex is known and not live, any other name is unknown; the saved copy at boot and a PC snapshot leave ' +
-          'their rows, requests, top sessions and waiting sign-in out of the state and the page while a row with no provider stays an Antigravity row; a live frame, a link or a history of one adds nothing; a command ' +
+          'an unknown provider\'s rows, top sessions and histories, and every refused provider\'s requests and waiting sign-in, out of the state and the page while a row with no provider stays an Antigravity row and a Codex row stays Codex; a live frame or a link adds nothing; a command ' +
           'naming one is answered do-not-retry by the app with nothing sent, queued or put in the outbox; the reader ' +
           'answers as the PC rule does)'
       );

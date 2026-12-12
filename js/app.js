@@ -67,7 +67,9 @@
   };
   let _vapidSignKey = null;
 
+  // Codex (read-only since Codex Phase 4) has THEO's own mark, a prompt in a frame, drawn in the text colour.
   const PROVIDER_ICONS = {
+    codex: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.5"/><path d="M4.75 6.25 7 8.25l-2.25 2M8.5 10.5h2.75"/></svg>',
     antigravity: `<svg viewBox="6 8 100 100" aria-hidden="true"><path d="M89.7 93.7C94.4 97.2 101.4 94.9 94.9 88.4C75.7 69.8 79.8 18.4 55.9 18.4C31.9 18.4 36 69.8 16.8 88.4C9.8 95.4 17.4 97.2 22 93.7C40.1 81.4 38.9 59.9 55.9 59.9C72.8 59.9 71.6 81.4 89.7 93.7Z" fill="#3186FF"/></svg>`,
     claude: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757"/></svg>`
   };
@@ -393,7 +395,7 @@
   prefs.splitNewPaneMode = ['new-antigravity', 'new-claude'].includes(prefs.splitNewPaneMode)
     ? prefs.splitNewPaneMode
     : '';
-  prefs.newDraftTabProv = /*parity:open_session_and_draft*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
+  prefs.newDraftTabProv = /*parity:open_session_and_draft*/ /*codex:none*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
     ? prefs.newDraftTabProv
     : '';
   S.cleanSavedComposerMode(prefs); // a mode saved for a provider this app does not run is a reply (js/models.js)
@@ -404,7 +406,7 @@
   if (!['all', 'working', 'needs_input', 'unread', 'open', 'archived', 'drafts'].includes(prefs.sidebarFilter)) {
     prefs.sidebarFilter = 'all';
   }
-  if (!['all', 'antigravity', 'claude'].includes(prefs.sidebarProvider)) {
+  if (!/*parity:provider_filter*/ ['all', 'antigravity', 'claude', 'codex'].includes(prefs.sidebarProvider)) {
     prefs.sidebarProvider = 'all';
   }
   prefs.smartFoldGroups = Boolean(prefs.smartFoldGroups);
@@ -795,7 +797,7 @@
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
       if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
-      if (pk === 'newDraftTabProv' && /*parity:open_session_and_draft*/ pv !== 'claude' && pv !== 'antigravity' && pv !== '') continue;
+      if (pk === 'newDraftTabProv' && /*parity:open_session_and_draft*/ /*codex:none*/ pv !== 'claude' && pv !== 'antigravity' && pv !== '') continue;
       if (pk === 'newDraftTabClosed' && typeof pv !== 'boolean') continue;
       if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
@@ -1663,7 +1665,7 @@
         : isThirdPartyQuotaHidden();
 
     for (const provKey of ['antigravity', 'claude']) {
-      const provLabel = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+      const provLabel = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
       let provInfo = stateObj.providers?.[provKey] || null;
       if (!provInfo && /*parity:provider_quota_alerts*/ provKey === 'antigravity' && stateObj.usage) {
         provInfo = {
@@ -2565,7 +2567,7 @@
           title: `● Unread Session · ${r.title || 'Session'}`,
           body: lastTxt
             ? lastTxt.slice(0, 140)
-            : `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} session has unread updates (${r.folder || 'Workspace'}).`,
+            : `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : r.provider === 'codex' ? 'Codex' : 'Antigravity'} session has unread updates (${r.folder || 'Workspace'}).`,
           tab: 'chat',
           threadId: r.id,
           provider: r.provider || 'antigravity',
@@ -3415,7 +3417,7 @@
       };
       const notifTitle = isQ
         ? `Question from THEO: ${a.title || 'Session'}`
-        : `Approval Needed · ${/*parity:provider_ui_label*/ a.provider === 'claude' ? 'Claude Code' : 'Antigravity'}`;
+        : `Approval Needed · ${/*parity:provider_ui_label*/ a.provider === 'claude' ? 'Claude Code' : a.provider === 'codex' ? 'Codex' : 'Antigravity'}`;
       const notifBody = isQ
         ? `${a.detail || 'THEO is waiting for your answer.'}`
         : `${a.title || 'Session'}: ${a.toolName || 'Permission'}: ${a.detail || 'Waiting for confirmation'}`;
@@ -5100,24 +5102,14 @@
                 ? prefs.selectedDeviceFilter
                 : '';
             const hideDesktop = S.isClaudeDesktopHidden();
-            const rawProvScope = ['all', 'antigravity', 'claude'].includes(prefs.sidebarProvider)
-              ? prefs.sidebarProvider
-              : 'all';
             const preProvRows = (appState?.rows || []).filter((r) => {
               if (!r || !r.id || r.archived || S.isRowHostOffline?.(r)) return false;
               if (devFilter && r.deviceId && r.deviceId !== devFilter) return false;
               if (hideDesktop && S.isClaudeDesktopRow(r)) return false;
               return true;
             });
-            const agyCnt = preProvRows.filter((r) => (/*parity:provider_filter*/ S.liveProviderOf(r.provider)) === 'antigravity').length;
-            const claudeCnt = preProvRows.filter((r) => /*parity:provider_filter*/ r.provider === 'claude').length;
-            let provScope = rawProvScope;
-            if (/*parity:provider_filter*/ provScope === 'antigravity' && agyCnt === 0) provScope = 'all';
-            if (/*parity:provider_filter*/ provScope === 'claude' && claudeCnt === 0) provScope = 'all';
-            const rows = preProvRows.filter((r) => {
-              const rProv = S.liveProviderOf(r.provider);
-              return provScope === 'all' || rProv === provScope;
-            });
+            const provScope = S.providerScopeFor(prefs.sidebarProvider, S.countRowsByProvider(preProvRows));
+            const rows = preProvRows.filter((r) => S.rowInProviderScope(r, provScope));
             for (const r of rows) {
               const { runningCount } = S.getSessionBackgroundTasks(r, threadsCache[r.id]);
               if (runningCount > 0) {
@@ -5722,7 +5714,7 @@
             group: curGrp
           }).catch(() => {});
           S.enterNewSessionMode(provider, { groupId: curGrp });
-          showToast(`+ Starting new ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} session`);
+          showToast(`+ Starting new ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'} session`);
         } else if (act === 'label' && accountId) {
           const curNick = acctMenuAct.dataset.accountNick || '';
           S.activeInlineAcctEdit = { accountId, provider, surface: 'sidebar', value: curNick };
@@ -5759,7 +5751,7 @@
         const accountId = acctRemoveBtn.dataset.accountRemove;
         const provider = S.liveProviderOf(acctRemoveBtn.dataset.accountProv);
         const email = acctRemoveBtn.dataset.accountEmail || accountId;
-        const provLabel = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity';
+        const provLabel = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
         const provList = appState?.providers?.[provider]?.accounts;
         const signedInCount = Array.isArray(provList)
           ? provList.filter(S.isSignedInQuotaCard).length
@@ -6270,7 +6262,7 @@
         }
         if (act === 'new-in-group') {
           S.enterNewSessionMode(
-            /*parity:open_session_and_draft*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude',
+            /*parity:open_session_and_draft*/ /*codex:none*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude',
             { groupId: gId }
           );
           return;
@@ -7115,7 +7107,7 @@
         } else if (act === 'open-memory-vault') {
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'new-agy' || act === 'new-claude') {
-          S.enterNewSessionMode(/*parity:open_session_and_draft*/ act === 'new-claude' ? 'claude' : 'antigravity');
+          S.enterNewSessionMode(/*parity:open_session_and_draft*/ /*codex:none*/ act === 'new-claude' ? 'claude' : 'antigravity');
         } else if (act === 'recommend') {
           switchTab('chat');
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
@@ -7689,7 +7681,7 @@
         return;
       }
       if (isNewDraft) {
-        const prov = /*parity:open_session_and_draft*/ prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+        const prov = /*parity:open_session_and_draft*/ /*codex:none*/ prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
         const newTabRes = await S.dispatchRemoteCommand({
           type: 'sessionAction',
           action: 'openNew',
@@ -7702,7 +7694,7 @@
         showToast(
           S.describeVsCodeOpenReply(
             newTabRes,
-            `Opened new blank ${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : 'Antigravity'} tab in VS Code`
+            `Opened new blank ${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : prov === 'codex' ? 'Codex' : 'Antigravity'} tab in VS Code`
           )
         );
         return;
@@ -8866,7 +8858,7 @@
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
           // Check #114: the real command door and the provider reader.
-          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h), handleStreamDelta: (d) => S.handleStreamDelta(d), enterNewSessionMode: (p, o) => S.enterNewSessionMode(p, o),
+          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), openFeatures: () => S.OPEN_FEATURES, startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h), handleStreamDelta: (d) => S.handleStreamDelta(d), enterNewSessionMode: (p, o) => S.enterNewSessionMode(p, o),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),

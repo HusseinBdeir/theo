@@ -802,7 +802,7 @@
       if (activeParsed.filePath.replace(/\\/g, '/').toLowerCase() === parsed.filePath.replace(/\\/g, '/').toLowerCase()) {
         const td = S.threadsCache[sid] || null;
         const msgs = S.coalesceThreadMessages(td?.messages || []);
-        const provKey = S.liveProviderOf((td?.provider || matchedRow?.provider));
+        const provKey = S.providerOfFeature((td?.provider || matchedRow?.provider), 'provider_ui_label');
         renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), true);
       }
     }
@@ -1043,7 +1043,7 @@
     ) {
       const td = S.threadsCache[sid] || null;
       const msgs = S.coalesceThreadMessages(td?.messages || []);
-      const provKey = S.liveProviderOf((td?.provider || matchedRow?.provider));
+      const provKey = S.providerOfFeature((td?.provider || matchedRow?.provider), 'provider_ui_label');
       renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), false);
     }
     return result;
@@ -1256,7 +1256,7 @@
     ) {
       const td = S.threadsCache[sid] || null;
       const msgs = S.coalesceThreadMessages(td?.messages || []);
-      const provKey = S.liveProviderOf((td?.provider || matchedRow?.provider));
+      const provKey = S.providerOfFeature((td?.provider || matchedRow?.provider), 'provider_ui_label');
       renderSplitInspector(matchedRow, td, msgs, provKey, S.isNewSessionMode(), false);
     }
     return result;
@@ -1377,7 +1377,7 @@
       ? rankedRows
           .map(
             (r) =>
-              `<option value="${S.esc(r.id)}" ${r.id === watchedId ? 'selected' : ''}>${S.isSessionActivelyRunning(r.id) ? '◎ ' : ''}${S.esc(r.title || r.id)} (${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude' : 'AGY'})</option>`
+              `<option value="${S.esc(r.id)}" ${r.id === watchedId ? 'selected' : ''}>${S.isSessionActivelyRunning(r.id) ? '◎ ' : ''}${S.esc(r.title || r.id)} (${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude' : r.provider === 'codex' ? 'Codex' : 'AGY'})</option>`
           )
           .join('')
       : `<option value="">No secondary session available</option>`;
@@ -1386,7 +1386,7 @@
       ? watchedMsgs
           .slice(-6)
           .map((m) => {
-            const roleLbl = m.role === 'user' ? 'You' : /*parity:provider_ui_label*/ watchedRow?.provider === 'claude' ? 'Claude' : 'Antigravity';
+            const roleLbl = m.role === 'user' ? 'You' : /*parity:provider_ui_label*/ watchedRow?.provider === 'claude' ? 'Claude' : watchedRow?.provider === 'codex' ? 'Codex' : 'Antigravity';
             const rawSnippet =
               m.role === 'user'
                 ? S.cleanUserPromptPreview(m.text)
@@ -1493,7 +1493,7 @@
     const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
     const td = S.isNewSessionMode() ? null : S.threadsCache[sid] || null;
     const msgs = S.coalesceThreadMessages(td?.messages || []);
-    const provKey = S.liveProviderOf((td?.provider || row?.provider));
+    const provKey = S.providerOfFeature((td?.provider || row?.provider), 'provider_ui_label');
     renderSplitInspector(row, td, msgs, provKey, S.isNewSessionMode(), true);
     if (S.prefs.inspectorOpen && S.prefs.inspectorTab === 'files' && activeInspectorFileTarget) {
       const parsedTgt = parsePreviewTargetClient(activeInspectorFileTarget);

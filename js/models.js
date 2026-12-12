@@ -23,10 +23,32 @@
   window.__theoRegisterModule('models', (S) => {
   // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
   // PROVIDERS: every provider THEO knows. LIVE_PROVIDERS: the ones this app lists, opens and sends to. Codex is
-  // known and not live until its phases land: a Codex row from a newer PC is left out, a Codex command is never
-  // sent, and neither is ever shown or run as Antigravity. A name on neither list is unknown and treated the same.
+  // known and not live until its phases land: a Codex command is never sent, and nothing of Codex is ever shown or run
+  // as Antigravity. A name on neither list is unknown and treated the same.
+  // OPEN_FEATURES: the features (theo-hub matrix rows) a provider that is not live already has, by the row's own
+  // 'impl' (check #116 holds this list equal to the matrix). Codex Phase 4 opened the read-only ones: the session
+  // list, a session's history, search, the session reader and THEO's own filing of a session (archive, rename,
+  // groups, pin, read marks, a parent link). A Codex session opens read-only: nothing is sent to it.
   const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
   const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
+  const OPEN_FEATURES = Object.freeze({
+    codex: Object.freeze([
+      'collapsed_group_unread_badge',
+      'collapsed_group_working_badge',
+      'cross_session_context_reader',
+      'failed_turn_classification',
+      'group_reorder',
+      'open_session_and_draft',
+      'programmatic_direct_listed',
+      'provider_filter',
+      'provider_ui_label',
+      'session_content_search',
+      'session_rename_archive_groups',
+      'smart_fold_sidebar_mode',
+      'sub_sessions'
+    ])
+  });
+  const PROVIDER_LABELS = Object.freeze({ antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex' });
   const PROVIDER_NAME_OF = new Map([
     ['antigravity', 'antigravity'],
     ['agy', 'antigravity'],
@@ -48,27 +70,99 @@
     const name = knownProvider(value);
     return name && LIVE_PROVIDERS.includes(name) ? name : REFUSED_PROVIDER;
   }
+  // True when `name` (a canonical provider) may be used for feature `key`: a live provider always, another only where
+  // its row says 'impl' (OPEN_FEATURES).
+  function isProviderOpenFor(name, key) {
+    if (LIVE_PROVIDERS.includes(name)) return true;
+    const open = Object.prototype.hasOwnProperty.call(OPEN_FEATURES, name) ? OPEN_FEATURES[name] : null;
+    return Boolean(key && open && open.includes(key));
+  }
+  // liveProviderOf for code that serves one feature: a provider whose row is open for `key` comes back by its own
+  // name ('codex' in the session list since Codex Phase 4), so the code behind that door decides it; else as
+  // liveProviderOf answers.
+  function providerOfFeature(value, key) {
+    if (!value) return 'antigravity';
+    const name = knownProvider(value);
+    return name && isProviderOpenFor(name, key) ? name : REFUSED_PROVIDER;
+  }
+  // The provider's name for the owner ('Antigravity', 'Claude Code', 'Codex'), or '' for a name THEO does not know.
+  function providerLabel(value) {
+    const name = knownProvider(value);
+    return name ? PROVIDER_LABELS[name] : '';
+  }
   // True for a provider name a door lets through: none at all, or one this app runs written as THEO writes it
   // ('claude', 'antigravity'). The code behind a door compares with those exact words, so 'Claude' or 'agy' let
   // through would be drawn and sent as the other provider. (liveProviderOf reads loosely because its answer, not the
   // value, is what gets compared.)
-  function isDoorProvider(value) {
-    return !value || (typeof value === 'string' && LIVE_PROVIDERS.includes(value));
+  // `key` names the feature the door serves: a provider that is not live passes only where its row is open.
+  function isDoorProvider(value, key = '') {
+    return !value || (typeof value === 'string' && PROVIDERS.includes(value) && isProviderOpenFor(value, key));
   }
-  // True for a session row, approval, pending sign-in or other record of a provider this app runs; one that fails
-  // is left out where it comes in (a PC's snapshot, a saved copy), never drawn as another provider's.
-  function keepsProviderRecord(record) {
-    return Boolean(record) && typeof record === 'object' && isDoorProvider(record.provider);
+  // True for a session row, approval, pending sign-in or other record of a provider this app runs (or whose row is
+  // open for `key`); one that fails is left out where it comes in (a PC's snapshot, a saved copy), never drawn as
+  // another provider's.
+  function keepsProviderRecord(record, key = '') {
+    return Boolean(record) && typeof record === 'object' && isDoorProvider(record.provider, key);
   }
   S.PROVIDERS = PROVIDERS;
   S.LIVE_PROVIDERS = LIVE_PROVIDERS;
+  S.OPEN_FEATURES = OPEN_FEATURES;
   S.knownProvider = knownProvider;
+  S.providerOfFeature = providerOfFeature;
+  S.providerLabel = providerLabel;
+  // A Codex session (or any provider not live) is read-only here: listed and opened, never sent to.
+  S.isReadOnlyProvider = (value) => Boolean(value) && !LIVE_PROVIDERS.includes(value) && isProviderOpenFor(knownProvider(value), 'open_session_and_draft');
+  // The feature a command serves when it only reads or files a session (the same as theo-hub remote.js
+  // commandFeatureKey), else '': a command with no feature acts through the engine and is never sent for a provider
+  // that is not live.
+  const READ_ONLY_SESSION_ACTIONS = Object.freeze(['archive', 'rename', 'unread', 'groupAdd', 'groupRemove', 'pin', 'setParent']);
+  function commandFeatureKey(cmdObj) {
+    const type = String((cmdObj && cmdObj.type) || '').trim();
+    if (type === 'requestThread' || type === 'getThread') return 'open_session_and_draft';
+    if (type === 'searchSessions') return 'session_content_search';
+    if (type === 'sessionAction') {
+      const action = String(cmdObj.subAction || cmdObj.action || '').trim();
+      if (READ_ONLY_SESSION_ACTIONS.includes(action)) return 'session_rename_archive_groups';
+    }
+    return '';
+  }
+  S.commandFeatureKey = commandFeatureKey;
+  // The session lists' provider filter (provider_filter): rows per provider (Codex rows count as Codex since Codex
+  // Phase 4), the scope a saved filter keeps (a provider with no rows falls back to All), whether a row is in it, and
+  // the providers that have rows (the filter bar shows when two or more do; each provider's button when it has rows).
+  const PROVIDER_FILTERS = Object.freeze(['all', ...PROVIDERS]);
+  function countRowsByProvider(rows) {
+    const counts = { all: 0 };
+    for (const name of PROVIDERS) counts[name] = 0;
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r) continue;
+      counts.all += 1;
+      const name = providerOfFeature(r.provider, 'provider_filter');
+      if (Object.prototype.hasOwnProperty.call(counts, name)) counts[name] += 1;
+    }
+    return counts;
+  }
+  function providerScopeFor(scope, counts) {
+    if (!PROVIDER_FILTERS.includes(scope) || scope === 'all') return 'all';
+    return Number((counts && counts[scope]) || 0) > 0 ? scope : 'all';
+  }
+  function rowInProviderScope(row, scope) {
+    return scope === 'all' || providerOfFeature(row && row.provider, 'provider_filter') === scope;
+  }
+  function providersWithRows(counts) {
+    return PROVIDERS.filter((name) => Number((counts && counts[name]) || 0) > 0);
+  }
+  S.PROVIDER_FILTERS = PROVIDER_FILTERS;
+  S.countRowsByProvider = countRowsByProvider;
+  S.providerScopeFor = providerScopeFor;
+  S.rowInProviderScope = rowInProviderScope;
+  S.providersWithRows = providersWithRows;
   // The refusal for a command that names a provider this app does not run (Codex until its phases land, or a name
   // THEO does not know), else null. None, or the list filter 'all', names no provider. The shape is the PC's own
   // "do not retry" answer (theo-hub remote.js commandProviderRefusal).
-  function commandProviderRefusal(cmdObj) {
+  function commandProviderRefusal(cmdObj, key = commandFeatureKey(cmdObj)) {
     const raw = cmdObj ? cmdObj.provider : '';
-    if (raw === 'all' || isDoorProvider(raw)) return null;
+    if (raw === 'all' || isDoorProvider(raw, key)) return null;
     // Another spelling of a provider this app runs ('Claude', 'agy') is refused as unknown: the PC compares with the
     // exact words.
     const name = knownProvider(raw);
@@ -96,8 +190,9 @@
   // provider this app does not run (a newer app may have saved them) are left out, as from a PC's snapshot.
   function keepLiveProviderState(state) {
     if (!state || typeof state !== 'object') return state;
-    for (const key of ['rows', 'approvals', 'topSessions']) {
-      if (Array.isArray(state[key])) state[key] = state[key].filter((r) => keepsProviderRecord(r));
+    // Rows and top sessions pass the list's door (Codex rows since Codex Phase 4); requests stay live providers' only.
+    for (const [key, door] of [['rows', 'programmatic_direct_listed'], ['approvals', ''], ['topSessions', 'programmatic_direct_listed']]) {
+      if (Array.isArray(state[key])) state[key] = state[key].filter((r) => keepsProviderRecord(r, door));
     }
     if (state.pendingAccountLogin && !isDoorProvider(state.pendingAccountLogin.provider)) state.pendingAccountLogin = null;
     return state;
@@ -106,7 +201,7 @@
   function keepLiveProviderThreads(threads) {
     if (!threads || typeof threads !== 'object') return threads;
     for (const id of Object.keys(threads)) {
-      if (threads[id] && typeof threads[id] === 'object' && !isDoorProvider(threads[id].provider)) delete threads[id];
+      if (threads[id] && typeof threads[id] === 'object' && !isDoorProvider(threads[id].provider, 'open_session_and_draft')) delete threads[id];
     }
     return threads;
   }
@@ -1359,7 +1454,7 @@
       ? (S.appState?.rows || []).find((r) => r && r.id === lookupTid)
       : null;
     const cleanProv =
-      S.liveProviderOf((provider || (isNewDraft ? (/*parity:open_session_and_draft*/ S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
+      S.liveProviderOf((provider || (isNewDraft ? (/*parity:open_session_and_draft*/ /*codex:none*/ S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const draftPrevModelId =
@@ -1536,7 +1631,7 @@
       }
     }
     if (isNewDraft && (provider === 'claude' || provider === 'antigravity')) {
-      const nextCompMode = /*parity:open_session_and_draft*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      const nextCompMode = /*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
       if (S.prefs.composerMode !== nextCompMode) {
         S.prefs.composerMode = nextCompMode;
         S.updateComposerModePills?.();
@@ -1766,8 +1861,8 @@
           ? pools.claudeOpus ?? pools.claudeSonnet ?? null
           : pools.carbonHydrogen ?? pools.argon ?? pools.thirdParty ?? null;
       const pct = primaryPool?.remainingPct ?? null;
-      const provShort = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude' : 'AGY';
-      const provFull = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const provShort = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude' : acct.provider === 'codex' ? 'Codex' : 'AGY';
+      const provFull = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude Code' : acct.provider === 'codex' ? 'Codex' : 'Antigravity';
       const ownFolder = canStartOnChosenAccount(acct.provider, acct, isNewDraft);
       const isBusy = Boolean(
         !acct.active &&
@@ -1922,14 +2017,14 @@
       parts.push(`<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
     }
     if (curAcct) {
-      const provShort = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude' : 'AGY';
+      const provShort = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude' : cleanProv === 'codex' ? 'Codex' : 'AGY';
       const statusText = `${curAcct.displayName} · ${provShort}${curSubRem !== null ? ` · ${poolName} ${curSubRem}% left` : ''}`;
       parts.push(
         `<div class="vs-model-session-acct-status${curToneCls}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[cleanProv] || ''}</span><span class="vs-model-session-acct-txt tabular">${S.esc(statusText)}</span></div>`
       );
     }
     if (otherWins) {
-      const winProvShort = /*parity:provider_ui_label*/ crossWin.provider === 'claude' ? 'Claude' : 'AGY';
+      const winProvShort = /*parity:provider_ui_label*/ crossWin.provider === 'claude' ? 'Claude' : crossWin.provider === 'codex' ? 'Codex' : 'AGY';
       const winRem = crossWin.remainingPct !== null ? ` ${crossWin.remainingPct}%` : '';
       parts.push(
         `<button type="button" class="vs-model-acct-newchat-btn" data-picker-newchat-rec="1" data-micro-tip="Start a new chat on the recommended account and carry your draft">+ New chat on ${S.esc(`${crossWin.accountLabel} · ${winProvShort}${winRem}`)}</button>`
@@ -2064,7 +2159,7 @@
 
   function formatProviderPlanLabel(cand) {
     if (!cand) return '';
-    if (/*parity:provider_ui_label*/ cand.provider === 'claude') {
+    if (/*parity:provider_ui_label*/ /*codex:none*/ cand.provider === 'claude') {
       const plan = String(cand.accountPlan || '');
       if (/ultra/i.test(plan)) return 'Claude Ultra';
       if (/\bmax\b/i.test(plan)) return 'Claude Max';
@@ -2285,7 +2380,7 @@
         /*parity:model_recommendation*/ busySkipped.provider === 'claude'
           ? (hostBusy.claudeBusyIds || []).length || 1
           : (hostBusy.antigravityBusyIds || []).length || 1;
-      const provWord = /*parity:provider_ui_label*/ busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
+      const provWord = /*parity:provider_ui_label*/ busySkipped.provider === 'claude' ? 'Claude' : busySkipped.provider === 'codex' ? 'Codex' : 'Antigravity';
       const remPhrase =
         busySkipped.remainingPct !== null ? `${busySkipped.remainingPct}% left` : 'unprobed quota';
       const onAcct = activeBusyAcct?.displayName ? ` on ${activeBusyAcct.displayName}` : '';
@@ -2450,7 +2545,7 @@
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
       const provKey = isNewDraft
-        ? /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude'
+        ? /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
         : activeRow?.provider || lastPickerRenderMeta?.provKey || 'antigravity';
@@ -2591,7 +2686,7 @@
       if (isNewDraft) {
         S.activeOpusRouteWorkload = '';
         if (S.prefs) {
-          S.prefs.composerMode = /*parity:open_session_and_draft*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.prefs.composerMode = /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
         }
@@ -2607,7 +2702,7 @@
       S.showToast?.(
         ownFolder
           ? `This chat starts on ${acct.displayName} (Claude Code); the active account stays as it is`
-          : `Switched to ${acct.displayName} (${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : 'Antigravity'})`
+          : `Switched to ${acct.displayName} (${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : prov === 'codex' ? 'Codex' : 'Antigravity'})`
       );
       return true;
     }
@@ -2776,7 +2871,7 @@
         const isActive = idx === effectiveActiveIdx;
         const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
         const plan = String(
-          a.plan || a.account?.plan || (/*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
+          a.plan || a.account?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
         ).trim();
         const tierId = String(a.tierId || a.account?.tierId || '').trim();
         const limits =
@@ -3622,7 +3717,7 @@
     const currentProvider =
       options.currentProvider ||
       (isNewDraft
-        ? /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude'
+        ? /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
         : /*parity:model_recommendation*/ S.liveProviderOf(activeRow?.provider));
@@ -4053,7 +4148,7 @@
       S.showToast?.(errMsg);
       return { ...(innerRes || rawRes || {}), ok: false, error: errMsg };
     }
-    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : 'Antigravity';
+    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : cleanProv === 'codex' ? 'Codex' : 'Antigravity';
     S.showToast?.(`Switched active ${provLabel} account`);
     return innerRes || rawRes || { ok: true };
   }
@@ -4063,7 +4158,7 @@
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
     const provObj = S.appState?.providers?.[cleanProv];
-    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : 'Antigravity';
+    const provLabel = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Code' : cleanProv === 'codex' ? 'Codex' : 'Antigravity';
     const victimIdx = Array.isArray(provObj?.accounts)
       ? provObj.accounts.findIndex((x) => x && x.id === cleanAcctId)
       : -1;
@@ -4199,7 +4294,7 @@
         S.enterNewSessionMode?.(cleanProv, { preserveOpusRoute: true });
       }
     } else if (curIsNew && S.prefs) {
-      const nextMode = /*parity:open_session_and_draft*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      const nextMode = /*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
       if (S.prefs.composerMode !== nextMode) {
         S.prefs.composerMode = nextMode;
         S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -4492,7 +4587,7 @@
         S.enterNewSessionMode?.(route.provider, { preserveOpusRoute: true });
       }
     } else if (S.prefs) {
-      S.prefs.composerMode = /*parity:open_session_and_draft*/ route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
+      S.prefs.composerMode = /*parity:open_session_and_draft*/ /*codex:none*/ route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
       S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
       S.updateComposerModePills?.();
     }

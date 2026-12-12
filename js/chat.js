@@ -1636,7 +1636,7 @@
         <div class="vs-q-card-top">
           <span class="approval-prov">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
-            <span>${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${kindLabel}</span>
+            <span>${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'} · ${kindLabel}</span>
           </span>
           ${badgeRight ? `<span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>` : ''}
         </div>
@@ -3025,7 +3025,7 @@
 
     const esc = S.esc;
     const keyAttr = `data-card-key="${esc(cardKey)}"`;
-    const provName = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+    const provName = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
     const isMultiStep = qList.length > 1;
     const isLastStep = stepIdx >= qList.length - 1;
     const kickerText = anyAnswerOnPc
@@ -4183,7 +4183,7 @@
 
     const recentChipsHtml = recentRows
       .map((r) => {
-        const rProv = S.liveProviderOf(r.provider);
+        const rProv = S.providerOfFeature(r.provider, 'provider_ui_label');
         const rTitle = String(r.title || '').trim() || 'Untitled session';
         const isRun = Boolean(S.isSessionActivelyRunning?.(r.id));
         const dotCls = isRun
@@ -4204,11 +4204,11 @@
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
         <div class="lp-head">
           <div class="lp-prov-switch" role="group" aria-label="Select AI Provider">
-            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ cleanProv === 'antigravity' ? ' active' : ''}" data-comp-mode="new-antigravity">
+            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'antigravity' ? ' active' : ''}" data-comp-mode="new-antigravity">
               <span class="prov-glyph">${S.PROVIDER_ICONS.antigravity}</span>
               <span>Antigravity</span>
             </button>
-            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ cleanProv === 'claude' ? ' active' : ''}" data-comp-mode="new-claude">
+            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'claude' ? ' active' : ''}" data-comp-mode="new-claude">
               <span class="prov-glyph">${S.PROVIDER_ICONS.claude}</span>
               <span>Claude Code</span>
             </button>
@@ -5304,11 +5304,43 @@
     return openSessionToSide(peerId, { leftThreadId: curToken });
   }
 
+  // True for a session of a provider THEO lists read-only (Codex since Codex Phase 4: listed, opened, searched, never
+  // sent to): its row's provider, else its saved history's.
+  function isReadOnlySession(sessionId) {
+    const id = String(sessionId || '').trim();
+    if (!id || id === '__new__' || id === '__home__') return false;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id) || null;
+    const prov = (row && row.provider) || S.threadsCache?.[id]?.provider || '';
+    return S.isReadOnlyProvider(S.providerOfFeature(prov, 'open_session_and_draft'));
+  }
+  S.isReadOnlySession = isReadOnlySession;
+  function readOnlySessionNote(sessionIdOrProv) {
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sessionIdOrProv) || null;
+    const label = S.providerLabel((row && row.provider) || S.threadsCache?.[sessionIdOrProv]?.provider || sessionIdOrProv) || 'This';
+    return `${label} sessions are read-only in THEO for now: their history is here, replies come later.`;
+  }
+  // The message box of a read-only session gives way to one line that says so (the form keeps its place).
+  function syncReadOnlyComposer(meta) {
+    const form = S.$('chat-composer-form');
+    const note = S.$('composer-readonly-note');
+    const on = Boolean(meta && meta.readOnly);
+    if (form && form.classList.contains('is-read-only') !== on) form.classList.toggle('is-read-only', on);
+    if (!note) return;
+    if (note.hidden === on) note.hidden = !on;
+    if (on) {
+      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span>${S.esc(readOnlySessionNote(meta.viewProv))}</span>`;
+      if (note.dataset.renderSig !== html) {
+        note.dataset.renderSig = html;
+        S.domPatch.setHtml(note, html);
+      }
+    }
+  }
+
   function resolveStreamSessionMeta(targetToken, rows = [], fallbackNewMode = 'new-antigravity') {
     const clean = String(targetToken || '').trim();
     const isNewDraft = clean === '__new__';
     const effMode = isNewDraft ? (fallbackNewMode || S.prefs.composerMode || 'new-antigravity') : 'reply';
-    const newProv = /*parity:provider_filter*/ effMode === 'new-claude' ? 'claude' : 'antigravity';
+    const newProv = /*parity:provider_filter*/ /*codex:none*/ effMode === 'new-claude' ? 'claude' : 'antigravity';
     const isHomeSelected = !isNewDraft && (!clean || clean === '__home__');
     const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(clean) || null : null;
     const liveDetail = isNewDraft || isHomeSelected || historicalWindow ? null : S.threadsCache[clean] || null;
@@ -5332,7 +5364,7 @@
     const activeRow = isNewDraft
       ? {
           id: '__new__',
-          title: `New ${/*parity:provider_filter*/ newProv === 'claude' ? 'Claude Code' : 'Antigravity'} Session`,
+          title: `New ${/*parity:provider_filter*/ newProv === 'claude' ? 'Claude Code' : newProv === 'codex' ? 'Codex' : 'Antigravity'} Session`,
           provider: newProv,
           folder: S.prefs.composerRepoPrefix
             ? `Scope: ${S.prefs.composerRepoPrefix}`
@@ -5363,6 +5395,12 @@
     const provKey = isNewDraft
       ? newProv
       : /*parity:composer_mode_pill*/ S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
+    // The provider the view shows (a Codex session as Codex since Codex Phase 4), and whether its box is shut: a
+    // provider listed read-only has its history shown and nothing sent (isReadOnlySession).
+    const viewProv = isNewDraft
+      ? newProv
+      : S.providerOfFeature(threadDetail?.provider || activeRow?.provider, 'provider_ui_label');
+    const readOnly = Boolean(!isNewDraft && !isHomeSelected && activeRow && S.isReadOnlyProvider(viewProv));
     const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
     const rawCtx = threadDetail?.contextWindow || {};
     const effectiveRowForModel =
@@ -5390,6 +5428,8 @@
       matchedRow,
       activeRow,
       provKey,
+      viewProv,
+      readOnly,
       isEffectiveDraftModel,
       modelCfg,
       messages,
@@ -5477,9 +5517,10 @@
       const iconHtml =
         !isNewDraft && !activeRow
           ? `<span class="prov-glyph">${S.UI_ICONS.home}</span>`
-          : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`;
+          : `<span class="prov-glyph">${S.PROVIDER_ICONS[focusedMeta.viewProv] || S.PROVIDER_ICONS[provKey] || ''}</span>`;
       S.domPatch.setHtml(badgeEl, iconHtml);
     }
+    syncReadOnlyComposer(focusedMeta);
     const folderLabel = isNewDraft
       ? S.prefs.composerRepoPrefix
         ? `Scope: ${S.prefs.composerRepoPrefix}`
@@ -5906,7 +5947,7 @@
             <div class="approval-top">
               <span class="approval-prov">
                 <span class="prov-glyph">${S.PROVIDER_ICONS[aProv]}</span>
-                <span>${/*parity:provider_ui_label*/ aProv === 'claude' ? 'Claude Code' : 'Antigravity'} · Action Required</span>
+                <span>${/*parity:provider_ui_label*/ aProv === 'claude' ? 'Claude Code' : aProv === 'codex' ? 'Codex' : 'Antigravity'} · Action Required</span>
               </span>
               <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
             </div>
@@ -9488,7 +9529,7 @@
     if (!inp) return;
     const entry = readComposerDraftEntry(key);
     if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.() && !S.newDraftModelOverride && entry?.modelOverride) {
-      const curProv = /*parity:open_session_and_draft*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+      const curProv = /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
       if (entry.modelOverride.provider === curProv) {
         S.newDraftModelOverride = { ...entry.modelOverride };
         const compModelEl = S.$('composer-model-label');
@@ -9932,11 +9973,11 @@
       if (!isNew && curTid && rid === curTid) continue;
       seenIds.add(rid);
 
-      const prov = S.liveProviderOf(r.provider);
+      const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
       const title = String(r.title || 'Session').replace(/\s+/g, ' ').trim();
       const groupName = r.groupName || (r.group ? groupMap.get(String(r.group)) || String(r.group) : '');
       const folder = String(r.folder || r.workspaceLabel || '').trim();
-      const provWords = /*parity:cross_session_context_reader*/ prov === 'claude' ? 'claude code opus sonnet' : 'antigravity agy gemini carbon';
+      const provWords = /*parity:cross_session_context_reader*/ prov === 'claude' ? 'claude code opus sonnet' : prov === 'codex' ? 'codex openai gpt' : 'antigravity agy gemini carbon';
       const hay = `${title} ${rid} ${groupName} ${folder} ${r.branch || ''} ${provWords} ${r.model || ''}`.toLowerCase();
       if (qTokens.length && !qTokens.every((t) => hay.includes(t))) continue;
 
@@ -9985,7 +10026,7 @@
       const safeTitle = title.replace(/\[/g, '(').replace(/\]/g, ')').slice(0, 64) || 'Session';
       const ageStr = tsMs > 0 && typeof S.timeAgo === 'function' ? S.timeAgo(tsMs) : '';
       const desc = [
-        /*parity:provider_ui_label*/ prov === 'claude' ? 'Claude' : 'Antigravity',
+        /*parity:provider_ui_label*/ prov === 'claude' ? 'Claude' : prov === 'codex' ? 'Codex' : 'Antigravity',
         isLive ? 'Live' : '',
         groupName || folder,
         ageStr
@@ -9998,7 +10039,7 @@
         sessionId: rid,
         freqKey: rid,
         provider: prov,
-        badge: /*parity:cross_session_context_reader*/ prov === 'claude' ? 'C' : 'A',
+        badge: /*parity:cross_session_context_reader*/ prov === 'claude' ? 'C' : prov === 'codex' ? 'X' : 'A',
         isLive,
         label: safeTitle,
         safeTitle,
@@ -10210,7 +10251,7 @@
       } else if (item.act === 'recommend') {
         openComposerRecommendCard({ source: 'slash' });
       } else if (item.act === 'new-agy' || item.act === 'new-claude') {
-        const nextProv = /*parity:open_session_and_draft*/ item.act === 'new-claude' ? 'claude' : 'antigravity';
+        const nextProv = /*parity:open_session_and_draft*/ /*codex:none*/ item.act === 'new-claude' ? 'claude' : 'antigravity';
         S.activeOpusRouteWorkload = '';
         if (S.isNewSessionMode?.()) {
           S.enterNewSessionMode(nextProv);
@@ -13150,7 +13191,7 @@
             : r.open
               ? 'open'
               : 'closed';
-    const rootProv = S.liveProviderOf(rootRow.provider);
+    const rootProv = S.providerOfFeature(rootRow.provider, 'provider_ui_label');
     const rootPlanTag = rootRow.phasePlan
       ? `${rootRow.phasePlan.finished || 0}/${rootRow.phasePlan.total || 0}`
       : 'Plan';
@@ -13160,7 +13201,7 @@
     </button>`;
     const kidsHtml = kids
       .map((k) => {
-        const kProv = S.liveProviderOf(k.provider);
+        const kProv = S.providerOfFeature(k.provider, 'provider_ui_label');
         return `<button type="button" class="ctx-menu-item${!isNewDraft && activeId === k.id ? ' active' : ''}" data-family-open="${S.esc(k.id)}" data-prov="${kProv}" role="menuitem">
           <span class="ctx-menu-label"><span class="ide-dot ${statusDotCls(k)}"></span><span class="chat-family-menu-title">${S.esc(k.title || 'Linked session')}</span></span>
           <span class="meta-timestamp">${!isNewDraft && activeId === k.id ? 'Active' : ''}</span>
@@ -14969,7 +15010,7 @@
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const row = rows.find((r) => r && r.id === e.threadId) || null;
     if (row || rows.length === 0 || Date.now() - e.at < GROUPING_START_GRACE_MS) {
-      const rowProv = row ? (S.liveProviderOf(row.provider)) : '';
+      const rowProv = row ? (S.providerOfFeature(row.provider, 'provider_ui_label')) : '';
       return { state: 'started', threadId: e.threadId, provider: rowProv || e.provider || '' };
     }
     return null;
@@ -15192,8 +15233,8 @@
       !S.hasSignedInProviderRemote(targetModel.provider) &&
       S.hasSignedInProviderRemote(srcProv)
     ) {
-      const needName = /*parity:provider_ui_label*/ targetModel.provider === 'claude' ? 'Claude Code' : 'Antigravity';
-      const srcName = /*parity:provider_ui_label*/ srcProv === 'claude' ? 'Claude Code' : 'Antigravity';
+      const needName = /*parity:provider_ui_label*/ targetModel.provider === 'claude' ? 'Claude Code' : targetModel.provider === 'codex' ? 'Codex' : 'Antigravity';
+      const srcName = /*parity:provider_ui_label*/ srcProv === 'claude' ? 'Claude Code' : srcProv === 'codex' ? 'Codex' : 'Antigravity';
       S.showToast?.(`${targetModel.label} needs a signed-in ${needName} account; opened on ${srcName}`);
       targetModel = null;
     }
@@ -16241,6 +16282,11 @@
       if (raced === 'moved') S.showToast('Unsent text kept with the session it was typed in');
       return;
     }
+    // A session listed read-only (Codex since Codex Phase 4) is never sent to; the text stays in the box.
+    if (!S.isNewSessionMode?.() && isReadOnlySession(S.prefs.selectedThreadId)) {
+      S.showToast(readOnlySessionNote(S.prefs.selectedThreadId));
+      return;
+    }
     const draftOwnerKey = composerDraftBoundKey !== null ? composerDraftBoundKey : currentComposerDraftKey();
     const sendBtn = S.$('composer-send-btn');
     const rawText = inp.value.trim();
@@ -16972,7 +17018,7 @@
         res.mode === 'cloud'
           ? `Dispatched via THEO Cloud Relay`
           : res.mode === 'local'
-            ? `Sent to ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} (Direct Host)`
+            ? `Sent to ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'} (Direct Host)`
             : `Queued in Outbox (will send when online)`
       );
     }

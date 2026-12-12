@@ -3429,6 +3429,34 @@ html[data-theme="dark"] .tools-details {
   display: none;
 }
 
+/* A session THEO lists read-only (Codex since Codex Phase 4): its history shows, its message box gives way to a note. */
+.chat-composer.is-read-only > :not(.composer-readonly-note) {
+  display: none !important;
+}
+
+.composer-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-family: var(--font-ui);
+}
+
+.composer-readonly-note[hidden] {
+  display: none;
+}
+
+.composer-readonly-note .prov-glyph {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 .composer-suggest-strip {
   display: flex;
   align-items: center;
@@ -14598,7 +14626,9 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 
 .ide-provider-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* One column per button shown: a provider's button shows only when it has sessions (Codex since Phase 4). */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0 8px 6px;
   padding: 2px;
@@ -17571,7 +17601,8 @@ html[data-theme="dark"] #view-chat .turn-bubble.assistant {
 
 .sess-provider-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   width: 100%;
   height: 28px;
   padding: 2px;
@@ -24658,9 +24689,11 @@ summary,
     row-gap: 2px;
   }
 
-  /* Below the default width (html.sidebar-narrow) the three equal provider tabs are too narrow for "Antigravity 14":
-     Antigravity and Claude show their glyph and count; the name stays for screen readers. */
-  html.sidebar-narrow .ide-provider-tab .prov-glyph + span:not(.ide-prov-count) {
+  /* Below the default width (html.sidebar-narrow) the three equal provider tabs are too narrow for "Antigravity 14",
+     and so are four (.is-crowded, a Codex tab beside them): each provider shows its glyph and count; the name stays
+     for screen readers. */
+  html.sidebar-narrow .ide-provider-tab .prov-glyph + span:not(.ide-prov-count),
+  .ide-provider-bar.is-crowded .ide-provider-tab .prov-glyph + span:not(.ide-prov-count) {
     position: absolute;
     width: 1px;
     height: 1px;

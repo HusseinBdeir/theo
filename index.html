@@ -270,6 +270,11 @@
               <span>Claude</span>
               <span class="ide-prov-count tabular" id="ide-prov-count-claude">0</span>
             </button>
+            <button type="button" class="ide-provider-tab codex" data-side-prov="codex" role="tab" aria-selected="false" hidden>
+              <span class="prov-glyph" data-prov-icon="codex"></span>
+              <span>Codex</span>
+              <span class="ide-prov-count tabular" id="ide-prov-count-codex">0</span>
+            </button>
           </div>
 
           <div class="ide-search-row">
@@ -491,6 +496,7 @@
               <button type="button" class="seg-btn active" data-prov="all">All</button>
               <button type="button" class="seg-btn" data-prov="antigravity">Antigravity</button>
               <button type="button" class="seg-btn" data-prov="claude">Claude Code</button>
+              <button type="button" class="seg-btn" data-prov="codex" hidden>Codex</button>
             </div>
 
             <div class="sess-search-row">
@@ -751,6 +757,7 @@
 
                   <!-- Floating VS Code Command Capsule Composer -->
                   <form class="chat-composer" id="chat-composer-form">
+                <div class="composer-readonly-note" id="composer-readonly-note" role="status" hidden></div>
                 <div class="composer-plan-strip" id="composer-plan-strip" role="region" aria-label="Plan progress" hidden></div>
                 <div class="composer-git-strip tabular" id="composer-git-strip" hidden></div>
                 <div class="composer-recommend-card" id="composer-recommend-card" role="region" aria-label="Account and model recommendation" hidden></div>

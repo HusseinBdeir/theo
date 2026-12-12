@@ -473,7 +473,7 @@
     const splitHasNew = Boolean(splitOn && splitIds.includes('__new__'));
     const splitHasHome = Boolean(splitOn && splitIds.includes('__home__'));
     const newDraftSourceMode = isNewDraft ? S.prefs.composerMode : (S.prefs.splitNewPaneMode || S.prefs.composerMode);
-    const newDraftProv = /*parity:provider_filter*/ newDraftSourceMode === 'new-claude' ? 'claude' : 'antigravity';
+    const newDraftProv = /*parity:provider_filter*/ /*codex:none*/ newDraftSourceMode === 'new-claude' ? 'claude' : 'antigravity';
     if (isNewDraft && (S.prefs.newDraftTabProv !== newDraftProv || S.prefs.newDraftTabClosed)) {
       S.prefs.newDraftTabProv = newDraftProv;
       S.prefs.newDraftTabClosed = false;
@@ -485,7 +485,7 @@
     const isSplitPeerTab = (id) => Boolean(splitOn && !inboxActive && splitIds.includes(id) && !sessionTabActive(id));
     const tabSpecs = renderList.map((id) => {
       const r = rowById.get(id) || S.threadsCache[id] || { id, title: 'Untitled Session', provider: 'antigravity' };
-      const provKey = S.liveProviderOf(r.provider);
+      const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
       const isActive = sessionTabActive(id) && !inboxActive;
       const isSplitPeer = isSplitPeerTab(id);
       const isRunningNow = S.isSessionActivelyRunning(id);
@@ -565,7 +565,7 @@
         unread: false,
         provKey: newTabProv,
         stCls: '',
-        rawTitle: `New ${/*parity:provider_filter*/ newTabProv === 'claude' ? 'Claude' : 'Antigravity'} Session`,
+        rawTitle: `New ${/*parity:provider_filter*/ newTabProv === 'claude' ? 'Claude' : newTabProv === 'codex' ? 'Codex' : 'Antigravity'} Session`,
         folder: String(S.prefs.composerRepoPrefix || '').trim(),
         qCnt: 0,
         bgInfo: null,
@@ -722,10 +722,10 @@
       addTabBtn.dataset.quickNew = addProv;
       addTabBtn.setAttribute(
         'aria-label',
-        /*parity:provider_ui_label*/ addProv === 'claude' ? 'New Claude Code Session Tab' : 'New Antigravity Session Tab'
+        /*parity:provider_ui_label*/ /*codex:none*/ addProv === 'claude' ? 'New Claude Code Session Tab' : 'New Antigravity Session Tab'
       );
       addTabBtn.dataset.microTip =
-        /*parity:provider_ui_label*/ addProv === 'claude' ? 'New Claude Code session tab' : 'New Antigravity session tab';
+        /*parity:provider_ui_label*/ /*codex:none*/ addProv === 'claude' ? 'New Claude Code session tab' : 'New Antigravity session tab';
     }
     S._lastEditorTabSpecs = tabSpecs;
     updateEditorTabsOverflowUi();
@@ -848,7 +848,7 @@
     }
     S.prefs.openEditorTabs = cleanedList;
     const row = (S.appState?.rows || []).find((r) => r && r.id === targetId) || S.threadsCache[targetId];
-    const prov = S.liveProviderOf(row?.provider);
+    const prov = S.providerOfFeature(row?.provider, 'provider_ui_label');
     activateEditorTabById(targetId, prov);
     return targetId;
   }
@@ -867,7 +867,7 @@
       return true;
     }
     const row = (S.appState?.rows || []).find((r) => r && r.id === clean) || S.threadsCache[clean];
-    const prov = provHint || (S.liveProviderOf(row?.provider));
+    const prov = provHint || (S.providerOfFeature(row?.provider, 'provider_ui_label'));
     deactivateInbox();
     S.recentResumeUntil = 0;
     S.flushComposerDraftSave?.();
@@ -1267,7 +1267,7 @@
   function getSessionPendingQuestionsMetas(r) {
     const sid = String(r?.id || '').trim();
     if (!sid) return [];
-    const provKey = S.liveProviderOf(r?.provider);
+    const provKey = S.providerOfFeature(r?.provider, 'provider_ui_label');
     const sessMsgs = S.coalesceThreadMessages(S.threadsCache[sid]?.messages || []);
     const lastTurn = sessMsgs.length > 0 ? sessMsgs[sessMsgs.length - 1] : null;
     const lastTurnId = lastTurn && lastTurn.role === 'assistant' ? String(lastTurn.id || '') : '';
@@ -2524,7 +2524,7 @@
       label,
       switchOnComplete: true
     }).catch(() => null);
-    const acctProvName = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity';
+    const acctProvName = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity';
     const acctReplyInfo = S.readDirectPcReply(acctRes);
     const acctReply = acctReplyInfo.reply || {};
     S.showToast(
@@ -2548,7 +2548,7 @@
       slot.innerHTML = '';
       return;
     }
-    const provLabel = /*parity:provider_ui_label*/ pl.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+    const provLabel = /*parity:provider_ui_label*/ pl.provider === 'claude' ? 'Claude Code' : pl.provider === 'codex' ? 'Codex' : 'Antigravity';
     const labelBadge = pl.label ? ` (${S.esc(pl.label)})` : '';
     const msg =
       String(pl.error || pl.message || '').trim() ||
@@ -2611,10 +2611,10 @@
     const acctsHtml = signedInRows.length
       ? signedInRows
           .map(({ acct, provKey }) => {
-            const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+            const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
             const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
             const email = String(acct?.account?.email || acct?.email || '').trim();
-            const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ provKey === 'claude' ? 'Max' : 'Pro')).trim();
+            const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ provKey === 'claude' ? 'Max' : 'Pro')).trim();
             const isActive = acct?.active !== false;
             const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
             const limSummary = limits.length
@@ -3131,7 +3131,7 @@
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
     const r = (S.appState?.rows || []).find((x) => x && x.id === tabId);
-    const provKey = S.liveProviderOf(r?.provider);
+    const provKey = S.providerOfFeature(r?.provider, 'provider_ui_label');
     const openTabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs.filter((id) => id && id !== '__new__') : [];
     const hasOthers = openTabs.some((id) => id !== tabId);
     const isPinned = Boolean(r && S.isRowPinned(r));
@@ -3234,7 +3234,7 @@
     const r = (S.appState?.rows || []).find((x) => x && x.id === sessionId);
     if (!r) return;
     ideMenuPinFreeze = true;
-    const provKey = S.liveProviderOf(r.provider);
+    const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     const isRunning = S.isSessionActivelyRunning(r.id);
     const isPinnedBg = S.prefs.pinnedBgSessionId === r.id;
     const hasCustomGroup = Boolean(
@@ -3799,7 +3799,7 @@
       .slice(0, 40)
       .map((r) => {
         const isCurrent = r.id === effParentId;
-        const provKey = S.liveProviderOf(r.provider);
+        const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
         const kidCount = getLinkedChildrenForParent(r.id, rows).length;
         const planTag = r.phasePlan ? `${r.phasePlan.label || 'Plan'} ${r.phasePlan.finished || 0}/${r.phasePlan.total || 0}` : '';
         const metaParts = [r.folder || '', planTag, kidCount > 0 ? `${kidCount} linked` : ''].filter(Boolean);
@@ -3977,6 +3977,8 @@
     const rootRow = rows.find((x) => x && x.id === rootId) || rRow;
     const safeTitle = familyShortTitle(rootRow?.title || '') || 'Parent Plan';
     const prov = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
+    // A family whose root is read-only here (Codex until Phase 5) starts no new session from it.
+    if (S.isReadOnlyProvider(prov)) return false;
     enterNewSessionMode(prov, {
       parentId: rootId,
       groupId: rootRow?.group || '',
@@ -4067,7 +4069,7 @@
       ${cutMark ? `<div class="hc-meta tabular"><span>${S.esc(cutMark.line)}</span></div>` : ''}
       ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
-        <span>${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
+        <span>${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : r.provider === 'codex' ? 'Codex' : 'Antigravity'}</span>
         ${r.folder ? `<span>· ${S.esc(r.folder)}</span>` : ''}
         ${r.branch ? `<span>· ⎇ ${S.esc(r.branch)}</span>` : ''}
         ${r.at ? `<span>· ${S.esc(S.timeAgo(r.at))}</span>` : ''}
@@ -4705,7 +4707,7 @@
     for (const hit of Array.isArray(ts.results) ? ts.results : []) {
       if (!hit || !hit.sessionId) continue;
       if (excludeIds && excludeIds.has(hit.sessionId)) continue;
-      const prov = S.liveProviderOf(hit.provider);
+      const prov = S.providerOfFeature(hit.provider, 'provider_ui_label');
       if (providerFilter && providerFilter !== 'all' && prov !== providerFilter) continue;
       if (deviceFilter && deviceFilter !== 'all' && hit.deviceId && hit.deviceId !== deviceFilter) {
         continue;
@@ -4727,12 +4729,12 @@
     const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
     const rowsHtml = contentHits
       .map((hit) => {
-        const provKey = S.liveProviderOf(hit.provider);
+        const provKey = S.providerOfFeature(hit.provider, 'provider_ui_label');
         // The hit shows its session's light, as that session's row or card would (user 2026-12-06: the hits all
         // looked the same). Desktop: the sidebar row's light, none when closed. Phone: the Sessions card's dot.
         // An archived session also gets the archive box.
         const liveRow = rowsById.get(hit.sessionId) || null;
-        const row = liveRow && (S.liveProviderOf(liveRow.provider)) === provKey ? liveRow : null;
+        const row = liveRow && (S.providerOfFeature(liveRow.provider, 'provider_ui_label')) === provKey ? liveRow : null;
         const isArc = Boolean(row ? row.archived : hit.archived);
         let dotHtml = '';
         if (row && variant === 'mobile') {
@@ -4976,7 +4978,7 @@
 
   let ideRowDeferSeq = 0;
   function patchIdeTreeRowNode(rowEl, r, curSelected, subMeta = null) {
-    const provKey = S.liveProviderOf(r.provider);
+    const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     const isSelected = r.id === curSelected;
     const isOpenTab = isSessionOpenTab(r);
     const isPinnedRow = S.isRowPinned(r);
@@ -5921,7 +5923,7 @@
     return `
       <div class="vs-question-card ide-inbox-approval" data-inbox-approval="${S.esc(it.key)}">
         <div class="vs-q-card-top">
-          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span><span>${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : 'Antigravity'} · Approval</span></span>
+          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[prov]}</span><span>${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : prov === 'codex' ? 'Codex' : 'Antigravity'} · Approval</span></span>
           <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Action')}</span>
         </div>
         ${
@@ -5947,7 +5949,7 @@
     return `
       <div class="vs-question-card ide-inbox-waiting">
         <div class="vs-q-card-top">
-          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[it.provider]}</span><span>${/*parity:provider_ui_label*/ it.provider === 'claude' ? 'Claude Code' : 'Antigravity'} · Waiting for your reply</span></span>
+          <span class="approval-prov"><span class="prov-glyph">${S.PROVIDER_ICONS[it.provider]}</span><span>${/*parity:provider_ui_label*/ it.provider === 'claude' ? 'Claude Code' : it.provider === 'codex' ? 'Codex' : 'Antigravity'} · Waiting for your reply</span></span>
         </div>
         ${clipped ? `<div class="ide-inbox-last-turn">${S.formatTurnMarkdown(clipped)}</div>` : '<div class="vs-q-opt-desc">Open the session to reply.</div>'}
         <div class="vs-q-actions">
@@ -6663,7 +6665,7 @@
         pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ provKey === 'claude' ? 'claude' : provKey === 'antigravity' ? 'agy' : '';
       const cardHtmlFor = ({ acct, provKey }, cardIdx) => {
         const acctId = acct?.id || `${provKey}:default`;
-        const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+        const label = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
         if (!S.isSignedInQuotaCard(acct)) {
           return `
             <div class="ide-acct-card is-compact is-offline" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
@@ -6684,7 +6686,7 @@
         const isExpanded = isSideExpanded(acctId);
         const email = String(acct?.account?.email || acct?.email || '').trim();
         const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ provKey === 'claude' ? 'Max' : 'Pro'))
+        const plan = String(acct?.account?.plan || acct?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ provKey === 'claude' ? 'Max' : 'Pro'))
           .replace(/^Google AI\s+/i, '')
           .replace(/^Claude\s+/i, '')
           .trim();
@@ -6853,17 +6855,19 @@
     const allRows = visibleHostRows.filter((r) => !r.archived);
     const archivedRows = visibleHostRows.filter((r) => r.archived);
 
-    let provScope = ['all', 'antigravity', 'claude'].includes(S.prefs.sidebarProvider)
-      ? S.prefs.sidebarProvider
-      : 'all';
     const filterSourceRows = S.prefs.sidebarFilter === 'archived' ? archivedRows : allRows;
-    const provCountAll = filterSourceRows.length;
-    const provCountAgy = filterSourceRows.filter((r) => (/*parity:provider_filter*/ S.liveProviderOf(r.provider)) === 'antigravity').length;
-    const provCountClaude = filterSourceRows.filter((r) => /*parity:provider_filter*/ r.provider === 'claude').length;
-    if (/*parity:provider_filter*/ provScope === 'antigravity' && provCountAgy === 0) provScope = 'all';
-    if (/*parity:provider_filter*/ provScope === 'claude' && provCountClaude === 0) provScope = 'all';
+    // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
+    const provCounts = S.countRowsByProvider(filterSourceRows);
+    const provScope = S.providerScopeFor(S.prefs.sidebarProvider, provCounts);
+    const provCountAll = provCounts.all;
     const provBarEl = S.$('ide-provider-bar');
-    if (provBarEl) provBarEl.hidden = provCountAgy === 0 || provCountClaude === 0;
+    // The bar shows when two providers or more have sessions; each provider's button only when it has some.
+    const provShown = S.providersWithRows(provCounts).length;
+    if (provBarEl) {
+      provBarEl.hidden = provShown < 2;
+      // Four buttons (All and three providers) leave no room for names: marks and counts, as the narrow sidebar does.
+      if (provBarEl.classList.contains('is-crowded') !== provShown > 2) provBarEl.classList.toggle('is-crowded', provShown > 2);
+    }
     // The total shows once: the provider row's "All N" carries it, so the SESSIONS header count appears only
     // while that row is hidden (one provider has no sessions). Both read the same number (archived rows too).
     if (countEl) {
@@ -6872,10 +6876,15 @@
       if (countEl.hidden === showHeaderCount) countEl.hidden = !showHeaderCount;
     }
     if (S.$('ide-prov-count-all')) S.$('ide-prov-count-all').textContent = String(provCountAll);
-    if (S.$('ide-prov-count-agy')) S.$('ide-prov-count-agy').textContent = String(provCountAgy);
-    if (S.$('ide-prov-count-claude')) S.$('ide-prov-count-claude').textContent = String(provCountClaude);
     document.querySelectorAll('#ide-provider-bar .ide-provider-tab[data-side-prov]').forEach((btn) => {
-      const on = btn.dataset.sideProv === provScope;
+      const prov = btn.dataset.sideProv;
+      if (prov !== 'all') {
+        const n = Number(provCounts[prov] || 0);
+        const cntEl = btn.querySelector('.ide-prov-count');
+        if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
+        if (btn.hidden !== (n === 0)) btn.hidden = n === 0;
+      }
+      const on = prov === provScope;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
@@ -6904,8 +6913,7 @@
         const seenEntryKeys = new Set();
         for (const r of allRows) {
           if (S.isRowHostOffline?.(r)) continue;
-          const rProv = S.liveProviderOf(r.provider);
-          if (provScope !== 'all' && rProv !== provScope) continue;
+          if (!S.rowInProviderScope(r, provScope)) continue;
           const { allTasks, runningCount } = S.getSessionBackgroundTasks(r, S.threadsCache[r.id]);
           let rowRunningSeen = 0;
           for (const t of allTasks) {
@@ -6984,7 +6992,7 @@
               );
             }
             const { row, task } = x;
-            const provKey = S.liveProviderOf(row.provider);
+            const provKey = S.providerOfFeature(row.provider, 'provider_ui_label');
             const isRun = task.state === 'running';
             const bgIcon =
               task.kind === 'subagent'
@@ -7016,10 +7024,7 @@
     // 3C. ISABI release line (fleet-wide: the same line whichever PC is shown)
     renderIdeReleaseLine();
 
-    const provActiveRows = allRows.filter((r) => {
-      const rProv = S.liveProviderOf(r.provider);
-      return provScope === 'all' || rProv === provScope;
-    });
+    const provActiveRows = allRows.filter((r) => S.rowInProviderScope(r, provScope));
     const isRowWorking = (r) =>
       !S.isRowHostOffline?.(r) && (r.status === 'working' || S.isSessionActivelyRunning(r.id));
     const isRowNeedsInput = (r) => r.status === 'waiting' || getSessionPendingQuestionCount(r) > 0;
@@ -7102,8 +7107,7 @@
     const nextDraftsFilterIds = new Set();
 
     const rawFiltered = filterSourceRows.filter((r) => {
-      const rowProv = S.liveProviderOf(r.provider);
-      if (provScope !== 'all' && rowProv !== provScope) return false;
+      if (!S.rowInProviderScope(r, provScope)) return false;
       if (S.prefs.sidebarFilter === 'working' && !isRowWorking(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
@@ -7522,7 +7526,7 @@
     ) {
       S.prefs.lastReplyThreadId = S.prefs.selectedThreadId;
     }
-    const nextMode = /*parity:provider_filter*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
+    const nextMode = /*parity:provider_filter*/ /*codex:none*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
     S.prefs.composerMode = nextMode;
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;

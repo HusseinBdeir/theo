@@ -1466,8 +1466,8 @@
       }
       const savedProv = S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || S.prefs.newDraftTabProv || '';
       // A saved draft for a provider this app does not run is not a wish for Claude: only the two it runs are read.
-      const preferAgy = /*parity:open_session_and_draft*/ savedProv === 'antigravity' || !S.isDoorProvider(savedProv) || !S.hasSignedInProviderRemote?.('claude');
-      S.enterNewSessionMode(/*parity:open_session_and_draft*/ preferAgy ? 'antigravity' : 'claude');
+      const preferAgy = /*parity:open_session_and_draft*/ /*codex:none*/ savedProv === 'antigravity' || !S.isDoorProvider(savedProv) || !S.hasSignedInProviderRemote?.('claude');
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ /*codex:none*/ preferAgy ? 'antigravity' : 'claude');
     };
     if (Number(draft.atts) > 0 || (draftText && !ownFill)) {
       const sameTier = draftTier === offer.name && !(Number(draft.atts) > 0);
@@ -1493,7 +1493,7 @@
       S.closeFloatingUiMenus?.();
       S.closeStatusPopovers?.();
       S.deactivateInbox?.();
-      S.enterNewSessionMode(/*parity:open_session_and_draft*/ S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
+      S.enterNewSessionMode(/*parity:open_session_and_draft*/ /*codex:none*/ S.hasSignedInProviderRemote?.('claude') ? 'claude' : 'antigravity', { parentId: '' });
     }
     const box = S.$('composer-input');
     if (!box) return false;
@@ -1786,7 +1786,7 @@
       .slice(0, 8)
       .map((r) => {
         const p = r.phasePlan;
-        const prov = S.liveProviderOf(r.provider);
+        const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
         const total = Math.max(0, Number(p.total) || 0);
         const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
         const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
@@ -2843,7 +2843,7 @@
     listEl.innerHTML = activeEntries
       .slice(0, 10)
       .map(({ row, task }) => {
-        const provKey = S.liveProviderOf(row.provider);
+        const provKey = S.providerOfFeature(row.provider, 'provider_ui_label');
         const stInfo = getBgStateBadgeInfo(task.state, task);
         const expl = task.summary || task.command || task.id || 'Background task';
         const timeStr = task.startedAt ? S.timeAgo(task.startedAt) : 'Active';
@@ -3229,7 +3229,7 @@
                   <div class="approval-top">
                     <span class="approval-prov">
                       <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                      <span>${/*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
+                      <span>${/*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity'}</span>
                     </span>
                     <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
                   </div>
@@ -3510,7 +3510,7 @@
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {
     const acctId = provInfo?.id || `${key}:default`;
-    const label = /*parity:provider_ui_label*/ key === 'claude' ? 'Claude Code' : 'Antigravity';
+    const label = /*parity:provider_ui_label*/ key === 'claude' ? 'Claude Code' : key === 'codex' ? 'Codex' : 'Antigravity';
     if (!isSignedInQuotaCard(provInfo)) {
       return `
         <div class="quota-card is-secondary" data-quota-card-id="${S.esc(acctId)}">
@@ -3529,7 +3529,7 @@
         </div>
       `;
     }
-    const plan = provInfo?.account?.plan || (/*parity:provider_ui_label*/ key === 'claude' ? 'Claude Max' : 'Google AI Pro');
+    const plan = provInfo?.account?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? 'Claude Max' : 'Google AI Pro');
     const email = provInfo?.account?.email || '';
     const nick = String(provInfo?.nickname || provInfo?.account?.nickname || '').trim();
     const isActive = provInfo?.active !== false;
@@ -3569,7 +3569,7 @@
       const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
       const pct = passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
       const pctTxt = known ? `${pct}%` : '—';
-      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_ui_label*/ key === 'claude' ? 'claude' : '';
+      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? 'claude' : '';
       const resetTxt = S.formatQuotaResetLine(l, nowMs);
       return `
         <div class="q-bar-row tabular">
@@ -3614,7 +3614,7 @@
     const nickText = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Standby') : '');
     const nickActive = Boolean(multi && isActive && nickText);
     const headerNickHtml = nickText
-      ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
+      ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
       : '';
 
     const statusControlHtml = !isActive
@@ -3688,7 +3688,7 @@
   }
 
   function renderSessionCardHtml(r, subMeta = null) {
-    const provKey = S.liveProviderOf(r.provider);
+    const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
     const td = S.threadsCache[r.id];
@@ -3824,7 +3824,8 @@
               : ''
           }
           ${
-            !r.archived && r.id
+            // A read-only session (Codex until Phase 5) starts no session, linked or not; Link still files one under it.
+            !r.archived && r.id && !S.isReadOnlyProvider(r.provider)
               ? `<button type="button" class="sess-act-btn" data-sess-act="new-linked" data-id="${S.esc(r.id)}" aria-label="Start new linked sub-session">+ Linked</button>`
               : ''
           }
@@ -4067,23 +4068,17 @@
     }
 
     // Sync active state & live counts on provider segmented buttons
-    const provCounts = {
-      all: rows.filter((r) => !r.archived).length,
-      antigravity: rows.filter((r) => !r.archived && /*parity:provider_filter*/ r.provider !== 'claude').length,
-      claude: rows.filter((r) => !r.archived && /*parity:provider_filter*/ r.provider === 'claude').length
-    };
-    const showAgySeg = provCounts.antigravity > 0;
-    const showClaudeSeg = provCounts.claude > 0;
-    if (
-      (/*parity:provider_filter*/ S.prefs.sessProvider === 'claude' && !showClaudeSeg) ||
-      (/*parity:provider_filter*/ S.prefs.sessProvider === 'antigravity' && !showAgySeg)
-    ) {
-      S.prefs.sessProvider = 'all';
+    // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
+    const provCounts = S.countRowsByProvider(rows.filter((r) => !r.archived));
+    const keptProv = S.providerScopeFor(S.prefs.sessProvider, provCounts);
+    if (keptProv !== (S.prefs.sessProvider || 'all')) {
+      S.prefs.sessProvider = keptProv;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     const provSegEl = S.$('sess-provider-seg');
     if (provSegEl) {
-      provSegEl.hidden = !(showAgySeg && showClaudeSeg);
+      // Shown when two providers or more have sessions; each provider's button only when it has some.
+      provSegEl.hidden = S.providersWithRows(provCounts).length < 2;
     }
     document.querySelectorAll('#sess-provider-seg .seg-btn').forEach((b) => {
       const p = b.dataset.prov;
@@ -4091,16 +4086,14 @@
       const cnt = provCounts[p] ?? 0;
       if (p === 'all') {
         b.innerHTML = `<span>All</span><span class="seg-count tabular">${cnt}</span>`;
-      } else if (/*parity:provider_filter*/ p === 'antigravity') {
-        b.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS.antigravity}</span><span>Antigravity</span><span class="seg-count tabular">${cnt}</span>`;
-      } else if (/*parity:provider_filter*/ p === 'claude') {
-        b.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS.claude}</span><span>Claude</span><span class="seg-count tabular">${cnt}</span>`;
+      } else if (S.PROVIDERS.includes(p)) {
+        const shortName = S.providerLabel(p).replace(/ Code$/, '');
+        b.innerHTML = `<span class="prov-glyph">${S.PROVIDER_ICONS[p] || ''}</span><span>${S.esc(shortName)}</span><span class="seg-count tabular">${cnt}</span>`;
+        b.hidden = cnt === 0;
       }
     });
 
-    const provOnlyRows = rows.filter(
-      (r) => S.prefs.sessProvider === 'all' || r.provider === S.prefs.sessProvider
-    );
+    const provOnlyRows = rows.filter((r) => S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
     const fleetDevices = S.getUnifiedFleetDevices();
     const devSecLbl = S.$('sess-device-sec-lbl');
     if (devSecLbl) devSecLbl.hidden = fleetDevices.length <= 1;
@@ -5016,7 +5009,7 @@
           key: (r) => r.id,
           create: () => document.createElement('button'),
           update: (el, r) => {
-            const prov = S.liveProviderOf(r.provider);
+            const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
             const folder = String(r.folder || '').trim();
             const bgInfo = getSessionBackgroundTasks(r, S.threadsCache?.[r.id]);
             const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : r.model || '']
@@ -5060,7 +5053,7 @@
           key: (r) => r.id,
           create: () => document.createElement('button'),
           update: (el, r) => {
-            const prov = S.liveProviderOf(r.provider);
+            const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
             // The reply's last words through the same markdown path as the transcript (no literal ** or backticks).
             const subHtml = r.lastAssistantText
               ? S.formatMarkdownExcerpt(r.lastAssistantText, { max: 96 })
@@ -5111,7 +5104,7 @@
           create: () => document.createElement('div'),
           update: (el, r) => {
             const p = r.phasePlan;
-            const prov = S.liveProviderOf(r.provider);
+            const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
             const total = Math.max(0, Number(p.total) || 0);
             const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
             const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
@@ -5350,7 +5343,7 @@
                 (t) => `
                 <tr data-open-chat="${S.esc(t.id || '')}" style="cursor:pointer">
                   <td><strong>${S.esc(t.title || 'Session')}</strong></td>
-                  <td>${/*parity:provider_ui_label*/ t.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</td>
+                  <td>${/*parity:provider_ui_label*/ t.provider === 'claude' ? 'Claude Code' : t.provider === 'codex' ? 'Codex' : 'Antigravity'}</td>
                   <td>${S.esc(t.workspaceLabel || t.folder || 'BHFIRMS')}</td>
                   <td style="text-align:right">${t.totalTokens ? S.fmtCompact(t.totalTokens) + ' tok' : S.timeAgo(t.at || (t.updatedAt ? t.updatedAt * 1000 : 0))}</td>
                 </tr>
@@ -5745,7 +5738,7 @@
       if (r.id) {
         items.push({
           title: r.title,
-          sub: `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${r.folder || 'Session'}`,
+          sub: `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : r.provider === 'codex' ? 'Codex' : 'Antigravity'} · ${r.folder || 'Session'}`,
           threadId: r.id
         });
       }
@@ -5830,9 +5823,9 @@
                   : '';
               const snippetHtml = S.formatSearchSnippetHtml(hit.bestHit?.snippet);
               return `
-                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${S.liveProviderOf(hit.provider)}">
+                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${S.providerOfFeature(hit.provider, 'provider_ui_label')}">
                   <span class="search-hit-head">
-                    <span class="prov-glyph">${S.PROVIDER_ICONS[S.liveProviderOf(hit.provider)]}</span>
+                    <span class="prov-glyph">${S.PROVIDER_ICONS[S.providerOfFeature(hit.provider, 'provider_ui_label')]}</span>
                     <strong>${S.esc(titleTxt)}</strong>
                     ${countBadge}
                   </span>
