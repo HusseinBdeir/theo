@@ -3665,6 +3665,28 @@
     `;
   }
 
+  // A Sessions card's status, read by its left border and its dot: '' while idle.
+  function sessionCardStatusClass(r) {
+    return r.status === 'waiting'
+      ? 'waiting'
+      : r.status === 'working'
+        ? 'working'
+        : r.limitWait && !r.archived
+          ? 'limit'
+          : r.cutOff && !r.archived
+            ? 'cutoff'
+            : r.unread
+              ? 'unread'
+              : '';
+  }
+
+  // The card's dot (owner 2026-12-12: "the tabs that are closed arent visually showing closed on the phone"): an idle
+  // session shows the desktop row's light, a gray dot while its tab is open and none once the tab is closed (css keeps
+  // the dot's place, so titles stay in line). The phone's Mentioned hits read it here, as their session's card would.
+  function sessionCardDotClass(r, statusCls = sessionCardStatusClass(r), isOpenTab = Boolean(r?.id && S.isSessionOpenTab(r))) {
+    return statusCls || (isOpenTab ? 'open' : 'closed');
+  }
+
   function renderSessionCardHtml(r, subMeta = null) {
     const provKey = S.liveProviderOf(r.provider);
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
@@ -3696,18 +3718,8 @@
       limitTokens: limTok,
       pct: ctxPct
     } = S.resolveDisplayContextMetrics(provKey, rawCardModel || displayModel, rawUsedTok, rawLimTok, false);
-    const statusCls =
-      r.status === 'waiting'
-        ? 'waiting'
-        : r.status === 'working'
-          ? 'working'
-          : r.limitWait && !r.archived
-            ? 'limit'
-            : r.cutOff && !r.archived
-              ? 'cutoff'
-              : r.unread
-                ? 'unread'
-                : '';
+    const statusCls = sessionCardStatusClass(r);
+    const isOpenTabCard = Boolean(r.id && S.isSessionOpenTab(r));
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
       getSessionBackgroundTasks(r, td);
     // A live command gone silent turns the pill amber and names that command (getLongestBgSilence).
@@ -3735,7 +3747,7 @@
     return `
       <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}">
         <div class="sess-left">
-          <span class="sess-status-dot ${statusCls}" aria-label="${S.esc(r.status || 'idle')}"></span>
+          <span class="sess-status-dot ${sessionCardDotClass(r, statusCls, isOpenTabCard)}" aria-label="${S.esc(r.status || 'idle')}"></span>
           <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
           <div class="sess-body">
             <div class="sess-title-row">
@@ -3783,7 +3795,7 @@
               }
               ${bgPillHtml}
               <span>· ${S.timeAgo(S.getRowLastWorkedMs(r))}</span>
-              ${S.isSessionOpenTab(r) ? `<span class="tag-pill" style="color:var(--brass)">Open Tab</span>` : ''}
+              ${isOpenTabCard ? `<span class="tag-pill" style="color:var(--brass)">Open Tab</span>` : ''}
               ${subToggleHtml}
             </div>
           </div>
@@ -3802,7 +3814,7 @@
                 : ''
           }
           ${
-            !r.archived && r.id && S.isSessionOpenTab(r)
+            !r.archived && isOpenTabCard
               ? `<button type="button" class="sess-act-btn" data-close-editor-tab="${S.esc(r.id)}" aria-label="Close session tab">Close Tab</button>`
               : ''
           }
@@ -3936,6 +3948,41 @@
         </div>
       </div>
     `;
+  }
+
+  // Close Tab on a Sessions card keeps the list's order a moment (red-team round 1, 2026-12-12): with open tabs sorted
+  // first, the card closed would drop at once and the card below slide into its place, so a quick second tap (closing
+  // the next tab) could land on that card's first button, Stop on a running session. The desktop tree holds its order
+  // while the pointer is in it; the phone has no pointer to leave, so the order of the last Close Tab is held until
+  // no Close Tab has come for PHONE_CLOSE_HOLD_MS and no press is held in the list. The card's dot, Open Tab mark and
+  // Close Tab button go at once.
+  const PHONE_CLOSE_HOLD_MS = 1500;
+  const phoneCloseHeldIds = new Set();
+  let phoneCloseHoldTimer = 0;
+
+  // Called before the tab closes: the open set it holds (getOpenTabSortIds) still has that card and its family root.
+  function holdSessionCardOrder() {
+    for (const id of S.getOpenTabSortIds()) phoneCloseHeldIds.add(id);
+    clearTimeout(phoneCloseHoldTimer);
+    phoneCloseHoldTimer = setTimeout(releaseSessionCardOrder, PHONE_CLOSE_HOLD_MS);
+  }
+
+  function releaseSessionCardOrder() {
+    const list = S.$('sessions-full-list');
+    if (list && S.domPatch?.isPointerHeldWithin?.(list)) {
+      phoneCloseHoldTimer = setTimeout(releaseSessionCardOrder, 300);
+      return;
+    }
+    phoneCloseHoldTimer = 0;
+    if (!phoneCloseHeldIds.size) return;
+    phoneCloseHeldIds.clear();
+    renderSessionsView();
+  }
+
+  function getSessionCardOpenSortIds() {
+    const ids = S.getOpenTabSortIds();
+    for (const id of phoneCloseHeldIds) ids.add(id);
+    return ids;
   }
 
   // VIEW 2: Render Sessions List
@@ -4158,7 +4205,10 @@
             (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
             Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, Date.now() - S.getRowLastWorkedMs(r)) / 3600000)))
         )
-      : [...rawFiltered].sort(S.compareChronoRowsPinnedStable);
+      : // Owner 2026-12-12 ("they arent on the bottom they still show next to the open tabs"): the phone list orders open
+        // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band running first); a
+        // card just closed keeps its place a moment (holdSessionCardOrder).
+        [...rawFiltered].sort(S.makeOpenTabsFirstComparator(getSessionCardOpenSortIds()));
 
     if (S.isFocusInsideContainerInputs(container)) return;
     const unpairedBannerHtml =
@@ -5955,6 +6005,8 @@
   }
 
   Object.assign(S, {
+    sessionCardDotClass,
+    holdSessionCardOrder,
     cancelAllSessionBgTasks,
     routeLaunchUrlParams,
     cancelSingleBgTask,

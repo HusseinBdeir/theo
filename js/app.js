@@ -5426,6 +5426,8 @@
       if (closeTabBtn) {
         e.stopPropagation();
         haptic(8);
+        // A Sessions card's Close Tab keeps the list's order a moment, so the next tap lands where the owner aimed.
+        if (closeTabBtn.closest('#sessions-full-list')) S.holdSessionCardOrder?.();
         S.closeEditorTab(closeTabBtn.dataset.closeEditorTab || '');
         return;
       }

@@ -4714,7 +4714,7 @@
         const isArc = Boolean(row ? row.archived : hit.archived);
         let dotHtml = '';
         if (row && variant === 'mobile') {
-          const st = row.status === 'waiting' ? 'waiting' : row.status === 'working' ? 'working' : row.unread ? 'unread' : '';
+          const st = S.sessionCardDotClass(row);
           dotHtml = `<span class="sess-status-dot ${st}" aria-label="${S.esc(row.status || 'idle')}"></span>`;
         } else if (row) {
           const st = ideRowDotClass(row);
@@ -8649,8 +8649,9 @@
     );
   }
 
-  // Owner 2026-12-10 ("the tabs that are open should show before the tabs that are closed"): in the desktop sidebar a
-  // session with a tab in this window's strip sorts above every session whose tab is closed. Pinned rows stay first, and
+  // Owner 2026-12-10 ("the tabs that are open should show before the tabs that are closed"): in the desktop sidebar (and
+  // the phone Sessions list since 2026-12-12) a session with a tab in this window's strip sorts above every session
+  // whose tab is closed. Pinned rows stay first, and
   // each band keeps running first, then last worked. "Open" is the row light's own test (isSessionOpenTab), so a row lit
   // as open never sits among closed ones. A linked child's open tab lifts its family root too, since the child is drawn
   // under it.
@@ -8695,6 +8696,8 @@
     attachGroupReorderDnd,
     closeLinkParentModal,
     compareChronoRowsPinnedStable,
+    getOpenTabSortIds,
+    makeOpenTabsFirstComparator,
     rankSearchMatchesWithPinnedFirst,
     computeNextGroupOrder,
     applyStoppedSessionOverrides,
