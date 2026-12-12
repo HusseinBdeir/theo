@@ -6,7 +6,8 @@
 // session it shows fable 5.1 ... it is showing fable 5.2 as a legacy model"). Holds:
 //   1. Fable names: a name without a version is the newest Fable the PC lists (never "Fable 5.1"); a name with one
 //      keeps it.
-//   2. Pools: the "Fable limit" bar limits Fable only; Fable is held by it and by the shared bars.
+//   2. Pools: the "Fable limit" bar limits Fable only; Fable is held by it and by the shared bars; an account that
+//      reports no Fable bar shows Fable no number.
 //   3. A card with no pick names the PC's model and nothing else.
 //   4. A pick made on a session running Fable: the card still names Fable and adds "Next: Claude Opus 5.5"; the PC's
 //      next Fable reply (a newer date, same model) leaves the pick standing, so the next message goes on Opus (before:
@@ -174,11 +175,22 @@ module.exports = {
           const p = api.extractAccountPoolSnapshot({ provider: 'claude', limits: limits.map((b) => (/fable/i.test(b.key) ? { ...b, pct: fablePct } : b)) });
           return { opus: p.claudeOpus.remainingPct, sonnet: p.claudeSonnet.remainingPct, fable: p.claudeFable.remainingPct };
         };
-        return { low: at(92), half: at(50), out: at(100) };
+        const noFableBar = api.extractAccountPoolSnapshot({ provider: 'claude', limits: limits.filter((b) => !/fable/i.test(b.key)) });
+        return {
+          low: at(92),
+          half: at(50),
+          out: at(100),
+          none: { opus: noFableBar.claudeOpus.remainingPct, sonnet: noFableBar.claudeSonnet.remainingPct, fable: noFableBar.claudeFable.remainingPct }
+        };
       })(${JSON.stringify(limits120)})`);
       assert.deepStrictEqual(
         pools120,
-        { low: { opus: 40, sonnet: 40, fable: 8 }, half: { opus: 40, sonnet: 40, fable: 40 }, out: { opus: 40, sonnet: 40, fable: 0 } },
+        {
+          low: { opus: 40, sonnet: 40, fable: 8 },
+          half: { opus: 40, sonnet: 40, fable: 40 },
+          out: { opus: 40, sonnet: 40, fable: 0 },
+          none: { opus: 40, sonnet: 40, fable: null }
+        },
         JSON.stringify(pools120)
       );
 
