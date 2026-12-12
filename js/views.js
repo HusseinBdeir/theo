@@ -785,14 +785,14 @@
             r &&
             r.id &&
             String(r.id).toLowerCase().startsWith(hint.idPrefix) &&
-            (r.provider === 'claude' ? 'claude' : 'antigravity') === hint.provider
+            (S.liveProviderOf(r.provider)) === hint.provider
         ) || null
       );
     };
     const parts = [];
     const pushRow = (e, cls, badge, rightText, glyph = '', waitingRow = false, lm = null) => {
       const linked = findRow(e?.session);
-      const prov = e?.session ? (e.session.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      const prov = e?.session ? (S.liveProviderOf(e.session.provider)) : '';
       const toneCls = lm?.kind === 'wake' && lm.tone === 'amber' ? ' is-amber' : '';
       const tip = [e?.summary, e?.branch, lm?.tip, e?.why].filter(Boolean).join(' · ');
       const openAttrs = linked
@@ -1686,12 +1686,12 @@
                 r &&
                 r.id &&
                 String(r.id).toLowerCase().startsWith(String(matchedShipped.session.idPrefix)) &&
-                (r.provider === 'claude' ? 'claude' : 'antigravity') ===
-                  (matchedShipped.session.provider === 'claude' ? 'claude' : 'antigravity')
+                (S.liveProviderOf(r.provider)) ===
+                  (S.liveProviderOf(matchedShipped.session.provider))
             ) || null
           : null;
       const openAttrs = linkedRow
-        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linkedRow.id)}" data-session-prov="${linkedRow.provider === 'claude' ? 'claude' : 'antigravity'}"`
+        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linkedRow.id)}" data-session-prov="${S.liveProviderOf(linkedRow.provider)}"`
         : '';
       const bodyParts = [];
       if (sw.statusLine) {
@@ -1784,7 +1784,7 @@
       .slice(0, 8)
       .map((r) => {
         const p = r.phasePlan;
-        const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+        const prov = S.liveProviderOf(r.provider);
         const total = Math.max(0, Number(p.total) || 0);
         const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
         const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
@@ -2688,7 +2688,7 @@
       peek.reqAt = reqAt;
       peek.reqState = reqState;
       peek.pending = true;
-      requestBgTaskPeek(row, task.id, row.provider === 'claude' ? 'claude' : 'antigravity').then((ans) => {
+      requestBgTaskPeek(row, task.id, S.liveProviderOf(row.provider)).then((ans) => {
         const cur = bgTaskPeeks.get(key);
         if (!cur) return;
         if (cur.reqAt === reqAt) cur.pending = false;
@@ -2841,7 +2841,7 @@
     listEl.innerHTML = activeEntries
       .slice(0, 10)
       .map(({ row, task }) => {
-        const provKey = row.provider === 'claude' ? 'claude' : 'antigravity';
+        const provKey = S.liveProviderOf(row.provider);
         const stInfo = getBgStateBadgeInfo(task.state, task);
         const expl = task.summary || task.command || task.id || 'Background task';
         const timeStr = task.startedAt ? S.timeAgo(task.startedAt) : 'Active';
@@ -3194,7 +3194,7 @@
         } else {
           listEl.innerHTML = approvals
             .map((a) => {
-              const provKey = a.provider === 'claude' ? 'claude' : 'antigravity';
+              const provKey = S.liveProviderOf(a.provider);
               const isQuestionApproval =
                 a.kind === 'question' ||
                 Boolean(a.isToolPermission) ||
@@ -3227,7 +3227,7 @@
                   <div class="approval-top">
                     <span class="approval-prov">
                       <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                      <span>${provKey === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
+                      <span>${/*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity'}</span>
                     </span>
                     <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
                   </div>
@@ -3349,7 +3349,7 @@
 
   function hasSignedInProviderRemote(provKey) {
     if (!S.appState?.providers) return true;
-    const prov = provKey === 'claude' ? 'claude' : 'antigravity';
+    const prov = S.liveProviderOf(provKey);
     const raw = S.appState.providers[prov];
     const list = Array.isArray(raw?.accounts) && raw.accounts.length ? raw.accounts : [raw || {}];
     return list.some(isSignedInQuotaCard);
@@ -3508,7 +3508,7 @@
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {
     const acctId = provInfo?.id || `${key}:default`;
-    const label = key === 'claude' ? 'Claude Code' : 'Antigravity';
+    const label = /*parity:provider_ui_label*/ key === 'claude' ? 'Claude Code' : 'Antigravity';
     if (!isSignedInQuotaCard(provInfo)) {
       return `
         <div class="quota-card is-secondary" data-quota-card-id="${S.esc(acctId)}">
@@ -3527,7 +3527,7 @@
         </div>
       `;
     }
-    const plan = provInfo?.account?.plan || (key === 'claude' ? 'Claude Max' : 'Google AI Pro');
+    const plan = provInfo?.account?.plan || (/*parity:provider_ui_label*/ key === 'claude' ? 'Claude Max' : 'Google AI Pro');
     const email = provInfo?.account?.email || '';
     const nick = String(provInfo?.nickname || provInfo?.account?.nickname || '').trim();
     const isActive = provInfo?.active !== false;
@@ -3664,7 +3664,7 @@
   }
 
   function renderSessionCardHtml(r, subMeta = null) {
-    const provKey = r.provider === 'claude' ? 'claude' : 'antigravity';
+    const provKey = S.liveProviderOf(r.provider);
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
     const td = S.threadsCache[r.id];
@@ -4947,7 +4947,7 @@
           key: (r) => r.id,
           create: () => document.createElement('button'),
           update: (el, r) => {
-            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const prov = S.liveProviderOf(r.provider);
             const folder = String(r.folder || '').trim();
             const bgInfo = getSessionBackgroundTasks(r, S.threadsCache?.[r.id]);
             const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : r.model || '']
@@ -4991,7 +4991,7 @@
           key: (r) => r.id,
           create: () => document.createElement('button'),
           update: (el, r) => {
-            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const prov = S.liveProviderOf(r.provider);
             // The reply's last words through the same markdown path as the transcript (no literal ** or backticks).
             const subHtml = r.lastAssistantText
               ? S.formatMarkdownExcerpt(r.lastAssistantText, { max: 96 })
@@ -5042,7 +5042,7 @@
           create: () => document.createElement('div'),
           update: (el, r) => {
             const p = r.phasePlan;
-            const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+            const prov = S.liveProviderOf(r.provider);
             const total = Math.max(0, Number(p.total) || 0);
             const finished = Math.min(total, Math.max(0, Number(p.finished) || 0));
             const nextTxt = `Up next: ${unitName(p, p.next)}${p.next.title ? ` · ${p.next.title}` : ''}`;
@@ -5281,7 +5281,7 @@
                 (t) => `
                 <tr data-open-chat="${S.esc(t.id || '')}" style="cursor:pointer">
                   <td><strong>${S.esc(t.title || 'Session')}</strong></td>
-                  <td>${t.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</td>
+                  <td>${/*parity:provider_ui_label*/ t.provider === 'claude' ? 'Claude Code' : 'Antigravity'}</td>
                   <td>${S.esc(t.workspaceLabel || t.folder || 'BHFIRMS')}</td>
                   <td style="text-align:right">${t.totalTokens ? S.fmtCompact(t.totalTokens) + ' tok' : S.timeAgo(t.at || (t.updatedAt ? t.updatedAt * 1000 : 0))}</td>
                 </tr>
@@ -5676,7 +5676,7 @@
       if (r.id) {
         items.push({
           title: r.title,
-          sub: `${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${r.folder || 'Session'}`,
+          sub: `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${r.folder || 'Session'}`,
           threadId: r.id
         });
       }
@@ -5761,9 +5761,9 @@
                   : '';
               const snippetHtml = S.formatSearchSnippetHtml(hit.bestHit?.snippet);
               return `
-                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${hit.provider === 'claude' ? 'claude' : 'antigravity'}">
+                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${S.liveProviderOf(hit.provider)}">
                   <span class="search-hit-head">
-                    <span class="prov-glyph">${S.PROVIDER_ICONS[hit.provider === 'claude' ? 'claude' : 'antigravity']}</span>
+                    <span class="prov-glyph">${S.PROVIDER_ICONS[S.liveProviderOf(hit.provider)]}</span>
                     <strong>${S.esc(titleTxt)}</strong>
                     ${countBadge}
                   </span>

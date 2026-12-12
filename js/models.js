@@ -21,6 +21,48 @@
   });
 
   window.__theoRegisterModule('models', (S) => {
+  // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
+  // PROVIDERS: every provider THEO knows. LIVE_PROVIDERS: the ones this app lists, opens and sends to. Codex is
+  // known and not live until its phases land: a Codex row from a newer PC is left out, a Codex command is never
+  // sent, and neither is ever shown or run as Antigravity. A name on neither list is unknown and treated the same.
+  const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
+  const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
+  const PROVIDER_NAME_OF = new Map([
+    ['antigravity', 'antigravity'],
+    ['agy', 'antigravity'],
+    ['claude', 'claude'],
+    ['codex', 'codex']
+  ]);
+  // The canonical name of a provider THEO knows, else ''.
+  function knownProvider(value) {
+    return (typeof value === 'string' && PROVIDER_NAME_OF.get(value.trim().toLowerCase())) || '';
+  }
+  // 'antigravity' | 'claude' for a provider this app runs (no value: Antigravity, as before providers were named),
+  // else '' (Codex for now, or a name THEO does not know). Never Antigravity by default.
+  function liveProviderOf(value) {
+    if (!value) return 'antigravity';
+    const name = knownProvider(value);
+    return name && LIVE_PROVIDERS.includes(name) ? name : '';
+  }
+  // True for a provider name a door lets through: none at all, or one this app runs written as THEO writes it
+  // ('claude', 'antigravity'). The code behind a door compares with those exact words, so 'Claude' or 'agy' let
+  // through would be drawn and sent as the other provider. (liveProviderOf reads loosely because its answer, not the
+  // value, is what gets compared.)
+  function isDoorProvider(value) {
+    return !value || (typeof value === 'string' && LIVE_PROVIDERS.includes(value));
+  }
+  // True for a session row, account or other record of a provider this app runs; one that fails is left out where
+  // it comes in (a PC's snapshot, a saved copy), never drawn as another provider's.
+  function keepsProviderRecord(record) {
+    return Boolean(record) && typeof record === 'object' && isDoorProvider(record.provider);
+  }
+  S.PROVIDERS = PROVIDERS;
+  S.LIVE_PROVIDERS = LIVE_PROVIDERS;
+  S.knownProvider = knownProvider;
+  S.liveProviderOf = liveProviderOf;
+  S.isDoorProvider = isDoorProvider;
+  S.keepsProviderRecord = keepsProviderRecord;
+
   const MODEL_CATALOG = {
     antigravity: [
       {
@@ -472,7 +514,7 @@
   }
 
   function getEffectiveModelCatalog(provKey = 'antigravity') {
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     const base = MODEL_CATALOG[cleanProv] || MODEL_CATALOG.antigravity;
     if (/*parity:model_picker_catalog*/ cleanProv === 'claude') {
       if (!liveClaudeCatalog.models.length) {
@@ -662,7 +704,7 @@
   }
 
   function inferModelIdFromRaw(rawModel = '', provider = 'antigravity') {
-    const provKey = provider === 'claude' ? 'claude' : 'antigravity';
+    const provKey = S.liveProviderOf(provider);
     const low = String(rawModel || '').trim().toLowerCase();
     const effCatalog = getEffectiveModelCatalog(provKey);
 
@@ -809,7 +851,7 @@
   }
 
   function normalizeDisplayModel(rawModel, provider = 'antigravity', effortHint = '') {
-    const provKey = provider === 'claude' ? 'claude' : 'antigravity';
+    const provKey = S.liveProviderOf(provider);
     const s = String(rawModel || '').trim();
     const low = s.toLowerCase();
     const effId = inferEffortIdFromRaw(s, effortHint) || 'high';
@@ -1092,7 +1134,7 @@
   }
 
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
     const isEffectiveDraft = Boolean(isNewDraft || !rawTid || rawTid === '__new__' || rawTid === '__home__');
@@ -1254,10 +1296,7 @@
       ? (S.appState?.rows || []).find((r) => r && r.id === lookupTid)
       : null;
     const cleanProv =
-      (provider || (isNewDraft ? (S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)) ===
-      'claude'
-        ? 'claude'
-        : 'antigravity';
+      S.liveProviderOf((provider || (isNewDraft ? (S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const draftPrevModelId =
@@ -1434,7 +1473,7 @@
       }
     }
     if (isNewDraft && (provider === 'claude' || provider === 'antigravity')) {
-      const nextCompMode = cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      const nextCompMode = /*parity:open_session_and_draft*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
       if (S.prefs.composerMode !== nextCompMode) {
         S.prefs.composerMode = nextCompMode;
         S.updateComposerModePills?.();
@@ -1626,8 +1665,8 @@
           ? pools.claudeOpus ?? pools.claudeSonnet ?? null
           : pools.carbonHydrogen ?? pools.argon ?? pools.thirdParty ?? null;
       const pct = primaryPool?.remainingPct ?? null;
-      const provShort = acct.provider === 'claude' ? 'Claude' : 'AGY';
-      const provFull = acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const provShort = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude' : 'AGY';
+      const provFull = /*parity:provider_ui_label*/ acct.provider === 'claude' ? 'Claude Code' : 'Antigravity';
       const ownFolder = canStartOnChosenAccount(acct.provider, acct, isNewDraft);
       const isBusy = Boolean(
         !acct.active &&
@@ -1782,14 +1821,14 @@
       parts.push(`<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
     }
     if (curAcct) {
-      const provShort = cleanProv === 'claude' ? 'Claude' : 'AGY';
+      const provShort = /*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude' : 'AGY';
       const statusText = `${curAcct.displayName} · ${provShort}${curSubRem !== null ? ` · ${poolName} ${curSubRem}% left` : ''}`;
       parts.push(
         `<div class="vs-model-session-acct-status${curToneCls}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[cleanProv] || ''}</span><span class="vs-model-session-acct-txt tabular">${S.esc(statusText)}</span></div>`
       );
     }
     if (otherWins) {
-      const winProvShort = crossWin.provider === 'claude' ? 'Claude' : 'AGY';
+      const winProvShort = /*parity:provider_ui_label*/ crossWin.provider === 'claude' ? 'Claude' : 'AGY';
       const winRem = crossWin.remainingPct !== null ? ` ${crossWin.remainingPct}%` : '';
       parts.push(
         `<button type="button" class="vs-model-acct-newchat-btn" data-picker-newchat-rec="1" data-micro-tip="Start a new chat on the recommended account and carry your draft">+ New chat on ${S.esc(`${crossWin.accountLabel} · ${winProvShort}${winRem}`)}</button>`
@@ -1804,7 +1843,7 @@
     const bodyEl = S.$('model-picker-body');
     const titleEl = S.$('model-popover-title');
     if (!bodyEl) return;
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     const catalog = getEffectiveModelCatalog(cleanProv);
     if (titleEl) {
       titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
@@ -2145,7 +2184,7 @@
         /*parity:model_recommendation*/ busySkipped.provider === 'claude'
           ? (hostBusy.claudeBusyIds || []).length || 1
           : (hostBusy.antigravityBusyIds || []).length || 1;
-      const provWord = busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
+      const provWord = /*parity:provider_ui_label*/ busySkipped.provider === 'claude' ? 'Claude' : 'Antigravity';
       const remPhrase =
         busySkipped.remainingPct !== null ? `${busySkipped.remainingPct}% left` : 'unprobed quota';
       const onAcct = activeBusyAcct?.displayName ? ` on ${activeBusyAcct.displayName}` : '';
@@ -2324,7 +2363,7 @@
   async function probeStandbyAccountQuota(accountId, provider = '') {
     if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
     const acctId = String(accountId || '').trim();
-    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provider);
     if (!acctId || probingAccountIds.has(acctId)) return null;
     const acctBefore = getSignedInProviderAccounts(cleanProv).find((a) => a.id === acctId) || null;
     const acctLabel = acctBefore?.displayName || acctId;
@@ -2410,7 +2449,7 @@
       S.closeComposerPlusMenu?.();
       S.haptic?.(8);
       const acctId = String(pickerAcctBtn.dataset.pickerSelectAccount || '').trim();
-      const prov = pickerAcctBtn.dataset.pickerAcctProv === 'claude' ? 'claude' : 'antigravity';
+      const prov = S.liveProviderOf(pickerAcctBtn.dataset.pickerAcctProv);
       const acct = getSignedInProviderAccounts(prov).find((a) => a.id === acctId);
       if (!acct) return true;
       const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
@@ -2451,7 +2490,7 @@
       if (isNewDraft) {
         S.activeOpusRouteWorkload = '';
         if (S.prefs) {
-          S.prefs.composerMode = prov === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.prefs.composerMode = /*parity:open_session_and_draft*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
         }
@@ -2467,7 +2506,7 @@
       S.showToast?.(
         ownFolder
           ? `This chat starts on ${acct.displayName} (Claude Code); the active account stays as it is`
-          : `Switched to ${acct.displayName} (${prov === 'claude' ? 'Claude Code' : 'Antigravity'})`
+          : `Switched to ${acct.displayName} (${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : 'Antigravity'})`
       );
       return true;
     }
@@ -2615,7 +2654,7 @@
   }
 
   function getSignedInProviderAccounts(provKey = 'antigravity') {
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     const rawProv = S.appState?.providers?.[cleanProv];
     if (!rawProv) return [];
     const hasExplicitAccounts = Array.isArray(rawProv.accounts);
@@ -2636,7 +2675,7 @@
         const isActive = idx === effectiveActiveIdx;
         const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
         const plan = String(
-          a.plan || a.account?.plan || (cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
+          a.plan || a.account?.plan || (/*parity:provider_ui_label*/ cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
         ).trim();
         const tierId = String(a.tierId || a.account?.tierId || '').trim();
         const limits =
@@ -2926,7 +2965,7 @@
   const AUTO_SWITCH_SESSION_PCT = 95;
 
   function inspectAccountFailoverLimits(acctEntry, nowMs = Date.now()) {
-    const cleanProv = acctEntry?.provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(acctEntry?.provider);
     const rawLimits = Array.isArray(acctEntry?.limits)
       ? acctEntry.limits
       : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
@@ -3004,7 +3043,7 @@
   }
 
   function extractAccountPoolSnapshot(acctEntry, nowMs = Date.now()) {
-    const cleanProv = acctEntry?.provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(acctEntry?.provider);
     const rawLimits = Array.isArray(acctEntry?.limits)
       ? acctEntry.limits
       : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
@@ -3485,9 +3524,7 @@
         ? S.prefs?.composerMode === 'new-claude'
           ? 'claude'
           : 'antigravity'
-        : /*parity:model_recommendation*/ activeRow?.provider === 'claude'
-          ? 'claude'
-          : 'antigravity');
+        : /*parity:model_recommendation*/ S.liveProviderOf(activeRow?.provider));
 
     const accountsByProvider = {
       antigravity: getSignedInProviderAccounts('antigravity'),
@@ -3857,7 +3894,7 @@
   }
 
   async function switchAccountFromUi({ provider, accountId, targetDeviceId = '', force = false } = {}) {
-    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
     const provObj = S.appState?.providers?.[cleanProv];
@@ -3921,7 +3958,7 @@
   }
 
   async function removeAccountFromUi({ provider, accountId, email = '', signedInCount = 2 } = {}) {
-    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
     const provObj = S.appState?.providers?.[cleanProv];
@@ -3983,7 +4020,7 @@
   }
 
   function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
-    const cleanProv = provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return false;
     switchAccountFromUi({ provider: cleanProv, accountId: cleanAcctId, targetDeviceId }).catch?.(() => {});
@@ -4003,7 +4040,7 @@
       : recOrResult;
     if (!target || !target.modelId) return null;
 
-    const cleanProv = target.provider === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(target.provider);
     const curIsNew = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
     const activeRow = !curIsNew
       ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
@@ -4061,7 +4098,7 @@
         S.enterNewSessionMode?.(cleanProv, { preserveOpusRoute: true });
       }
     } else if (curIsNew && S.prefs) {
-      const nextMode = cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+      const nextMode = /*parity:open_session_and_draft*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
       if (S.prefs.composerMode !== nextMode) {
         S.prefs.composerMode = nextMode;
         S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -4354,7 +4391,7 @@
         S.enterNewSessionMode?.(route.provider, { preserveOpusRoute: true });
       }
     } else if (S.prefs) {
-      S.prefs.composerMode = route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
+      S.prefs.composerMode = /*parity:open_session_and_draft*/ route.provider === 'claude' ? 'new-claude' : 'new-antigravity';
       S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
       S.updateComposerModePills?.();
     }

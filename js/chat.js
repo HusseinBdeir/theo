@@ -1405,7 +1405,7 @@
   function renderInteractiveQuestionCardHtml(opts = {}) {
     const cardKey = String(opts.cardKey || `qcard-${opts.sessionId || 'sess'}`);
     const sessionId = String(opts.sessionId || '').trim();
-    const provider = opts.provider === 'claude' ? 'claude' : 'antigravity';
+    const provider = S.liveProviderOf(opts.provider);
     const approvalId = String(opts.approvalId || sessionId || '').trim();
     const turnId = String(opts.turnId || '').trim();
     const stepIndex = opts.stepIndex ?? null;
@@ -1636,7 +1636,7 @@
         <div class="vs-q-card-top">
           <span class="approval-prov">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
-            <span>${provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${kindLabel}</span>
+            <span>${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} · ${kindLabel}</span>
           </span>
           ${badgeRight ? `<span class="approval-tool-badge tabular">${S.esc(badgeRight)}</span>` : ''}
         </div>
@@ -3025,7 +3025,7 @@
 
     const esc = S.esc;
     const keyAttr = `data-card-key="${esc(cardKey)}"`;
-    const provName = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+    const provName = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
     const isMultiStep = qList.length > 1;
     const isLastStep = stepIdx >= qList.length - 1;
     const kickerText = anyAnswerOnPc
@@ -4036,7 +4036,7 @@
     const cleanTid = S.cleanTargetThreadId(sessionId);
     const text = String(promptText || '').trim();
     if (!cleanTid || !text) return false;
-    const provider = provKey === 'claude' ? 'claude' : 'antigravity';
+    const provider = S.liveProviderOf(provKey);
     const activeRow = (S.appState?.rows || []).find((r) => r && r.id === cleanTid) || null;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, false);
     const prevRowSnap = activeRow
@@ -4107,7 +4107,7 @@
   }
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     const rawWorkspaces = Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : [];
     const rankedWorkspaces = S.rankByFreq(
       rawWorkspaces,
@@ -4183,7 +4183,7 @@
 
     const recentChipsHtml = recentRows
       .map((r) => {
-        const rProv = r.provider === 'claude' ? 'claude' : 'antigravity';
+        const rProv = S.liveProviderOf(r.provider);
         const rTitle = String(r.title || '').trim() || 'Untitled session';
         const isRun = Boolean(S.isSessionActivelyRunning?.(r.id));
         const dotCls = isRun
@@ -4725,7 +4725,7 @@
     const tid = meta.tid || '';
     const isNew = Boolean(meta.isNewDraft);
     const isHome = Boolean(meta.isHomeSelected);
-    const provKey = meta.provKey === 'claude' ? 'claude' : 'antigravity';
+    const provKey = S.liveProviderOf(meta.provKey);
     const iconHtml = isHome
       ? S.UI_ICONS.home
       : S.PROVIDER_ICONS[provKey] || '';
@@ -5362,9 +5362,7 @@
             : null);
     const provKey = isNewDraft
       ? newProv
-      : /*parity:composer_mode_pill*/ (threadDetail?.provider || activeRow?.provider) === 'claude'
-        ? 'claude'
-        : 'antigravity';
+      : /*parity:composer_mode_pill*/ S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
     const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
     const rawCtx = threadDetail?.contextWindow || {};
     const effectiveRowForModel =
@@ -5878,7 +5876,7 @@
       const items = [];
       const turnKey = turnCardOpen && turnCardApproval ? String(turnCardApproval.approvalId || turnCardApproval.id || '') : '';
       sessionApprovals.forEach((a, idx) => {
-        const aProv = a.provider === 'claude' ? 'claude' : 'antigravity';
+        const aProv = S.liveProviderOf(a.provider);
         const baseKey = `appr:${paneTid || ''}:${a.approvalId || a.id || idx}`;
         const isQ = isQuestionLikeApproval(a);
         if (isQ) {
@@ -5908,7 +5906,7 @@
             <div class="approval-top">
               <span class="approval-prov">
                 <span class="prov-glyph">${S.PROVIDER_ICONS[aProv]}</span>
-                <span>${aProv === 'claude' ? 'Claude Code' : 'Antigravity'} · Action Required</span>
+                <span>${/*parity:provider_ui_label*/ aProv === 'claude' ? 'Claude Code' : 'Antigravity'} · Action Required</span>
               </span>
               <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
             </div>
@@ -9218,7 +9216,7 @@
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const rawProv = String(raw.provider || '').trim();
     if (rawProv !== 'claude' && rawProv !== 'antigravity') return null;
-    const prov = rawProv === 'claude' ? 'claude' : 'antigravity';
+    const prov = S.liveProviderOf(rawProv);
     const rawModId = String(raw.modelId || '').trim();
     const modelId = rawModId && /^[A-Za-z0-9._[\]-]{1,80}$/.test(rawModId) ? rawModId : '';
     const rawCustom = String(raw.customModel || '').trim();
@@ -9934,7 +9932,7 @@
       if (!isNew && curTid && rid === curTid) continue;
       seenIds.add(rid);
 
-      const prov = r.provider === 'claude' ? 'claude' : 'antigravity';
+      const prov = S.liveProviderOf(r.provider);
       const title = String(r.title || 'Session').replace(/\s+/g, ' ').trim();
       const groupName = r.groupName || (r.group ? groupMap.get(String(r.group)) || String(r.group) : '');
       const folder = String(r.folder || r.workspaceLabel || '').trim();
@@ -9987,7 +9985,7 @@
       const safeTitle = title.replace(/\[/g, '(').replace(/\]/g, ')').slice(0, 64) || 'Session';
       const ageStr = tsMs > 0 && typeof S.timeAgo === 'function' ? S.timeAgo(tsMs) : '';
       const desc = [
-        prov === 'claude' ? 'Claude' : 'Antigravity',
+        /*parity:provider_ui_label*/ prov === 'claude' ? 'Claude' : 'Antigravity',
         isLive ? 'Live' : '',
         groupName || folder,
         ageStr
@@ -10511,7 +10509,7 @@
     const draft = getQuestionDraft(cardKey);
     const questions = Array.isArray(meta.questions) ? meta.questions : [];
     const sessId = String(meta.sessionId || S.prefs.selectedThreadId || '').trim();
-    const provider = meta.provider === 'claude' ? 'claude' : 'antigravity';
+    const provider = S.liveProviderOf(meta.provider);
     // A Claude Code dialog takes one of its own choices; it is never skipped or answered in words from here.
     const isDialogCard = isDialogQuestionList(questions);
     if (isDialogCard && (skipped || isAnswerOnPcQuestionList(questions))) {
@@ -12445,7 +12443,7 @@
           chipsFromAi = true;
         }
       } else if (typeof S.requestPromptSuggestion === 'function' && det.cleanBody.length >= 20) {
-        const provKey = (threadDetail?.provider || activeRow?.provider) === 'claude' ? 'claude' : 'antigravity';
+        const provKey = S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
         const userText = extractLastUserTurnTextForSuggestion(messages);
         const targetDeviceId = activeRow?.deviceId || '';
         S.requestPromptSuggestion({
@@ -13152,7 +13150,7 @@
             : r.open
               ? 'open'
               : 'closed';
-    const rootProv = rootRow.provider === 'claude' ? 'claude' : 'antigravity';
+    const rootProv = S.liveProviderOf(rootRow.provider);
     const rootPlanTag = rootRow.phasePlan
       ? `${rootRow.phasePlan.finished || 0}/${rootRow.phasePlan.total || 0}`
       : 'Plan';
@@ -13162,7 +13160,7 @@
     </button>`;
     const kidsHtml = kids
       .map((k) => {
-        const kProv = k.provider === 'claude' ? 'claude' : 'antigravity';
+        const kProv = S.liveProviderOf(k.provider);
         return `<button type="button" class="ctx-menu-item${!isNewDraft && activeId === k.id ? ' active' : ''}" data-family-open="${S.esc(k.id)}" data-prov="${kProv}" role="menuitem">
           <span class="ctx-menu-label"><span class="ide-dot ${statusDotCls(k)}"></span><span class="chat-family-menu-title">${S.esc(k.title || 'Linked session')}</span></span>
           <span class="meta-timestamp">${!isNewDraft && activeId === k.id ? 'Active' : ''}</span>
@@ -13487,9 +13485,7 @@
     const unitModel = resolvePhaseUnitModelSpec(plan, unitId);
     const prov = unitModel
       ? unitModel.provider
-      : /*parity:phase_plan_reminder*/ ownerRow?.provider === 'claude'
-        ? 'claude'
-        : 'antigravity';
+      : /*parity:phase_plan_reminder*/ S.liveProviderOf(ownerRow?.provider);
     planStripOpen = false;
     S.enterNewSessionMode(prov, {
       parentId: rootId,
@@ -14973,7 +14969,7 @@
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const row = rows.find((r) => r && r.id === e.threadId) || null;
     if (row || rows.length === 0 || Date.now() - e.at < GROUPING_START_GRACE_MS) {
-      const rowProv = row ? (row.provider === 'claude' ? 'claude' : 'antigravity') : '';
+      const rowProv = row ? (S.liveProviderOf(row.provider)) : '';
       return { state: 'started', threadId: e.threadId, provider: rowProv || e.provider || '' };
     }
     return null;
@@ -15063,7 +15059,7 @@
 
   function resolveGroupingModelTarget(sessModel) {
     if (!sessModel || typeof sessModel !== 'object') return null;
-    const prov = sessModel.provider === 'claude' ? 'claude' : 'antigravity';
+    const prov = S.liveProviderOf(sessModel.provider);
     const catalog = typeof S.getEffectiveModelCatalog === 'function' ? S.getEffectiveModelCatalog(prov) : [];
     const usable = (Array.isArray(catalog) ? catalog : []).filter((m) => m && !m.isOrchestrator && !m.isNeon);
     let hit = usable.find((m) => m.id === sessModel.modelId) || null;
@@ -15188,7 +15184,7 @@
     const familyTitle = shortTitle ? shortTitle(rootRow?.title || title) : '';
     const sourceTitle = (shortTitle ? shortTitle(title, { peel: false, max: 120 }) : '') || title;
     const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle, sourceId: entry.sourceId, familyTitle });
-    const srcProv = (srcRow?.provider || entry.provider) === 'claude' ? 'claude' : 'antigravity';
+    const srcProv = S.liveProviderOf((srcRow?.provider || entry.provider));
     let targetModel = entry.session.model ? resolveGroupingModelTarget(entry.session.model) : null;
     if (
       targetModel &&
@@ -15196,8 +15192,8 @@
       !S.hasSignedInProviderRemote(targetModel.provider) &&
       S.hasSignedInProviderRemote(srcProv)
     ) {
-      const needName = targetModel.provider === 'claude' ? 'Claude Code' : 'Antigravity';
-      const srcName = srcProv === 'claude' ? 'Claude Code' : 'Antigravity';
+      const needName = /*parity:provider_ui_label*/ targetModel.provider === 'claude' ? 'Claude Code' : 'Antigravity';
+      const srcName = /*parity:provider_ui_label*/ srcProv === 'claude' ? 'Claude Code' : 'Antigravity';
       S.showToast?.(`${targetModel.label} needs a signed-in ${needName} account; opened on ${srcName}`);
       targetModel = null;
     }
@@ -15911,7 +15907,7 @@
     }
     const msgs = coalesceThreadMessages(detail?.messages || []);
     const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-    const provider = (detail?.provider || row?.provider) === 'claude' ? 'claude' : 'antigravity';
+    const provider = S.liveProviderOf((detail?.provider || row?.provider));
 
     // A session paused on a usage limit: the Stop ends its wait on the PC, so THEO never resumes it (the pill goes
     // now; applyStoppedSessionOverrides keeps that wait hidden while a peer's copy catches up). Read before the stop
@@ -16966,7 +16962,7 @@
         res.mode === 'cloud'
           ? `Dispatched via THEO Cloud Relay`
           : res.mode === 'local'
-            ? `Sent to ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} (Direct Host)`
+            ? `Sent to ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} (Direct Host)`
             : `Queued in Outbox (will send when online)`
       );
     }
@@ -17770,7 +17766,7 @@
     try {
       const activeRow = (S.appState?.rows || []).find((r) => r && r.id === tid) || null;
       const threadObj = S.threadsCache[tid] || null;
-      const provKey = (threadObj?.provider || activeRow?.provider) === 'claude' ? 'claude' : 'antigravity';
+      const provKey = S.liveProviderOf((threadObj?.provider || activeRow?.provider));
       const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provKey, false);
 
       let resolvedMsgId = String(activeUserTurnEdit.messageId || '').trim();

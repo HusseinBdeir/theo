@@ -460,7 +460,7 @@
         : defaultClaudeModelId;
   }
   function syncDefaultModelPrefsIfAuto(provKey = 'antigravity') {
-    const cleanProv = provKey === 'claude' ? 'claude' : 'antigravity';
+    const cleanProv = S.liveProviderOf(provKey);
     if (prefs.modelSelectionExplicit?.[cleanProv]) return;
     const hasLive =
       /*parity:model_picker_catalog*/ cleanProv === 'claude' ? S.liveClaudeCatalog.models.length > 0 : S.liveAntigravityCatalog.models.length > 0;
@@ -499,7 +499,7 @@
       .filter(([tid, cfg]) => {
         if (!tid || tid === '__new__' || tid === '__home__' || String(tid).startsWith('draft-new-')) return false;
         if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
-        const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
+        const prov = S.liveProviderOf(cfg.provider);
         const cat = S.getEffectiveModelCatalog(prov);
         const catMatch =
           cat.find((m) => m.id === cfg.modelId) ||
@@ -517,7 +517,7 @@
       .sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
       .slice(0, 100);
     for (const [tid, cfg] of validEntries) {
-      const prov = cfg.provider === 'claude' ? 'claude' : 'antigravity';
+      const prov = S.liveProviderOf(cfg.provider);
       const customModel = typeof cfg.customModel === 'string' ? cfg.customModel.trim().slice(0, 80) : '';
       const cat = S.getEffectiveModelCatalog(prov);
       const scopedMatch =
@@ -986,6 +986,8 @@
     cachedStore.state && typeof cachedStore.state === 'object' && !Array.isArray(cachedStore.state)
       ? cachedStore.state
       : null;
+  // A saved copy may hold a row of a provider this app does not run (written by a newer app): left out at boot.
+  if (appState && Array.isArray(appState.rows)) appState.rows = appState.rows.filter((r) => S.keepsProviderRecord(r));
   let threadsCache =
     cachedStore.threads && typeof cachedStore.threads === 'object' && !Array.isArray(cachedStore.threads)
       ? cachedStore.threads
@@ -1661,7 +1663,7 @@
         : isThirdPartyQuotaHidden();
 
     for (const provKey of ['antigravity', 'claude']) {
-      const provLabel = provKey === 'claude' ? 'Claude Code' : 'Antigravity';
+      const provLabel = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : 'Antigravity';
       let provInfo = stateObj.providers?.[provKey] || null;
       if (!provInfo && /*parity:provider_quota_alerts*/ provKey === 'antigravity' && stateObj.usage) {
         provInfo = {
@@ -2563,7 +2565,7 @@
           title: `● Unread Session · ${r.title || 'Session'}`,
           body: lastTxt
             ? lastTxt.slice(0, 140)
-            : `${r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} session has unread updates (${r.folder || 'Workspace'}).`,
+            : `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : 'Antigravity'} session has unread updates (${r.folder || 'Workspace'}).`,
           tab: 'chat',
           threadId: r.id,
           provider: r.provider || 'antigravity',
@@ -3413,7 +3415,7 @@
       };
       const notifTitle = isQ
         ? `Question from THEO: ${a.title || 'Session'}`
-        : `Approval Needed · ${a.provider === 'claude' ? 'Claude Code' : 'Antigravity'}`;
+        : `Approval Needed · ${/*parity:provider_ui_label*/ a.provider === 'claude' ? 'Claude Code' : 'Antigravity'}`;
       const notifBody = isQ
         ? `${a.detail || 'THEO is waiting for your answer.'}`
         : `${a.title || 'Session'}: ${a.toolName || 'Permission'}: ${a.detail || 'Waiting for confirmation'}`;
@@ -5107,13 +5109,13 @@
               if (hideDesktop && S.isClaudeDesktopRow(r)) return false;
               return true;
             });
-            const agyCnt = preProvRows.filter((r) => (/*parity:provider_filter*/ r.provider === 'claude' ? 'claude' : 'antigravity') === 'antigravity').length;
+            const agyCnt = preProvRows.filter((r) => (/*parity:provider_filter*/ S.liveProviderOf(r.provider)) === 'antigravity').length;
             const claudeCnt = preProvRows.filter((r) => /*parity:provider_filter*/ r.provider === 'claude').length;
             let provScope = rawProvScope;
             if (/*parity:provider_filter*/ provScope === 'antigravity' && agyCnt === 0) provScope = 'all';
             if (/*parity:provider_filter*/ provScope === 'claude' && claudeCnt === 0) provScope = 'all';
             const rows = preProvRows.filter((r) => {
-              const rProv = r.provider === 'claude' ? 'claude' : 'antigravity';
+              const rProv = S.liveProviderOf(r.provider);
               return provScope === 'all' || rProv === provScope;
             });
             for (const r of rows) {
@@ -5631,7 +5633,7 @@
       if (acctSwitchBtn) {
         e.stopPropagation();
         const accountId = acctSwitchBtn.dataset.accountSwitch;
-        const provider = acctSwitchBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctSwitchBtn.dataset.accountProv);
         await S.switchAccountFromUi({ provider, accountId });
         return;
       }
@@ -5644,7 +5646,7 @@
         }
         const dir = acctMoveBtn.dataset.accountMove;
         const accountId = acctMoveBtn.dataset.accountId;
-        const provider = acctMoveBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctMoveBtn.dataset.accountProv);
         if (accountId && (dir === 'up' || dir === 'down')) {
           await S.reorderPulseQuotaCard(accountId, { direction: dir, provider });
           S.renderIdeSidebar();
@@ -5656,7 +5658,7 @@
       if (acctLabelBtn) {
         e.stopPropagation();
         const accountId = acctLabelBtn.dataset.accountLabel;
-        const provider = acctLabelBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctLabelBtn.dataset.accountProv);
         const curNick = acctLabelBtn.dataset.accountNick || '';
         const surface = acctLabelBtn.dataset.accountSurface === 'sidebar' ? 'sidebar' : 'pulse';
         S.activeInlineAcctEdit = { accountId, provider, surface, value: curNick };
@@ -5700,7 +5702,7 @@
         S.closeIdeContextMenu();
         const act = acctMenuAct.dataset.acctMenuAct;
         const accountId = acctMenuAct.dataset.accountId || '';
-        const provider = acctMenuAct.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctMenuAct.dataset.accountProv);
         if (act === 'claude-mode') {
           await setFleetClaudeModeRemote(acctMenuAct.dataset.claudeMode || '');
           return;
@@ -5718,7 +5720,7 @@
             group: curGrp
           }).catch(() => {});
           S.enterNewSessionMode(provider, { groupId: curGrp });
-          showToast(`+ Starting new ${provider === 'claude' ? 'Claude Code' : 'Antigravity'} session`);
+          showToast(`+ Starting new ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity'} session`);
         } else if (act === 'label' && accountId) {
           const curNick = acctMenuAct.dataset.accountNick || '';
           S.activeInlineAcctEdit = { accountId, provider, surface: 'sidebar', value: curNick };
@@ -5753,9 +5755,9 @@
       if (acctRemoveBtn) {
         e.stopPropagation();
         const accountId = acctRemoveBtn.dataset.accountRemove;
-        const provider = acctRemoveBtn.dataset.accountProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctRemoveBtn.dataset.accountProv);
         const email = acctRemoveBtn.dataset.accountEmail || accountId;
-        const provLabel = provider === 'claude' ? 'Claude Code' : 'Antigravity';
+        const provLabel = /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity';
         const provList = appState?.providers?.[provider]?.accounts;
         const signedInCount = Array.isArray(provList)
           ? provList.filter(S.isSignedInQuotaCard).length
@@ -5792,7 +5794,7 @@
             : $('ide-add-tray-label');
         S.addAccountTrayState.label = String(inpEl?.value || S.addAccountTrayState.label || '');
         S.addAccountTrayState.provider =
-          addTrayProvTab.dataset.addTrayProv === 'claude' ? 'claude' : 'antigravity';
+          S.liveProviderOf(addTrayProvTab.dataset.addTrayProv);
         const hostBox =
           S.addAccountTrayState.surface === 'modal' ? $('acct-signin-body') : $('ide-add-account-tray');
         if (hostBox) {
@@ -5896,7 +5898,7 @@
             S.renderAccountSignInModal();
           } else if (host && pl) {
             S.acctSignIn = {
-              provider: pl.provider === 'claude' ? 'claude' : 'antigravity',
+              provider: S.liveProviderOf(pl.provider),
               label: String(pl.label || ''),
               hostId: host.id,
               hostName: host.name || 'the PC',
@@ -7197,7 +7199,7 @@
       if (acctForm) {
         e.preventDefault();
         const accountId = acctForm.dataset.acctLabelForm || '';
-        const provider = acctForm.dataset.acctProv === 'claude' ? 'claude' : 'antigravity';
+        const provider = S.liveProviderOf(acctForm.dataset.acctProv);
         const inp = acctForm.querySelector('.ide-acct-inline-edit');
         const cleanLabel = String(inp?.value || '').trim();
         S.activeInlineAcctEdit = null;
@@ -7698,7 +7700,7 @@
         showToast(
           S.describeVsCodeOpenReply(
             newTabRes,
-            `Opened new blank ${prov === 'claude' ? 'Claude Code' : 'Antigravity'} tab in VS Code`
+            `Opened new blank ${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : 'Antigravity'} tab in VS Code`
           )
         );
         return;
@@ -8859,6 +8861,8 @@
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
+          // Check #114: the real command door and the provider reader.
+          dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),

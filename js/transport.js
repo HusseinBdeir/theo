@@ -880,7 +880,7 @@
                 .slice(0, 6)
                 .map((it) => ({
                   key: clip(it.key, 64),
-                  provider: it.provider === 'claude' ? 'claude' : 'antigravity',
+                  provider: S.liveProviderOf(it.provider),
                   kind: it.kind === 'review' ? 'review' : 'gap',
                   date: clip(it.date, 16),
                   days: Math.trunc(Number(it.days || 0) || 0),
@@ -1511,8 +1511,10 @@
     };
     const marks = { ...prev };
 
+    // The row door: a session of a provider this app does not run (a PC on a newer build may list one) is left out
+    // here, so nothing after it can draw or send to it as an Antigravity session.
     const normalizedRows = (Array.isArray(snap.rows) ? snap.rows : [])
-      .filter((r) => r && r.id)
+      .filter((r) => r && r.id && S.keepsProviderRecord(r))
       .map((r) => {
         const owner = inferFrontendRowDeviceId(r, devId, devName);
         return {
@@ -2797,7 +2799,7 @@
   function handleStreamDelta(rawDelta) {
     const delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
     if (!delta || typeof delta !== 'object') return;
-    const prov = delta.provider === 'claude' ? 'claude' : 'antigravity';
+    const prov = S.liveProviderOf(delta.provider);
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
 
@@ -5207,7 +5209,11 @@
     for (const [sid, thread] of Object.entries(S.threadsCache || {})) {
       if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) continue;
       const row = rowsById.get(sid);
-      const prov = thread.provider === 'claude' || row?.provider === 'claude' ? 'claude' : 'antigravity';
+      const prov =
+        /*parity:session_content_search*/ thread.provider === 'claude' || row?.provider === 'claude'
+          ? 'claude'
+          : S.liveProviderOf(thread.provider || row?.provider);
+      if (!prov) continue;
       if (provider !== 'all' && prov !== provider) continue;
       const devId = row?.deviceId || thread.deviceId || '';
       if (deviceId && deviceId !== 'all' && devId && devId !== deviceId) continue;
@@ -5305,7 +5311,10 @@
       const row = rowsById.get(item.sessionId);
       const merged = {
         ...item,
-        provider: item.provider === 'claude' || row?.provider === 'claude' ? 'claude' : 'antigravity',
+        provider:
+          /*parity:session_content_search*/ item.provider === 'claude' || row?.provider === 'claude'
+            ? 'claude'
+            : S.liveProviderOf(item.provider || row?.provider),
         title: row?.title || item.title || item.fallbackTitle || item.sessionId.slice(0, 8),
         folder: row?.folder || item.folder || '',
         branch: row?.branch || item.branch || '',
@@ -5840,7 +5849,7 @@
   async function requestPromptSuggestion(params = {}) {
     const threadId = String(params.threadId || '').trim();
     const turnKey = String(params.turnKey || '').trim();
-    const provider = params.provider === 'claude' ? 'claude' : 'antigravity';
+    const provider = S.liveProviderOf(params.provider);
     const cacheKey = `${threadId}::${turnKey}`;
     if (!threadId || !turnKey) return null;
 
@@ -6299,7 +6308,30 @@
     return out;
   }
 
+  // The refusal for a command that names a provider this app does not run (Codex until its phases land, or a name
+  // THEO does not know), else null. None, or the list filter 'all', names no provider. The shape is the PC's own
+  // "do not retry" answer, so the command is neither sent, queued nor put in the outbox.
+  function commandProviderRefusal(cmdObj) {
+    const raw = cmdObj ? cmdObj.provider : '';
+    if (raw === 'all' || S.isDoorProvider(raw)) return null;
+    // Another spelling of a provider this app runs ('Claude', 'agy') is refused as unknown: the PC compares with the
+    // exact words.
+    const name = S.knownProvider(raw);
+    const known = name && !S.LIVE_PROVIDERS.includes(name) ? name : '';
+    return {
+      ok: false,
+      noRetry: true,
+      blocked: known ? 'provider-not-live' : 'provider-unknown',
+      provider: known,
+      error: known
+        ? `${known.charAt(0).toUpperCase()}${known.slice(1)} is not set up in THEO yet.`
+        : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
+    };
+  }
+
   async function dispatchRemoteCommand(cmdObj) {
+    const providerRefused = commandProviderRefusal(cmdObj);
+    if (providerRefused) return providerRefused;
     refreshCloudConfig();
     const targetThreadId =
       cleanTargetThreadId(cmdObj?.threadId) ||
@@ -8425,7 +8457,7 @@
   }
 
   function accountSignInProviderName(provider) {
-    return provider === 'claude' ? 'Claude Code' : 'Antigravity';
+    return /*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : 'Antigravity';
   }
 
   async function sendAccountSignInStep(subAction, extra = {}) {
@@ -8461,7 +8493,7 @@
   async function startAccountSignIn(provider, label, host) {
     stopAccountSignInPolling();
     acctSignIn = {
-      provider: provider === 'claude' ? 'claude' : 'antigravity',
+      provider: S.liveProviderOf(provider),
       label: String(label || ''),
       hostId: host.id,
       hostName: host.name || 'the PC',
@@ -8650,7 +8682,7 @@
     if (pending.needsCode) {
       const keptCode = String(S.$('acct-signin-code')?.value || '');
       const checking = Boolean(pending.codeSubmitted || s.codeSending);
-      const pageName = s.provider === 'claude' ? 'Anthropic' : 'Google';
+      const pageName = /*parity:provider_ui_label*/ s.provider === 'claude' ? 'Anthropic' : 'Google';
       // Claude's sign-in command also finishes by itself when its page is opened on that PC; Google's code page
       // only shows the code, so Antigravity offers its link to copy (another browser, another profile) instead.
       const finishesOnPc = /*parity:account_signin_from_phone*/ s.provider === 'claude';
