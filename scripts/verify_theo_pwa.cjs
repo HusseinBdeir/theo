@@ -5826,14 +5826,19 @@ async function main() {
     // Switching active 1M Claude session -> Claude Sonnet 4.6 must immediately update denominator 1M -> 200k
     const chatBeforeSwitch = await probeChatContext('sess-ctx-claude1m-switch');
     assert.strictEqual(chatBeforeSwitch.ctxPill, '150k / 1M · 15%');
+    // The picker offers only the newest Sonnet (#119), so the 200k model is set as the picker's own click sets it.
     const chatAfterSwitch = await evalJs(`(() => {
       document.getElementById('composer-model-btn')?.click();
-      document.querySelector('#model-picker-body [data-select-model-combo="claude-sonnet-4-6:high"]')?.click();
+      const olderOffered = Boolean(document.querySelector('#model-picker-body [data-select-model-combo="claude-sonnet-4-6:high"]'));
+      document.getElementById('btn-close-model-picker')?.click();
+      window.__theoTestWs.getModelRecommenderApi().setSessionModelConfig({ modelId: 'claude-sonnet-4-6', effort: 'high', provider: 'claude' });
       return {
+        olderOffered,
         modelPill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
         ctxPill: document.getElementById('ctx-pill-label')?.textContent?.trim() || ''
       };
     })()`);
+    assert.strictEqual(chatAfterSwitch.olderOffered, false, 'the picker offers Sonnet 5.5, never the older Sonnet 4.6');
     assert.strictEqual(chatAfterSwitch.modelPill, 'Claude Sonnet 4.6 (High)');
     assert.strictEqual(chatAfterSwitch.ctxPill, '150k / 200k · 75%');
     console.log('[PASS] Adversarial #19: v72 840k Claude-on-Antigravity, >256k Gemini soft-overrun telemetry, Orchestrator/Carbon/Hydrogen labels, 256k->840k upgrade, model switch recompute & NaN guard verified');
