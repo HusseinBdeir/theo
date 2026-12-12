@@ -9437,7 +9437,7 @@
     );
     if (!hasText) return '';
     const prov = S.prefs?.newDraftTabProv;
-    return /*parity:open_session_and_draft*/ prov === 'claude' || prov === 'antigravity' ? prov : '';
+    return /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' || prov === 'antigravity' ? prov : '';
   }
 
   function getSavedNewDraftLinkMeta() {
@@ -9470,7 +9470,7 @@
         prevEntry &&
           (String(prevEntry.text || '').trim() || (prevEntry.atts && prevEntry.atts.length) || (prevEntry.refs && prevEntry.refs.length))
       );
-      if (!prevHadText && S.prefs.newDraftTabProv !== /*parity:open_session_and_draft*/ 'antigravity') {
+      if (!prevHadText && /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs.newDraftTabProv !== 'antigravity') {
         S.prefs.newDraftTabProv = 'antigravity';
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       }
@@ -16355,7 +16355,7 @@
       const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
       if (
         homeDraftProv &&
-        (/*parity:open_session_and_draft*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
+        (/*parity:open_session_and_draft*/ /*codex:none*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
       ) {
         S.enterNewSessionMode?.(homeDraftProv, { inPlace: true, preserveOpusRoute: true });
       }
