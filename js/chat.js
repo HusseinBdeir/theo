@@ -14779,9 +14779,11 @@
   // The send failed, the run failed before it had an id, or the owner stopped it: nothing was started.
   function forgetGroupingDraftStart(draftId) {
     const held = loadGroupingHeld();
+    const h = held.get(String(draftId || ''));
     if (held.delete(String(draftId || ''))) {
       saveGroupingHeld();
       refreshGroupingBars();
+      noteTierYesStartsChanged((h?.keys || []).map((k) => k.key));
     }
   }
 
@@ -14803,6 +14805,7 @@
     }
     saveGroupingStarts();
     refreshGroupingBars();
+    noteTierYesStartsChanged(keys.map((s) => s.key));
     if (toSync) syncGroupingStarts(true);
     return true;
   }
@@ -14852,6 +14855,7 @@
         held.delete(did);
         changed = true;
         if (rid) recordGroupingStarts(h.keys, rid, h.keys[0]?.provider || '');
+        else noteTierYesStartsChanged(h.keys.map((k) => k.key));
       }
     }
     if (changed) {
@@ -14871,6 +14875,7 @@
     if (!items) return false;
     const map = loadGroupingStarts();
     let changed = false;
+    const newKeys = [];
     for (const [k, raw] of Object.entries(items)) {
       if (!GROUPING_START_KEY_RE.test(k)) continue;
       const e = cleanGroupingStart(raw);
@@ -14879,6 +14884,7 @@
       if (!cur || e.at > cur.at || (e.at === cur.at && e.threadId > cur.threadId)) {
         map.set(k, e);
         changed = true;
+        newKeys.push(k);
       } else if (cur.unsent && cur.threadId === e.threadId && cur.at === e.at) {
         delete cur.unsent;
         changed = true;
@@ -14887,6 +14893,7 @@
     if (changed) {
       saveGroupingStarts();
       refreshGroupingBars();
+      noteTierYesStartsChanged(newKeys);
     }
     return changed;
   }
@@ -14962,6 +14969,48 @@
       return { state: 'started', threadId: e.threadId, provider: rowProv || e.provider || '' };
     }
     return null;
+  }
+
+  // "Yes sent" on the release tiers card (js/views.js, owner 2026-12-12 "#2"): a tier's Say yes request is a start like
+  // a grouping button's. The tap notes the request's first line (noteGroupingPendingFill, no ideas); the new-session
+  // send that carries it binds it to its real session the same certain way; THEO Store `grouping_starts` carries it to
+  // every device. Keyed `isabi-tier-yes:<tier>|<hash of the setting that yes writes>`. A recorded yes counts for 3 days,
+  // so a session that stopped short never holds the tier's Say yes for good.
+  const TIER_YES_START_PREFIX = 'isabi-tier-yes:';
+  const TIER_YES_START_MAX_MS = 3 * 86400000;
+  let tierYesRenderTimer = null;
+
+  function tierYesStartKey(tierKey, setting) {
+    const k = String(tierKey || '');
+    if (!/^[a-z][a-z0-9_-]{0,23}$/.test(k)) return '';
+    return `${TIER_YES_START_PREFIX}${k}|${groupingHash64(`isabi-tier-yes-v1\u0001${k}\u0001${String(setting || '')}`)}`;
+  }
+
+  function noteTierYesPending(startKey, text) {
+    const k = String(startKey || '');
+    if (!k.startsWith(TIER_YES_START_PREFIX) || !GROUPING_START_KEY_RE.test(k)) return false;
+    noteGroupingPendingFill(k, text, [], '');
+    return true;
+  }
+
+  // What a tier's yes started (groupingStartFor), or null once its recorded session is past 3 days.
+  function tierYesStartFor(startKey) {
+    const k = String(startKey || '');
+    if (!k.startsWith(TIER_YES_START_PREFIX)) return null;
+    const s = groupingStartFor(k);
+    if (!s || s.state !== 'started') return s;
+    const e = loadGroupingStarts().get(k);
+    if (e && e.threadId === s.threadId && Date.now() - e.at > TIER_YES_START_MAX_MS) return null;
+    return s;
+  }
+
+  // A yes recorded, learned from the store or dropped redraws the tiers card and popover (once per turn).
+  function noteTierYesStartsChanged(keys) {
+    if (tierYesRenderTimer || !(Array.isArray(keys) ? keys : []).some((k) => String(k || '').startsWith(TIER_YES_START_PREFIX))) return;
+    tierYesRenderTimer = setTimeout(() => {
+      tierYesRenderTimer = null;
+      S.renderAll?.();
+    }, 0);
   }
 
   // Grouping bars on screen follow a start the moment it is known, patched in place (a press on the button waits).
@@ -18962,6 +19011,9 @@
     forgetGroupingDraftStart,
     resolveGroupingHeldStarts,
     noteGroupingSendFlushed,
+    tierYesStartKey,
+    noteTierYesPending,
+    tierYesStartFor,
     triggerActiveSessionCompact,
     unwrapSingleCodeCopyText,
     updateComposerActionButton,

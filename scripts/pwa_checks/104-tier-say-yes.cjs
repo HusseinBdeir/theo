@@ -6,9 +6,10 @@ const path = require('path');
 // Adversarial #104: "Say yes" on the release tiers card and the tier-ready push (owner 2026-12-11, "#3"). A ready
 // tier the card offers for the owner's yes (the report names a setting that holds it, no other PC's miss in it, not
 // live) carries a Say yes button; a tap, or a tap on that tier's ready push (tag isabi-tier-ready-<tier>), opens a
-// new session with the switch request filled in and sends nothing. The request pins the tier's own setting (live
-// tiers kept), today's date, and a report re-run with ISABI_TIERS unset that must read the tier ready and the same
-// tiers live. A later tap replaces an unedited request this tab wrote with today's words (one copy) and brings it to
+// new session with the switch request filled in and sends nothing. Since 2026-12-12 the request is one isabi command,
+// `tier_shadow_report.py --switch <tier> --live <the tiers live now>` (it counts again with ISABI_TIERS unset, needs the
+// tier ready and the same tiers live, and dates both pins itself), then the tier checks and the tools lane; a live tier
+// stays named in --live. A later tap replaces an unedited request this tab wrote with today's words (one copy) and brings it to
 // the front from Pulse; an edited one is brought to the front as it is. Any other new-session draft (the owner's text,
 // another tier's request, a linked Antigravity draft with its own model) is left exactly as it is, with a toast
 // (red-team 2026-12-11, rounds 1 to 3). The service worker posts one push tap up to 4 times: one draft, no jump back
@@ -56,15 +57,14 @@ module.exports = {
         ...(tiers ? { tiers } : {})
       }
     });
-    const request104 = (name, setting, shadow, day, live = 'none') => [
+    const request104 = (name, key, shadow, liveKeys = 'none', liveNames = 'none') => [
       `Yes: switch the ${name} release tier on.`,
       '',
-      `The ISABI release card reads it ready for my yes: 16 full runs that shipped, ${shadow} ${name} batches in shadow, 0 misses.`,
+      `The ISABI release card reads it ready for my yes: 16 full runs that shipped, ${shadow} ${name} batches in shadow, 0 misses. Live now: ${liveNames}.`,
       '',
-      `1. In isabi, with ISABI_TIERS unset, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on and its "Live by this checkout's setting" reads ${live}; if either differs, stop and tell me why.`,
-      `2. In one change, set \`TIERS_DEFAULT = "${setting}"\` in \`build/release_scope.py\` and \`OWNER_TIERS_DEFAULT = "${setting}"\` in \`build/verify_release_tiers.py\`, with my yes dated ${day} beside the pin.`,
-      '3. If `OWNER_PHONE_DRILL` is still empty, ask me whether the drill push reached my phone before you fill it in.',
-      '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
+      `1. In isabi, on a fresh branch from main, run \`python build/tier_shadow_report.py --switch ${key} --live ${liveKeys}\`. It counts again with ISABI_TIERS unset and writes both pins, dated, only if ${name} still reads ready and the same tiers are live. If it refuses, stop and tell me why.`,
+      '2. If it asks about the phone drill, ask me whether the drill push reached my phone, then run it again with `--drill-word "<my answer>"`. Never answer that for me.',
+      '3. Run `python build/verify_release_tiers.py`, commit both files in one change, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
     ].join('\n');
     const toastSeen104 = (text) => `[...document.querySelectorAll('#toast-stack .toast')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`;
     const clearToasts104 = () => evalJs(`(() => { document.querySelectorAll('#toast-stack .toast').forEach((t) => t.remove()); return true; })()`);
@@ -124,8 +124,7 @@ module.exports = {
       srv.mockRequestLog = (p) => apiHits104.push(p);
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await boot104();
-      const day104 = await evalJs(`(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
-      const cosmetic104 = request104('Cosmetic', 'cosmetic', 10, day104);
+      const cosmetic104 = request104('Cosmetic', 'cosmetic', 10);
 
       // 1. The ready tier's row carries one Say yes inside the popover; the rows short of the bar carry none.
       await waitCond104(`!document.getElementById('ide-status-release')?.hidden`, 'release item for the ready tier');
@@ -176,7 +175,7 @@ module.exports = {
       await waitCond104(`(document.getElementById('ide-sidebar-release')?.textContent || '').includes('11 in shadow')`, 'counts moved');
       await clickYes104('cosmetic');
       await waitCond104(`(document.getElementById('composer-input')?.value || '').includes('11 Cosmetic batches')`, 'request renewed');
-      assert.strictEqual(await box104(), request104('Cosmetic', 'cosmetic', 11, day104), '#104 a tap after the counts move replaces the request, one copy');
+      assert.strictEqual(await box104(), request104('Cosmetic', 'cosmetic', 11), '#104 a tap after the counts move replaces the request, one copy');
       await sync104(state104(tiers104()));
       // Red-team round 2: a tap from Pulse with the request still open brings the chat to the front.
       await evalJs(`(() => { window.__theoTestWs.applyNotificationNav({ tab: 'pulse', clicked: true }); return true; })()`);
@@ -187,7 +186,7 @@ module.exports = {
       await waitCond104(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab === 'chat' && (document.getElementById('composer-input')?.value || '') === ${JSON.stringify(cosmetic104)}`, 'a tap from Pulse shows the request');
       assert.strictEqual((await prefs104()).selectedThreadId, '__new__', '#104 the same draft, now in front');
       // An edited request is the owner's text: kept through a tap and a push tap, with a toast.
-      const edited104 = cosmetic104.replace('before you fill it in.', 'before you fill it in. The drill reached my phone on 12-10.');
+      const edited104 = cosmetic104.replace('Never answer that for me.', 'Never answer that for me. The drill reached my phone on 12-10.');
       await typeNew104(edited104);
       await clearToasts104();
       await clickYes104('cosmetic');
@@ -371,7 +370,7 @@ module.exports = {
       await openPop104();
       await evalJs(`(() => { document.querySelector('#ide-sidebar-release [data-tier-yes="local"]').click(); return true; })()`);
       await waitCond104(`(document.getElementById('composer-input')?.value || '').startsWith('Yes: switch the One industry')`, 'live tier kept in the setting');
-      assert.strictEqual(await box104(), request104('One industry "x" <img src=x onerror="window.__xss104=1">', 'cosmetic,local', 10, day104, 'Cosmetic'), '#104 the live tier stays on in the setting, and the re-run must read it live');
+      assert.strictEqual(await box104(), request104('One industry "x" <img src=x onerror="window.__xss104=1">', 'local', 10, 'cosmetic', 'Cosmetic'), '#104 the live tier is named in --live, so the switch keeps it on and refuses if it changed');
       await typeNew104('');
 
       // 8. A stale button (the card moved on before the tap) only says so: no draft.
@@ -444,7 +443,7 @@ module.exports = {
         fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'tier-say-yes-phone-draft.png'), Buffer.from(shot.data, 'base64'));
       }
       assert.ok(!apiHits104.some((p) => p === '/api/send'), `#104 nothing sent at all: ${JSON.stringify(apiHits104)}`);
-      console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (report re-run with ISABI_TIERS unset, ready and the same tiers live), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it, a tap from Pulse brings it to the front; the owner\'s draft, an edited request (brought to the front as it is), another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view and never on a tap another window took; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
+      console.log('[PASS] Adversarial #104: Say yes on a ready tier (one button on its row, inside the popover and the phone card; a tap opens a new Claude Code session with the switch request filled in word for word (one command, tier_shadow_report.py --switch with the tiers live named), saved as a draft, nothing sent; a second tap adds nothing, a tap after the counts move renews it, a tap from Pulse brings it to the front; the owner\'s draft, an edited request (brought to the front as it is), another tier\'s request and a linked Antigravity draft with its own model are left untouched with a toast; a push tap is the same yes, one draft from four posts, no jump back, the same item again after 5 s acts, a hidden window acts only once in view and never on a tap another window took; an unclicked push fills nothing; a tier not offered opens the card and a fresh offer within 15 s opens the draft unless the owner moved on or pressed a key; no yes while the drill is owed, for a tier the setting does not name, a tier another PC\'s miss holds back or a live tier; a live tier stays on in the setting; a stale button says so; names as text)');
     } finally {
       srv.mockStatePayload = prevState104;
       srv.mockRequestLog = null;
@@ -455,6 +454,11 @@ module.exports = {
         localStorage.removeItem('theo_remote_cache_v3');
         localStorage.removeItem('theo_composer_drafts_v1');
         localStorage.removeItem('theo_tier_yes_tap_taken_v1');
+        // Each Say yes noted its request's first line for the send that carries it (js/chat.js noteTierYesPending).
+        try {
+          const pend = JSON.parse(localStorage.getItem('theo_grouping_pending_v1') || '[]');
+          if (Array.isArray(pend)) localStorage.setItem('theo_grouping_pending_v1', JSON.stringify(pend.filter((p) => !String(p?.key || '').startsWith('isabi-tier-yes:'))));
+        } catch {}
         return true;
       })()`).catch(() => {});
     }

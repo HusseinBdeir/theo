@@ -942,25 +942,26 @@
   // stops unless the tier still reads ready AND exactly those tiers read live (red-team 2026-12-11: a second yes sent
   // before the first shipped, or a tier live only in one PC's environment, would otherwise switch a tier back off). A
   // draft opened from an older state therefore cannot switch anything on by itself.
+  // Since 2026-12-12 ("#1") the request is one isabi command, `tier_shadow_report.py --switch <tier> --live <tiers>`:
+  // it does that count itself, writes both pins dated, refuses to fill OWNER_PHONE_DRILL without the owner's own words,
+  // and never ships; the session then runs the tier checks and the tools lane.
   const TIER_YES_KEY_RE = /^[a-z][a-z0-9_-]{0,23}$/;   // theo-hub unsaved-work.js RELEASE_TIER_KEY_RE
   const TIER_READY_PUSH_TAG_RE = /^isabi-tier-ready-([a-z][a-z0-9_-]{0,23})$/;   // unsaved-work.js buildTierReadyPushPlans
   const TIER_YES_PUSH_WAIT_MS = 15000;
-  // The request's own shape (buildTierYesPrompt), so the new-session box can tell one of these from the owner's text.
-  const TIER_YES_REQUEST_RE = /^Yes: switch the ([^\n]{1,64}) release tier on\.\n\nThe ISABI release card reads it ready for my yes: [^\n]*\n\n1\. In isabi, [^\n]*\n2\. In one change, [^\n]*\n3\. [^\n]*\n4\. [^\n]*$/;
+  // The request's own shape (buildTierYesPrompt; a draft saved under v155.51.0's four steps still reads as one), so the
+  // new-session box can tell one of these from the owner's text.
+  const TIER_YES_REQUEST_RE = /^Yes: switch the ([^\n]{1,64}) release tier on\.\n\nThe ISABI release card reads it ready for my yes: [^\n]*\n\n1\. In isabi, [^\n]*\n2\. [^\n]*\n3\. [^\n]*(?:\n4\. [^\n]*)?$/;
 
-  function buildTierYesPrompt(offer, nowMs = Date.now()) {
-    const d = new Date(nowMs);
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function buildTierYesPrompt(offer) {
     const name = offer.name;
     return [
       `Yes: switch the ${name} release tier on.`,
       '',
-      `The ISABI release card reads it ready for my yes: ${offer.evidence} full runs that shipped, ${offer.shadow} ${name} batches in shadow, 0 misses.`,
+      `The ISABI release card reads it ready for my yes: ${offer.evidence} full runs that shipped, ${offer.shadow} ${name} batches in shadow, 0 misses. Live now: ${offer.liveNames || 'none'}.`,
       '',
-      `1. In isabi, with ISABI_TIERS unset, run \`python build/tier_shadow_report.py\` first. Go on only if it still reads ${name} ready to switch on and its "Live by this checkout's setting" reads ${offer.liveNames || 'none'}; if either differs, stop and tell me why.`,
-      `2. In one change, set \`TIERS_DEFAULT = "${offer.setting}"\` in \`build/release_scope.py\` and \`OWNER_TIERS_DEFAULT = "${offer.setting}"\` in \`build/verify_release_tiers.py\`, with my yes dated ${day} beside the pin.`,
-      '3. If `OWNER_PHONE_DRILL` is still empty, ask me whether the drill push reached my phone before you fill it in.',
-      '4. Run `python build/verify_release_tiers.py`, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
+      `1. In isabi, on a fresh branch from main, run \`python build/tier_shadow_report.py --switch ${offer.key} --live ${offer.liveKeys || 'none'}\`. It counts again with ISABI_TIERS unset and writes both pins, dated, only if ${name} still reads ready and the same tiers are live. If it refuses, stop and tell me why.`,
+      '2. If it asks about the phone drill, ask me whether the drill push reached my phone, then run it again with `--drill-word "<my answer>"`. Never answer that for me.',
+      '3. Run `python build/verify_release_tiers.py`, commit both files in one change, then ship it through the tools lane. If `TIERS_DEFAULT` changes on main before it ships, stop and ask me.'
     ].join('\n');
   }
 
@@ -1086,14 +1087,50 @@
     // The tiers the report's setting switches on (it names every tier ready and every tier live), and the Say yes
     // offers: one per ready tier, each with the setting that tier's yes writes (the live tiers kept, report order).
     const switchKeys = new Set(t.switchSetting && !t.waitsForDrill ? String(t.switchSetting).split(/[\s,;+|]+/).filter(Boolean) : []);
+    // The setting a tier's yes writes: the tiers live now plus that one (report order).
+    const settingFor = (x) => tiers.filter((y) => (y.live || y.key === x.key) && TIER_YES_KEY_RE.test(y.key)).map((y) => y.key).join(',');
+    // "Yes sent" (owner 2026-12-12, "#2"): once a tier's yes request was sent as a new session, on this device or any
+    // other (js/chat.js tierYesStartFor, THEO Store `grouping_starts`), every row of that tier until it reads live
+    // carries "Yes sent", which opens that session, instead of a second Say yes. Keyed by the setting the yes writes, so
+    // a yes given while other tiers were live no longer counts once they change. { state: 'started', threadId,
+    // provider } or { state: 'sent' } (queued for a PC, its session not known yet), or null.
+    const yesSentOf = (x) => {
+      if (x.live || !TIER_YES_KEY_RE.test(x.key) || typeof S.tierYesStartFor !== 'function') return null;
+      const k = S.tierYesStartKey?.(x.key, settingFor(x)) || '';
+      const s = k ? S.tierYesStartFor(k) : null;
+      return s && (s.state === 'sent' || (s.state === 'started' && s.threadId)) ? s : null;
+    };
+    const yesSent = [];
+    const sentOf = new Map();
+    for (const x of tiers) {
+      const s = yesSentOf(x);
+      if (!s) continue;
+      sentOf.set(x.key, s);
+      yesSent.push({ key: x.key, name: String(x.name || x.key), start: s });
+    }
     const yes = [];
     const yesOffer = (x) => {
       if (!TIER_YES_KEY_RE.test(x.key) || !switchKeys.has(x.key)) return null;
-      const setting = tiers.filter((y) => (y.live || y.key === x.key) && TIER_YES_KEY_RE.test(y.key)).map((y) => y.key).join(',');
-      const liveNames = tiers.filter((y) => y.live && TIER_YES_KEY_RE.test(y.key)).map((y) => String(y.name || y.key)).join(', ');
-      const offer = { key: x.key, name: String(x.name || x.key), setting, liveNames, evidence, shadow: Number(x.shadow) || 0 };
+      const live = tiers.filter((y) => y.live && TIER_YES_KEY_RE.test(y.key));
+      const offer = {
+        key: x.key,
+        name: String(x.name || x.key),
+        setting: settingFor(x),
+        liveNames: live.map((y) => String(y.name || y.key)).join(', '),
+        liveKeys: live.map((y) => y.key).join(','),
+        evidence,
+        shadow: Number(x.shadow) || 0
+      };
       yes.push(offer);
       return offer;
+    };
+    const yesSentButton = (x) => {
+      const s = sentOf.get(x.key);
+      if (!s) return '';
+      const nm = String(x.name || x.key);
+      return s.state === 'started'
+        ? `<button type="button" class="ide-link-pill ide-rl-retry-btn ide-rl-yes-btn is-sent" data-tier-yes-sent="${S.esc(x.key)}" data-ide-open-session="${S.esc(s.threadId)}" data-session-prov="${S.esc(s.provider || '')}" data-micro-tip="${S.esc(`Your yes for ${nm} is sent. Opens that session.`)}">Yes sent</button>`
+        : `<button type="button" class="ide-link-pill ide-rl-retry-btn ide-rl-yes-btn is-sent" data-tier-yes-sent="${S.esc(x.key)}" aria-disabled="true" data-micro-tip="${S.esc(`Your yes for ${nm} is sent and waits for a PC to start its session.`)}">Yes sent</button>`;
     };
     const yesButton = (offer) =>
       offer
@@ -1119,7 +1156,9 @@
           slash(lb, liveExit)
         );
       } else if (x.ready && !other) {
-        row('is-live', 'Ready', x.name, `${base} · ${t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '', '', yesButton(yesOffer(x)));
+        const offer = yesOffer(x);
+        const sentBtn = yesSentButton(x);
+        row('is-live', 'Ready', x.name, `${base} · ${sentBtn ? 'yes sent' : t.waitsForDrill ? 'phone drill first' : 'ready for your yes'}`, '', '', sentBtn || yesButton(offer));
       } else if (x.ready) {
         row(
           'is-left',
@@ -1127,7 +1166,8 @@
           x.name,
           `${base} · held back`,
           '',
-          `Ready on ${pcName ? `${pcName}'s` : 'its'} log, but ${elsewhereWords(x.key)}: a check this tier would skip failed there.`
+          `Ready on ${pcName ? `${pcName}'s` : 'its'} log, but ${elsewhereWords(x.key)}: a check this tier would skip failed there.`,
+          yesSentButton(x)
         );
       } else if (heldKeys.has(x.key) && !other) {
         row(
@@ -1136,10 +1176,11 @@
           x.name,
           `${base} · waits for every PC's count`,
           '',
-          'Ready on the rows read, but the count is not one every PC is in yet (Fleet count below says why). It reads ready again by itself once it is.'
+          'Ready on the rows read, but the count is not one every PC is in yet (Fleet count below says why). It reads ready again by itself once it is.',
+          yesSentButton(x)
         );
       } else {
-        row(misses || other ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '');
+        row(misses || other ? 'is-left' : shadow > 0 ? 'is-next' : '', slash(shadow, bar.tierBatches), x.name, base, '', '', yesSentButton(x));
       }
     }
     // Why the count is not one every PC is in: isabi's own reason (tier_shadow_report.py fleet.held), or the host's
@@ -1244,8 +1285,10 @@
         `<div class="ide-rl-caption is-alert"><span>${S.esc(`${names(heldBack)} held back by a miss on another PC`)}</span></div>`
       );
     } else if (t.switchSetting && readyClean.length) {
+      const yesOpen = readyClean.filter((x) => !sentOf.has(x.key));
+      const words = yesOpen.length ? `On your yes: ${names(yesOpen)} goes on` : `Yes sent: ${names(readyClean)} goes on once it ships`;
       parts.push(
-        `<div class="ide-rl-caption is-ready" data-micro-tip="${S.esc(`release_scope.py TIERS_DEFAULT = "${t.switchSetting}"`)}"><span>${S.esc(`On your yes: ${names(readyClean)} goes on`)}</span></div>`
+        `<div class="ide-rl-caption is-ready" data-micro-tip="${S.esc(`release_scope.py TIERS_DEFAULT = "${t.switchSetting}"`)}"><span>${S.esc(words)}</span></div>`
       );
     } else if (t.waitsForDrill && readyClean.length) {
       parts.push('<div class="ide-rl-caption"><span>Ready on the evidence. The phone drill comes first.</span></div>');
@@ -1263,7 +1306,10 @@
       `<div class="ide-rl-caption"><span>${S.esc(`${plural(shared, 'Shared core batch', 'Shared core batches')}${pcName ? ` · ${pcName}'s log` : ''}`)}</span><span class="tabular">${S.esc(asOf ? `log ${S.timeAgo(asOf)}` : 'no batch yet')}</span></div>`
     );
     const subParts = [];
-    if (readyClean.length) subParts.push(`${names(readyClean)} ready`);
+    const readyOpen = readyClean.filter((x) => !sentOf.has(x.key));
+    const readySent = readyClean.filter((x) => sentOf.has(x.key));
+    if (readyOpen.length) subParts.push(`${names(readyOpen)} ready`);
+    if (readySent.length) subParts.push(`${names(readySent)} yes sent`);
     if (heldBack.length) subParts.push(`${names(heldBack)} held back`);
     if (heldFleet.length) subParts.push(`${names(heldFleet)} waits for every PC`);
     if (live.length) subParts.push(`${names(live)} live`);
@@ -1280,7 +1326,8 @@
       news: readyClean.length + heldFleet.length + recentMisses + (drillFailed ? 1 : 0) + drillFailedOn.length,
       readyCount: readyClean.length,
       yes,
-      drillTargets
+      drillTargets,
+      yesSent
     };
   }
 
@@ -1341,16 +1388,48 @@
     } catch {}
   }
 
+  // A tier whose yes is sent already (here or on another device): its session opens, with a toast saying so ('opened');
+  // one still queued for a PC only says so ('sent'). Never a second yes.
+  function openTierYesSent(sent) {
+    if (sent.start.state !== 'started' || !sent.start.threadId) {
+      S.showToast?.(`Your yes for ${sent.name} is sent and waits for a PC to start its session.`);
+      return 'sent';
+    }
+    const sid = String(sent.start.threadId);
+    const prov = String(sent.start.provider || '');
+    S.closeFloatingUiMenus?.();
+    S.closeStatusPopovers?.();
+    S.deactivateInbox?.();
+    S.flushComposerDraftSave?.();
+    S.ensureEditorTabOpen?.(sid);
+    S.setPinnedNav?.({ threadId: sid, provider: prov, durationMs: 45000 });
+    S.prefs.selectedThreadId = sid;
+    S.prefs.lastReplyThreadId = sid;
+    S.prefs.composerMode = 'reply';
+    S.noteSplitActiveThreadSelected?.(sid);
+    S.prefs.activeTab = 'chat';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.switchTab('chat');
+    S.renderAll?.();
+    Promise.resolve(S.fetchThreadDetail?.(sid, prov)).catch(() => {});
+    S.showToast?.(`Your yes for ${sent.name} is sent already: this is its session.`);
+    return 'opened';
+  }
+
   // Say yes: a new session with the tier's switch request filled in (buildTierYesPrompt), never sent. Returns true when
   // the request is in the box and on screen; false, with nothing changed, when the card on the state this page holds
   // does not offer that tier's yes; 'shown', with a toast, when the draft is this tier's request edited (or written in
   // another tab): brought to the front unchanged; 'kept', with nothing changed and a toast, when the new-session draft
   // holds anything else. Such a draft is never touched (red-team 2026-12-11): its text, files, parent link, group,
   // model and a phase handoff still loading all stay, and two tiers never share one draft. An unedited request this
-  // tab wrote for this tier is replaced with today's words (one copy).
+  // tab wrote for this tier is replaced with today's words (one copy). A tier whose yes is sent already: 'opened' or
+  // 'sent' (openTierYesSent), before anything else.
   function startTierYesSession(key) {
     if (S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
-    const offer = (buildReleaseTiersView(S.appState?.releaseQueue)?.yes || []).find((o) => o.key === String(key || ''));
+    const view = buildReleaseTiersView(S.appState?.releaseQueue);
+    const sent = (view?.yesSent || []).find((o) => o.key === String(key || ''));
+    if (sent) return openTierYesSent(sent);
+    const offer = (view?.yes || []).find((o) => o.key === String(key || ''));
     if (!offer) return false;
     const draft = S.peekNewSessionDraft?.();
     if (!draft) return false;
@@ -1408,6 +1487,9 @@
     const inp = S.insertComposerPrefill?.(text);
     if (!inp) return false;
     noteTierYesFill(text);
+    // The send that carries this request's first line, and only that send, records the yes against its session
+    // (js/chat.js noteTierYesPending, as a grouping button's start): from then on every device reads "Yes sent".
+    S.noteTierYesPending?.(S.tierYesStartKey?.(offer.key, offer.setting) || '', text);
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     S.flushComposerDraftSave?.();
     return true;
@@ -1460,9 +1542,9 @@
     }
     cancelTierYesPushWait();
     const res = startTierYesSession(key);
-    if (res === true || res === 'shown') return;
+    if (res === true || res === 'shown' || res === 'opened') return;
     openTierCardFromTap();
-    if (res === 'kept') return;
+    if (res === 'kept' || res === 'sent') return;
     const sel = String(S.prefs.selectedThreadId || '');
     const until = Date.now() + TIER_YES_PUSH_WAIT_MS;
     const ownerBusy = () => {

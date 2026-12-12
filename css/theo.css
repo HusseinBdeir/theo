@@ -16808,6 +16808,16 @@ html[data-theme="dark"] .btn-approve {
   white-space: nowrap;
 }
 
+/* "Yes sent" on a release tier row (views.js): the yes is given, so the pill steps back; it opens that session. */
+.ide-rl-yes-btn.is-sent {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.ide-rl-yes-btn.is-sent[aria-disabled="true"] {
+  cursor: default;
+}
+
 .ide-rl-row .ide-bg-right,
 .pulse-release-card .ide-bg-right {
   display: inline-flex;
