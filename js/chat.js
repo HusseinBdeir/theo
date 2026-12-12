@@ -16348,14 +16348,24 @@
     S.haptic(15);
     S.playChime('send');
 
-    const contextHeader = repoRefs.length
-      ? `${repoRefs
-          .map((r) => {
-            const relMatch = String(r.repoPath || '').replace(/\\/g, '/').match(/\/bhfirms\/([^\n]+)$/i);
-            return relMatch ? `${r.name} (bhfirms/${relMatch[1]})` : r.name;
-          })
-          .join(', ')}\n`
-      : '';
+    // One marked line per @workspace / @file chip above the typed words ("[Repo: theo (bhfirms/theo)]",
+    // "[File: js/chat.js]"), so the PC's name cleaner (theo-hub data.js cleanSessionTitleText) and this page's
+    // (sidebar.js sessionTitleFromPrompt) drop it as a whole line and the session is named by the typed words alone,
+    // never "theo (bhfirms/theo) commence phase 8". Brackets and line breaks inside a name are taken out so the line
+    // stays one line the cleaners can match; they read up to 2,000 characters of it (its leading space included).
+    const contextHeader = repoRefs
+      .map((r) => {
+        const relMatch = String(r.repoPath || '').replace(/\\/g, '/').match(/\/bhfirms\/([^\n]+)$/i);
+        const words = String(relMatch ? `${r.name} (bhfirms/${relMatch[1]})` : r.name || '')
+          .replace(/\[/g, '(')
+          .replace(/\]/g, ')')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 1990)
+          .trim();
+        return words ? `[${r.sizeLabel === 'file ref' ? 'File' : 'Repo'}: ${words}]\n` : '';
+      })
+      .join('');
     const attachDisplayLine = sentAttachments.length
       ? `\n\nAttached: ${sentAttachments.map((a) => a.name).join(', ')}`
       : '';

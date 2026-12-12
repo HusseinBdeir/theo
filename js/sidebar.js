@@ -3920,12 +3920,15 @@
 
   // A new session's name from its prompt, by the PC's rules (theo-hub data.js cleanSessionTitleText, one clean title):
   // the typed words, THEO's Context lines dropped wherever they sit, a session link kept as its words, a Context-only
-  // prompt named after the link, one 120-character cut. The draft row and tab then carry the very name the PC gives
-  // the session, so nothing flips when its real row arrives. Every pattern is linear (bounded classes, a 64 K read).
+  // prompt named after the link, the send's "[Repo: …]" / "[File: …]" mention lines dropped as whole lines (a prompt
+  // with nothing else named after them), one 120-character cut. The draft row and tab then carry the very name the PC
+  // gives the session, so nothing flips when its real row arrives. Every pattern is linear (bounded classes, a 64 K
+  // read; no space class before the mention words, which would overlap theirs).
   const SESSION_TITLE_MAX = 120;
   const SESSION_TITLE_CONTEXT_LINE_RE = /^[ \t]*Context:[ \t]*\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*/gim;
   const SESSION_TITLE_LINK_RE = /\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)/gi;
   const SESSION_TITLE_BARE_LINK_RE = /\(conversation:\/\/[^)\s]{0,200}\)?/gi;
+  const SESSION_TITLE_MENTION_LINE_RE = /^[ \t]*\[(?:Repo|File):([^[\]\r\n]{1,2000})\][ \t]*$/gim;
 
   function sessionTitleFromPrompt(raw) {
     let text = String(raw || '');
@@ -3933,6 +3936,11 @@
     text = text
       .replace(/\[Referenced Session Context\]:[\s\S]*$/i, ' ')
       .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ');
+    const mentionWords = [];
+    text = text.replace(SESSION_TITLE_MENTION_LINE_RE, (_m, words) => {
+      if (mentionWords.length < 8) mentionWords.push(String(words || '').trim());
+      return '';
+    });
     let contextWords = '';
     text = text.replace(SESSION_TITLE_CONTEXT_LINE_RE, (_m, words) => {
       if (!contextWords) contextWords = String(words || '');
@@ -3943,7 +3951,11 @@
       const c = String(s || '').replace(/\s+/g, ' ').trim();
       return c.length > SESSION_TITLE_MAX ? `${c.slice(0, SESSION_TITLE_MAX - 1)}…` : c;
     };
-    return cut(text) || cut(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' '));
+    return (
+      cut(text) ||
+      cut(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' ')) ||
+      cut(mentionWords.filter(Boolean).join(', '))
+    );
   }
 
   function openNewLinkedSession(sessionId, fallbackProv = '') {
