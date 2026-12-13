@@ -537,6 +537,7 @@
         // An account the owner picked for this chat and has not sent with yet survives a reload (js/chat.js).
         ...(stagedAccountId && Number(cfg.accountPickedAt) > 0 ? { accountPickedAt: Number(cfg.accountPickedAt) } : {}),
         ...(cfg.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {}),
+        ...(cfg.orchestratorLaunched === true ? { orchestratorLaunched: true } : {}),
         ...(typeof cfg.ranModelAtPick === 'string' && cfg.ranModelAtPick.trim() ? { ranModelAtPick: cfg.ranModelAtPick.trim().slice(0, 80) } : {}),
         updatedAt: Number(cfg.updatedAt || Date.now())
       };
@@ -992,6 +993,21 @@
       ? cachedStore.state
       : null;
   S.keepLiveProviderState(appState); // the saved copy passes the provider door at boot (js/models.js)
+  if (Array.isArray(appState?.rows)) {
+    appState.rows = appState.rows.map((r) => {
+      if (!r || typeof r !== 'object') return r;
+      const hasHostModel = Boolean(r.hostModel);
+      const hasHostOrch = Object.prototype.hasOwnProperty.call(r, 'hostOrchestratorModel');
+      if (!hasHostModel && !hasHostOrch) return r;
+      const { hostModel, hostOrchestratorModel, orchestratorModel: prevOrch, ...rest } = r;
+      const restoredOrch = hasHostOrch ? hostOrchestratorModel : prevOrch;
+      return {
+        ...rest,
+        ...(hasHostModel ? { model: hostModel } : {}),
+        ...(restoredOrch ? { orchestratorModel: restoredOrch } : {})
+      };
+    });
+  }
   let threadsCache =
     cachedStore.threads && typeof cachedStore.threads === 'object' && !Array.isArray(cachedStore.threads)
       ? S.keepLiveProviderThreads(cachedStore.threads)
@@ -8814,8 +8830,8 @@
               }
             },
             setSessionModelConfig: S.setSessionModelConfig, ingestLiveAntigravityCatalog: S.ingestLiveAntigravityCatalog, ingestLiveClaudeCatalog: S.ingestLiveClaudeCatalog, latestModelVersionsOnly: S.latestModelVersionsOnly,
-            // Check #120: what a session ran on, the pick for its next message, Fable's name and pool.
-            normalizeDisplayModel: S.normalizeDisplayModel, getEffectiveSessionModelConfig: S.getEffectiveSessionModelConfig, savedSessionModelPick: S.savedSessionModelPick, rowRanModel: S.rowRanModel, renderModelPickerPopover: S.renderModelPickerPopover,
+            // Check #120 & #127: what a session ran on, the pick for its next message, orchestrator launches, Fable's name and pool.
+            normalizeDisplayModel: S.normalizeDisplayModel, getEffectiveSessionModelConfig: S.getEffectiveSessionModelConfig, savedSessionModelPick: S.savedSessionModelPick, rowRanModel: S.rowRanModel, rowPcModel: S.rowPcModel, isOrchestratorModelRaw: S.isOrchestratorModelRaw, shouldShowSessionNeonPill: S.shouldShowSessionNeonPill, renderModelPickerPopover: S.renderModelPickerPopover,
             getNewDraftModelOverride: () => S.newDraftModelOverride || null, probeStandbyAccountQuota: S.probeStandbyAccountQuota, isAccountQuotaProbing: S.isAccountQuotaProbing,
             getPrefs: () => S.prefs
           }),

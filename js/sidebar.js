@@ -5240,7 +5240,7 @@
           : ''
       }
       ${
-        !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
+        !isArc && S.shouldShowSessionNeonPill(r, provKey)
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
           : ''
       }
@@ -5318,9 +5318,7 @@
     const bgSig = isLinkedDraft ? '' : bgInfoSig(bgInfo);
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
-    const neon = Boolean(
-      !isLinkedDraft && !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
-    );
+    const neon = Boolean(!isLinkedDraft && !isArc && S.shouldShowSessionNeonPill(r, provKey));
     const desk = isLinkedDraft ? false : S.isClaudeDesktopRow(r);
     const relMark = isLinkedDraft ? null : getSessionReleaseMark(r);
     const limMark = isLinkedDraft || isArc ? null : getSessionLimitMark(r);
@@ -8732,6 +8730,24 @@
             r.contextPct =
               rUsed > 0 ? Math.min(100, Math.max(1, Math.round((rUsed / r.limitTokens) * 100))) : 0;
           }
+          settled = false;
+        }
+      }
+      if ('orchestratorModel' in rec) {
+        const wantOrch = String(rec.orchestratorModel || '').trim();
+        const curOrch = String(r.orchestratorModel || '').trim();
+        if (curOrch !== wantOrch) {
+          if (!Object.prototype.hasOwnProperty.call(r, 'hostOrchestratorModel')) {
+            r.hostOrchestratorModel = curOrch;
+          }
+          if (wantOrch) r.orchestratorModel = wantOrch;
+          else delete r.orchestratorModel;
+          settled = false;
+        }
+      }
+      if (typeof rec.neonWarning === 'boolean') {
+        if (Boolean(r.neonWarning) !== rec.neonWarning) {
+          r.neonWarning = rec.neonWarning;
           settled = false;
         }
       }

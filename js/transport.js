@@ -1841,9 +1841,16 @@
   // copy) can hold such a row, so every rebuild starts from the PC's word and the picks are laid on again
   // (sidebar.js applyPendingLocalOverrides).
   function withHostModelRestored(r) {
-    if (!r || !r.hostModel) return r;
-    const { hostModel, ...rest } = r;
-    return { ...rest, model: hostModel };
+    const hasHostModel = Boolean(r && r.hostModel);
+    const hasHostOrch = Boolean(r && Object.prototype.hasOwnProperty.call(r, 'hostOrchestratorModel'));
+    if (!hasHostModel && !hasHostOrch) return r;
+    const { hostModel, hostOrchestratorModel, orchestratorModel: prevOrch, ...rest } = r;
+    const restoredOrch = hasHostOrch ? hostOrchestratorModel : prevOrch;
+    return {
+      ...rest,
+      ...(hasHostModel ? { model: hostModel } : {}),
+      ...(restoredOrch ? { orchestratorModel: restoredOrch } : {})
+    };
   }
 
   function rebuildUnifiedAppState(preferredDeviceId = '') {
@@ -2104,7 +2111,13 @@
           }
           if (rWinsRow) {
             // What the session ran on is the winning copy's word alone (a PC too old to send ranModel leaves none).
-            const { promptSuggestion: _dropPrevSug, ranModel: _dropPrevRan, ranModelAt: _dropPrevRanAt, ...prevBase } = prev;
+            const {
+              promptSuggestion: _dropPrevSug,
+              ranModel: _dropPrevRan,
+              ranModelAt: _dropPrevRanAt,
+              orchestratorModel: _dropPrevOrch,
+              ...prevBase
+            } = prev;
             rowMap.set(r.id, {
               ...prevBase,
               ...r,

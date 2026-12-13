@@ -3721,24 +3721,51 @@
     const savedCardPick = r?.id ? S.savedSessionModelPick(r, provKey) : null;
     const cardCfg = savedCardPick ? S.getEffectiveSessionModelConfig(r, provKey, false) : null;
     const pickLaid = Boolean(savedCardPick || r?.hostModel);
-    // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
-    // (a card for a session not opened since would name the model of its last visit).
-    const rowModelNewer = Boolean(r?.model) && Number(r?.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
-    const rawCardModel = r?.ranModel
-      ? r.ranModel
-      : pickLaid
-        ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
-        : rowModelNewer
-          ? r.model
-          : ctxW?.modelLabel || ctxW?.modelName || td?.model || r?.model || '';
-    const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
     const modelNameOf = (raw) =>
       String(S.normalizeDisplayModel(raw, provKey) || '')
         .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
         .trim();
-    const forwardModel = cardCfg ? cardCfg.modelEntry?.label || cardCfg.displayLabel || '' : r?.ranModel ? S.rowPcModel(r) : '';
+    // An orchestrator session (launched on Orchestrator (Carbon)) keeps the orchestrator as its model and shows the
+    // sub-model Antigravity recorded on its replies only as "Ran on: …", with no Neon warning pill.
+    const activeOrchModel =
+      /*parity:neon_default_model_guard*/ provKey === 'antigravity'
+        ? (r?.orchestratorModel && S.isOrchestratorModelRaw(r.orchestratorModel) ? r.orchestratorModel : '') ||
+          (savedCardPick?.orchestratorLaunched && cardCfg && S.isOrchestratorModelRaw(cardCfg.displayLabel)
+            ? cardCfg.displayLabel
+            : '')
+        : '';
+    // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
+    // (a card for a session not opened since would name the model of its last visit).
+    const rowModelNewer = Boolean(r?.model) && Number(r?.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
+    const rawCardModel = activeOrchModel
+      ? activeOrchModel
+      : r?.ranModel
+        ? r.ranModel
+        : pickLaid
+          ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
+          : rowModelNewer
+            ? r.model
+            : ctxW?.modelLabel || ctxW?.modelName || td?.model || r?.model || '';
+    const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
+    const rawReplyForOrch = activeOrchModel
+      ? r?.ranModel || (savedCardPick?.orchestratorLaunched ? S.rowRanModel(r) : '') || ''
+      : '';
+    const ranOnNorm =
+      rawReplyForOrch && !S.isOrchestratorModelRaw(rawReplyForOrch) && !/^gemini$/i.test(rawReplyForOrch)
+        ? S.normalizeDisplayModel(rawReplyForOrch, provKey)
+        : '';
+    const ranOnModelLabel =
+      ranOnNorm && modelNameOf(ranOnNorm).toLowerCase() !== modelNameOf(activeOrchModel).toLowerCase()
+        ? modelNameOf(ranOnNorm)
+        : '';
+    const forwardModel = cardCfg
+      ? cardCfg.modelEntry?.label || cardCfg.displayLabel || ''
+      : activeOrchModel || r?.ranModel
+        ? S.rowPcModel(r)
+        : '';
     const forwardName = forwardModel ? modelNameOf(forwardModel) : '';
-    const nextModelLabel = forwardName && forwardName.toLowerCase() !== modelNameOf(rawCardModel).toLowerCase() ? forwardName : '';
+    const nextModelLabel =
+      forwardName && forwardName.toLowerCase() !== modelNameOf(rawCardModel).toLowerCase() ? forwardName : '';
     const rawUsedTok = ctxW?.usedTokens ?? r?.usedTokens ?? r?.contextTokens ?? 0;
     const rawLimTok = pickLaid || nextModelLabel
       ? S.inferDefaultContextLimit(provKey, displayModel)
@@ -3757,6 +3784,8 @@
       cardCfg,
       forwardModel,
       displayModel,
+      ranOnNorm,
+      ranOnModelLabel,
       nextModelLabel,
       safeUsed,
       limTok,
@@ -3801,9 +3830,9 @@
       provKey,
       grpObj,
       td,
-      cardCfg,
-      forwardModel,
       displayModel,
+      ranOnNorm,
+      ranOnModelLabel,
       nextModelLabel,
       safeUsed,
       limTok,
@@ -3811,13 +3840,7 @@
       devEntry,
       devLabel
     } = resolveSessionCardSummary(r);
-    // The Neon pill offers a switch away from Neon, so it asks what the session is set to run on next: a pick standing
-    // over a Neon session (the pill's own one-tap switch) hides it at once.
-    const showNeonCardPill = Boolean(
-      !r.archived &&
-        /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
-        (forwardModel ? /neon/i.test(String(cardCfg?.displayLabel || forwardModel)) : r.neonWarning || /neon/i.test(String(displayModel || '')))
-    );
+    const showNeonCardPill = S.shouldShowSessionNeonPill(r, provKey);
     const statusCls = sessionCardStatusClass(r);
     const isOpenTabCard = Boolean(r.id && S.isSessionOpenTab(r));
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
@@ -3898,6 +3921,9 @@
       relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : '',
       S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : '',
       !r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : '',
+      ranOnModelLabel
+        ? `<span class="tag-pill sess-ran-model" data-micro-tip="Replies recorded as ${S.esc(ranOnNorm)}" aria-label="Replies ran on ${S.esc(ranOnNorm)}">Ran on: ${S.esc(ranOnModelLabel)}</span>`
+        : '',
       nextModelLabel
         ? `<span class="tag-pill sess-next-model" data-micro-tip="Your next message here runs on ${S.esc(nextModelLabel)}" aria-label="Next message runs on ${S.esc(nextModelLabel)}">Next: ${S.esc(nextModelLabel)}</span>`
         : '',
@@ -5148,7 +5174,7 @@
             const prov = S.providerOfFeature(r.provider, 'provider_ui_label');
             const folder = String(r.folder || '').trim();
             const bgInfo = getSessionBackgroundTasks(r, S.threadsCache?.[r.id]);
-            const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : S.rowRanModel(r)]
+            const subParts = [folder, bgInfo.runningCount > 0 ? `${bgInfo.runningCount} task${bgInfo.runningCount === 1 ? '' : 's'}` : r.orchestratorModel || S.rowRanModel(r)]
               .filter(Boolean);
             const age = r.at ? S.timeAgo(r.at) : '';
             return DP.setOuterHtml(

@@ -5529,11 +5529,7 @@
     const chatNeonPill = S.$('chat-neon-pill');
     if (chatNeonPill) {
       const showChatNeon = Boolean(
-        !isEffectiveDraftModel &&
-          activeRow?.id &&
-          !activeRow?.archived &&
-          /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
-          (activeRow?.neonWarning || /neon/i.test(String(resolvedModelLabel || '')))
+        !isEffectiveDraftModel && activeRow?.id && S.shouldShowSessionNeonPill(activeRow, provKey)
       );
       chatNeonPill.hidden = !showChatNeon;
       chatNeonPill.dataset.switchNeonCarbon = showChatNeon ? String(activeRow.id) : '';
@@ -16645,8 +16641,15 @@
           lastWorkedAt: activeRow.lastWorkedAt,
           model: activeRow.model,
           hostModel: activeRow.hostModel,
+          hostOrchestratorModel: activeRow.hostOrchestratorModel,
+          orchestratorModel: activeRow.orchestratorModel,
+          neonWarning: activeRow.neonWarning,
           effort: activeRow.effort
         }
+      : null;
+    const hadPrevThreadModelCfg = Boolean(targetId && S.prefs.threadModelConfig && Object.prototype.hasOwnProperty.call(S.prefs.threadModelConfig, targetId));
+    const prevThreadModelCfg = hadPrevThreadModelCfg && S.prefs.threadModelConfig[targetId]
+      ? { ...S.prefs.threadModelConfig[targetId] }
       : null;
     const hadCacheBefore = Boolean(targetId && S.threadsCache[targetId]);
     const prevCacheModel = targetId ? S.threadsCache[targetId]?.model : undefined;
@@ -16658,6 +16661,16 @@
         ? { ...S.prefs.collapsedSessionGroups }
         : null;
 
+    const explicitNewAgyNeonPick = Boolean(
+      isNew &&
+        /*parity:neon_default_model_guard*/ provider === 'antigravity' &&
+        /neon|model_placeholder_m53[23457]/i.test(`${modelCfg.cliModel || ''} ${modelCfg.displayLabel || ''}`) &&
+        ((/*parity:neon_default_model_guard*/ prevNewDraftModelOverride?.provider === 'antigravity' &&
+          Boolean(prevNewDraftModelOverride.modelId || prevNewDraftModelOverride.customModel)) ||
+          (Boolean(S.prefs.modelSelectionExplicit?.antigravity) &&
+            String(S.prefs.selectedModelByProvider?.antigravity || '').trim() ===
+              String(modelCfg.modelId || '').trim()))
+    );
     let draftId = '';
     if (isNew) {
       draftId = `draft-new-${Date.now()}`;
@@ -16665,6 +16678,10 @@
         S.prefs.threadModelConfig = {};
       }
       const inActiveCat = S.getEffectiveModelCatalog?.(provider)?.some((m) => m.id === modelCfg.modelId);
+      const isNewOrchLaunch = Boolean(
+        /*parity:neon_default_model_guard*/ provider === 'antigravity' &&
+          (modelCfg.modelEntry?.isOrchestrator || S.isOrchestratorModelRaw?.(modelCfg.displayLabel || modelCfg.cliModel))
+      );
       S.prefs.threadModelConfig[draftId] = {
         modelId: modelCfg.modelId,
         ...(modelCfg.customModel
@@ -16678,6 +16695,7 @@
         ...(prevNewDraftModelOverride?.provider === provider && prevNewDraftModelOverride?.fromPhasePlanModel
           ? { fromPhasePlanModel: true }
           : {}),
+        ...(isNewOrchLaunch ? { orchestratorLaunched: true } : {}),
         updatedAt: Date.now()
       };
       const knownIds = new Set((S.appState?.rows || []).map((r) => r && r.id).filter(Boolean));
@@ -16828,10 +16846,49 @@
         S.markNotificationsCheckedForSession(targetId);
       }
       const workedNowMs = Date.now();
+      const isReplyOrchLaunch = Boolean(
+        /*parity:neon_default_model_guard*/ provider === 'antigravity' &&
+          (modelCfg.modelEntry?.isOrchestrator || S.isOrchestratorModelRaw?.(modelCfg.displayLabel || modelCfg.cliModel))
+      );
+      if (/*parity:neon_default_model_guard*/ provider === 'antigravity') {
+        if (!S.prefs.threadModelConfig || typeof S.prefs.threadModelConfig !== 'object') {
+          S.prefs.threadModelConfig = {};
+        }
+        if (isReplyOrchLaunch) {
+          const inCatReply = S.getEffectiveModelCatalog?.(provider)?.some((m) => m.id === modelCfg.modelId);
+          S.prefs.threadModelConfig[targetId] = {
+            ...(S.prefs.threadModelConfig[targetId] || {}),
+            modelId: modelCfg.modelId,
+            ...(modelCfg.customModel
+              ? { customModel: modelCfg.customModel }
+              : !inCatReply && modelCfg.displayLabel
+                ? { customModel: modelCfg.displayLabel }
+                : {}),
+            effort: modelCfg.effort,
+            provider,
+            orchestratorLaunched: true,
+            updatedAt: workedNowMs
+          };
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        } else if (S.prefs.threadModelConfig[targetId]?.orchestratorLaunched) {
+          delete S.prefs.threadModelConfig[targetId].orchestratorLaunched;
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+      }
+      const nextNonOrchNeonWarn = Boolean(
+        !activeRow?.archived &&
+          !isReplyOrchLaunch &&
+          /neon/i.test(modelCfg.displayLabel || '')
+      );
       S.noteRowOverride(targetId, {
         lastWorkedAt: workedNowMs,
         model: modelCfg.displayLabel,
-        effort: modelCfg.effort
+        effort: modelCfg.effort,
+        ...(/*parity:neon_default_model_guard*/ provider === 'antigravity'
+          ? isReplyOrchLaunch
+            ? { orchestratorModel: modelCfg.displayLabel, neonWarning: false }
+            : { orchestratorModel: '', neonWarning: nextNonOrchNeonWarn }
+          : {})
       });
       if (activeRow) {
         if (sessionLevelPq) activeRow.pendingQuestion = null;
@@ -16845,6 +16902,18 @@
         if (!activeRow.hostModel) activeRow.hostModel = activeRow.model;
         activeRow.model = modelCfg.displayLabel;
         activeRow.effort = modelCfg.effort;
+        if (/*parity:neon_default_model_guard*/ provider === 'antigravity') {
+          if (!Object.prototype.hasOwnProperty.call(activeRow, 'hostOrchestratorModel')) {
+            activeRow.hostOrchestratorModel = activeRow.orchestratorModel || '';
+          }
+          if (isReplyOrchLaunch) {
+            activeRow.orchestratorModel = modelCfg.displayLabel;
+            activeRow.neonWarning = false;
+          } else {
+            delete activeRow.orchestratorModel;
+            activeRow.neonWarning = nextNonOrchNeonWarn;
+          }
+        }
         if (Array.isArray(S.appState?.rows)) {
           S.appState.rows.sort(S.compareRowsPinnedFirst);
         }
@@ -16894,6 +16963,7 @@
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
+      ...(explicitNewAgyNeonPick ? { allowNeon: true } : {}),
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
       ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
       prompt: text,
@@ -16945,6 +17015,19 @@
         S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       } else if (targetId) {
+        if (S.prefs.threadModelConfig) {
+          if (hadPrevThreadModelCfg && prevThreadModelCfg) {
+            S.prefs.threadModelConfig[targetId] = {
+              ...prevThreadModelCfg,
+              ...(pickedExistingAccountId && String(prevThreadModelCfg.accountId || '') === pickedExistingAccountId
+                ? { accountPickedAt: pickedAtSent || Date.now() }
+                : {})
+            };
+          } else {
+            delete S.prefs.threadModelConfig[targetId];
+          }
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
         if (!hadCacheBefore) {
           delete S.threadsCache[targetId];
         } else if (S.threadsCache[targetId]) {
@@ -16955,6 +17038,9 @@
         }
         if (activeRow && prevRowSnapshot) {
           Object.assign(activeRow, prevRowSnapshot);
+          if (prevRowSnapshot.hostModel === undefined) delete activeRow.hostModel;
+          if (prevRowSnapshot.hostOrchestratorModel === undefined) delete activeRow.hostOrchestratorModel;
+          if (prevRowSnapshot.orchestratorModel === undefined) delete activeRow.orchestratorModel;
           if (Array.isArray(S.appState?.rows)) {
             S.appState.rows.sort(S.compareRowsPinnedFirst);
           }

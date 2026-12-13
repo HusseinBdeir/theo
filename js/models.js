@@ -420,6 +420,15 @@
         supportsEffort: false,
         efforts: []
       },
+      'orchestrator-neon': {
+        id: 'orchestrator-neon',
+        label: 'Orchestrator (Neon)',
+        shortLabel: 'Orch · Neon',
+        cliModel: 'MODEL_PLACEHOLDER_M537',
+        isOrchestrator: true,
+        supportsEffort: false,
+        efforts: []
+      },
       'claude-opus-5-5': {
         id: 'claude-opus-5-5',
         label: 'Claude Opus 5.5',
@@ -1404,27 +1413,83 @@
     return inferModelIdFromRaw(s, provKey) || normalizeCatalogLookupKey(stripEffortSuffixForCatalog(s));
   }
 
+  function isOrchestratorModelRaw(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return false;
+    return /(?:^|[^a-z0-9])orchestrator(?:[^a-z0-9]|$)|^(?:model_placeholder_m(?:667|669|681|537)|gemini-pro-orchestrator(?:-neon)?)$/i.test(
+      s
+    );
+  }
+
   // A model picked for a session's next message (prefs.threadModelConfig) stands until the session runs on a model
   // other than the one it ran when the pick was made: the pick went out with a message, or the session changed model
   // elsewhere. The PC dates a row's model by its last reply (theo-hub store.js), so a newer date alone is no change: a
   // pick made while replies were still coming was dropped at the next one and the next message went out on the model
-  // that was running (owner 2026-12-12: "there is an issue with model selector"). A pick saved without ranModelAtPick
-  // (before this rule) stands until the PC's date is newer, as before, and so does a pick of the model the session
-  // already ran (an effort change): once sent, its model never changes, and it would hold forever. Sending, the
-  // composer, the chat header and the session card all ask this one rule.
+  // that was running (owner 2026-12-12: "there is an issue with model selector"). For an orchestrator launch
+  // (Orchestrator (Carbon)), Antigravity records every reply under its planner/worker sub-model (Neon / Hydrogen):
+  // once the PC reports `row.orchestratorModel` matching the launch it settles into the PC's row model, while against
+  // an older PC that echoes Neon/Hydrogen as `row.model` the orchestrator launch stays active.
   function savedSessionModelPick(row, provKey = 'claude', tidArg = '') {
     const tid = String(tidArg || row?.id || '').trim();
     const cfgMap = S.prefs?.threadModelConfig;
     const saved = tid && cfgMap && typeof cfgMap === 'object' ? cfgMap[tid] || null : null;
     if (!saved || typeof saved !== 'object') return null;
+    const cleanProv = S.liveProviderOf(provKey);
+    const pickRaw = String(saved.modelId || saved.customModel || '').trim();
+    const pickKey = modelPickKey(pickRaw, cleanProv);
+    const isOrchPick =
+      /*parity:neon_default_model_guard*/ cleanProv === 'antigravity' && isOrchestratorModelRaw(pickRaw);
     const serverAt = Number(row?.modelUpdatedAt || 0);
+    const savedEff = String(saved.effort || '').trim().toLowerCase();
+    const rowEff = String(row?.effort || '').trim().toLowerCase();
+    const effortMatches = !savedEff || !rowEff || savedEff === rowEff;
+    if (
+      isOrchPick &&
+      serverAt > 0 &&
+      serverAt > Number(saved.updatedAt || 0) &&
+      row?.orchestratorModel
+    ) {
+      if (modelPickKey(row.orchestratorModel, cleanProv) === pickKey) {
+        return effortMatches ? null : saved;
+      }
+      return null;
+    }
     if (!(serverAt > 0 && serverAt > Number(saved.updatedAt || 0))) return saved;
+    if (isOrchPick && saved.orchestratorLaunched === true) {
+      const pcRaw = rowPcModel(row);
+      const ranRaw = rowRanModel(row);
+      const pcIsOrchEchoOrSame =
+        !pcRaw ||
+        modelPickKey(pcRaw, cleanProv) === pickKey ||
+        /neon|hydrogen|^gemini$/i.test(pcRaw);
+      const ranIsOrchReply =
+        !ranRaw || /neon|hydrogen|^gemini$/i.test(ranRaw) || modelPickKey(ranRaw, cleanProv) === pickKey;
+      return pcIsOrchEchoOrSame && ranIsOrchReply ? saved : null;
+    }
     const ranAtPick = String(saved.ranModelAtPick || '').trim();
     if (!ranAtPick) return null;
-    const cleanProv = S.liveProviderOf(provKey);
-    const pickKey = modelPickKey(saved.modelId || saved.customModel, cleanProv);
     if (!pickKey || pickKey === ranAtPick) return null;
     return modelPickKey(rowRanModel(row), cleanProv) === ranAtPick ? saved : null;
+  }
+
+  function shouldShowSessionNeonPill(row, provKeyArg = '') {
+    if (!row || !row.id || row.archived || row.draft) return false;
+    const provKey = provKeyArg || S.providerOfFeature(row.provider, 'provider_ui_label');
+    if (/*parity:neon_default_model_guard*/ provKey !== 'antigravity') return false;
+    const savedPick = savedSessionModelPick(row, 'antigravity');
+    if (savedPick) {
+      const cfg = getEffectiveSessionModelConfig(row, 'antigravity', false);
+      const pickedLbl = String(cfg?.displayLabel || savedPick.customModel || savedPick.modelId || '');
+      return /neon/i.test(pickedLbl) && !isOrchestratorModelRaw(pickedLbl);
+    }
+    const pcModel = rowPcModel(row);
+    if (isOrchestratorModelRaw(row.orchestratorModel) || isOrchestratorModelRaw(pcModel)) {
+      return false;
+    }
+    if (row.ranModel && pcModel) {
+      return /neon/i.test(pcModel);
+    }
+    return Boolean(row.neonWarning || /neon/i.test(pcModel));
   }
 
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
@@ -1454,11 +1519,19 @@
     const rawRowModel = draftCustomModel || savedCustomModel || rowPcModel(activeRow);
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
     const inferredRowEffort = inferEffortIdFromRaw(rawRowModel, draftOv?.effort || activeRow?.effort || '');
+    const rowOrchEntry =
+      !isEffectiveDraft &&
+      !savedCatalogMatch &&
+      /*parity:neon_default_model_guard*/ cleanProv === 'antigravity' &&
+      isOrchestratorModelRaw(rawRowModel)
+        ? resolveScopedModelEntry(cleanProv, inferredRowModelId || rawRowModel, catalog)
+        : null;
 
     const isNonCatalogSessionModel =
       Boolean(draftCustomModel) ||
       (!isEffectiveDraft &&
         !savedCatalogMatch &&
+        !rowOrchEntry &&
         (Boolean(savedCustomModel) ||
           (!inferredRowModelId &&
             Boolean(rawRowModel) &&
@@ -1467,6 +1540,7 @@
     const defaultModelObj = catalog.find((m) => m.isDefault) || catalog[0];
     let modelId =
       (savedCatalogMatch && savedScopedEntry.id) ||
+      (rowOrchEntry && rowOrchEntry.id) ||
       (inferredRowModelId && catalog.some((m) => m.id === inferredRowModelId) && inferredRowModelId) ||
       (S.prefs.selectedModelByProvider &&
         catalog.some((m) => m.id === S.prefs.selectedModelByProvider[cleanProv]) &&
@@ -1478,6 +1552,8 @@
       modelId = savedScopedEntry.id;
     } else if (draftOv && draftOvModelEntry) {
       modelId = draftOvModelEntry.id;
+    } else if (rowOrchEntry) {
+      modelId = rowOrchEntry.id;
     } else if (
       isEffectiveDraft ||
       !rawRowModel ||
@@ -1494,10 +1570,11 @@
     const modelEntry =
       (draftOv && !savedCatalogMatch && draftOvModelEntry) ||
       (savedCatalogMatch && savedScopedEntry) ||
+      rowOrchEntry ||
       catalog.find((m) => m.id === modelId) ||
       defaultModelObj;
     const modelSupportsEffort =
-      isNonCatalogSessionModel ||
+      (isNonCatalogSessionModel && !isOrchestratorModelRaw(rawRowModel)) ||
       (modelEntry?.supportsEffort !== false &&
         (!Array.isArray(modelEntry?.efforts) || modelEntry.efforts.length > 0));
     const allowedEfforts =
@@ -1739,6 +1816,12 @@
       const effPickedAt = cleanAcctId ? nowAt : prevPickedAt;
       // The model the session runs on now, so the pick stands until it runs on another (savedSessionModelPick).
       const ranModelAtPick = activeRow?.id === targetTid ? modelPickKey(rowRanModel(activeRow), cleanProv) : '';
+      const keepOrchLaunched = Boolean(
+        /*parity:neon_default_model_guard*/ cleanProv === 'antigravity' &&
+          (S.prefs.threadModelConfig[targetTid]?.orchestratorLaunched === true ||
+            Boolean(activeRow?.orchestratorModel)) &&
+          isOrchestratorModelRaw(nextCustomModel || nextModelId)
+      );
       S.prefs.threadModelConfig[targetTid] = {
         modelId: nextModelId,
         ...(nextCustomModel ? { customModel: nextCustomModel } : {}),
@@ -1748,6 +1831,7 @@
         ...(effThreadAcctId && effPickedAt > 0 ? { accountPickedAt: effPickedAt } : {}),
         ...(fromPhasePlanModel ? { fromPhasePlanModel: true } : {}),
         ...(ranModelAtPick ? { ranModelAtPick } : {}),
+        ...(keepOrchLaunched ? { orchestratorLaunched: true } : {}),
         updatedAt: nowAt
       };
       const keys = Object.keys(S.prefs.threadModelConfig);
@@ -1782,7 +1866,10 @@
       activeRow.effort = updatedCfg.effort;
       activeRow.modelUpdatedAt = nowAt;
       activeRow.neonWarning = Boolean(
-        !activeRow.archived && /*parity:neon_default_model_guard*/ cleanProv !== 'claude' && /neon/i.test(updatedCfg.displayLabel)
+        !activeRow.archived &&
+          /*parity:neon_default_model_guard*/ cleanProv !== 'claude' &&
+          !isOrchestratorModelRaw(updatedCfg.displayLabel) &&
+          /neon/i.test(updatedCfg.displayLabel)
       );
       if (nextLimit > 0) {
         activeRow.limitTokens = nextLimit;
@@ -5042,6 +5129,8 @@
     rowPcModel,
     rowRanModel,
     savedSessionModelPick,
+    isOrchestratorModelRaw,
+    shouldShowSessionNeonPill,
     scoreRegisteredAccountPools,
     setSessionModelConfig,
     switchAccountFromUi
