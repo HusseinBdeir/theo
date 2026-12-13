@@ -3207,7 +3207,7 @@ async function main() {
     // -------------------------------------------------------------------------
     // Adversarial Check #12: v61 Composer De-clutter (No Direct/Reply pills),
     // Desktop Breadcrumb De-duplication, Interactive Model & Thinking Level
-    // Selector (Gemini 4 Argon / Gemini 3.8 Flash + Low|Medium|High), Sidebar
+    // Selector (Gemini 4 Carbon / Gemini 4 Hydrogen + Low|Medium|High), Sidebar
     // Open-Tab Grey Dot (.ide-dot.open), Last-Worked-On Sidebar Ordering,
     // Studio Launchpad, & >= 3 Negative Assertions
     // -------------------------------------------------------------------------
@@ -3274,18 +3274,18 @@ async function main() {
       const desktopTitleRowVisible = Boolean(titleRow && getComputedStyle(titleRow).display !== 'none');
       const headerTitleText = document.getElementById('chat-session-title')?.textContent?.trim() || '';
 
-      // Negative #1 verification: hostile model/effort sanitized to 'gemini-4-argon' / 'high' and legacy 'Gemini 3.1 Pro' upgraded to 'Gemini 4 Argon (High)'
+      // Negative #1 verification: hostile model/effort sanitized to 'gemini-4-carbon' / 'high' and legacy 'Gemini 3.1 Pro' upgraded to 'Gemini 4 Carbon (High)'
       const bootPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
       const sanitizedModel = bootPrefs.selectedModelByProvider?.antigravity;
       const sanitizedEffort = bootPrefs.selectedThinkingEffort?.antigravity;
       const draftCfgPurgedOnBoot = !('draft-new-123' in (bootPrefs.threadModelConfig || {})) && !('sess-corrupt' in (bootPrefs.threadModelConfig || {}));
       const initialPillText = document.getElementById('composer-model-label')?.textContent?.trim() || '';
 
-      // 3. Interactive Model & Thinking Level Selector (switch to Gemini 3.8 Flash + Medium via Adjust)
+      // 3. Interactive Model & Thinking Level Selector (switch to Gemini 4 Hydrogen + Medium via Adjust)
       document.getElementById('composer-model-btn')?.click();
       await new Promise((r) => setTimeout(r, 25));
       const modelPopOpen = document.getElementById('model-picker-popover')?.hidden === false;
-      document.querySelector('#model-picker-popover [data-select-ai-model="gemini-3.8-flash"]')?.click();
+      document.querySelector('#model-picker-popover [data-select-ai-model="gemini-4-hydrogen"]')?.click();
       await new Promise((r) => setTimeout(r, 25));
       document.querySelector('#model-picker-popover [data-toggle-model-effort-bar="1"]')?.click();
       await new Promise((r) => setTimeout(r, 25));
@@ -3300,7 +3300,7 @@ async function main() {
       // Negative #2: PIN lock blocks model/effort mutation
       const pinOverlay = document.getElementById('pin-overlay');
       if (pinOverlay) pinOverlay.hidden = false;
-      document.querySelector('#model-picker-popover [data-select-ai-model="gemini-4-argon"]')?.click();
+      document.querySelector('#model-picker-popover [data-select-ai-model="gemini-4-carbon"]')?.click();
       document.querySelector('#model-picker-popover [data-select-ai-effort="low"]')?.click();
       await new Promise((r) => setTimeout(r, 20));
       const pillAfterPinBlocked = document.getElementById('composer-model-label')?.textContent?.trim() || '';
@@ -3405,14 +3405,14 @@ async function main() {
     assert.strictEqual(v61Probe.headerModelBtnGone, true, 'Duplicate #chat-model-picker-btn must be removed from header in Phase 3');
     assert.strictEqual(v61Probe.desktopTitleRowVisible, true, 'Clean .chat-title-row with #chat-session-title must remain visible on desktop (>=1025px)');
     assert.ok(v61Probe.headerTitleText.length > 0, '#chat-session-title must render active session title');
-    assert.strictEqual(v61Probe.sanitizedModel, 'gemini-4-argon', 'Negative #1: Invalid stored model ID must sanitize to gemini-4-argon');
+    assert.strictEqual(v61Probe.sanitizedModel, 'gemini-4-carbon', 'Negative #1: Invalid stored model ID must sanitize to gemini-4-carbon');
     assert.strictEqual(v61Probe.sanitizedEffort, 'high', 'Negative #1: Invalid stored thinking effort must sanitize to high');
     assert.strictEqual(v61Probe.draftCfgPurgedOnBoot, true, 'Corrupt or draft-new-* threadModelConfig entries must be purged on boot');
-    assert.strictEqual(v61Probe.initialPillText, 'Gemini 4 Argon (High)', 'Legacy Gemini 3.1 Pro must upgrade to Gemini 4 Argon (High)');
+    assert.strictEqual(v61Probe.initialPillText, 'Gemini 4 Carbon (High)', 'Legacy Gemini 3.1 Pro must upgrade to Gemini 4 Carbon (High)');
     assert.strictEqual(v61Probe.modelPopOpen, true, 'Clicking #composer-model-btn must open #model-picker-popover');
     assert.strictEqual(v61Probe.modelPopClosedByEscape, true, 'Escape must close #model-picker-popover');
-    assert.strictEqual(v61Probe.updatedComposerPill, 'Gemini 3.8 Flash (Medium)', 'Selecting Gemini 3.8 Flash + Medium must update #composer-model-label');
-    assert.strictEqual(v61Probe.pillAfterPinBlocked, 'Gemini 3.8 Flash (Medium)', 'Negative #2: PIN lock must block model/effort changes');
+    assert.strictEqual(v61Probe.updatedComposerPill, 'Gemini 4 Hydrogen (Medium)', 'Selecting Gemini 4 Hydrogen + Medium must update #composer-model-label');
+    assert.strictEqual(v61Probe.pillAfterPinBlocked, 'Gemini 4 Hydrogen (Medium)', 'Negative #2: PIN lock must block model/effort changes');
     assert.strictEqual(v61Probe.openTabHasGreyDot, true, 'Open idle tab in sidebar must display subtle grey dot (.ide-dot.open)');
     assert.strictEqual(v61Probe.closedTabDotHidden, true, 'Closed idle session in sidebar must hide dot (.ide-dot.closed)');
     assert.strictEqual(v61Probe.orderBeforeWork[0], 'sess-alpha', `Expected newer sess-alpha first before work, got ${JSON.stringify(v61Probe.orderBeforeWork)}`);
@@ -3471,7 +3471,8 @@ async function main() {
     await new Promise((r) => setTimeout(r, 650));
 
     const v62DesktopResult = await evalJs(`(async () => {
-      // 1. Verify MODEL_PLACEHOLDER_M319 normalized to 'Gemini 3.8 Flash (Medium)'
+      // 1. A session that ran on MODEL_PLACEHOLDER_M319 (Gemini 3.8 Flash Medium, retired 2026-12-13) keeps its tier on the
+      //    model picked in #12 (Hydrogen) and never offers the retired model again
       const m319HeaderPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
 
       // 2. Verify #chat-live-bgtasks is constrained to #composer-box width & left alignment (<= 2px delta)
@@ -3516,8 +3517,8 @@ async function main() {
         popRectComp.top >= 4
       );
 
-      // 1-click VS Code model combo selection: 'gemini-4-argon:low'
-      pop?.querySelector('[data-select-model-combo="gemini-4-argon:low"]')?.click();
+      // 1-click VS Code model combo selection: 'gemini-4-carbon:low'
+      pop?.querySelector('[data-select-model-combo="gemini-4-carbon:low"]')?.click();
       await new Promise((r) => setTimeout(r, 25));
       const autoClosedAfterCombo = pop?.hidden === true;
       const compLabelAfterCombo = document.getElementById('composer-model-label')?.textContent?.trim() || '';
@@ -3534,7 +3535,7 @@ async function main() {
       // Negative #2: PIN lock blocks [data-select-model-combo]
       const pinOverlay = document.getElementById('pin-overlay');
       if (pinOverlay) pinOverlay.hidden = false;
-      pop?.querySelector('[data-select-model-combo="gemini-3.8-flash:high"]')?.click();
+      pop?.querySelector('[data-select-model-combo="gemini-4-hydrogen:xhigh"]')?.click();
       await new Promise((r) => setTimeout(r, 20));
       const pillAfterPinCombo = document.getElementById('composer-model-label')?.textContent?.trim() || '';
       if (pinOverlay) pinOverlay.hidden = true;
@@ -3593,19 +3594,19 @@ async function main() {
     })()`);
 
     assert.strictEqual(v62DesktopResult.xssTriggered, false, 'v62 Negative #1: Hostile data-select-model-combo must never execute XSS');
-    assert.strictEqual(v62DesktopResult.m319HeaderPill, 'Gemini 3.8 Flash (Medium)', 'MODEL_PLACEHOLDER_M319 must normalize to Gemini 3.8 Flash (Medium)');
+    assert.strictEqual(v62DesktopResult.m319HeaderPill, 'Gemini 4 Hydrogen (Medium)', 'A retired MODEL_PLACEHOLDER_M319 session must keep Medium on the picked live model, never Gemini 3.8 Flash');
     assert.strictEqual(v62DesktopResult.bgVisible, true, 'Running background tasks: status-bar count with the sidebar shown, #chat-live-bgtasks visible once the sidebar is collapsed');
     assert.strictEqual(v62DesktopResult.bgWidthMatchesComposer, true, '#chat-live-bgtasks width and left edge must match #composer-box within <=2px (max 760px reading column)');
     assert.ok(v62DesktopResult.vectorChevCount >= 8, `Expected >=8 crisp vector .ui-chev SVGs in DOM, got ${v62DesktopResult.vectorChevCount}`);
     assert.strictEqual(v62DesktopResult.connTitleSingleLine, true, '#rail-conn-title ("Theo Laptop · WS 1ms") must stay on 1 line without wrapping');
     assert.strictEqual(v62DesktopResult.connSubHasDaemon, true, '#rail-conn-sub must indicate 24/7 Daemon continuity');
     assert.strictEqual(v62DesktopResult.popFixed, true, '#model-picker-popover must use position:fixed so it is never clipped by #view-chat');
-    assert.strictEqual(v62DesktopResult.comboItemsCount, 6, 'Antigravity VS Code model menu must list all 6 model+thinking combinations');
+    assert.strictEqual(v62DesktopResult.comboItemsCount, 7, 'Cold Antigravity model menu must list all 7 model+thinking combinations (Carbon L/M/H, Hydrogen L/M/H/XH)');
     assert.strictEqual(v62DesktopResult.anchoredAboveComposer, true, 'Model menu opened from composer must anchor cleanly above #composer-model-btn');
     assert.strictEqual(v62DesktopResult.autoClosedAfterCombo, true, '1-click [data-select-model-combo] must select and close menu immediately');
-    assert.strictEqual(v62DesktopResult.compLabelAfterCombo, 'Gemini 4 Argon (Low)', '1-click combo must update #composer-model-label to Gemini 4 Argon (Low)');
-    assert.strictEqual(v62DesktopResult.pillAfterHostileCombo, 'Gemini 4 Argon (Low)', 'v62 Negative #1: Bogus/hostile combo must be rejected without mutating selection');
-    assert.strictEqual(v62DesktopResult.pillAfterPinCombo, 'Gemini 4 Argon (Low)', 'v62 Negative #2: PIN lock must block [data-select-model-combo] clicks');
+    assert.strictEqual(v62DesktopResult.compLabelAfterCombo, 'Gemini 4 Carbon (Low)', '1-click combo must update #composer-model-label to Gemini 4 Carbon (Low)');
+    assert.strictEqual(v62DesktopResult.pillAfterHostileCombo, 'Gemini 4 Carbon (Low)', 'v62 Negative #1: Bogus/hostile combo must be rejected without mutating selection');
+    assert.strictEqual(v62DesktopResult.pillAfterPinCombo, 'Gemini 4 Carbon (Low)', 'v62 Negative #2: PIN lock must block [data-select-model-combo] clicks');
     assert.strictEqual(v62DesktopResult.headDisplay, 'flex', '.vs-model-menu-head must render as display:flex');
     assert.strictEqual(v62DesktopResult.checkGutterWidth, '14px', '.vs-model-item-check must reserve a 14px check gutter');
     assert.strictEqual(v62DesktopResult.collapsedGroupChevTransform, 'none', 'Collapsed sidebar group chevron must not be double-rotated by CSS');
@@ -32578,7 +32579,7 @@ async function main() {
             selectedThreadId: 'g77-mod',
             openEditorTabs: ['g77-root', 'g77-src', 'g77-mod'],
             composerRepoPrefix: 'isabi-app',
-            selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-sonnet-4-6' },
+            selectedModelByProvider: { antigravity: 'gemini-4-hydrogen', claude: 'claude-sonnet-4-6' },
             selectedThinkingEffort: { antigravity: 'medium', claude: 'medium' },
             modelSelectionExplicit: { antigravity: true, claude: true },
             theme: 'dark',
@@ -32708,7 +32709,7 @@ async function main() {
             group: 'grp77',
             repo: 'theo',
             pill: 'Gemini 4 Carbon (High)',
-            defAgy: 'gemini-4-argon',
+            defAgy: 'gemini-4-hydrogen',
             defCl: 'claude-sonnet-4-6',
             savedMod: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' }
           },
@@ -32743,7 +32744,10 @@ async function main() {
         assert.strictEqual(samePill77.mod?.modelId, 'gemini-4-carbon', JSON.stringify(samePill77));
 
         // Adjusting Thinking effort on the overridden Carbon draft updates draft override in place without dropping Carbon or mutating global defaults
+        // Carbon is in the cold-boot catalog since 2026-12-13, so its Thinking bar opens from "Adjust", as on a live catalog.
         await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); return true; })()`);
+        await waitCond77(`Boolean(document.querySelector('#model-picker-popover [data-toggle-model-effort-bar="1"], [data-select-ai-effort="low"]'))`, 'open model picker for Carbon draft');
+        await evalJs(`(() => { if (!document.querySelector('[data-select-ai-effort="low"]')) document.querySelector('#model-picker-popover [data-toggle-model-effort-bar="1"]')?.click(); return true; })()`);
         await waitCond77(`Boolean(document.querySelector('[data-select-ai-effort="low"]'))`, 'open model picker effort bar for Carbon draft');
         await evalJs(`(() => { document.querySelector('[data-select-ai-effort="low"]')?.click(); return true; })()`);
         await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (Low)'`, 'adjust Carbon draft effort to Low');
@@ -32761,7 +32765,7 @@ async function main() {
           effTweak77,
           {
             pill: 'Gemini 4 Carbon (Low)',
-            defAgyMod: 'gemini-4-argon',
+            defAgyMod: 'gemini-4-hydrogen',
             defAgyEff: 'medium',
             draftMod: { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'low' }
           },
@@ -34408,7 +34412,7 @@ async function main() {
             composerMode: 'reply',
             selectedThreadId: 'p80-plan-claude',
             openEditorTabs: ['p80-plan-claude', 'p80-idle-agy', 'p80-idle-claude-fable', 'p80-evil-model'],
-            selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' },
+            selectedModelByProvider: { antigravity: 'gemini-4-hydrogen', claude: 'claude-opus-5-5' },
             modelSelectionExplicit: { antigravity: true, claude: true },
             selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
             theme: 'dark',
@@ -34609,7 +34613,7 @@ async function main() {
         assert.strictEqual(stripPart.desktopOverflow, 0);
         assert.strictEqual(stripPart.p2Mode, 'new-antigravity');
         assert.strictEqual(stripPart.p2Parent, 'p80-plan-claude');
-        assert.strictEqual(stripPart.p2DefaultAgy, 'gemini-4-argon', '+ Phase 2 must NOT pollute default antigravity model');
+        assert.strictEqual(stripPart.p2DefaultAgy, 'gemini-4-hydrogen', '+ Phase 2 must NOT pollute default antigravity model');
         assert.ok(stripPart.boxAfterP2.includes('Commence Phase 2: Sidebar UI cards'), stripPart.boxAfterP2);
         assert.ok(stripPart.boxAfterP2.includes('Render phase badges and cards'), `Expected fillPhaseHandoff excerpt: ${stripPart.boxAfterP2}`);
         assert.ok(/Carbon.*High/i.test(stripPart.chipAfterP2), `Expected Carbon High pill, got ${stripPart.chipAfterP2}`);

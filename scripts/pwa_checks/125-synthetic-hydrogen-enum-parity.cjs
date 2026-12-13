@@ -245,9 +245,10 @@ module.exports = {
         return { results, dispatchedSetModels, defaultAgyAfter };
       })()`);
 
+      // The seeded 'gemini-4-argon' (the old built-in default, retired 2026-12-13) boots as the new one, Carbon.
       assert.strictEqual(
         synthAudit.defaultAgyAfter,
-        'gemini-4-argon',
+        'gemini-4-carbon',
         `#125 scoped cold-catalog picks must never overwrite default antigravity model: ${synthAudit.defaultAgyAfter}`
       );
       for (const r of synthAudit.results) {

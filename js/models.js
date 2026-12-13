@@ -284,25 +284,50 @@
   S.keepsProviderRecord = keepsProviderRecord;
   S.commandProviderRefusal = commandProviderRefusal;
 
+  // Gemini 4 Carbon and Hydrogen tiers, as agy.exe and theo-hub name them (each checked against agy.exe on
+  // 2026-12-13). The cold-boot catalog and SYNTHETIC_DRAFT_MODELS both read these, so the two can never disagree
+  // (v155.64.1 fixed Hydrogen Low/High swapped in one copy only).
+  const AGY_CARBON_TIER_ENUMS = Object.freeze({
+    low: 'MODEL_PLACEHOLDER_M438',
+    medium: 'MODEL_PLACEHOLDER_M437',
+    high: 'MODEL_PLACEHOLDER_M427'
+  });
+  const AGY_HYDROGEN_TIER_ENUMS = Object.freeze({
+    low: 'MODEL_PLACEHOLDER_M527',
+    medium: 'MODEL_PLACEHOLDER_M526',
+    high: 'MODEL_PLACEHOLDER_M525',
+    xhigh: 'MODEL_PLACEHOLDER_M528'
+  });
+
+  // Before the PC's live catalog arrives (or from a PC that sends none) the Antigravity picker offers what the
+  // live picker offers by default: Gemini 4 Carbon (the PC's default model, M427 at High) and Gemini 4 Hydrogen.
+  // Gemini 4 Argon (M417..M419) and Gemini 3.8 Flash (M318..M320) left Antigravity's picker on 2026-12-13 and
+  // agy.exe refuses them ("invalid model selection"), so they are never offered here; a session that ran on one
+  // keeps its name (normalizeDisplayModel) and the PC sends its next message on Carbon at the same tier.
   const MODEL_CATALOG = {
     antigravity: [
       {
-        id: 'gemini-4-argon',
-        label: 'Gemini 4 Argon',
-        shortLabel: 'Gemini 4 Argon',
-        badge: 'Deep Reasoning',
+        id: 'gemini-4-carbon',
+        label: 'Gemini 4 Carbon',
+        shortLabel: 'Gemini 4 Carbon',
+        badge: 'Recommended',
         desc: 'Primary frontier coding & architecture model with configurable thinking depth',
-        cliModel: 'gemini-4-argon',
-        supportsEffort: true
+        cliModel: AGY_CARBON_TIER_ENUMS.high,
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high'],
+        effortModelIds: { ...AGY_CARBON_TIER_ENUMS },
+        isDefault: true
       },
       {
-        id: 'gemini-3.8-flash',
-        label: 'Gemini 3.8 Flash',
-        shortLabel: 'Gemini 3.8 Flash',
-        badge: 'Ultra-Fast',
-        desc: 'High-speed, low-latency model with configurable thinking depth',
-        cliModel: 'gemini-3.8-flash',
-        supportsEffort: true
+        id: 'gemini-4-hydrogen',
+        label: 'Gemini 4 Hydrogen',
+        shortLabel: 'Gemini 4 Hydrogen',
+        badge: 'XHigh',
+        desc: 'Deep reasoning model with an extra-high thinking tier',
+        cliModel: AGY_HYDROGEN_TIER_ENUMS.high,
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        effortModelIds: { ...AGY_HYDROGEN_TIER_ENUMS }
       }
     ],
     claude: [
@@ -379,28 +404,19 @@
         id: 'gemini-4-carbon',
         label: 'Gemini 4 Carbon',
         shortLabel: 'Carbon 4',
-        cliModel: 'MODEL_PLACEHOLDER_M427',
+        cliModel: AGY_CARBON_TIER_ENUMS.high,
         supportsEffort: true,
         efforts: ['low', 'medium', 'high'],
-        effortModelIds: {
-          low: 'MODEL_PLACEHOLDER_M438',
-          medium: 'MODEL_PLACEHOLDER_M437',
-          high: 'MODEL_PLACEHOLDER_M427'
-        }
+        effortModelIds: { ...AGY_CARBON_TIER_ENUMS }
       },
       'gemini-4-hydrogen': {
         id: 'gemini-4-hydrogen',
         label: 'Gemini 4 Hydrogen',
         shortLabel: 'Hydrogen 4',
-        cliModel: 'MODEL_PLACEHOLDER_M525',
+        cliModel: AGY_HYDROGEN_TIER_ENUMS.high,
         supportsEffort: true,
         efforts: ['low', 'medium', 'high', 'xhigh'],
-        effortModelIds: {
-          low: 'MODEL_PLACEHOLDER_M527',
-          medium: 'MODEL_PLACEHOLDER_M526',
-          high: 'MODEL_PLACEHOLDER_M525',
-          xhigh: 'MODEL_PLACEHOLDER_M528'
-        }
+        effortModelIds: { ...AGY_HYDROGEN_TIER_ENUMS }
       },
       'orchestrator-carbon': {
         id: 'orchestrator-carbon',

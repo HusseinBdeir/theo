@@ -227,7 +227,7 @@
     composerMode: 'reply',
     composerRepoPrefix: '',
     customBridgeUrl: '',
-    selectedModelByProvider: { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' },
+    selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
     selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
     threadModelConfig: {},
     claudePermissionMode: null,
@@ -434,7 +434,8 @@
         ? Boolean(rawStoredModelExplicit.antigravity)
         : Boolean(
             rawSavedModels?.antigravity &&
-              String(rawSavedModels.antigravity).trim() !== 'gemini-4-argon'
+              // Either built-in default (Argon until 2026-12-13, Carbon since) is no choice of the owner's.
+              !['gemini-4-argon', 'gemini-4-carbon'].includes(String(rawSavedModels.antigravity).trim())
           ),
       claude: rawStoredModelExplicit
         ? Boolean(rawStoredModelExplicit.claude)
@@ -443,7 +444,7 @@
   }
   const effAgyCat = S.getEffectiveModelCatalog('antigravity');
   const effClaudeCat = S.getEffectiveModelCatalog('claude');
-  const defaultAgyModelId = effAgyCat.find((m) => m.isDefault)?.id || effAgyCat[0]?.id || 'gemini-4-argon';
+  const defaultAgyModelId = effAgyCat.find((m) => m.isDefault)?.id || effAgyCat[0]?.id || 'gemini-4-carbon';
   const defaultClaudeModelId = effClaudeCat.find((m) => m.isDefault)?.id || effClaudeCat[0]?.id || 'claude-opus-5-5';
   if (
     !prefs.selectedModelByProvider ||
@@ -473,7 +474,7 @@
     const liveDefId = effCat.find((m) => m.isDefault)?.id || effCat[0]?.id || '';
     if (!liveDefId) return;
     if (!prefs.selectedModelByProvider || typeof prefs.selectedModelByProvider !== 'object') {
-      prefs.selectedModelByProvider = { antigravity: 'gemini-4-argon', claude: 'claude-opus-5-5' };
+      prefs.selectedModelByProvider = { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' };
     }
     prefs.selectedModelByProvider[cleanProv] = liveDefId;
   }
