@@ -13230,12 +13230,24 @@
     'claude-sonnet-5-5': 'Sonnet 5.5'
   };
 
+  // Gemini 4 Argon and Gemini 3.8 Flash left Antigravity's picker on 2026-12-13 (agy.exe refuses them). While the
+  // catalog does not list the one a plan or a grouping line names, that session starts on Gemini 4 Carbon at the named
+  // tier (the PC would send it there too: theo-hub remote.js retiredAntigravityModelFailover) and its chip says Carbon.
+  const RETIRED_AGY_PICK_IDS = new Set(['gemini-4-argon', 'gemini-3.8-flash']);
+  function isRetiredUnlistedAgyPick(modelId) {
+    const id = String(modelId || '').trim().toLowerCase();
+    if (!RETIRED_AGY_PICK_IDS.has(id)) return false;
+    const cat = typeof S.getEffectiveModelCatalog === 'function' ? S.getEffectiveModelCatalog('antigravity') : [];
+    return !(Array.isArray(cat) && cat.some((m) => m && m.id === id));
+  }
+
   function sanitizeClientPhaseModelSpec(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const prov = String(raw.provider || '').trim().toLowerCase();
     if (/*parity:phase_plan_reminder*/ prov !== 'claude' && prov !== 'antigravity') return null;
-    const modelId = String(raw.modelId || '').trim().toLowerCase();
+    let modelId = String(raw.modelId || '').trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{1,47}$/.test(modelId)) return null;
+    if (isRetiredUnlistedAgyPick(modelId)) modelId = 'gemini-4-carbon';
     const effort = String(raw.effort || '').trim().toLowerCase();
     if (effort !== '' && effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'xhigh') {
       return null;
@@ -15087,6 +15099,21 @@
   const GROUPING_SENT_SVG =
     '<svg class="turn-grouping-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>';
 
+  // The model a grouping button shows and starts: a retired Argon / 3.8 Flash the catalog no longer lists is Carbon at
+  // that tier (isRetiredUnlistedAgyPick); the parsed line itself keeps what the reply named.
+  function groupingModelShown(sessModel) {
+    if (!sessModel || typeof sessModel !== 'object' || !isRetiredUnlistedAgyPick(sessModel.modelId)) return sessModel;
+    const effWord = PHASE_PLAN_EFFORT_WORD[sessModel.effort] || 'High';
+    return {
+      ...sessModel,
+      family: 'carbon',
+      modelId: 'gemini-4-carbon',
+      customModel: 'Gemini 4 Carbon',
+      shortLabel: 'Carbon',
+      label: `Carbon ${effWord}`
+    };
+  }
+
   function resolveGroupingModelTarget(sessModel) {
     if (!sessModel || typeof sessModel !== 'object') return null;
     const prov = S.liveProviderOf(sessModel.provider);
@@ -15157,11 +15184,12 @@
       return `<button type="button" class="turn-grouping-btn is-started" data-grouping-key="${S.esc(key)}" data-grouping-state="started" data-ide-open-session="${S.esc(started.threadId)}" data-session-prov="${S.esc(started.provider)}" data-micro-tip="Already started: open that session" aria-label="${S.esc(aria)}">${GROUPING_CHECK_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span></button>`;
     }
     const lbl = sess.explicit ? `Session ${sess.label} · ${refs}` : refs;
-    const modBadge = sess.model?.shortLabel || '';
+    const shownModel = groupingModelShown(sess.model);
+    const modBadge = shownModel?.shortLabel || '';
     const modHtml = modBadge ? ` <span class="turn-grouping-model" aria-hidden="true">${S.esc(modBadge)}</span>` : '';
-    const modClause = sess.model?.label ? ` on ${sess.model.label}` : '';
-    const tip = sess.model?.label
-      ? `New linked session on ${sess.model.label} with this text typed in`
+    const modClause = shownModel?.label ? ` on ${shownModel.label}` : '';
+    const tip = shownModel?.label
+      ? `New linked session on ${shownModel.label} with this text typed in`
       : 'New linked session with this text typed in';
     const aria = `Open a new linked session${modClause} to ${sess.items.every((it) => it.kind === 'unit') ? 'run' : 'build'} ${groupingJoinNames(names)}, with the text typed in`;
     return `<button type="button" class="turn-grouping-btn" data-grouping-key="${S.esc(key)}" data-grouping-state="new" data-grouping-start="${S.esc(key)}" data-micro-tip="${S.esc(tip)}" aria-label="${S.esc(aria)}">${GROUPING_PLUS_SVG}<span class="turn-grouping-lbl">${S.esc(lbl)}</span>${modHtml}</button>`;
@@ -15215,7 +15243,7 @@
     const sourceTitle = (shortTitle ? shortTitle(title, { peel: false, max: 120 }) : '') || title;
     const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle, sourceId: entry.sourceId, familyTitle });
     const srcProv = S.liveProviderOf((srcRow?.provider || entry.provider));
-    let targetModel = entry.session.model ? resolveGroupingModelTarget(entry.session.model) : null;
+    let targetModel = entry.session.model ? resolveGroupingModelTarget(groupingModelShown(entry.session.model)) : null;
     if (
       targetModel &&
       typeof S.hasSignedInProviderRemote === 'function' &&

@@ -5,12 +5,16 @@
 // Gemini 3.8 Flash (M318..M320), which left the picker on 2026-12-13 and which agy.exe refuses with "invalid model
 // selection" (owner 2026-12-13: "i tried using carbon high why did it show invalid model selection? fix this", then
 // "Build #1" of da479bf7). Holds on a cold catalog (no antigravityModelCatalog in the PC's state):
-//   1. A saved Flash default (even one marked as the owner's choice) and a saved per-session Argon pick boot as Carbon.
+//   1. A saved Flash default (even one marked as the owner's choice) boots as the Carbon default; a saved per-session
+//      Argon High pick boots as Carbon High (its tier kept), as the PC would send it (theo-hub
+//      retiredAntigravityModelFailover).
 //   2. The picker lists Carbon (Low, Medium, High) and Hydrogen (Low, Medium, High, XHigh) and nothing retired; each
-//      tier's enum is the one agy.exe and theo-hub take, setModel sends it, and normalizeDisplayModel names it back.
+//      tier's enum is the one agy.exe and theo-hub take, setModel sends it, and normalizeDisplayModel names it back; a
+//      retired id picked by name (an older draft, a plan) is Carbon at its tier.
 //   3. A session that ran on a retired model (an Argon Low label, a Flash Medium enum) still has that name in its
 //      history, but its next message goes out on Carbon at the same tier (M438, M437), never a retired enum or name.
-//   4. A new Antigravity session shows and sends Carbon High (M427).
+//   4. A new Antigravity session shows and sends Carbon High (M427); a new-session pick naming Argon Low is Carbon Low.
+//   5. A grouping line naming "Argon Low" / "3.8 Flash Medium" shows Carbon on its buttons and starts Carbon Low.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
     const prevState = srv.mockStatePayload;
@@ -19,6 +23,7 @@ module.exports = {
     const DEV130 = 'pc130';
     const ARGON_ID = 'p130-ran-argon-low';
     const FLASH_ID = 'p130-ran-flash-medium';
+    const PLAN_ID = 'p130-plan-root';
     const RETIRED_RE = /MODEL_PLACEHOLDER_M(?:41[789]|31[89]|32[02])\b|gemini-4-argon|gemini-3\.8-flash|\bArgon\b|3\.8 Flash/i;
 
     const row130 = (id, title, model, ageMs) => ({
@@ -37,7 +42,8 @@ module.exports = {
     });
     const rows130 = [
       row130(ARGON_ID, 'Session that ran on Argon Low 130', 'Gemini 4 Argon (Low)', 1000),
-      row130(FLASH_ID, 'Session that ran on Flash Medium 130', 'MODEL_PLACEHOLDER_M319', 2000)
+      row130(FLASH_ID, 'Session that ran on Flash Medium 130', 'MODEL_PLACEHOLDER_M319', 2000),
+      { ...row130(PLAN_ID, 'Plan naming retired models 130', 'Claude Opus 5.5', 3000), provider: 'claude' }
     ];
     const signedIn130 = (prov, email) => ({
       active: true,
@@ -75,7 +81,26 @@ module.exports = {
         { id: `${row.id}-a1`, role: 'assistant', text: 'Done.', createdAt: new Date(row.updatedAt - 2000).toISOString(), status: 'DONE', toolCalls: [] }
       ]
     });
-    const thrMap130 = { [ARGON_ID]: thread130(rows130[0]), [FLASH_ID]: thread130(rows130[1]) };
+    const groupingReply130 = [
+      '### Proactive Note',
+      '',
+      '1. **Reply on the session that ran on Argon**: keep its tier. Impact: Moderate. Timing: Now. Build: S (js/models.js).',
+      '2. **Reply on the session that ran on Flash**: keep its tier. Impact: Moderate. Timing: Now. Build: S (js/models.js).',
+      '',
+      'Recommended grouping: Session A = #1 (S, Argon Low). Session B = #2 (S, 3.8 Flash Medium).'
+    ].join('\n');
+    const thrMap130 = {
+      [ARGON_ID]: thread130(rows130[0]),
+      [FLASH_ID]: thread130(rows130[1]),
+      [PLAN_ID]: {
+        ...thread130(rows130[2]),
+        provider: 'claude',
+        messages: [
+          { id: 'p130-u1', role: 'user', text: 'Plan the retired-model replies', createdAt: new Date(now130 - 6000).toISOString(), status: 'DONE', toolCalls: [] },
+          { id: 'p130-a1', role: 'assistant', text: groupingReply130, createdAt: new Date(now130 - 5000).toISOString(), status: 'DONE', toolCalls: [] }
+        ]
+      }
+    };
 
     srv.mockStatePayload = coldSnap130;
     srv.mockThreadHandler = (sp) => thrMap130[sp.get('id')] || null;
@@ -112,7 +137,7 @@ module.exports = {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
       await sleep(250);
-      await evalJs(`((snap, thrs, argonId, flashId) => {
+      await evalJs(`((snap, thrs, argonId, flashId, planId) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
         sessionStorage.removeItem('__theo_test_keep_drafts');
         sessionStorage.removeItem('theo_grouping_fills_v1');
@@ -124,19 +149,19 @@ module.exports = {
           desktopWorkbenchBootV92: true,
           selectedThreadId: flashId,
           composerMode: 'reply',
-          openEditorTabs: [argonId, flashId],
+          openEditorTabs: [argonId, flashId, planId],
           closedEditorTabIds: [],
-          // An owner who once picked Flash as their default, and Argon Medium for one session.
+          // An owner who once picked Flash as their default, and Argon High for the Flash session.
           selectedModelByProvider: { antigravity: 'gemini-3.8-flash', claude: 'claude-opus-5-5' },
           modelSelectionExplicit: { antigravity: true, claude: true },
           selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
           threadModelConfig: {
-            [argonId]: { modelId: 'gemini-4-argon', effort: 'medium', provider: 'antigravity', updatedAt: Date.now() }
+            [flashId]: { modelId: 'gemini-4-argon', effort: 'high', provider: 'antigravity', updatedAt: Date.now() }
           }
         }));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
         return true;
-      })(${JSON.stringify(coldSnap130)}, ${JSON.stringify(thrMap130)}, ${JSON.stringify(ARGON_ID)}, ${JSON.stringify(FLASH_ID)})`);
+      })(${JSON.stringify(coldSnap130)}, ${JSON.stringify(thrMap130)}, ${JSON.stringify(ARGON_ID)}, ${JSON.stringify(FLASH_ID)}, ${JSON.stringify(PLAN_ID)})`);
 
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
       await waitCond130(`Boolean(window.__theoTestWs && window.__theoTestWs.getModelRecommenderApi && window.__theoTestWs.getState())`, 'boot state');
@@ -151,16 +176,26 @@ module.exports = {
         'cold rows'
       );
 
-      // 1. Saved retired picks boot as Carbon.
+      // 1. Saved retired picks boot as Carbon: the default as the default, a per-session pick at its own tier.
       const boot130 = await evalJs(`(() => {
-        const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const p = api.getPrefs();
+        const pick = (p.threadModelConfig || {})[${JSON.stringify(FLASH_ID)}] || null;
+        const row = (window.__theoTestWs.getState()?.rows || []).find((r) => r && r.id === ${JSON.stringify(FLASH_ID)});
+        const cfg = api.getEffectiveSessionModelConfig(row, 'antigravity', false);
         return {
           defAgy: p.selectedModelByProvider?.antigravity || '',
-          argonPickKept: Boolean(p.threadModelConfig && p.threadModelConfig[${JSON.stringify(ARGON_ID)}])
+          pick: pick ? { modelId: pick.modelId, effort: pick.effort } : null,
+          cfg: { cliModel: cfg.cliModel, effort: cfg.effort, displayLabel: cfg.displayLabel }
         };
       })()`);
       assert.strictEqual(boot130.defAgy, 'gemini-4-carbon', `#130 a saved Flash default must boot as Carbon: ${JSON.stringify(boot130)}`);
-      assert.strictEqual(boot130.argonPickKept, false, '#130 a saved per-session Argon pick must not survive boot on a cold catalog');
+      assert.deepStrictEqual(boot130.pick, { modelId: 'gemini-4-carbon', effort: 'high' }, `#130 a saved Argon High pick boots as Carbon High: ${JSON.stringify(boot130)}`);
+      assert.deepStrictEqual(
+        boot130.cfg,
+        { cliModel: 'MODEL_PLACEHOLDER_M427', effort: 'high', displayLabel: 'Gemini 4 Carbon (High)' },
+        `#130 the session's saved pick wins over the tier it ran on: ${JSON.stringify(boot130)}`
+      );
 
       // 2. What the picker offers on the Flash session, and the enum each tier sends.
       await evalJs(`(() => { document.querySelector('[data-ide-open-session=${JSON.stringify(FLASH_ID)}]')?.click(); return true; })()`);
@@ -207,9 +242,9 @@ module.exports = {
           ['gemini-4-hydrogen', 'medium', 'MODEL_PLACEHOLDER_M526', 'Gemini 4 Hydrogen (Medium)'],
           ['gemini-4-hydrogen', 'high', 'MODEL_PLACEHOLDER_M525', 'Gemini 4 Hydrogen (High)'],
           ['gemini-4-hydrogen', 'xhigh', 'MODEL_PLACEHOLDER_M528', 'Gemini 4 Hydrogen (XHigh)'],
-          // A retired id asked for by name falls back to a live model, never to itself.
-          ['gemini-4-argon', 'low', '', ''],
-          ['gemini-3.8-flash', 'medium', '', '']
+          // A retired id asked for by name (an older draft, a plan) is Carbon at its tier, never itself.
+          ['gemini-4-argon', 'low', 'MODEL_PLACEHOLDER_M438', 'Gemini 4 Carbon (Low)'],
+          ['gemini-3.8-flash', 'medium', 'MODEL_PLACEHOLDER_M437', 'Gemini 4 Carbon (Medium)']
         ];
         const sent = [];
         const results = [];
@@ -283,6 +318,33 @@ module.exports = {
         `#130 a Flash Medium session must reply on Carbon Medium: ${JSON.stringify(ranOn130)}`
       );
       assert.strictEqual(ranOn130.flashName, 'Gemini 3.8 Flash (Medium)', '#130 a history line that ran on Flash keeps its name');
+
+      // A pick saved by an older build while the session ran on Flash (ranModelAtPick 'gemini-3.8-flash'), with a newer
+      // Flash reply dated after it, still stands: the saved key reads as the key that model has now.
+      const oldPick130 = await evalJs(`(() => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const p = api.getPrefs();
+        if (!p.threadModelConfig) p.threadModelConfig = {};
+        p.threadModelConfig[${JSON.stringify(FLASH_ID)}] = {
+          modelId: 'gemini-4-hydrogen',
+          effort: 'xhigh',
+          provider: 'antigravity',
+          ranModelAtPick: 'gemini-3.8-flash',
+          updatedAt: 1000
+        };
+        const base = (window.__theoTestWs.getState()?.rows || []).find((r) => r && r.id === ${JSON.stringify(FLASH_ID)});
+        const row = { ...base, model: 'MODEL_PLACEHOLDER_M319', modelUpdatedAt: 2000 };
+        delete row.hostModel;
+        delete row.ranModel;
+        const c = api.getEffectiveSessionModelConfig(row, 'antigravity', false);
+        delete p.threadModelConfig[${JSON.stringify(FLASH_ID)}];
+        return { cliModel: c.cliModel, effort: c.effort, displayLabel: c.displayLabel };
+      })()`);
+      assert.deepStrictEqual(
+        oldPick130,
+        { cliModel: 'MODEL_PLACEHOLDER_M528', effort: 'xhigh', displayLabel: 'Gemini 4 Hydrogen (XHigh)' },
+        `#130 an older build's pick on a Flash session must stand: ${JSON.stringify(oldPick130)}`
+      );
       assert.strictEqual(ranOn130.argonName, 'Gemini 4 Argon (Low)', '#130 a history line that ran on Argon keeps its name');
 
       await evalJs(`(() => { document.querySelector('[data-ide-open-session=${JSON.stringify(ARGON_ID)}]')?.click(); return true; })()`);
@@ -315,6 +377,58 @@ module.exports = {
       assert.strictEqual(newSend130.provider, 'antigravity');
       assert.strictEqual(newSend130.model, 'MODEL_PLACEHOLDER_M427', `#130 new session model: ${JSON.stringify(newSend130)}`);
       assert.strictEqual(newSend130.effort, 'high');
+
+      // A new-session pick naming Argon Low (an older draft's saved model, a phase plan) is Carbon Low.
+      await evalJs(`(() => { document.getElementById('btn-sess-new-agy')?.click(); return true; })()`);
+      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__'`, 'new Antigravity session again');
+      const newPick130 = await evalJs(`(() => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const applied = api.setSessionModelConfig({ provider: 'antigravity', threadId: '__new__', modelId: 'gemini-4-argon', effort: 'low', persistProviderDefault: false });
+        const c = api.getEffectiveSessionModelConfig(null, 'antigravity', true);
+        const out = {
+          applied: applied.cliModel,
+          cliModel: c.cliModel,
+          effort: c.effort,
+          displayLabel: c.displayLabel,
+          defAgy: api.getPrefs().selectedModelByProvider?.antigravity || ''
+        };
+        api.setSessionModelConfig({ provider: 'antigravity', threadId: '__new__', modelId: 'gemini-4-carbon', effort: 'high', persistProviderDefault: false });
+        return out;
+      })()`);
+      assert.deepStrictEqual(
+        newPick130,
+        { applied: 'MODEL_PLACEHOLDER_M438', cliModel: 'MODEL_PLACEHOLDER_M438', effort: 'low', displayLabel: 'Gemini 4 Carbon (Low)', defAgy: 'gemini-4-carbon' },
+        `#130 a new-session Argon Low pick: ${JSON.stringify(newPick130)}`
+      );
+
+      // 5. A grouping line naming retired models: Carbon on the buttons, Carbon Low when Session A is tapped.
+      await evalJs(`(() => { document.querySelector('[data-ide-open-session=${JSON.stringify(PLAN_ID)}]')?.click(); return true; })()`);
+      await waitCond130(
+        `window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === ${JSON.stringify(PLAN_ID)} && document.querySelectorAll('#chat-stream .turn-grouping-btn').length === 2`,
+        'grouping buttons on the plan'
+      );
+      const groupingBtns130 = await evalJs(`(() => Array.from(document.querySelectorAll('#chat-stream .turn-grouping-btn')).map((b) => ({
+        badge: (b.querySelector('.turn-grouping-model')?.textContent || '').trim(),
+        tip: b.getAttribute('data-micro-tip') || '',
+        aria: b.getAttribute('aria-label') || ''
+      })))()`);
+      assert.deepStrictEqual(groupingBtns130.map((b) => b.badge), ['Carbon', 'Carbon'], `#130 grouping badges: ${JSON.stringify(groupingBtns130)}`);
+      assert.ok(/on Carbon Low\b/.test(groupingBtns130[0].tip) && /on Carbon Medium\b/.test(groupingBtns130[1].tip), JSON.stringify(groupingBtns130));
+      for (const b of groupingBtns130) {
+        assert.ok(!RETIRED_RE.test(`${b.badge} ${b.tip} ${b.aria}`), `#130 a grouping button must name nothing retired: ${JSON.stringify(b)}`);
+      }
+      await evalJs(`(() => { document.querySelectorAll('#chat-stream .turn-grouping-btn')[0]?.click(); return true; })()`);
+      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__'`, 'Session A draft');
+      await sleep(60);
+      const groupingCfg130 = await evalJs(`(() => {
+        const c = window.__theoTestWs.getModelRecommenderApi().getEffectiveSessionModelConfig(null, 'antigravity', true);
+        return { cliModel: c.cliModel, effort: c.effort, pill: document.getElementById('composer-model-label')?.textContent?.trim() || '' };
+      })()`);
+      assert.deepStrictEqual(
+        groupingCfg130,
+        { cliModel: 'MODEL_PLACEHOLDER_M438', effort: 'low', pill: 'Gemini 4 Carbon (Low)' },
+        `#130 Session A (Argon Low) starts on Carbon Low: ${JSON.stringify(groupingCfg130)}`
+      );
 
       console.log(
         '[PASS] Adversarial #130: cold-boot Antigravity catalog is Carbon (default, M427) + Hydrogen with no retired ' +

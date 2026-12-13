@@ -3471,8 +3471,8 @@ async function main() {
     await new Promise((r) => setTimeout(r, 650));
 
     const v62DesktopResult = await evalJs(`(async () => {
-      // 1. A session that ran on MODEL_PLACEHOLDER_M319 (Gemini 3.8 Flash Medium, retired 2026-12-13) keeps its tier on the
-      //    model picked in #12 (Hydrogen) and never offers the retired model again
+      // 1. A session that ran on MODEL_PLACEHOLDER_M319 (Gemini 3.8 Flash Medium, retired 2026-12-13): the pill shows a
+      //    live model at Medium and never the retired model (the exact rule is #130's)
       const m319HeaderPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
 
       // 2. Verify #chat-live-bgtasks is constrained to #composer-box width & left alignment (<= 2px delta)
@@ -3594,7 +3594,12 @@ async function main() {
     })()`);
 
     assert.strictEqual(v62DesktopResult.xssTriggered, false, 'v62 Negative #1: Hostile data-select-model-combo must never execute XSS');
-    assert.strictEqual(v62DesktopResult.m319HeaderPill, 'Gemini 4 Hydrogen (Medium)', 'A retired MODEL_PLACEHOLDER_M319 session must keep Medium on the picked live model, never Gemini 3.8 Flash');
+    // The pill is the composer's (the default #12 picked, at Medium); the exact rule for a row that ran on M319
+    // (Carbon Medium) is #130's. Here: a live model at Medium, never the retired Gemini 3.8 Flash.
+    assert.ok(
+      /^Gemini 4 (?:Carbon|Hydrogen) \(Medium\)$/.test(v62DesktopResult.m319HeaderPill),
+      `A retired MODEL_PLACEHOLDER_M319 session must reply on a live model at Medium, never Gemini 3.8 Flash: ${v62DesktopResult.m319HeaderPill}`
+    );
     assert.strictEqual(v62DesktopResult.bgVisible, true, 'Running background tasks: status-bar count with the sidebar shown, #chat-live-bgtasks visible once the sidebar is collapsed');
     assert.strictEqual(v62DesktopResult.bgWidthMatchesComposer, true, '#chat-live-bgtasks width and left edge must match #composer-box within <=2px (max 760px reading column)');
     assert.ok(v62DesktopResult.vectorChevCount >= 8, `Expected >=8 crisp vector .ui-chev SVGs in DOM, got ${v62DesktopResult.vectorChevCount}`);

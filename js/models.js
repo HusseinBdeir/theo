@@ -303,7 +303,8 @@
   // live picker offers by default: Gemini 4 Carbon (the PC's default model, M427 at High) and Gemini 4 Hydrogen.
   // Gemini 4 Argon (M417..M419) and Gemini 3.8 Flash (M318..M320) left Antigravity's picker on 2026-12-13 and
   // agy.exe refuses them ("invalid model selection"), so they are never offered here; a session that ran on one
-  // keeps its name (normalizeDisplayModel) and the PC sends its next message on Carbon at the same tier.
+  // keeps its name in its history (normalizeDisplayModel) and its next message goes out on Carbon at the same tier,
+  // from this app (inferModelIdFromRaw) and from the PC alike.
   const MODEL_CATALOG = {
     antigravity: [
       {
@@ -1056,6 +1057,13 @@
       });
       if (exactCatHit) return exactCatHit.id;
     }
+    // Gemini 3.8 Flash and Gemini 4 Argon left Antigravity's picker on 2026-12-13 (agy.exe refuses them): a name for
+    // one the catalog no longer lists stands for Gemini 4 Carbon, so a session, saved pick or plan naming it keeps its
+    // tier on Carbon, as the PC sends it (theo-hub remote.js retiredAntigravityModelFailover).
+    const retiredStandInId = () =>
+      effCatalog.find((m) => m.id === 'gemini-4-carbon')?.id ||
+      effCatalog.find((m) => m.id.includes('carbon') && !m.isOrchestrator)?.id ||
+      '';
     if (
       low === 'model_placeholder_m318' ||
       low === 'model_placeholder_m319' ||
@@ -1064,7 +1072,7 @@
       low.includes('3.8') ||
       low.includes('flash')
     ) {
-      return effCatalog.find((m) => m.id.includes('flash'))?.id || 'gemini-3.8-flash';
+      return effCatalog.find((m) => m.id.includes('flash'))?.id || retiredStandInId() || 'gemini-3.8-flash';
     }
     if (
       low === 'model_placeholder_m417' ||
@@ -1075,7 +1083,9 @@
         !low.includes('carbon') &&
         !low.includes('hydrogen'))
     ) {
-      return effCatalog.find((m) => m.id.includes('argon') && !m.isOrchestrator)?.id || 'gemini-4-argon';
+      return (
+        effCatalog.find((m) => m.id.includes('argon') && !m.isOrchestrator)?.id || retiredStandInId() || 'gemini-4-argon'
+      );
     }
     if (
       low === 'model_placeholder_m427' ||
@@ -1214,16 +1224,16 @@
         return `Gemini 3.8 Flash (${effCap})`;
       }
       if (
-        !s ||
-        low === 'gemini' ||
-        /*parity:not_a_provider*/ low === 'antigravity' ||
-        low.includes('3.1') ||
         low === 'model_placeholder_m417' ||
         low === 'model_placeholder_m418' ||
         low === 'model_placeholder_m419' ||
         low.includes('argon')
       ) {
         return `Gemini 4 Argon (${effCap})`;
+      }
+      // No model, or a generic Gemini name: the PC's default Gemini, Carbon (Argon until it was retired 2026-12-13).
+      if (!s || low === 'gemini' || /*parity:not_a_provider*/ low === 'antigravity' || low.includes('3.1')) {
+        return `Gemini 4 Carbon (${effCap})`;
       }
       const liveMatch = lookupPwaLiveCatalogModel(s);
       if (liveMatch) {
@@ -1482,7 +1492,9 @@
         !ranRaw || /neon|hydrogen|^gemini$/i.test(ranRaw) || modelPickKey(ranRaw, cleanProv) === pickKey;
       return pcIsOrchEchoOrSame && ranIsOrchReply ? saved : null;
     }
-    const ranAtPick = String(saved.ranModelAtPick || '').trim();
+    // Read through modelPickKey: a key saved before Argon / 3.8 Flash were retired ('gemini-3.8-flash') reads as the
+    // key the same model has now (Carbon), so the pick is compared like for like; a current key comes back as it was.
+    const ranAtPick = modelPickKey(String(saved.ranModelAtPick || '').trim(), cleanProv);
     if (!ranAtPick) return null;
     if (!pickKey || pickKey === ranAtPick) return null;
     return modelPickKey(rowRanModel(row), cleanProv) === ranAtPick ? saved : null;
