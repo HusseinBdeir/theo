@@ -24990,6 +24990,10 @@ summary,
     flex-shrink: 0.2;
     min-width: 24px;
   }
+
+  html.sidebar-narrow .ide-tree-acts .ide-row-act.link-act {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

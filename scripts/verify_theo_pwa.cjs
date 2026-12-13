@@ -13331,8 +13331,9 @@ async function main() {
         assert.strictEqual(v123AfterReload.clearedClosed, true, 'v123: reopening clears session from closedEditorTabIds');
 
         // v114 (user 2026-12-01: "when i look at a thread it now only shows icons, i cant see the words anymore"): a
-        // hovered row keeps its name. It shows Stop, Pin and the menu only, and the word of its release pill folds to
-        // the glyph; the word comes back when the pointer leaves. Close tab, Rename and Archive are in the menu.
+        // hovered row keeps its name. It shows Stop, New linked session, Pin and the menu only, and the word of its
+        // release pill folds to the glyph; the word comes back when the pointer leaves. Close tab, Rename and Archive
+        // are in the menu.
         const leftRowSel114 = '.ide-tree-row[data-ide-open-session="ab0bdebb-aaaa-bbbb-cccc-dddddddddddd"]';
         const readRow114 = () => evalJs(`(() => {
           const row = document.querySelector(${JSON.stringify(leftRowSel114)});
@@ -13371,8 +13372,12 @@ async function main() {
         assert.strictEqual(hover114.wordShown, false, 'v114: a hovered row folds the word of its release pill');
         assert.ok(hover114.glyphW === 10 && hover114.pillW <= 24, `v114: the folded pill is its glyph only (pill ${hover114.pillW}px)`);
         assert.ok(
-          hover114.acts.length >= 2 && hover114.acts.length <= 3 && hover114.acts.includes('Session actions') && hover114.acts.includes('Pin chat'),
-          `v114: a hovered row shows Stop, Pin and the menu only (got ${JSON.stringify(hover114.acts)})`
+          hover114.acts.length >= 3 &&
+            hover114.acts.length <= 4 &&
+            hover114.acts.includes('New linked session') &&
+            hover114.acts.includes('Session actions') &&
+            hover114.acts.includes('Pin chat'),
+          `v114: a hovered row shows Stop, New linked session, Pin and the menu only (got ${JSON.stringify(hover114.acts)})`
         );
         assert.ok(!hover114.acts.some((a) => /Archive|Rename|Close/.test(a || '')), `v114: Archive, Rename and Close tab are not hover buttons (got ${JSON.stringify(hover114.acts)})`);
         assert.strictEqual(hover114.hiddenArchive, true, 'v114: the archive button stays in the row for the Delete key');
@@ -13381,6 +13386,32 @@ async function main() {
         await new Promise((r) => setTimeout(r, 60));
         const away114 = await readRow114();
         assert.strictEqual(away114.wordShown, true, 'v114: the word of the release pill returns when the pointer leaves');
+        // Running row with a release pill at 300px: all 4 hover buttons (Stop, New linked, Pin, Menu) fit without overflow or title squeeze.
+        await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          const row = st.rows.find((r) => r.id === 'ab0bdebb-aaaa-bbbb-cccc-dddddddddddd');
+          if (row) { row.__prev114 = { status: row.status, dot: row.dot, category: row.category }; Object.assign(row, { status: 'working', dot: 'running', category: 'working' }); }
+          window.__theoTestWs.renderSidebar();
+          return true;
+        })()`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rest114.cx, y: rest114.cy }, sessionId);
+        await new Promise((r) => setTimeout(r, 60));
+        const hoverRun114 = await readRow114();
+        assert.ok(hoverRun114.titleW >= 36 && hoverRun114.overflow === 0, `v114: running row with release pill keeps title and 0 overflow (got ${JSON.stringify(hoverRun114)})`);
+        assert.deepStrictEqual(
+          hoverRun114.acts,
+          ['Stop session', 'New linked session', 'Pin chat', 'Session actions'],
+          `v114: running row shows all 4 hover buttons in order (got ${JSON.stringify(hoverRun114.acts)})`
+        );
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
+        await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          const row = st.rows.find((r) => r.id === 'ab0bdebb-aaaa-bbbb-cccc-dddddddddddd');
+          if (row && row.__prev114) { Object.assign(row, row.__prev114); delete row.__prev114; }
+          window.__theoTestWs.renderSidebar();
+          return true;
+        })()`);
+        await new Promise((r) => setTimeout(r, 60));
         const menu114 = await evalJs(`(() => {
           document.querySelector(${JSON.stringify(leftRowSel114)} + ' [data-sess-ctx-menu]')?.click();
           const menu = document.getElementById('ide-context-menu');

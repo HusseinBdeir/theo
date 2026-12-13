@@ -254,6 +254,7 @@
     restore: uiIcon('<rect x="2.5" y="3" width="11" height="3" rx=".8"/><path d="M3.5 6v6a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6M8 11.5v-3M6.5 9.8L8 8.3l1.5 1.5"/>'),
     archive: uiIcon('<rect x="2.5" y="3" width="11" height="3" rx=".8"/><path d="M3.5 6v6a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6M6.5 9h3"/>'),
     plus: uiIcon('<path d="M8 3.5v9M3.5 8h9"/>'),
+    branchPlus: uiIcon('<circle cx="4" cy="3.8" r="1.5"/><path d="M4 5.3v3.5a2 2 0 0 0 2 2h1.5M11.8 8.4v4.8M9.4 10.8h4.8"/>'),
     search: uiIcon('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/>'),
     terminal: uiIcon('<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M4.8 6.3L7 8l-2.2 1.7M8.3 10h2.8"/>'),
     subagent: uiIcon('<circle cx="8" cy="4.2" r="1.8"/><circle cx="4.2" cy="11.8" r="1.7"/><circle cx="11.8" cy="11.8" r="1.7"/><path d="M7 5.8L5 10.2M9 5.8l2 4.4"/>'),
@@ -7303,64 +7304,11 @@
           S.openGroupContextMenu(gid, e.clientX, e.clientY);
         }
       });
-      sideTree.addEventListener('keydown', async (e) => {
-        if (isPinLocked()) return;
-        if (S.activeIdeRename) {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            e.stopPropagation();
-            S.finishIdeInlineRename(true);
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            S.finishIdeInlineRename(false);
-          }
-          return;
-        }
-        const activeRowOrTarget =
-          e.target.closest?.('.ide-tree-row[data-ide-open-session]') ||
-          document.activeElement?.closest?.('.ide-tree-row[data-ide-open-session]');
-        const activeGrpOrTarget =
-          e.target.closest?.('.ide-tree-group-btn[data-group-id]') ||
-          document.activeElement?.closest?.('.ide-tree-group-btn[data-group-id]');
-        const rowEl = activeRowOrTarget || null;
-        const grpBtn = activeGrpOrTarget || null;
-        if (await S.handleSidebarGroupMoveKeydown(e, sideTree, grpBtn)) return;
-        if (e.key === 'F2' && !hasBlockingModalOpen()) {
-          e.preventDefault();
-          if (rowEl && rowEl.dataset.ideOpenSession && rowEl.dataset.ideOpenSession !== '__new__') {
-            S.beginIdeInlineRename('session', rowEl.dataset.ideOpenSession);
-          } else if (grpBtn && grpBtn.dataset.groupId && grpBtn.dataset.groupId !== 'ungrouped' && grpBtn.dataset.groupId !== 'archived') {
-            S.beginIdeInlineRename('group', grpBtn.dataset.groupId);
-          }
-          return;
-        }
-        if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && rowEl?.dataset?.ideOpenSession && rowEl.dataset.ideOpenSession !== '__new__') {
-          e.preventDefault();
-          const rect = rowEl.getBoundingClientRect();
-          S.openSessionContextMenu(rowEl.dataset.ideOpenSession, rect.left + 24, rect.bottom + 2);
-          return;
-        }
-        if (e.key === 'Delete' && rowEl?.dataset?.ideOpenSession && e.target === rowEl) {
-          const sid = rowEl.dataset.ideOpenSession;
-          const r = (appState?.rows || []).find((x) => x && x.id === sid);
-          if (r && !r.archived) {
-            e.preventDefault();
-            rowEl.querySelector('[data-sess-act="archive"]')?.click();
-          }
-          return;
-        }
-        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rowEl && e.target === rowEl) {
-          e.preventDefault();
-          const allVisible = Array.from(sideTree.querySelectorAll('.ide-tree-row[data-ide-open-session]')).filter(
-            (n) => !n.closest('.ide-tree-group.collapsed')
-          );
-          const idx = allVisible.indexOf(rowEl);
-          const nextIdx = e.key === 'ArrowDown' ? idx + 1 : idx - 1;
-          if (nextIdx >= 0 && nextIdx < allVisible.length) {
-            allVisible[nextIdx].focus();
-          }
-        }
+      sideTree.addEventListener('keydown', (e) => {
+        S.handleSidebarTreeKeydown?.(e, sideTree, {
+          navBlocked: isShellNavigationBlocked(),
+          modalOpen: hasBlockingModalOpen()
+        });
       });
       sideTree.addEventListener('focusout', (e) => {
         if (S.activeIdeRename && e.target === S.activeIdeRename.el) {
@@ -8812,6 +8760,7 @@
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
           // Check #122: "Continue in Claude Code" on a read-only session, and a new linked session in its family.
           continueReadOnlyInClaude: (id) => S.continueReadOnlyInClaude?.(id), openNewLinkedSession: (id, p) => S.openNewLinkedSession?.(id, p),
+          openInbox: (k) => S.openInbox?.(k), isInboxActive: () => S.isInboxActive?.(),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
           // Check #110: a PC shown offline gets no Mark as Read when a session is left.

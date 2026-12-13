@@ -5349,6 +5349,7 @@
         rows: [
           ['↑ / ↓', 'Move across sessions and groups'],
           ['Enter', 'Open selected session or toggle group'],
+          ['Alt+L', 'Start new linked session'],
           ['Alt+↑ / Alt+↓', 'Move custom group up or down']
         ]
       }

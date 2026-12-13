@@ -334,7 +334,238 @@ module.exports = {
       await evalJs(`document.querySelector('[data-family-unlink="__new__"]')?.click()`);
       await waitCond(`!document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')`, 'detach removes linked draft row immediately');
 
-      console.log('[PASS] Adversarial #123: linked draft renders directly below parent before typing or sending (0-child & multi-child parents, pointer hover, empty box, provider switch, filters, Drafts chip, split pane, title update, parked reopen, child-of-child, emptied-and-left, mobile Sessions card, close & detach)');
+      // 6. 1-click inline hover button (.ide-row-act.link-act) and Alt+L shortcut on focused row.
+      await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${OTHER}"]')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '${OTHER}'`, 'back on OTHER before inline hover test');
+      const soloPt = await pointAt(`#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"]`);
+      assert.ok(soloPt, '#123 SOLO_PLAN row positioned');
+      await mouse('mouseMoved', soloPt.x, soloPt.y);
+      await sleep(80);
+      const linkBtnPt = await evalJs(`(() => {
+        const b = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"] .ide-row-act.link-act');
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tip: b.dataset.microTip || '' } : null;
+      })()`);
+      assert.ok(linkBtnPt && linkBtnPt.tip === 'New linked session (Alt+L)', `#123 hovered row exposes inline New linked session button: ${JSON.stringify(linkBtnPt)}`);
+      await mouse('mouseMoved', linkBtnPt.x, linkBtnPt.y);
+      await sleep(80);
+      const tipState = await evalJs(`(() => ({
+        tipShown: document.getElementById('ide-micro-tip')?.hidden === false,
+        tipText: document.getElementById('ide-micro-tip')?.textContent?.trim() || '',
+        hcHidden: document.getElementById('ide-hover-card')?.hidden !== false
+      }))()`);
+      assert.strictEqual(tipState.tipShown, true, '#123 hovering inline link button shows #ide-micro-tip');
+      assert.strictEqual(tipState.tipText, 'New linked session (Alt+L)', '#123 micro-tip shows shortcut hint');
+      assert.strictEqual(tipState.hcHidden, true, '#123 hover card stays hidden over inline link button');
+      // 1-click inline branch under SOLO_PLAN while pointer remains on the tree
+      await mouse('mousePressed', linkBtnPt.x, linkBtnPt.y, 'left');
+      await mouse('mouseReleased', linkBtnPt.x, linkBtnPt.y, 'left');
+      await waitCond(
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === '${SOLO_PLAN}'; })()`,
+        '1-click inline button opens linked draft under SOLO_PLAN'
+      );
+      assert.deepStrictEqual(await groupIds('ungrouped'), [SOLO_PLAN, '>__new__'], '#123 1-click inline button nests draft directly under SOLO_PLAN');
+      assert.strictEqual(await evalJs(`document.getElementById('ide-micro-tip')?.hidden !== false`), true, '#123 clicking inline link button dismisses micro-tip');
+      assert.strictEqual(
+        await evalJs(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"] .ide-row-act.link-act'))`),
+        false,
+        '#123 __new__ draft row itself has no link-act button'
+      );
+
+      // 6b. Clicking inline link-act on child KID while Inbox is genuinely open deactivates Inbox and links under root PLAN.
+      const inboxBefore = await evalJs(`(() => {
+        const inp = document.getElementById('composer-input');
+        if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+        document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${OTHER}"]')?.click();
+        const opened = Boolean(window.__theoTestWs?.openInbox?.());
+        const active = Boolean(window.__theoTestWs?.isInboxActive?.());
+        const paneShown = document.getElementById('ide-inbox-pane')?.hidden === false;
+        return { opened, active, paneShown };
+      })()`);
+      assert.deepStrictEqual(inboxBefore, { opened: true, active: true, paneShown: true }, `#123 Inbox genuinely open before inline link-act: ${JSON.stringify(inboxBefore)}`);
+      await evalJs(`(() => { document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${KID}"] .ide-row-act.link-act')?.click(); return true; })()`);
+      await waitCond(
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return !window.__theoTestWs?.isInboxActive?.() && document.getElementById('ide-inbox-pane')?.hidden === true && !p.inboxActive && p.selectedThreadId === '__new__' && p.newSessionParentId === '${PLAN}'; })()`,
+        'inline link-act on child exits Inbox and branches under root PLAN'
+      );
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__', `>${KID}`, OTHER], '#123 inline click on child nests draft under root PLAN');
+
+      // 6c. Alt+L keyboard shortcut on focused row (plus macOS Option+L, Dvorak/AltGr/modal/archived/__new__ guards, context menu & ? sheet).
+      await mouse('mouseMoved', 900, 650);
+      await evalJs(`(() => {
+        const inp = document.getElementById('composer-input');
+        if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+        document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${OTHER}"]')?.click();
+        return true;
+      })()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '${OTHER}'`, 'switched to OTHER before Alt+L test');
+
+      // Guard checks: Dvorak Alt+N (code KeyL, key 'n'), AltGr+L (altKey+ctrlKey), modal open, unbound draft-new-*, and archived row must NOT branch.
+      const altGuards = await evalJs(`(async () => {
+        const tick = () => new Promise((r) => setTimeout(r, 0));
+        const st = window.__theoTestWs.getState();
+        if (!st.rows.some((r) => r.id === 'arc-123')) {
+          st.rows.push({ id: 'arc-123', title: 'Archived 123', provider: 'claude', archived: true, at: Date.now() - 50000, deviceId: '${DEV}', status: 'completed' });
+        }
+        const fzIdx = st.rows.findIndex((r) => r.id === 'fence-123');
+        if (fzIdx < 0) {
+          st.rows.push({ id: 'fence-123', title: 'Fence \`\`\`ts plan 123', provider: 'claude', group: 'g123-plan', at: Date.now() - 35000, deviceId: '${DEV}', status: 'completed' });
+        }
+        st.rows.push({ id: 'draft-new-123', title: 'Starting root 123', provider: 'antigravity', at: Date.now(), deviceId: '${DEV}', status: 'working' });
+        window.__theoTestWs.renderSidebar();
+        await tick();
+        const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"]');
+        row?.focus();
+        // Dvorak Alt+N on physical KeyL
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        await tick();
+        const afterDvorak = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        // AltGr+L (ctrlKey + altKey)
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ł', code: 'KeyL', altKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+        await tick();
+        const afterAltGr = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        // Shift+Alt+L must not branch
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', code: 'KeyL', altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+        await tick();
+        const afterShiftAlt = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        // #auth-first-gate and #pin-overlay lock guards block openNewLinkedSession directly
+        const gateEl = document.getElementById('auth-first-gate');
+        const pinEl = document.getElementById('pin-overlay');
+        let blockedByGate = false;
+        let blockedByPin = false;
+        if (gateEl) {
+          gateEl.hidden = false;
+          blockedByGate = window.__theoTestWs.openNewLinkedSession('${SOLO_PLAN}', 'antigravity') === false;
+          gateEl.hidden = true;
+        }
+        if (pinEl) {
+          pinEl.hidden = false;
+          blockedByPin = window.__theoTestWs.openNewLinkedSession('${SOLO_PLAN}', 'antigravity') === false;
+          pinEl.hidden = true;
+        }
+        const afterLocks = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        // Shortcuts modal open blocks Alt+L (read afterModal after tick, BEFORE closing with Escape)
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }));
+        await tick();
+        const hasShortcutRow = Array.from(document.querySelectorAll('#shortcuts-modal-body .shortcuts-row')).some(
+          (r) => r.textContent.includes('Start new linked session') && r.textContent.includes('Alt+L')
+        );
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        await tick();
+        const afterModal = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await tick();
+        // Unbound draft-new-* root renders link-act, refuses broken conversation://draft-new-* link, and shows toast
+        const draftLinkBtn = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="draft-new-123"] .ide-row-act.link-act');
+        const hasDraftLinkBtn = Boolean(draftLinkBtn);
+        draftLinkBtn?.click();
+        await tick();
+        const unboundToast = (document.getElementById('toast-stack')?.textContent || '').includes('Wait a moment for this session to finish starting');
+        const afterUnboundDraft = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        st.rows = st.rows.filter((r) => r.id !== 'draft-new-123');
+        window.__theoTestWs.renderSidebar();
+        await tick();
+        return { afterDvorak, afterAltGr, afterShiftAlt, blockedByGate, blockedByPin, afterLocks, hasShortcutRow, afterModal, hasDraftLinkBtn, unboundToast, afterUnboundDraft };
+      })()`);
+      assert.deepStrictEqual(
+        altGuards,
+        {
+          afterDvorak: OTHER,
+          afterAltGr: OTHER,
+          afterShiftAlt: OTHER,
+          blockedByGate: true,
+          blockedByPin: true,
+          afterLocks: OTHER,
+          hasShortcutRow: true,
+          afterModal: OTHER,
+          hasDraftLinkBtn: true,
+          unboundToast: true,
+          afterUnboundDraft: OTHER
+        },
+        `#123 Alt+L guards, lock gates, unbound draft toast & shortcuts sheet verified: ${JSON.stringify(altGuards)}`
+      );
+
+      // Archived row guard: switch to Archived filter, verify arc-123 has no .link-act and ignores Alt+L, then return to All.
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="archived"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="arc-123"]'))`, 'archived row arc-123 drawn');
+      const arcCheck = await evalJs(`(async () => {
+        const arcRow = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="arc-123"]');
+        const hasLinkBtn = Boolean(arcRow?.querySelector('.ide-row-act.link-act'));
+        arcRow?.focus();
+        arcRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 0));
+        const selAfterArc = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
+        return { hasLinkBtn, selAfterArc };
+      })()`);
+      assert.deepStrictEqual(arcCheck, { hasLinkBtn: false, selAfterArc: OTHER }, `#123 archived row omits link-act and ignores Alt+L: ${JSON.stringify(arcCheck)}`);
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"]'))`, 'back on All filter after archived check');
+
+      // Context menu shows Alt+L hint on New Linked Session
+      const ctxHint = await evalJs(`(() => {
+        document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"] [data-sess-ctx-menu]')?.click();
+        const item = document.querySelector('#ide-context-menu [data-ctx-menu-act="new-linked"]');
+        const hint = item?.querySelector('.meta-timestamp')?.textContent?.trim() || '';
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return hint;
+      })()`);
+      assert.strictEqual(ctxHint, 'Alt+L', '#123 context menu New Linked Session displays Alt+L shortcut');
+      assert.strictEqual(
+        await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId`),
+        OTHER,
+        '#123 selection still OTHER right before real Alt+L'
+      );
+
+      // Real Alt+L on focused SOLO_PLAN row branches directly under SOLO_PLAN
+      await evalJs(`(() => {
+        const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${SOLO_PLAN}"]');
+        row?.focus();
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+      await waitCond(
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === '${SOLO_PLAN}'; })()`,
+        'Alt+L opens linked draft under SOLO_PLAN'
+      );
+      assert.deepStrictEqual(await groupIds('ungrouped'), [SOLO_PLAN, '>__new__'], '#123 Alt+L places linked draft directly under SOLO_PLAN');
+
+      // macOS Option+L (key '¬', code 'KeyL', altKey: true) when focused on fence-123 (or its inner button) branches & strips backticks
+      await evalJs(`(() => {
+        const pinBtn = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="fence-123"] .ide-row-act.pin-act');
+        pinBtn?.focus();
+        pinBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: '¬', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+      await waitCond(
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === 'fence-123'; })()`,
+        'macOS Option+L on inner row button branches under fence-123'
+      );
+      const fenceVal = await evalJs(`document.getElementById('composer-input')?.value || ''`);
+      assert.strictEqual(fenceVal.includes('\`'), false, `#123 parent title backticks stripped from Context link: ${fenceVal}`);
+      assert.ok(fenceVal.includes('Context: [Plan: Fence ts plan 123](conversation://fence-123)'), `#123 sanitized Context link present: ${fenceVal}`);
+
+      // Alt+L on __new__ row itself is a safe no-op; narrow sidebar (html.sidebar-narrow) hides .link-act cleanly
+      const narrowAndNoop = await evalJs(`(async () => {
+        const newRow = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]');
+        newRow?.focus();
+        newRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', altKey: true, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 0));
+        const parentStillFence = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId;
+        document.documentElement.classList.add('sidebar-narrow');
+        const btn = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${PLAN}"] .ide-row-act.link-act');
+        const hiddenWhenNarrow = btn ? getComputedStyle(btn).display === 'none' : false;
+        document.documentElement.classList.remove('sidebar-narrow');
+        const shownAtDefault = btn ? getComputedStyle(btn).display !== 'none' : false;
+        return { parentStillFence, hiddenWhenNarrow, shownAtDefault };
+      })()`);
+      assert.deepStrictEqual(
+        narrowAndNoop,
+        { parentStillFence: 'fence-123', hiddenWhenNarrow: true, shownAtDefault: true },
+        `#123 narrow sidebar & __new__ Alt+L no-op verified: ${JSON.stringify(narrowAndNoop)}`
+      );
+
+      console.log('[PASS] Adversarial #123: linked draft renders directly below parent before typing or sending, with 1-click inline New linked session action & Alt+L shortcut (0-child & multi-child parents, pointer hover, empty box, provider switch, filters, Drafts chip, split pane, title update, parked reopen, child-of-child, Inbox exit, narrow sidebar, keyboard guards, backtick sanitization, mobile Sessions card, close & detach)');
     } finally {
       srv.mockStatePayload = prevState;
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 650, button: 'none' }, sessionId).catch(() => {});

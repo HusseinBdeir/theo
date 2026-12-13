@@ -3487,7 +3487,7 @@
       ${
         !r.archived
           ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="new-linked" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.plus}</span><span>New Linked Session</span></span>
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.branchPlus}</span><span>New Linked Session</span></span><span class="meta-timestamp">Alt+L</span>
       </button>`
           : ''
       }
@@ -4252,12 +4252,32 @@
 
   function openNewLinkedSession(sessionId, fallbackProv = '') {
     const sid = String(sessionId || '').trim();
-    if (!sid) return false;
+    if (!sid || sid === '__new__' || S.isPinLocked?.()) return false;
+    const gate = S.$('auth-first-gate');
+    if (gate && !gate.hidden) return false;
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const rRow = rows.find((x) => x && x.id === sid) || null;
+    if (rRow?.archived) return false;
     const rootId = getEffectiveParentIdOrSelf(sid, rows) || sid;
+    if (!rootId || rootId === '__new__' || rootId.startsWith('cmd-') || rootId.startsWith('__')) return false;
+    if (rootId.startsWith('draft-')) {
+      S.showToast?.('Wait a moment for this session to finish starting before linking under it.');
+      return false;
+    }
     const rootRow = rows.find((x) => x && x.id === rootId) || rRow;
-    const safeTitle = familyShortTitle(rootRow?.title || '') || 'Parent Plan';
+    if (rootRow?.archived) return false;
+    noteIdeTreeClick();
+    closeIdeContextMenu();
+    closeStatusPopovers();
+    deactivateInbox();
+    S.hideIdeMicroTip?.();
+    const hoverCard = S.$('ide-hover-card');
+    if (hoverCard) hoverCard.hidden = true;
+    const safeTitle =
+      (familyShortTitle(rootRow?.title || '') || '')
+        .replace(/`/g, '')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Parent Plan';
     const rootProv = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
     // A family whose root is read-only here (Codex until Phase 5) never starts a session of that provider: its new
     // linked session is the tapped row's provider when that one runs here, else Claude Code, as the read-only note's
@@ -5148,9 +5168,10 @@
     }
   }
 
-  // A hovered row shows Stop, Pin and the menu only (user 2026-12-01: six buttons squeezed the session name to
-  // nothing). The is-extra buttons (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key
-  // and the close-tab handlers press them; every one of them is also in the session menu.
+  // A hovered row shows Stop, New linked session, Pin and the menu only (user 2026-12-01: six buttons squeezed the
+  // session name to nothing; below 300 px html.sidebar-narrow hides New linked session too). The is-extra buttons
+  // (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key and the close-tab handlers
+  // press them; every one of them is also in the session menu.
   function buildIdeTreeRowInnerHtml(
     r,
     provKey,
@@ -5252,6 +5273,11 @@
         ${
           isOpenTab
             ? `<button type="button" class="ide-row-act close-tab is-extra" data-dp-key="act:close" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
+            : ''
+        }
+        ${
+          !isArc
+            ? `<button type="button" class="ide-row-act link-act" data-dp-key="act:new-linked" data-sess-act="new-linked" data-id="${S.esc(r.id)}" data-micro-tip="New linked session (Alt+L)" aria-label="New linked session">${S.UI_ICONS.branchPlus}</button>`
             : ''
         }
         ${
@@ -9043,6 +9069,111 @@
     });
   }
 
+  function handleSidebarTreeKeydown(e, sideTree, opts = {}) {
+    if (!e || !sideTree || S.isPinLocked?.()) return false;
+    const navBlocked = Boolean(opts.navBlocked);
+    const modalOpen = Boolean(opts.modalOpen);
+    if (activeIdeRename) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishIdeInlineRename(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishIdeInlineRename(false);
+      }
+      return true;
+    }
+    const rowEl =
+      e.target?.closest?.('.ide-tree-row[data-ide-open-session]') ||
+      document.activeElement?.closest?.('.ide-tree-row[data-ide-open-session]') ||
+      null;
+    const grpBtn =
+      e.target?.closest?.('.ide-tree-group-btn[data-group-id]') ||
+      document.activeElement?.closest?.('.ide-tree-group-btn[data-group-id]') ||
+      null;
+    if (
+      grpBtn &&
+      e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+      grpBtn.dataset.groupId &&
+      grpBtn.dataset.groupId !== 'ungrouped' &&
+      grpBtn.dataset.groupId !== 'archived'
+    ) {
+      handleSidebarGroupMoveKeydown(e, sideTree, grpBtn).catch(() => {});
+      return true;
+    }
+    if (e.key === 'F2' && !modalOpen) {
+      e.preventDefault();
+      if (rowEl && rowEl.dataset.ideOpenSession && rowEl.dataset.ideOpenSession !== '__new__') {
+        beginIdeInlineRename('session', rowEl.dataset.ideOpenSession);
+      } else if (
+        grpBtn &&
+        grpBtn.dataset.groupId &&
+        grpBtn.dataset.groupId !== 'ungrouped' &&
+        grpBtn.dataset.groupId !== 'archived'
+      ) {
+        beginIdeInlineRename('group', grpBtn.dataset.groupId);
+      }
+      return true;
+    }
+    const rawTreeKey = String(e.key || '');
+    const isAltL =
+      e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      !e.getModifierState?.('AltGraph') &&
+      (rawTreeKey.toLowerCase() === 'l' || (e.code === 'KeyL' && !/^[a-z]$/i.test(rawTreeKey)));
+    if (isAltL && !navBlocked && !modalOpen) {
+      const sid = rowEl?.dataset?.ideOpenSession || '';
+      if (sid && sid !== '__new__') {
+        const r = (S.appState?.rows || []).find((x) => x && x.id === sid);
+        if (r && !r.archived) {
+          e.preventDefault();
+          e.stopPropagation();
+          openNewLinkedSession(sid, r.provider || rowEl.dataset.sessionProv || '');
+        }
+      }
+      return true;
+    }
+    if (
+      (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) &&
+      rowEl?.dataset?.ideOpenSession &&
+      rowEl.dataset.ideOpenSession !== '__new__'
+    ) {
+      e.preventDefault();
+      const rect = rowEl.getBoundingClientRect();
+      openSessionContextMenu(rowEl.dataset.ideOpenSession, rect.left + 24, rect.bottom + 2);
+      return true;
+    }
+    if (e.key === 'Delete' && rowEl?.dataset?.ideOpenSession && e.target === rowEl) {
+      const sid = rowEl.dataset.ideOpenSession;
+      const r = (S.appState?.rows || []).find((x) => x && x.id === sid);
+      if (r && !r.archived) {
+        e.preventDefault();
+        rowEl.querySelector('[data-sess-act="archive"]')?.click();
+      }
+      return true;
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rowEl && e.target === rowEl) {
+      e.preventDefault();
+      const allVisible = Array.from(sideTree.querySelectorAll('.ide-tree-row[data-ide-open-session]')).filter(
+        (n) => !n.closest('.ide-tree-group.collapsed')
+      );
+      const idx = allVisible.indexOf(rowEl);
+      const nextIdx = e.key === 'ArrowDown' ? idx + 1 : idx - 1;
+      if (nextIdx >= 0 && nextIdx < allVisible.length) {
+        allVisible[nextIdx].focus();
+      }
+      return true;
+    }
+    return false;
+  }
+
   function attachGroupReorderDnd(treeEl) {
     if (!treeEl || treeEl.dataset.groupDndAttached) return;
     treeEl.dataset.groupDndAttached = '1';
@@ -9392,6 +9523,7 @@
     countCollapsedGroupWorking,
     handleGroupMoveAct,
     handleSidebarGroupMoveKeydown,
+    handleSidebarTreeKeydown,
     isNewSessionMode,
     isRowActivelyWorkedOn,
     isRowNeedsInputInGroup,
