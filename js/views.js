@@ -4777,15 +4777,15 @@
     });
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sessStatus !== 'archived';
-    const linkedDraftRow =
+    const linkedDraftAllowOrphan = Boolean(
       !q &&
-      (S.prefs.sessStatus === 'all' || S.prefs.sessStatus === 'open') &&
-      !S.prefs.sessActiveOnly &&
-      (!S.prefs.sessDraftsOnly || hasLinkedNewDraft) &&
-      linkedDraftInProv
-        ? linkedDraftBase
-        : null;
-    const linkedDraftParentId = linkedDraftRow?.parentId || '';
+        linkedDraftInProv &&
+        (S.prefs.sessStatus === 'all' || S.prefs.sessStatus === 'open') &&
+        !S.prefs.sessActiveOnly &&
+        (!S.prefs.sessDraftsOnly || hasLinkedNewDraft || S.isNewSessionMode?.())
+    );
+    const linkedDraftParentId =
+      S.prefs.sessStatus !== 'archived' && linkedDraftInProv ? linkedDraftBase?.parentId || '' : '';
     const rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
@@ -4794,10 +4794,10 @@
         if (S.prefs.sessStatus === 'needs_input' && r.status !== 'waiting') return false;
         if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
-        if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
+        if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
-        if (smartFoldActive && !S.isRowOpenInSmartFold(r, { linkedDraftParentId })) return false;
+        if (smartFoldActive && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
@@ -4819,6 +4819,13 @@
         // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band running first); a
         // card just closed keeps its place a moment (holdSessionCardOrder).
         [...rawFiltered].sort(S.makeOpenTabsFirstComparator(openSortIds));
+    const linkedDraftParentVisible = Boolean(
+      linkedDraftBase &&
+        linkedDraftInProv &&
+        S.prefs.sessStatus !== 'archived' &&
+        filtered.some((r) => r && r.id === linkedDraftBase.parentId)
+    );
+    const linkedDraftRow = linkedDraftParentVisible || linkedDraftAllowOrphan ? linkedDraftBase : null;
 
     if (S.isFocusInsideContainerInputs(container)) return;
     if (sessSelectMode && sessSelectedIds.size > 0) {
@@ -5005,7 +5012,7 @@
           canMoveDown: gi < visibleCustomGroups.length - 1,
           forceExpandSubs: sessFilterActive || smartFoldActive,
           linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: linkedDraftGroupKey === g.id
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === g.id)
         });
       });
 
@@ -5046,7 +5053,7 @@
           archivableIds,
           forceExpandSubs: sessFilterActive || smartFoldActive,
           linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped',
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === 'ungrouped'),
           foldClosedIdle: shouldFoldUngroupedClosed,
           openSortIds
         });
@@ -5065,7 +5072,7 @@
       ? S.organizeSectionRowsOneLevel(filtered, {
           forceExpand: Boolean(q) || sessFilterActive,
           linkedDraftRow,
-          includeOrphanLinkedDraft: Boolean(linkedDraftRow)
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
         })
       : { rows: filtered, metaById: null };
     const flatBodyHtml = shouldFoldUngroupedClosed

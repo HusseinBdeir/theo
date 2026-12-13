@@ -565,13 +565,367 @@ module.exports = {
         `#123 narrow sidebar & __new__ Alt+L no-op verified: ${JSON.stringify(narrowAndNoop)}`
       );
 
-      console.log('[PASS] Adversarial #123: linked draft renders directly below parent before typing or sending, with 1-click inline New linked session action & Alt+L shortcut (0-child & multi-child parents, pointer hover, empty box, provider switch, filters, Drafts chip, split pane, title update, parked reopen, child-of-child, Inbox exit, narrow sidebar, keyboard guards, backtick sanitization, mobile Sessions card, close & detach)');
+      // 7. Linked draft visibility across search, status filters, Open filter with closed parent, Chat ⋯ Link under Plan…,
+      //    setSessionParent collapsed-group expansion, and mobile search/Active filter.
+      // 7a. Desktop search matching PLAN renders >__new__ directly under PLAN; non-matching search hides >__new__ (no stray orphan).
+      await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${PLAN}"] .ide-row-act.link-act')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId === '${PLAN}'`, 'linked draft under PLAN for filter tests');
+      await evalJs(`(() => {
+        const s = document.getElementById('ide-sidebar-search');
+        s.value = 'Parent Plan';
+        s.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-flat-root="1"] .ide-tree-row[data-ide-open-session="__new__"]'))`, 'search matching PLAN shows linked draft');
+      const searchMatchIds = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree [data-flat-root="1"] .ide-tree-row')).map((r) => (r.classList.contains('is-sub-row') ? '>' : '') + r.dataset.ideOpenSession)`);
+      assert.deepStrictEqual(searchMatchIds, [PLAN, '>__new__'], '#123 desktop search matching parent renders linked draft directly beneath parent');
+      await evalJs(`(() => {
+        const s = document.getElementById('ide-sidebar-search');
+        s.value = 'Sibling Session';
+        s.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`!document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')`, 'search hiding parent hides linked draft');
+      await evalJs(`(() => {
+        const s = document.getElementById('ide-sidebar-search');
+        s.value = '';
+        s.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="__new__"]'))`, 'cleared search restores grouped linked draft');
+
+      // 7b. Desktop status filter (Running): visible running parent nests >__new__; Input filter hiding parent hides >__new__.
+      await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        const pRow = st.rows.find((r) => r.id === '${PLAN}');
+        if (pRow) { pRow.status = 'working'; pRow.category = 'working'; }
+        window.__theoTestWs.renderSidebar();
+        return true;
+      })()`);
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="__new__"]'))`, 'Running filter shows linked draft under running parent');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__'], '#123 Running filter nests linked draft beneath visible running parent');
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="needs_input"]')?.click()`);
+      await waitCond(`!document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')`, 'Input filter hiding parent hides linked draft');
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="__new__"]'))`, 'back on All filter');
+
+      // 7c. Desktop Open filter with genuinely closed parent (fence-123): starting linked session keeps fence-123 visible and nests >__new__ beneath it.
+      await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="fence-123"] .ide-row-act.link-act')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId === 'fence-123'`, 'linked draft under closed parent fence-123');
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="open"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="fence-123"]'))`, 'Open filter retains closed parent of linked draft');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, 'fence-123', '>__new__', OTHER], '#123 Open filter nests linked draft under closed parent instead of detaching orphan');
+      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]'))`, 'restored All filter');
+
+      // 7d. Chat ⋯ menu #btn-chat-more-link on __new__ opens #link-parent-modal (both unlinked & already-linked drafts).
+      await evalJs(`document.getElementById('btn-chat-more')?.click()`);
+      await waitCond(`document.getElementById('chat-more-menu')?.hidden === false`, 'chat more menu opened');
+      const moreLinkLinkedText = await evalJs(`document.querySelector('#btn-chat-more-link span:first-child')?.textContent?.trim() || ''`);
+      assert.strictEqual(moreLinkLinkedText, 'Change Parent Plan…', '#123 chat more link says Change Parent Plan… on linked draft');
+      await evalJs(`document.getElementById('btn-chat-more-link')?.click()`);
+      await waitCond(`document.getElementById('link-parent-modal')?.hidden === false`, 'chat more link opens link-parent-modal instead of detaching');
+      assert.strictEqual(
+        await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId`),
+        'fence-123',
+        '#123 opening link modal from chat more menu does not detach draft'
+      );
+      await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick="${SOLO_PLAN}"]')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId === '${SOLO_PLAN}'`, 'link modal moved draft under SOLO_PLAN');
+      assert.deepStrictEqual(await groupIds('ungrouped'), [SOLO_PLAN, '>__new__'], '#123 link modal moved __new__ beneath SOLO_PLAN');
+
+      // Detach via link modal Unlink option, then re-link unlinked new draft via #btn-chat-more-link -> Link under Plan…
+      await evalJs(`document.getElementById('btn-chat-more')?.click()`);
+      await waitCond(`document.getElementById('chat-more-menu')?.hidden === false`, 'chat more menu opened for detach');
+      await evalJs(`document.getElementById('btn-chat-more-link')?.click()`);
+      await waitCond(`document.getElementById('link-parent-modal')?.hidden === false`, 'link modal opened for detach');
+      await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick=""]')?.click()`);
+      await waitCond(`!JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId && !document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')`, 'link modal Unlink detaches draft');
+
+      await evalJs(`document.getElementById('btn-chat-more')?.click()`);
+      await waitCond(`document.getElementById('chat-more-menu')?.hidden === false`, 'chat more menu opened on unlinked draft');
+      const moreLinkUnlinked = await evalJs(`(() => { const b = document.getElementById('btn-chat-more-link'); return { hidden: Boolean(b?.hidden), text: b?.querySelector('span:first-child')?.textContent?.trim() || '' }; })()`);
+      assert.deepStrictEqual(moreLinkUnlinked, { hidden: false, text: 'Link under Plan…' }, '#123 unlinked new draft exposes Link under Plan… in chat more menu');
+      await evalJs(`document.getElementById('btn-chat-more-link')?.click()`);
+      await waitCond(`document.getElementById('link-parent-modal')?.hidden === false`, 'unlinked draft opens link-parent-modal');
+      await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick="${PLAN}"]')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId === '${PLAN}'`, 'unlinked draft linked under PLAN');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__', `>${KID}`, OTHER, 'fence-123'], '#123 linked draft appears under PLAN after linking via chat more menu');
+
+      // 7e. setSessionParent expands manually collapsed target group (ungrouped) and nests existing session under SOLO_PLAN.
+      await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] [data-group-act="toggle"]')?.click()`);
+      await waitCond(`document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]')?.classList.contains('collapsed')`, 'collapsed ungrouped before setSessionParent');
+      await evalJs(`(() => {
+        const b = document.createElement('button');
+        b.setAttribute('data-sess-act', 'link-parent');
+        b.setAttribute('data-id', '${OTHER}');
+        document.body.appendChild(b);
+        b.click();
+        b.remove();
+        return true;
+      })()`);
+      await waitCond(`document.getElementById('link-parent-modal')?.hidden === false`, 'link modal opened for OTHER');
+      await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick="${SOLO_PLAN}"]')?.click()`);
+      await waitCond(`!document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]')?.classList.contains('collapsed') && Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-row.is-sub-row[data-ide-open-session="${OTHER}"]'))`, 'setSessionParent expanded collapsed ungrouped and nested OTHER');
+      assert.deepStrictEqual(await groupIds('ungrouped'), [SOLO_PLAN, `>${OTHER}`], '#123 setSessionParent expanded collapsed group and placed child under SOLO_PLAN');
+
+      // 7f. Mobile Sessions view: search matching PLAN and Active filter show linked draft card below parent card.
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
+      await evalJs(`document.querySelector('.mobile-bottom-dock [data-tab="sessions"]')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile linked draft shown before search/Active checks');
+      await evalJs(`(() => {
+        const inp = document.getElementById('sess-search-input');
+        inp.value = 'Parent Plan';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile search matching parent shows linked draft');
+      const mobSearchIds = await evalJs(`Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((c) => (c.classList.contains('is-sub-card') ? '>' : '') + c.dataset.sessionId)`);
+      assert.deepStrictEqual(mobSearchIds, [PLAN, '>__new__'], '#123 mobile search matching parent nests linked draft below parent');
+      await evalJs(`(() => {
+        const inp = document.getElementById('sess-search-input');
+        inp.value = 'NoSuchSessionXYZ';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`!document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"]')`, 'mobile non-matching search hides linked draft');
+      await evalJs(`(() => {
+        const inp = document.getElementById('sess-search-input');
+        inp.value = '';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list [data-session-group="g123-plan"] .session-card[data-session-id="__new__"]'))`, 'mobile search cleared');
+      await evalJs(`document.getElementById('btn-sess-active-toggle')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list [data-session-group="g123-plan"] .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile Active toggle keeps linked draft under active parent');
+      const mobActiveIds = await evalJs(`Array.from(document.querySelectorAll('#sessions-full-list [data-session-group="g123-plan"] .session-card')).map((c) => (c.classList.contains('is-sub-card') ? '>' : '') + c.dataset.sessionId)`);
+      assert.deepStrictEqual(mobActiveIds, [PLAN, '>__new__'], '#123 mobile Active toggle nests linked draft below active parent');
+
+      // 8. Red-team round 1 coverage: Smart Fold, Drafts filter (empty __new__), modal candidate scoping, and parked upgrade seam (empty newDraftTabProv).
+      // Reset back to desktop All sessions for section 8
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      const reloadWithSetup = async (setupExpr, readyExpr, label) => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await waitCond(`location.pathname.endsWith('/manifest.json')`, `unload before ${label}`);
+        await evalJs(setupExpr);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond(`!location.pathname.endsWith('/manifest.json') && (${readyExpr})`, label);
+      };
+      await reloadWithSetup(
+        `((snap) => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.activeTab = 'chat';
+          p.sessActiveOnly = false;
+          p.smartFoldGroups = true;
+          p.selectedThreadId = '${PLAN}';
+          p.openEditorTabs = ['${PLAN}', '${OTHER}', '${SOLO_PLAN}'];
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          return true;
+        })(${JSON.stringify(mockState)})`,
+        `document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length >= 2`,
+        'boot Smart Fold test'
+      );
+
+      // 8a. Smart Fold ON: linking __new__ under closed fence-123 retains fence-123 and nests >__new__ beneath it;
+      //     setSessionParent into a Smart-Fold-collapsed group clears smartFoldOverrides and expands the group.
+      await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        if (!st.rows.some((r) => r.id === 'fence-123')) {
+          st.rows.push({ id: 'fence-123', title: 'Fence ts plan 123', provider: 'claude', group: 'g123-plan', at: (st.rows.find((r) => r.id === '${PLAN}')?.at || Date.now()) - 15000, deviceId: '${DEV}', status: 'completed' });
+        }
+        window.__theoTestWs.renderSidebar();
+        return true;
+      })()`);
+      await evalJs(`(() => {
+        window.__theoTestWs.openNewLinkedSession('fence-123', 'claude');
+        return true;
+      })()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="fence-123"]'))`, 'Smart Fold keeps closed fence-123 when linked draft targets it');
+      assert.deepStrictEqual(
+        await groupIds('g123-plan'),
+        [PLAN, 'fence-123', '>__new__', OTHER],
+        '#123 Smart Fold ON retains closed parent fence-123 with >__new__ nested beneath it'
+      );
+      // Fold g123-plan under Smart Fold, then link SOLO_PLAN under PLAN -> g123-plan expands immediately
+      await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] [data-group-act="toggle"]')?.click()`);
+      await waitCond(`document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"]')?.classList.contains('collapsed')`, 'g123-plan folded under Smart Fold');
+      await evalJs(`(() => {
+        const b = document.createElement('button');
+        b.setAttribute('data-sess-act', 'link-parent');
+        b.setAttribute('data-id', '${SOLO_PLAN}');
+        document.body.appendChild(b);
+        b.click();
+        b.remove();
+        return true;
+      })()`);
+      await waitCond(`document.getElementById('link-parent-modal')?.hidden === false`, 'link modal opened for SOLO_PLAN');
+      await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick="${PLAN}"]')?.click()`);
+      await waitCond(`!document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"]')?.classList.contains('collapsed') && Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row.is-sub-row[data-ide-open-session="${SOLO_PLAN}"]'))`, 'setSessionParent clears Smart Fold override and expands g123-plan');
+
+      // 8b. Drafts filter keeps an empty linked __new__ visible under its parent when another session holds a draft.
+      await reloadWithSetup(
+        `(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.smartFoldGroups = false;
+          p.selectedThreadId = '${OTHER}';
+          p.composerMode = 'reply';
+          p.newSessionParentId = '';
+          p.sidebarFilter = 'all';
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          const d = JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{"v":1,"items":{}}');
+          d.items = d.items || {};
+          d.items['${PLAN}'] = { text: 'Parent draft keeping filter active', refs: [], at: Date.now() };
+          delete d.items['__new__'];
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify(d));
+          sessionStorage.setItem('__theo_test_keep_drafts', '1');
+          return true;
+        })()`,
+        `document.querySelectorAll('#ide-sidebar-tree .ide-tree-row').length >= 3`,
+        'boot for Drafts filter test'
+      );
+      await evalJs(`(() => {
+        window.__theoTestWs.openNewLinkedSession('${PLAN}', 'claude');
+        const inp = document.getElementById('composer-input');
+        inp.value = '';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('blur', { bubbles: true }));
+        return true;
+      })()`);
+      await waitCond(`!document.getElementById('ide-drafts-chip')?.hidden`, 'Drafts chip visible from PLAN draft');
+      await evalJs(`document.getElementById('ide-drafts-chip')?.click()`);
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]'))`, 'empty linked draft remains visible in Drafts filter');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__'], '#123 Drafts filter keeps empty linked __new__ beneath PLAN');
+      await evalJs(`document.getElementById('ide-drafts-chip')?.click()`);
+      await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').sidebarFilter === 'all'`, 'exit Drafts filter');
+
+      // 8c. Modal candidate scoping: KID (child of PLAN) and SOLO_PLAN (linked under PLAN in 8a) are excluded when linking PLAN,
+      //     and hidden Desktop / other-host rows appear when unfiltered but are excluded when Hide Desktop & device filter are active.
+      const modalRowsPayload = await evalJs(`(() => {
+        const st = window.__theoTestWs.getState();
+        const extra = [
+          { id: 'desk-123', title: 'Desktop Hidden 123', provider: 'claude', claudeDesktop: true, origin: 'claude_desktop', at: Date.now() - 5000, deviceId: '${DEV}', status: 'completed' },
+          { id: 'host2-123', title: 'Other Host 123', provider: 'claude', at: Date.now() - 4000, deviceId: 'other-host-123', status: 'completed' },
+          { id: 'root-123', title: 'Visible Root 123', provider: 'claude', at: Date.now() - 3000, deviceId: '${DEV}', status: 'completed' }
+        ];
+        const soloRow = st.rows.find((r) => r && r.id === '${SOLO_PLAN}');
+        if (soloRow) soloRow.parentId = '${PLAN}';
+        for (const row of extra) {
+          if (!st.rows.some((r) => r && r.id === row.id)) st.rows.push(row);
+        }
+        window.__theoTestWs.renderSidebar();
+        const b = document.createElement('button');
+        b.setAttribute('data-sess-act', 'link-parent');
+        b.setAttribute('data-id', '${PLAN}');
+        document.body.appendChild(b);
+        b.click();
+        b.remove();
+        const picks = Array.from(document.querySelectorAll('#link-parent-list [data-link-parent-pick]')).map((el) => el.getAttribute('data-link-parent-pick'));
+        document.getElementById('link-parent-close')?.click();
+        return {
+          before: {
+            hasKid: picks.includes('${KID}'),
+            hasSolo: picks.includes('${SOLO_PLAN}'),
+            hasDesktop: picks.includes('desk-123'),
+            hasOtherHost: picks.includes('host2-123'),
+            hasRoot: picks.includes('root-123')
+          },
+          rows: st.rows
+        };
+      })()`);
+      assert.deepStrictEqual(
+        modalRowsPayload.before,
+        { hasKid: false, hasSolo: false, hasDesktop: true, hasOtherHost: true, hasRoot: true },
+        `#123 unfiltered link modal excludes own children/linked children and includes Desktop/other-host/root: ${JSON.stringify(modalRowsPayload.before)}`
+      );
+      await reloadWithSetup(
+        `(() => {
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          p.hideClaudeDesktop = true;
+          p.selectedDeviceFilter = '${DEV}';
+          sessionStorage.removeItem('__theo_test_keep_drafts');
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+          return true;
+        })()`,
+        `Boolean(window.__theoIngestHostState && document.querySelector('#ide-sidebar-tree .ide-tree-row'))`,
+        'boot with Hide Desktop and device filter'
+      );
+      const modalScopeFiltered = await evalJs(`((rows) => {
+        window.__theoIngestHostState({
+          generatedAt: new Date().toISOString(),
+          device: { id: '${DEV}', name: 'Build PC 123', online: true },
+          devices: [
+            { id: '${DEV}', name: 'Build PC 123', online: true },
+            { id: 'other-host-123', name: 'Other PC 123', online: true }
+          ],
+          providers: {
+            antigravity: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'antigravity:default', email: 'dev@example.com', active: true }] },
+            claude: { signedIn: true, email: 'dev@example.com', active: true, accounts: [{ id: 'claude:default', email: 'dev@example.com', active: true }] }
+          },
+          groups: [{ id: 'g123-plan', name: 'Plan Group 123' }],
+          rows
+        }, '${DEV}');
+        const b = document.createElement('button');
+        b.setAttribute('data-sess-act', 'link-parent');
+        b.setAttribute('data-id', '${PLAN}');
+        document.body.appendChild(b);
+        b.click();
+        b.remove();
+        const picks = Array.from(document.querySelectorAll('#link-parent-list [data-link-parent-pick]')).map((el) => el.getAttribute('data-link-parent-pick'));
+        document.getElementById('link-parent-close')?.click();
+        return {
+          hasKid: picks.includes('${KID}'),
+          hasSolo: picks.includes('${SOLO_PLAN}'),
+          hasDesktop: picks.includes('desk-123'),
+          hasOtherHost: picks.includes('host2-123'),
+          hasRoot: picks.includes('root-123')
+        };
+      })(${JSON.stringify(modalRowsPayload.rows)})`);
+      assert.deepStrictEqual(
+        modalScopeFiltered,
+        { hasKid: false, hasSolo: false, hasDesktop: false, hasOtherHost: false, hasRoot: true },
+        `#123 filtered link modal excludes hidden Desktop, other-host, and child rows: ${JSON.stringify(modalScopeFiltered)}`
+      );
+
+      // 8d. Upgrade seam: parked linked draft persisted with empty newDraftTabProv ('') still renders beneath parent via fallback provider.
+      await reloadWithSetup(
+        `((snap) => {
+          localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+            activeTab: 'chat',
+            composerMode: 'reply',
+            selectedThreadId: '${OTHER}',
+            openEditorTabs: ['${OTHER}', '${PLAN}'],
+            newDraftTabProv: '',
+            newDraftTabClosed: false,
+            sidebarFilter: 'all',
+            theme: 'dark',
+            themeUserSet: true
+          }));
+          localStorage.setItem('theo_composer_drafts_v1', JSON.stringify({
+            v: 1,
+            items: { __new__: { text: 'Parked upgrade draft 123', refs: [], parentId: '${PLAN}', groupId: 'g123-plan', at: Date.now() } }
+          }));
+          sessionStorage.setItem('__theo_test_keep_drafts', '1');
+          return true;
+        })(${JSON.stringify(mockState)})`,
+        `Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row.is-sub-row.is-linked-draft[data-ide-open-session="__new__"]'))`,
+        'parked upgrade draft with empty newDraftTabProv renders under PLAN'
+      );
+      assert.strictEqual(
+        await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.dataset.sessionProv || ''`),
+        'claude',
+        '#123 parked upgrade draft inherits parent provider when newDraftTabProv is empty'
+      );
+
+      console.log('[PASS] Adversarial #123: linked draft renders directly below parent before typing or sending, with 1-click inline New linked session action & Alt+L shortcut (0-child & multi-child parents, pointer hover, empty box, provider switch, filters, search, Active/Running/Open/Drafts/SmartFold filters, chat Link under Plan modal & scoping, setSessionParent collapsed/SmartFold group expand, parked upgrade seam, split pane, title update, parked reopen, child-of-child, Inbox exit, narrow sidebar, keyboard guards, backtick sanitization, mobile Sessions card, close & detach)');
     } finally {
       srv.mockStatePayload = prevState;
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 650, button: 'none' }, sessionId).catch(() => {});
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
       await evalJs(`(() => {
-        try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+        try { sessionStorage.removeItem('theo_pinned_nav_v1'); sessionStorage.removeItem('__theo_test_keep_drafts'); } catch {}
         localStorage.removeItem('theo_remote_prefs_v1');
         localStorage.removeItem('theo_remote_cache_v3');
         localStorage.removeItem('theo_composer_drafts_v1');

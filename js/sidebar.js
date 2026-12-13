@@ -399,6 +399,8 @@
   function getLinkedNewDraftRow(allRows = S.appState?.rows || []) {
     let rawParentId = '';
     let prov = '';
+    let isParked = false;
+    let saved = null;
     const splitHasNew = Boolean(
       S.isSplitViewLayoutActive?.() &&
         (S.prefs.splitLeftThreadId === '__new__' || S.prefs.splitRightThreadId === '__new__')
@@ -407,17 +409,15 @@
       rawParentId = String(S.prefs.newSessionParentId || '').trim();
       prov = S.newSessionProviderOfMode(S.prefs.composerMode) || S.SESSION_PROVIDERS[0];
     } else if (splitHasNew) {
-      const saved = S.getSavedNewDraftLinkMeta?.();
+      saved = S.getSavedNewDraftLinkMeta?.();
       rawParentId = String(saved?.parentId || '').trim();
       const splitMode = S.prefs.splitNewPaneMode || S.prefs.composerMode;
       prov = S.newSessionProviderOfMode(splitMode) || S.SESSION_PROVIDERS[0];
     } else if (!S.prefs.newDraftTabClosed) {
-      const saved = S.getSavedNewDraftLinkMeta?.();
+      saved = S.getSavedNewDraftLinkMeta?.();
       if (!saved?.hasContent || !saved?.parentId) return null;
-      const p = String(S.prefs.newDraftTabProv || '').trim();
-      if (!p || S.sessionProviderOf(p) === S.REFUSED_PROVIDER) return null;
       rawParentId = String(saved.parentId).trim();
-      prov = p;
+      isParked = true;
     } else {
       return null;
     }
@@ -425,6 +425,21 @@
     const rootId = rawParentId ? getEffectiveParentIdOrSelf(rawParentId, list) : '';
     const parentRow = rootId ? list.find((r) => r && r.id === rootId && !r.archived) : null;
     if (!parentRow) return null;
+    if (isParked) {
+      const pickProv = (raw) => {
+        const clean = String(raw || '').trim();
+        if (!clean) return '';
+        const sp = S.sessionProviderOf(clean);
+        return sp && sp !== S.REFUSED_PROVIDER ? sp : '';
+      };
+      const parentProv = !S.isReadOnlyProvider?.(parentRow.provider) ? pickProv(parentRow.provider) : '';
+      prov =
+        pickProv(S.prefs.newDraftTabProv) ||
+        pickProv(saved?.modelOverride?.provider) ||
+        parentProv ||
+        (S.isReadOnlyProvider?.(parentRow.provider) ? 'claude' : S.SESSION_PROVIDERS[0]);
+      if (!prov || S.sessionProviderOf(prov) === S.REFUSED_PROVIDER) return null;
+    }
     return {
       id: '__new__',
       isLinkedDraft: true,
@@ -4080,9 +4095,13 @@
         S.prefs.collapsedParentSessions = {};
       }
       S.prefs.collapsedParentSessions[canonicalParent] = false;
-      if (nextGroup && S.prefs.collapsedSessionGroups) {
-        S.prefs.collapsedSessionGroups[nextGroup] = false;
+      if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+        S.prefs.collapsedSessionGroups = {};
       }
+      const gKey = nextGroup || 'ungrouped';
+      S.prefs.collapsedSessionGroups[gKey] = false;
+      smartFoldOverrides.delete(gKey);
+      lastRenderedSmartFoldCollapsed.delete(gKey);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     S.persistCache();
@@ -4090,6 +4109,11 @@
     ideFrozenKidOrderByParent.clear();
     ideDeferredTreeOrderChanged = false;
     S.renderAll();
+    if (canonicalParent && !S.domPatch?.isPointerHeldWithin?.(S.$('ide-sidebar-tree'))) {
+      document.querySelector(`#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${CSS.escape(sid)}"]`)?.scrollIntoView({
+        block: 'nearest'
+      });
+    }
     const res = await S.dispatchRemoteCommand(
       {
         type: 'sessionAction',
@@ -4164,22 +4188,38 @@
     const modal = S.$('link-parent-modal');
     if (!listEl || !modal || modal.hidden) return;
     const sid = linkParentModalSessionId;
+    const isNewDraftTarget = sid === '__new__';
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-    const targetRow = rows.find((r) => r && r.id === sid) || null;
-    const effParentId = targetRow ? getEffectiveParentId(targetRow, rows) : '';
+    const targetRow = isNewDraftTarget ? null : rows.find((r) => r && r.id === sid) || null;
+    const effParentId = isNewDraftTarget
+      ? S.prefs.newSessionParentId
+        ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId, rows)
+        : ''
+      : targetRow
+        ? getEffectiveParentId(targetRow, rows)
+        : '';
     const subEl = S.$('link-parent-modal-sub');
     if (subEl) {
-      subEl.textContent = targetRow
-        ? `Select parent plan for "${String(targetRow.title || 'Session').slice(0, 48)}"`
-        : 'Choose a parent plan session';
+      subEl.textContent = isNewDraftTarget
+        ? 'Select parent plan for this new session draft'
+        : targetRow
+          ? `Select parent plan for "${String(targetRow.title || 'Session').slice(0, 48)}"`
+          : 'Choose a parent plan session';
     }
     const q = String(query || '').trim().toLowerCase();
     const rowById = buildAllRowsMap(rows);
-    // Candidates: non-archived, non-draft, not self, not a child of another parent (show roots cleanly).
+    const hideDesktop = Boolean(S.isClaudeDesktopHidden?.());
+    const devFilter =
+      S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+        ? String(S.prefs.selectedDeviceFilter).trim()
+        : '';
+    // Candidates: non-archived, non-draft, visible in current host/Desktop scope, not self, not a child (show roots cleanly).
     const candidates = rows.filter((r) => {
       if (!r || !r.id || r.archived || r.draft || r.id === sid || String(r.id).startsWith('draft-')) return false;
+      if (hideDesktop && S.isClaudeDesktopRow?.(r)) return false;
+      if (devFilter && r.deviceId && r.deviceId !== devFilter) return false;
       const cp = resolveRowCanonicalParentId(r, rowById);
-      if (cp && cp !== sid) return false;
+      if (cp) return false;
       if (!q) return true;
       return `${r.title || ''} ${r.folder || ''}`.toLowerCase().includes(q);
     });
@@ -4228,7 +4268,7 @@
   function openLinkParentModal(sessionId) {
     if (S.isPinLocked?.()) return;
     const sid = String(sessionId || '').trim();
-    if (!sid || sid === '__new__' || sid.startsWith('draft-')) return;
+    if (!sid || sid.startsWith('draft-')) return;
     const modal = S.$('link-parent-modal');
     if (!modal) return;
     S.closeFloatingUiMenus?.();
@@ -4450,6 +4490,54 @@
       const sid = linkParentModalSessionId || '';
       const pid = linkPickBtn.getAttribute('data-link-parent-pick') || '';
       closeLinkParentModal();
+      if (sid === '__new__') {
+        if (!pid) {
+          S.prefs.newSessionParentId = '';
+          S.clearSavedNewDraftLinkMeta?.({ keepGroup: true });
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+          S.renderChatView?.(true);
+          renderIdeSidebar();
+          S.renderSessionsView?.();
+          S.showToast?.('Detached new draft from parent plan');
+          return true;
+        }
+        const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+        const rootId = getEffectiveParentIdOrSelf(pid, rows) || pid;
+        const rootRow = rows.find((r) => r && r.id === rootId && !r.archived) || null;
+        if (!rootRow) {
+          S.showToast?.('Cannot link under an archived session');
+          return true;
+        }
+        const nextGroup = String(rootRow.group || '').trim();
+        const gKey = nextGroup || 'ungrouped';
+        S.prefs.newSessionParentId = rootId;
+        S.prefs.newSessionGroupId = nextGroup;
+        S.prefs.newDraftTabClosed = false;
+        S.prefs.newDraftTabProv = S.newSessionProviderOfMode(S.prefs.composerMode) || S.SESSION_PROVIDERS[0];
+        S.setSavedNewDraftLinkMeta?.(rootId, nextGroup);
+        if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+          S.prefs.collapsedSessionGroups = {};
+        }
+        S.prefs.collapsedSessionGroups[gKey] = false;
+        smartFoldOverrides.delete(gKey);
+        lastRenderedSmartFoldCollapsed.delete(gKey);
+        if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+          S.prefs.collapsedParentSessions = {};
+        }
+        S.prefs.collapsedParentSessions[rootId] = false;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.flushComposerDraftSave?.();
+        S.renderChatView?.(true);
+        renderIdeSidebar();
+        S.renderSessionsView?.();
+        if (!S.domPatch?.isPointerHeldWithin?.(S.$('ide-sidebar-tree'))) {
+          document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.scrollIntoView({
+            block: 'nearest'
+          });
+        }
+        S.showToast?.(`Linked draft under ${String(rootRow.title || 'plan').slice(0, 32)}`);
+        return true;
+      }
       if (sid) setSessionParent(sid, pid).catch(() => {});
       return true;
     }
@@ -7579,15 +7667,15 @@
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
-    const linkedDraftRow =
+    const linkedDraftAllowOrphan = Boolean(
       !q &&
-      (S.prefs.sidebarFilter === 'all' ||
-        S.prefs.sidebarFilter === 'open' ||
-        (S.prefs.sidebarFilter === 'drafts' && hasLinkedNewDraft)) &&
-      linkedDraftInProv
-        ? linkedDraftAny
-        : null;
-    const linkedDraftParentId = linkedDraftRow?.parentId || '';
+        linkedDraftInProv &&
+        (S.prefs.sidebarFilter === 'all' ||
+          S.prefs.sidebarFilter === 'open' ||
+          (S.prefs.sidebarFilter === 'drafts' && (hasLinkedNewDraft || isNewSessionMode())))
+    );
+    const linkedDraftParentId =
+      S.prefs.sidebarFilter !== 'archived' && linkedDraftInProv ? linkedDraftAny?.parentId || '' : '';
     // The new tab drops its recent row beside the open desktop sidebar (css/theo.css) only while this list is not
     // narrowed by Smart Fold, a status chip, a provider, a PC or a search (a collapsed group still badges its rows).
     // A provider counts only while its row is shown: with the row hidden one provider has no sessions, so a provider
@@ -7612,7 +7700,7 @@
       if (S.prefs.sidebarFilter === 'working' && !isRowWorking(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
-      if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r)) return false;
+      if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
       if (draftsFilterOn) {
         // Like Smart Fold's hover freeze: a row drawn last time stays while the pointer is in the tree, so a
         // draft cleared by a press's blur never pulls a row out from under that press.
@@ -7626,7 +7714,7 @@
         }
       }
       if (smartFoldActive) {
-        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId })) return false;
+        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
       }
       if (q) {
@@ -7660,6 +7748,13 @@
         ? S.rankSearchMatchesWithPinnedFirst(list, q, rowBaseWeight)
         : [...list].sort(compareOpenTabsFirst);
     const filtered = sortRowsChrono(rawFiltered);
+    const linkedDraftParentVisible = Boolean(
+      linkedDraftAny &&
+        linkedDraftInProv &&
+        S.prefs.sidebarFilter !== 'archived' &&
+        filtered.some((r) => r && r.id === linkedDraftAny.parentId)
+    );
+    const linkedDraftRow = linkedDraftParentVisible || linkedDraftAllowOrphan ? linkedDraftAny : null;
     const showContentSearch = q.length >= 3;
     const contentHits = showContentSearch
       ? getFilteredTranscriptHits({
@@ -7804,7 +7899,7 @@
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
           freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: linkedDraftGroupKey === g.id
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === g.id)
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(g.id, orgGrp.fullOrderIds);
         groupSpecs.push({
@@ -7845,7 +7940,7 @@
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
           freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped'
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === 'ungrouped')
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set('ungrouped', orgUg.fullOrderIds);
         groupSpecs.push({
@@ -7885,7 +7980,7 @@
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
       freezeOrder: Boolean(isIdeTreeFrozen() && !q),
       linkedDraftRow,
-      includeOrphanLinkedDraft: Boolean(linkedDraftRow)
+      includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
     });
     if (!q && !isIdeTreeFrozen()) ideFrozenOrderByGroup.set('__flat__', orgFlat.fullOrderIds);
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
@@ -8054,6 +8149,7 @@
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
     S.prefs.newSessionParentId = nextParentId;
+    S.prefs.newDraftTabProv = prov;
     S.prefs.newDraftTabClosed = false;
     S.noteSplitEnteredNewSessionMode?.(nextMode, opts);
     if (nextParentId || nextGroupId) {
@@ -8090,6 +8186,7 @@
       if (inpEl && opts.replacePrefill !== false) inpEl.value = '';
       const prefilled = S.insertComposerPrefill?.(opts.prefillPrompt);
       prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
+      S.flushComposerDraftSave?.();
     }
     if (nextGroupId || nextParentId || prevNewParentId) {
       renderIdeSidebar();

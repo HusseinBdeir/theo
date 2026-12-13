@@ -13234,7 +13234,11 @@
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const activeId = !isNewDraft ? String(activeRow?.id || '').trim() : '';
     const effPid = isNewDraft
-      ? (S.prefs.newSessionParentId ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId, rows) || String(S.prefs.newSessionParentId || '').trim() : '')
+      ? S.prefs.newSessionParentId
+        ? rows.length > 0
+          ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId, rows) || ''
+          : String(S.prefs.newSessionParentId || '').trim()
+        : ''
       : activeRow && !activeRow.archived
         ? S.getEffectiveParentId?.(activeRow, rows) || ''
         : '';
@@ -13246,7 +13250,7 @@
     if (moreLinkBtn) {
       const canManageLink = Boolean(
         (!isNewDraft && activeId && !activeRow?.archived && !activeId.startsWith('draft-')) ||
-          (isNewDraft && Boolean(effPid))
+          isNewDraft
       );
       moreLinkBtn.hidden = !canManageLink;
       const lbl = moreLinkBtn.querySelector('span:first-child');
@@ -16962,6 +16966,7 @@
       updateComposerModePills();
       renderChatView(true);
       S.renderIdeSidebar();
+      S.renderSessionsView?.();
     } else if (targetId) {
       S.stoppedSessionsById.delete(targetId);
       const hadPendingQ = Boolean(
@@ -17244,6 +17249,7 @@
       updateComposerModePills();
       renderChatView(true);
       S.renderIdeSidebar();
+      S.renderSessionsView?.();
       if ((res?.busy || res?.out?.busy) && !S.isHeadlessBrowser) {
         S.syncData?.({ toast: false })?.catch?.(() => {});
       }
@@ -17823,13 +17829,7 @@
       S.closeFloatingUiMenus?.();
       if (!S.isPinLocked?.()) {
         if (S.isNewSessionMode?.()) {
-          S.prefs.newSessionParentId = '';
-          clearSavedNewDraftLinkMeta({ keepGroup: true });
-          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-          renderChatView(true);
-          S.renderIdeSidebar?.();
-          S.renderSessionsView?.();
-          S.showToast?.('Detached new draft from parent plan');
+          S.openLinkParentModal?.('__new__');
         } else if (S.cleanTargetThreadId?.(S.prefs.selectedThreadId)) {
           S.openLinkParentModal?.(S.prefs.selectedThreadId);
         }
