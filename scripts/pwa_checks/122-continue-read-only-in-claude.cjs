@@ -30,9 +30,11 @@ function loadHubSessionTitleCleaner(repoRoot) {
 //   3. A Codex session that is itself linked under a plan: the new session goes under that plan (one level) and the
 //      draft still names the Codex session. A second tap replaces what the first one wrote; words the owner typed stay.
 //   4. A session THEO runs (Claude) gets no such draft; an archived Codex session, or one known only from a search
-//      (no row), is named in the draft but not linked.
+//      (no row), is named in the draft but not linked (nor grouped, nor saved with a link); a name with code fences
+//      reaches the draft without backticks, which would hide the link from the PC's scanner.
 //   5. A family whose root is a Codex session: its "New Linked Session" starts as the tapped row's provider (an
-//      Antigravity child) or as Claude Code (the Codex root), never refused, never as Codex.
+//      Antigravity child) or as Claude Code (the Codex root), never refused, never as Codex; the phone's Codex card
+//      offers + Linked as the desktop row menu does.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep, repoRoot }) {
     const hub122 = loadHubSessionTitleCleaner(repoRoot);
@@ -62,7 +64,7 @@ module.exports = {
       row('p122-agy-kid', 'antigravity', 'An Antigravity child 122', { parentId: 'p122-codex', group: 'g122', lastWorkedAt: now - 3000 }),
       row('p122-root', 'claude', 'Plan root 122', { folder: 'theo', lastWorkedAt: now - 4000 }),
       row('p122-codex-kid', 'codex', 'Codex [child] 122', { parentId: 'p122-root', lastWorkedAt: now - 5000 }),
-      row('p122-codex-arch', 'codex', 'Archived Codex 122', { archived: true, lastWorkedAt: now - 6000 })
+      row('p122-codex-arch', 'codex', 'Archived Codex 122', { archived: true, group: 'g122', lastWorkedAt: now - 6000 })
     ];
     srv.mockStatePayload = {
       ok: true,
@@ -223,8 +225,14 @@ module.exports = {
         ['Continue "Ledger rule in Codex" from Codex.', 'Continue "Ledger rule in Codex" from Codex.'],
         `#122 the page and the PC name the new session the same: ${JSON.stringify([draft1.name, hub122.clean(want1)])}`
       );
-      const saved1 = await evalJs(`((JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {}).__new__ || {}).text || ''`);
-      assert.strictEqual(saved1, want1, '#122 the draft is saved at once (an app switch keeps it)');
+      const savedNew = () =>
+        evalJs(`(() => { const s = (JSON.parse(localStorage.getItem('theo_composer_drafts_v1') || '{}').items || {}).__new__ || {}; return { text: s.text || '', parentId: s.parentId || '', groupId: s.groupId || '' }; })()`);
+      const saved1 = await savedNew();
+      assert.deepStrictEqual(
+        saved1,
+        { text: want1, parentId: 'p122-codex', groupId: 'g122' },
+        `#122 the draft is saved at once with its link and group (a reload or a send from Home keeps them): ${JSON.stringify(saved1)}`
+      );
       await shot('continue-in-claude-desktop-draft.png');
       const sent1 = await sendNow();
       assert.deepStrictEqual(
@@ -270,22 +278,25 @@ module.exports = {
       assert.strictEqual(await evalJs(`${api}.continueReadOnlyInClaude('p122-codex-arch')`), true, '#122 an archived Codex session');
       await sleep(150);
       const draft6 = await look();
+      const saved6 = await savedNew();
       assert.deepStrictEqual(
-        [draft6.mode, draft6.parent, draft6.text],
-        ['new-claude', '', promptFor('Archived Codex 122', 'p122-codex-arch')],
-        `#122 an archived Codex session is named, not linked: ${JSON.stringify(draft6)}`
+        [draft6.mode, draft6.parent, draft6.group, draft6.text, saved6.parentId, saved6.groupId],
+        ['new-claude', '', '', promptFor('Archived Codex 122', 'p122-codex-arch'), '', ''],
+        `#122 an archived Codex session is named, not linked, and lends no group: ${JSON.stringify([draft6, saved6])}`
       );
+      // Known only from a search, with code fences in its name: the PC's link scanner skips code spans and stops at a
+      // fence it cannot close, so the draft carries no backtick (red-team 2026-12-13).
       await evalJs(`(() => {
-        ${api}.getThreadsCache()['p122-found'] = { id: 'p122-found', provider: 'codex', title: 'Found by search 122', folder: 'ledger-demo', messages: [] };
+        ${api}.getThreadsCache()['p122-found'] = { id: 'p122-found', provider: 'codex', title: 'Found \`\`\`ts by\`\` search \`122', folder: 'ledger-demo', messages: [] };
         return true;
       })()`);
       assert.strictEqual(await evalJs(`${api}.continueReadOnlyInClaude('p122-found')`), true, '#122 a Codex session known only from a search');
       await sleep(150);
       const draft7 = await look();
       assert.deepStrictEqual(
-        [draft7.mode, draft7.parent, draft7.repo, draft7.text],
-        ['new-claude', '', 'ledger-demo', promptFor('Found by search 122', 'p122-found')],
-        `#122 a session with no row is named, not linked, in its repo: ${JSON.stringify(draft7)}`
+        [draft7.mode, draft7.parent, draft7.repo, draft7.text, draft7.text.includes('`')],
+        ['new-claude', '', 'ledger-demo', promptFor('Found ts by search 122', 'p122-found'), false],
+        `#122 a session with no row is named (no backticks), not linked, in its repo: ${JSON.stringify(draft7)}`
       );
 
       // 5. A Codex-rooted family's New Linked Session: the tapped row's provider, else Claude Code.
@@ -306,6 +317,9 @@ module.exports = {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId);
       await boot(390, 844, true, { activeTab: 'sessions', selectedThreadId: '__home__' });
       await waitCond(`Boolean(document.querySelector('.session-card[data-session-id="p122-codex"]'))`, 'phone Codex card');
+      // The phone card offers + Linked on a Codex session, as the desktop row menu does (it starts as Claude Code).
+      const linkedBtn = await evalJs(`Boolean(document.querySelector('.session-card[data-session-id="p122-codex"] [data-sess-act="new-linked"]'))`);
+      assert.strictEqual(linkedBtn, true, '#122 phone: a Codex card offers + Linked');
       await press('.session-card[data-session-id="p122-codex"]');
       await waitCond(`Boolean(document.querySelector('#composer-readonly-note:not([hidden]) [data-readonly-continue="p122-codex"]'))`, 'phone Continue button', 8000);
       await sleep(200);
@@ -321,8 +335,8 @@ module.exports = {
         };
       })()`);
       assert.ok(
-        geo.note[0] >= 0 && geo.note[1] <= 390 && geo.btn[0] >= geo.note[0] && geo.btn[1] <= geo.note[1] && geo.btn[3] >= 30 && geo.scrollW <= 390,
-        `#122 phone: the note and its button stay inside the screen, the button a thumb's height: ${JSON.stringify(geo)}`
+        geo.note[0] >= 0 && geo.note[1] <= 390 && geo.btn[0] >= geo.note[0] && geo.btn[1] <= geo.note[1] && geo.btn[3] >= 30 && geo.btn[2] >= geo.textBottom && geo.scrollW <= 390,
+        `#122 phone: the note and its button stay inside the screen, the button below the text at a thumb's height: ${JSON.stringify(geo)}`
       );
       await shot('continue-in-claude-phone.png');
       assert.strictEqual(await press('#composer-readonly-note [data-readonly-continue="p122-codex"]'), 'ok', '#122 phone: the button');
@@ -341,13 +355,15 @@ module.exports = {
           'inside the screen); one tap opens a Claude Code draft linked under it (or under its plan), in its group and ' +
           'repo, naming it in a Context line, named alike by the page and the PC, sent as a new Claude session and never ' +
           'as a reply to it; a second tap replaces its own fill and keeps typed words; a Claude session gets none, an ' +
-          'archived or row-less Codex session is named but not linked; a Codex-rooted family\'s New Linked Session ' +
-          'starts as the tapped row\'s provider or Claude Code'
+          'archived or row-less Codex session is named (no backticks) but not linked or grouped; a Codex-rooted ' +
+          'family\'s New Linked Session starts as the tapped row\'s provider or Claude Code, and the phone card offers it'
       );
     } finally {
       srv.mockStatePayload = prevState;
       srv.mockThreadHandler = prevThread;
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId).catch(() => {});
+      // The next check starts on the desktop screen, as checks 105, 106 and 108 leave it.
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
       await evalJs(`(() => {
         try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
         window.__THEO_TEST_QUARANTINE_RES = null;
