@@ -5425,6 +5425,7 @@
     syncComposerDraftBinding();
     S.syncAndRenderEditorTabs();
     updateComposerModePills();
+    S.syncNewDraftStandbyPrestage?.();
     if (activeChatSearchJump && activeChatSearchJump.sessionId !== S.prefs.selectedThreadId) {
       clearChatSearchHighlight();
     }
@@ -5640,6 +5641,7 @@
       console.warn('[THEO] Chat bg tasks render error:', err?.message || err);
     }
     syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isEffectiveDraftModel);
+    renderComposerStandbyStrip();
 
     try {
       renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isEffectiveDraftModel);
@@ -9219,6 +9221,17 @@
     const effLow = String(raw.effort || '').trim().toLowerCase();
     const effort = ['low', 'medium', 'high', 'xhigh'].includes(effLow) ? effLow : '';
     const accountId = String(raw.accountId || '').trim().slice(0, 120);
+    const autoPrestaged = Boolean(accountId && raw.autoPrestaged === true);
+    const fromId = autoPrestaged ? String(raw.autoPrestagedFromId || '').trim().slice(0, 120) : '';
+    const trigWinRaw = autoPrestaged ? String(raw.autoPrestagedTriggerWindow || '').trim() : '';
+    const trigWin = trigWinRaw === '5hr' || trigWinRaw === '7d' ? trigWinRaw : '';
+    const clampPct = (v) => {
+      if (v === undefined || v === null || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+    };
+    const trigPct = autoPrestaged ? clampPct(raw.autoPrestagedTriggerPct) : null;
+    const headPct = autoPrestaged ? clampPct(raw.autoPrestagedHeadroomPct) : null;
     return {
       provider: prov,
       modelId,
@@ -9227,7 +9240,13 @@
       ...(accountId ? { accountId } : {}),
       // The "active account stays" promise for a standby staged in its own folder (js/models.js markDraftOwnFolder).
       ...(accountId && raw.ownFolder === true ? { ownFolder: true } : {}),
-      ...(raw.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {})
+      ...(raw.fromPhasePlanModel === true ? { fromPhasePlanModel: true } : {}),
+      ...(autoPrestaged ? { autoPrestaged: true } : {}),
+      ...(autoPrestaged && raw.autoPrestageOnly === true ? { autoPrestageOnly: true } : {}),
+      ...(fromId ? { autoPrestagedFromId: fromId } : {}),
+      ...(trigWin ? { autoPrestagedTriggerWindow: trigWin } : {}),
+      ...(trigPct !== null ? { autoPrestagedTriggerPct: trigPct } : {}),
+      ...(headPct !== null ? { autoPrestagedHeadroomPct: headPct } : {})
     };
   }
 
@@ -12581,8 +12600,57 @@
   let lastComposerRecResult = null;
   let lastRenderedRecommendCardSig = '';
   let lastRenderedMismatchSig = '';
+  let lastRenderedStandbyStripSig = '';
   let activeMismatchDismissSig = '';
   const dismissedMismatchSigs = new Set();
+
+  function renderComposerStandbyStrip() {
+    const stripEl = S.$('composer-standby-strip');
+    if (!stripEl) return;
+    const st = S.getNewDraftStandbyPrestageState?.() || null;
+    if (!st) {
+      if (!stripEl.hidden) stripEl.hidden = true;
+      if (lastRenderedStandbyStripSig !== '') {
+        stripEl.innerHTML = '';
+        lastRenderedStandbyStripSig = '';
+      }
+      return;
+    }
+    const sig = [
+      st.provider,
+      st.activeAccountId,
+      st.activeDisplayName,
+      st.targetAccountId,
+      st.targetDisplayName,
+      st.triggerWindow,
+      st.triggerUsedPct,
+      st.targetHeadroomPct,
+      st.ownFolder ? 1 : 0
+    ].join('|');
+    if (sig !== lastRenderedStandbyStripSig) {
+      const pctNote = st.targetHeadroomPct !== null ? ` (${st.targetHeadroomPct}% free)` : '';
+      const reasonText =
+        st.triggerUsedPct !== null ? `· ${st.activeDisplayName} ${st.triggerWindow} at ${st.triggerUsedPct}%` : '';
+      const trigClause =
+        st.triggerUsedPct !== null
+          ? `Active account ${st.activeDisplayName} is at ${st.triggerUsedPct}% (${st.triggerWindow}). `
+          : '';
+      const tipText = st.ownFolder
+        ? `${trigClause}This new chat starts on ${st.targetDisplayName}${pctNote} in its own folder without switching your active account.`
+        : `${trigClause}This new chat is staged to start on ${st.targetDisplayName}${pctNote} when you send.`;
+      stripEl.innerHTML = `
+        <span class="standby-strip-main">
+          <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[st.provider] || ''}</span>
+          <span class="standby-strip-copy" data-micro-tip="${S.esc(tipText)}">Standby staged: <strong>${S.esc(st.targetDisplayName)}</strong>${S.esc(pctNote)}${reasonText ? ` <span class="standby-strip-reason">${S.esc(reasonText)}</span>` : ''}</span>
+        </span>
+        <span class="standby-strip-acts">
+          <button type="button" class="standby-strip-undo" data-standby-prestage-undo="1" aria-label="${S.esc(`Undo standby pre-staging and use ${st.activeDisplayName}`)}">Undo</button>
+        </span>
+      `;
+      lastRenderedStandbyStripSig = sig;
+    }
+    stripEl.hidden = false;
+  }
 
   function enterNewSessionCarryingDraft(provider = 'antigravity', opts = {}) {
     const inp = S.$('composer-input');
@@ -17042,6 +17110,14 @@
         if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) syncSavedNewDraftModelOverride();
         S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        if (prevNewDraftModelOverride?.autoPrestaged) {
+          const blockedCode = res?.out?.blocked || res?.blocked || '';
+          if (blockedCode === 'account_home_unavailable') {
+            S.undoNewDraftStandbyPrestage?.({ silent: true });
+          } else if (res?.busy || res?.out?.busy || blockedCode === 'antigravity_busy') {
+            S.undoNewDraftStandbyPrestage?.({ silent: true, transientMs: 20000 });
+          }
+        }
       } else if (targetId) {
         if (S.prefs.threadModelConfig) {
           if (hadPrevThreadModelCfg && prevThreadModelCfg) {
@@ -17093,6 +17169,7 @@
 
     S.recentResumeUntil = 0;
     if (isNew) {
+      S.clearStandbyPrestageUndo?.(provider);
       if (S.pendingNewSessionBind && res?.id) {
         S.pendingNewSessionBind.cmdId = res.id;
       }
@@ -18366,6 +18443,16 @@
         }
         return;
       }
+      const standbyStrip = ev.target?.closest?.('#composer-standby-strip');
+      if (standbyStrip) {
+        if (S.isPinLocked?.()) return;
+        if (ev.target.closest('[data-standby-prestage-undo]')) {
+          ev.preventDefault();
+          S.haptic?.(8);
+          S.undoNewDraftStandbyPrestage?.();
+        }
+        return;
+      }
       const mismatchStrip = ev.target?.closest?.('#composer-mismatch-strip');
       if (mismatchStrip) {
         if (S.isPinLocked?.()) return;
@@ -18589,6 +18676,10 @@
         (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null,
         S.isNewSessionMode?.()
       );
+      if (S.isNewSessionMode?.()) {
+        S.syncNewDraftStandbyPrestage?.();
+        renderComposerStandbyStrip();
+      }
     });
     S.$('composer-repo-select')?.addEventListener('change', (e) => {
       if (S.isPinLocked?.()) return;
@@ -19200,6 +19291,7 @@
     clearSavedNewDraftLinkMeta,
     getSavedNewDraftLinkMeta,
     peekNewSessionDraft,
+    renderComposerStandbyStrip,
     syncComposerRecommendationUi,
     syncComposerRoutingSelectors,
     toggleVoiceDictation,

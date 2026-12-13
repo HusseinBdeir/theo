@@ -1542,7 +1542,10 @@
       ? resolveScopedModelEntry(cleanProv, draftOvRaw.modelId || draftOvRaw.customModel, catalog)
       : null;
     const draftCustomModel = !draftOvModelEntry ? String(draftOvRaw?.customModel || '').trim() : '';
-    const draftOv = draftOvRaw && (draftOvModelEntry || draftCustomModel) ? draftOvRaw : null;
+    const draftOv =
+      draftOvRaw && !draftOvRaw.autoPrestageOnly && (draftOvModelEntry || draftCustomModel)
+        ? draftOvRaw
+        : null;
 
     const rawRowModel = draftCustomModel || savedCustomModel || rowPcModel(activeRow);
     const inferredRowModelId = inferModelIdFromRaw(rawRowModel, cleanProv);
@@ -1692,7 +1695,10 @@
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const draftPrevModelId =
-      isNewDraft && !modelId && S.newDraftModelOverride?.provider === cleanProv
+      isNewDraft &&
+      !modelId &&
+      S.newDraftModelOverride?.provider === cleanProv &&
+      !S.newDraftModelOverride?.autoPrestageOnly
         ? String(S.newDraftModelOverride.modelId || '').trim()
         : '';
     const effReqModelId = String(modelId || draftPrevModelId || '').trim();
@@ -1778,10 +1784,35 @@
         ? String(S.newDraftModelOverride.accountId || '').trim()
         : '';
     const effDraftAcctId = cleanAcctId || prevDraftAcctId;
+    const keepAutoPrestage = Boolean(
+      isNewDraft &&
+        !cleanAcctId &&
+        effDraftAcctId &&
+        S.newDraftModelOverride?.autoPrestaged === true &&
+        S.newDraftModelOverride.provider === cleanProv &&
+        S.newDraftModelOverride.accountId === effDraftAcctId
+    );
     const preserveDraftOverride = Boolean(
       isNewDraft && !modelId && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
     );
-    if (isNewDraft && (persistProviderDefault === false || effDraftAcctId || preserveDraftOverride)) {
+    const wasAutoOnly = Boolean(keepAutoPrestage && S.newDraftModelOverride?.autoPrestageOnly === true);
+    const persistDefault = Boolean(
+      persistProviderDefault !== false &&
+        !(
+          isNewDraft &&
+          (cleanAcctId ||
+            (prevDraftAcctId && !keepAutoPrestage) ||
+            (preserveDraftOverride && !wasAutoOnly))
+        )
+    );
+    if (isNewDraft && cleanAcctId) {
+      clearStandbyPrestageUndo(cleanProv);
+    }
+    const shouldWriteDraftOverride = Boolean(
+      isNewDraft &&
+        (persistProviderDefault === false || effDraftAcctId || (preserveDraftOverride && !keepAutoPrestage))
+    );
+    if (shouldWriteDraftOverride) {
       const effFromPhasePlan = Boolean(
         fromPhasePlanModel || (preserveDraftOverride && S.newDraftModelOverride?.fromPhasePlanModel)
       );
@@ -1792,6 +1823,11 @@
           S.newDraftModelOverride?.ownFolder === true &&
           S.newDraftModelOverride.provider === cleanProv &&
           S.newDraftModelOverride.accountId === effDraftAcctId
+      );
+      const effAutoPrestageOnly = Boolean(
+        keepAutoPrestage &&
+          persistProviderDefault !== false &&
+          S.newDraftModelOverride?.autoPrestageOnly === true
       );
       S.newDraftModelOverride = {
         provider: cleanProv,
@@ -1806,23 +1842,41 @@
         effort: nextEffort,
         ...(effDraftAcctId ? { accountId: effDraftAcctId } : {}),
         ...(keepOwnFolder ? { ownFolder: true } : {}),
-        ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {})
-      };
-    } else {
-      if (isNewDraft) S.newDraftModelOverride = null;
-      if (persistProviderDefault !== false) {
-        if (nextModelId) {
-          S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
-          if (explicitCatalogModelId) {
-            if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
-              S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
+        ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {}),
+        ...(keepAutoPrestage
+          ? {
+              autoPrestaged: true,
+              ...(effAutoPrestageOnly ? { autoPrestageOnly: true } : {}),
+              ...(S.newDraftModelOverride?.autoPrestagedFromId
+                ? { autoPrestagedFromId: S.newDraftModelOverride.autoPrestagedFromId }
+                : {}),
+              ...(S.newDraftModelOverride?.autoPrestagedTriggerWindow
+                ? { autoPrestagedTriggerWindow: S.newDraftModelOverride.autoPrestagedTriggerWindow }
+                : {}),
+              ...(Number.isFinite(Number(S.newDraftModelOverride?.autoPrestagedTriggerPct))
+                ? { autoPrestagedTriggerPct: Number(S.newDraftModelOverride.autoPrestagedTriggerPct) }
+                : {}),
+              ...(Number.isFinite(Number(S.newDraftModelOverride?.autoPrestagedHeadroomPct))
+                ? { autoPrestagedHeadroomPct: Number(S.newDraftModelOverride.autoPrestagedHeadroomPct) }
+                : {})
             }
-            S.prefs.modelSelectionExplicit[cleanProv] = true;
+          : {})
+      };
+    } else if (isNewDraft) {
+      S.newDraftModelOverride = null;
+    }
+    if (persistDefault) {
+      if (nextModelId) {
+        S.prefs.selectedModelByProvider[cleanProv] = nextModelId;
+        if (explicitCatalogModelId) {
+          if (!S.prefs.modelSelectionExplicit || typeof S.prefs.modelSelectionExplicit !== 'object') {
+            S.prefs.modelSelectionExplicit = { antigravity: false, claude: false };
           }
+          S.prefs.modelSelectionExplicit[cleanProv] = true;
         }
-        if (nextEffort) {
-          S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
-        }
+      }
+      if (nextEffort) {
+        S.prefs.selectedThinkingEffort[cleanProv] = nextEffort;
       }
     }
 
@@ -1949,10 +2003,7 @@
         displayModel: updatedCfg.displayLabel
       }).catch(() => {});
     }
-    const didPersistDefault = !(
-      persistProviderDefault === false ||
-      (isNewDraft && (effDraftAcctId || preserveDraftOverride))
-    );
+    const didPersistDefault = persistDefault;
     return { ...updatedCfg, didPersistDefault };
   }
 
@@ -3174,6 +3225,9 @@
         }
       }
       setSessionModelConfig({ provider: prov, persistProviderDefault: false, accountId: acct.id });
+      if (isNewDraft && acct.active) {
+        setStandbyPrestageUndoEntry(prov, { activeAccountId: acct.id, targetAccountId: '', at: Date.now() });
+      }
       markDraftOwnFolder(ownFolder, acct.id);
       if (modPop) {
         modPop.hidden = false;
@@ -3655,6 +3709,401 @@
 
   const AUTO_SWITCH_WEEKLY_PCT = 99;
   const AUTO_SWITCH_SESSION_PCT = 95;
+  const STANDBY_PRESTAGE_ACTIVE_PCT = 90;
+  const standbyPrestageUndoFallback = new Map();
+
+  function getStandbyPrestageUndoStore() {
+    if (S.prefs && typeof S.prefs === 'object') {
+      if (
+        !S.prefs.standbyPrestageUndoByProv ||
+        typeof S.prefs.standbyPrestageUndoByProv !== 'object' ||
+        Array.isArray(S.prefs.standbyPrestageUndoByProv)
+      ) {
+        S.prefs.standbyPrestageUndoByProv = {};
+      }
+      return S.prefs.standbyPrestageUndoByProv;
+    }
+    return null;
+  }
+
+  function sanitizeStandbyPrestageUndoEntry(raw, nowMs = Date.now()) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const activeAccountId = String(raw.activeAccountId || '').trim().slice(0, 120);
+    if (!activeAccountId) return null;
+    const transientUntil = Number(raw.transientUntil || 0);
+    if (transientUntil > 0 && nowMs > transientUntil) return null;
+    return {
+      activeAccountId,
+      targetAccountId: String(raw.targetAccountId || '').trim().slice(0, 120),
+      at: Math.max(0, Number(raw.at || 0) || 0),
+      ...(transientUntil > 0 ? { transientUntil } : {})
+    };
+  }
+
+  function sanitizeStandbyPrestageUndoMap(rawMap, nowMs = Date.now()) {
+    const cleanUndoMap = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return cleanUndoMap;
+    for (const prov of LIVE_PROVIDERS) {
+      const cleanEntry = sanitizeStandbyPrestageUndoEntry(rawMap[prov], nowMs);
+      if (cleanEntry) cleanUndoMap[prov] = cleanEntry;
+    }
+    return cleanUndoMap;
+  }
+
+  function getStandbyPrestageUndoEntry(provKey, nowMs = Date.now()) {
+    const cleanProv = S.liveProviderOf(provKey);
+    if (!cleanProv || cleanProv === S.REFUSED_PROVIDER) return null;
+    const store = getStandbyPrestageUndoStore();
+    const raw = store ? store[cleanProv] : standbyPrestageUndoFallback.get(cleanProv);
+    const cleanEntry = sanitizeStandbyPrestageUndoEntry(raw, nowMs);
+    if (!cleanEntry && raw) clearStandbyPrestageUndo(cleanProv);
+    return cleanEntry;
+  }
+
+  function setStandbyPrestageUndoEntry(provKey, entry) {
+    const cleanProv = S.liveProviderOf(provKey);
+    if (!cleanProv || cleanProv === S.REFUSED_PROVIDER || !entry || !entry.activeAccountId) return;
+    const transientUntil = Number(entry.transientUntil || 0);
+    const cleanEntry = {
+      activeAccountId: String(entry.activeAccountId || '').trim().slice(0, 120),
+      targetAccountId: String(entry.targetAccountId || '').trim().slice(0, 120),
+      at: Math.max(0, Number(entry.at || Date.now()) || Date.now()),
+      ...(transientUntil > 0 ? { transientUntil } : {})
+    };
+    const store = getStandbyPrestageUndoStore();
+    if (store) {
+      store[cleanProv] = cleanEntry;
+      S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+    } else {
+      standbyPrestageUndoFallback.set(cleanProv, cleanEntry);
+    }
+  }
+
+  function clearStandbyPrestageUndo(provKey = '') {
+    const store = getStandbyPrestageUndoStore();
+    if (provKey) {
+      const cleanProv = S.liveProviderOf(provKey);
+      if (!cleanProv || cleanProv === S.REFUSED_PROVIDER) return;
+      if (store) {
+        if (Object.prototype.hasOwnProperty.call(store, cleanProv)) {
+          delete store[cleanProv];
+          S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+      } else {
+        standbyPrestageUndoFallback.delete(cleanProv);
+      }
+    } else if (store) {
+      if (Object.keys(store).length > 0) {
+        S.prefs.standbyPrestageUndoByProv = {};
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+    } else {
+      standbyPrestageUndoFallback.clear();
+    }
+  }
+
+  function stripAutoPrestageFromOverride(ov) {
+    if (!ov || typeof ov !== 'object') return ov || null;
+    if (!ov.autoPrestaged) return ov;
+    if (ov.autoPrestageOnly) return null;
+    const next = { ...ov };
+    delete next.accountId;
+    delete next.ownFolder;
+    delete next.autoPrestaged;
+    delete next.autoPrestageOnly;
+    delete next.autoPrestagedFromId;
+    delete next.autoPrestagedTriggerWindow;
+    delete next.autoPrestagedTriggerPct;
+    delete next.autoPrestagedHeadroomPct;
+    return next;
+  }
+
+  function evaluateStandbyPrestageCandidate(provKey, opts = {}) {
+    const cleanProv = S.liveProviderOf(provKey);
+    const empty = {
+      eligible: false,
+      reason: 'provider_not_live',
+      provider: cleanProv,
+      activeAccount: null,
+      targetAccount: null,
+      triggerWindow: '',
+      triggerUsedPct: null,
+      activeHeadroomPct: null,
+      targetHeadroomPct: null,
+      ownFolder: false,
+      busyBlocked: false
+    };
+    if (cleanProv === S.REFUSED_PROVIDER) return empty;
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+    const accts = getSignedInProviderAccounts(cleanProv);
+    const activeAcct = accts.find((a) => a.active) || null;
+    const standbys = accts.filter((a) => !a.active);
+    if (!activeAcct) return { ...empty, reason: 'no_active_account' };
+    if (!standbys.length) return { ...empty, reason: 'no_standby_account', activeAccount: activeAcct };
+
+    const activeFail = inspectAccountFailoverLimits(activeAcct, nowMs);
+    const sessUsed = activeFail.sessionPct;
+    const weekUsed = activeFail.weeklyPct;
+    const activeMaxUsed = Math.max(sessUsed ?? -1, weekUsed ?? -1);
+    if (activeMaxUsed < STANDBY_PRESTAGE_ACTIVE_PCT) {
+      return {
+        ...empty,
+        reason: activeMaxUsed < 0 ? 'active_quota_unknown' : 'active_below_threshold',
+        activeAccount: activeAcct,
+        triggerUsedPct: activeMaxUsed >= 0 ? activeMaxUsed : null,
+        activeHeadroomPct: activeMaxUsed >= 0 ? Math.max(0, 100 - activeMaxUsed) : null
+      };
+    }
+
+    const triggerWindow =
+      sessUsed !== null && sessUsed >= STANDBY_PRESTAGE_ACTIVE_PCT && (weekUsed === null || sessUsed >= weekUsed)
+        ? '5hr'
+        : '7d';
+    const triggerUsedPct = triggerWindow === '5hr' ? sessUsed : weekUsed;
+    const activeHeadroomPct = Math.max(0, Math.min(100, 100 - activeMaxUsed));
+
+    const routeDev = String(
+      opts.targetDeviceId ||
+        (S.prefs?.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
+          ? S.prefs.composerTargetDevice
+          : '') ||
+        ''
+    ).trim();
+    const hostBusy = inspectHostBusySessions(routeDev);
+    const providerBusy =
+      /*parity:account_switch_busy_guard*/ cleanProv === 'claude'
+        ? hostBusy.claudeSwitchBlocked
+        : hostBusy.antigravitySwitchDeferred;
+
+    const ranked = [];
+    let anyHadHeadroomButBusy = false;
+    for (let idx = 0; idx < standbys.length; idx += 1) {
+      const acct = standbys[idx];
+      const fail = inspectAccountFailoverLimits(acct, nowMs);
+      if (acct.unprobed || !fail.known || fail.overFailoverThreshold) continue;
+      const maxUsed = Math.max(fail.sessionPct ?? 0, fail.weeklyPct ?? 0);
+      if (maxUsed >= STANDBY_PRESTAGE_ACTIVE_PCT) continue;
+      const headroomPct = Math.max(0, Math.min(100, 100 - maxUsed));
+      const knownUseds = [fail.sessionPct, fail.weeklyPct].filter((v) => typeof v === 'number' && Number.isFinite(v));
+      const secondaryHeadroomPct = knownUseds.length
+        ? Math.max(0, Math.min(100, 100 - Math.min(...knownUseds)))
+        : headroomPct;
+      const ownFolder = canStartOnChosenAccount(cleanProv, acct, true);
+      if (providerBusy && !ownFolder) {
+        anyHadHeadroomButBusy = true;
+        continue;
+      }
+      ranked.push({
+        acct,
+        headroomPct,
+        secondaryHeadroomPct,
+        ownFolder,
+        planMultiplier: Number(acct.planMultiplier || 1),
+        idx
+      });
+    }
+
+    if (!ranked.length) {
+      return {
+        ...empty,
+        reason: anyHadHeadroomButBusy ? 'host_busy' : 'no_standby_headroom',
+        activeAccount: activeAcct,
+        triggerWindow,
+        triggerUsedPct,
+        activeHeadroomPct,
+        busyBlocked: anyHadHeadroomButBusy
+      };
+    }
+
+    ranked.sort((a, b) => {
+      if (b.headroomPct !== a.headroomPct) return b.headroomPct - a.headroomPct;
+      if (b.secondaryHeadroomPct !== a.secondaryHeadroomPct) return b.secondaryHeadroomPct - a.secondaryHeadroomPct;
+      if ((b.ownFolder ? 1 : 0) !== (a.ownFolder ? 1 : 0)) return (b.ownFolder ? 1 : 0) - (a.ownFolder ? 1 : 0);
+      if (b.planMultiplier !== a.planMultiplier) return b.planMultiplier - a.planMultiplier;
+      return a.idx - b.idx;
+    });
+    const best = ranked[0];
+    return {
+      eligible: true,
+      reason: 'active_at_ceiling',
+      provider: cleanProv,
+      activeAccount: activeAcct,
+      targetAccount: best.acct,
+      triggerWindow,
+      triggerUsedPct,
+      activeHeadroomPct,
+      targetHeadroomPct: best.headroomPct,
+      ownFolder: best.ownFolder,
+      busyBlocked: false
+    };
+  }
+
+  function getNewDraftStandbyPrestageState() {
+    if (S.isPinLocked?.()) return null;
+    if (!S.isNewSessionMode?.() || S.prefs?.selectedThreadId !== '__new__') return null;
+    const ov = S.newDraftModelOverride;
+    if (!ov || !ov.autoPrestaged || !ov.accountId) return null;
+    const cleanProv = S.liveProviderOf(ov.provider);
+    if (cleanProv === S.REFUSED_PROVIDER) return null;
+    const accts = getSignedInProviderAccounts(cleanProv);
+    const activeAcct = accts.find((a) => a.active) || null;
+    const targetAcct = accts.find((a) => a.id === ov.accountId) || null;
+    if (!targetAcct || targetAcct.active) return null;
+    return {
+      provider: cleanProv,
+      activeAccountId: activeAcct?.id || String(ov.autoPrestagedFromId || '').trim(),
+      activeDisplayName: activeAcct?.displayName || 'Active',
+      targetAccountId: targetAcct.id,
+      targetDisplayName: targetAcct.displayName,
+      triggerWindow: ov.autoPrestagedTriggerWindow === '7d' ? '7d' : '5hr',
+      triggerUsedPct:
+        ov.autoPrestagedTriggerPct !== undefined &&
+        ov.autoPrestagedTriggerPct !== null &&
+        Number.isFinite(Number(ov.autoPrestagedTriggerPct))
+          ? Number(ov.autoPrestagedTriggerPct)
+          : null,
+      targetHeadroomPct:
+        ov.autoPrestagedHeadroomPct !== undefined &&
+        ov.autoPrestagedHeadroomPct !== null &&
+        Number.isFinite(Number(ov.autoPrestagedHeadroomPct))
+          ? Number(ov.autoPrestagedHeadroomPct)
+          : null,
+      ownFolder: Boolean(ov.ownFolder)
+    };
+  }
+
+  function syncNewDraftStandbyPrestage(opts = {}) {
+    if (S.isPinLocked?.() || !S.isNewSessionMode?.() || S.prefs?.selectedThreadId !== '__new__') {
+      return { changed: false, active: false, state: null };
+    }
+    const cleanProv = S.liveProviderOf(
+      opts.provider ||
+        (/*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
+          ? 'claude'
+          : 'antigravity')
+    );
+    if (cleanProv === S.REFUSED_PROVIDER) {
+      return { changed: false, active: false, state: null };
+    }
+
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+    const evalRes = evaluateStandbyPrestageCandidate(cleanProv, { ...opts, nowMs });
+    let prevUndo = getStandbyPrestageUndoEntry(cleanProv, nowMs);
+    if (
+      prevUndo &&
+      (!evalRes.activeAccount ||
+        prevUndo.activeAccountId !== evalRes.activeAccount.id ||
+        evalRes.reason === 'active_below_threshold')
+    ) {
+      clearStandbyPrestageUndo(cleanProv);
+      prevUndo = null;
+    }
+
+    const ov = S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv ? S.newDraftModelOverride : null;
+    if (ov && ov.accountId && !ov.autoPrestaged) {
+      return { changed: false, active: false, state: null };
+    }
+
+    if (ov && ov.autoPrestaged === true) {
+      if (!evalRes.eligible || prevUndo) {
+        S.newDraftModelOverride = stripAutoPrestageFromOverride(ov);
+        S.syncSavedNewDraftModelOverride?.();
+        return { changed: true, active: false, state: null };
+      }
+      const curCfg = ov.autoPrestageOnly ? getEffectiveSessionModelConfig(null, cleanProv, true) : null;
+      const nextOwn = Boolean(evalRes.ownFolder);
+      const modelSyncChanged = Boolean(
+        curCfg &&
+          (ov.modelId !== curCfg.modelId ||
+            String(ov.customModel || '') !== String(curCfg.customModel || '') ||
+            String(ov.effort || '') !== String(curCfg.effort || ''))
+      );
+      const didChange = Boolean(
+        modelSyncChanged ||
+          ov.accountId !== evalRes.targetAccount.id ||
+          Boolean(ov.ownFolder) !== nextOwn ||
+          ov.autoPrestagedFromId !== evalRes.activeAccount.id ||
+          ov.autoPrestagedTriggerWindow !== evalRes.triggerWindow ||
+          ov.autoPrestagedTriggerPct !== evalRes.triggerUsedPct ||
+          ov.autoPrestagedHeadroomPct !== evalRes.targetHeadroomPct
+      );
+      if (didChange) {
+        if (curCfg) {
+          ov.modelId = curCfg.modelId;
+          if (curCfg.customModel) ov.customModel = curCfg.customModel;
+          else delete ov.customModel;
+          ov.effort = curCfg.effort;
+        }
+        ov.accountId = evalRes.targetAccount.id;
+        if (nextOwn) ov.ownFolder = true;
+        else delete ov.ownFolder;
+        ov.autoPrestagedFromId = evalRes.activeAccount.id;
+        ov.autoPrestagedTriggerWindow = evalRes.triggerWindow;
+        ov.autoPrestagedTriggerPct = evalRes.triggerUsedPct;
+        ov.autoPrestagedHeadroomPct = evalRes.targetHeadroomPct;
+        S.syncSavedNewDraftModelOverride?.();
+      }
+      return { changed: didChange, active: true, state: getNewDraftStandbyPrestageState() };
+    }
+
+    if (!evalRes.eligible || prevUndo) {
+      return { changed: false, active: false, state: null };
+    }
+
+    const curCfg = getEffectiveSessionModelConfig(null, cleanProv, true);
+    const metaFields = {
+      accountId: evalRes.targetAccount.id,
+      ...(evalRes.ownFolder ? { ownFolder: true } : {}),
+      autoPrestaged: true,
+      autoPrestageOnly: !ov,
+      autoPrestagedFromId: evalRes.activeAccount.id,
+      autoPrestagedTriggerWindow: evalRes.triggerWindow,
+      autoPrestagedTriggerPct: evalRes.triggerUsedPct,
+      autoPrestagedHeadroomPct: evalRes.targetHeadroomPct
+    };
+    S.newDraftModelOverride = ov
+      ? { ...ov, ...metaFields }
+      : {
+          provider: cleanProv,
+          modelId: curCfg.modelId,
+          ...(curCfg.customModel ? { customModel: curCfg.customModel } : {}),
+          effort: curCfg.effort,
+          ...metaFields
+        };
+    S.syncSavedNewDraftModelOverride?.();
+    return { changed: true, active: true, state: getNewDraftStandbyPrestageState() };
+  }
+
+  function undoNewDraftStandbyPrestage(opts = {}) {
+    if (S.isPinLocked?.() || !S.isNewSessionMode?.() || S.prefs?.selectedThreadId !== '__new__') {
+      return { undone: false };
+    }
+    const ov = S.newDraftModelOverride;
+    if (!ov || !ov.autoPrestaged || !ov.accountId) {
+      return { undone: false };
+    }
+    const cleanProv = S.liveProviderOf(ov.provider);
+    const activeAcct = getSignedInProviderAccounts(cleanProv).find((a) => a.active) || null;
+    const activeId = String(activeAcct?.id || ov.autoPrestagedFromId || '').trim();
+    if (activeId) {
+      const nowMs = Date.now();
+      const transientMs = Number(opts.transientMs || 0);
+      setStandbyPrestageUndoEntry(cleanProv, {
+        activeAccountId: activeId,
+        targetAccountId: ov.accountId,
+        at: nowMs,
+        ...(transientMs > 0 ? { transientUntil: nowMs + transientMs } : {})
+      });
+    }
+    S.newDraftModelOverride = stripAutoPrestageFromOverride(ov);
+    S.syncSavedNewDraftModelOverride?.();
+    S.renderChatView?.(false);
+    S.syncComposerRecommendationUi?.();
+    if (!opts.silent) {
+      S.showToast?.(`Kept active account${activeAcct?.displayName ? ` (${activeAcct.displayName})` : ''} for this draft`);
+    }
+    return { undone: true, provider: cleanProv, activeAccountId: activeId };
+  }
 
   function inspectAccountFailoverLimits(acctEntry, nowMs = Date.now()) {
     const cleanProv = S.liveProviderOf(acctEntry?.provider);
@@ -4398,9 +4847,14 @@
     const curAccts = getSignedInProviderAccounts(currentProvider);
     const stagedThreadAcctId =
       !isNewDraft && activeRow?.id ? S.prefs?.threadModelConfig?.[activeRow.id]?.accountId || '' : '';
+    const stagedNewAcctId = options.currentConfig
+      ? String(options.currentConfig.accountId || '').trim()
+      : isNewDraft && S.newDraftModelOverride?.provider === currentProvider
+        ? String(S.newDraftModelOverride.accountId || '').trim()
+        : '';
     const curAcct =
-      (isNewDraft && S.newDraftModelOverride?.accountId
-        ? curAccts.find((a) => a.id === S.newDraftModelOverride.accountId)
+      (stagedNewAcctId
+        ? curAccts.find((a) => a.id === stagedNewAcctId)
         : stagedThreadAcctId
           ? curAccts.find((a) => a.id === stagedThreadAcctId)
           : null) ||
@@ -4824,6 +5278,25 @@
     }
 
     const willStageAcct = Boolean(!targetBlockedByFailover && target.accountId && (immediateSwitch || target.isStandbyAccount));
+    if (
+      (curIsNew || needNewSession) &&
+      !willStageAcct &&
+      S.newDraftModelOverride?.autoPrestaged === true &&
+      S.newDraftModelOverride.provider === cleanProv
+    ) {
+      const activeForRec =
+        (matchedAcct?.active ? matchedAcct.id : '') ||
+        getSignedInProviderAccounts(cleanProv).find((a) => a.active)?.id ||
+        String(S.newDraftModelOverride.autoPrestagedFromId || '').trim();
+      if (activeForRec) {
+        setStandbyPrestageUndoEntry(cleanProv, {
+          activeAccountId: activeForRec,
+          targetAccountId: String(S.newDraftModelOverride.accountId || '').trim(),
+          at: Date.now()
+        });
+      }
+      S.newDraftModelOverride = stripAutoPrestageFromOverride(S.newDraftModelOverride);
+    }
     const cfg = setSessionModelConfig({
       provider: cleanProv,
       modelId: target.modelId,
@@ -5127,11 +5600,14 @@
     applyOpusWorkloadRoute,
     canStartOnChosenAccount,
     classifyPromptIntent,
+    clearStandbyPrestageUndo,
+    evaluateStandbyPrestageCandidate,
     extractAccountPoolSnapshot,
     formatModelApplyToast,
     formatModelRecommendationText,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
+    getNewDraftStandbyPrestageState,
     getSignedInProviderAccounts,
     handleModelRecGlobalClick,
     inferDefaultContextLimit,
@@ -5156,12 +5632,15 @@
     resolveScopedModelEntry,
     rowPcModel,
     rowRanModel,
+    sanitizeStandbyPrestageUndoMap,
     savedSessionModelPick,
     isOrchestratorModelRaw,
     shouldShowSessionNeonPill,
     scoreRegisteredAccountPools,
     setSessionModelConfig,
-    switchAccountFromUi
+    switchAccountFromUi,
+    syncNewDraftStandbyPrestage,
+    undoNewDraftStandbyPrestage
   });
   Object.defineProperties(S, {
     lastModelAnchorEl: { get: () => lastModelAnchorEl, set: (v) => { lastModelAnchorEl = v; }, enumerable: true, configurable: true },

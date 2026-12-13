@@ -230,6 +230,7 @@
     selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
     selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
     threadModelConfig: {},
+    standbyPrestageUndoByProv: {},
     claudePermissionMode: null,
     agyComposerMode: 'orchestrator',
     hideThirdPartyQuota: false,
@@ -413,6 +414,7 @@
   }
   prefs.smartFoldGroups = Boolean(prefs.smartFoldGroups);
   prefs.smartFoldGroupsUpdatedAt = Math.max(0, Number(prefs.smartFoldGroupsUpdatedAt || 0) || 0);
+  prefs.standbyPrestageUndoByProv = S.sanitizeStandbyPrestageUndoMap(prefs.standbyPrestageUndoByProv);
   const rawStoredModelExplicit =
     rawStoredPrefs?.modelSelectionExplicit &&
     typeof rawStoredPrefs.modelSelectionExplicit === 'object' &&
@@ -798,7 +800,7 @@
       }
       if (pk === 'pin' || pk === 'pinHash') continue;
       if (pk === 'notif' && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
-      if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
+      if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig' || pk === 'standbyPrestageUndoByProv') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
       if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
@@ -8880,6 +8882,11 @@
             applyOpusWorkloadRoute: S.applyOpusWorkloadRoute,
             applyModelRecommendation: S.applyModelRecommendation,
             canStartOnChosenAccount: S.canStartOnChosenAccount,
+            evaluateStandbyPrestageCandidate: S.evaluateStandbyPrestageCandidate,
+            syncNewDraftStandbyPrestage: S.syncNewDraftStandbyPrestage,
+            getNewDraftStandbyPrestageState: S.getNewDraftStandbyPrestageState,
+            undoNewDraftStandbyPrestage: S.undoNewDraftStandbyPrestage,
+            clearStandbyPrestageUndo: S.clearStandbyPrestageUndo,
             switchAccountFromUi: S.switchAccountFromUi,
             removeAccountFromUi: S.removeAccountFromUi,
             withMockRemoteDispatchForTest: async (fn, impl) => {
