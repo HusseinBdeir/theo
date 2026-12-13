@@ -1840,7 +1840,8 @@
       subAction: 'limitResumeNow',
       id: sid,
       threadId: sid,
-      provider: S.liveProviderOf(row.provider),
+      // A Codex session's wait too (Codex plan Phase 6): read by the pill's own row.
+      provider: S.providerOfFeature(row.provider, 'limit_wait_pill'),
       liveOnly: true,
       ...(row.deviceId ? { targetDeviceId: row.deviceId } : {})
     }).catch(() => null);
@@ -1902,8 +1903,16 @@
       text: 'Cut off',
       resuming: false,
       line,
-      tip: `${line}: its Claude Code process stopped before the command finished, so the turn never ended. ${auto ? 'THEO resumes it by itself shortly; tap to resume now.' : 'Tap to resume it.'}`
+      tip: `${line}: ${cutOffEngineWords(r)} stopped before the command finished, so the turn never ended. ${auto ? 'THEO resumes it by itself shortly; tap to resume now.' : 'Tap to resume it.'}`
     };
+  }
+
+  // What stopped under a cut-off turn: a Claude Code session's process, or a Codex session's engine (Codex plan
+  // Phase 6: the engine the PC's service ran the turn in).
+  function cutOffEngineWords(r, lead = 'its') {
+    return /*parity:cut_off_mark*/ S.providerOfFeature(r && r.provider, 'cut_off_mark') === 'codex'
+      ? `${lead} Codex engine`
+      : `${lead} Claude Code process`;
   }
 
   // A button, on the desktop tree row and the phone's session card alike (it never opens the session).
@@ -1916,7 +1925,7 @@
   function renderCutOffNoticeHtml(r) {
     const mark = getSessionCutOffMark(r);
     if (!mark) return '';
-    return `<div class="cutoff-notice" data-dp-key="cutoff-notice" role="status"><span class="cutoff-notice-ico" aria-hidden="true">${S.UI_ICONS.cutOff || ''}</span><span class="cutoff-notice-text">${S.esc(mark.line)}. Its Claude Code process stopped before the command finished.</span><button type="button" class="cutoff-notice-btn" data-cut-off-resume="${S.esc(r.id)}"${mark.resuming ? ' aria-disabled="true"' : ''}>${mark.resuming ? 'Resuming' : 'Resume'}</button></div>`;
+    return `<div class="cutoff-notice" data-dp-key="cutoff-notice" role="status"><span class="cutoff-notice-ico" aria-hidden="true">${S.UI_ICONS.cutOff || ''}</span><span class="cutoff-notice-text">${S.esc(mark.line)}. ${S.esc(cutOffEngineWords(r, 'Its'))} stopped before the command finished.</span><button type="button" class="cutoff-notice-btn" data-cut-off-resume="${S.esc(r.id)}"${mark.resuming ? ' aria-disabled="true"' : ''}>${mark.resuming ? 'Resuming' : 'Resume'}</button></div>`;
   }
 
   function redrawCutOffSurfaces() {
@@ -1941,7 +1950,8 @@
       subAction: 'cutOffResume',
       id: sid,
       threadId: sid,
-      provider: 'claude',
+      // A Claude Code or a Codex session (Codex plan Phase 6), as its row names it.
+      provider: S.providerOfFeature(row.provider, 'cut_off_mark'),
       liveOnly: true,
       ...(row.deviceId ? { targetDeviceId: row.deviceId } : {})
     }).catch(() => null);

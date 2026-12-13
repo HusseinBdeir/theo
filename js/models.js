@@ -32,7 +32,9 @@
   // vault and usage bars. Codex Phase 5 opened the session itself: a new session, a message, the live stream, Steer,
   // Stop, a message queued behind the turn, what Codex asks before it acts, its model list and the account a session
   // runs on. A Codex session takes messages only where its PC says so (`readOnly: false` on its row): one started
-  // outside THEO, or on a PC that does not run Codex yet, still opens read-only.
+  // outside THEO, or on a PC that does not run Codex yet, still opens read-only. Codex Phase 6 opened continuity: the
+  // PC resumes a Codex session after an outage, a cut-off turn or a usage limit, marks a cut-off one "Cut off" and a
+  // waiting one with the limit pill (both with their Resume), and moves new sessions to a standby account at 95% / 99%.
   const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
   const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
   const OPEN_FEATURES = Object.freeze({
@@ -40,14 +42,23 @@
       'account_add_flow',
       'account_signin_from_phone',
       'answer_names_its_request',
+      'auto_quota_account_failover',
+      'auto_resume_after_limit',
+      'auto_resume_transient_error',
+      'blocked_resume_alert',
+      'circuit_breaker_alerts',
       'collapsed_group_input_badge',
       'collapsed_group_unread_badge',
       'collapsed_group_working_badge',
       'cross_session_context_reader',
+      'cut_off_mark',
       'failed_turn_classification',
+      'failed_turn_no_done_push',
       'group_reorder',
       'headless_approvals',
+      'headless_continuity',
       'headless_prompt_run',
+      'limit_wait_pill',
       'live_steps_and_focus',
       'model_picker_catalog',
       'open_session_and_draft',
@@ -58,13 +69,15 @@
       'provider_quota_bars',
       'provider_ui_label',
       'queued_followup_prompt',
+      'retry_status_label',
       'session_account_pill',
       'session_content_search',
       'session_rename_archive_groups',
       'smart_fold_sidebar_mode',
       'steer_running_turn',
       'sub_sessions',
-      'user_stop_recorded'
+      'user_stop_recorded',
+      'wake_lock_and_standby_guard'
     ])
   });
   const PROVIDER_LABELS = Object.freeze({ antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex' });
@@ -220,11 +233,14 @@
     queueFollowUp: 'queued_followup_prompt',
     cancelQueuedFollowUp: 'queued_followup_prompt'
   });
+  // Codex Phase 6 adds the two Resume presses: "Cut off" and the limit pill's "Resume now".
   const ENGINE_SESSION_ACTION_KEYS = Object.freeze({
     interrupt: 'user_stop_recorded',
     stop: 'user_stop_recorded',
     cancel: 'user_stop_recorded',
-    setModel: 'model_picker_catalog'
+    setModel: 'model_picker_catalog',
+    cutOffResume: 'cut_off_mark',
+    limitResumeNow: 'limit_wait_pill'
   });
   function commandFeatureKey(cmdObj) {
     const type = String((cmdObj && cmdObj.type) || '').trim();
