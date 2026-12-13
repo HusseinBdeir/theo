@@ -3857,8 +3857,9 @@
               : ''
           }
           ${
-            // A read-only session (Codex until Phase 5) starts no session, linked or not; Link still files one under it.
-            !r.archived && r.id && !S.isReadOnlyProvider(r.provider)
+            // A read-only session's (Codex until Phase 5) linked session starts as Claude Code (sidebar.js
+            // openNewLinkedSession), as the desktop row menu's does.
+            !r.archived && r.id
               ? `<button type="button" class="sess-act-btn" data-sess-act="new-linked" data-id="${S.esc(r.id)}" aria-label="Start new linked sub-session">+ Linked</button>`
               : ''
           }

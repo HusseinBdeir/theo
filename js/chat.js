@@ -5348,7 +5348,7 @@
     if (on) {
       const tid = String(meta.tid || '').trim();
       const continueHtml = tid
-        ? `<button type="button" class="composer-readonly-continue" data-readonly-continue="${S.esc(tid)}" aria-label="Continue this session in a new Claude Code session"><span class="prov-glyph">${S.PROVIDER_ICONS.claude || ''}</span><span>Continue in Claude Code</span></button>`
+        ? `<button type="button" class="composer-readonly-continue" data-readonly-continue="${S.esc(tid)}"><span class="prov-glyph">${S.PROVIDER_ICONS.claude || ''}</span><span>Continue in Claude Code</span></button>`
         : '';
       const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(readOnlySessionNote(meta.viewProv))}</span>${continueHtml}`;
       if (note.dataset.renderSig !== html) {
@@ -5373,8 +5373,10 @@
     const detail = S.threadsCache?.[id] || S.historicalThreadWindowById?.get?.(id) || null;
     const rawTitle = String(row?.title || detail?.title || '').trim();
     const shortTitle = typeof S.familyShortTitle === 'function' ? S.familyShortTitle : null;
-    // The link's words and the quoted name hold no brackets or quotes (the namers read `Context: [words](link)`).
-    const tidy = (t) => String(t || '').replace(/["[\]]/g, '').replace(/\s+/g, ' ').trim();
+    // The link's words and the quoted name hold no brackets or quotes (the namers read `Context: [words](link)`) and no
+    // backticks: the PC's link scanner (remote.js extractConversationLinkIdsFromPrompt) skips code spans and stops at a
+    // fence it cannot close, so a title with ``` would hide the link (red-team 2026-12-13).
+    const tidy = (t) => String(t || '').replace(/[`"[\]]/g, '').replace(/\s+/g, ' ').trim();
     const linkTitle = tidy(shortTitle ? shortTitle(rawTitle, { peel: false, max: 120 }) : rawTitle.slice(0, 120)) || 'Session';
     const headTitle = tidy(shortTitle ? shortTitle(rawTitle) : '') || linkTitle;
     const provName = S.providerLabel(row?.provider || detail?.provider || '') || 'Codex';
@@ -5384,7 +5386,10 @@
     clearSavedNewDraftModelOverride();
     S.enterNewSessionMode('claude', {
       parentId: rootId,
-      groupId: (rootRow && rootRow.group) || (row && row.group) || '',
+      // Not linked: the saved link of an earlier draft goes too.
+      clearParent: !rootId,
+      // An archived row lends no group, as everywhere else (red-team 2026-12-13).
+      groupId: rootId ? (rootRow && rootRow.group) || row.group || '' : '',
       repoPrefix: groupingRouteForRow(row || detail).repo
     });
     const inp = S.$('composer-input');
