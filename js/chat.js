@@ -4108,137 +4108,19 @@
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
     const cleanProv = S.liveProviderOf(provKey);
-    const rawWorkspaces = Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : [];
-    const rankedWorkspaces = S.rankByFreq(
-      rawWorkspaces,
-      'repos',
-      (w) => w.name || w.id,
-      (w) => Number(w.dirtyCount || 0) * 10
-    ).slice(0, 5);
-    const curScope = String(S.prefs.composerRepoPrefix || '').trim();
-
-    const scopeChips = [
-      `<button type="button" class="lp-scope-chip${!curScope ? ' active' : ''}" data-launchpad-scope="">Default Workspace</button>`,
-      ...rankedWorkspaces.map((w) => {
-        const name = String(w.name || w.id || '').trim();
-        const isSel = curScope.toLowerCase() === name.toLowerCase();
-        const dirtyCnt = Number(w.dirtyCount || 0);
-        const dirtyBadge =
-          dirtyCnt > 0 ? `<span class="lp-scope-dirty tabular">${dirtyCnt}M</span>` : '';
-        return `<button type="button" class="lp-scope-chip${isSel ? ' active' : ''}" data-launchpad-scope="${S.esc(name)}"><span>${S.esc(name)}</span>${dirtyBadge}</button>`;
-      })
-    ].join('');
-
-    const opusRoutes = Array.isArray(S.OPUS_WORKLOAD_ROUTES) ? S.OPUS_WORKLOAD_ROUTES : [];
-    const activeOpusWorkload = String(S.activeOpusRouteWorkload || '').trim();
-    const recLaunchChipHtml = `<button type="button" class="lp-opus-chip lp-recommend-chip" data-open-recommend-card="launchpad" data-micro-tip="Compare signed-in accounts and recommend the best model for your prompt"><span>Recommend</span></button>`;
-    const opusChipsHtml =
-      opusRoutes.length && typeof S.resolveBestOpusPoolRoute === 'function'
-        ? recLaunchChipHtml +
-          opusRoutes
-            .map((spec) => {
-              const route = S.resolveBestOpusPoolRoute(spec.id);
-              const isAct = activeOpusWorkload === spec.id;
-              // A chip names its job and shows its pool's provider glyph, never the pool's quota: the same "Wk N%"
-              // on every chip repeated the Account & Usage rows (which count used, not free). The hover card still
-              // names the pool and what is free; a chip with no signed-in pool dims (the account rows say "Sign in").
-              return `<button type="button" class="lp-opus-chip${isAct ? ' active' : ''}${route.unavailable ? ' is-unavailable' : ''}" data-opus-route="${S.esc(spec.id)}" data-micro-tip="${S.esc(spec.tip)} · ${S.esc(route.poolLabel)}" aria-pressed="${isAct ? 'true' : 'false'}"${route.unavailable ? ' aria-disabled="true"' : ''}><span class="prov-glyph lp-opus-prov-ico" aria-hidden="true">${S.PROVIDER_ICONS?.[route.provider] || ''}</span><span>${S.esc(spec.label)}</span></button>`;
-            })
-            .join('')
-        : recLaunchChipHtml;
-
-    const rawRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-    const usableRows = rawRows.filter(
-      (r) =>
-        r &&
-        r.id &&
-        !r.archived &&
-        !r.draft &&
-        !String(r.id).startsWith('draft-new-') &&
-        !(S.isClaudeDesktopHidden?.() && S.isClaudeDesktopRow?.(r))
-    );
-    const nowLpMs = Date.now();
-    const recentRows = S.rankByFreq(
-      usableRows,
-      'threads',
-      (r) => r.id,
-      (r) => {
-        const workedAt = typeof S.getRowLastWorkedMs === 'function'
-          ? S.getRowLastWorkedMs(r)
-          : Math.max(Number(r.at || 0), Number(r.lastWorkedAt || 0));
-        const ageHours = Math.max(0, Math.floor((nowLpMs - workedAt) / 3600000));
-        const recencyPts = Math.max(0, 400 - Math.min(400, ageHours * 4));
-        const statePts = S.isSessionActivelyRunning?.(r.id)
-          ? 2400
-          : r.status === 'waiting'
-            ? 1800
-            : r.unread
-              ? 900
-              : r.open
-                ? 250
-                : 0;
-        return statePts + recencyPts;
-      }
-    ).slice(0, 3);
-
-    const recentChipsHtml = recentRows
-      .map((r) => {
-        const rProv = S.providerOfFeature(r.provider, 'provider_ui_label');
-        const rTitle = String(r.title || '').trim() || 'Untitled session';
-        const isRun = Boolean(S.isSessionActivelyRunning?.(r.id));
-        const dotCls = isRun
-          ? 'working'
-          : r.status === 'waiting'
-            ? 'waiting'
-            : r.unread
-              ? 'unread'
-              : r.open
-                ? 'open'
-                : 'closed';
-        const glyph = S.PROVIDER_ICONS?.[rProv] || '';
-        return `<button type="button" class="lp-recent-chip" data-ide-open-session="${S.esc(r.id)}" data-session-prov="${S.esc(rProv)}" data-micro-tip="Resume ${S.esc(rTitle)}"><span class="prov-glyph" aria-hidden="true">${glyph}</span><span class="ide-dot ${dotCls}" aria-hidden="true"></span><span class="lp-recent-title">${S.esc(rTitle)}</span></button>`;
-      })
-      .join('');
-
+    if (!grpObj) {
+      return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}"></div>`;
+    }
     return `
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
         <div class="lp-head">
-          <div class="lp-prov-switch" role="group" aria-label="Select AI Provider">
-            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'antigravity' ? ' active' : ''}" data-comp-mode="new-antigravity">
-              <span class="prov-glyph">${S.PROVIDER_ICONS.antigravity}</span>
-              <span>Antigravity</span>
-            </button>
-            <button type="button" class="lp-prov-btn${/*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'claude' ? ' active' : ''}" data-comp-mode="new-claude">
-              <span class="prov-glyph">${S.PROVIDER_ICONS.claude}</span>
-              <span>Claude Code</span>
-            </button>
+          <div class="lp-title">
+            <span class="lp-group-chip">
+              <span class="lp-group-chip-lbl">${S.esc(grpObj.name)}</span>
+              <button type="button" class="lp-group-clear-btn" data-clear-new-session-group="1" data-micro-tip="Open in Ungrouped instead" aria-label="Open in Ungrouped instead of ${S.esc(grpObj.name)}">× Ungrouped</button>
+            </span>
           </div>
-          ${
-            grpObj
-              ? `<div class="lp-title">
-                   <span class="lp-group-chip">
-                     <span class="lp-group-chip-lbl">${S.esc(grpObj.name)}</span>
-                     <button type="button" class="lp-group-clear-btn" data-clear-new-session-group="1" data-micro-tip="Open in Ungrouped instead" aria-label="Open in Ungrouped instead of ${S.esc(grpObj.name)}">× Ungrouped</button>
-                   </span>
-                 </div>`
-              : ''
-          }
         </div>
-        ${
-          rankedWorkspaces.length > 0
-            ? `<div class="lp-scope-row" role="group" aria-label="Workspace scope">${scopeChips}</div>`
-            : ''
-        }
-        ${
-          opusChipsHtml
-            ? `<div class="lp-opus-route-row" role="group" aria-label="Route workload to healthiest Opus 5.5 pool">${opusChipsHtml}</div>`
-            : ''
-        }
-        ${
-          recentChipsHtml
-            ? `<div class="lp-recent-row" role="group" aria-label="Recent sessions">${recentChipsHtml}</div>`
-            : ''
-        }
       </div>
     `;
   }
@@ -11221,6 +11103,7 @@
       const modPop = S.$('model-picker-popover');
       if (modPop) modPop.hidden = true;
       S.modelPickerAdjustEffortOpen = false;
+      S.resetModelPickerPreview?.();
       S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       const ctxPop = S.$('ctx-popover');
       if (ctxPop) ctxPop.hidden = true;
@@ -15946,10 +15829,10 @@
   }
 
   // Steer beside Queue Next (owner 2026-12-11: "why is it only queue why not steer? there should be both options"). A
-  // running Claude turn the PC can write into takes a message now: Claude Code reads it with the next tool result
-  // (theo-hub direct-runner.js steerRun). The PC marks such a run `steerable` on its row and on each live frame; any
-  // other running session (Antigravity, a chat running in a VS Code tab) only queues. The freshest word wins: a live
-  // frame from the last 45 s, else the row.
+  // running Claude turn or Antigravity hub cascade the PC can write into takes a message now (theo-hub direct-runner.js
+  // steerRun / remote.js steerRunningSession). The PC marks such a run `steerable` on its row and on each live frame;
+  // any other running session (e.g. a legacy CLI fallback or a chat in a VS Code tab) only queues. The freshest word
+  // wins: a live frame from the last 45 s, else the row.
   function canSteerSession(sessionId) {
     const sid = String(sessionId || '').trim();
     if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-')) return false;

@@ -1843,6 +1843,17 @@
 
   let lastModelAnchorEl = null;
   let modelPickerAdjustEffortOpen = false;
+  let pickerPreviewProvider = '';
+
+  function resetModelPickerPreview() {
+    pickerPreviewProvider = '';
+  }
+
+  function isDraftOrHomeComposer() {
+    if (typeof S.isNewSessionMode === 'function' && S.isNewSessionMode()) return true;
+    const tid = String(S.prefs?.selectedThreadId || '').trim();
+    return !tid || tid === '__new__' || tid === '__home__';
+  }
 
   function positionModelPickerPopover(anchorEl = null) {
     const modPop = S.$('model-picker-popover');
@@ -1973,12 +1984,104 @@
     return accts.find((a) => a.active) || accts[0] || null;
   }
 
+  const PICKER_PROVIDER_TABS = [
+    { id: 'antigravity', label: 'Gemini' },
+    { id: 'claude', label: 'Claude' },
+    { id: 'codex', label: 'ChatGPT' }
+  ];
+
+  function getSignedInCodexPreviewAccounts() {
+    const rawProv = /*parity:provider_account_vault*/ S.appState?.providers?.codex;
+    if (!rawProv || typeof rawProv !== 'object') return [];
+    const rawList = Array.isArray(rawProv.accounts) && rawProv.accounts.length ? rawProv.accounts : [rawProv];
+    const signedIn = rawList.filter(isAccountEntrySignedIn);
+    if (!signedIn.length) return [];
+    const orderMap = getOrderedAccountSortMap();
+    const explicitActiveIdx = signedIn.findIndex((a) => a.active === true);
+    const fallbackActiveIdx = explicitActiveIdx >= 0 ? explicitActiveIdx : signedIn.findIndex((a) => a.active !== false);
+    const effectiveActiveIdx = fallbackActiveIdx;
+    const nowMs = Date.now();
+    return signedIn
+      .map((a, idx) => {
+        const email = String(a.email || a.account?.email || '').trim();
+        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
+        const nickname = String(a.nickname || a.account?.nickname || '').trim();
+        const workspaceName = String(a.workspaceName || a.account?.workspaceName || '').trim();
+        const isActive = idx === effectiveActiveIdx;
+        const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
+        const plan = String(a.plan || a.account?.plan || 'ChatGPT').trim();
+        const limits =
+          Array.isArray(a?.usage?.allLimits) && a.usage.allLimits.length
+            ? a.usage.allLimits
+            : Array.isArray(a?.usage?.limits)
+              ? a.usage.limits
+              : [];
+        let remainingPct = null;
+        for (const b of limits) {
+          if (!b || typeof b !== 'object' || b.known === false) continue;
+          const resetRaw = Number(b.reset || 0);
+          const resetAtSec = Number(b.resetAt || 0);
+          const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
+          const expired = Boolean(b.expired || b.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+          if (expired) {
+            remainingPct = 100;
+            break;
+          }
+          const rawPct = b.pct !== undefined ? b.pct : b.usedPercent;
+          if (typeof rawPct === 'number' && Number.isFinite(rawPct)) {
+            remainingPct = Math.max(0, Math.min(100, Math.round(100 - rawPct)));
+            break;
+          }
+        }
+        const id = String(a.id || `codex:${email || (isActive ? 'default' : `acct-${idx}`)}`);
+        return {
+          id,
+          provider: 'codex',
+          email,
+          displayName,
+          workspaceName,
+          plan,
+          active: isActive,
+          remainingPct,
+          sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
+          _origIdx: idx
+        };
+      })
+      .sort((a, b) => {
+        const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 1000 + a.sortOrder;
+        const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 1000 + b.sortOrder;
+        return ia !== ib ? ia - ib : a._origIdx - b._origIdx;
+      })
+      .map(({ _origIdx, ...rest }) => rest);
+  }
+
+  function renderModelPickerProviders(cleanProv) {
+    const provEl = S.$('model-picker-providers');
+    const isDraft = isDraftOrHomeComposer();
+    const viewProv = /*parity:provider_ui_label*/ isDraft && pickerPreviewProvider === 'codex' ? 'codex' : cleanProv;
+    if (!provEl) return viewProv;
+    if (!isDraft) {
+      provEl.hidden = true;
+      provEl.innerHTML = '';
+      return cleanProv;
+    }
+    provEl.hidden = false;
+    provEl.innerHTML = PICKER_PROVIDER_TABS.map((tab) => {
+      const isSel = viewProv === tab.id;
+      const glyph = S.PROVIDER_ICONS?.[tab.id] || '';
+      return `<button type="button" role="tab" aria-selected="${isSel ? 'true' : 'false'}" class="vs-model-prov-tab${isSel ? ' active' : ''}" data-picker-provider="${tab.id}"><span class="prov-glyph" aria-hidden="true">${glyph}</span><span>${S.esc(tab.label)}</span></button>`;
+    }).join('');
+    return viewProv;
+  }
+
   function renderModelPickerAccounts(cleanProv, modelCfg) {
     const acctEl = S.$('model-picker-accounts');
     const titleEl = S.$('model-popover-title');
+    const viewProv = renderModelPickerProviders(cleanProv);
     if (!acctEl) return;
+    const isDraftMode = isDraftOrHomeComposer();
     const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
-    const activeRow = !isNewDraft
+    const activeRow = !isDraftMode
       ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
       : null;
     const nowMs = Date.now();
@@ -2073,32 +2176,44 @@
       return `<span class="vs-model-acct-pill-wrap">${pillBtnHtml}<button type="button" class="vs-model-acct-probe-btn" data-probe-standby-account="${S.esc(acct.id)}" data-probe-acct-prov="${acct.provider}"${probing ? ' disabled aria-busy="true"' : ''} data-micro-tip="Probe standby account quota now" aria-label="${S.esc(`Probe ${acct.displayName} quota now`)}">${probing ? 'Probing...' : 'Probe now'}</button></span>`;
     };
 
-    if (isNewDraft) {
-      const agyAccts = getSignedInProviderAccounts('antigravity');
-      const claudeAccts = getSignedInProviderAccounts('claude');
-      const orderMap = getOrderedAccountSortMap();
-      const allAccts = [...agyAccts, ...claudeAccts]
-        .map((a, idx) => ({ a, idx }))
-        .sort((x, y) => {
-          const ix = orderMap.has(x.a.id) ? orderMap.get(x.a.id) : 1000 + x.idx;
-          const iy = orderMap.has(y.a.id) ? orderMap.get(y.a.id) : 1000 + y.idx;
-          return ix !== iy ? ix - iy : x.idx - y.idx;
-        })
-        .map((x) => x.a);
-
+    if (isDraftMode) {
       if (titleEl) {
-        titleEl.textContent = allAccts.length > 0 ? 'Account & Model' : /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+        titleEl.textContent = 'Account & Model';
       }
-      if (!allAccts.length) {
-        acctEl.hidden = true;
-        acctEl.innerHTML = '';
+      if (/*parity:provider_account_vault*/ viewProv === 'codex') {
+        const codexAccts = getSignedInCodexPreviewAccounts();
+        acctEl.hidden = false;
+        if (!codexAccts.length) {
+          acctEl.innerHTML =
+            '<div class="vs-model-acct-empty"><span>No ChatGPT account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="codex">+ Add Account</button></div>';
+          return;
+        }
+        const pillsHtml = codexAccts
+          .map((acct) => {
+            const labelParts = [acct.displayName];
+            if (acct.workspaceName) labelParts.push(acct.workspaceName);
+            if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
+            const pillText = labelParts.join(' · ');
+            const tip = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''}) · available once Codex Phase 5 lands`;
+            return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span></span>`;
+          })
+          .join('');
+        acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Signed-in ChatGPT accounts">${pillsHtml}</div>`;
+        return;
+      }
+
+      const provAccts = getSignedInProviderAccounts(cleanProv);
+      if (!provAccts.length) {
+        const provWord = /*parity:provider_ui_label*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude' : 'Gemini';
+        acctEl.hidden = false;
+        acctEl.innerHTML = `<div class="vs-model-acct-empty"><span>No ${provWord} account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="${cleanProv}">+ Add Account</button></div>`;
         return;
       }
       const selectedAcct = resolvePickerSelectedAccount(cleanProv, true, null);
       const selectedId = selectedAcct?.id || '';
-      const pillsHtml = allAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
+      const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
       acctEl.hidden = false;
-      acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Registered accounts">${pillsHtml}</div>`;
+      acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`;
       return;
     }
 
@@ -2172,11 +2287,35 @@
     const titleEl = S.$('model-popover-title');
     if (!bodyEl) return;
     const cleanProv = S.liveProviderOf(provKey);
+    const viewProv = renderModelPickerProviders(cleanProv);
+    if (/*parity:provider_ui_label*/ viewProv === 'codex') {
+      renderModelPickerAccounts(cleanProv, modelCfg);
+      const recEl = S.$('model-picker-rec');
+      if (recEl) {
+        recEl.hidden = true;
+        recEl.innerHTML = '';
+      }
+      bodyEl.innerHTML = `
+        <div class="vs-model-codex-soon" role="status">
+          <div class="vs-model-codex-soon-head">
+            <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span>
+            <span class="vs-model-codex-soon-title">ChatGPT (Codex)</span>
+            <span class="vs-model-item-tag tag-notice">Phase 5</span>
+          </div>
+          <p class="vs-model-codex-soon-desc">Starting and steering ChatGPT sessions lands next in Codex Phase 5. Your signed-in accounts and read-only Codex sessions are already active.</p>
+        </div>
+      `;
+      return;
+    }
     const catalog = latestModelVersionsOnly(getEffectiveModelCatalog(cleanProv));
     if (titleEl) {
-      titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      titleEl.textContent = isDraftOrHomeComposer()
+        ? 'Account & Model'
+        : /*parity:model_picker_catalog*/ cleanProv === 'claude'
+          ? 'Claude Code Model'
+          : 'Model Selection';
     }
-    const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+    const isNewDraft = isDraftOrHomeComposer();
     const activeRow = !isNewDraft
       ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
       : null;
@@ -2626,6 +2765,11 @@
   function renderModelPickerRecommendation(provKey = '') {
     const recEl = S.$('model-picker-rec');
     if (!recEl) return null;
+    if (/*parity:provider_ui_label*/ isDraftOrHomeComposer() && pickerPreviewProvider === 'codex') {
+      recEl.hidden = true;
+      recEl.innerHTML = '';
+      return null;
+    }
     const promptText = String(S.$('composer-input')?.value || '');
     const attachments = Array.isArray(S.composerAttachments) ? S.composerAttachments : [];
     const rec = recommendAccountAndModel({
@@ -2673,14 +2817,17 @@
   function refreshOpenPickerAndRecommendUi() {
     const modPop = S.$('model-picker-popover');
     if (modPop && !modPop.hidden) {
-      const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+      const isNewDraft = isDraftOrHomeComposer();
       const activeRow = !isNewDraft
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
+      const inNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
       const provKey = isNewDraft
-        ? /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
-          ? 'claude'
-          : 'antigravity'
+        ? inNewView
+          ? /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
+            ? 'claude'
+            : 'antigravity'
+          : S.liveProviderOf(lastPickerRenderMeta?.provKey || 'antigravity')
         : activeRow?.provider || lastPickerRenderMeta?.provKey || 'antigravity';
       const modelCfg = getEffectiveSessionModelConfig(activeRow, provKey, isNewDraft);
       renderModelPickerPopover(provKey, modelCfg);
@@ -2751,6 +2898,58 @@
   }
 
   function handleModelRecGlobalClick(e, modPop) {
+    const provTabBtn = e?.target?.closest?.('[data-picker-provider]');
+    if (provTabBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const targetProv = String(provTabBtn.dataset.pickerProvider || '').trim();
+      if (/*parity:provider_ui_label*/ targetProv === 'codex') {
+        pickerPreviewProvider = 'codex';
+        const curProv = S.liveProviderOf(
+          /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity'
+        );
+        const curCfg = getEffectiveSessionModelConfig(null, curProv, true);
+        renderModelPickerPopover(curProv, curCfg);
+        if (modPop) {
+          modPop.hidden = false;
+          S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+          positionModelPickerPopover(S.$('composer-model-btn'));
+        }
+        return true;
+      }
+      const cleanTarget = S.liveProviderOf(targetProv);
+      if (cleanTarget === S.REFUSED_PROVIDER) return true;
+      pickerPreviewProvider = '';
+      const isInNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
+      if (S.prefs) S.prefs.lastNewSessionProvider = cleanTarget;
+      if (!isInNewView) {
+        S.enterNewSessionMode?.(cleanTarget, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
+      } else {
+        const wasOpusRoute = Boolean(S.activeOpusRouteWorkload);
+        S.activeOpusRouteWorkload = '';
+        if (wasOpusRoute) {
+          S.newDraftModelOverride = null;
+          S.syncSavedNewDraftModelOverride?.();
+        }
+        if (S.prefs) {
+          S.prefs.composerMode =
+            /*parity:open_session_and_draft*/ /*codex:none*/ cleanTarget === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+          S.updateComposerModePills?.();
+        }
+        setSessionModelConfig({ provider: cleanTarget, persistProviderDefault: false });
+      }
+      if (modPop) {
+        modPop.hidden = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+        positionModelPickerPopover(S.$('composer-model-btn'));
+      }
+      S.syncComposerRecommendationUi?.();
+      return true;
+    }
     const probeBtn = e?.target?.closest?.('[data-probe-standby-account]');
     if (probeBtn) {
       if (S.isPinLocked?.()) return true;
@@ -2781,7 +2980,7 @@
       const prov = S.liveProviderOf(pickerAcctBtn.dataset.pickerAcctProv);
       const acct = getSignedInProviderAccounts(prov).find((a) => a.id === acctId);
       if (!acct) return true;
-      const isNewDraft = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
+      const isNewDraft = isDraftOrHomeComposer();
       const activeRow = !isNewDraft
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
@@ -2817,8 +3016,12 @@
         if (!ownFolder) applyAccountSwitchOptimistically(prov, acct.id, liveBusy.deviceId);
       }
       if (isNewDraft) {
+        pickerPreviewProvider = '';
         S.activeOpusRouteWorkload = '';
-        if (S.prefs) {
+        if (S.prefs) S.prefs.lastNewSessionProvider = prov;
+        if (!(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode())) {
+          S.enterNewSessionMode?.(prov, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
+        } else if (S.prefs) {
           S.prefs.composerMode = /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
@@ -2858,6 +3061,7 @@
         carryDraft: true
       });
       modelPickerAdjustEffortOpen = false;
+      pickerPreviewProvider = '';
       if (modPop) modPop.hidden = true;
       S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       S.syncComposerRecommendationUi?.();
@@ -2877,6 +3081,7 @@
       if (mId) {
         const cfg = setSessionModelConfig({ modelId: mId, provider: prov });
         modelPickerAdjustEffortOpen = false;
+        pickerPreviewProvider = '';
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
@@ -2919,6 +3124,7 @@
           carryDraft: true
         });
         modelPickerAdjustEffortOpen = false;
+        pickerPreviewProvider = '';
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
@@ -4798,6 +5004,7 @@
     removeAccountFromUi,
     renderModelPickerPopover,
     renderModelPickerRecommendation,
+    resetModelPickerPreview,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
     resolveScopedModelEntry,

@@ -2514,8 +2514,8 @@ async function main() {
       }
       const selectedAfterNestedKeydown = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId;
 
-      // Open + AGY draft tab and close '__new__' -> must return cleanly to sess-beta without resurrecting closed/archived tabs
-      document.getElementById('btn-sess-new-agy')?.click();
+      // Open New Session draft tab and close '__new__' -> must return cleanly to sess-beta without resurrecting closed/archived tabs
+      document.getElementById('btn-sess-new-session')?.click();
       await new Promise((r) => setTimeout(r, 30));
       document.querySelector('#ide-editor-tabs [data-close-editor-tab="__new__"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
@@ -3355,8 +3355,8 @@ async function main() {
         document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')
       ).map((el) => el.dataset.ideOpenSession);
 
-      // 6. Click + Antigravity -> opens active draft tab + renders minimal .new-session-launchpad (no starter grid or verbose paragraph)
-      document.getElementById('btn-sess-new-agy')?.click();
+      // 6. Click New Session -> opens active draft tab + renders minimal .new-session-launchpad (no starter grid or verbose paragraph)
+      document.getElementById('btn-sess-new-session')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const hasDraftTab = Boolean(document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"].active'));
       const hasLaunchpad = Boolean(document.querySelector('#chat-stream .new-session-launchpad'));
@@ -8736,17 +8736,20 @@ async function main() {
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
 
-          // 1. Click #btn-sess-new-agy -> inherits grp-alpha and uncollapses it
-          document.getElementById('btn-sess-new-agy')?.click();
+          // 1. Click #btn-sess-new-session -> inherits grp-alpha and uncollapses it
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const prefsAfterRail = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const lpTitleText1 = document.querySelector('.new-session-launchpad .lp-title')?.textContent || '';
           const clearBtnTitleAttr = document.querySelector('.lp-group-clear-btn')?.getAttribute('title');
           const grpExpanded = !document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"]')?.classList.contains('collapsed');
 
-          // 2. Switch provider on launchpad to Claude -> preserves grp-alpha
-          document.querySelector('.new-session-launchpad [data-comp-mode="new-claude"]')?.click();
+          // 2. Switch provider in Model Selector to Claude -> preserves grp-alpha
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
+          document.getElementById('btn-close-model-picker')?.click();
           const prefsAfterSwitch = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
           // 3. Click .ide-tab-add-btn -> preserves grp-alpha
@@ -8767,10 +8770,10 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterCmd = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-          // 6. Click #btn-sess-new-agy from grp-sess-1
+          // 6. Click #btn-sess-new-session from grp-sess-1
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterSessBtn = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
@@ -8779,17 +8782,17 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterClearBtn = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-          // 8. Select Ungrouped session, click #btn-sess-new-agy -> stays Ungrouped
+          // 8. Select Ungrouped session, click #btn-sess-new-session -> stays Ungrouped
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="ug-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterUg = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-          // 9. Re-open grp-sess-1 -> #btn-sess-new-agy -> send prompt -> capture quarantined command
+          // 9. Re-open grp-sess-1 -> #btn-sess-new-session -> send prompt -> capture quarantined command
           document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 30));
           window.__theoLastQuarantinedCmd = null;
           const inp = document.getElementById('composer-input');
@@ -8855,7 +8858,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 60));
           const vpCheck = await evalJs(`(() => {
             document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="grp-sess-1"]')?.click();
-            document.getElementById('btn-sess-new-agy')?.click();
+            document.getElementById('btn-sess-new-session')?.click();
             return {
               hasChip: Boolean(document.querySelector('.lp-group-clear-btn')),
               overflow: document.documentElement.scrollWidth - window.innerWidth
@@ -10434,7 +10437,7 @@ async function main() {
           // Switch to __new__ session: activeInspectorFileTarget (remote.js) MUST clear instead of leaking into __new__
           document.querySelector('#ide-inspector-tabs [data-insp-tab="files"]')?.click();
           await new Promise((r) => setTimeout(r, 25));
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 35));
           const newDraftFileSubText = document.querySelector('#ide-inspector-subbar .insp-sub-path-txt')?.textContent || '';
 
@@ -11146,8 +11149,7 @@ async function main() {
           const dockPulseHidden = document.getElementById('dock-badge-pulse')?.hidden;
           const dockSessText = document.getElementById('dock-badge-sessions')?.textContent?.trim();
           const wsBadgeText = document.getElementById('badge-workspaces')?.textContent?.trim();
-          const hasAgyLauncher = !document.getElementById('btn-sess-new-agy')?.hidden;
-          const hasClaudeLauncher = !document.getElementById('btn-sess-new-claude')?.hidden;
+          const hasNewLauncher = !document.getElementById('btn-sess-new-session')?.hidden;
           document.querySelector('[data-tab="pulse"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
           const pulseRenderedNow = document.querySelectorAll('#pulse-quota-grid .quota-card').length >= 1 &&
@@ -11159,14 +11161,14 @@ async function main() {
           await new Promise((r) => setTimeout(r, 50));
           window.__v95ObsPulse?.disconnect();
           window.__v95ObsSessions?.disconnect();
-          return { mutsWhileChat, dockPulseHidden, dockSessText, wsBadgeText, hasAgyLauncher, hasClaudeLauncher, pulseRenderedNow, sessionsRenderedNow };
+          return { mutsWhileChat, dockPulseHidden, dockSessText, wsBadgeText, hasNewLauncher, pulseRenderedNow, sessionsRenderedNow };
         })()`);
         assert.strictEqual(skipProbe.mutsWhileChat.pulse, 0, 'Hidden Pulse DOM must receive 0 mutations while on Chat');
         assert.strictEqual(skipProbe.mutsWhileChat.sessions, 0, 'Hidden Sessions DOM must receive 0 mutations while on Chat');
         assert.strictEqual(skipProbe.dockPulseHidden, false, '#dock-badge-pulse must update live even when Pulse DOM skipped');
         assert.strictEqual(skipProbe.dockSessText, '2', '#dock-badge-sessions must update live even when Pulse DOM skipped');
         assert.strictEqual(skipProbe.wsBadgeText, '3', '#badge-workspaces must update live even when Pulse DOM skipped');
-        assert.strictEqual(skipProbe.hasAgyLauncher && skipProbe.hasClaudeLauncher, true, 'Provider launchers must stay synced when Sessions DOM skipped');
+        assert.strictEqual(skipProbe.hasNewLauncher, true, 'Unified + New Session launcher must stay synced when Sessions DOM skipped');
         assert.strictEqual(skipProbe.pulseRenderedNow && skipProbe.sessionsRenderedNow, true, 'Switching to Pulse or Sessions must render immediately');
 
         // (b) Isolated error boundaries across Pulse, Inspector, and Split-Watch + 390x844 overflow check
@@ -18677,28 +18679,29 @@ async function main() {
         let ready45 = false;
         for (let i = 0; i < 80 && !ready45; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45 = await evalJs(`!window.__p45OldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .lp-opus-route-row [data-opus-route="cross-check"]'))`).catch(() => false);
+          ready45 = await evalJs(`!window.__p45OldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
-        assert.strictEqual(ready45, true, 'Adversarial #45 must render .lp-opus-route-row chips on Launchpad');
+        assert.strictEqual(ready45, true, 'Adversarial #45 must render .new-session-launchpad cleanly');
 
         const probe45A = await evalJs(`(async () => {
           const bootPrefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const claudeDefaultLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const inp = document.getElementById('composer-input');
           if (inp) inp.value = 'Keep this draft prompt intact';
-          // The chip carries no quota tag (the Account & Usage rows hold it); its hover text names the pool
-          const crossBadge = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
-          const poolTagCount = document.querySelectorAll('#chat-stream .lp-opus-pool-tag').length;
-          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const crossRoute = api.resolveBestOpusPoolRoute('cross-check');
+          const crossBadge = crossRoute.poolLabel || '';
+          const lpOpusRows = document.querySelectorAll('#chat-stream .lp-opus-route-row').length;
+          api.applyOpusWorkloadRoute('cross-check');
           await new Promise((r) => setTimeout(r, 30));
           const afterCrossLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const afterCrossDraft = document.getElementById('composer-input')?.value || '';
           const afterCrossProv = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
 
-          // PIN lock negative guard: must block [data-opus-route] mutation
+          // PIN lock negative guard: must block applyOpusWorkloadRoute mutation
           const pinOverlay = document.getElementById('pin-overlay');
           if (pinOverlay) pinOverlay.hidden = false;
-          document.querySelector('[data-opus-route="propagate"]')?.click();
+          api.applyOpusWorkloadRoute('propagate');
           await new Promise((r) => setTimeout(r, 25));
           const afterPinLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           if (pinOverlay) pinOverlay.hidden = true;
@@ -18709,7 +18712,7 @@ async function main() {
             migratedEffort: bootPrefs.selectedThinkingEffort?.claude,
             claudeDefaultLabel,
             crossBadge,
-            poolTagCount,
+            lpOpusRows,
             afterCrossLabel,
             afterCrossDraft,
             afterCrossProv,
@@ -18721,12 +18724,12 @@ async function main() {
         assert.strictEqual(probe45A.migratedModel, 'claude-opus-5-5');
         assert.strictEqual(probe45A.migratedEffort, 'xhigh');
         assert.strictEqual(probe45A.claudeDefaultLabel, 'Claude Opus 5.5 (XHigh)', 'Claude Launchpad must default to Claude Opus 5.5 (XHigh)');
-        assert.ok(probe45A.crossBadge.includes('Antigravity 3P (100% free)'), `Cross-Check hover text must name untouched Antigravity 3P headroom (got "${probe45A.crossBadge}")`);
-        assert.strictEqual(probe45A.poolTagCount, 0, 'Opus route chips must not repeat the pool quota on every chip');
+        assert.ok(probe45A.crossBadge.includes('Antigravity 3P (100% free)'), `Cross-Check pool must name untouched Antigravity 3P headroom (got "${probe45A.crossBadge}")`);
+        assert.strictEqual(probe45A.lpOpusRows, 0, 'Launchpad must not render redundant Opus route pill rows');
         assert.strictEqual(probe45A.afterCrossProv, 'antigravity', 'Cross-Check must route to Antigravity 3P when untouched');
         assert.strictEqual(probe45A.afterCrossLabel, 'Claude Opus 5.5 (High)');
-        assert.strictEqual(probe45A.afterCrossDraft, 'Keep this draft prompt intact', '1-tap Opus pool routing must preserve typed composer input');
-        assert.strictEqual(probe45A.afterPinLabel, 'Claude Opus 5.5 (High)', 'PIN lock must block [data-opus-route] switches');
+        assert.strictEqual(probe45A.afterCrossDraft, 'Keep this draft prompt intact', 'Opus pool routing must preserve typed composer input');
+        assert.strictEqual(probe45A.afterPinLabel, 'Claude Opus 5.5 (High)', 'PIN lock must block applyOpusWorkloadRoute switches');
         assert.strictEqual(probe45A.titleCount, 0);
 
         // Failover when 3P is 95% used (5% free) and Claude Weekly is 35% used (65% free)
@@ -18742,15 +18745,16 @@ async function main() {
         let ready45B = false;
         for (let i = 0; i < 80 && !ready45B; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45B = await evalJs(`!window.__p45bOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+          ready45B = await evalJs(`!window.__p45bOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
         assert.strictEqual(ready45B, true);
 
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         const probe45B = await evalJs(`(async () => {
           await new Promise((r) => setTimeout(r, 40));
-          const crossBadgeB = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
-          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const crossBadgeB = api.resolveBestOpusPoolRoute('cross-check')?.poolLabel || '';
+          api.applyOpusWorkloadRoute('cross-check');
           await new Promise((r) => setTimeout(r, 30));
           return {
             crossBadgeB,
@@ -18759,15 +18763,15 @@ async function main() {
             over390: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
           };
         })()`);
-        assert.ok(probe45B.crossBadgeB.includes('Claude Weekly (65% free)'), `Cross-Check hover text must name the Claude Weekly pool (got "${probe45B.crossBadgeB}")`);
+        assert.ok(probe45B.crossBadgeB.includes('Claude Weekly (65% free)'), `Cross-Check pool must name the Claude Weekly pool (got "${probe45B.crossBadgeB}")`);
         assert.strictEqual(probe45B.provB, 'claude', 'When 3P < 15% free, Cross-Check must shift to Claude Weekly pool');
         assert.strictEqual(probe45B.labelB, 'Claude Opus 5.5 (XHigh)');
-        assert.strictEqual(probe45B.over390, 0, 'Mobile 390x844 Launchpad with Opus route chips must have 0px overflow');
+        assert.strictEqual(probe45B.over390, 0, 'Mobile 390x844 Launchpad must have 0px overflow');
 
         // Additional Red-Team Gate #45 boundary, isolation & slash checks
         // 1) Propagate when Claude Weekly has 65% free vs Antigravity 3P 5% free -> claude
         const propRes = await evalJs(`(async () => {
-          document.querySelector('[data-opus-route="propagate"]')?.click();
+          window.__theoTestWs.getModelRecommenderApi().applyOpusWorkloadRoute('propagate');
           await new Promise((r) => setTimeout(r, 25));
           return {
             prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
@@ -18777,7 +18781,7 @@ async function main() {
         assert.strictEqual(propRes.prov, 'claude');
         assert.strictEqual(propRes.label, 'Claude Opus 5.5 (XHigh)');
 
-        // 2) Prose on 3P 100% vs Claude Wk 38% + non-pollution on regular + New Antigravity + /opus-audit slash
+        // 2) Prose on 3P 100% vs Claude Wk 38% + non-pollution on switching to Antigravity in Model Selector + /opus-audit slash
         srv.mockStatePayload = snap45A;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -18789,16 +18793,19 @@ async function main() {
         let ready45C = false;
         for (let i = 0; i < 80 && !ready45C; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45C = await evalJs(`!window.__p45cOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="prose"]'))`).catch(() => false);
+          ready45C = await evalJs(`!window.__p45cOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
         assert.strictEqual(ready45C, true);
         const proseAndResetRes = await evalJs(`(async () => {
-          document.querySelector('[data-opus-route="prose"]')?.click();
+          window.__theoTestWs.getModelRecommenderApi().applyOpusWorkloadRoute('prose');
           await new Promise((r) => setTimeout(r, 25));
           const proseProv = document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '';
           const proseLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
-          document.querySelector('[data-comp-mode="new-antigravity"]')?.click();
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 20));
+          document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
+          document.getElementById('btn-close-model-picker')?.click();
           const resetLabel = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const resetPlaceholder = document.getElementById('composer-input')?.placeholder || '';
           const inp = document.getElementById('composer-input');
@@ -18817,7 +18824,7 @@ async function main() {
         })()`);
         assert.strictEqual(proseAndResetRes.proseProv, 'antigravity', 'Prose must prefer Antigravity 3P (100% free) over Claude Wk (38% free)');
         assert.strictEqual(proseAndResetRes.proseLabel, 'Claude Opus 5.5 (High)');
-        assert.strictEqual(/Opus/i.test(proseAndResetRes.resetLabel), false, 'Normal + Antigravity session after Opus route must keep its Gemini default');
+        assert.strictEqual(/Opus/i.test(proseAndResetRes.resetLabel), false, 'Switching to Gemini tab after Opus route must keep its Gemini default');
         assert.strictEqual(proseAndResetRes.resetPlaceholder.includes('Ask anything'), true, 'Regular new session must reset Opus route placeholder');
         assert.strictEqual(proseAndResetRes.slashProv, 'antigravity');
         assert.strictEqual(proseAndResetRes.slashLabel, 'Claude Opus 5.5 (High)');
@@ -18835,12 +18842,13 @@ async function main() {
         let ready45D = false;
         for (let i = 0; i < 80 && !ready45D; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45D = await evalJs(`!window.__p45dOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+          ready45D = await evalJs(`!window.__p45dOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
         assert.strictEqual(ready45D, true);
         const exhRes = await evalJs(`(async () => {
-          const badge = document.querySelector('[data-opus-route="cross-check"]')?.dataset.microTip || '';
-          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const badge = api.resolveBestOpusPoolRoute('cross-check')?.poolLabel || '';
+          api.applyOpusWorkloadRoute('cross-check');
           await new Promise((r) => setTimeout(r, 25));
           return {
             badge,
@@ -18848,7 +18856,7 @@ async function main() {
             label: document.getElementById('composer-model-label')?.textContent?.trim() || ''
           };
         })()`);
-        assert.ok(exhRes.badge.includes('Claude Weekly (10% free)'), `Exhausted 3P: hover text must name Claude Weekly (got "${exhRes.badge}")`);
+        assert.ok(exhRes.badge.includes('Claude Weekly (10% free)'), `Exhausted 3P: pool label must name Claude Weekly (got "${exhRes.badge}")`);
         assert.strictEqual(exhRes.prov, 'claude', 'Exhausted 0% 3P must lose to 10%-free Claude Weekly');
         assert.strictEqual(exhRes.label, 'Claude Opus 5.5 (XHigh)');
 
@@ -18866,11 +18874,11 @@ async function main() {
         let ready45E = false;
         for (let i = 0; i < 80 && !ready45E; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45E = await evalJs(`!window.__p45eOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+          ready45E = await evalJs(`!window.__p45eOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
         assert.strictEqual(ready45E, true);
         const signedOutRes = await evalJs(`(async () => {
-          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          window.__theoTestWs.getModelRecommenderApi().applyOpusWorkloadRoute('cross-check');
           await new Promise((r) => setTimeout(r, 25));
           return {
             prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
@@ -18895,11 +18903,11 @@ async function main() {
         let ready45F = false;
         for (let i = 0; i < 80 && !ready45F; i++) {
           await new Promise((r) => setTimeout(r, 80));
-          ready45F = await evalJs(`!window.__p45fOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream [data-opus-route="cross-check"]'))`).catch(() => false);
+          ready45F = await evalJs(`!window.__p45fOldPage && document.readyState === 'complete' && Boolean(document.querySelector('#chat-stream .new-session-launchpad'))`).catch(() => false);
         }
         assert.strictEqual(ready45F, true);
         const noCatFailoverRes = await evalJs(`(async () => {
-          document.querySelector('[data-opus-route="cross-check"]')?.click();
+          window.__theoTestWs.getModelRecommenderApi().applyOpusWorkloadRoute('cross-check');
           await new Promise((r) => setTimeout(r, 25));
           return {
             prov: document.querySelector('.new-session-launchpad')?.getAttribute('data-launchpad-prov') || '',
@@ -20719,8 +20727,8 @@ async function main() {
           const hiddenAfterJump = Boolean(jumpBtn?.hidden);
           const unseenClearedAfterJump = !jumpBtn?.classList.contains('has-unseen-stream');
 
-          // Switch to New Session Launchpad -> jump button must hide
-          document.querySelector('[data-quick-new="antigravity"]')?.click();
+          // Switch to New Session -> jump button must hide
+          document.getElementById('rail-new-session')?.click();
           const hiddenOnNewSession = Boolean(jumpBtn?.hidden);
           return {
             scrollBeforeJump,
@@ -21613,7 +21621,7 @@ async function main() {
           out.migrated = { real: store()['p53-real']?.text || '', draft: store()['draft-new-53'] || null, bound: hook.boundKey() };
 
           // 8. New-session box: its own draft, separate from sessions; sending it clears it
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(60);
           out.newBoxEmpty = comp().value === '' && hook.boundKey() === '__new__';
           typeIn('Brand new idea');
@@ -21640,7 +21648,7 @@ async function main() {
             bActive: Boolean(tab('p53-b')?.classList.contains('active')),
             val: comp().value
           };
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(60);
           out.newRestored = comp().value;
           window.__theoLastQuarantinedCmd = null;
@@ -21843,7 +21851,7 @@ async function main() {
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.left >= sr.left - 1 && r.right <= (rightEdge ?? sr.right) + 1;
           };
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(80);
           typeIn('Kept in sight with 55 tabs open');
           tab('p53-b')?.click();
@@ -21883,7 +21891,7 @@ async function main() {
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
           // A sent session whose tab is closed before its real id arrives stays closed, also once its row arrives.
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(60);
           typeIn('Closed before its id arrived');
           submit();
@@ -22126,7 +22134,7 @@ async function main() {
           out.carry.aPills = pills();
 
           // (d) a follow-up from a draft session fails after the session's real id arrived: it returns under the real id
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(60);
           typeIn('');
           typeIn('Start of a fresh session');
@@ -22341,7 +22349,7 @@ async function main() {
           await sleep(100);
           out.emptied = newTab();
           // (c) Closing the kept tab: hidden, B stays open, the text waits for the next New Session
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(80);
           typeIn('Closed but kept');
           await sleep(480);
@@ -22390,7 +22398,7 @@ async function main() {
         const keptClosed53 = await evalJs(`(async () => {
           ${keptHelpers53}
           const out = { afterReload: newTab() };
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await sleep(100);
           out.reopened = { val: comp().value, tab: newTab(), closedPref: prefs().newDraftTabClosed === true };
           return out;
@@ -22897,10 +22905,6 @@ async function main() {
               const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
               const streamR = stream?.getBoundingClientRect();
               const lpR = lp?.getBoundingClientRect();
-              // Shown chips only: with the desktop sidebar open its session list is the one place for recent sessions
-              const recentChips = Array.from(document.querySelectorAll('#chat-stream .lp-recent-chip')).filter(
-                (c) => c.getBoundingClientRect().width > 0
-              );
               return {
                 boxH: box ? Math.round(box.getBoundingClientRect().height) : 999,
                 flexWrap: bar ? getComputedStyle(bar).flexWrap : '',
@@ -22912,9 +22916,7 @@ async function main() {
                 overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
                 lpPresent: Boolean(lp),
                 lpH: lpR ? Math.round(lpR.height) : 0,
-                lpBottomAnchored: Boolean(lpR && streamR && lpR.bottom >= streamR.bottom - 28),
-                recentCount: recentChips.length,
-                dirtyBadges: document.querySelectorAll('#chat-stream .lp-scope-dirty').length,
+                lpPillRows: document.querySelectorAll('#chat-stream .lp-prov-switch, #chat-stream .lp-scope-row, #chat-stream .lp-opus-route-row, #chat-stream .lp-recent-row').length,
                 titleCount: document.querySelectorAll('[title]').length
               };
             })()`);
@@ -22930,17 +22932,8 @@ async function main() {
             const expPlaceholder = vp.width <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions';
             assert.strictEqual(m53.placeholder, expPlaceholder, `${vp.name}: responsive placeholder mismatch ("${m53.placeholder}")`);
             if (scenario === 'new-session') {
-              assert.strictEqual(m53.lpPresent, true, `${vp.name}: launchpad must render`);
-              assert.strictEqual(m53.lpBottomAnchored, true, `${vp.name}: launchpad must anchor cleanly near bottom above composer`);
-              assert.ok(m53.dirtyBadges >= 2, `${vp.name}: dirty workspace badges must render on Launchpad`);
-              if (vp.width >= 1025) {
-                assert.strictEqual(m53.recentCount, 0, `${vp.name}: the desktop new tab must not repeat the open sidebar's sessions (got ${m53.recentCount} recent chips)`);
-              } else if (vp.height >= 600) {
-                assert.ok(m53.recentCount >= 1 && m53.recentCount <= 3, `${vp.name}: expected 1..3 .lp-recent-chip pills (got ${m53.recentCount})`);
-              }
-              if (vp.width === 390 && vp.height === 844) {
-                assert.ok(m53.lpH <= 190, `390x844 Launchpad height must be <=190px (got ${m53.lpH})`);
-              }
+              assert.strictEqual(m53.lpPresent, true, `${vp.name}: launchpad container must render`);
+              assert.strictEqual(m53.lpPillRows, 0, `${vp.name}: launchpad pill rows must be removed`);
             }
           }
         }
@@ -23048,14 +23041,14 @@ async function main() {
           inp?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
           if (inp) inp.value = '';
 
-          // Return to New Session Launchpad, start recording, then click a .lp-recent-chip -> must stop recording, preserve draft in __new__, & open p53-ag
+          // Return to New Session, start recording, then switch to p53-ag -> must stop recording, preserve draft in __new__, & open p53-ag
           document.getElementById('ide-editor-tabs-add')?.click();
           await new Promise((r) => setTimeout(r, 30));
           document.getElementById('btn-composer-voice')?.click();
           await new Promise((r) => setTimeout(r, 20));
           const recSwitch = window.__mockRecInstances[4];
           recSwitch?.onresult?.({ results: [[{ transcript: 'draft before switch' }]] });
-          document.querySelector('#chat-stream .lp-recent-chip[data-ide-open-session="p53-ag"]')?.click();
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-ag"], #sessions-full-list [data-session-id="p53-ag"], .ide-tree-row[data-ide-open-session="p53-ag"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const switchedThreadId = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
           const stoppedOnSwitch = Boolean(recSwitch?.aborted && !document.getElementById('btn-composer-voice')?.classList.contains('is-recording'));
@@ -23068,7 +23061,7 @@ async function main() {
             inp.value = '';
             inp.dispatchEvent(new Event('input', { bubbles: true }));
           }
-          document.querySelector('#chat-stream .lp-recent-chip[data-ide-open-session="p53-ag"]')?.click();
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="p53-ag"], #sessions-full-list [data-session-id="p53-ag"], .ide-tree-row[data-ide-open-session="p53-ag"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
           document.getElementById('btn-composer-voice')?.click();
           await new Promise((r) => setTimeout(r, 15));
@@ -23256,7 +23249,7 @@ async function main() {
         assert.strictEqual(fn53.valAfterMicStopFinal, 'hello world', 'Stopping via mic button must preserve final transcript arriving before onend');
         assert.strictEqual(fn53.manualEditAborted, true, 'Manual composer edit must abort active voice dictation');
         assert.strictEqual(fn53.plusMentionKept, true, '+ menu @ mention must stop dictation and keep @ intact');
-        assert.strictEqual(fn53.switchedThreadId, 'p53-ag', 'Clicking .lp-recent-chip must open that session in Reply mode');
+        assert.strictEqual(fn53.switchedThreadId, 'p53-ag', 'Switching to session must open that session in Reply mode');
         assert.strictEqual(fn53.stoppedOnSwitch, true, 'Switching session must stop active voice dictation');
         assert.strictEqual(fn53.restoredNewDraft, true, 'Dictated text before session switch must be preserved per-session when returning to New Session');
         assert.strictEqual(fn53.reuseProtected, true, 'Reusing a sent prompt must not be overwritten by late speech results');
@@ -27797,7 +27790,7 @@ async function main() {
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await new Promise((r) => setTimeout(r, 500));
         const uiRollback67 = await evalJs(`(async () => {
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const inp = document.getElementById('composer-input');
           if (inp) {
@@ -27832,7 +27825,7 @@ async function main() {
 
         // Also verify started:false triggers rollback in live UI
         const startedFalse67 = await evalJs(`(async () => {
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const inp = document.getElementById('composer-input');
           if (inp) {
@@ -28211,18 +28204,22 @@ async function main() {
           const hasSendAnywayBtn = Boolean(cardEl?.querySelector('[data-rec-card-send-anyway="1"]'));
           const cmdBeforeSendAnyway = window.__theoLastQuarantinedCmd;
 
-          // Click Launchpad Recommend chip after dismissing & clearing: empty Launchpad now recommends Gemini 4 Carbon (High),
+          // Click Compare button in Model Selector after dismissing & clearing: empty prompt recommends Gemini 4 Carbon (High),
           // applying it marks it Selected on re-open.
           document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
           inp.value = '';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
-          document.querySelector('[data-open-recommend-card="launchpad"]')?.click();
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          document.getElementById('btn-model-picker-recommend')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const launchpadOpenedCard = Boolean(cardEl && !cardEl.hidden);
           const launchpadPreText = cardEl?.textContent || '';
           document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.querySelector('[data-open-recommend-card="launchpad"]')?.click();
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          document.getElementById('btn-model-picker-recommend')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const launchpadSelectedPill = Boolean(
             launchpadPreText.includes('Gemini 4 Carbon') && cardEl?.querySelector('.rec-card-selected-pill')
@@ -28330,7 +28327,7 @@ async function main() {
         assert.strictEqual(surf2.metaCardOpen, true, 'Meta-question must open #composer-recommend-card locally');
         assert.strictEqual(surf2.hasSendAnywayBtn, true, 'Meta-question card must expose Send as prompt');
         assert.strictEqual(surf2.cmdBeforeSendAnyway, null, 'Meta-question intercept must not dispatch outbound send');
-        assert.strictEqual(surf2.launchpadOpenedCard, true, 'Launchpad Recommend chip must open #composer-recommend-card');
+        assert.strictEqual(surf2.launchpadOpenedCard, true, 'Model Selector Compare button must open #composer-recommend-card');
         assert.strictEqual(surf2.launchpadSelectedPill, true, 'Already-selected match should show Selected pill');
         assert.strictEqual(surf2.closedAfterApply, true);
         assert.strictEqual(surf2.cardStayedOpenOnBusyPick, true, 'Blocked busy standby pick must keep recommend card open');
@@ -28666,7 +28663,10 @@ async function main() {
           const leavingTagInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model .vs-model-item-tag.tag-leaving'));
           const neonInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model[data-select-ai-model="gemini-4-neon"], #model-picker-body .is-secondary-model [data-select-ai-model="gemini-4-neon"]'));
 
-          // Click standby Claude pill (hb22 · Claude 92%) -> switches active Claude account, switches composer to new-claude, preserves draft + newSessionParentId, keeps picker open, renders 92% Claude quota bars (and 0 on Fable)
+          // Switch to Claude tab in Model Selector, then click standby Claude pill (hb22 · Claude 92%) -> switches active Claude account, switches composer to new-claude, preserves draft + newSessionParentId, keeps picker open, renders 92% Claude quota bars (and 0 on Fable)
+          document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const claudeAcctPillsCount = document.querySelectorAll('#model-picker-accounts [data-picker-select-account]').length;
           window.__theoLastQuarantinedCmd = null;
           document.querySelector('#model-picker-accounts [data-picker-select-account="claude:hb22@example.com"]')?.click();
           await new Promise((r) => setTimeout(r, 45));
@@ -28686,9 +28686,11 @@ async function main() {
           const pillAfterChip = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const stagedAcctAfterChip = window.__theoTestWs.getModelRecommenderApi().getNewDraftModelOverride()?.accountId || '';
 
-          // Re-open, click Personal · AGY 18% -> optimistic Antigravity switch must show 18% on Carbon (never leak Work's 86%)
+          // Re-open, switch to Gemini tab, click Personal · AGY 18% -> optimistic Antigravity switch must show 18% on Carbon (never leak Work's 86%)
           document.getElementById('composer-model-btn')?.click();
           await new Promise((r) => setTimeout(r, 35));
+          document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
           document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:personal69@example.com"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const carbonQuotaAfterPersonalSwitch = document.querySelector('#model-picker-body [data-select-ai-model="gemini-4-carbon"] .vs-model-quota-pct')?.textContent?.trim() || '';
@@ -28698,9 +28700,6 @@ async function main() {
           await new Promise((r) => setTimeout(r, 35));
           const popClosedAfterFamilyBtn = document.getElementById('model-picker-popover')?.hidden === true;
           const pillAfterFamilyBtn = document.getElementById('composer-model-label')?.textContent?.trim() || '';
-
-          // Launchpad .lp-opus-prov-ico presence
-          const lpOpusProvIcons = document.querySelectorAll('.lp-opus-route-row .lp-opus-prov-ico svg').length;
 
           // Ingesting an un-timestamped catalog after optimistic AGY switch must not reset isolation, and Neon never renders a quota bar even if fraction present
           window.__theoTestWs.getModelRecommenderApi().ingestLiveAntigravityCatalog?.({
@@ -28724,6 +28723,7 @@ async function main() {
             popTitle,
             acctStripOutsideBody,
             acctPills,
+            claudeAcctPillsCount,
             groupHdrsAgy,
             carbonRowsCount,
             hydrogenEffChips,
@@ -28745,14 +28745,14 @@ async function main() {
             carbonQuotaAfterUntsCatalog,
             neonHasQuotaBar,
             popClosedAfterFamilyBtn,
-            pillAfterFamilyBtn,
-            lpOpusProvIcons
+            pillAfterFamilyBtn
           };
         })()`);
 
         assert.strictEqual(p69NewSession.popTitle, 'Account & Model');
         assert.strictEqual(p69NewSession.acctStripOutsideBody, true);
-        assert.strictEqual(p69NewSession.acctPills.length, 4, `Expected 4 account pills, got ${JSON.stringify(p69NewSession.acctPills)}`);
+        assert.strictEqual(p69NewSession.acctPills.length, 2, `Expected 2 Gemini account pills, got ${JSON.stringify(p69NewSession.acctPills)}`);
+        assert.strictEqual(p69NewSession.claudeAcctPillsCount, 2, `Expected 2 Claude account pills, got ${p69NewSession.claudeAcctPillsCount}`);
         assert.deepStrictEqual(p69NewSession.groupHdrsAgy, [
           'Orchestrator (Auto Plan + Execute)',
           'Frontier Reasoning',
@@ -28781,7 +28781,6 @@ async function main() {
         assert.strictEqual(p69NewSession.neonHasQuotaBar, false, 'Neon must never render a quota mini-bar even with quotaRemainingFraction');
         assert.strictEqual(p69NewSession.popClosedAfterFamilyBtn, true);
         assert.ok(p69NewSession.pillAfterFamilyBtn.startsWith('Gemini 4 Hydrogen'), p69NewSession.pillAfterFamilyBtn);
-        assert.ok(p69NewSession.lpOpusProvIcons >= 3, 'Launchpad Opus chips must show provider icon');
 
         // Existing session status + "+ New chat on ..." + PIN / Busy / Unprobed / Limit / 320px + Launchpad draft carry
         const p69ExistingAndGuards = await evalJs(`(async () => {
@@ -29160,6 +29159,8 @@ async function main() {
           const agyProbeBtnAfter = document.querySelector('#model-picker-accounts [data-probe-standby-account="antigravity:agy-unprobed70@example.com"]');
 
           // 5. Atomic accountId on type: 'send' & claude_busy rollback
+          document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
           document.querySelector('#model-picker-accounts [data-picker-select-account="claude:standby70@example.com"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           document.querySelector('#model-picker-body [data-select-model-combo="claude-opus-5-5:high"]')?.click();
@@ -29176,7 +29177,7 @@ async function main() {
           // Simulate claude_busy refusal on new-session send -> full rollback of draft tab, text, & staged accountId
           const apip70 = window.__theoTestWs.getModelRecommenderApi();
           apip70.getPrefs().openEditorTabs = [];
-          document.getElementById('btn-sess-new-claude')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 35));
           const api = window.__theoTestWs.getModelRecommenderApi();
           api.setSessionModelConfig({ provider: 'claude', modelId: 'claude-opus-5-5', effort: 'high', persistProviderDefault: false, accountId: 'claude:hb16@example.com' });
@@ -29211,7 +29212,7 @@ async function main() {
 
           // Simulate antigravity_busy refusal -> full rollback too
           api.getPrefs().openEditorTabs = [];
-          document.getElementById('btn-sess-new-agy')?.click();
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 35));
           api.setSessionModelConfig({ provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high', persistProviderDefault: false, accountId: 'antigravity:later18@example.com' });
           api.getPrefs().composerMode = 'new-antigravity';
@@ -32719,18 +32720,20 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-opened-desktop.png'), Buffer.from(shotModA.data, 'base64'));
         }
 
-        // Inspect g77-src and return via #btn-sess-new-agy, then reload while on __new__
+        // Inspect g77-src and return via #btn-sess-new-session, then reload while on __new__
         await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
         await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src'`, 'switch to inspect g77-src');
-        await evalJs(`(() => { document.getElementById('btn-sess-new-agy')?.click(); return true; })()`);
+        await evalJs(`(() => { document.getElementById('btn-sess-new-session')?.click(); return true; })()`);
         await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'return to new-antigravity keeps Carbon High');
         await evalJs(`(() => { sessionStorage.setItem('__theo_test_keep_drafts', '1'); window.__g77PreReload = 1; return true; })()`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await waitCond77(`!window.__g77PreReload && document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)' && (document.getElementById('composer-input')?.value || '').includes('Build #1')`, 'reload __new__ keeps Carbon High + draft');
         await evalJs(`(() => { sessionStorage.removeItem('__theo_test_keep_drafts'); return true; })()`);
 
-        // Clicking active Launchpad provider pill [data-comp-mode="new-antigravity"] while already in __new__ keeps Carbon High
-        await evalJs(`(() => { document.querySelector('[data-comp-mode="new-antigravity"]')?.click(); return true; })()`);
+        // Clicking active Gemini tab in Model Selector while already in __new__ keeps Carbon High
+        await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); return true; })()`);
+        await waitCond77(`Boolean(document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]'))`, 'open model picker provider tabs');
+        await evalJs(`(() => { document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click(); document.getElementById('btn-close-model-picker')?.click(); return true; })()`);
         await new Promise((r) => setTimeout(r, 80));
         const samePill77 = await evalJs(`(() => ({
           pill: document.getElementById('composer-model-label')?.textContent?.trim() || '',
@@ -33064,15 +33067,15 @@ async function main() {
           );
         }
 
-        // 4. Sticky newSessionParentId across [data-comp-mode], setSessionModelConfig, /opus-audit,
+        // 4. Sticky newSessionParentId across Model Selector provider tabs, setSessionModelConfig, /opus-audit,
         //    [data-open-conv] inspect + return to New, and explicit [data-family-unlink="__new__"]
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);
         const stickyRes = await evalJs(`(async () => {
           const mApi = window.__theoTestWs.getModelRecommenderApi();
           document.querySelector('.ide-tree-row[data-ide-open-session="${parentId77}"]')?.click();
           await new Promise((r) => setTimeout(r, 60));
-          // Enter linked new Claude session (e.g. + New Linked Session)
-          document.querySelector('[data-comp-mode="new-claude"]')?.click();
+          // Enter new session then switch provider via Model Selector
+          document.getElementById('btn-sess-new-session')?.click();
           await new Promise((r) => setTimeout(r, 50));
           // Link new draft to parentId77 via delegated [data-family-new-linked] click
           const tmpLinked = document.createElement('button');
@@ -33085,12 +33088,15 @@ async function main() {
           const p0 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const afterLinked = { mode: p0.composerMode, parentId: p0.newSessionParentId };
 
-          // Switch provider via pill [data-comp-mode="new-antigravity"] -> "new-claude"
-          document.querySelector('[data-comp-mode="new-antigravity"]')?.click();
+          // Switch provider via Model Selector provider tabs ("antigravity" -> "claude")
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
           const pAfterAgy = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
-          document.querySelector('[data-comp-mode="new-claude"]')?.click();
+          document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click();
           await new Promise((r) => setTimeout(r, 50));
+          document.getElementById('btn-close-model-picker')?.click();
           const pAfterCl = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId || '';
 
           // Model picker switch via setSessionModelConfig
@@ -33148,8 +33154,8 @@ async function main() {
         })()`);
 
         assert.strictEqual(stickyRes.afterLinked.parentId, parentId77, 'Linked new session sets newSessionParentId');
-        assert.strictEqual(stickyRes.pAfterAgy, parentId77, '[data-comp-mode="new-antigravity"] preserves newSessionParentId');
-        assert.strictEqual(stickyRes.pAfterCl, parentId77, '[data-comp-mode="new-claude"] preserves newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterAgy, parentId77, '[data-picker-provider="antigravity"] preserves newSessionParentId');
+        assert.strictEqual(stickyRes.pAfterCl, parentId77, '[data-picker-provider="claude"] preserves newSessionParentId');
         assert.strictEqual(stickyRes.pAfterModel.mode, 'new-antigravity', 'setSessionModelConfig updates composerMode');
         assert.strictEqual(stickyRes.pAfterModel.parentId, parentId77, 'setSessionModelConfig preserves newSessionParentId');
         assert.strictEqual(stickyRes.pAfterOpus, parentId77, '/opus-audit preserves newSessionParentId');
@@ -38946,35 +38952,26 @@ async function main() {
         const ctx97 = JSON.stringify(both97);
         const treeRows97 = await evalJs(`document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="d97-"]').length`);
         assert.strictEqual(treeRows97, 5, `#97 an Active filter saved by an older build is ignored: all 5 sessions listed (got ${treeRows97})`);
-        assert.strictEqual(both97.sideLaunchers, 2, `#97 the sidebar keeps its + Antigravity / + Claude Code row (both providers signed in): ${ctx97}`);
-        // One press on a sidebar launcher starts that provider's new session (the owner's way in from the sidebar).
-        const press97 = async (btnId) => {
-          await evalJs(`(() => { document.getElementById('${btnId}')?.click(); return true; })()`);
-          await sleep97(80);
-          return evalJs(`(() => {
-            const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-            const b = document.getElementById('${btnId}');
-            const r = b?.getBoundingClientRect();
-            const side = document.querySelector('.ide-explorer-sidebar')?.getBoundingClientRect();
-            return {
-              mode: p.composerMode,
-              thread: p.selectedThreadId,
-              launchpad: Boolean(document.querySelector('#chat-stream .new-session-launchpad')),
-              inSidebar: Boolean(r && side && r.width > 40 && r.left >= side.left - 1 && r.right <= side.right + 1)
-            };
-          })()`);
-        };
-        const pressAgy97 = await press97('rail-new-agy');
+        assert.strictEqual(both97.sideLaunchers, 1, `#97 the sidebar keeps a single + New Session launcher (both providers signed in): ${ctx97}`);
+        // One press on #rail-new-session starts a new session cleanly from the sidebar.
+        const pressNew97 = await evalJs(`(async () => {
+          document.getElementById('rail-new-session')?.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
+          const b = document.getElementById('rail-new-session');
+          const r = b?.getBoundingClientRect();
+          const side = document.querySelector('.ide-explorer-sidebar')?.getBoundingClientRect();
+          return {
+            mode: p.composerMode,
+            thread: p.selectedThreadId,
+            launchpad: Boolean(document.querySelector('#chat-stream .new-session-launchpad')),
+            inSidebar: Boolean(r && side && r.width > 40 && r.left >= side.left - 1 && r.right <= side.right + 1)
+          };
+        })()`);
         assert.deepStrictEqual(
-          pressAgy97,
+          pressNew97,
           { mode: 'new-antigravity', thread: '__new__', launchpad: true, inSidebar: true },
-          `#97 + Antigravity in the sidebar starts a new Antigravity session: ${JSON.stringify(pressAgy97)}`
-        );
-        const pressClaude97 = await press97('rail-new-claude');
-        assert.deepStrictEqual(
-          pressClaude97,
-          { mode: 'new-claude', thread: '__new__', launchpad: true, inSidebar: true },
-          `#97 + Claude Code in the sidebar starts a new Claude Code session: ${JSON.stringify(pressClaude97)}`
+          `#97 + New Session in the sidebar starts a new session: ${JSON.stringify(pressNew97)}`
         );
         assert.strictEqual(both97.provRows, 1, `#97 the sidebar names the providers in one row: ${ctx97}`);
         assert.strictEqual(both97.activeToggle, false, `#97 no Active toggle repeats the status chips: ${ctx97}`);
@@ -38983,81 +38980,13 @@ async function main() {
         assert.strictEqual(both97.headerCountShown, false, `#97 the SESSIONS header does not repeat the total All shows: ${ctx97}`);
         assert.strictEqual(both97.needsYouShown && both97.needsYouCount === '1', true, `#97 Needs you counts the waiting request: ${ctx97}`);
         assert.strictEqual(both97.inputChipCount, '', `#97 the Input chip does not repeat the Needs you count: ${ctx97}`);
-        assert.strictEqual(both97.lpProvPickers, 1, `#97 the new tab has one provider picker: ${ctx97}`);
-        assert.ok(both97.opusChips >= 2 && both97.opusChipsLive >= 2, `#97 the Opus route chips render with signed-in pools: ${ctx97}`);
-        assert.strictEqual(both97.poolTags, 0, `#97 no Opus route chip repeats the pool quota: ${ctx97}`);
-        assert.ok(both97.opusChipText.every((t) => !/%/.test(t)), `#97 no percentage on the Opus route chips: ${ctx97}`);
-        assert.strictEqual(both97.recentShown, 0, `#97 with the desktop sidebar open the new tab lists no recent sessions: ${ctx97}`);
+        assert.strictEqual(both97.lpProvPickers, 0, `#97 the new tab has no launchpad provider picker: ${ctx97}`);
+        assert.strictEqual(both97.opusChips, 0, `#97 the new tab has no launchpad Opus route chips: ${ctx97}`);
+        assert.strictEqual(both97.recentRendered, 0, `#97 the new tab renders no redundant recent chips: ${ctx97}`);
         assert.strictEqual(both97.titleCount, 0, `#97 zero native [title]: ${ctx97}`);
 
-        // Collapsing the sidebar hides its session list, so the new tab's recent row comes back; expanding hides it.
-        await evalJs(`(() => { document.getElementById('btn-toggle-sidebar')?.click(); return true; })()`);
-        await sleep97(80);
-        const collapsed97 = await look97();
-        assert.ok(collapsed97.recentShown >= 1 && collapsed97.recentShown <= 3, `#97 a collapsed sidebar brings back 1..3 recent sessions on the new tab: ${JSON.stringify(collapsed97)}`);
-        await evalJs(`(() => { document.getElementById('btn-toggle-sidebar')?.click(); return true; })()`);
-        await sleep97(80);
-        const expanded97 = await look97();
-        assert.strictEqual(expanded97.recentShown, 0, `#97 expanding the sidebar hides the recent row again: ${JSON.stringify(expanded97)}`);
-
-        // A narrowed sidebar list (Smart Fold, a status chip, a search) no longer lists every recent session, so the
-        // new tab's recent row comes back; the full list hides it again (red-team R1 Medium: a session running
-        // elsewhere was reachable from neither place under Smart Fold).
-        const narrowed97 = {};
-        const step97 = async (name, js) => {
-          await evalJs(`(() => { ${js}; return true; })()`);
-          await sleep97(90);
-          const l = await look97();
-          narrowed97[name] = l.recentShown;
-        };
-        await step97('smartFoldOn', `document.getElementById('ide-smart-fold-btn')?.click()`);
-        await step97('smartFoldOff', `document.getElementById('ide-smart-fold-btn')?.click()`);
-        await step97('runningChip', `document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click()`);
-        await step97('allChip', `document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
-        await step97('search', `const s = document.getElementById('ide-sidebar-search'); s.value = 'agy1'; s.dispatchEvent(new Event('input', { bubbles: true }))`);
-        await step97('searchCleared', `const s = document.getElementById('ide-sidebar-search'); s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true }))`);
-        // A provider tab and a PC filter narrow the list the same way (red-team v155.45.0 Medium: untested terms).
-        await step97('agyTab', `document.querySelector('#ide-provider-bar [data-side-prov="antigravity"]')?.click()`);
-        await step97('allProv', `document.querySelector('#ide-provider-bar [data-side-prov="all"]')?.click()`);
-        const fleetClick97 = (dev) =>
-          `const b = document.createElement('button'); b.type = 'button'; b.dataset.fleetFilter = '${dev}'; document.body.appendChild(b); b.click(); b.remove()`;
-        await step97('pcFilter', fleetClick97('pc90a'));
-        await step97('pcAll', fleetClick97('all'));
-        const ctxN97 = JSON.stringify(narrowed97);
-        assert.ok(narrowed97.smartFoldOn >= 1, `#97 Smart Fold on: the new tab lists recent sessions: ${ctxN97}`);
-        assert.ok(narrowed97.runningChip >= 1, `#97 a status chip on: the new tab lists recent sessions: ${ctxN97}`);
-        assert.ok(narrowed97.search >= 1, `#97 a sidebar search: the new tab lists recent sessions: ${ctxN97}`);
-        assert.ok(narrowed97.agyTab >= 1, `#97 a provider tab: the new tab lists recent sessions: ${ctxN97}`);
-        assert.ok(narrowed97.pcFilter >= 1, `#97 a PC filter: the new tab lists recent sessions: ${ctxN97}`);
-        assert.strictEqual(
-          narrowed97.smartFoldOff + narrowed97.allChip + narrowed97.searchCleared + narrowed97.allProv + narrowed97.pcAll,
-          0,
-          `#97 the full list hides the recent row each time: ${ctxN97}`
-        );
-
-        // No signed-in Opus pool: every route chip dims, says neither "Sign in" nor a percentage, is aria-disabled,
-        // names the missing pool in its hover text, and a press changes no model (red-team R1 Medium: untested).
+        // No signed-in provider: sidebar hides #rail-new-session
         assert.strictEqual(await seed97('noPool'), true, '#97 no-pool seed must render');
-        const noPool97 = await evalJs(`(async () => {
-          const chips = [...document.querySelectorAll('#chat-stream .lp-opus-chip[data-opus-route]')];
-          const before = document.getElementById('composer-model-label')?.textContent?.trim() || '';
-          chips[0]?.click();
-          await new Promise((r) => setTimeout(r, 60));
-          return {
-            n: chips.length,
-            allDim: chips.length > 0 && chips.every((c) => c.classList.contains('is-unavailable') && c.getAttribute('aria-disabled') === 'true'),
-            noTag: chips.every((c) => !/Sign in|%/.test(c.textContent || '')),
-            tips: chips.every((c) => (c.dataset.microTip || '').includes('No signed-in Opus pool')),
-            modelKept: (document.getElementById('composer-model-label')?.textContent?.trim() || '') === before,
-            routeActive: chips.some((c) => c.getAttribute('aria-pressed') === 'true')
-          };
-        })()`);
-        assert.deepStrictEqual(
-          noPool97,
-          { n: noPool97.n, allDim: true, noTag: true, tips: true, modelKept: true, routeActive: false },
-          `#97 no signed-in pool: dimmed, untagged, aria-disabled route chips that change nothing: ${JSON.stringify(noPool97)}`
-        );
-        assert.ok(noPool97.n >= 2, `#97 the route chips still render without a pool: ${JSON.stringify(noPool97)}`);
         const noPoolLook97 = await look97();
         assert.strictEqual(noPoolLook97.sideLaunchers, 0, `#97 no provider signed in: no sidebar launcher shows: ${JSON.stringify(noPoolLook97)}`);
 
@@ -39066,14 +38995,12 @@ async function main() {
         const one97 = await look97();
         assert.strictEqual(one97.provRows, 0, `#97 one provider: no provider row: ${JSON.stringify(one97)}`);
         assert.strictEqual(one97.headerCountShown && one97.headerCount === '3', true, `#97 one provider: the SESSIONS header shows the total: ${JSON.stringify(one97)}`);
-        assert.ok(one97.recentShown === 0 && one97.recentRendered >= 1, `#97 one provider: the full list still hides the (rendered) recent row: ${JSON.stringify(one97)}`);
-        // A provider saved while both had sessions: with the provider row hidden that provider is every session, so
-        // the list is not narrowed and the new tab still drops its recent row (red-team v155.45.0 Low).
+        assert.strictEqual(one97.recentRendered, 0, `#97 one provider: new tab has no recent chips: ${JSON.stringify(one97)}`);
         assert.strictEqual(await seed97('claudeOnly', { sidebarProvider: 'claude' }), true, '#97 Claude-only seed with a saved provider must render');
         const saved97 = await look97();
         assert.strictEqual(saved97.provRows, 0, `#97 saved provider: no provider row: ${JSON.stringify(saved97)}`);
-        assert.ok(saved97.recentShown === 0 && saved97.recentRendered >= 1, `#97 a saved provider behind a hidden row does not narrow the list (recent row rendered, hidden): ${JSON.stringify(saved97)}`);
-        console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row, the + Antigravity / + Claude Code row kept and each press starts its provider, hidden with no provider signed in, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, one provider picker on the new tab, no quota on Opus route chips and dimmed aria-disabled chips without a pool, no recent row beside an open full sidebar; a collapsed or narrowed sidebar or a single provider moves the fact, never repeats it)');
+        assert.strictEqual(saved97.recentRendered, 0, `#97 saved provider: new tab has no recent chips: ${JSON.stringify(saved97)}`);
+        console.log('[PASS] Adversarial #97: one place per fact on the desktop sidebar and new tab (one provider row, unified + New Session launcher hidden with no provider signed in, total once, no Active toggle and an old saved Active filter ignored, Needs you alone counts waiting requests, zero launchpad pill rows)');
       } finally {
         srv.mockStatePayload = prevMock97;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});

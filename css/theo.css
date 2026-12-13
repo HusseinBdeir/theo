@@ -534,6 +534,19 @@ button {
   transition: all 0.16s;
 }
 
+.launch-btn.new-session:hover {
+  border-color: var(--brass-line);
+  background: var(--tint-1);
+  color: var(--text-heading);
+}
+
+.launch-btn.new-session .ui-icon,
+.sess-new-split .btn-primary.new-session .ui-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
 .launch-btn.agy:hover {
   border-color: var(--agy);
   background: var(--agy-soft);
@@ -19152,6 +19165,12 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   overflow: hidden;
 }
 
+#view-chat .new-session-launchpad.is-empty {
+  padding: 0;
+  gap: 0;
+  min-height: 0;
+}
+
 #view-chat .lp-head {
   display: flex;
   flex-direction: row;
@@ -21110,7 +21129,158 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
 }
 
-/* Phase 3: Intuitive Model Picker (Account Strip, Grouped Roles, 1-Row Family + Inline Effort) */
+/* Phase 3: Intuitive Model Picker (Provider Tabs, Account Strip, Grouped Roles, 1-Row Family + Inline Effort) */
+.vs-model-prov-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  margin: 1px 3px 4px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.vs-model-prov-tabs[hidden] {
+  display: none !important;
+}
+
+.vs-model-prov-tab {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.vs-model-prov-tab:hover,
+.vs-model-prov-tab:focus-visible {
+  background: var(--chip-bg);
+  color: var(--text-heading);
+  outline: none;
+}
+
+.vs-model-prov-tab.active {
+  background: var(--chip-hover-bg);
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.vs-model-prov-tab .prov-glyph {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vs-model-prov-tab[data-picker-provider="antigravity"].active .prov-glyph {
+  color: var(--agy);
+}
+
+.vs-model-prov-tab[data-picker-provider="claude"].active .prov-glyph {
+  color: var(--claude);
+}
+
+.vs-model-prov-tab[data-picker-provider="codex"].active .prov-glyph {
+  color: var(--text-heading);
+}
+
+.vs-model-acct-pill.is-readonly {
+  cursor: default;
+}
+
+.vs-model-acct-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+.vs-model-acct-add-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--brass-line);
+  background: var(--brass-glow);
+  color: var(--brass);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-model-acct-add-btn:hover,
+.vs-model-acct-add-btn:focus-visible {
+  background: var(--brass);
+  color: var(--on-accent-ink);
+  outline: none;
+}
+
+.vs-model-codex-soon {
+  margin: 2px 3px 4px;
+  padding: 10px 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-model-codex-soon-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-model-codex-soon-head .prov-glyph {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-heading);
+  flex-shrink: 0;
+}
+
+.vs-model-codex-soon-title {
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.vs-model-codex-soon-desc {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  color: var(--text-secondary);
+}
+
 .vs-model-acct-strip {
   margin: 1px 3px 4px;
   padding: 5px 6px;

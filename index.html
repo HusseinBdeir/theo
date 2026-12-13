@@ -245,13 +245,9 @@
           </div>
 
           <div class="rail-launchers">
-            <button type="button" class="launch-btn agy" id="rail-new-agy" data-quick-new="antigravity">
-              <span class="prov-glyph" data-prov-icon="antigravity"></span>
-              <span>+ Antigravity</span>
-            </button>
-            <button type="button" class="launch-btn claude" id="rail-new-claude" data-quick-new="claude">
-              <span class="prov-glyph" data-prov-icon="claude"></span>
-              <span>+ Claude Code</span>
+            <button type="button" class="launch-btn new-session" id="rail-new-session" data-quick-new="auto">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+              <span>New Session</span>
             </button>
           </div>
 
@@ -479,15 +475,10 @@
               <button type="button" class="ide-expand-sidebar-btn inline-view-expand" data-sidebar-collapse="1" aria-label="Expand Explorer Sidebar">
                 <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg>
               </button>
-              <div class="toolbar-new-btns sess-new-split" id="sess-new-btns">
-                <button type="button" class="btn-primary agy" id="btn-sess-new-agy" data-quick-new="antigravity">
-                  <span class="prov-glyph" data-prov-icon="antigravity"></span>
-                  <span>+ Antigravity</span>
-                </button>
-                <div class="sess-new-divider" id="sess-new-divider" aria-hidden="true"></div>
-                <button type="button" class="btn-primary claude" id="btn-sess-new-claude" data-quick-new="claude">
-                  <span class="prov-glyph" data-prov-icon="claude"></span>
-                  <span>+ Claude Code</span>
+              <div class="toolbar-new-btns sess-new-split single-prov" id="sess-new-btns">
+                <button type="button" class="btn-primary new-session" id="btn-sess-new-session" data-quick-new="auto">
+                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                  <span>New Session</span>
                 </button>
               </div>
             </div>
@@ -562,7 +553,7 @@
               <div class="ide-editor-tabs-scroll" id="ide-editor-tabs" role="tablist" aria-label="Open Session Tabs"></div>
               <div class="ide-editor-tabs-actions">
                 <button type="button" class="ide-tab-add-btn" id="btn-editor-tabs-overflow" data-editor-tabs-overflow="1" data-micro-tip="All open tabs" aria-label="List all open session tabs" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg><span class="ide-tabs-overflow-badge tabular" id="ide-tabs-overflow-badge" hidden></span></button>
-                <button type="button" class="ide-tab-add-btn" id="ide-editor-tabs-add" data-quick-new="antigravity" data-micro-tip="New Antigravity session tab" aria-label="New Antigravity Session Tab"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+                <button type="button" class="ide-tab-add-btn" id="ide-editor-tabs-add" data-quick-new="auto" data-micro-tip="New session tab" aria-label="New Session Tab"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
               </div>
             </div>
 
@@ -685,6 +676,7 @@
                 <button type="button" class="vs-model-close-btn" id="btn-close-model-picker" aria-label="Close Model Selector"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
               </div>
             </div>
+            <div class="vs-model-prov-tabs" id="model-picker-providers" role="tablist" aria-label="AI Provider" hidden></div>
             <div class="vs-model-rec-card" id="model-picker-rec" hidden></div>
             <div class="vs-model-acct-strip" id="model-picker-accounts" hidden></div>
             <div class="model-picker-body" id="model-picker-body"></div>

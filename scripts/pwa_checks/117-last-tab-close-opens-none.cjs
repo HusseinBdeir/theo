@@ -227,7 +227,13 @@ module.exports = {
       );
     };
     const homeLaunchpadProv117 = () =>
-      evalJs(`document.querySelector('#home-launchpad-slot .new-session-launchpad')?.dataset.launchpadProv || ''`);
+      evalJs(`/^(Claude|Fable)/i.test(document.getElementById('composer-model-label')?.textContent?.trim() || '') ? 'claude' : 'antigravity'`);
+    const pickModelProv117 = async (prov) => {
+      assert.strictEqual(await press117('#composer-model-btn'), 'ok', '#117 composer has model selector button');
+      assert.strictEqual(await press117(`#model-picker-providers [data-picker-provider="${prov}"]`), 'ok', `#117 model selector has ${prov} tab`);
+      await press117('#btn-close-model-picker');
+      return 'ok';
+    };
     const sessionTabs117 = (s) => s.tabs.filter((t) => typeof t === 'number');
     const sessionStrip117 = (s) => s.strip.filter((t) => typeof t === 'number');
     const cardClose117 = (n) => `#sessions-full-list .session-card[data-session-id="${id117(n)}"] [data-close-editor-tab]`;
@@ -423,8 +429,8 @@ module.exports = {
         assert.deepStrictEqual(sessionTabs117(a9), [], `#117 archived (${label9}): no tab opened: ${JSON.stringify(a9)}`);
         assert.deepStrictEqual(a9.litRows, [], `#117 archived (${label9}): no sidebar row lit: ${JSON.stringify(a9)}`);
       }
-      // Round 3: from that Home (empty closed list), Home's Claude Code pill starts a new session with no tab filled in.
-      assert.strictEqual(await press117('#home-launchpad-slot [data-comp-mode="new-claude"]'), 'ok', '#117 archived: Home has its Claude Code pill');
+      // Round 3: from that Home (empty closed list), picking Claude in Model Selector starts a new session with no tab filled in.
+      assert.strictEqual(await pickModelProv117('claude'), 'ok', '#117 archived: Model Selector switches to Claude');
       await sleep(250);
       const p9 = await look117();
       assert.ok(p9.selected === '__new__' && p9.composerMode === 'new-claude', `#117 archived: the pill starts a new Claude session: ${JSON.stringify(p9)}`);
@@ -517,7 +523,7 @@ module.exports = {
       // 14. Round 4: a new session opened from grouped session 2 and left empty (its x), then tab 2 closed: text typed
       //     on Home goes out unlinked, not into the group that empty new session left behind.
       await boot117({ phone: false, activeTab: 'chat', tabs: [id117(2)], selected: id117(2), rows: baseRows117 });
-      assert.strictEqual(await press117('#rail-new-agy'), 'ok', '#117 stale link: the sidebar has + Antigravity');
+      assert.strictEqual(await press117('#rail-new-session'), 'ok', '#117 stale link: the sidebar has + New Session');
       await sleep(250);
       const e14 = await look117();
       assert.ok(e14.selected === '__new__' && e14.group === 'g117', `#117 stale link: the new session takes 2's group: ${JSON.stringify(e14)}`);
@@ -538,13 +544,13 @@ module.exports = {
       // 14b. The same group left behind, but the text typed in an unlinked new session started from Home, then Home
       //      again: still unlinked (the draft keeps the link its view showed, none).
       await boot117({ phone: false, activeTab: 'chat', tabs: [id117(2)], selected: id117(2), rows: baseRows117 });
-      assert.strictEqual(await press117('#rail-new-agy'), 'ok', '#117 stale link b: the sidebar has + Antigravity');
+      assert.strictEqual(await press117('#rail-new-session'), 'ok', '#117 stale link b: the sidebar has + New Session');
       await sleep(250);
       assert.strictEqual(await press117('#ide-editor-tabs [data-close-editor-tab="__new__"]'), 'ok', '#117 stale link b: the new-session tab has its x');
       await sleep(250);
       await evalJs(`(() => { window.__theoTestWs.openHomeTab(); return true; })()`);
       await sleep(250);
-      assert.strictEqual(await press117('#home-launchpad-slot [data-comp-mode="new-antigravity"]'), 'ok', "#117 stale link b: Home has its Antigravity pill");
+      assert.strictEqual(await pickModelProv117('antigravity'), 'ok', "#117 stale link b: Model Selector switches to Gemini");
       await sleep(250);
       const v14b = await look117();
       assert.ok(v14b.selected === '__new__' && v14b.group === '' && v14b.parent === '', `#117 stale link b: an unlinked new session: ${JSON.stringify(v14b)}`);

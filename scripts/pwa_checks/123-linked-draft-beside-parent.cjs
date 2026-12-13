@@ -148,9 +148,9 @@ module.exports = {
       assert.ok(subToggleTxt.includes('1') && !subToggleTxt.includes('2'), `#123 real child count stays 1: ${subToggleTxt}`);
 
       // 2b. Switching provider updates the linked draft row's provider glyph immediately.
-      await evalJs(`document.querySelector('[data-comp-mode="new-antigravity"]')?.click()`);
+      await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click(); document.getElementById('btn-close-model-picker')?.click(); return true; })()`);
       await waitCond(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.dataset.sessionProv === 'antigravity'`, 'linked draft provider switched to antigravity');
-      await evalJs(`document.querySelector('[data-comp-mode="new-claude"]')?.click()`);
+      await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click(); document.getElementById('btn-close-model-picker')?.click(); return true; })()`);
       await waitCond(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.dataset.sessionProv === 'claude'`, 'linked draft provider switched back to claude');
 
       // 2c. Typing prompt words updates the row title once the draft saves.
@@ -186,12 +186,12 @@ module.exports = {
 
       // 2e. Filters while typing: Drafts chip stays hidden for active open linked draft; cross-provider filter shows orphan pill; Open filter keeps linked draft visible.
       assert.strictEqual(await evalJs(`Boolean(document.getElementById('ide-drafts-chip')?.hidden)`), true, '#123 typing in open linked draft does not pop Drafts chip');
-      await evalJs(`document.querySelector('[data-comp-mode="new-antigravity"]')?.click()`);
+      await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); document.querySelector('#model-picker-providers [data-picker-provider="antigravity"]')?.click(); document.getElementById('btn-close-model-picker')?.click(); return true; })()`);
       await waitCond(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.dataset.sessionProv === 'antigravity'`, 'switch linked draft to antigravity for provider filter');
       await evalJs(`document.querySelector('#ide-provider-bar [data-side-prov="antigravity"]')?.click()`);
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"] .ide-orphan-parent-pill'))`, 'cross-provider filter shows linked draft with orphan parent pill');
       await evalJs(`document.querySelector('#ide-provider-bar [data-side-prov="all"]')?.click()`);
-      await evalJs(`document.querySelector('[data-comp-mode="new-claude"]')?.click()`);
+      await evalJs(`(() => { document.getElementById('composer-model-btn')?.click(); document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click(); document.getElementById('btn-close-model-picker')?.click(); return true; })()`);
       await waitCond(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.dataset.sessionProv === 'claude'`, 'restore claude provider');
       await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="open"]')?.click()`);
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]'))`, 'Open filter keeps linked draft');

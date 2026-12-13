@@ -3789,6 +3789,7 @@
     const modPop = $('model-picker-popover');
     if (modPop) modPop.hidden = true;
     S.modelPickerAdjustEffortOpen = false;
+    S.resetModelPickerPreview?.();
     $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
     const hoverCard = $('ide-hover-card');
     if (hoverCard) {
@@ -4718,6 +4719,7 @@
       ) {
         modPop.hidden = true;
         S.modelPickerAdjustEffortOpen = false;
+        S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       }
 
@@ -4733,6 +4735,7 @@
           if (bgPop) bgPop.hidden = true;
           if (!nextOpen) S.modelPickerAdjustEffortOpen = false;
           else if (modPop.hidden) S.modelPickerAdjustEffortOpen = false;
+          S.resetModelPickerPreview?.();
           S.renderChatView(false);
           modPop.hidden = !nextOpen;
           if (nextOpen) {
@@ -4745,6 +4748,7 @@
       if (e.target.closest('#btn-close-model-picker')) {
         if (modPop) modPop.hidden = true;
         S.modelPickerAdjustEffortOpen = false;
+        S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         return;
       }
@@ -4796,6 +4800,7 @@
         if (mId) {
           const cfg = S.setSessionModelConfig({ modelId: mId, effort: effId, provider: prov });
           S.modelPickerAdjustEffortOpen = false;
+          S.resetModelPickerPreview?.();
           if (modPop) modPop.hidden = true;
           $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
           showToast(`Model set to ${cfg.displayLabel}`);
@@ -5405,6 +5410,7 @@
             if (ctxPop) ctxPop.hidden = true;
             const modelPop = $('model-picker-popover');
             if (modelPop) modelPop.hidden = true;
+            S.resetModelPickerPreview?.();
             if (prefs.activeTab !== 'chat') switchTab('chat');
             const bgPop = $('bg-tasks-popover');
             if (bgPop) bgPop.hidden = false;
@@ -6007,7 +6013,11 @@
 
       const quickNew = e.target.closest('[data-quick-new]');
       if (quickNew) {
-        S.enterNewSessionMode(quickNew.dataset.quickNew, { repoPrefix: '' });
+        const rawProv = String(quickNew.dataset.quickNew || '').trim();
+        const targetProv = !rawProv || rawProv === 'auto'
+          ? S.resolveDefaultNewSessionProvider?.() || 'antigravity'
+          : rawProv;
+        S.enterNewSessionMode(targetProv, { repoPrefix: '' });
         return;
       }
 
@@ -7443,6 +7453,7 @@
         if (modPop) modPop.hidden = true;
         S.closeComposerPlusMenu?.();
         S.modelPickerAdjustEffortOpen = false;
+        S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
       }
       S.renderChatView();
@@ -7554,6 +7565,7 @@
           if (modPop) modPop.hidden = true;
           S.closeComposerPlusMenu?.();
           S.modelPickerAdjustEffortOpen = false;
+          S.resetModelPickerPreview?.();
           $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
         }
       }

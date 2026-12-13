@@ -835,17 +835,11 @@
       lastRenderedActiveTabId = '';
     }
 
-    const activeSpec = tabSpecs.find((s) => s.isActive) || tabSpecs[tabSpecs.length - 1];
     const addTabBtn = S.$('ide-editor-tabs-add');
-    if (addTabBtn && activeSpec) {
-      const addProv = S.liveProviderOf(activeSpec.provKey);
-      addTabBtn.dataset.quickNew = addProv;
-      addTabBtn.setAttribute(
-        'aria-label',
-        /*parity:provider_ui_label*/ /*codex:none*/ addProv === 'claude' ? 'New Claude Code Session Tab' : 'New Antigravity Session Tab'
-      );
-      addTabBtn.dataset.microTip =
-        /*parity:provider_ui_label*/ /*codex:none*/ addProv === 'claude' ? 'New Claude Code session tab' : 'New Antigravity session tab';
+    if (addTabBtn) {
+      addTabBtn.dataset.quickNew = 'auto';
+      addTabBtn.setAttribute('aria-label', 'New Session Tab');
+      addTabBtn.dataset.microTip = 'New session tab';
     }
     S._lastEditorTabSpecs = tabSpecs;
     updateEditorTabsOverflowUi();

@@ -3358,31 +3358,39 @@
     return list.some(isSignedInQuotaCard);
   }
 
+  function resolveDefaultNewSessionProvider() {
+    if (typeof S.getParkedNewDraftProv === 'function') {
+      const parked = S.getParkedNewDraftProv();
+      if (parked && S.liveProviderOf(parked) !== S.REFUSED_PROVIDER && (!S.hasProvidersHydrated || hasSignedInProviderRemote(parked))) {
+        return parked;
+      }
+    }
+    const savedLast = String(S.prefs?.lastNewSessionProvider || '').trim();
+    if (savedLast && S.liveProviderOf(savedLast) !== S.REFUSED_PROVIDER && (!S.hasProvidersHydrated || hasSignedInProviderRemote(savedLast))) {
+      return savedLast;
+    }
+    if (hasSignedInProviderRemote('antigravity')) return 'antigravity';
+    if (hasSignedInProviderRemote('claude')) return 'claude';
+    return 'antigravity';
+  }
+
   function syncProviderNewSessionButtons() {
     const hasAgy = hasSignedInProviderRemote('antigravity');
     const hasClaude = hasSignedInProviderRemote('claude');
+    const hasAnyLive = hasAgy || hasClaude;
     const railWrap = document.querySelector('.rail-launchers');
-    const railAgyBtn = S.$('rail-new-agy');
-    const railClaudeBtn = S.$('rail-new-claude');
-    if (railAgyBtn) railAgyBtn.hidden = !hasAgy;
-    if (railClaudeBtn) railClaudeBtn.hidden = !hasClaude;
+    const railNewBtn = S.$('rail-new-session');
+    if (railNewBtn) railNewBtn.hidden = !hasAnyLive;
     if (railWrap) {
-      railWrap.hidden = !hasAgy && !hasClaude;
-      railWrap.style.gridTemplateColumns =
-        (hasAgy && !hasClaude) || (!hasAgy && hasClaude)
-          ? 'minmax(0, 1fr)'
-          : 'repeat(2, minmax(0, 1fr))';
+      railWrap.hidden = !hasAnyLive;
+      railWrap.style.gridTemplateColumns = 'minmax(0, 1fr)';
     }
     const sessRow = S.$('sess-new-btns') || document.querySelector('#view-sessions .toolbar-new-btns');
-    const sessAgyBtn = S.$('btn-sess-new-agy') || document.querySelector('#view-sessions [data-quick-new="antigravity"]');
-    const sessClaudeBtn = S.$('btn-sess-new-claude') || document.querySelector('#view-sessions [data-quick-new="claude"]');
-    if (sessAgyBtn) sessAgyBtn.hidden = !hasAgy;
-    if (sessClaudeBtn) sessClaudeBtn.hidden = !hasClaude;
-    const sessDiv = S.$('sess-new-divider');
-    if (sessDiv) sessDiv.hidden = !(hasAgy && hasClaude);
+    const sessNewBtn = S.$('btn-sess-new-session') || document.querySelector('#view-sessions [data-quick-new]');
+    if (sessNewBtn) sessNewBtn.hidden = !hasAnyLive;
     if (sessRow) {
-      sessRow.classList.toggle('single-prov', (hasAgy && !hasClaude) || (!hasAgy && hasClaude));
-      sessRow.classList.toggle('no-prov', !hasAgy && !hasClaude);
+      sessRow.classList.toggle('single-prov', hasAnyLive);
+      sessRow.classList.toggle('no-prov', !hasAnyLive);
     }
     const compPills = S.$('composer-mode-pills') || document.querySelector('.composer-mode-pills');
     const compAgyBtn = S.$('comp-mode-new-agy');
@@ -5298,11 +5306,10 @@
         }
       }
 
+      const lpSec = homeEl.querySelector('#home-launchpad-sec');
       const lpSlot = homeEl.querySelector('#home-launchpad-slot');
-      if (lpSlot && typeof S.renderNewSessionLaunchpadHtml === 'function') {
-        const effModelCfg = modelCfg || S.getEffectiveSessionModelConfig(null, provKey, true);
-        DP.setHtml(lpSlot, S.renderNewSessionLaunchpadHtml(provKey, effModelCfg, null));
-      }
+      if (lpSlot) DP.clear(lpSlot);
+      if (lpSec) lpSec.hidden = true;
     });
   }
 
@@ -6208,6 +6215,7 @@
     resolveSessionCardSummary,
     renderWorkspacesView,
     reorderPulseQuotaCard,
+    resolveDefaultNewSessionProvider,
     syncProviderNewSessionButtons
   });
   Object.defineProperties(S, {
