@@ -34,7 +34,7 @@ module.exports = {
       agy119('MODEL_PLACEHOLDER_M427', 'Gemini 4 Carbon (High)', 'Gemini 4 Carbon', { isFirstPartyGemini: true, effortTier: 'high' }),
       agy119('MODEL_PLACEHOLDER_M438', 'Gemini 4 Carbon (Low)', 'Gemini 4 Carbon', { isFirstPartyGemini: true, effortTier: 'low' }),
       agy119('MODEL_PLACEHOLDER_M350', 'Gemini 3.5 Carbon (High)', 'Gemini 3.5 Carbon', { isFirstPartyGemini: true, effortTier: 'high' }),
-      agy119('MODEL_PLACEHOLDER_M527', 'Gemini 4 Hydrogen (High)', 'Gemini 4 Hydrogen', { isFirstPartyGemini: true, effortTier: 'high' }),
+      agy119('MODEL_PLACEHOLDER_M525', 'Gemini 4 Hydrogen (High)', 'Gemini 4 Hydrogen', { isFirstPartyGemini: true, effortTier: 'high' }),
       agy119('MODEL_PLACEHOLDER_M318', 'Gemini 3.8 Flash (High)', 'Gemini 3.8 Flash', { isFirstPartyGemini: true, effortTier: 'high' }),
       agy119('MODEL_PLACEHOLDER_M300', 'Gemini 3 Flash (High)', 'Gemini 3 Flash', { isFirstPartyGemini: true, effortTier: 'high' }),
       agy119('MODEL_PLACEHOLDER_M402', 'Claude Opus 5.5 (High)', 'Claude Opus 5.5', { isClaudeLike: true, effortTier: 'high', maxContextTokens: 840000 }),

@@ -392,13 +392,13 @@
         id: 'gemini-4-hydrogen',
         label: 'Gemini 4 Hydrogen',
         shortLabel: 'Hydrogen 4',
-        cliModel: 'MODEL_PLACEHOLDER_M527',
+        cliModel: 'MODEL_PLACEHOLDER_M525',
         supportsEffort: true,
         efforts: ['low', 'medium', 'high', 'xhigh'],
         effortModelIds: {
-          low: 'MODEL_PLACEHOLDER_M525',
+          low: 'MODEL_PLACEHOLDER_M527',
           medium: 'MODEL_PLACEHOLDER_M526',
-          high: 'MODEL_PLACEHOLDER_M527',
+          high: 'MODEL_PLACEHOLDER_M525',
           xhigh: 'MODEL_PLACEHOLDER_M528'
         }
       },
