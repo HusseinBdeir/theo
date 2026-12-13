@@ -25258,6 +25258,231 @@ summary,
   border-style: dashed;
 }
 
+/* #1 Collapsible Closed (N) fold at bottom of Ungrouped */
+.sess-closed-fold {
+  margin-top: 2px;
+}
+
+.sess-closed-fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-ink);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sess-closed-fold-toggle:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sess-closed-fold-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+  flex-shrink: 0;
+}
+
+.sess-closed-fold:not(.collapsed) .sess-closed-fold-chev {
+  transform: rotate(90deg);
+}
+
+.sess-closed-fold-label {
+  min-width: 0;
+}
+
+.sess-closed-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sess-closed-fold.collapsed .sess-closed-fold-body {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .sess-closed-fold-body {
+    gap: 5px;
+    margin-top: 5px;
+  }
+}
+
+/* #2 Phone Select mode & bottom bulk-action bar */
+.sess-select-toggle-btn.active {
+  background: color-mix(in srgb, var(--brass) 14%, transparent);
+  border-color: var(--brass);
+  color: var(--text-heading);
+}
+
+@media (max-width: 640px) {
+  .sess-search-actions:has(#btn-sess-drafts-toggle:not([hidden])) .sess-select-toggle-btn:not(.active) {
+    width: 28px;
+    padding: 0;
+  }
+  .sess-search-actions:has(#btn-sess-drafts-toggle:not([hidden])) .sess-select-toggle-btn:not(.active) .sess-select-toggle-label {
+    display: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .sess-select-toggle-btn {
+    padding: 0 6px;
+  }
+  .sess-search-actions:has(#btn-sess-drafts-toggle:not([hidden])) .sess-active-toggle-label {
+    display: none;
+  }
+}
+
+.sess-select-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-ink);
+  color: var(--on-accent);
+  flex-shrink: 0;
+}
+
+.sess-select-check svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+.sess-select-check.is-checked {
+  background: var(--brass);
+  border-color: var(--brass);
+}
+
+.sess-select-check.is-checked svg {
+  opacity: 1;
+}
+
+#view-sessions.is-select-mode .session-card .sess-right {
+  display: none;
+}
+
+#view-sessions.is-select-mode .session-card button:not([data-sub-toggle]) {
+  pointer-events: none;
+}
+
+#view-sessions.is-select-mode .session-card.is-linked-draft {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+#view-sessions.is-select-mode .session-card.is-selected {
+  border-color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 8%, var(--bg-card));
+}
+
+#sess-bulk-bar[hidden] {
+  display: none !important;
+}
+
+.sess-bulk-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px max(12px, env(safe-area-inset-right, 12px)) 10px max(12px, env(safe-area-inset-left, 12px));
+  background: var(--bg-plate);
+  border-top: 1px solid var(--border-strong);
+  z-index: 35;
+}
+
+.sess-bulk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sess-bulk-count {
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text-heading);
+}
+
+.sess-bulk-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sess-bulk-link {
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--brass);
+  padding: 2px 4px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+html[data-theme="light"] .sess-bulk-link {
+  color: var(--brass-deep);
+}
+
+.sess-bulk-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sess-bulk-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sess-bulk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 6px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sess-bulk-btn.is-danger {
+  background: var(--crimson-soft);
+  border-color: var(--crimson-line);
+  color: var(--crimson);
+}
+
+.sess-bulk-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

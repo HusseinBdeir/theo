@@ -3583,6 +3583,131 @@
     }
   }
 
+  function openBulkGroupSheet(sessionIds, anchorEl = null) {
+    if (S.isPinLocked()) return;
+    const ids = (Array.isArray(sessionIds) ? sessionIds : [])
+      .map((x) => String(x || '').trim())
+      .filter((id) => id && id !== '__new__' && !id.startsWith('draft-'));
+    if (!ids.length) return;
+    const menuEl = S.$('ide-context-menu');
+    if (!menuEl) return;
+    S.hideIdeMicroTip?.();
+    const hoverCard = S.$('ide-hover-card');
+    if (hoverCard) hoverCard.hidden = true;
+
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const idSet = new Set(ids);
+    const groups = typeof sortGroupsByOrder === 'function'
+      ? sortGroupsByOrder(Array.isArray(S.appState?.groups) ? S.appState.groups : [], S.prefs.groupOrder)
+      : Array.isArray(S.appState?.groups)
+        ? S.appState.groups
+        : [];
+    const groupIds = new Set(groups.map((g) => g && g.id).filter(Boolean));
+    const hasAnyGrouped = rows.some((r) => r && idSet.has(r.id) && r.group && groupIds.has(r.group));
+    const isPhoneSheet = (window.innerWidth || 1280) <= 640 || (window.innerHeight || 800) <= 520;
+    const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
+    const nodes = [];
+
+    if (isPhoneSheet) {
+      const head = document.createElement('div');
+      head.className = 'ctx-sheet-head';
+      const handle = document.createElement('div');
+      handle.className = 'ctx-sheet-handle';
+      handle.setAttribute('aria-hidden', 'true');
+      const titleRow = document.createElement('div');
+      titleRow.className = 'ctx-sheet-title-row';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'ctx-sheet-title';
+      titleEl.textContent = `Move ${ids.length} ${ids.length === 1 ? 'session' : 'sessions'} to group`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'ctx-sheet-close';
+      closeBtn.setAttribute('data-ctx-sheet-close', '1');
+      closeBtn.setAttribute('aria-label', 'Close group picker');
+      const closeSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      closeSvg.setAttribute('viewBox', '0 0 16 16');
+      closeSvg.setAttribute('fill', 'none');
+      closeSvg.setAttribute('stroke', 'currentColor');
+      closeSvg.setAttribute('stroke-width', '1.5');
+      closeSvg.setAttribute('stroke-linecap', 'round');
+      closeSvg.setAttribute('aria-hidden', 'true');
+      const closePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      closePath.setAttribute('d', 'M4 4l8 8M12 4l-8 8');
+      closeSvg.appendChild(closePath);
+      closeBtn.appendChild(closeSvg);
+      titleRow.append(titleEl, closeBtn);
+      head.append(handle, titleRow);
+      nodes.push(head);
+    }
+
+    groups.forEach((g, idx) => {
+      if (!g || !g.id) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ctx-menu-item';
+      btn.setAttribute('data-bulk-group-pick', g.id);
+      const lbl = document.createElement('span');
+      lbl.className = 'ctx-menu-label';
+      const dot = document.createElement('span');
+      dot.className = `group-color-dot ${g.color || groupPalette[idx % groupPalette.length]}`;
+      dot.setAttribute('aria-hidden', 'true');
+      const txt = document.createElement('span');
+      txt.textContent = g.name || 'Group';
+      lbl.append(dot, txt);
+      btn.appendChild(lbl);
+      nodes.push(btn);
+    });
+
+    if (hasAnyGrouped) {
+      const unBtn = document.createElement('button');
+      unBtn.type = 'button';
+      unBtn.className = 'ctx-menu-item';
+      unBtn.setAttribute('data-bulk-group-pick', '__ungrouped__');
+      const txt = document.createElement('span');
+      txt.textContent = 'Ungrouped (remove from group)';
+      unBtn.appendChild(txt);
+      nodes.push(unBtn);
+    }
+
+    if (nodes.length > (isPhoneSheet ? 1 : 0)) {
+      const sep = document.createElement('div');
+      sep.className = 'ctx-menu-sep';
+      nodes.push(sep);
+    }
+
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'ctx-menu-item';
+    newBtn.setAttribute('data-bulk-group-pick', '__new__');
+    const newTxt = document.createElement('span');
+    newTxt.textContent = '+ New Group…';
+    newBtn.appendChild(newTxt);
+    nodes.push(newBtn);
+
+    menuEl.replaceChildren(...nodes);
+    resetIdeContextMenuSurface(menuEl);
+    if (isPhoneSheet) {
+      menuEl.classList.add('is-phone-sheet');
+      menuEl.setAttribute('role', 'dialog');
+      menuEl.setAttribute('aria-modal', 'true');
+      menuEl.setAttribute('aria-label', 'Move sessions to group');
+      const backdrop = S.$('ide-context-sheet-backdrop');
+      if (backdrop) backdrop.hidden = false;
+      menuEl.hidden = false;
+      menuEl.scrollTop = 0;
+    } else {
+      menuEl.hidden = false;
+      const aRect = anchorEl?.getBoundingClientRect?.() || { left: 16, top: (window.innerHeight || 800) - 80 };
+      const mRect = menuEl.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.max(8, Math.min(aRect.left, vw - (mRect.width || 220) - 8));
+      const top = Math.max(8, Math.min(aRect.top - (mRect.height || 200) - 6, vh - (mRect.height || 200) - 8));
+      menuEl.style.left = `${left}px`;
+      menuEl.style.top = `${top}px`;
+    }
+  }
+
   function isParentSubSessionsCollapsed(parentId) {
     const pid = String(parentId || '').trim();
     if (!pid) return false;
@@ -9576,6 +9701,7 @@
     openAccountContextMenu,
     openAccountDetailsModal,
     openAddAccountTray,
+    openBulkGroupSheet,
     openEditorTabContextMenu,
     openGroupContextMenu,
     openLinkParentModal,
@@ -9587,6 +9713,7 @@
     realIdBoundFromDraft,
     reconcilePendingNewSessionBind,
     undoDraftBind,
+    markClosedTabSessionsRead,
     removeEditorTabIds,
     renderAddAccountTrayHtml,
     renderCollapsedGroupDraftBadgeHtml,

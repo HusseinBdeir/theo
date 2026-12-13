@@ -3947,6 +3947,153 @@
     };
   }
 
+  let sessSelectMode = false;
+  const sessSelectedIds = new Set();
+
+  function isSessionSelectMode() {
+    return Boolean(sessSelectMode);
+  }
+
+  function getSelectedSessionIds() {
+    return Array.from(sessSelectedIds);
+  }
+
+  function getVisibleSelectableSessionIds() {
+    const cards = document.querySelectorAll('#sessions-full-list .session-card[data-session-id]');
+    const ids = [];
+    for (const card of cards) {
+      const id = String(card.dataset.sessionId || '').trim();
+      if (!id || id === '__new__' || id.startsWith('draft-')) continue;
+      if (card.closest('.session-group-block.collapsed, .sess-closed-fold.collapsed')) continue;
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  function syncCardSelectDomState(card, checked) {
+    if (!card) return;
+    card.classList.toggle('is-selected', checked);
+    card.setAttribute('aria-selected', checked ? 'true' : 'false');
+    const chk = card.querySelector('[data-sess-select-check]');
+    if (chk) {
+      chk.classList.toggle('is-checked', checked);
+      chk.setAttribute('aria-checked', checked ? 'true' : 'false');
+    }
+  }
+
+  function syncSessionSelectUi() {
+    const viewEl = S.$('view-sessions');
+    if (viewEl) viewEl.classList.toggle('is-select-mode', sessSelectMode);
+    const toggleBtn = S.$('btn-sess-select-toggle');
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', sessSelectMode);
+      toggleBtn.setAttribute('aria-pressed', sessSelectMode ? 'true' : 'false');
+      toggleBtn.setAttribute('aria-label', sessSelectMode ? 'Exit selection mode' : 'Select sessions');
+    }
+    const toggleLbl = S.$('sess-select-toggle-label');
+    if (toggleLbl) toggleLbl.textContent = sessSelectMode ? 'Done' : 'Select';
+    const bulkBar = S.$('sess-bulk-bar');
+    if (!bulkBar) return;
+    const onSessions = S.prefs.activeTab === 'sessions';
+    bulkBar.hidden = !(sessSelectMode && onSessions);
+    if (bulkBar.hidden) return;
+
+    const visibleIds = getVisibleSelectableSessionIds();
+    const visibleSet = new Set(visibleIds);
+    if (sessSelectedIds.size > 0) {
+      for (const sid of Array.from(sessSelectedIds)) {
+        if (!visibleSet.has(sid)) sessSelectedIds.delete(sid);
+      }
+      for (const card of document.querySelectorAll('#sessions-full-list .session-card.is-selected[data-session-id]')) {
+        const sid = String(card.dataset.sessionId || '').trim();
+        if (!sid || !sessSelectedIds.has(sid)) syncCardSelectDomState(card, false);
+      }
+    }
+    const allRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const selectedRows = allRows.filter((r) => r && r.id && sessSelectedIds.has(r.id));
+    const countEl = S.$('sess-bulk-count');
+    if (countEl) {
+      countEl.textContent = selectedRows.length ? `${selectedRows.length} selected` : 'Select sessions';
+    }
+    const allVisibleSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => sessSelectedIds.has(id));
+    const allBtn = S.$('btn-sess-bulk-all');
+    if (allBtn) {
+      allBtn.textContent = allVisibleSelected ? 'Clear' : 'Select all';
+      allBtn.disabled = visibleIds.length === 0 && sessSelectedIds.size === 0;
+    }
+    const readBtn = S.$('btn-sess-bulk-read');
+    if (readBtn) {
+      readBtn.disabled = !selectedRows.some((r) => !r.archived && r.unread);
+    }
+    const closeBtn = S.$('btn-sess-bulk-close');
+    if (closeBtn) {
+      closeBtn.disabled = !selectedRows.some((r) => !r.archived && S.isSessionOpenTab(r));
+    }
+    const groupBtn = S.$('btn-sess-bulk-group');
+    if (groupBtn) {
+      groupBtn.disabled = !selectedRows.some((r) => !r.archived);
+    }
+    const archiveBtn = S.$('btn-sess-bulk-archive');
+    if (archiveBtn) {
+      const restoreMode =
+        S.prefs.sessStatus === 'archived' ||
+        (selectedRows.length > 0 && selectedRows.every((r) => r.archived));
+      archiveBtn.textContent = restoreMode ? 'Restore' : 'Archive';
+      archiveBtn.classList.toggle('is-danger', !restoreMode);
+      archiveBtn.dataset.bulkArchiveVal = restoreMode ? 'false' : 'true';
+      archiveBtn.disabled = selectedRows.length === 0;
+    }
+  }
+
+  function setSessionSelectMode(on, opts = {}) {
+    const next = Boolean(on);
+    if (sessSelectMode === next && (next || sessSelectedIds.size === 0)) {
+      syncSessionSelectUi();
+      return;
+    }
+    sessSelectMode = next;
+    if (!next) {
+      sessSelectedIds.clear();
+      const menuEl = S.$('ide-context-menu');
+      if (menuEl && !menuEl.hidden && menuEl.querySelector('[data-bulk-group-pick]')) {
+        S.closeIdeContextMenu?.();
+      }
+    }
+    syncSessionSelectUi();
+    if (!opts?.skipRender) renderSessionsView();
+  }
+
+  function toggleSessionSelected(id) {
+    const sid = String(id || '').trim();
+    if (!sid || sid === '__new__' || sid.startsWith('draft-')) return false;
+    const next = !sessSelectedIds.has(sid);
+    if (next) sessSelectedIds.add(sid);
+    else sessSelectedIds.delete(sid);
+    const cards = document.querySelectorAll('#sessions-full-list .session-card[data-session-id]');
+    for (const card of cards) {
+      if (card.dataset.sessionId === sid) syncCardSelectDomState(card, next);
+    }
+    syncSessionSelectUi();
+    return next;
+  }
+
+  function toggleSelectAllVisibleSessions() {
+    const visibleIds = getVisibleSelectableSessionIds();
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => sessSelectedIds.has(id));
+    sessSelectedIds.clear();
+    if (!allSelected) {
+      for (const id of visibleIds) sessSelectedIds.add(id);
+    }
+    const cards = document.querySelectorAll('#sessions-full-list .session-card[data-session-id]');
+    for (const card of cards) {
+      const sid = String(card.dataset.sessionId || '').trim();
+      syncCardSelectDomState(card, Boolean(sid && sessSelectedIds.has(sid)));
+    }
+    syncSessionSelectUi();
+    return !allSelected;
+  }
+
   function renderSessionCardHtml(r, subMeta = null) {
     if (r.isLinkedDraft || r.id === '__new__') {
       const provKeyDraft = S.providerOfFeature(r.provider, 'provider_ui_label');
@@ -4085,10 +4232,16 @@
       bgPillHtml,
       subToggleHtml
     ].filter(Boolean).join('');
+    const isSelectedCard = Boolean(sessSelectMode && r.id && sessSelectedIds.has(r.id));
+    const selectCheckHtml =
+      sessSelectMode && r.id
+        ? `<span class="sess-select-check${isSelectedCard ? ' is-checked' : ''}" data-sess-select-check="1" role="checkbox" aria-checked="${isSelectedCard ? 'true' : 'false'}" aria-label="Select ${S.esc(r.title || 'session')}">${S.UI_ICONS.check}</span>`
+        : '';
     return `
-      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}>
+      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}${isSelectedCard ? ' is-selected' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}${sessSelectMode && r.id ? ` aria-selected="${isSelectedCard ? 'true' : 'false'}"` : ''}>
         <div class="sess-main-row">
           <div class="sess-left">
+            ${selectCheckHtml}
             <span class="sess-status-dot ${sessionCardDotClass(r, statusCls, isOpenTabCard)}" aria-label="${S.esc(r.status || 'idle')}"></span>
             <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
             <div class="sess-title-row">
@@ -4141,6 +4294,82 @@
     return Boolean(defaultCollapsed);
   }
 
+  function isProtectedFromUngroupedClosedFold(r, openSortIds = null) {
+    if (!r || !r.id || r.isLinkedDraft || r.id === '__new__') return true;
+    if (S.isRowPinned(r) || S.isSessionOpenTab(r)) return true;
+    if (openSortIds && openSortIds.has(r.id)) return true;
+    if (r.status === 'working' || r.status === 'waiting' || r.dot === 'running') return true;
+    if (S.isSessionActivelyRunning?.(r.id)) return true;
+    if (typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)) return true;
+    if (Boolean(r.cutOff && !r.archived)) return true;
+    const td = S.threadsCache?.[r.id];
+    const { runningCount } = getSessionBackgroundTasks(r, td);
+    if (
+      runningCount > 0 ||
+      (r.bgTask?.state === 'running' &&
+        !isExpiredOneShotBgTimer(r.bgTask) &&
+        (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0))
+    ) {
+      return true;
+    }
+    if (r.unread || S.sessionHasComposerDraft?.(r.id)) return true;
+    return false;
+  }
+
+  function partitionUngroupedClosedRows(org, openSortIds = null, allSectionItems = null) {
+    const rows = Array.isArray(org?.rows) ? org.rows : [];
+    const metaById = org?.metaById || null;
+    const childrenByParentId = new Map();
+    for (const item of Array.isArray(allSectionItems) ? allSectionItems : []) {
+      if (!item || !item.id) continue;
+      const pid = S.getEffectiveParentId?.(item) || item.parentId || '';
+      if (!pid) continue;
+      if (!childrenByParentId.has(pid)) childrenByParentId.set(pid, []);
+      childrenByParentId.get(pid).push(item);
+    }
+    const families = [];
+    for (const r of rows) {
+      const isSub = Boolean(metaById?.get?.(r.id)?.isSubRow);
+      if (!isSub || families.length === 0) {
+        families.push([r]);
+      } else {
+        families[families.length - 1].push(r);
+      }
+    }
+    const primaryRows = [];
+    const closedRows = [];
+    for (const fam of families) {
+      const hasProtectedMember = fam.some((m) => {
+        if (isProtectedFromUngroupedClosedFold(m, openSortIds)) return true;
+        const kids = childrenByParentId.get(m.id);
+        return Boolean(kids && kids.some((c) => isProtectedFromUngroupedClosedFold(c, openSortIds)));
+      });
+      if (hasProtectedMember) {
+        primaryRows.push(...fam);
+      } else {
+        closedRows.push(...fam);
+      }
+    }
+    return { primaryRows, closedRows };
+  }
+
+  function renderUngroupedClosedFoldHtml(closedRows, metaById = null) {
+    if (!Array.isArray(closedRows) || closedRows.length === 0) return '';
+    const isClosedCollapsed = isSessionGroupCollapsed('ungrouped:closed', true);
+    const cardsHtml = closedRows.map((r) => renderSessionCardHtml(r, metaById?.get(r.id) || null)).join('');
+    return `
+      <div class="sess-closed-fold${isClosedCollapsed ? ' collapsed' : ''}" data-ungrouped-closed-fold="1">
+        <button type="button" class="sess-closed-fold-toggle" data-ungrouped-closed-toggle="1" aria-expanded="${!isClosedCollapsed}">
+          <svg class="sess-closed-fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+          <span class="sess-closed-fold-label tabular">Closed (${closedRows.length})</span>
+        </button>
+        <div class="sess-closed-fold-body">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  }
+
   function renderSessionGroupSectionHtml({
     id,
     name,
@@ -4153,14 +4382,26 @@
     archivableIds = [],
     forceExpandSubs = false,
     linkedDraftRow = null,
-    includeOrphanLinkedDraft = false
+    includeOrphanLinkedDraft = false,
+    foldClosedIdle = false,
+    openSortIds = null
   }) {
     const org = typeof S.organizeSectionRowsOneLevel === 'function'
       ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs, linkedDraftRow, includeOrphanLinkedDraft })
       : { rows: items, metaById: null };
-    const bodyHtml = org.rows.length
-      ? org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('')
-      : `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
+    let bodyHtml = '';
+    if (org.rows.length) {
+      if (foldClosedIdle && !isCustomGroup) {
+        const { primaryRows, closedRows } = partitionUngroupedClosedRows(org, openSortIds, items);
+        bodyHtml =
+          primaryRows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('') +
+          renderUngroupedClosedFoldHtml(closedRows, org.metaById);
+      } else {
+        bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('');
+      }
+    } else {
+      bodyHtml = `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
+    }
 
     const moveUpBtnHtml = canMoveUp
       ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-up" data-group-id="${S.esc(id)}" data-micro-tip="Move group up" aria-label="Move ${S.esc(name)} up">${S.UI_ICONS.arrowUp}</button>`
@@ -4503,6 +4744,7 @@
       }
       return true;
     });
+    const openSortIds = getSessionCardOpenSortIds();
     const filtered = q
       ? S.rankSearchMatchesWithPinnedFirst(
           rawFiltered,
@@ -4514,9 +4756,19 @@
       : // Owner 2026-12-12 ("they arent on the bottom they still show next to the open tabs"): the phone list orders open
         // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band running first); a
         // card just closed keeps its place a moment (holdSessionCardOrder).
-        [...rawFiltered].sort(S.makeOpenTabsFirstComparator(getSessionCardOpenSortIds()));
+        [...rawFiltered].sort(S.makeOpenTabsFirstComparator(openSortIds));
 
     if (S.isFocusInsideContainerInputs(container)) return;
+    if (sessSelectMode && sessSelectedIds.size > 0) {
+      const validIds = new Set(
+        filtered
+          .map((r) => r && r.id)
+          .filter((id) => id && id !== '__new__' && !String(id).startsWith('draft-'))
+      );
+      for (const sid of Array.from(sessSelectedIds)) {
+        if (!validIds.has(sid)) sessSelectedIds.delete(sid);
+      }
+    }
     const unpairedBannerHtml =
       !S.hasAnyPairingCredentials() &&
       S.connMode !== 'local' &&
@@ -4528,6 +4780,7 @@
     if (rows.length === 0 && unpairedBannerHtml) {
       container.innerHTML = unpairedBannerHtml;
       S.reconcileIdeMicroTip();
+      syncSessionSelectUi();
       return;
     }
 
@@ -4629,8 +4882,17 @@
         ${footerOnlyHtml}
       `;
       S.reconcileIdeMicroTip();
+      syncSessionSelectUi();
       return;
     }
+
+    const shouldFoldUngroupedClosed = Boolean(
+      !q &&
+      S.prefs.sessStatus === 'all' &&
+      !S.prefs.sessActiveOnly &&
+      !S.prefs.sessDraftsOnly &&
+      !smartFoldActive
+    );
 
     // Render collapsible Group sections at top when not searching and not in Archived-only mode
     if (!q && groups.length > 0 && S.prefs.sessStatus !== 'archived') {
@@ -4722,12 +4984,15 @@
           archivableIds,
           forceExpandSubs: sessFilterActive || smartFoldActive,
           linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped'
+          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped',
+          foldClosedIdle: shouldFoldUngroupedClosed,
+          openSortIds
         });
       }
 
       container.innerHTML = sectionsHtml;
       S.reconcileIdeMicroTip();
+      syncSessionSelectUi();
       return;
     }
 
@@ -4741,11 +5006,21 @@
           includeOrphanLinkedDraft: Boolean(linkedDraftRow)
         })
       : { rows: filtered, metaById: null };
+    const flatBodyHtml = shouldFoldUngroupedClosed
+      ? (() => {
+          const { primaryRows, closedRows } = partitionUngroupedClosedRows(orgFlat, openSortIds, filtered);
+          return (
+            primaryRows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('') +
+            renderUngroupedClosedFoldHtml(closedRows, orgFlat.metaById)
+          );
+        })()
+      : orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('');
     container.innerHTML =
       unpairedBannerHtml +
-      orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('') +
+      flatBodyHtml +
       searchBandHtml;
     S.reconcileIdeMicroTip();
+    syncSessionSelectUi();
     });
   }
   const UW_VISIBLE_ROWS = 8;
@@ -6253,6 +6528,254 @@
     return false;
   }
 
+  function bucketRowsByPc(rows) {
+    const byPc = new Map();
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r || !r.id) continue;
+      const pc = String(r.deviceId || '').trim();
+      const key = pc ? `pc:${pc}` : `row:${r.id}`;
+      if (!byPc.has(key)) byPc.set(key, { pc, ids: [] });
+      byPc.get(key).ids.push(r.id);
+    }
+    return Array.from(byPc.values());
+  }
+
+  async function applyBulkGroupChoice(choiceId) {
+    const pick = String(choiceId || '').trim();
+    if (!pick) return;
+    const allRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const selectedSet = new Set(getSelectedSessionIds());
+    const targetRows = allRows.filter(
+      (r) => r && r.id && !r.archived && selectedSet.has(r.id)
+    );
+    if (!targetRows.length) return;
+    const targetIds = targetRows.map((r) => r.id);
+    const pcBuckets = bucketRowsByPc(targetRows);
+    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
+
+    if (pick === '__ungrouped__') {
+      for (const r of targetRows) {
+        r.group = '';
+        S.noteRowOverride(r.id, { group: '' });
+        S.alignLinkedChildrenGroup?.(r.id, '');
+      }
+      S.persistCache();
+      setSessionSelectMode(false, { skipRender: true });
+      S.renderAll?.();
+      for (const b of pcBuckets) {
+        await S.dispatchRemoteCommand({
+          type: 'sessionAction',
+          action: 'groupRemove',
+          subAction: 'groupRemove',
+          id: b.ids[0],
+          ids: b.ids,
+          ...(b.pc ? { targetDeviceId: b.pc } : {})
+        });
+      }
+      S.showToast(`Moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} to Ungrouped`);
+      return;
+    }
+
+    if (pick === '__new__') {
+      const rawName = prompt(`Enter a new group name for ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'}:`, '');
+      if (rawName === null) return;
+      const clean = rawName.trim();
+      if (!clean) return;
+      const newId = `grp-${Date.now().toString(36)}`;
+      S.noteGroupOverride(newId, { op: 'create', name: clean });
+      if (S.appState) {
+        S.appState.groups = [...groups, { id: newId, name: clean, collapsed: false }];
+      }
+      S.recordCreatedGroupOrder(newId);
+      for (const r of targetRows) {
+        r.group = newId;
+        S.noteRowOverride(r.id, { group: newId });
+        S.alignLinkedChildrenGroup?.(r.id, newId);
+      }
+      S.persistCache();
+      setSessionSelectMode(false, { skipRender: true });
+      S.renderAll?.();
+      for (const b of pcBuckets) {
+        await S.dispatchRemoteCommand({
+          type: 'sessionAction',
+          action: 'groupCreate',
+          subAction: 'groupCreate',
+          id: b.ids[0],
+          ids: b.ids,
+          ...(b.pc ? { targetDeviceId: b.pc } : {}),
+          group: newId,
+          name: clean
+        });
+      }
+      S.showToast(`Created "${clean}" & moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'}`);
+      return;
+    }
+
+    const matchedGrp = groups.find((g) => g && g.id === pick);
+    if (!matchedGrp) return;
+    for (const r of targetRows) {
+      r.group = matchedGrp.id;
+      S.noteRowOverride(r.id, { group: matchedGrp.id });
+      S.alignLinkedChildrenGroup?.(r.id, matchedGrp.id);
+    }
+    if (S.prefs.collapsedSessionGroups && typeof S.prefs.collapsedSessionGroups === 'object') {
+      S.prefs.collapsedSessionGroups[matchedGrp.id] = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
+    S.persistCache();
+    setSessionSelectMode(false, { skipRender: true });
+    S.renderAll?.();
+    for (const b of pcBuckets) {
+      await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'groupAdd',
+        subAction: 'groupAdd',
+        id: b.ids[0],
+        ids: b.ids,
+        ...(b.pc ? { targetDeviceId: b.pc } : {}),
+        group: matchedGrp.id
+      });
+    }
+    S.showToast(`Moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} to "${matchedGrp.name}"`);
+  }
+
+  async function handleSessionsBulkClick(e, targetEl = null) {
+    const el = targetEl || e.target.closest('[data-ungrouped-closed-toggle], [data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
+    if (!el) return false;
+    e.stopPropagation();
+
+    if (el.hasAttribute('data-ungrouped-closed-toggle')) {
+      S.haptic?.(8);
+      if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+        S.prefs.collapsedSessionGroups = {};
+      }
+      const wasCollapsed = isSessionGroupCollapsed('ungrouped:closed', true);
+      S.prefs.collapsedSessionGroups['ungrouped:closed'] = !wasCollapsed;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderSessionsView();
+      return true;
+    }
+
+    if (el.hasAttribute('data-toggle-sess-select')) {
+      S.haptic?.(8);
+      setSessionSelectMode(!isSessionSelectMode());
+      return true;
+    }
+
+    if (el.hasAttribute('data-bulk-group-pick')) {
+      const pick = el.dataset.bulkGroupPick || '';
+      S.closeIdeContextMenu?.();
+      await applyBulkGroupChoice(pick);
+      return true;
+    }
+
+    const bulkAct = el.dataset.sessBulkAct || '';
+    if (!bulkAct) return false;
+    S.haptic?.(10);
+    if (bulkAct === 'cancel') {
+      setSessionSelectMode(false);
+      return true;
+    }
+    if (bulkAct === 'select-all') {
+      toggleSelectAllVisibleSessions();
+      return true;
+    }
+    const allRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const selectedSet = new Set(getSelectedSessionIds());
+    const selectedRows = allRows.filter((r) => r && r.id && selectedSet.has(r.id));
+    if (!selectedRows.length) return true;
+
+    if (bulkAct === 'mark-read') {
+      const unreadIds = selectedRows.filter((r) => !r.archived && r.unread).map((r) => r.id);
+      if (!unreadIds.length) return true;
+      for (const id of unreadIds) {
+        S.keepLeftSessionUnread?.(id, false);
+      }
+      S.markClosedTabSessionsRead?.(unreadIds);
+      setSessionSelectMode(false, { skipRender: true });
+      S.renderAll?.();
+      S.showToast(`Marked ${unreadIds.length} ${unreadIds.length === 1 ? 'session' : 'sessions'} read`);
+      return true;
+    }
+    if (bulkAct === 'close-tab') {
+      const openIds = selectedRows
+        .filter((r) => !r.archived && S.isSessionOpenTab(r))
+        .map((r) => r.id);
+      if (!openIds.length) return true;
+      S.markClosedTabSessionsRead?.(openIds);
+      S.removeEditorTabIds(openIds, true);
+      setSessionSelectMode(false, { skipRender: true });
+      S.renderAll?.();
+      S.showToast(`Closed ${openIds.length} ${openIds.length === 1 ? 'tab' : 'tabs'}`);
+      return true;
+    }
+    if (bulkAct === 'group') {
+      const nonArchivedIds = selectedRows.filter((r) => !r.archived).map((r) => r.id);
+      if (!nonArchivedIds.length) return true;
+      S.openBulkGroupSheet?.(nonArchivedIds, el);
+      return true;
+    }
+    if (bulkAct === 'archive') {
+      const archiveVal = el.dataset.bulkArchiveVal !== 'false';
+      const targetRows = selectedRows.filter((r) => Boolean(r.archived) !== archiveVal);
+      const ids = targetRows.map((r) => r.id);
+      if (!ids.length) return true;
+      if (archiveVal) {
+        const arcTs = Date.now();
+        for (const r of targetRows) {
+          r.archived = true;
+          r.group = '';
+          r.pinned = false;
+          r.pinnedAt = 0;
+          r.pinUpdatedAt = arcTs;
+          S.noteRowOverride(r.id, {
+            archived: true,
+            group: '',
+            pinned: false,
+            pinnedAt: 0,
+            pinUpdatedAt: arcTs
+          });
+          S.markNotificationsCheckedForSession?.(r.id);
+        }
+        S.removeEditorTabIds(ids, true);
+      } else {
+        const unarcBase = Date.now();
+        for (const r of targetRows) {
+          const unarcTs = Math.max(Number(r.pinUpdatedAt || 0), unarcBase);
+          r.archived = false;
+          r.pinned = false;
+          r.pinnedAt = 0;
+          r.pinUpdatedAt = unarcTs;
+          S.noteRowOverride(r.id, {
+            archived: false,
+            pinned: false,
+            pinnedAt: 0,
+            pinUpdatedAt: unarcTs
+          });
+          S.ensureEditorTabOpen(r.id);
+        }
+      }
+      const pcBuckets = bucketRowsByPc(targetRows);
+      S.persistCache();
+      setSessionSelectMode(false, { skipRender: true });
+      S.renderAll?.();
+      for (const b of pcBuckets) {
+        await S.dispatchRemoteCommand({
+          type: 'sessionAction',
+          action: 'archive',
+          subAction: 'archive',
+          id: b.ids[0],
+          ids: b.ids,
+          ...(b.pc ? { targetDeviceId: b.pc } : {}),
+          value: archiveVal
+        });
+      }
+      S.showToast(`${archiveVal ? 'Archived' : 'Restored'} ${ids.length} ${ids.length === 1 ? 'session' : 'sessions'}`);
+      return true;
+    }
+    return true;
+  }
+
   function routeLaunchUrlParams(searchParams, opts = {}) {
     if (!searchParams) return false;
     if (S.isPinLocked?.()) return false;
@@ -6352,11 +6875,18 @@
     refreshSilentTaskAges,
     silentAgeHtml,
     handleMfgTopupAction,
+    handleSessionsBulkClick,
     handleSessionsToolbarClick,
     hasSignedInProviderRemote,
     isExpiredOneShotBgTimer,
     isRowHostOffline,
     isSessionGroupCollapsed,
+    isSessionSelectMode,
+    getSelectedSessionIds,
+    setSessionSelectMode,
+    toggleSessionSelected,
+    toggleSelectAllVisibleSessions,
+    syncSessionSelectUi,
     isSignedInQuotaCard,
     openCommandPalette,
     openNotifModal,

@@ -511,6 +511,10 @@
                   <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l.6-2.6 7-7a1.2 1.2 0 0 1 1.7 0l.3.3a1.2 1.2 0 0 1 0 1.7l-7 7z"/></svg>
                   <span class="sess-drafts-toggle-label">Drafts · </span><span id="sess-drafts-count">0</span>
                 </button>
+                <button type="button" class="sess-action-btn sess-select-toggle-btn" id="btn-sess-select-toggle" data-toggle-sess-select="1" aria-pressed="false" data-micro-tip="Select multiple sessions for bulk actions" aria-label="Select sessions">
+                  <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M5.2 8.2l2 2 3.8-4.2"/></svg>
+                  <span class="sess-select-toggle-label" id="sess-select-toggle-label">Select</span>
+                </button>
                 <div class="sess-search-group-actions">
                   <button type="button" class="sess-smart-fold-btn sess-action-icon-only" id="btn-sess-smart-fold" data-toggle-smart-fold="1" aria-pressed="false" data-micro-tip="Smart Fold: hide chats not open in a tab" aria-label="Smart Fold Open Tab Chats Only">
                     <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3L8 6.2 11.5 3M4.5 13L8 9.8 11.5 13M3 8h10"/></svg>
@@ -1035,6 +1039,23 @@
           </div>
         </section>
       </main>
+
+      <!-- Bulk Session Actions Bar (Select Mode, flex child flush above mobile dock) -->
+      <div class="sess-bulk-bar" id="sess-bulk-bar" role="region" aria-label="Bulk session actions" hidden>
+        <div class="sess-bulk-head">
+          <span class="sess-bulk-count tabular" id="sess-bulk-count">0 selected</span>
+          <div class="sess-bulk-head-acts">
+            <button type="button" class="sess-bulk-link" id="btn-sess-bulk-all" data-sess-bulk-act="select-all">Select all</button>
+            <button type="button" class="sess-bulk-link" id="btn-sess-bulk-done" data-sess-bulk-act="cancel">Done</button>
+          </div>
+        </div>
+        <div class="sess-bulk-actions">
+          <button type="button" class="sess-bulk-btn" id="btn-sess-bulk-read" data-sess-bulk-act="mark-read" disabled>Mark Read</button>
+          <button type="button" class="sess-bulk-btn" id="btn-sess-bulk-close" data-sess-bulk-act="close-tab" disabled>Close Tab</button>
+          <button type="button" class="sess-bulk-btn" id="btn-sess-bulk-group" data-sess-bulk-act="group" disabled>Group</button>
+          <button type="button" class="sess-bulk-btn is-danger" id="btn-sess-bulk-archive" data-sess-bulk-act="archive" disabled>Archive</button>
+        </div>
+      </div>
 
       <!-- Mobile Docked Bottom Tab Bar (Flex child of main-stage pinned flush to bottom edge) -->
       <nav class="mobile-bottom-dock" id="mobile-bottom-dock" aria-label="Mobile Navigation">

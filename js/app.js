@@ -4216,6 +4216,9 @@
     if (target !== 'chat') {
       S.stopVoiceDictation?.({ abortImmediately: true });
     }
+    if (target !== 'sessions' && S.isSessionSelectMode?.()) {
+      S.setSessionSelectMode(false, { skipRender: true });
+    }
     const prevTab = prefs.activeTab;
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -4304,6 +4307,7 @@
       }
     }
     S.renderIdeSidebar();
+    S.syncSessionSelectUi?.();
     updateAppBadgeCount(false);
   }
   function assignSelectedThreadPrefs(tid) {
@@ -4739,6 +4743,7 @@
         !e.target?.closest?.('[data-sess-ctx-menu]') &&
         !e.target?.closest?.('[data-group-ctx-menu]') &&
         !e.target?.closest?.('[data-acct-ctx-menu]') &&
+        !e.target?.closest?.('[data-sess-bulk-act="group"]') &&
         !e.target?.closest?.('#btn-editor-tabs-overflow')
       ) {
         S.closeIdeContextMenu();
@@ -4763,6 +4768,20 @@
         S.modelPickerAdjustEffortOpen = false;
         S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      }
+
+      const selectCardHit =
+        S.isSessionSelectMode?.() &&
+        e.target.closest('#sessions-full-list .session-card[data-session-id]');
+      if (selectCardHit && !e.target.closest('[data-sub-toggle]')) {
+        const sidSel = selectCardHit.dataset.sessionId || '';
+        if (sidSel && sidSel !== '__new__' && !sidSel.startsWith('draft-')) {
+          e.preventDefault();
+          e.stopPropagation();
+          haptic(8);
+          S.toggleSessionSelected?.(sidSel);
+        }
+        return;
       }
 
       const modTriggerBtn = e.target.closest('#composer-model-btn');
@@ -6186,6 +6205,12 @@
         return;
       }
 
+      const bulkTarget = e.target.closest('[data-ungrouped-closed-toggle], [data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
+      if (bulkTarget) {
+        await S.handleSessionsBulkClick?.(e, bulkTarget);
+        return;
+      }
+
       const groupAct = e.target.closest('[data-group-act]');
       if (groupAct) {
         if (e.target.closest('[contenteditable="true"]')) return;
@@ -6553,6 +6578,13 @@
         !e.target.closest('[data-sub-toggle], [data-sess-ctx-menu], [data-close-editor-tab], [data-sess-act]')
       ) {
         const sidCard = sessCard.dataset.sessionId;
+        if (S.isSessionSelectMode?.() && sessCard.closest('#sessions-full-list')) {
+          if (sidCard && sidCard !== '__new__' && !sidCard.startsWith('draft-')) {
+            haptic(8);
+            S.toggleSessionSelected?.(sidCard);
+          }
+          return;
+        }
         if (sidCard === '__new__') {
           S.openLinkedNewDraftRow?.(sessCard.dataset.sessionProv || '');
           return;
@@ -7934,6 +7966,7 @@
           }
         }
       } else if (e.key === 'Escape') {
+        const ctxWasOpen = Boolean($('ide-context-menu') && !$('ide-context-menu').hidden);
         closeFloatingUiMenus();
         S.stopVoiceDictation?.({ abortImmediately: true });
         S.closeSlashPopover();
@@ -7987,6 +8020,9 @@
         const searchNavBar = $('chat-search-nav-bar');
         if (searchNavBar && !searchNavBar.hidden) {
           S.clearChatSearchHighlight?.();
+        }
+        if (!ctxWasOpen && S.isSessionSelectMode?.()) {
+          S.setSessionSelectMode(false);
         }
       }
     });

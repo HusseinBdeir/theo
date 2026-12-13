@@ -137,6 +137,22 @@ module.exports = {
       }
       await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; window.__THEO_TEST_QUARANTINE_RES = async () => ({ ok: true, mode: 'quarantined' }); return true; })()`);
 
+      const closedFold128 = await evalJs(`(() => {
+        const btn = document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]');
+        return {
+          exists: Boolean(btn),
+          expanded: btn?.getAttribute('aria-expanded') || '',
+          label: btn?.textContent?.replace(/\\s+/g, ' ').trim() || ''
+        };
+      })()`);
+      assert.deepStrictEqual(
+        closedFold128,
+        { exists: true, expanded: 'false', label: 'Closed (5)' },
+        `#128 Ungrouped Closed (5) fold starts collapsed at boot: ${JSON.stringify(closedFold128)}`
+      );
+      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
+      await sleep(80);
+
       for (const theme of ['light', 'dark']) {
         await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); return true; })()`);
         await sleep(80);
