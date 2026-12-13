@@ -2055,6 +2055,20 @@
       .map(({ _origIdx, ...rest }) => rest);
   }
 
+  function setPickerHtml(el, html) {
+    if (!el) return;
+    const next = String(html ?? '');
+    if (S.domPatch && typeof S.domPatch.setHtml === 'function') {
+      if (!next && typeof S.domPatch.clear === 'function') {
+        S.domPatch.clear(el);
+      } else {
+        S.domPatch.setHtml(el, next);
+      }
+      return;
+    }
+    el.innerHTML = next;
+  }
+
   function renderModelPickerProviders(cleanProv) {
     const provEl = S.$('model-picker-providers');
     const isDraft = isDraftOrHomeComposer();
@@ -2062,15 +2076,18 @@
     if (!provEl) return viewProv;
     if (!isDraft) {
       provEl.hidden = true;
-      provEl.innerHTML = '';
+      setPickerHtml(provEl, '');
       return cleanProv;
     }
     provEl.hidden = false;
-    provEl.innerHTML = PICKER_PROVIDER_TABS.map((tab) => {
-      const isSel = viewProv === tab.id;
-      const glyph = S.PROVIDER_ICONS?.[tab.id] || '';
-      return `<button type="button" role="tab" aria-selected="${isSel ? 'true' : 'false'}" class="vs-model-prov-tab${isSel ? ' active' : ''}" data-picker-provider="${tab.id}"><span class="prov-glyph" aria-hidden="true">${glyph}</span><span>${S.esc(tab.label)}</span></button>`;
-    }).join('');
+    setPickerHtml(
+      provEl,
+      PICKER_PROVIDER_TABS.map((tab) => {
+        const isSel = viewProv === tab.id;
+        const glyph = S.PROVIDER_ICONS?.[tab.id] || '';
+        return `<button type="button" role="tab" aria-selected="${isSel ? 'true' : 'false'}" class="vs-model-prov-tab${isSel ? ' active' : ''}" data-picker-provider="${tab.id}"><span class="prov-glyph" aria-hidden="true">${glyph}</span><span>${S.esc(tab.label)}</span></button>`;
+      }).join('')
+    );
     return viewProv;
   }
 
@@ -2184,8 +2201,10 @@
         const codexAccts = getSignedInCodexPreviewAccounts();
         acctEl.hidden = false;
         if (!codexAccts.length) {
-          acctEl.innerHTML =
-            '<div class="vs-model-acct-empty"><span>No ChatGPT account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="codex">+ Add Account</button></div>';
+          setPickerHtml(
+            acctEl,
+            '<div class="vs-model-acct-empty"><span>No ChatGPT account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="codex">+ Add Account</button></div>'
+          );
           return;
         }
         const pillsHtml = codexAccts
@@ -2198,7 +2217,7 @@
             return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span></span>`;
           })
           .join('');
-        acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Signed-in ChatGPT accounts">${pillsHtml}</div>`;
+        setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Signed-in ChatGPT accounts">${pillsHtml}</div>`);
         return;
       }
 
@@ -2206,14 +2225,17 @@
       if (!provAccts.length) {
         const provWord = /*parity:provider_ui_label*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude' : 'Gemini';
         acctEl.hidden = false;
-        acctEl.innerHTML = `<div class="vs-model-acct-empty"><span>No ${provWord} account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="${cleanProv}">+ Add Account</button></div>`;
+        setPickerHtml(
+          acctEl,
+          `<div class="vs-model-acct-empty"><span>No ${provWord} account signed in yet</span><button type="button" class="vs-model-acct-add-btn" data-account-add-remote="${cleanProv}">+ Add Account</button></div>`
+        );
         return;
       }
       const selectedAcct = resolvePickerSelectedAccount(cleanProv, true, null);
       const selectedId = selectedAcct?.id || '';
       const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
       acctEl.hidden = false;
-      acctEl.innerHTML = `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`;
+      setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
       return;
     }
 
@@ -2253,7 +2275,7 @@
 
     if (!curAcct && !otherWins) {
       acctEl.hidden = true;
-      acctEl.innerHTML = '';
+      setPickerHtml(acctEl, '');
       return;
     }
 
@@ -2279,7 +2301,7 @@
     }
 
     acctEl.hidden = false;
-    acctEl.innerHTML = parts.join('');
+    setPickerHtml(acctEl, parts.join(''));
   }
 
   function renderModelPickerPopover(provKey, modelCfg) {
@@ -2293,9 +2315,11 @@
       const recEl = S.$('model-picker-rec');
       if (recEl) {
         recEl.hidden = true;
-        recEl.innerHTML = '';
+        setPickerHtml(recEl, '');
       }
-      bodyEl.innerHTML = `
+      setPickerHtml(
+        bodyEl,
+        `
         <div class="vs-model-codex-soon" role="status">
           <div class="vs-model-codex-soon-head">
             <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span>
@@ -2304,7 +2328,8 @@
           </div>
           <p class="vs-model-codex-soon-desc">Starting and steering ChatGPT sessions lands next in Codex Phase 5. Your signed-in accounts and read-only Codex sessions are already active.</p>
         </div>
-      `;
+      `
+      );
       return;
     }
     const catalog = latestModelVersionsOnly(getEffectiveModelCatalog(cleanProv));
@@ -2420,10 +2445,13 @@
              <button type="button" class="vs-effort-adjust-btn" data-toggle-model-effort-bar="1">Thinking: ${S.esc(modelCfg.effortLabel || 'High')} · Adjust</button>
            </div>`;
 
-    bodyEl.innerHTML = `
+    setPickerHtml(
+      bodyEl,
+      `
       <div class="vs-model-menu-list">${familyGroupsHtml}</div>
       ${effortFooterHtml}
-    `;
+    `
+    );
     lastPickerRenderMeta = { provKey: cleanProv, modelCfg };
     renderModelPickerRecommendation(cleanProv);
   }
@@ -2767,7 +2795,7 @@
     if (!recEl) return null;
     if (/*parity:provider_ui_label*/ isDraftOrHomeComposer() && pickerPreviewProvider === 'codex') {
       recEl.hidden = true;
-      recEl.innerHTML = '';
+      setPickerHtml(recEl, '');
       return null;
     }
     const promptText = String(S.$('composer-input')?.value || '');
@@ -2781,14 +2809,16 @@
     const fmt = formatModelRecommendationText(rec);
     if (!fmt.available) {
       recEl.hidden = true;
-      recEl.innerHTML = '';
+      setPickerHtml(recEl, '');
       if (lastPickerRenderMeta) {
         renderModelPickerAccounts(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
       }
       return rec;
     }
     recEl.hidden = false;
-    recEl.innerHTML = `
+    setPickerHtml(
+      recEl,
+      `
       <div class="vs-model-rec-head">
         <span class="vs-model-rec-badge">${S.esc(fmt.intentBadge)}</span>
         <span class="vs-model-rec-title">Recommended</span>
@@ -2800,7 +2830,8 @@
       </div>
       <div class="vs-model-rec-target">${S.esc(fmt.targetSummary)}</div>
       <div class="vs-model-rec-reason">${S.esc(fmt.reason)}</div>
-    `;
+    `
+    );
     if (lastPickerRenderMeta) {
       renderModelPickerAccounts(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
     }
