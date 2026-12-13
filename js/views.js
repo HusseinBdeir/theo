@@ -3417,17 +3417,38 @@
       if (S.LIVE_PROVIDERS.includes(prov)) return !S.hasProvidersHydrated || hasSignedInProviderRemote(prov) ? prov : '';
       return canStartProviderSession(prov) ? prov : '';
     };
+    S.flushComposerDraftSave?.();
+    const inNewView = Boolean(S.isNewSessionMode?.());
+    const splitHasNew = Boolean(
+      !inNewView &&
+        S.isSplitViewLayoutActive?.() &&
+        (S.prefs?.splitLeftThreadId === '__new__' || S.prefs?.splitRightThreadId === '__new__')
+    );
+    const peek = S.peekNewSessionDraft?.();
+    const hasDraft = peek
+      ? Boolean(String(peek.text || '').trim() || Number(peek.atts) > 0)
+      : Boolean(
+          (inNewView && String(S.$('composer-input')?.value || '').trim()) ||
+            S.sessionHasComposerDraft?.('__new__')
+        );
+    const parkedRaw = typeof S.getParkedNewDraftProv === 'function' ? S.getParkedNewDraftProv() : '';
+    const draftProv = hasDraft
+      ? inNewView
+        ? S.newSessionProviderOfMode(S.prefs?.composerMode)
+        : splitHasNew
+          ? S.newSessionProviderOfMode(S.prefs?.splitNewPaneMode) || String(S.prefs?.newDraftTabProv || '').trim()
+          : parkedRaw ||
+            String(S.prefs?.newDraftTabProv || '').trim() ||
+            String(S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider || '').trim()
+      : '';
     // A draft typed for a provider only some PCs run (Codex) stays that provider's: + New Session opens it as
     // itself, or is refused in words when no PC can start it now (sidebar.js enterNewSessionMode). It is never opened
     // as another provider's draft with the same text (red-team 2026-12-13).
-    const inNewView = Boolean(S.isNewSessionMode?.());
-    const draftProv = inNewView ? S.newSessionProviderOfMode(S.prefs?.composerMode) : String(S.prefs?.newDraftTabProv || '').trim();
     if (draftProv && S.SESSION_PROVIDERS.includes(draftProv) && !S.LIVE_PROVIDERS.includes(draftProv)) {
-      const typedNow = inNewView && Boolean(String(S.$('composer-input')?.value || '').trim());
-      if (typedNow || S.sessionHasComposerDraft?.('__new__')) return draftProv;
+      return draftProv;
     }
-    const parked = typeof S.getParkedNewDraftProv === 'function' ? usable(S.getParkedNewDraftProv()) : '';
-    if (parked) return parked;
+    const kept = usable(draftProv || parkedRaw);
+    if (kept) return kept;
     const savedLast = usable(S.prefs?.lastNewSessionProvider);
     if (savedLast) return savedLast;
     if (hasSignedInProviderRemote('antigravity')) return 'antigravity';

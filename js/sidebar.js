@@ -9894,6 +9894,7 @@
     handleSidebarNavigatorClick,
     handleInboxKeydown,
     updateEditorTabsOverflowUi,
+    getParkedNewDraftProv,
     getReopenableClosedTabId,
     reopenClosedEditorTab,
     reopenParkedNewDraftTab,
