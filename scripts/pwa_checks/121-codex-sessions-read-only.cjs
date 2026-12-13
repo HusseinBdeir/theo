@@ -160,7 +160,7 @@ module.exports = {
         };
       })()`);
       assert.deepStrictEqual(
-        [view.readOnly, /Codex sessions are read-only/.test(view.note), view.boxShown, view.badgeCodex, view.cached],
+        [view.readOnly, /Codex session, read-only here/.test(view.note), view.boxShown, view.badgeCodex, view.cached],
         [true, true, false, true, 'codex'],
         `#121 a Codex session opens read-only under its own name: ${JSON.stringify({ ...view, stream: view.stream.slice(0, 200) })}`
       );

@@ -26,31 +26,45 @@
   // known and not live until its phases land: a Codex command is never sent, and nothing of Codex is ever shown or run
   // as Antigravity. A name on neither list is unknown and treated the same.
   // OPEN_FEATURES: the features (theo-hub matrix rows) a provider that is not live already has, by the row's own
-  // 'impl' (check #116 holds this list equal to the matrix). Codex Phase 4 opened the read-only ones: the session
+  // 'impl' (check #121 holds this list equal to the matrix). Codex Phase 4 opened the read-only ones: the session
   // list, a session's history, search, the session reader and THEO's own filing of a session (archive, rename,
-  // groups, pin, read marks, a parent link). A Codex session opens read-only: nothing is sent to it. Codex Phase 3
-  // opened its accounts: sign-in from the phone, the account vault and usage bars.
+  // groups, pin, read marks, a parent link). Codex Phase 3 opened its accounts: sign-in from the phone, the account
+  // vault and usage bars. Codex Phase 5 opened the session itself: a new session, a message, the live stream, Steer,
+  // Stop, a message queued behind the turn, what Codex asks before it acts, its model list and the account a session
+  // runs on. A Codex session takes messages only where its PC says so (`readOnly: false` on its row): one started
+  // outside THEO, or on a PC that does not run Codex yet, still opens read-only.
   const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
   const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
   const OPEN_FEATURES = Object.freeze({
     codex: Object.freeze([
       'account_add_flow',
       'account_signin_from_phone',
+      'answer_names_its_request',
+      'collapsed_group_input_badge',
       'collapsed_group_unread_badge',
       'collapsed_group_working_badge',
       'cross_session_context_reader',
       'failed_turn_classification',
       'group_reorder',
+      'headless_approvals',
+      'headless_prompt_run',
+      'live_steps_and_focus',
+      'model_picker_catalog',
       'open_session_and_draft',
+      'pending_question_ttl',
       'programmatic_direct_listed',
       'provider_account_vault',
       'provider_filter',
       'provider_quota_bars',
       'provider_ui_label',
+      'queued_followup_prompt',
+      'session_account_pill',
       'session_content_search',
       'session_rename_archive_groups',
       'smart_fold_sidebar_mode',
-      'sub_sessions'
+      'steer_running_turn',
+      'sub_sessions',
+      'user_stop_recorded'
     ])
   });
   const PROVIDER_LABELS = Object.freeze({ antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex' });
@@ -161,25 +175,84 @@
   S.knownProvider = knownProvider;
   S.providerOfFeature = providerOfFeature;
   S.providerLabel = providerLabel;
-  // A Codex session (or any provider not live) is read-only here: listed and opened, never sent to.
+  // A provider whose sessions are read-only unless their PC says otherwise (Codex): listed and opened by its row,
+  // sent to only where the session's own PC marks it `readOnly: false` (isReadOnlySessionRecord).
   S.isReadOnlyProvider = (value) => Boolean(value) && !LIVE_PROVIDERS.includes(value) && isProviderOpenFor(knownProvider(value), 'open_session_and_draft');
+  // Is this session (its row, or its opened history) read-only? Never for a live provider. For Codex: unless the
+  // record says `readOnly: false`, which only a PC that can run that session writes (a session of one of THEO's own
+  // Codex accounts, still signed in). A row from a PC on a build before Codex Phase 5 says nothing: read-only.
+  function isReadOnlySessionRecord(record) {
+    if (!record || typeof record !== 'object') return false;
+    if (!S.isReadOnlyProvider(providerOfFeature(record.provider, 'open_session_and_draft'))) return false;
+    return record.readOnly !== false;
+  }
+  S.isReadOnlySessionRecord = isReadOnlySessionRecord;
+  // The provider of code that starts, sends to, stops or steers a session (Codex since Phase 5): 'antigravity' |
+  // 'claude' | 'codex', no value Antigravity, anything else REFUSED_PROVIDER. Code past it names every provider.
+  function sessionProviderOf(value) {
+    return providerOfFeature(value, 'headless_prompt_run');
+  }
+  S.sessionProviderOf = sessionProviderOf;
+  // The providers a new session can be started for, and each one's composer mode ('new-codex').
+  const SESSION_PROVIDERS = Object.freeze(PROVIDERS.filter((name) => isProviderOpenFor(name, 'headless_prompt_run')));
+  const NEW_SESSION_MODES = Object.freeze(Object.fromEntries(SESSION_PROVIDERS.map((name) => [`new-${name}`, name])));
+  S.SESSION_PROVIDERS = SESSION_PROVIDERS;
+  // 'new-claude' -> 'claude'; '' for a mode that starts no session ('reply', or one this app does not know).
+  S.newSessionProviderOfMode = (mode) => (Object.prototype.hasOwnProperty.call(NEW_SESSION_MODES, mode) ? NEW_SESSION_MODES[mode] : '');
+  S.newSessionModeOf = (provider) => (SESSION_PROVIDERS.includes(provider) ? `new-${provider}` : '');
+  S.isNewSessionComposerMode = (mode) => Object.prototype.hasOwnProperty.call(NEW_SESSION_MODES, mode);
   // The feature a command serves when it only reads or files a session (the same as theo-hub remote.js
   // commandFeatureKey), else '': a command with no feature acts through the engine and is never sent for a provider
   // that is not live.
   const READ_ONLY_SESSION_ACTIONS = Object.freeze(['archive', 'rename', 'unread', 'groupAdd', 'groupCreate', 'groupRemove', 'pin', 'setParent']);
+  // The engine commands a session is started and steered with, each with its own row (Codex Phase 5), exactly as
+  // theo-hub remote.js ENGINE_COMMAND_KEYS and ENGINE_SESSION_ACTION_KEYS: a message (a steer is its own row), Stop,
+  // the answer to a request, a message queued behind the turn, and the session's model.
+  const ENGINE_COMMAND_KEYS = Object.freeze({
+    send: 'headless_prompt_run',
+    sendPrompt: 'headless_prompt_run',
+    interrupt: 'user_stop_recorded',
+    stop: 'user_stop_recorded',
+    cancel: 'user_stop_recorded',
+    approve: 'headless_approvals',
+    respondApproval: 'headless_approvals',
+    answerQuestion: 'headless_approvals',
+    queueFollowUp: 'queued_followup_prompt',
+    cancelQueuedFollowUp: 'queued_followup_prompt'
+  });
+  const ENGINE_SESSION_ACTION_KEYS = Object.freeze({
+    interrupt: 'user_stop_recorded',
+    stop: 'user_stop_recorded',
+    cancel: 'user_stop_recorded',
+    setModel: 'model_picker_catalog'
+  });
   function commandFeatureKey(cmdObj) {
     const type = String((cmdObj && cmdObj.type) || '').trim();
     if (type === 'requestThread' || type === 'getThread') return 'open_session_and_draft';
     if (type === 'searchSessions') return 'session_content_search';
+    if (Object.prototype.hasOwnProperty.call(ENGINE_COMMAND_KEYS, type)) {
+      if ((type === 'send' || type === 'sendPrompt') && cmdObj.steer === true) return 'steer_running_turn';
+      return ENGINE_COMMAND_KEYS[type];
+    }
     if (type === 'sessionAction') {
       const action = String(cmdObj.subAction || cmdObj.action || '').trim();
       if (READ_ONLY_SESSION_ACTIONS.includes(action)) return 'session_rename_archive_groups';
+      if (Object.prototype.hasOwnProperty.call(ENGINE_SESSION_ACTION_KEYS, action)) {
+        // As an account step: the subAction and the action, when both are given, name the same step.
+        const sub = String(cmdObj.subAction || '').trim();
+        const act = String(cmdObj.action || '').trim();
+        if (!sub || !act || sub === act) return ENGINE_SESSION_ACTION_KEYS[action];
+      }
     }
     // An account step (Codex Phase 3): its own row, as the PC reads it.
     if (isAccountCommand(cmdObj)) return ACCOUNT_COMMAND_KEYS[String(cmdObj.subAction || cmdObj.action || '').trim()];
     return '';
   }
   S.commandFeatureKey = commandFeatureKey;
+  // True for a feature key of a command that acts through the engine (a message, a steer, Stop, an answer, the queue,
+  // the model): never sent for a session its PC cannot run (chat.js readOnlySessionCommandRefusal).
+  const ENGINE_FEATURE_KEYS = Object.freeze([...new Set([...Object.values(ENGINE_COMMAND_KEYS), ...Object.values(ENGINE_SESSION_ACTION_KEYS), 'steer_running_turn'])]);
+  S.isEngineCommandKey = (key) => ENGINE_FEATURE_KEYS.includes(key);
   S.ACCOUNT_PROVIDERS = ACCOUNT_PROVIDERS;
   S.accountProviderOf = accountProviderOf;
   S.isAccountDoorProvider = isAccountDoorProvider;
@@ -230,8 +303,11 @@
       noRetry: true,
       blocked: known ? 'provider-not-live' : 'provider-unknown',
       provider: known,
+      // A provider THEO runs sessions for (Codex since Phase 5) is refused here for what it does not do yet.
       error: known
-        ? `${known.charAt(0).toUpperCase()}${known.slice(1)} is not set up in THEO yet.`
+        ? SESSION_PROVIDERS.includes(known)
+          ? `That is not available for ${providerLabel(known)} sessions yet.`
+          : `${known.charAt(0).toUpperCase()}${known.slice(1)} is not set up in THEO yet.`
         : `THEO does not know the provider "${String(raw).trim().slice(0, 40)}".`
     };
   }
@@ -253,8 +329,9 @@
   // account provider (Codex since Phase 3) and left out for any other.
   function keepLiveProviderState(state) {
     if (!state || typeof state !== 'object') return state;
-    // Rows and top sessions pass the list's door (Codex rows since Codex Phase 4); requests stay live providers' only.
-    for (const [key, door] of [['rows', 'programmatic_direct_listed'], ['approvals', ''], ['topSessions', 'programmatic_direct_listed']]) {
+    // Rows and top sessions pass the list's door (Codex rows since Codex Phase 4); requests pass theirs (what Codex
+    // asks before it acts, since Codex Phase 5).
+    for (const [key, door] of [['rows', 'programmatic_direct_listed'], ['approvals', 'headless_approvals'], ['topSessions', 'programmatic_direct_listed']]) {
       if (Array.isArray(state[key])) state[key] = state[key].filter((r) => keepsProviderRecord(r, door));
     }
     if (state.pendingAccountLogin && !isAccountDoorProvider(state.pendingAccountLogin.provider)) state.pendingAccountLogin = null;
@@ -272,11 +349,123 @@
   // A composer mode this app does not know (a newer app may save one for another provider) is a reply, never a
   // new Antigravity session; the new-session tab saved with it goes back to the last chat, because that tab
   // sends as a new Antigravity session whatever the mode says.
-  function cleanSavedComposerMode(prefs) {
-    if (!prefs || ['reply', 'new-antigravity', 'new-claude'].includes(prefs.composerMode)) return;
+  // A provider that starts sessions only where a PC runs it (Codex): its saved new-session tab is kept only while
+  // the saved copy of the PCs' state says one can start (`savedState`); otherwise it is a reply too, never left to
+  // become another provider's new session.
+  function cleanSavedComposerMode(prefs, savedState = null) {
+    if (!prefs || prefs.composerMode === 'reply') return;
+    const newProv = S.newSessionProviderOfMode(prefs.composerMode);
+    if (newProv && (LIVE_PROVIDERS.includes(newProv) || stateCanStartProvider(savedState, newProv))) return;
     prefs.composerMode = 'reply';
     if (prefs.selectedThreadId === '__new__') prefs.selectedThreadId = String(prefs.lastReplyThreadId || '') || '__home__';
   }
+  // Does a state (a PC's, or the saved copy) hold a signed-in account of this provider? The same reading as the
+  // account cards (views.js isSignedInQuotaCard).
+  function stateHasSignedInAccount(state, prov) {
+    const raw = state && state.providers ? state.providers[prov] : null;
+    if (!raw) return false;
+    const list = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : [raw];
+    return list.some((c) => {
+      if (!c || c.signedOut) return false;
+      const a = c.account;
+      if (a) return !a.signedOut && Boolean(a.available || a.email);
+      return Boolean(c.email || c.available);
+    });
+  }
+  // The PC a new session of this provider would start on. Each PC lists what it runs (`device.capabilities`); 'codex'
+  // is listed only by a build that starts Codex sessions, on a PC with the Codex engine (Codex plan Phase 5). A PC
+  // that is offline starts nothing (the list keeps every PC ever seen, with what it last ran).
+  //   chosenId: the PC the owner chose for new sessions ('' / 'auto' / 'all' = none chosen).
+  // { ok, deviceId }: ok false when no PC can start it; deviceId names the PC (the one this state came from first).
+  function stateStartDeviceFor(state, prov, chosenId = '') {
+    const own = state && state.device && typeof state.device === 'object' ? state.device : null;
+    const list = (Array.isArray(state && state.devices) ? state.devices : []).filter((d) => d && typeof d === 'object');
+    const ownListed = own && own.id ? list.find((d) => d.id === own.id) : null;
+    const ownDev = own ? { ...own, online: (ownListed ? ownListed.online : own.online) !== false } : null;
+    const runs = (d) => Boolean(d) && d.online !== false && Array.isArray(d.capabilities) && d.capabilities.includes(prov);
+    const want = String(chosenId || '').trim();
+    if (want && want !== 'auto' && want !== 'all') {
+      const dev = ownDev && ownDev.id === want ? ownDev : list.find((d) => d.id === want) || null;
+      return { ok: runs(dev), deviceId: want };
+    }
+    // (Named, never left to "auto": on the relay that is the PC last typed on, in the cloud queue whichever PC
+    // reads it first.)
+    if (runs(ownDev)) return { ok: true, deviceId: String(ownDev.id || '') };
+    const other = list.find((d) => (!ownDev || d.id !== ownDev.id) && d.id && runs(d));
+    return other ? { ok: true, deviceId: String(other.id) } : { ok: false, deviceId: '' };
+  }
+  // Does a connected PC in this state run the provider's sessions (the chosen one, when one is chosen)?
+  function stateFleetRunsProvider(state, prov, chosenId = '') {
+    return stateStartDeviceFor(state, prov, chosenId).ok;
+  }
+  // Can a new session be started for this provider, by this state? A live provider: a signed-in account. Codex: a
+  // signed-in Codex account and a PC that runs Codex (a PC on an older build signs in to Codex but starts nothing).
+  function stateCanStartProvider(state, provKey, chosenId = '') {
+    const prov = sessionProviderOf(provKey);
+    if (prov === REFUSED_PROVIDER || !state) return false;
+    if (LIVE_PROVIDERS.includes(prov)) return stateHasSignedInAccount(state, prov);
+    return stateHasSignedInAccount(state, prov) && stateFleetRunsProvider(state, prov, chosenId);
+  }
+  // The PC a session this page started was sent to, by the session's id (its draft id first, then its own), for a
+  // provider only some PCs run (Codex). Until that PC's row for the session arrives, its commands and history reads
+  // go there, never to the linked PC by default. Kept apart from the cached histories: a PC's copy of a history
+  // replaces the cached entry whole (red-team 2026-12-13: the PC kept on the entry was lost at the first read).
+  // Saved under its own key, so a reload before the PC's row arrives keeps it (a stale entry is harmless: a row
+  // always wins).
+  const START_DEVICE_STORE_KEY = 'theo_session_start_devices_v1';
+  const startDeviceBySession = new Map();
+  try {
+    const saved = JSON.parse(localStorage.getItem(START_DEVICE_STORE_KEY) || '[]');
+    for (const pair of Array.isArray(saved) ? saved.slice(-60) : []) {
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string' && pair[0] && pair[1]) {
+        startDeviceBySession.set(pair[0].slice(0, 160), pair[1].slice(0, 160));
+      }
+    }
+  } catch {}
+  const saveStartDevices = () => {
+    try {
+      // What another window of the app saved meanwhile is kept (older first; this window's entries win).
+      const merged = new Map();
+      const stored = JSON.parse(localStorage.getItem(START_DEVICE_STORE_KEY) || '[]');
+      for (const pair of Array.isArray(stored) ? stored.slice(-60) : []) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string' && pair[0] && pair[1] && !forgottenStartDevices.has(pair[0])) {
+          merged.set(pair[0].slice(0, 160), pair[1].slice(0, 160));
+        }
+      }
+      for (const [id, dev] of startDeviceBySession) {
+        merged.delete(id);
+        merged.set(id, dev);
+      }
+      while (merged.size > 60) merged.delete(merged.keys().next().value);
+      localStorage.setItem(START_DEVICE_STORE_KEY, JSON.stringify(Array.from(merged.entries())));
+    } catch {}
+  };
+  // (Ids this window forgot: not brought back from the saved copy.)
+  const forgottenStartDevices = new Set();
+  S.noteSessionStartDevice = (sessionId, deviceId) => {
+    const id = String(sessionId || '').trim();
+    const dev = String(deviceId || '').trim();
+    if (!id || !dev) return;
+    forgottenStartDevices.delete(id);
+    startDeviceBySession.delete(id);
+    startDeviceBySession.set(id, dev);
+    while (startDeviceBySession.size > 60) startDeviceBySession.delete(startDeviceBySession.keys().next().value);
+    saveStartDevices();
+  };
+  // (A session a draft was bound to by a guess that proved wrong, or whose send failed after the bind.)
+  S.forgetSessionStartDevice = (sessionId) => {
+    const id = String(sessionId || '').trim();
+    if (!id) return;
+    forgottenStartDevices.add(id);
+    if (forgottenStartDevices.size > 200) forgottenStartDevices.delete(forgottenStartDevices.values().next().value);
+    startDeviceBySession.delete(id);
+    saveStartDevices();
+  };
+  S.sessionStartDeviceOf = (sessionId) => startDeviceBySession.get(String(sessionId || '').trim()) || '';
+  S.stateCanStartProvider = stateCanStartProvider;
+  S.stateStartDeviceFor = stateStartDeviceFor;
+  S.stateHasSignedInAccount = stateHasSignedInAccount;
+  S.stateFleetRunsProvider = stateFleetRunsProvider;
   S.keepLiveProviderState = keepLiveProviderState;
   S.cleanSavedComposerMode = cleanSavedComposerMode;
   S.liveProviderOf = liveProviderOf;
@@ -738,6 +927,65 @@
     };
   }
 
+  // Codex's own model list, as the PC's Codex engine gives it (state.codexModelCatalog, Codex plan Phase 5): each
+  // { id, model, label, description, isDefault, efforts, defaultEffort }. Empty until a PC that runs Codex sends one.
+  let liveCodexCatalog = { updatedAt: 0, models: [] };
+  function ingestLiveCodexCatalog(catObj) {
+    if (!catObj || typeof catObj !== 'object' || !Array.isArray(catObj.models)) return;
+    const models = [];
+    for (const raw of catObj.models) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id || raw.model || '').trim();
+      if (!id || id.length > 120) continue;
+      const efforts = (Array.isArray(raw.efforts) ? raw.efforts : [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        // The effort control knows four depths; a deeper Codex setting stays Codex's own default.
+        .filter((e) => THINKING_EFFORT_LEVELS.some((lvl) => lvl.id === e));
+      const defaultEffort = String(raw.defaultEffort || '').trim().toLowerCase();
+      models.push({
+        id,
+        model: String(raw.model || id).trim().slice(0, 120),
+        label: String(raw.label || id).trim().slice(0, 60),
+        description: String(raw.description || '').trim().slice(0, 200),
+        isDefault: raw.isDefault === true,
+        efforts,
+        defaultEffort: efforts.includes(defaultEffort) ? defaultEffort : ''
+      });
+      if (models.length >= 40) break;
+    }
+    if (!models.length && liveCodexCatalog.models.length) return;
+    // A list read from the engine earlier than the one held (a slower path, another PC's older copy) is not taken.
+    const readAt = Number(catObj.updatedAt || 0) || 0;
+    if (readAt && liveCodexCatalog.models.length && readAt < Number(liveCodexCatalog.updatedAt || 0)) return;
+    liveCodexCatalog = { updatedAt: readAt || Date.now(), models };
+  }
+  // The picker's entries for Codex. With no list yet, one entry that leaves the choice to Codex itself (nothing is
+  // sent as the model, so the session runs on Codex's own default).
+  function codexPickerCatalog() {
+    if (!liveCodexCatalog.models.length) {
+      return [{ id: 'codex-default', label: 'Codex', shortLabel: 'Codex', badge: 'Default', desc: "Codex's own default model", cliModel: '', supportsEffort: false, efforts: [], isDefault: true }];
+    }
+    const hasDefault = liveCodexCatalog.models.some((m) => m.isDefault);
+    return liveCodexCatalog.models.map((m, i) => ({
+      id: m.id,
+      label: m.label,
+      shortLabel: m.label,
+      badge: m.isDefault ? 'Default' : '',
+      desc: m.description || 'Codex model',
+      cliModel: m.model,
+      supportsEffort: m.efforts.length > 0,
+      efforts: m.efforts,
+      defaultEffort: m.defaultEffort,
+      isDefault: hasDefault ? m.isDefault : i === 0
+    }));
+  }
+  // A Codex model named by its id, its engine name or its label (case does not count), or null.
+  function findCodexCatalogEntry(raw, catalog = codexPickerCatalog()) {
+    const low = String(raw || '').trim().toLowerCase().replace(/\s*\((low|medium|high|xhigh)\)\s*$/i, '');
+    if (!low) return null;
+    return catalog.find((m) => m.id.toLowerCase() === low || String(m.cliModel || '').toLowerCase() === low || m.label.toLowerCase() === low) || null;
+  }
+
   function lookupPwaLiveCatalogModel(rawModel = '') {
     const exact = normalizeCatalogLookupKey(rawModel);
     if (!exact || !(liveAntigravityCatalog.byAlias instanceof Map) || liveAntigravityCatalog.byAlias.size === 0) {
@@ -784,9 +1032,11 @@
   }
 
   function getEffectiveModelCatalog(provKey = 'antigravity') {
+    // Codex has its own list (never Antigravity's by default): its PC's engine names its models.
+    if (/*parity:model_picker_catalog*/ S.providerOfFeature(provKey, 'model_picker_catalog') === 'codex') return codexPickerCatalog();
     const cleanProv = S.liveProviderOf(provKey);
     const base = MODEL_CATALOG[cleanProv] || MODEL_CATALOG.antigravity;
-    if (/*parity:model_picker_catalog*/ cleanProv === 'claude') {
+    if (/*parity:model_picker_catalog*/ /*codex:own*/ cleanProv === 'claude') {
       if (!liveClaudeCatalog.models.length) {
         return base;
       }
@@ -974,11 +1224,15 @@
   }
 
   function inferModelIdFromRaw(rawModel = '', provider = 'antigravity') {
+    // A Codex name is one its own list holds, or none: never guessed from the other providers' names.
+    if (/*parity:model_picker_catalog*/ S.providerOfFeature(provider, 'model_picker_catalog') === 'codex') {
+      return findCodexCatalogEntry(rawModel)?.id || '';
+    }
     const provKey = S.liveProviderOf(provider);
     const low = String(rawModel || '').trim().toLowerCase();
     const effCatalog = getEffectiveModelCatalog(provKey);
 
-    if (/*parity:model_picker_catalog*/ provKey === 'claude') {
+    if (/*parity:model_picker_catalog*/ /*codex:own*/ provKey === 'claude') {
       const liveClaudeHit = lookupPwaClaudeCatalogModel(rawModel);
       if (liveClaudeHit && effCatalog.some((m) => m.id === liveClaudeHit.modelId)) {
         return liveClaudeHit.modelId;
@@ -1138,12 +1392,17 @@
   }
 
   function normalizeDisplayModel(rawModel, provider = 'antigravity', effortHint = '') {
+    // A Codex model keeps the name Codex gives it (its list's label when it is on the list).
+    if (/*parity:model_picker_catalog*/ S.providerOfFeature(provider, 'model_picker_catalog') === 'codex') {
+      const raw = String(rawModel || '').trim();
+      return findCodexCatalogEntry(raw)?.label || raw || 'Codex';
+    }
     const provKey = S.liveProviderOf(provider);
     const s = String(rawModel || '').trim();
     const low = s.toLowerCase();
     const effId = inferEffortIdFromRaw(s, effortHint) || 'high';
     const effCap = formatEffortWord(effId) || 'High';
-    if (/*parity:model_picker_catalog*/ provKey === 'antigravity') {
+    if (/*parity:model_picker_catalog*/ /*codex:own*/ provKey === 'antigravity') {
       if (low === 'model_placeholder_m537' || (low.includes('orchestrator') && low.includes('neon'))) {
         return 'Orchestrator (Neon)';
       }
@@ -1460,7 +1719,8 @@
     const cfgMap = S.prefs?.threadModelConfig;
     const saved = tid && cfgMap && typeof cfgMap === 'object' ? cfgMap[tid] || null : null;
     if (!saved || typeof saved !== 'object') return null;
-    const cleanProv = S.liveProviderOf(provKey);
+    // (A Codex session's pick is read by the same rule: Codex's models are its own list, Codex plan Phase 5.)
+    const cleanProv = S.providerOfFeature(provKey, 'model_picker_catalog');
     const pickRaw = String(saved.modelId || saved.customModel || '').trim();
     const pickKey = modelPickKey(pickRaw, cleanProv);
     const isOrchPick =
@@ -1520,7 +1780,52 @@
     return Boolean(row.neonWarning || /neon/i.test(pcModel));
   }
 
+  // A Codex session's model, from Codex's own list: the pick saved for the session (or the new draft), else the model
+  // the session runs on, else for a new session the owner's last Codex pick or Codex's default. A model the list does
+  // not hold (a session of an older Codex) is shown by its own name and left to Codex (nothing is sent as the model).
+  function getCodexSessionModelConfig(activeRow, isNewDraft) {
+    const catalog = codexPickerCatalog();
+    const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
+    const isDraft = Boolean(isNewDraft || !rawTid || rawTid === '__new__' || rawTid === '__home__');
+    const saved = !isDraft ? savedSessionModelPick(activeRow, 'codex', rawTid) : null;
+    const draftOv = isDraft && S.newDraftModelOverride && /*parity:model_picker_catalog*/ S.newDraftModelOverride.provider === 'codex' ? S.newDraftModelOverride : null;
+    const rowModel = isDraft ? '' : rowPcModel(activeRow);
+    const picked = findCodexCatalogEntry(saved?.modelId || saved?.customModel, catalog) || findCodexCatalogEntry(draftOv?.modelId || draftOv?.customModel, catalog);
+    const defaultEntry = catalog.find((m) => m.isDefault) || catalog[0];
+    const entry =
+      picked ||
+      (isDraft
+        ? findCodexCatalogEntry(S.prefs.selectedModelByProvider?.codex, catalog) || defaultEntry
+        : findCodexCatalogEntry(rowModel, catalog)) ||
+      null;
+    const allowed = entry ? entry.efforts : [];
+    const want = [saved?.effort, draftOv?.effort, isDraft ? '' : activeRow?.effort, S.prefs.selectedThinkingEffort?.codex, entry?.defaultEffort]
+      .map((e) => String(e || '').trim().toLowerCase())
+      .find((e) => e && allowed.includes(e));
+    const effortEntry = want ? THINKING_EFFORT_LEVELS.find((e) => e.id === want) || null : null;
+    const baseLabel = entry ? entry.label : rowModel || 'Codex';
+    const displayLabel = effortEntry ? `${baseLabel} (${effortEntry.label})` : baseLabel;
+    return {
+      provider: 'codex',
+      isNonCatalog: !entry,
+      customModel: entry ? '' : rowModel,
+      modelId: entry ? entry.id : '',
+      // What the PC asks Codex for: the model's engine name, or nothing (Codex's own choice for the session).
+      cliModel: entry ? entry.cliModel || '' : '',
+      supportsEffort: allowed.length > 0,
+      efforts: allowed,
+      effort: effortEntry ? effortEntry.id : '',
+      effortLabel: effortEntry ? effortEntry.label : '',
+      modelEntry: entry,
+      displayLabel,
+      compactLabel: effortEntry ? `${entry ? entry.shortLabel || entry.label : baseLabel} · ${effortEntry.label}` : baseLabel
+    };
+  }
+
   function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
+    if (/*parity:model_picker_catalog*/ S.providerOfFeature(provKey, 'model_picker_catalog') === 'codex') {
+      return getCodexSessionModelConfig(activeRow, isNewDraft);
+    }
     const cleanProv = S.liveProviderOf(provKey);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
@@ -1620,7 +1925,7 @@
       const draftEff = String(draftOv?.effort || '').toLowerCase();
       const prefEff = String(S.prefs.selectedThinkingEffort?.[cleanProv] || '').toLowerCase();
       const catalogDefaultEff =
-        /*parity:model_picker_catalog*/ cleanProv === 'claude' && modelEntry?.defaultEffort
+        /*parity:model_picker_catalog*/ /*codex:own*/ cleanProv === 'claude' && modelEntry?.defaultEffort
           ? String(modelEntry.defaultEffort).toLowerCase()
           : '';
       effort = isNonCatalogSessionModel
@@ -1691,7 +1996,7 @@
       ? (S.appState?.rows || []).find((r) => r && r.id === lookupTid)
       : null;
     const cleanProv =
-      S.liveProviderOf((provider || (isNewDraft ? (/*parity:open_session_and_draft*/ /*codex:none*/ S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity') : activeRow?.provider)));
+      S.sessionProviderOf(provider || (isNewDraft ? S.newSessionProviderOfMode(S.prefs.composerMode) || 'antigravity' : activeRow?.provider));
     const current = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const draftPrevModelId =
@@ -1928,8 +2233,8 @@
           .forEach((k) => delete S.prefs.threadModelConfig[k]);
       }
     }
-    if (isNewDraft && (provider === 'claude' || provider === 'antigravity')) {
-      const nextCompMode = /*parity:open_session_and_draft*/ /*codex:none*/ cleanProv === 'claude' ? 'new-claude' : 'new-antigravity';
+    if (isNewDraft && S.SESSION_PROVIDERS.includes(provider)) {
+      const nextCompMode = S.newSessionModeOf(cleanProv) || 'new-antigravity';
       if (S.prefs.composerMode !== nextCompMode) {
         S.prefs.composerMode = nextCompMode;
         S.updateComposerModePills?.();
@@ -1941,7 +2246,8 @@
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
 
     const updatedCfg = getEffectiveSessionModelConfig(activeRow, cleanProv, isNewDraft);
-    const nextLimit = inferDefaultContextLimit(cleanProv, updatedCfg.displayLabel);
+    // A Codex session's window is the one its PC reports (no table of Codex windows here): left as it is.
+    const nextLimit = /*parity:model_picker_catalog*/ cleanProv === 'codex' ? 0 : inferDefaultContextLimit(cleanProv, updatedCfg.displayLabel);
     if (activeRow) {
       if (!activeRow.hostModel) activeRow.hostModel = activeRow.model;
       activeRow.model = updatedCfg.displayLabel;
@@ -2117,7 +2423,9 @@
 
   function resolveModelPickerQuotaPct(provKey, modelEntry, selectedAcct, acctPools) {
     if (!modelEntry) return null;
-    if (/*parity:model_picker_catalog*/ provKey === 'antigravity') {
+    // Codex's usage is per account (its Session and Weekly bars), not per model: no bar beside a Codex model.
+    if (/*parity:model_picker_catalog*/ provKey === 'codex') return null;
+    if (/*parity:model_picker_catalog*/ /*codex:own*/ provKey === 'antigravity') {
       if (modelEntry.isNeon || /\bneon\b/i.test(`${modelEntry.id || ''} ${modelEntry.label || ''}`)) {
         return null;
       }
@@ -2233,6 +2541,25 @@
       return;
     }
     el.innerHTML = next;
+  }
+
+  // The ChatGPT tab where no Codex session can start now (no PC that runs Codex is connected, the PC chosen does
+  // not run it, no Codex account is signed in): the reason, in the owner's words (views.js codexStartBlockedNote).
+  function renderCodexBlockedPanelHtml() {
+    const ready = Boolean(S.canStartProviderSession?.('codex'));
+    const why = ready
+      ? 'A Codex session can start now: tap ChatGPT again to make this a Codex draft.'
+      : S.codexStartBlockedNote?.() || 'No PC can start a Codex session right now.';
+    return `
+        <div class="vs-model-codex-soon" role="status">
+          <div class="vs-model-codex-soon-head">
+            <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span>
+            <span class="vs-model-codex-soon-title">ChatGPT (Codex)</span>
+            <span class="vs-model-item-tag tag-notice">${ready ? 'Ready' : 'Not ready'}</span>
+          </div>
+          <p class="vs-model-codex-soon-desc">${S.esc(why)}</p>
+        </div>
+      `;
   }
 
   function renderModelPickerProviders(cleanProv) {
@@ -2379,7 +2706,7 @@
             if (acct.workspaceName) labelParts.push(acct.workspaceName);
             if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
             const pillText = labelParts.join(' · ');
-            const tip = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''}) · available once Codex Phase 5 lands`;
+            const tip = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''}) · ${acct.active ? 'new Codex sessions start on this account' : 'make it the active Codex account in Account & Usage to start sessions on it'}`;
             return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span></span>`;
           })
           .join('');
@@ -2406,7 +2733,7 @@
     }
 
     if (titleEl) {
-      titleEl.textContent = /*parity:model_picker_catalog*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      titleEl.textContent = /*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
     const sameProvAccts = getSignedInProviderAccounts(cleanProv);
     const curAcct = resolvePickerSelectedAccount(cleanProv, false, activeRow);
@@ -2474,35 +2801,29 @@
     const bodyEl = S.$('model-picker-body');
     const titleEl = S.$('model-popover-title');
     if (!bodyEl) return;
-    const cleanProv = S.liveProviderOf(provKey);
+    // Codex's picker is its own list (Codex plan Phase 5); the two other providers' pickers are as before.
+    const cleanProv = S.providerOfFeature(provKey, 'model_picker_catalog');
+    const isCodexPicker = /*parity:model_picker_catalog*/ cleanProv === 'codex';
     const viewProv = renderModelPickerProviders(cleanProv);
-    if (/*parity:provider_ui_label*/ viewProv === 'codex') {
+    // The ChatGPT tab looked at from a draft of another provider, where no Codex session can start now: the
+    // accounts, and why (a draft that can start one is a Codex draft, and gets Codex's own list below).
+    if (/*parity:provider_ui_label*/ viewProv === 'codex' && !isCodexPicker) {
       renderModelPickerAccounts(cleanProv, modelCfg);
       const recEl = S.$('model-picker-rec');
       if (recEl) {
         recEl.hidden = true;
         setPickerHtml(recEl, '');
       }
-      setPickerHtml(
-        bodyEl,
-        `
-        <div class="vs-model-codex-soon" role="status">
-          <div class="vs-model-codex-soon-head">
-            <span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span>
-            <span class="vs-model-codex-soon-title">ChatGPT (Codex)</span>
-            <span class="vs-model-item-tag tag-notice">Phase 5</span>
-          </div>
-          <p class="vs-model-codex-soon-desc">Starting and steering ChatGPT sessions lands next in Codex Phase 5. Your signed-in accounts and read-only Codex sessions are already active.</p>
-        </div>
-      `
-      );
+      setPickerHtml(bodyEl, renderCodexBlockedPanelHtml());
       return;
     }
     const catalog = latestModelVersionsOnly(getEffectiveModelCatalog(cleanProv));
     if (titleEl) {
       titleEl.textContent = isDraftOrHomeComposer()
         ? 'Account & Model'
-        : /*parity:model_picker_catalog*/ cleanProv === 'claude'
+        : isCodexPicker
+          ? 'Codex Model'
+          : /*parity:model_picker_catalog*/ /*codex:own*/ cleanProv === 'claude'
           ? 'Claude Code Model'
           : 'Model Selection';
     }
@@ -2526,7 +2847,7 @@
     const renderModelRowHtml = (m, isSecondary = false) => {
       const tagTxt = String(
         m.tagTitle ||
-          (/*parity:model_picker_catalog*/ cleanProv === 'antigravity'
+          (/*parity:model_picker_catalog*/ /*codex:as-claude*/ cleanProv === 'antigravity'
             ? m.id.includes('flash')
               ? 'Fast'
               : m.badge === 'Live' || m.badge === 'Recommended'
@@ -2619,6 +2940,20 @@
     `
     );
     lastPickerRenderMeta = { provKey: cleanProv, modelCfg };
+    if (isCodexPicker) {
+      // The account row and the recommendation card above the list are the other two providers' (which account, which
+      // of their models): a Codex session runs on its own Codex account, so neither is shown for it.
+      for (const id of ['model-picker-accounts', 'model-picker-rec']) {
+        const el = S.$(id);
+        if (el) {
+          el.hidden = true;
+          setPickerHtml(el, '');
+        }
+      }
+      // (A new Codex draft: the signed-in Codex accounts, the active one marked, as the tab of another draft shows.)
+      if (isNewDraft) renderModelPickerAccounts(cleanProv, modelCfg);
+      return;
+    }
     renderModelPickerRecommendation(cleanProv);
   }
 
@@ -2959,7 +3294,18 @@
   function renderModelPickerRecommendation(provKey = '') {
     const recEl = S.$('model-picker-rec');
     if (!recEl) return null;
-    if (/*parity:provider_ui_label*/ isDraftOrHomeComposer() && pickerPreviewProvider === 'codex') {
+    // No recommendation for Codex: the ChatGPT tab looked at, a Codex draft, or a Codex session's own picker (the
+    // recommender compares the other two providers' accounts and models only).
+    const recDraft = isDraftOrHomeComposer();
+    const recProv = recDraft
+      ? /*parity:provider_ui_label*/ pickerPreviewProvider === 'codex'
+        ? 'codex'
+        : S.newSessionProviderOfMode(S.prefs?.composerMode)
+      : S.providerOfFeature(((S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || {}).provider, 'provider_ui_label');
+    // (Home shows the kept draft: a Codex one's picker was drawn as Codex's.)
+    const homeCodexDraft =
+      recDraft && !(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode()) && /*parity:provider_ui_label*/ lastPickerRenderMeta?.provKey === 'codex';
+    if (/*parity:provider_ui_label*/ recProv === 'codex' || homeCodexDraft) {
       recEl.hidden = true;
       setPickerHtml(recEl, '');
       return null;
@@ -3021,10 +3367,8 @@
       const inNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
       const provKey = isNewDraft
         ? inNewView
-          ? /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
-            ? 'claude'
-            : 'antigravity'
-          : S.liveProviderOf(lastPickerRenderMeta?.provKey || 'antigravity')
+          ? S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity'
+          : S.sessionProviderOf(lastPickerRenderMeta?.provKey || 'antigravity')
         : activeRow?.provider || lastPickerRenderMeta?.provKey || 'antigravity';
       const modelCfg = getEffectiveSessionModelConfig(activeRow, provKey, isNewDraft);
       renderModelPickerPopover(provKey, modelCfg);
@@ -3103,11 +3447,11 @@
       S.closeComposerPlusMenu?.();
       S.haptic?.(8);
       const targetProv = String(provTabBtn.dataset.pickerProvider || '').trim();
-      if (/*parity:provider_ui_label*/ targetProv === 'codex') {
+      // ChatGPT (Codex plan Phase 5): the draft becomes a Codex one below, like the other two tabs, where a Codex
+      // session can start now. Where it cannot, the draft stays as it is and the tab shows the accounts and why.
+      if (/*parity:provider_ui_label*/ targetProv === 'codex' && !S.canStartProviderSession?.('codex')) {
         pickerPreviewProvider = 'codex';
-        const curProv = S.liveProviderOf(
-          /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity'
-        );
+        const curProv = S.sessionProviderOf(S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity');
         const curCfg = getEffectiveSessionModelConfig(null, curProv, true);
         renderModelPickerPopover(curProv, curCfg);
         if (modPop) {
@@ -3117,7 +3461,7 @@
         }
         return true;
       }
-      const cleanTarget = S.liveProviderOf(targetProv);
+      const cleanTarget = S.sessionProviderOf(targetProv);
       if (cleanTarget === S.REFUSED_PROVIDER) return true;
       pickerPreviewProvider = '';
       const isInNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
@@ -3132,8 +3476,7 @@
           S.syncSavedNewDraftModelOverride?.();
         }
         if (S.prefs) {
-          S.prefs.composerMode =
-            /*parity:open_session_and_draft*/ /*codex:none*/ cleanTarget === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.prefs.composerMode = S.newSessionModeOf(cleanTarget) || 'new-antigravity';
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
         }
@@ -3219,7 +3562,7 @@
         if (!(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode())) {
           S.enterNewSessionMode?.(prov, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
         } else if (S.prefs) {
-          S.prefs.composerMode = /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' ? 'new-claude' : 'new-antigravity';
+          S.prefs.composerMode = S.newSessionModeOf(prov) || 'new-antigravity';
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
         }
@@ -3529,7 +3872,7 @@
       if (r.status !== 'working' && !activeRun) continue;
       if (r.elsewhere && r.status !== 'working' && !activeRun) continue;
       if (/*parity:account_switch_busy_guard*/ r.provider === 'claude') claudeSet.add(sid);
-      else agySet.add(sid);
+      else if (/*parity:account_switch_busy_guard*/ /*codex:none*/ r.provider !== 'codex') agySet.add(sid);
     }
     for (const run of directRuns) {
       if (!run || run.done || run.finished || run.quotaLimitStopped) continue;
@@ -3539,7 +3882,7 @@
       const sid = String(run.id || run.sessionId || run.threadId || '').trim();
       if (!sid) continue;
       if (/*parity:account_switch_busy_guard*/ run.provider === 'claude') claudeSet.add(sid);
-      else agySet.add(sid);
+      else if (/*parity:account_switch_busy_guard*/ /*codex:none*/ run.provider !== 'codex') agySet.add(sid);
     }
     const pendingBind = S.pendingNewSessionBind;
     if (
@@ -3550,7 +3893,7 @@
       if (!bindDev || !effectiveDeviceId || bindDev === effectiveDeviceId) {
         const bindId = String(pendingBind.draftThreadId || pendingBind.draftId || '__pending_new__');
         if (/*parity:account_switch_busy_guard*/ pendingBind.provider === 'claude') claudeSet.add(bindId);
-        else agySet.add(bindId);
+        else if (/*parity:account_switch_busy_guard*/ /*codex:none*/ pendingBind.provider !== 'codex') agySet.add(bindId);
       }
     }
 
@@ -5008,7 +5351,7 @@
   }
 
   function markAccountSwitchOptimistic(provider, accountId) {
-    if (/*parity:model_picker_catalog*/ provider !== 'antigravity') return;
+    if (/*parity:model_picker_catalog*/ /*codex:none*/ provider !== 'antigravity') return;
     const provList = S.appState?.providers?.antigravity?.accounts;
     const prevActive = Array.isArray(provList) ? provList.find((x) => x && x.active) : null;
     if (prevActive && prevActive.id !== accountId) {
@@ -5024,7 +5367,7 @@
         if (item) item.active = item.id === prevActiveId;
       }
     }
-    if (/*parity:model_picker_catalog*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
+    if (/*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
       optimisticSwitchedAgyAcctId = '';
     }
     S.persistCache?.();
@@ -5613,6 +5956,7 @@
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
+    ingestLiveCodexCatalog,
     latestModelVersionsOnly,
     inspectAccountFailoverLimits,
     inspectHostBusySessions,
@@ -5647,6 +5991,7 @@
     lastPickerRecResult: { get: () => lastPickerRecResult, set: (v) => { lastPickerRecResult = v; }, enumerable: true, configurable: true },
     liveAntigravityCatalog: { get: () => liveAntigravityCatalog, set: (v) => { liveAntigravityCatalog = v; }, enumerable: true, configurable: true },
     liveClaudeCatalog: { get: () => liveClaudeCatalog, set: (v) => { liveClaudeCatalog = v; }, enumerable: true, configurable: true },
+    liveCodexCatalog: { get: () => liveCodexCatalog, set: (v) => { liveCodexCatalog = v; }, enumerable: true, configurable: true },
     modelPickerAdjustEffortOpen: { get: () => modelPickerAdjustEffortOpen, set: (v) => { modelPickerAdjustEffortOpen = v; }, enumerable: true, configurable: true }
   });
 

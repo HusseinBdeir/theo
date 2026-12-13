@@ -197,7 +197,8 @@ module.exports = {
         const popClosedAfterPick = document.getElementById('model-picker-popover')?.hidden === true;
         const pillAfterPick = document.getElementById('composer-model-label')?.textContent?.trim() || '';
 
-        // Re-open, switch to ChatGPT tab -> read-only Codex accounts + Phase 5 status card, zero model buttons, zero composerMode/command mutation
+        // Re-open, switch to ChatGPT tab -> read-only Codex accounts + the reason no Codex session can start here (this PC
+        // lists no Codex engine; check #124 covers a PC that does), zero model buttons, zero composerMode/command mutation
         document.getElementById('composer-model-btn')?.click();
         await new Promise((r) => setTimeout(r, 35));
         window.__theoLastQuarantinedCmd = null;
@@ -313,7 +314,7 @@ module.exports = {
       });
       assert.strictEqual(desk129.popClosedAfterPick, true);
       assert.strictEqual(desk129.pillAfterPick, 'Claude Sonnet 5.5 (Medium)');
-      assert.ok(desk129.codexCardText.includes('Phase 5') && desk129.codexCardText.includes('ChatGPT'), desk129.codexCardText);
+      assert.ok(desk129.codexCardText.includes('No connected PC runs Codex') && desk129.codexCardText.includes('ChatGPT'), desk129.codexCardText);
       assert.strictEqual(desk129.codexClickableAccts, 0, 'ChatGPT preview must not render clickable account switch pills');
       assert.strictEqual(desk129.codexReadonlyAccts.length, 1, `Expected 1 read-only ChatGPT account pill: ${JSON.stringify(desk129.codexReadonlyAccts)}`);
       assert.ok(desk129.codexReadonlyAccts[0].includes('WorkChatGPT'), desk129.codexReadonlyAccts[0]);

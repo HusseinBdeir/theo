@@ -416,7 +416,8 @@ module.exports = {
         return {
           passes: accountSteps.map((s) => [s, brief(step(s, 'codex'))]),
           refused: {
-            send: brief(api.door({ type: 'send', provider: 'codex', newSession: true, prompt: 'hi' })),
+            // A message to Codex passes since Codex Phase 5 (sendOpen below, #124); an edit of a sent one does not.
+            edit: brief(api.door({ type: 'editUserMessage', provider: 'codex', threadId: 'p118-x', messageId: 'm1', prompt: 'hi' })),
             newSession: brief(step('accountNewSession', 'codex')),
             claudeMode: brief(step('setClaudePermissionMode', 'codex')),
             ownType: brief(api.door({ type: 'accountSwitch', action: 'accountSwitch', provider: 'codex' })),
@@ -424,7 +425,8 @@ module.exports = {
             spelled: brief(step('accountSwitch', 'Codex')),
             unknown: brief(step('accountSwitch', 'gemini-cli'))
           },
-          refusalShape: api.door({ type: 'send', provider: 'codex', prompt: 'hi' }),
+          sendOpen: brief(api.door({ type: 'send', provider: 'codex', newSession: true, prompt: 'hi' })),
+          refusalShape: api.door({ type: 'editUserMessage', provider: 'codex', threadId: 'p118-x', messageId: 'm1', prompt: 'hi' }),
           // Archive is THEO's own filing of a Codex session, open since Codex Phase 4.
           archiveOpen: brief(step('archive', 'codex')),
           // A thread read is open to Codex since Phase 4; a subAction on it is no account step and changes nothing.
@@ -439,7 +441,7 @@ module.exports = {
       assert.deepStrictEqual(
         door118.refused,
         {
-          send: 'provider-not-live',
+          edit: 'provider-not-live',
           newSession: 'provider-not-live',
           claudeMode: 'provider-not-live',
           ownType: 'provider-not-live',
@@ -447,10 +449,11 @@ module.exports = {
           spelled: 'provider-unknown',
           unknown: 'provider-unknown'
         },
-        `#118 a Codex send, a new session on a Codex account and any other step stay refused: ${JSON.stringify(door118.refused)}`
+        `#118 an edit of a sent Codex message, a new session on a Codex account and any other step stay refused: ${JSON.stringify(door118.refused)}`
       );
+      assert.strictEqual(door118.sendOpen, null, '#118 a message to Codex passes the door (Codex Phase 5)');
       assert.deepStrictEqual(
-        [door118.refusalShape.ok, door118.refusalShape.noRetry, door118.refusalShape.provider, /Codex is not set up in THEO yet/.test(door118.refusalShape.error)],
+        [door118.refusalShape.ok, door118.refusalShape.noRetry, door118.refusalShape.provider, /not available for Codex sessions yet/.test(door118.refusalShape.error)],
         [false, true, 'codex', true],
         `#118 the refusal keeps its do-not-retry shape: ${JSON.stringify(door118.refusalShape)}`
       );
@@ -470,7 +473,7 @@ module.exports = {
       // And through the app's real send point: the refused ones reach no PC, the account step does.
       const real118 = await evalJs(`(async () => {
         const d = window.__theoTestWs.dispatchRemoteCommand;
-        const send = await d({ type: 'send', provider: 'codex', newSession: true, prompt: 'hello 118' });
+        const send = await d({ type: 'editUserMessage', provider: 'codex', threadId: 'p118-x', messageId: 'm1', prompt: 'hello 118' });
         const newSession = await d({ type: 'sessionAction', action: 'accountNewSession', subAction: 'accountNewSession', provider: 'codex', accountId: ${JSON.stringify(CODEX_A)} });
         const refresh = await d({ type: 'sessionAction', action: 'accountRefresh', subAction: 'accountRefresh', provider: 'codex', accountId: ${JSON.stringify(CODEX_A)} });
         return { send: send && send.blocked, newSession: newSession && newSession.blocked, refresh: Boolean(refresh && refresh.ok) };

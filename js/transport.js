@@ -1477,7 +1477,8 @@
     if ((key !== 'approvals' && key !== 'workspaces') || !Array.isArray(value)) return value;
     // The approval door: a request of a provider this app does not run is left out with its session's row, so no
     // card is drawn for it and no answer can be sent for it as an Antigravity one.
-    const kept = key === 'approvals' ? value.filter((item) => S.keepsProviderRecord(item)) : value;
+    // Requests pass their own door (what Codex asks before it acts, since Codex Phase 5).
+    const kept = key === 'approvals' ? value.filter((item) => S.keepsProviderRecord(item, 'headless_approvals')) : value;
     return kept.map((item) => ({
       ...item,
       deviceId: item.deviceId || devId,
@@ -1879,6 +1880,8 @@
     let chosenTopSessions = Array.isArray(primarySnap?.topSessions) ? primarySnap.topSessions : [];
     let bestModelCatalog = primarySnap?.antigravityModelCatalog || null;
     let bestClaudeCatalog = primarySnap?.claudeModelCatalog || null;
+    // Codex's model list, from whichever PC runs Codex (Codex plan Phase 5).
+    let bestCodexCatalog = primarySnap?.codexModelCatalog || null;
     let bestClaudeMode = S.extractClaudeModeFields(
       primarySnap?.claudePermissionMode || primarySnap?.connection?.claudePermissionMode
     );
@@ -2060,6 +2063,13 @@
       ) {
         bestClaudeCatalog = snap.claudeModelCatalog;
       }
+      if (
+        snap?.codexModelCatalog &&
+        Array.isArray(snap.codexModelCatalog.models) &&
+        (!bestCodexCatalog || Number(snap.codexModelCatalog.updatedAt || 0) >= Number(bestCodexCatalog.updatedAt || 0))
+      ) {
+        bestCodexCatalog = snap.codexModelCatalog;
+      }
 
       const snapAt = Number(snap?.generatedAt || Date.now());
       for (const snapRow of snap.rows || []) {
@@ -2147,7 +2157,7 @@
       }
 
       for (const a of snap.approvals || []) {
-        if (!a || !S.keepsProviderRecord(a)) continue;
+        if (!a || !S.keepsProviderRecord(a, 'headless_approvals')) continue;
         const aKey = String(a.id || a.approvalId || `${devId}:${a.sessionId || ''}`);
         if (aKey && !appMap.has(aKey)) {
           appMap.set(aKey, { ...a });
@@ -2195,6 +2205,7 @@
       S.ingestLiveClaudeCatalog(bestClaudeCatalog);
       S.syncDefaultModelPrefsIfAuto('claude');
     }
+    if (bestCodexCatalog) S.ingestLiveCodexCatalog(bestCodexCatalog);
 
     // A host's own copy of the tiers never stands for the fleet's: the pick below decides them (no host sends the
     // fleet fields, and one that did is not believed).
@@ -2281,6 +2292,7 @@
       topSessions: (chosenTopSessions.length ? chosenTopSessions : S.appState?.topSessions || []).filter((r) => S.keepsProviderRecord(r, 'programmatic_direct_listed')),
       antigravityModelCatalog: bestModelCatalog || S.appState?.antigravityModelCatalog || null,
       claudeModelCatalog: bestClaudeCatalog || S.appState?.claudeModelCatalog || null,
+      codexModelCatalog: bestCodexCatalog || S.appState?.codexModelCatalog || null,
       claudePermissionMode: { ...S.claudeModeState },
       pendingAccountLogin: activePendingLogin || null,
       releaseQueue: mergedReleaseQueue,
@@ -2446,7 +2458,8 @@
   }
 
   function rowlessThreadDeviceId(tid) {
-    const known = String(lastRowDeviceIdById.get(tid) || S.threadsCache?.[tid]?.deviceId || '').trim();
+    // (A session this page started on a PC of its own, with no row from it yet: that PC.)
+    const known = String(lastRowDeviceIdById.get(tid) || S.threadsCache?.[tid]?.deviceId || S.sessionStartDeviceOf(tid) || '').trim();
     if (known) return known;
     // Nothing names the PC: only a fleet of one online PC can answer for certain.
     const onlineHosts = Array.from(fleetDevicesMap.values()).filter(
@@ -2491,6 +2504,7 @@
       S.ingestLiveClaudeCatalog(st.claudeModelCatalog);
       S.syncDefaultModelPrefsIfAuto('claude');
     }
+    if (st.codexModelCatalog) S.ingestLiveCodexCatalog(st.codexModelCatalog);
     const directMode = st.claudePermissionMode || st.connection?.claudePermissionMode;
     if (directMode) {
       S.ingestClaudePermissionModeDoc(directMode, { fromHostSnapshot: true });
@@ -2842,8 +2856,11 @@
     if (!delta || typeof delta !== 'object') return;
     // The stream door: a frame of a provider this app does not run (a newer PC's run, passed on by the relay or by
     // this PC) adds no row and opens no chat.
-    if (!S.isDoorProvider(delta.provider)) return;
-    const prov = S.liveProviderOf(delta.provider);
+    // A Codex run's frames pass since Codex Phase 5 (the live stream of a session THEO started).
+    if (!S.isDoorProvider(delta.provider, 'live_steps_and_focus')) return;
+    const prov = S.providerOfFeature(delta.provider, 'live_steps_and_focus');
+    // A frame comes only from the PC that runs the session: a Codex session with a live run takes messages.
+    const runIsCodex = /*parity:live_steps_and_focus*/ prov === 'codex';
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
 
@@ -2936,6 +2953,7 @@
           status: heldForAnswer ? 'waiting' : 'working',
           statusLabel: heldForAnswer ? 'Needs your answer' : 'Streaming Live',
           dot: heldForAnswer ? 'waiting' : 'running',
+          ...(runIsCodex ? { readOnly: false } : {}),
           at: Date.now()
         };
         S.appState.rows.unshift(row);
@@ -2944,6 +2962,10 @@
       } else if (row) {
         const prevWorking = row.status === 'working' || row.dot === 'running';
         const prevStatus = row.status;
+        if (runIsCodex && row.readOnly !== false) {
+          row.readOnly = false;
+          streamStatusChanged = true;
+        }
         row.at = Date.now();
         S.noteRowOverride(row.id, { lastWorkedAt: row.at });
         if (delta.deviceId) row.deviceId = delta.deviceId;
@@ -2994,6 +3016,7 @@
         id: tid,
         provider: prov,
         title: String(delta.title || 'Live Session').slice(0, STAND_IN_TITLE_MAX),
+        ...(runIsCodex ? { readOnly: false } : {}),
         messages: []
       };
     }
@@ -4888,7 +4911,8 @@
     const requestedAt = Date.now();
     S.setBoundedMap(lastThreadDetailFetchAtById, threadId, requestedAt);
     const matchedRow = (S.appState?.rows || []).find((r) => r && r.id === threadId);
-    const rowDeviceId = String(opts?.deviceId || matchedRow?.deviceId || '').trim();
+    // (A session this page started on a PC of its own, with no row from that PC yet, is read from that PC.)
+    const rowDeviceId = String(opts?.deviceId || matchedRow?.deviceId || S.sessionStartDeviceOf(threadId) || '').trim();
     const isRemoteDeviceSession = Boolean(
       rowDeviceId && localWsDevice?.id && rowDeviceId !== localWsDevice.id
     );
@@ -6382,14 +6406,26 @@
       S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
         ? String(S.prefs.composerTargetDevice).trim()
         : '';
+    // A session this page started on a PC of its own choosing (a Codex session on the PC that runs Codex), whose
+    // row has not arrived yet: its commands go to that PC, not to the linked one.
+    const startedHereDev = targetThreadId && !cmdObj?.newSession ? String(S.sessionStartDeviceOf?.(targetThreadId) || '') : '';
+    // The PC a new session goes to when the owner chose none: for a provider only some PCs run (Codex), a connected
+    // PC that runs it, named by its id: the linked one when it does (models.js stateStartDeviceFor).
+    const newSessionStartDevice = () => {
+      const prov = S.sessionProviderOf?.(cmdObj?.provider);
+      if (!prov || prov === S.REFUSED_PROVIDER || (S.LIVE_PROVIDERS || []).includes(prov)) return '';
+      return String(S.stateStartDeviceFor?.(S.appState, prov, '')?.deviceId || '');
+    };
     const resolvedTargetDevice =
       cmdObj?.targetDeviceId !== undefined
         ? String(cmdObj.targetDeviceId || '').trim()
         : matchedRow?.deviceId
           ? String(matchedRow.deviceId).trim()
-          : cmdObj?.newSession
-            ? composerPrefDev || activeFilterDev
-            : activeFilterDev;
+          : startedHereDev
+            ? startedHereDev
+            : cmdObj?.newSession
+              ? composerPrefDev || activeFilterDev || newSessionStartDevice()
+              : activeFilterDev;
     const resolvedWorkspace =
       cmdObj?.workspace !== undefined
         ? String(cmdObj.workspace || '').trim()

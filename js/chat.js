@@ -519,7 +519,8 @@
           a.sessionId === sid &&
           a.kind !== 'waiting_session' &&
           approvalRequestId(a) &&
-          /*parity:answer_names_its_request*/ a.provider === 'claude'
+          // A Codex request holds its session's other cards back the same way.
+          (/*parity:answer_names_its_request*/ a.provider === 'claude' || /*parity:answer_names_its_request*/ a.provider === 'codex')
       ) || null
     );
   }
@@ -530,7 +531,10 @@
   function answerWireApprovalId(provider, sessionId, approvalId) {
     const sid = String(sessionId || '').trim();
     const id = String(approvalId || '').trim() || sid;
-    if (/*parity:answer_names_its_request*/ provider === 'claude' && sid && id === sid) return `question-${sid}-reply`;
+    // A Codex card that names no request goes out the same way: Codex answers only a request it holds, by its id.
+    if ((/*parity:answer_names_its_request*/ provider === 'claude' || /*parity:answer_names_its_request*/ provider === 'codex') && sid && id === sid) {
+      return `question-${sid}-reply`;
+    }
     return id;
   }
 
@@ -1193,6 +1197,9 @@
                 ...(q.answerOnPc ? { answerOnPc: true } : {})
               }
             : {}),
+          // A request answered with one of its choices only (a Codex command, file change or access request): no
+          // box for typed words.
+          ...(q.choicesOnly ? { choicesOnly: true } : {}),
           writeInPlaceholder: String(q.writeInPlaceholder || '').trim(),
           isMultiSelect: Boolean(explicitMulti),
           stepIndex:
@@ -1405,7 +1412,8 @@
   function renderInteractiveQuestionCardHtml(opts = {}) {
     const cardKey = String(opts.cardKey || `qcard-${opts.sessionId || 'sess'}`);
     const sessionId = String(opts.sessionId || '').trim();
-    const provider = S.liveProviderOf(opts.provider);
+    // A card is drawn for any provider whose requests THEO answers (Codex's since Codex Phase 5).
+    const provider = S.providerOfFeature(opts.provider, 'headless_approvals');
     const approvalId = String(opts.approvalId || sessionId || '').trim();
     const turnId = String(opts.turnId || '').trim();
     const stepIndex = opts.stepIndex ?? null;
@@ -1592,7 +1600,7 @@
             ${totpEntryHtml}
             ${optionsList.length > 0 ? `<div class="vs-q-options-list">${optionsHtml}</div>` : ''}
             ${
-              q.isDialog || isTotpQ
+              q.isDialog || q.choicesOnly || isTotpQ
                 ? ''
                 : `<div class="vs-q-writein-wrap">
               <input
@@ -3076,7 +3084,7 @@
 
     // Typing an answer of your own is the list's last row, so it reads as one more choice, not a second form.
     const writeInHtml =
-      anyDialog || isCurTotpQ || anyAnswerOnPc
+      anyDialog || isCurTotpQ || anyAnswerOnPc || curQ?.choicesOnly
         ? ''
         : `<label class="q-dock-other-row${writeVal.trim() ? ' has-text' : ''}" data-q-idx="${stepIdx}">
             <span class="q-dock-mark is-pen" aria-hidden="true"></span>
@@ -4036,7 +4044,7 @@
     const cleanTid = S.cleanTargetThreadId(sessionId);
     const text = String(promptText || '').trim();
     if (!cleanTid || !text) return false;
-    const provider = S.liveProviderOf(provKey);
+    const provider = S.sessionProviderOf(provKey);
     const activeRow = (S.appState?.rows || []).find((r) => r && r.id === cleanTid) || null;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, false);
     const prevRowSnap = activeRow
@@ -4107,7 +4115,7 @@
   }
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
-    const cleanProv = S.liveProviderOf(provKey);
+    const cleanProv = S.sessionProviderOf(provKey);
     if (!grpObj) {
       return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}"></div>`;
     }
@@ -4607,7 +4615,7 @@
     const tid = meta.tid || '';
     const isNew = Boolean(meta.isNewDraft);
     const isHome = Boolean(meta.isHomeSelected);
-    const provKey = S.liveProviderOf(meta.provKey);
+    const provKey = S.providerOfFeature(meta.provKey, 'provider_ui_label');
     const iconHtml = isHome
       ? S.UI_ICONS.home
       : S.PROVIDER_ICONS[provKey] || '';
@@ -5186,37 +5194,48 @@
     return openSessionToSide(peerId, { leftThreadId: curToken });
   }
 
-  // True for a session of a provider THEO lists read-only (Codex since Codex Phase 4: listed, opened, searched, never
-  // sent to): its row's provider, else its saved history's.
+  // True for a session THEO only reads: a Codex session its PC cannot send to (one started in Codex's own folder, one
+  // on an account that left, or any Codex session of a PC that does not run Codex yet). Since Codex Phase 5 the PC
+  // says which: its row, else the history this page holds of it (a search hit opens one with no row), carries
+  // `readOnly: false` when THEO can send to it (models.js isReadOnlySessionRecord); with no word from a PC (the view
+  // pinned to a session not loaded yet) a Codex session is read-only.
+  function readOnlyRecordOf(id) {
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id) || null;
+    if (row) return row;
+    const detail = S.threadsCache?.[id] || S.historicalThreadWindowById?.get?.(id) || null;
+    if (detail && detail.provider) return detail;
+    return S.pinnedNavThreadId === id && S.pinnedNavProvider ? { provider: S.pinnedNavProvider } : null;
+  }
   function isReadOnlySession(sessionId) {
     const id = String(sessionId || '').trim();
     if (!id || id === '__new__' || id === '__home__') return false;
-    const row = (S.appState?.rows || []).find((r) => r && r.id === id) || null;
-    // Its row, else any history of it this page holds (a search hit opens one with no row), else the view pinned to it.
-    const prov =
-      (row && row.provider) ||
-      S.threadsCache?.[id]?.provider ||
-      S.historicalThreadWindowById?.get?.(id)?.provider ||
-      (S.pinnedNavThreadId === id ? S.pinnedNavProvider : '') ||
-      '';
-    return S.isReadOnlyProvider(S.providerOfFeature(prov, 'open_session_and_draft'));
+    return S.isReadOnlySessionRecord(readOnlyRecordOf(id));
   }
   S.isReadOnlySession = isReadOnlySession;
   // The command door's second half: a command that acts through the engine (no read-only feature, js/models.js
   // commandFeatureKey) on a session listed read-only is refused whatever provider it names, so a reply typed for a Codex
   // session can never go out as an Antigravity or Claude send (red-team 2026-12-12). Same answer as the PC's.
   function readOnlySessionCommandRefusal(cmdObj) {
-    if (!cmdObj || typeof cmdObj !== 'object' || S.commandFeatureKey(cmdObj)) return null;
+    if (!cmdObj || typeof cmdObj !== 'object') return null;
+    // A read or THEO's own filing passes; a command through the engine (with a row of its own since Codex Phase 5, or
+    // none) does not.
+    const key = S.commandFeatureKey(cmdObj);
+    if (key && !S.isEngineCommandKey(key)) return null;
     const ids = [cmdObj.threadId, cmdObj.id, cmdObj.sessionId, cmdObj.approvalId, ...(Array.isArray(cmdObj.ids) ? cmdObj.ids.slice(0, 200) : [])];
     const hit = ids.map((x) => String(x || '').trim()).find((x) => x && isReadOnlySession(x));
     if (!hit) return null;
     return { ok: false, noRetry: true, blocked: 'provider-not-live', provider: 'codex', error: readOnlySessionNote(hit) };
   }
   S.readOnlySessionCommandRefusal = readOnlySessionCommandRefusal;
+  // Why a session is read-only: its PC's own words when it sent them with the history (`readOnlyReason`), else the
+  // general case.
   function readOnlySessionNote(sessionIdOrProv) {
     const row = (S.appState?.rows || []).find((r) => r && r.id === sessionIdOrProv) || null;
-    const label = S.providerLabel((row && row.provider) || S.threadsCache?.[sessionIdOrProv]?.provider || sessionIdOrProv) || 'This';
-    return `${label} sessions are read-only in THEO for now: their history is here, replies come later.`;
+    const detail = S.threadsCache?.[sessionIdOrProv] || S.historicalThreadWindowById?.get?.(sessionIdOrProv) || null;
+    const reason = String((detail && detail.readOnlyReason) || '').replace(/\s+/g, ' ').trim();
+    if (reason) return reason.slice(0, 300);
+    const label = S.providerLabel((row && row.provider) || (detail && detail.provider) || sessionIdOrProv) || 'This';
+    return `${label} session, read-only here: THEO sends only to ${label} sessions it started itself, on a PC that runs ${label}.`;
   }
   // The message box of a read-only session gives way to one line that says so (the form keeps its place), and a
   // button that carries the session on in Claude Code (continueReadOnlyInClaude).
@@ -5232,7 +5251,7 @@
       const continueHtml = tid
         ? `<button type="button" class="composer-readonly-continue" data-readonly-continue="${S.esc(tid)}"><span class="prov-glyph">${S.PROVIDER_ICONS.claude || ''}</span><span>Continue in Claude Code</span></button>`
         : '';
-      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(readOnlySessionNote(meta.viewProv))}</span>${continueHtml}`;
+      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(readOnlySessionNote(tid || meta.viewProv))}</span>${continueHtml}`;
       if (note.dataset.renderSig !== html) {
         note.dataset.renderSig = html;
         S.domPatch.setHtml(note, html);
@@ -5295,7 +5314,8 @@
     const clean = String(targetToken || '').trim();
     const isNewDraft = clean === '__new__';
     const effMode = isNewDraft ? (fallbackNewMode || S.prefs.composerMode || 'new-antigravity') : 'reply';
-    const newProv = /*parity:provider_filter*/ /*codex:none*/ effMode === 'new-claude' ? 'claude' : 'antigravity';
+    // The provider a new-session mode starts ('new-codex' since Codex Phase 5); any other mode drafts for Antigravity.
+    const newProv = S.newSessionProviderOfMode(effMode) || 'antigravity';
     const isHomeSelected = !isNewDraft && (!clean || clean === '__home__');
     const historicalWindow = !isNewDraft && !isHomeSelected ? S.historicalThreadWindowById?.get?.(clean) || null : null;
     const liveDetail = isNewDraft || isHomeSelected || historicalWindow ? null : S.threadsCache[clean] || null;
@@ -5351,13 +5371,18 @@
     const homeDraftProv = isHomeSelected ? sharedNewDraftProvider() : '';
     const provKey = isNewDraft
       ? newProv
-      : homeDraftProv || /*parity:composer_mode_pill*/ S.liveProviderOf((threadDetail?.provider || activeRow?.provider));
+      : homeDraftProv || S.sessionProviderOf(threadDetail?.provider || activeRow?.provider);
     // The provider the view shows (a Codex session as Codex since Codex Phase 4), and whether its box is shut: a
     // provider listed read-only has its history shown and nothing sent (isReadOnlySession).
     const viewProv = isNewDraft
       ? newProv
       : S.providerOfFeature(threadDetail?.provider || activeRow?.provider, 'provider_ui_label');
-    const readOnly = Boolean(!isNewDraft && !isHomeSelected && activeRow && S.isReadOnlyProvider(viewProv));
+    const readOnly = Boolean(
+      !isNewDraft &&
+        !isHomeSelected &&
+        activeRow &&
+        S.isReadOnlySessionRecord(matchedRow || (threadDetail && threadDetail.provider ? threadDetail : null) || activeRow)
+    );
     const isEffectiveDraftModel = Boolean(isNewDraft || isHomeSelected || !activeRow?.id);
     const rawCtx = threadDetail?.contextWindow || {};
     const effectiveRowForModel =
@@ -5871,7 +5896,7 @@
       const items = [];
       const turnKey = turnCardOpen && turnCardApproval ? String(turnCardApproval.approvalId || turnCardApproval.id || '') : '';
       sessionApprovals.forEach((a, idx) => {
-        const aProv = S.liveProviderOf(a.provider);
+        const aProv = S.providerOfFeature(a.provider, 'headless_approvals');
         const baseKey = `appr:${paneTid || ''}:${a.approvalId || a.id || idx}`;
         const isQ = isQuestionLikeApproval(a);
         if (isQ) {
@@ -9210,8 +9235,9 @@
   function sanitizeSavedDraftModelOverride(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const rawProv = String(raw.provider || '').trim();
-    if (rawProv !== 'claude' && rawProv !== 'antigravity') return null;
-    const prov = S.liveProviderOf(rawProv);
+    // A draft's saved model is kept for a provider a new session can be started for (Codex since Codex Phase 5).
+    if (!S.SESSION_PROVIDERS.includes(rawProv)) return null;
+    const prov = rawProv;
     const rawModId = String(raw.modelId || '').trim();
     const modelId = rawModId && /^[A-Za-z0-9._[\]-]{1,80}$/.test(rawModId) ? rawModId : '';
     const rawCustom = String(raw.customModel || '').trim();
@@ -9390,7 +9416,8 @@
     );
     if (!hasText) return '';
     const prov = S.prefs?.newDraftTabProv;
-    return /*parity:open_session_and_draft*/ /*codex:none*/ prov === 'claude' || prov === 'antigravity' ? prov : '';
+    // Any provider a new session starts for (Codex since Phase 5): a Codex draft left on Home is still Codex's.
+    return S.SESSION_PROVIDERS.includes(prov) ? prov : '';
   }
 
   function getSavedNewDraftLinkMeta() {
@@ -9427,7 +9454,7 @@
       );
       if (!prevHadText) {
         newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
-        if (/*parity:open_session_and_draft*/ /*codex:none*/ S.prefs.newDraftTabProv !== 'antigravity') {
+        if (/*parity:open_session_and_draft*/ /*codex:as-claude*/ S.prefs.newDraftTabProv !== 'antigravity') {
           S.prefs.newDraftTabProv = 'antigravity';
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         }
@@ -9536,7 +9563,7 @@
     if (!inp) return;
     const entry = readComposerDraftEntry(key);
     if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.() && !S.newDraftModelOverride && entry?.modelOverride) {
-      const curProv = /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+      const curProv = S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity';
       if (entry.modelOverride.provider === curProv) {
         S.newDraftModelOverride = { ...entry.modelOverride };
         const compModelEl = S.$('composer-model-label');
@@ -9866,6 +9893,7 @@
     { id: '/recommend', label: '/recommend', desc: 'Recommend best account, model & effort across signed-in pools', kind: 'action', act: 'recommend', baseWeight: 79 },
     { id: '/new-agy', label: '/new-agy', desc: 'Start a fresh Google Antigravity session tab', kind: 'action', act: 'new-agy', baseWeight: 76 },
     { id: '/new-claude', label: '/new-claude', desc: 'Start a fresh Claude Code session tab', kind: 'action', act: 'new-claude', baseWeight: 74 },
+    { id: '/new-codex', label: '/new-codex', desc: 'Start a fresh Codex session tab', kind: 'action', act: 'new-codex', baseWeight: 73.8 },
     { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
     { id: '/opus-propagate', label: '/opus-propagate', desc: 'Route 5-vertical propagation to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-propagate', baseWeight: 73.4 },
     { id: '/opus-prose', label: '/opus-prose', desc: 'Route EN | عربي | FR or docs to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-prose', baseWeight: 73.3 },
@@ -10257,8 +10285,8 @@
         await triggerActiveSessionCompact();
       } else if (item.act === 'recommend') {
         openComposerRecommendCard({ source: 'slash' });
-      } else if (item.act === 'new-agy' || item.act === 'new-claude') {
-        const nextProv = /*parity:open_session_and_draft*/ /*codex:none*/ item.act === 'new-claude' ? 'claude' : 'antigravity';
+      } else if (item.act === 'new-agy' || item.act === 'new-claude' || item.act === 'new-codex') {
+        const nextProv = S.newSessionProviderOfMode(item.act) || 'antigravity';
         S.activeOpusRouteWorkload = '';
         if (S.isNewSessionMode?.()) {
           S.enterNewSessionMode(nextProv);
@@ -10557,7 +10585,7 @@
     const draft = getQuestionDraft(cardKey);
     const questions = Array.isArray(meta.questions) ? meta.questions : [];
     const sessId = String(meta.sessionId || S.prefs.selectedThreadId || '').trim();
-    const provider = S.liveProviderOf(meta.provider);
+    const provider = S.providerOfFeature(meta.provider, 'headless_approvals');
     // A Claude Code dialog takes one of its own choices; it is never skipped or answered in words from here.
     const isDialogCard = isDialogQuestionList(questions);
     if (isDialogCard && (skipped || isAnswerOnPcQuestionList(questions))) {
@@ -12721,8 +12749,27 @@
     }
   }
 
+  // The provider the message box is on: a new-session draft's, Home's kept draft's, else the open session's.
+  function composerContextProvider() {
+    if (S.isNewSessionMode?.()) return S.newSessionProviderOfMode(S.prefs.composerMode) || '';
+    const sel = String(S.prefs.selectedThreadId || '').trim();
+    if (!sel || sel === '__home__' || sel === '__new__') return sharedNewDraftProvider();
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sel) || null;
+    return S.providerOfFeature(row?.provider || S.threadsCache?.[sel]?.provider, 'provider_ui_label');
+  }
+  // The recommender compares the Gemini and Claude accounts and models (the model_recommendation row is not built
+  // for Codex): in a Codex draft or session it offers nothing, so no card or strip can turn the draft into another
+  // provider's or score it as an Antigravity one.
+  function isCodexComposerContext() {
+    return /*parity:model_recommendation*/ composerContextProvider() === 'codex';
+  }
+
   function openComposerRecommendCard({ source = 'button', fromMetaPrompt = false } = {}) {
     if (S.isPinLocked?.()) return false;
+    if (isCodexComposerContext()) {
+      S.showToast?.('Recommendations compare Gemini and Claude models. This is a Codex session: pick its model in the ChatGPT tab.');
+      return false;
+    }
     activeRecommendCardState = {
       open: true,
       boundKey: currentComposerDraftKey(),
@@ -12762,7 +12809,7 @@
       S.renderModelPickerRecommendation();
     }
 
-    if (S.isPinLocked?.()) {
+    if (S.isPinLocked?.() || isCodexComposerContext()) {
       hideComposerRecommendCard();
       if (stripEl && !stripEl.hidden) stripEl.hidden = true;
       if (stripEl && lastRenderedMismatchSig !== '') {
@@ -13914,7 +13961,7 @@
     }
     if (!tokens.length) return null;
     let leadProv = '';
-    if (/*parity:model_picker_catalog*/ tokens[0] === 'antigravity' || tokens[0] === 'claude') {
+    if (/*parity:model_picker_catalog*/ /*codex:none*/ tokens[0] === 'antigravity' || tokens[0] === 'claude') {
       leadProv = tokens.shift();
     }
     const core = tokens.join(' ');
@@ -13946,7 +13993,7 @@
     if (!spec || (leadProv && leadProv !== spec.provider)) return null;
     const effLabel =
       spec.effort === 'xhigh'
-        ? /*parity:model_picker_catalog*/ spec.provider === 'claude'
+        ? /*parity:model_picker_catalog*/ /*codex:none*/ spec.provider === 'claude'
           ? 'Extra High'
           : 'XHigh'
         : spec.effort === 'medium'
@@ -15310,7 +15357,7 @@
     const familyTitle = shortTitle ? shortTitle(rootRow?.title || title) : '';
     const sourceTitle = (shortTitle ? shortTitle(title, { peel: false, max: 120 }) : '') || title;
     const prompt = buildGroupingPrompt({ ...entry.session, sourceTitle, sourceId: entry.sourceId, familyTitle });
-    const srcProv = S.liveProviderOf((srcRow?.provider || entry.provider));
+    const srcProv = S.sessionProviderOf(srcRow?.provider || entry.provider);
     let targetModel = entry.session.model ? resolveGroupingModelTarget(groupingModelShown(entry.session.model)) : null;
     if (
       targetModel &&
@@ -15325,8 +15372,17 @@
     }
     const prov = targetModel ? targetModel.provider : srcProv;
     const route = groupingRouteForRow(srcRow);
+    // A provider that cannot start a session now (Codex with no PC for it) is refused here, before the kept
+    // new-session draft loses the model picked for it.
+    if (!S.LIVE_PROVIDERS.includes(prov) && S.canStartProviderSession && !S.canStartProviderSession(prov)) {
+      S.showToast?.(S.codexStartBlockedNote?.() || 'No PC can start that session right now.');
+      return false;
+    }
     clearSavedNewDraftModelOverride();
     S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
+    // The view did not open (a Codex session with no PC to start it now: said in a toast): nothing is filled in,
+    // or the ideas would land in the open session's own reply box and go to it.
+    if (!S.isNewSessionMode?.() || S.newSessionProviderOfMode(S.prefs.composerMode) !== prov) return false;
     if (targetModel && typeof S.setSessionModelConfig === 'function') {
       S.setSessionModelConfig({
         provider: prov,
@@ -16019,6 +16075,13 @@
     const tid = String(explicitId || S.prefs.selectedThreadId || '').trim();
     if (!tid) return;
     const isDraftNew = tid.startsWith('draft-new-');
+    // A session THEO cannot send to (a Codex turn running in a terminal) is not stopped from here: said in words,
+    // before the row is drawn as stopped.
+    const stopRefused = isDraftNew ? null : readOnlySessionCommandRefusal({ type: 'sessionAction', action: 'interrupt', subAction: 'interrupt', id: tid, threadId: tid });
+    if (stopRefused) {
+      S.showToast?.(`Not stopped. ${stopRefused.error}`);
+      return;
+    }
     const boundTargetDev =
       isDraftNew && S.pendingNewSessionBind && S.pendingNewSessionBind.draftThreadId === tid
         ? S.pendingNewSessionBind.targetDeviceId || ''
@@ -16035,7 +16098,8 @@
     }
     const msgs = coalesceThreadMessages(detail?.messages || []);
     const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-    const provider = S.liveProviderOf((detail?.provider || row?.provider));
+    // Stop goes to the session's own provider (a Codex turn is stopped through Codex since Codex Phase 5).
+    const provider = S.providerOfFeature(detail?.provider || row?.provider, 'user_stop_recorded');
 
     // A session paused on a usage limit: the Stop ends its wait on the PC, so THEO never resumes it (the pill goes
     // now; applyStoppedSessionOverrides keeps that wait hidden while a peer's copy catches up). Read before the stop
@@ -16082,7 +16146,7 @@
       id: isDraftNew ? '' : tid,
       threadId: isDraftNew ? '' : tid,
       draftThreadId: isDraftNew ? tid : undefined,
-      targetDeviceId: boundTargetDev || row?.deviceId || undefined,
+      targetDeviceId: boundTargetDev || row?.deviceId || S.sessionStartDeviceOf(tid) || undefined,
       provider
     }).catch(() => null);
     // A paused session's Stop says what it did: only a PC that got it ends the wait now. One that has not picked it
@@ -16390,8 +16454,7 @@
 
     const activeRowPre = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null;
     const isNewPre = Boolean(
-      S.prefs.composerMode === 'new-antigravity' ||
-        S.prefs.composerMode === 'new-claude' ||
+      S.isNewSessionComposerMode(S.prefs.composerMode) ||
         !S.prefs.selectedThreadId ||
         S.prefs.selectedThreadId === '__new__' ||
         S.prefs.selectedThreadId === '__home__'
@@ -16435,6 +16498,15 @@
       }
     }
 
+    // A new session for a provider that starts only where a PC runs it (Codex): with none that can start it now (the
+    // PC went away, another PC was chosen, the account signed out) nothing is sent, as that provider or any other; the
+    // text stays in the box.
+    const newProvPre = S.newSessionProviderOfMode(S.prefs.composerMode);
+    if (newProvPre && !S.LIVE_PROVIDERS.includes(newProvPre) && S.canStartProviderSession && !S.canStartProviderSession(newProvPre)) {
+      S.showToast?.(`${S.codexStartBlockedNote?.() || 'No PC can start this session right now.'} Your draft is kept.`);
+      return;
+    }
+
     hideComposerRecommendCard();
 
     const repoRefs = composerAttachments.filter((a) => a.kind === 'repo');
@@ -16474,15 +16546,21 @@
       const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
       if (
         homeDraftProv &&
-        (/*parity:open_session_and_draft*/ /*codex:none*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
+        (/*parity:open_session_and_draft*/ /*codex:as-claude*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
       ) {
         S.enterNewSessionMode?.(homeDraftProv);
-        S.showToast?.('This draft is a new session of its own: check it here, then send.');
+        // A provider that cannot start a session right now (Codex with no PC that runs it) says so itself and opens
+        // no view: the text stays in the box, unsent.
+        if (S.isNewSessionMode?.() && S.newSessionProviderOfMode(S.prefs.composerMode) === homeDraftProv) {
+          S.showToast?.('This draft is a new session of its own: check it here, then send.');
+        }
         return;
       }
     }
 
     const sentAttachments = [...composerAttachments];
+    // The PC a new session of this send starts on, when one is chosen or needed (set where the draft is made).
+    let newSessionStartDev = '';
     const prevSelectedThreadId = S.prefs.selectedThreadId;
     const prevComposerMode = S.prefs.composerMode;
     const prevNewSessionGroupId = S.prefs.newSessionGroupId;
@@ -16525,18 +16603,15 @@
     const text = `${contextHeader}${rawText || (fileRefs.length ? `Please inspect the attached file(s): ${fileRefs.map((f) => f.name).join(', ')}` : '')}`.trim();
 
     const activeRow = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId);
-    const isNewAgy =
-      S.prefs.composerMode === 'new-antigravity' ||
-      ((S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__') && S.prefs.composerMode !== 'new-claude');
-    const isNewClaude = S.prefs.composerMode === 'new-claude';
+    // A new session goes to the provider its mode names ('new-claude', 'new-codex'; any other mode, or Home's box,
+    // is a new Antigravity session, as always); a reply goes to its session's own provider.
+    const newModeProv = S.newSessionProviderOfMode(S.prefs.composerMode);
     const isNew = Boolean(
-      isNewAgy || isNewClaude || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__'
+      newModeProv || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__'
     );
-    const provider = isNewClaude
-      ? 'claude'
-      : isNewAgy
-        ? 'antigravity'
-        : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
+    const provider = isNew
+      ? newModeProv || 'antigravity'
+      : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
     // An existing Claude chat whose account the owner picked in its own model picker since its last message sends
@@ -16805,6 +16880,8 @@
       S.threadsCache[draftId] = {
         id: draftId,
         provider,
+        // A session this page just started takes messages (a Codex one reads so until its PC's own row says it).
+        readOnly: false,
         title: cleanTitle,
         model: modelCfg.displayLabel,
         effort: modelCfg.effort,
@@ -16828,12 +16905,18 @@
           }
         ]
       };
-      const boundDev =
+      const chosenDev =
         S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
           ? String(S.prefs.composerTargetDevice).trim()
           : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
             ? String(S.prefs.selectedDeviceFilter).trim()
             : '';
+      // A provider only some PCs run (Codex) starts on a PC that runs it, decided here once: the message, a Stop
+      // before the session has its id, and everything sent to it before its PC's row arrives go to that same PC
+      // (red-team 2026-12-13: Stop went to the linked PC and the screen said stopped while the turn ran on).
+      newSessionStartDev = chosenDev || (S.LIVE_PROVIDERS.includes(provider) ? '' : S.stateStartDeviceFor(S.appState, provider, '').deviceId);
+      const boundDev = newSessionStartDev;
+      if (newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider)) S.noteSessionStartDevice(draftId, newSessionStartDev);
       // A grouping button's text sent as this new session: its start is held against the draft until the real id.
       noteGroupingSessionSend(rawText || text, draftId, provider);
       S.pendingNewSessionBind = {
@@ -17054,6 +17137,7 @@
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
+      ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
       ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
@@ -17203,6 +17287,7 @@
               threadId: targetId,
               draftThreadId: draftId || undefined,
               provider,
+              ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
               ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
               model: modelCfg.cliModel,
               effort: modelCfg.effort,

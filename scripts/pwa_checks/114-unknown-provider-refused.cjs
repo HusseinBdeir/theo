@@ -128,8 +128,9 @@ module.exports = {
       );
       assert.deepStrictEqual(
         [boot114.approvals, boot114.pendingLogin],
-        [['a114-claude'], null],
-        `#114 the saved copy's Codex and unknown requests and its unknown provider's sign-in are left out at boot: ${JSON.stringify([boot114.approvals, boot114.pendingLogin])}`
+        // A Codex request is kept as Codex's since Codex Phase 5 (what Codex asks before it acts: #124).
+        [['a114-claude', 'a114-codex'], null],
+        `#114 the saved copy's unknown request and its unknown provider's sign-in are left out at boot, its Codex request kept: ${JSON.stringify([boot114.approvals, boot114.pendingLogin])}`
       );
       assert.deepStrictEqual(
         boot114.ids,
@@ -198,14 +199,14 @@ module.exports = {
       assert.ok(/A session from before providers were named/.test(live114.text), '#114 a row with no provider is still listed');
       // The requests and the waiting sign-in of those providers: not in the state, no card or button anywhere, and
       // nothing offered as an Antigravity approval or sign-in. Claude's own request is still there.
-      assert.deepStrictEqual(live114.approvals, ['a114-claude'], `#114 only the live provider's request is kept: ${JSON.stringify(live114.approvals)}`);
+      assert.deepStrictEqual(live114.approvals, ['a114-claude', 'a114-codex'], `#114 the requests of the providers THEO answers them for are kept, an unknown one's left out: ${JSON.stringify(live114.approvals)}`);
       assert.strictEqual(live114.pendingLogin, null, `#114 a sign-in of a provider THEO does not know, waiting on a PC, is not offered: ${JSON.stringify(live114.pendingLogin)}`);
       assert.deepStrictEqual(live114.top, ['p114-claude', 'p114-codex'], `#114 a PC's Codex top session is kept as Codex: ${JSON.stringify(live114.top)}`);
       assert.ok(
-        !live114.approvalEls.some((id) => /a114-(codex|bogus)/.test(id)),
+        !live114.approvalEls.some((id) => /a114-bogus/.test(id)),
         `#114 no card or button for a refused provider's request: ${JSON.stringify(live114.approvalEls)}`
       );
-      assert.ok(!/codex-114|bogus-114|Codex wants to run|Nobody knows this one|Bogus sign-in/.test(live114.text), '#114 none of their words show anywhere');
+      assert.ok(!/bogus-114|Nobody knows this one|Bogus sign-in/.test(live114.text), '#114 none of their words show anywhere');
       // A live frame of a run on such a provider (a newer PC's, passed on by the relay or by this PC), a link that
       // names one, and a history read that comes back as one: no row, no live stream, no saved history, no chat.
       const prevThread114 = srv.mockThreadHandler;
@@ -220,7 +221,8 @@ module.exports = {
         door114 = await evalJs(`(async () => {
           const w = window.__theoTestWs;
           const selectedBefore = w.getModelRecommenderApi().getPrefs().selectedThreadId;
-          for (const prov of ['codex', 'gemini-cli', 'Claude', 'unknown']) {
+          // (A Codex run's frame is taken as Codex's since Codex Phase 5: #124.)
+          for (const prov of ['gemini-cli', 'Claude', 'unknown']) {
             w.handleStreamDelta({ type: 'stream_delta', threadId: 's114-' + prov, provider: prov, status: 'working', prompt: 'stream-114', text: 'chunk-114' });
           }
           w.handleStreamDelta({ type: 'stream_delta', threadId: 'p114-claude', provider: 'claude', status: 'working', text: 'live claude chunk' });
@@ -232,7 +234,7 @@ module.exports = {
           const streams = w.getLiveStreams();
           const out = {
             rows: (w.getState()?.rows || []).map((r) => r.id).sort(),
-            refusedStreams: ['codex', 'gemini-cli', 'Claude', 'unknown'].filter((prov) => streams.has('s114-' + prov)),
+            refusedStreams: ['gemini-cli', 'Claude', 'unknown'].filter((prov) => streams.has('s114-' + prov)),
             claudeStream: streams.has('p114-claude'),
             cachedRefused: Object.keys(w.getThreadsCache() || {}).filter((id) => /^(s114-|t114-codex)/.test(id)),
             navTaken,
@@ -305,7 +307,9 @@ module.exports = {
       const outboxBefore114 = await evalJs(`JSON.stringify(Object.keys(localStorage).filter((k) => /outbox/i.test(k)).map((k) => [k, (localStorage.getItem(k) || '').length]))`);
       const sent114 = await evalJs(`(async () => {
         const d = window.__theoTestWs.dispatchRemoteCommand;
-        const codex = await d({ type: 'send', provider: 'codex', newSession: true, prompt: 'hello' });
+        // A message to Codex passes the app's door since Codex Phase 5 (#124); a command Phase 5 did not build (an
+        // edit of a sent message) is still refused for Codex.
+        const codex = await d({ type: 'editUserMessage', provider: 'codex', threadId: 'p114-codex', messageId: 'm1', prompt: 'hello' });
         const codexAction = await d({ type: 'sessionAction', subAction: 'archive', provider: 'Codex', id: 'p114-codex', threadId: 'p114-codex' });
         const bogus = await d({ type: 'send', provider: 'gemini-cli', threadId: 'p114-bogus', prompt: 'hello' });
         const signIn = await d({ type: 'sessionAction', subAction: 'accountSignIn', provider: 'codex' });
@@ -320,7 +324,7 @@ module.exports = {
         );
       }
       assert.strictEqual(sent114.codex.blocked, 'provider-not-live', JSON.stringify(sent114.codex));
-      assert.ok(/Codex is not set up in THEO yet/.test(sent114.codex.error), sent114.codex.error);
+      assert.ok(/not available for Codex sessions yet/.test(sent114.codex.error), sent114.codex.error);
       assert.strictEqual(sent114.bogus.blocked, 'provider-unknown', JSON.stringify(sent114.bogus));
       assert.strictEqual(sent114.spelled.blocked, 'provider-unknown', JSON.stringify(sent114.spelled));
       // Archive is open to Codex (Phase 4), so 'Codex' here is a wrong spelling of a provider the door takes, refused

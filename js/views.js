@@ -3196,7 +3196,7 @@
         } else {
           listEl.innerHTML = approvals
             .map((a) => {
-              const provKey = S.liveProviderOf(a.provider);
+              const provKey = S.providerOfFeature(a.provider, 'headless_approvals');
               const isQuestionApproval =
                 a.kind === 'question' ||
                 Boolean(a.isToolPermission) ||
@@ -3364,32 +3364,84 @@
 
   function hasSignedInProviderRemote(provKey) {
     if (!S.appState?.providers) return true;
-    const prov = S.liveProviderOf(provKey);
+    // Any provider whose accounts THEO keeps (Codex since Codex Phase 3); a name it does not know has none.
+    const prov = S.accountProviderOf(provKey);
     const raw = S.appState.providers[prov];
     const list = Array.isArray(raw?.accounts) && raw.accounts.length ? raw.accounts : [raw || {}];
     return list.some(isSignedInQuotaCard);
   }
 
+  // Can a new session be started for this provider? A signed-in account for it; and for Codex, a PC that runs Codex
+  // (a PC on an older build signs in to Codex but starts nothing, so no button is offered for it). The rule is
+  // models.js stateCanStartProvider, read here from the live state; a live provider keeps its own reading (true until
+  // the first PC state arrives).
+  // The PC the owner chose for new sessions (the composer's PC picker, else the PC filter), '' when none: where a
+  // new session is sent (transport.js dispatchRemoteCommand reads the same two).
+  function chosenNewSessionDevice() {
+    const pick = (v, none) => {
+      const s = String(v || '').trim();
+      return s && s !== none ? s : '';
+    };
+    return pick(S.prefs?.composerTargetDevice, 'auto') || pick(S.prefs?.selectedDeviceFilter, 'all');
+  }
+
+  function canStartProviderSession(provKey) {
+    const prov = S.sessionProviderOf(provKey);
+    if (prov === S.REFUSED_PROVIDER) return false;
+    if (S.LIVE_PROVIDERS.includes(prov)) return hasSignedInProviderRemote(prov);
+    // A connected PC that runs it: the chosen one when one is chosen (a new session goes there).
+    return S.stateCanStartProvider(S.appState, prov, chosenNewSessionDevice());
+  }
+
+  // Why + Codex is not offered, in the owner's words.
+  function codexStartBlockedNote() {
+    if (!S.stateFleetRunsProvider(S.appState, 'codex')) return 'No connected PC runs Codex sessions: update THEO on the PC and apply the Codex engine setup step.';
+    if (!S.stateFleetRunsProvider(S.appState, 'codex', chosenNewSessionDevice())) {
+      // The control that chose the PC: the message box's PC picker, else the list's PC filter.
+      const picker = String(S.prefs?.composerTargetDevice || '').trim();
+      return picker && picker !== 'auto'
+        ? 'The PC chosen for new sessions does not run Codex: choose Auto, or a PC that does.'
+        : 'The PC the list is filtered to does not run Codex: show all PCs, or one that does.';
+    }
+    return 'Sign in to Codex first: Account & Usage, + Add, Codex.';
+  }
+
+  // The provider + New Session opens: the kept draft's, else the one used last, else the first signed in. A
+  // provider only some PCs run (Codex) counts only where a session of it can start now.
   function resolveDefaultNewSessionProvider() {
-    if (typeof S.getParkedNewDraftProv === 'function') {
-      const parked = S.getParkedNewDraftProv();
-      if (parked && S.liveProviderOf(parked) !== S.REFUSED_PROVIDER && (!S.hasProvidersHydrated || hasSignedInProviderRemote(parked))) {
-        return parked;
-      }
+    const usable = (raw) => {
+      const name = String(raw || '').trim();
+      if (!name) return '';
+      const prov = S.sessionProviderOf(name);
+      if (prov === S.REFUSED_PROVIDER) return '';
+      if (S.LIVE_PROVIDERS.includes(prov)) return !S.hasProvidersHydrated || hasSignedInProviderRemote(prov) ? prov : '';
+      return canStartProviderSession(prov) ? prov : '';
+    };
+    // A draft typed for a provider only some PCs run (Codex) stays that provider's: + New Session opens it as
+    // itself, or is refused in words when no PC can start it now (sidebar.js enterNewSessionMode). It is never opened
+    // as another provider's draft with the same text (red-team 2026-12-13).
+    const inNewView = Boolean(S.isNewSessionMode?.());
+    const draftProv = inNewView ? S.newSessionProviderOfMode(S.prefs?.composerMode) : String(S.prefs?.newDraftTabProv || '').trim();
+    if (draftProv && S.SESSION_PROVIDERS.includes(draftProv) && !S.LIVE_PROVIDERS.includes(draftProv)) {
+      const typedNow = inNewView && Boolean(String(S.$('composer-input')?.value || '').trim());
+      if (typedNow || S.sessionHasComposerDraft?.('__new__')) return draftProv;
     }
-    const savedLast = String(S.prefs?.lastNewSessionProvider || '').trim();
-    if (savedLast && S.liveProviderOf(savedLast) !== S.REFUSED_PROVIDER && (!S.hasProvidersHydrated || hasSignedInProviderRemote(savedLast))) {
-      return savedLast;
-    }
+    const parked = typeof S.getParkedNewDraftProv === 'function' ? usable(S.getParkedNewDraftProv()) : '';
+    if (parked) return parked;
+    const savedLast = usable(S.prefs?.lastNewSessionProvider);
+    if (savedLast) return savedLast;
     if (hasSignedInProviderRemote('antigravity')) return 'antigravity';
     if (hasSignedInProviderRemote('claude')) return 'claude';
+    // (Neither is signed in and a Codex session can start: that one.)
+    if (S.hasProvidersHydrated && canStartProviderSession('codex')) return 'codex';
     return 'antigravity';
   }
 
   function syncProviderNewSessionButtons() {
     const hasAgy = hasSignedInProviderRemote('antigravity');
     const hasClaude = hasSignedInProviderRemote('claude');
-    const hasAnyLive = hasAgy || hasClaude;
+    const hasCodex = canStartProviderSession('codex');
+    const hasAnyLive = hasAgy || hasClaude || hasCodex;
     const railWrap = document.querySelector('.rail-launchers');
     const railNewBtn = S.$('rail-new-session');
     if (railNewBtn) railNewBtn.hidden = !hasAnyLive;
@@ -3419,9 +3471,17 @@
         S.prefs.composerMode = hasAgy ? 'new-antigravity' : 'reply';
       } else if (S.prefs.composerMode === 'new-antigravity' && !hasAgy) {
         S.prefs.composerMode = hasClaude ? 'new-claude' : 'reply';
+      } else if (S.prefs.composerMode === 'new-codex' && !hasCodex && codexStartWasOffered) {
+        // A Codex draft whose PC went away keeps its tab and its text: it is never turned into another provider's
+        // new session, nor into a reply to another chat (text typed next would go there). Its send is refused in
+        // words until a PC can start it again (chat.js submitComposerPrompt); said once when it happens.
+        S.showToast?.(`${codexStartBlockedNote()} Your draft is kept.`);
       }
     }
+    codexStartWasOffered = hasCodex;
   }
+  // Whether + Codex was offered at the last look (the notice above is given on the change, not on every render).
+  let codexStartWasOffered = false;
 
   function getAccountHeadroomMetrics(acct, nowMs = Date.now()) {
     const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
@@ -4171,13 +4231,15 @@
       subCount > 0
         ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount}</span></button>`
         : '';
+    // (Never for a session THEO cannot send to: a Codex turn running in a terminal is stopped there.)
     const isRunningOrLimit =
-      r.status === 'working' ||
-      r.dot === 'running' ||
-      sessBgRunning > 0 ||
-      (r.bgTask?.state === 'running' &&
-        !isExpiredOneShotBgTimer(r.bgTask) &&
-        (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0));
+      !S.isReadOnlySessionRecord(r) &&
+      (r.status === 'working' ||
+        r.dot === 'running' ||
+        sessBgRunning > 0 ||
+        (r.bgTask?.state === 'running' &&
+          !isExpiredOneShotBgTimer(r.bgTask) &&
+          (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0)));
     const stopBtnHtml = isRunningOrLimit
       ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
       : typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)
@@ -6251,6 +6313,7 @@
       ...(hasSignedInProviderRemote('claude')
         ? [{ title: '+ New Claude Code Session', sub: 'Action', act: 'new-claude' }]
         : []),
+      ...(canStartProviderSession('codex') ? [{ title: '+ New Codex Session', sub: 'Action', act: 'new-codex' }] : []),
       { title: 'Recommend Account & Model for Prompt', sub: 'Cross-Account Pool Advisor', act: 'recommend' },
       { title: 'Opus 5.5: Cross-Check Diff / Spec (Free Pool)', sub: 'Opus Pool Route', act: 'opus-audit' },
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
@@ -6878,6 +6941,8 @@
     handleSessionsBulkClick,
     handleSessionsToolbarClick,
     hasSignedInProviderRemote,
+    canStartProviderSession,
+    codexStartBlockedNote,
     isExpiredOneShotBgTimer,
     isRowHostOffline,
     isSessionGroupCollapsed,

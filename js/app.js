@@ -340,6 +340,9 @@
     if (cachedStore?.state?.claudeModelCatalog) {
       S.ingestLiveClaudeCatalog(cachedStore.state.claudeModelCatalog);
     }
+    if (cachedStore?.state?.codexModelCatalog) {
+      S.ingestLiveCodexCatalog(cachedStore.state.codexModelCatalog);
+    }
   } catch (err) {
     console.warn('[THEO] Cached model catalog ignored:', err?.message || err);
   }
@@ -395,13 +398,13 @@
   prefs.splitDividerPct = Number.isFinite(rawSplitDividerPct)
     ? Math.min(72, Math.max(28, Math.round(rawSplitDividerPct * 10) / 10))
     : 50;
-  prefs.splitNewPaneMode = ['new-antigravity', 'new-claude'].includes(prefs.splitNewPaneMode)
+  prefs.splitNewPaneMode = ['new-antigravity', 'new-claude', 'new-codex'].includes(prefs.splitNewPaneMode)
     ? prefs.splitNewPaneMode
     : '';
-  prefs.newDraftTabProv = /*parity:open_session_and_draft*/ /*codex:none*/ ['antigravity', 'claude'].includes(prefs.newDraftTabProv)
+  prefs.newDraftTabProv = /*parity:open_session_and_draft*/ ['antigravity', 'claude', 'codex'].includes(prefs.newDraftTabProv)
     ? prefs.newDraftTabProv
     : '';
-  S.cleanSavedComposerMode(prefs); // a mode saved for a provider this app does not run is a reply (js/models.js)
+  S.cleanSavedComposerMode(prefs, cachedStore?.state); // a mode saved for a provider that cannot start a session here is a reply (js/models.js)
   prefs.newDraftTabClosed = prefs.newDraftTabClosed === true;
   prefs.composerRouteExpanded = Boolean(prefs.composerRouteExpanded);
   prefs.pinnedBgSessionId =
@@ -471,7 +474,7 @@
     const cleanProv = S.liveProviderOf(provKey);
     if (prefs.modelSelectionExplicit?.[cleanProv]) return;
     const hasLive =
-      /*parity:model_picker_catalog*/ cleanProv === 'claude' ? S.liveClaudeCatalog.models.length > 0 : S.liveAntigravityCatalog.models.length > 0;
+      /*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'claude' ? S.liveClaudeCatalog.models.length > 0 : S.liveAntigravityCatalog.models.length > 0;
     if (!hasLive) return;
     const effCat = S.getEffectiveModelCatalog(cleanProv);
     const liveDefId = effCat.find((m) => m.isDefault)?.id || effCat[0]?.id || '';
@@ -804,7 +807,7 @@
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
       if (pk === 'closedEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
-      if (pk === 'newDraftTabProv' && /*parity:open_session_and_draft*/ /*codex:none*/ pv !== 'claude' && pv !== 'antigravity' && pv !== '') continue;
+      if (pk === 'newDraftTabProv' && pv !== '' && !S.SESSION_PROVIDERS.includes(pv)) continue;
       if (pk === 'newDraftTabClosed' && typeof pv !== 'boolean') continue;
       if (pk === 'accountSortByHeadroom' && typeof pv !== 'boolean') continue;
       if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
@@ -6726,10 +6729,10 @@
       const compModeBtn = e.target.closest('[data-comp-mode]');
       if (compModeBtn) {
         const nextMode = compModeBtn.dataset.compMode;
-        if (nextMode === 'new-antigravity') {
-          S.enterNewSessionMode('antigravity');
-        } else if (nextMode === 'new-claude') {
-          S.enterNewSessionMode('claude');
+        // 'new-antigravity', 'new-claude' or 'new-codex' starts that provider's new session; anything else is a reply.
+        const nextProv = S.newSessionProviderOfMode(nextMode);
+        if (nextProv) {
+          S.enterNewSessionMode(nextProv);
         } else {
           S.exitNewSessionModeToReply();
         }
@@ -7187,8 +7190,8 @@
           window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'open-memory-vault') {
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
-        } else if (act === 'new-agy' || act === 'new-claude') {
-          S.enterNewSessionMode(/*parity:open_session_and_draft*/ /*codex:none*/ act === 'new-claude' ? 'claude' : 'antigravity');
+        } else if (act === 'new-agy' || act === 'new-claude' || act === 'new-codex') {
+          S.enterNewSessionMode(S.newSessionProviderOfMode(act) || 'antigravity');
         } else if (act === 'recommend') {
           switchTab('chat');
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
@@ -8853,6 +8856,8 @@
           // Check #122: "Continue in Claude Code" on a read-only session, and a new linked session in its family.
           continueReadOnlyInClaude: (id) => S.continueReadOnlyInClaude?.(id), openNewLinkedSession: (id, p) => S.openNewLinkedSession?.(id, p),
           openInbox: (k) => S.openInbox?.(k), isInboxActive: () => S.isInboxActive?.(),
+          // Check #124: the command door's table (held equal to the PC's) and whether a Codex session can be started.
+          commandFeatureKey: (c) => S.commandFeatureKey(c), canStartProviderSession: (p) => S.canStartProviderSession(p), isReadOnlySession: (id) => S.isReadOnlySession(id), stopActiveSession: (id) => S.stopActiveSession(id), sessionStartDeviceOf: (id) => S.sessionStartDeviceOf(id),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
           // Check #110: a PC shown offline gets no Mark as Read when a session is left.
