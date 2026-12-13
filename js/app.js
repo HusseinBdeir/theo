@@ -233,6 +233,7 @@
     claudePermissionMode: null,
     agyComposerMode: 'orchestrator',
     hideThirdPartyQuota: false,
+    accountSortByHeadroom: false,
     hideClaudeDesktop: false,
     smartFoldGroups: false,
     smartFoldGroupsUpdatedAt: 0,
@@ -803,6 +804,7 @@
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'newDraftTabProv' && /*parity:open_session_and_draft*/ /*codex:none*/ pv !== 'claude' && pv !== 'antigravity' && pv !== '') continue;
       if (pk === 'newDraftTabClosed' && typeof pv !== 'boolean') continue;
+      if (pk === 'accountSortByHeadroom' && typeof pv !== 'boolean') continue;
       if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
@@ -1589,6 +1591,19 @@
       hide: next,
       value: next
     }).catch(() => {});
+  }
+
+  function isAccountSortByHeadroom() {
+    return Boolean(prefs.accountSortByHeadroom);
+  }
+
+  function setAccountSortByHeadroom(enabled) {
+    prefs.accountSortByHeadroom = Boolean(enabled);
+    saveJson(STORAGE_KEYS.PREFS, prefs);
+    S.clearFrozenAccountOrder?.();
+    S.closeIdeContextMenu?.();
+    S.renderPulseView();
+    S.renderIdeSidebar();
   }
 
   let pendingHideClaudeDesktop = null;
@@ -4124,6 +4139,7 @@
     hasAnyAntigravityThirdPartyBars,
     hideIdeMicroTip,
     ingestClaudePermissionModeDoc,
+    isAccountSortByHeadroom,
     isClaudeDesktopHidden,
     isClaudeDesktopRow,
     isFocusInsideContainerInputs,
@@ -4149,6 +4165,7 @@
     saveTheoMigrationMeta,
     schedulePushSync,
     seedUncheckedTheoNotifications,
+    setAccountSortByHeadroom,
     setBoundedMap,
     setFleetClaudeModeRemote,
     setHideThirdPartyQuota,
@@ -4658,6 +4675,14 @@
         e.preventDefault();
         e.stopPropagation();
         await setHideThirdPartyQuota(toggle3pBtn.getAttribute('data-toggle-3p-quota') === 'hide');
+        return;
+      }
+      const toggleAcctSortBtn = e.target.closest('[data-toggle-acct-sort]');
+      if (toggleAcctSortBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isPinLocked()) return;
+        setAccountSortByHeadroom(!isAccountSortByHeadroom());
         return;
       }
       if (
@@ -8856,6 +8881,7 @@
           closeFloatingUiMenus: () => closeFloatingUiMenus(),
           refreshQuietHostPills: () => S.refreshQuietHostPills?.(),
           refreshSilentTaskAges: () => S.refreshSilentTaskAges?.(),
+          reorderPulseQuotaCard: (id, opts) => S.reorderPulseQuotaCard?.(id, opts),
           getEffectiveQuietHostInfo: (dev) => S.getEffectiveQuietHostInfo?.(dev),
           syncData: (opts) => S.syncData?.(opts),
           clearPairingForTest: () => {

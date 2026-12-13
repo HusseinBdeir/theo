@@ -1114,6 +1114,12 @@ html[data-theme="light"] .kpi-tile {
   color: var(--text-primary);
 }
 
+.quota-add-btn.quota-sort-btn.active {
+  background: var(--agy-soft);
+  border-color: var(--steel);
+  color: var(--text-heading);
+}
+
 .quota-card-head {
   display: flex;
   align-items: center;
@@ -16122,13 +16128,70 @@ html[data-theme="dark"] .btn-approve {
     color: var(--amber);
   }
 
-  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn {
+  .ide-side-summary #ide-acct-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: var(--r-pill);
+    background: var(--tint-1);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    text-decoration: none;
+    flex-shrink: 0;
+  }
+
+  .ide-side-summary #ide-acct-sort-btn .ui-icon {
+    width: 11px;
+    height: 11px;
+  }
+
+  .ide-side-summary #ide-acct-sort-btn:hover {
+    background: var(--tint-2);
+    border-color: var(--border-strong);
+    color: var(--text-heading);
+    text-decoration: none;
+  }
+
+  .ide-side-summary #ide-acct-sort-btn.active {
+    background: var(--agy-soft);
+    border-color: var(--steel);
+    color: var(--steel);
+  }
+
+  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn,
+  .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-quiet-host-btn {
     width: 20px;
     padding: 0;
     justify-content: center;
   }
 
-  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn .quiet-pill-text {
+  .ide-side-summary-right:has(#ide-toggle-3p-pill:not([hidden])) #ide-quiet-host-btn .quiet-pill-text,
+  .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-quiet-host-btn .quiet-pill-text {
+    display: none;
+  }
+
+  #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])):has(#ide-toggle-3p-pill:not([hidden])),
+  html.sidebar-narrow #ide-sec-accounts .ide-side-summary-right {
+    gap: 2px;
+  }
+
+  html.sidebar-narrow #ide-sec-accounts > .ide-side-summary {
+    gap: 2px;
+    letter-spacing: 0;
+  }
+
+  #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])):has(#ide-toggle-3p-pill:not([hidden])) #ide-acct-add-btn,
+  html.sidebar-narrow #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-acct-add-btn {
+    width: 20px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])):has(#ide-toggle-3p-pill:not([hidden])) #ide-acct-add-btn .ide-acct-add-lbl,
+  html.sidebar-narrow #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-acct-add-btn .ide-acct-add-lbl {
     display: none;
   }
 

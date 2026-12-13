@@ -3160,7 +3160,7 @@
     if (!menuEl) return;
     resetIdeContextMenuSurface(menuEl);
     S.hideIdeMicroTip();
-    const { ordered } = S.getOrderedPulseQuotaCards();
+    const { ordered, sortByHeadroom } = S.getOrderedPulseQuotaCards();
     const idx = ordered.findIndex((x) => x.id === accountId);
     const entry = idx >= 0 ? ordered[idx] : null;
     if (!entry) return;
@@ -3173,7 +3173,7 @@
     const email = String(acct?.account?.email || acct?.email || '').trim();
     const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
     const signedInCount = ordered.filter((x) => x.provKey === prov && S.isSignedInQuotaCard(x.acct)).length;
-    const canReorder = ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
+    const canReorder = !sortByHeadroom && ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
     const canUp = canReorder && idx > 0;
     const canDown = canReorder && idx < ordered.length - 1;
     const isAppleKb = /Mac|iPhone|iPad|iPod/i.test(
@@ -3209,6 +3209,11 @@
       </button>
       ${canUp ? `<button type="button" class="ctx-menu-item" data-account-move="up" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowUp}</span><span>Move Up</span></span><span class="meta-timestamp">${altUpHint}</span></button>` : ''}
       ${canDown ? `<button type="button" class="ctx-menu-item" data-account-move="down" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowDown}</span><span>Move Down</span></span><span class="meta-timestamp">${altDownHint}</span></button>` : ''}
+      ${
+        sortByHeadroom
+          ? `<button type="button" class="ctx-menu-item active" data-toggle-acct-sort="1"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.check || '✓'}</span><span>Sorted by Headroom</span></span><span class="meta-timestamp">Manual</span></button>`
+          : ''
+      }
       ${claudeModeItemsHtml}
       <button type="button" class="ctx-menu-item" data-acct-menu-act="refresh" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
         <span>Refresh Quotas</span>
@@ -6953,8 +6958,24 @@
         delete sideQuietBtn.dataset.microTip;
       }
     }
+    const sideSortBtn = S.$('ide-acct-sort-btn');
+    const syncSideSortBtn = (sortByHeadroom, hasMultiPerProvider) => {
+      if (!sideSortBtn) return;
+      sideSortBtn.hidden = !(hasMultiPerProvider || sortByHeadroom);
+      sideSortBtn.setAttribute('aria-pressed', sortByHeadroom ? 'true' : 'false');
+      sideSortBtn.classList.toggle('active', sortByHeadroom);
+      sideSortBtn.dataset.microTip = sortByHeadroom
+        ? 'By headroom: on (click for manual order)'
+        : 'By headroom: off (manual order · click to sort by remaining quota)';
+      sideSortBtn.setAttribute(
+        'aria-label',
+        sortByHeadroom ? 'Sorted by headroom (click for manual order)' : 'Sort accounts by remaining quota headroom'
+      );
+    };
     if (accountsEl) {
-      const { ordered, sameProvCounts } = S.getOrderedPulseQuotaCards();
+      const { ordered, sameProvCounts, sortByHeadroom, hasMultiPerProvider } = S.getOrderedPulseQuotaCards();
+      syncSideSortBtn(sortByHeadroom, hasMultiPerProvider);
+      accountsEl.dataset.acctSort = sortByHeadroom ? 'headroom' : 'manual';
       const signedInCards = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));
       // An open Antigravity card carries its own pool toggle; the header pill shows while every card is a row.
       const sideExpanded =
@@ -6980,14 +7001,14 @@
       // the worse of the two as a number). A click on the row opens that account's full card in place. Expansion
       // is the sidebar's own (prefs.sideAcctExpanded), so the phone's Pulse cards keep their own collapse state.
       const nowMs = Date.now();
-      const canReorderSide = ordered.length > 1 && ordered.every(({ acct }) => S.isSignedInQuotaCard(acct));
+      const canReorderSide = !sortByHeadroom && ordered.length > 1 && ordered.every(({ acct }) => S.isSignedInQuotaCard(acct));
       const expandedMap =
         S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
           ? S.prefs.sideAcctExpanded
           : {};
       const isSideExpanded = (id) => Object.prototype.hasOwnProperty.call(expandedMap, id) && expandedMap[id] === true;
       const pctOf = (l) => {
-        const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
+        const passed = Boolean(l.expired || l.windowExpired || (l.reset && l.reset <= nowMs));
         const known = l.known !== false;
         const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
         return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
@@ -7137,11 +7158,17 @@
         });
       }
       syncAccountStandbyNotice(signedInCards);
-    } else if (side3pPill) {
-      side3pPill.hidden = !(has3pSide || hide3pSide);
-      side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-      side3pPill.textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
-      side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
+    } else {
+      if (sideSortBtn) {
+        const { sortByHeadroom, hasMultiPerProvider } = S.getOrderedPulseQuotaCards();
+        syncSideSortBtn(sortByHeadroom, hasMultiPerProvider);
+      }
+      if (side3pPill) {
+        side3pPill.hidden = !(has3pSide || hide3pSide);
+        side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
+        side3pPill.textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
+        side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
+      }
     }
 
     // 2. Needs you (Upgrade Plan Phase 2): one row counts every request waiting on the owner across sessions and PCs
@@ -8955,7 +8982,7 @@
           (document.activeElement?.matches?.('.ide-acct-inline-edit') ||
             activeInlineAcctEdit.accountId === card.dataset.quotaCardId)
       );
-      if (S.isPinLocked() || editingThisOrFocused) {
+      if (S.isPinLocked() || S.prefs?.accountSortByHeadroom || editingThisOrFocused) {
         e.preventDefault();
         return;
       }
@@ -9038,6 +9065,7 @@
       const prov = S.accountProviderOf(card.dataset.accountProv);
       if (!acctId) return;
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        if (S.prefs?.accountSortByHeadroom) return;
         const { ordered } = S.getOrderedPulseQuotaCards();
         const canReorder = ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
         const idx = ordered.findIndex((x) => x.id === acctId);

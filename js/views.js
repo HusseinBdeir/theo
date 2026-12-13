@@ -3269,13 +3269,24 @@
       toggle3pBtn.textContent = hide3pPulse ? 'Show Claude & GPT' : 'Hide Claude & GPT';
       toggle3pBtn.setAttribute('aria-pressed', hide3pPulse ? 'true' : 'false');
     }
+    const { ordered, sortByHeadroom, hasMultiPerProvider } = getOrderedPulseQuotaCards();
+    const sortAcctBtn = S.$('btn-toggle-acct-sort');
+    if (sortAcctBtn) {
+      sortAcctBtn.hidden = !(hasMultiPerProvider || sortByHeadroom);
+      sortAcctBtn.setAttribute('aria-pressed', sortByHeadroom ? 'true' : 'false');
+      sortAcctBtn.classList.toggle('active', sortByHeadroom);
+      sortAcctBtn.textContent = 'By headroom';
+      sortAcctBtn.setAttribute(
+        'aria-label',
+        sortByHeadroom ? 'Sorted by headroom (click for manual order)' : 'Sort accounts by remaining quota headroom'
+      );
+    }
     if (updatedLbl) {
       updatedLbl.textContent = S.appState?.generatedAt
         ? `Synced ${S.timeAgo(S.appState.generatedAt)}`
         : 'Live telemetry';
     }
     if (quotaGrid && !(S.activeInlineAcctEdit && document.activeElement && quotaGrid.contains(document.activeElement) && document.activeElement.matches('.ide-acct-inline-edit'))) {
-      const { ordered } = getOrderedPulseQuotaCards();
       const signedInCounts = { antigravity: 0, claude: 0 };
       const htmlCards = ordered.map(({ acct, provKey }, index) => {
         // The standby notice weighs Antigravity against Claude Code only: a Codex card counts for neither.
@@ -3286,7 +3297,8 @@
         const sameCnt = ordered.filter((x) => x.provKey === provKey).length;
         return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
           index,
-          totalCards: ordered.length
+          totalCards: ordered.length,
+          sortByHeadroom
         });
       });
       quotaGrid.innerHTML = htmlCards.join('');
@@ -3411,9 +3423,81 @@
     }
   }
 
+  function getAccountHeadroomMetrics(acct, nowMs = Date.now()) {
+    const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
+    const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
+    const keyWindows = (ownLimits.length ? ownLimits : limits).filter(Boolean).slice(0, 2);
+    const pctOf = (l) => {
+      const passed = Boolean(l.expired || l.windowExpired || (l.reset && Number(l.reset) <= nowMs));
+      const known = l.known !== false;
+      const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
+      return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
+    };
+    const keyKnown = keyWindows.filter((l) => l.known !== false);
+    if (!keyKnown.length) {
+      return { known: false, bucket: 1, headroomPct: -1, secondaryHeadroomPct: -1 };
+    }
+    const usedList = keyKnown.map(pctOf);
+    const worstUsed = Math.max(...usedList);
+    const bestUsed = Math.min(...usedList);
+    const headroomPct = 100 - worstUsed;
+    const secondaryHeadroomPct = 100 - bestUsed;
+    return {
+      known: true,
+      bucket: headroomPct > 0 ? 0 : 2,
+      headroomPct,
+      secondaryHeadroomPct
+    };
+  }
+
+  let frozenHeadroomOrderIds = null;
+  let acctOrderDirtyWhileFrozen = false;
+  let acctFreezeListenersAttached = false;
+  const acctSurfaceIds = ['ide-sidebar-accounts', 'pulse-quota-grid'];
+  function isAcctSurfaceBusy() {
+    const docFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+    for (const id of acctSurfaceIds) {
+      const el = S.$(id);
+      if (!el) continue;
+      const hasKbdFocus = Boolean(
+        docFocused &&
+          document.activeElement &&
+          el.contains(document.activeElement) &&
+          document.activeElement.matches?.(':focus-visible')
+      );
+      if (el.matches?.(':hover') || hasKbdFocus || S.domPatch?.isPointerHeldWithin?.(el)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function clearFrozenAccountOrder() {
+    frozenHeadroomOrderIds = null;
+    acctOrderDirtyWhileFrozen = false;
+  }
+  function ensureAcctOrderFreezeListeners() {
+    if (acctFreezeListenersAttached) return;
+    acctFreezeListenersAttached = true;
+    const maybeFlush = () => {
+      setTimeout(() => {
+        if (!acctOrderDirtyWhileFrozen || isAcctSurfaceBusy()) return;
+        acctOrderDirtyWhileFrozen = false;
+        renderPulseView();
+        S.renderIdeSidebar?.();
+      }, 0);
+    };
+    for (const id of acctSurfaceIds) {
+      const el = S.$(id);
+      if (!el) continue;
+      el.addEventListener('pointerleave', maybeFlush);
+      el.addEventListener('focusout', maybeFlush);
+    }
+  }
+
   // Every account card in the owner's order: Antigravity, Claude Code and, from a PC that sends providers.codex
   // (Codex plan Phase 3), Codex. A PC on an older build sends none, so no Codex card is drawn at all.
-  function getOrderedPulseQuotaCards() {
+  function getOrderedPulseQuotaCards(opts = {}) {
+    ensureAcctOrderFreezeListeners();
     const agy = S.appState?.providers?.antigravity;
     const claude = S.appState?.providers?.claude;
     const codex = S.appState?.providers?.codex;
@@ -3443,7 +3527,7 @@
     orderSource.forEach((id, idx) => {
       if (id && !orderMap.has(id)) orderMap.set(id, idx);
     });
-    const ordered = combined
+    const manualOrdered = combined
       .map((entry, fallbackIdx) => ({ entry, fallbackIdx }))
       .sort((a, b) => {
         const ia = orderMap.has(a.entry.id)
@@ -3459,18 +3543,79 @@
         return ia - ib;
       })
       .map((x) => x.entry);
+    const sameProvCounts = {
+      antigravity: visAgy.length,
+      claude: visClaude.length,
+      codex: visCodex.length
+    };
+    const hasMultiPerProvider = totalSignedIn > 0 && Object.values(sameProvCounts).some((n) => n > 1);
+    const sortByHeadroom = opts?.ignoreSortMode ? false : Boolean(S.prefs?.accountSortByHeadroom);
+    let ordered = manualOrdered;
+    if (!sortByHeadroom) {
+      clearFrozenAccountOrder();
+    } else if (totalSignedIn > 0) {
+      const nowMs = Date.now();
+      const providerOrder = [];
+      const byProvider = new Map();
+      manualOrdered.forEach((entry, manualIdx) => {
+        const pk = entry.provKey;
+        if (!byProvider.has(pk)) {
+          providerOrder.push(pk);
+          byProvider.set(pk, []);
+        }
+        byProvider.get(pk).push({
+          entry,
+          manualIdx,
+          signedIn: isSignedInQuotaCard(entry.acct),
+          metrics: getAccountHeadroomMetrics(entry.acct, nowMs)
+        });
+      });
+      const freshOrdered = [];
+      for (const pk of providerOrder) {
+        const bucket = byProvider.get(pk) || [];
+        bucket.sort((a, b) => {
+          if (a.signedIn !== b.signedIn) return a.signedIn ? -1 : 1;
+          if (a.metrics.bucket !== b.metrics.bucket) return a.metrics.bucket - b.metrics.bucket;
+          if (b.metrics.headroomPct !== a.metrics.headroomPct) return b.metrics.headroomPct - a.metrics.headroomPct;
+          if (b.metrics.secondaryHeadroomPct !== a.metrics.secondaryHeadroomPct) {
+            return b.metrics.secondaryHeadroomPct - a.metrics.secondaryHeadroomPct;
+          }
+          return a.manualIdx - b.manualIdx;
+        });
+        for (const item of bucket) freshOrdered.push(item.entry);
+      }
+      if (!opts?.ignoreFreeze && isAcctSurfaceBusy() && Array.isArray(frozenHeadroomOrderIds) && frozenHeadroomOrderIds.length) {
+        const frozenPos = new Map(frozenHeadroomOrderIds.map((id, idx) => [id, idx]));
+        const freshRank = new Map(freshOrdered.map((entry, idx) => [entry.id, idx]));
+        const frozenOrdered = [];
+        for (const pk of providerOrder) {
+          const bucket = freshOrdered.filter((entry) => entry.provKey === pk);
+          bucket.sort((a, b) => {
+            const fa = frozenPos.has(a.id) ? frozenPos.get(a.id) : 10000 + (freshRank.get(a.id) ?? 0);
+            const fb = frozenPos.has(b.id) ? frozenPos.get(b.id) : 10000 + (freshRank.get(b.id) ?? 0);
+            return fa - fb;
+          });
+          for (const entry of bucket) frozenOrdered.push(entry);
+        }
+        const changed = frozenOrdered.some((e, i) => freshOrdered[i]?.id !== e.id);
+        if (changed) acctOrderDirtyWhileFrozen = true;
+        ordered = frozenOrdered;
+      } else {
+        frozenHeadroomOrderIds = freshOrdered.map((x) => x.id);
+        acctOrderDirtyWhileFrozen = false;
+        ordered = freshOrdered;
+      }
+    }
     return {
       ordered,
-      sameProvCounts: {
-        antigravity: visAgy.length,
-        claude: visClaude.length,
-        codex: visCodex.length
-      }
+      sameProvCounts,
+      sortByHeadroom,
+      hasMultiPerProvider
     };
   }
 
   async function reorderPulseQuotaCard(accountId, opts = {}) {
-    if (!accountId) return;
+    if (!accountId || S.prefs?.accountSortByHeadroom) return;
     const { ordered } = getOrderedPulseQuotaCards();
     const ids = ordered.map((x) => x.id).filter(Boolean);
     const fromIdx = ids.indexOf(accountId);
@@ -3557,7 +3702,7 @@
     const isCollapsed = S.isQuotaCardCollapsed(collapseKey, acctId, multi, isActive);
     const cardIndex = typeof orderCtx?.index === 'number' ? orderCtx.index : 0;
     const totalCards = typeof orderCtx?.totalCards === 'number' ? orderCtx.totalCards : sameProvCount;
-    const canReorder = totalCards > 1;
+    const canReorder = !orderCtx?.sortByHeadroom && totalCards > 1;
     const canMoveUp = canReorder && cardIndex > 0;
     const canMoveDown = canReorder && cardIndex < totalCards - 1;
     const limits = provInfo?.usage?.limits?.length
@@ -3572,11 +3717,18 @@
     const knownPcts = visibleLimits
       .filter((l) => l && l.known !== false)
       .map((l) => {
-        const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
+        const passed = Boolean(l.expired || l.windowExpired || (l.reset && l.reset <= nowMs));
         const rawP = l.pct !== undefined ? l.pct : l.usedPercent;
         return passed ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawP || 0))));
       });
-    const peakPct = knownPcts.length ? Math.max(...knownPcts) : null;
+    const headroomMetrics = orderCtx?.sortByHeadroom ? getAccountHeadroomMetrics(provInfo, nowMs) : null;
+    const peakPct = orderCtx?.sortByHeadroom
+      ? headroomMetrics?.known
+        ? 100 - headroomMetrics.headroomPct
+        : null
+      : knownPcts.length
+        ? Math.max(...knownPcts)
+        : null;
     const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
     const collapsedPctHtml =
       isCollapsed && peakPct !== null
@@ -6182,11 +6334,13 @@
     cancelAllSessionBgTasks,
     routeLaunchUrlParams,
     cancelSingleBgTask,
+    clearFrozenAccountOrder,
     closeCommandPalette,
     closeNotifModal,
     computeProviderStandbyNotice,
     resolveFleetParityDue,
     fetchBgTaskLiveLog,
+    getAccountHeadroomMetrics,
     getBgTaskPeek,
     formatGitDiffHtml,
     getBgKindLabel,
