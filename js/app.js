@@ -3794,11 +3794,7 @@
       hoverCard.hidden = true;
       hoverCard.innerHTML = '';
     }
-    const ctxMenu = $('ide-context-menu');
-    if (ctxMenu) {
-      ctxMenu.hidden = true;
-      ctxMenu.innerHTML = '';
-    }
+    S.closeIdeContextMenu?.();
     const chatMoreMenu = $('chat-more-menu');
     if (chatMoreMenu) chatMoreMenu.hidden = true;
     $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
@@ -5122,6 +5118,13 @@
         }
         return;
       }
+      const sheetDismiss = e.target.closest('#ide-context-sheet-backdrop, [data-ctx-sheet-close]');
+      if (sheetDismiss) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.closeIdeContextMenu?.();
+        return;
+      }
       const sessCtxBtn = e.target.closest('[data-sess-ctx-menu]');
       if (sessCtxBtn) {
         e.preventDefault();
@@ -5169,6 +5172,7 @@
           S.beginIdeInlineRename('session', sid);
         } else if (cAct === 'close-tab') {
           haptic(8);
+          if (prefs.activeTab === 'sessions') S.holdSessionCardOrder?.();
           S.closeEditorTab(sid);
         } else if (cAct === 'close-others') {
           haptic(8);
@@ -6490,7 +6494,11 @@
       }
 
       const sessCard = e.target.closest('.session-card[data-session-id]');
-      if (sessCard && sessCard.dataset.sessionId && !e.target.closest('[data-sub-toggle]')) {
+      if (
+        sessCard &&
+        sessCard.dataset.sessionId &&
+        !e.target.closest('[data-sub-toggle], [data-sess-ctx-menu], [data-close-editor-tab], [data-sess-act]')
+      ) {
         const sidCard = sessCard.dataset.sessionId;
         if (sidCard === '__new__') {
           S.openLinkedNewDraftRow?.(sessCard.dataset.sessionProv || '');

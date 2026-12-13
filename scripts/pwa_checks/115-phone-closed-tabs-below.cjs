@@ -126,7 +126,7 @@ module.exports = {
               bg: cs ? cs.backgroundColor : '',
               titleX: Math.round(card.querySelector('.sess-title')?.getBoundingClientRect().left || 0),
               sub: card.classList.contains('is-sub-card'),
-              openPill: [...card.querySelectorAll('.tag-pill')].some((p) => p.textContent.trim() === 'Open Tab')
+              openPill: Boolean(card.dataset.openTab === '1' && card.querySelector('[data-close-editor-tab]'))
             };
           }
           const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');

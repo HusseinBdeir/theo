@@ -174,7 +174,7 @@ module.exports = {
           closed: (prefs.closedEditorTabIds || []).map(num),
           strip: [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id]')].map((t) => num(t.dataset.editorTabId)),
           litCards: [...document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="' + pre + '"]')]
-            .filter((c) => [...c.querySelectorAll('.tag-pill')].some((p) => p.textContent.trim() === 'Open Tab'))
+            .filter((c) => c.dataset.openTab === '1' && c.querySelector('[data-close-editor-tab]'))
             .map((c) => num(c.dataset.sessionId))
             .sort((a, b) => a - b),
           litRows: [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="' + pre + '"]')]

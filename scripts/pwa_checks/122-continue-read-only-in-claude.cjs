@@ -317,9 +317,13 @@ module.exports = {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId);
       await boot(390, 844, true, { activeTab: 'sessions', selectedThreadId: '__home__' });
       await waitCond(`Boolean(document.querySelector('.session-card[data-session-id="p122-codex"]'))`, 'phone Codex card');
-      // The phone card offers + Linked on a Codex session, as the desktop row menu does (it starts as Claude Code).
-      const linkedBtn = await evalJs(`Boolean(document.querySelector('.session-card[data-session-id="p122-codex"] [data-sess-act="new-linked"]'))`);
-      assert.strictEqual(linkedBtn, true, '#122 phone: a Codex card offers + Linked');
+      // The phone card's action sheet offers New Linked Session on a Codex session, as the desktop row menu does (it starts as Claude Code).
+      await press('.session-card[data-session-id="p122-codex"] [data-sess-ctx-menu]');
+      await waitCond(`!document.getElementById('ide-context-menu')?.hidden`, 'phone Codex sheet opens');
+      const linkedBtn = await evalJs(`Boolean(document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="new-linked"]'))`);
+      assert.strictEqual(linkedBtn, true, '#122 phone: a Codex card offers New Linked Session');
+      await press('#ide-context-sheet-backdrop');
+      await waitCond(`Boolean(document.getElementById('ide-context-menu')?.hidden)`, 'phone Codex sheet closes');
       await press('.session-card[data-session-id="p122-codex"]');
       await waitCond(`Boolean(document.querySelector('#composer-readonly-note:not([hidden]) [data-readonly-continue="p122-codex"]'))`, 'phone Continue button', 8000);
       await sleep(200);

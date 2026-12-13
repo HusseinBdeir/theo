@@ -2509,8 +2509,23 @@
     }
   }
 
+  function resetIdeContextMenuSurface(menuEl = S.$('ide-context-menu')) {
+    if (menuEl) {
+      menuEl.classList.remove('is-phone-sheet');
+      menuEl.setAttribute('role', 'menu');
+      menuEl.removeAttribute('aria-modal');
+      menuEl.removeAttribute('aria-label');
+      menuEl.style.left = '';
+      menuEl.style.top = '';
+      menuEl.style.removeProperty('--tab-menu-max-h');
+    }
+    const backdrop = S.$('ide-context-sheet-backdrop');
+    if (backdrop) backdrop.hidden = true;
+  }
+
   function closeIdeContextMenu(skipFlush = false) {
     const ctxMenuEl = S.$('ide-context-menu');
+    resetIdeContextMenuSurface(ctxMenuEl);
     if (ctxMenuEl) {
       ctxMenuEl.hidden = true;
       ctxMenuEl.innerHTML = '';
@@ -3149,6 +3164,7 @@
     if (S.isPinLocked() || !accountId) return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
+    resetIdeContextMenuSurface(menuEl);
     S.hideIdeMicroTip();
     const { ordered } = S.getOrderedPulseQuotaCards();
     const idx = ordered.findIndex((x) => x.id === accountId);
@@ -3224,6 +3240,7 @@
     if (!grp) return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
+    resetIdeContextMenuSurface(menuEl);
     S.hideIdeMicroTip();
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
@@ -3276,6 +3293,7 @@
     if (S.isPinLocked() || !tabId || tabId === '__new__') return;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
+    resetIdeContextMenuSurface(menuEl);
     const reopenId = getReopenableClosedTabId();
     const reopenItemHtml = reopenId
       ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="reopen-closed-tab">
@@ -3403,7 +3421,9 @@
     const r = (S.appState?.rows || []).find((x) => x && x.id === sessionId);
     if (!r) return;
     ideMenuPinFreeze = true;
-    const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
+    const isPhoneSheet = (window.innerWidth || 1280) <= 640 || (window.innerHeight || 800) <= 520;
+    const summary = typeof S.resolveSessionCardSummary === 'function' ? S.resolveSessionCardSummary(r) : null;
+    const provKey = summary?.provKey || S.providerOfFeature(r.provider, 'provider_ui_label');
     const isRunning = S.isSessionActivelyRunning(r.id);
     const isPinnedBg = S.prefs.pinnedBgSessionId === r.id;
     const hasCustomGroup = Boolean(
@@ -3414,13 +3434,56 @@
     const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
     // "Reveal in VS Code" is offered only when connected and that host reports VS Code open and online.
     const canRevealInVsCode = S.isHostVsCodeOpenForSession(r, false);
+    let sheetHeadHtml = '';
+    if (isPhoneSheet) {
+      const devEntry = summary?.devEntry || (r.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null);
+      const devLabel = summary?.devLabel || r.deviceName || devEntry?.name || '';
+      const hostTxt = devLabel ? `${devEntry?.online ? '●' : '◐'} ${devLabel}` : '';
+      const grpTxt = summary?.grpObj?.name ? `Group: ${summary.grpObj.name}` : '';
+      const modelTxt = summary?.displayModel
+        ? summary.nextModelLabel
+          ? `${summary.displayModel} (Next: ${summary.nextModelLabel})`
+          : summary.displayModel
+        : '';
+      const ctxTxt =
+        summary && summary.safeUsed > 0
+          ? `${S.fmtCompact(summary.safeUsed)} / ${S.fmtCompact(summary.limTok)} · ${summary.ctxPct}%`
+          : '';
+      const ageTxt = S.timeAgo(getRowLastWorkedMs(r));
+      const metaParts = [
+        hostTxt,
+        grpTxt,
+        r.folder || '',
+        r.branch ? `⎇ ${r.branch}` : '',
+        modelTxt,
+        ctxTxt,
+        ageTxt
+      ].filter(Boolean);
+      sheetHeadHtml = `
+        <div class="ctx-sheet-head">
+          <div class="ctx-sheet-handle" aria-hidden="true"></div>
+          <div class="ctx-sheet-title-row">
+            <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+            <div class="ctx-sheet-title">${S.esc(r.title || 'Untitled Session')}</div>
+            <button type="button" class="ctx-sheet-close" data-ctx-sheet-close="1" aria-label="Close session actions">${S.UI_ICONS.close}</button>
+          </div>
+          ${metaParts.length ? `<div class="ctx-sheet-meta tabular">${S.esc(metaParts.join(' · '))}</div>` : ''}
+        </div>
+      `;
+    }
+    const hint = (txt) => (isPhoneSheet ? '' : `<span class="meta-timestamp">${txt}</span>`);
     menuEl.innerHTML = `
+      ${sheetHeadHtml}
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="open" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span>Open in Workbench</span><span class="meta-timestamp">↵</span>
+        <span>Open in Workbench</span>${hint('↵')}
       </button>
-      <button type="button" class="ctx-menu-item" data-ctx-menu-act="open-to-side" data-id="${S.esc(r.id)}" data-prov="${provKey}">
+      ${
+        isPhoneSheet
+          ? ''
+          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="open-to-side" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.splitCols}</span><span>Open to the Side</span></span><span class="meta-timestamp">Alt+Click</span>
-      </button>
+      </button>`
+      }
       ${
         !r.archived
           ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="new-linked" data-id="${S.esc(r.id)}" data-prov="${provKey}">
@@ -3435,15 +3498,23 @@
       </button>`
           : ''
       }
-      <button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(r.id)}" data-prov="${provKey}">
+      ${
+        isPhoneSheet
+          ? ''
+          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(r.id)}" data-prov="${provKey}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Session</span></span><span class="meta-timestamp">F2</span>
-      </button>
+      </button>`
+      }
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="inspect-outline" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span>Inspect Outline &amp; Files</span><span class="meta-timestamp">${S.MOD_KEY}I</span>
+        <span>Inspect Outline &amp; Files</span>${hint(`${S.MOD_KEY}I`)}
       </button>
-      <button type="button" class="ctx-menu-item" data-ctx-menu-act="pin-bg" data-id="${S.esc(r.id)}">
+      ${
+        isPhoneSheet
+          ? ''
+          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="pin-bg" data-id="${S.esc(r.id)}">
         <span>${isPinnedBg ? 'Unpin Side Agents' : 'Pin Side Agents in Sidebar'}</span>
-      </button>
+      </button>`
+      }
       ${
         canRevealInVsCode
           ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="open-vscode" data-id="${S.esc(r.id)}" data-prov="${provKey}">
@@ -3491,14 +3562,26 @@
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${r.archived ? S.UI_ICONS.restore : S.UI_ICONS.archive}</span><span>${r.archived ? 'Restore Session' : 'Archive Session'}</span></span>
       </button>
     `;
-    menuEl.hidden = false;
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 800;
-    const rect = menuEl.getBoundingClientRect();
-    const left = Math.max(8, Math.min(clientX, vw - (rect.width || 210) - 8));
-    const top = Math.max(8, Math.min(clientY, vh - (rect.height || 240) - 8));
-    menuEl.style.left = `${left}px`;
-    menuEl.style.top = `${top}px`;
+    resetIdeContextMenuSurface(menuEl);
+    if (isPhoneSheet) {
+      menuEl.classList.add('is-phone-sheet');
+      menuEl.setAttribute('role', 'dialog');
+      menuEl.setAttribute('aria-modal', 'true');
+      menuEl.setAttribute('aria-label', 'Session actions');
+      const backdrop = S.$('ide-context-sheet-backdrop');
+      if (backdrop) backdrop.hidden = false;
+      menuEl.hidden = false;
+      menuEl.scrollTop = 0;
+    } else {
+      menuEl.hidden = false;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const rect = menuEl.getBoundingClientRect();
+      const left = Math.max(8, Math.min(clientX, vw - (rect.width || 210) - 8));
+      const top = Math.max(8, Math.min(clientY, vh - (rect.height || 240) - 8));
+      menuEl.style.left = `${left}px`;
+      menuEl.style.top = `${top}px`;
+    }
   }
 
   function isParentSubSessionsCollapsed(parentId) {
@@ -6529,6 +6612,7 @@
       const specs = Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : [];
       const reopenId = getReopenableClosedTabId();
       if (menuEl && (specs.length > 0 || reopenId)) {
+        resetIdeContextMenuSurface(menuEl);
         const rowsHtml = specs
           .map((sp) => {
             const pCls = sp.isActive ? ' active' : '';
@@ -9327,6 +9411,7 @@
     openLinkParentModal,
     openNewLinkedSession,
     openSessionContextMenu,
+    shortSidebarAge,
     organizeSectionRowsOneLevel,
     pendingRowOverrides,
     realIdBoundFromDraft,

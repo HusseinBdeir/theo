@@ -3699,17 +3699,76 @@
     return statusCls || (isOpenTab ? 'open' : 'closed');
   }
 
+  function resolveSessionCardSummary(r) {
+    const provKey = S.providerOfFeature(r?.provider, 'provider_ui_label');
+    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
+    const grpObj = r?.group ? groups.find((g) => g && g.id === r.group) : null;
+    const td = r?.id ? S.threadsCache[r.id] : null;
+    const ctxW = td?.contextWindow;
+    // The card names the model the session ran on (owner 2026-12-12: a card read Opus on a session whose every reply
+    // came from Fable): the PC's transcript word, ranModel (theo-hub data.js), since the PC's row `model` shows a pick
+    // until a newer reply. A model picked for the next message shows beside it as "Next" when it is another model:
+    // this page's standing pick (models.js savedSessionModelPick, which the composer and the send follow), else one
+    // the PC reports from another device.
+    const savedCardPick = r?.id ? S.savedSessionModelPick(r, provKey) : null;
+    const cardCfg = savedCardPick ? S.getEffectiveSessionModelConfig(r, provKey, false) : null;
+    const pickLaid = Boolean(savedCardPick || r?.hostModel);
+    // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
+    // (a card for a session not opened since would name the model of its last visit).
+    const rowModelNewer = Boolean(r?.model) && Number(r?.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
+    const rawCardModel = r?.ranModel
+      ? r.ranModel
+      : pickLaid
+        ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
+        : rowModelNewer
+          ? r.model
+          : ctxW?.modelLabel || ctxW?.modelName || td?.model || r?.model || '';
+    const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
+    const modelNameOf = (raw) =>
+      String(S.normalizeDisplayModel(raw, provKey) || '')
+        .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
+        .trim();
+    const forwardModel = cardCfg ? cardCfg.modelEntry?.label || cardCfg.displayLabel || '' : r?.ranModel ? S.rowPcModel(r) : '';
+    const forwardName = forwardModel ? modelNameOf(forwardModel) : '';
+    const nextModelLabel = forwardName && forwardName.toLowerCase() !== modelNameOf(rawCardModel).toLowerCase() ? forwardName : '';
+    const rawUsedTok = ctxW?.usedTokens ?? r?.usedTokens ?? r?.contextTokens ?? 0;
+    const rawLimTok = pickLaid || nextModelLabel
+      ? S.inferDefaultContextLimit(provKey, displayModel)
+      : ctxW?.limitTokens || ctxW?.maxContextTokens || r?.limitTokens || r?.contextLimit || 0;
+    const {
+      usedTokens: safeUsed,
+      limitTokens: limTok,
+      pct: ctxPct
+    } = S.resolveDisplayContextMetrics(provKey, rawCardModel || displayModel, rawUsedTok, rawLimTok, false);
+    const devEntry = r?.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null;
+    const devLabel = r?.deviceName || devEntry?.name || '';
+    return {
+      provKey,
+      grpObj,
+      td,
+      cardCfg,
+      forwardModel,
+      displayModel,
+      nextModelLabel,
+      safeUsed,
+      limTok,
+      ctxPct,
+      devEntry,
+      devLabel
+    };
+  }
+
   function renderSessionCardHtml(r, subMeta = null) {
-    const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     if (r.isLinkedDraft || r.id === '__new__') {
-      const provLabel = S.providerLabel(provKey);
+      const provKeyDraft = S.providerOfFeature(r.provider, 'provider_ui_label');
+      const provLabel = S.providerLabel(provKeyDraft);
       const isSubCardDraft = subMeta ? Boolean(subMeta.isSubRow) : true;
       return `
-      <div class="session-card${isSubCardDraft ? ' is-sub-card' : ''} is-linked-draft" data-session-id="__new__" data-session-prov="${provKey}">
-        <div class="sess-left">
-          <span class="sess-status-dot open" aria-label="draft"></span>
-          <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-          <div class="sess-body">
+      <div class="session-card${isSubCardDraft ? ' is-sub-card' : ''} is-linked-draft" data-session-id="__new__" data-session-prov="${provKeyDraft}">
+        <div class="sess-main-row">
+          <div class="sess-left">
+            <span class="sess-status-dot open" aria-label="draft"></span>
+            <span class="prov-glyph">${S.PROVIDER_ICONS[provKeyDraft]}</span>
             <div class="sess-title-row">
               <span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>
               <span class="sess-title">${S.esc(r.title || 'New linked session')}</span>
@@ -3719,48 +3778,31 @@
                   : ''
               }
             </div>
-            <div class="sess-sub-row tabular">
-              <span>${S.esc(provLabel)}</span>
-              <span>· Unsent linked draft</span>
-            </div>
+          </div>
+          <div class="sess-right">
+            <button type="button" class="sess-icon-btn sess-close-tab-btn" data-close-editor-tab="__new__" aria-label="Close linked draft">${S.UI_ICONS.close}</button>
           </div>
         </div>
-        <div class="sess-right">
-          <button type="button" class="sess-act-btn" data-close-editor-tab="__new__" aria-label="Close linked draft">Close Draft</button>
+        <div class="sess-sub-row tabular">
+          <span class="sess-meta-text"><span class="sess-meta-item">${S.esc(provLabel)}</span><span class="sess-meta-item">Unsent linked draft</span></span>
         </div>
       </div>
     `;
     }
-    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
-    const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
-    const td = S.threadsCache[r.id];
-    const ctxW = td?.contextWindow;
-    // The card names the model the session ran on (owner 2026-12-12: a card read Opus on a session whose every reply
-    // came from Fable): the PC's transcript word, ranModel (theo-hub data.js), since the PC's row `model` shows a pick
-    // until a newer reply. A model picked for the next message shows beside it as "Next" when it is another model:
-    // this page's standing pick (models.js savedSessionModelPick, which the composer and the send follow), else one
-    // the PC reports from another device.
-    const savedCardPick = r.id ? S.savedSessionModelPick(r, provKey) : null;
-    const cardCfg = savedCardPick ? S.getEffectiveSessionModelConfig(r, provKey, false) : null;
-    const pickLaid = Boolean(savedCardPick || r.hostModel);
-    // The session's history names its model in more detail, but the list is newer once the PC has dated a later reply
-    // (a card for a session not opened since would name the model of its last visit).
-    const rowModelNewer = Boolean(r.model) && Number(r.modelUpdatedAt || 0) > Number(td?.modelUpdatedAt || 0);
-    const rawCardModel = r.ranModel
-      ? r.ranModel
-      : pickLaid
-        ? S.rowRanModel(r) || ctxW?.modelLabel || ctxW?.modelName || td?.model || ''
-        : rowModelNewer
-          ? r.model
-          : ctxW?.modelLabel || ctxW?.modelName || td?.model || r.model;
-    const displayModel = S.normalizeDisplayModel(rawCardModel, provKey);
-    const modelNameOf = (raw) =>
-      String(S.normalizeDisplayModel(raw, provKey) || '')
-        .replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '')
-        .trim();
-    const forwardModel = cardCfg ? cardCfg.modelEntry?.label || cardCfg.displayLabel || '' : r.ranModel ? S.rowPcModel(r) : '';
-    const forwardName = forwardModel ? modelNameOf(forwardModel) : '';
-    const nextModelLabel = forwardName && forwardName.toLowerCase() !== modelNameOf(rawCardModel).toLowerCase() ? forwardName : '';
+    const {
+      provKey,
+      grpObj,
+      td,
+      cardCfg,
+      forwardModel,
+      displayModel,
+      nextModelLabel,
+      safeUsed,
+      limTok,
+      ctxPct,
+      devEntry,
+      devLabel
+    } = resolveSessionCardSummary(r);
     // The Neon pill offers a switch away from Neon, so it asks what the session is set to run on next: a pick standing
     // over a Neon session (the pill's own one-tap switch) hides it at once.
     const showNeonCardPill = Boolean(
@@ -3768,15 +3810,6 @@
         /*parity:neon_default_model_guard*/ provKey === 'antigravity' &&
         (forwardModel ? /neon/i.test(String(cardCfg?.displayLabel || forwardModel)) : r.neonWarning || /neon/i.test(String(displayModel || '')))
     );
-    const rawUsedTok = ctxW?.usedTokens ?? r.usedTokens ?? r.contextTokens ?? 0;
-    const rawLimTok = pickLaid || nextModelLabel
-      ? S.inferDefaultContextLimit(provKey, displayModel)
-      : ctxW?.limitTokens || ctxW?.maxContextTokens || r.limitTokens || r.contextLimit || 0;
-    const {
-      usedTokens: safeUsed,
-      limitTokens: limTok,
-      pct: ctxPct
-    } = S.resolveDisplayContextMetrics(provKey, rawCardModel || displayModel, rawUsedTok, rawLimTok, false);
     const statusCls = sessionCardStatusClass(r);
     const isOpenTabCard = Boolean(r.id && S.isSessionOpenTab(r));
     const { runningTasks: sessBgRunningTasks, runningCount: sessBgRunning } =
@@ -3788,9 +3821,15 @@
       sessBgRunning > 0
         ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
         : '';
-    const devEntry = r.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null;
-    const devLabel = r.deviceName || devEntry?.name || '';
-    const devBadgeHtml = devLabel
+    const fleetCount = typeof S.getUnifiedFleetDevices === 'function'
+      ? S.getUnifiedFleetDevices().length
+      : S.fleetDevicesMap.size;
+    const showHostOnCard = Boolean(
+      devLabel &&
+      fleetCount > 1 &&
+      (!S.prefs.selectedDeviceFilter || S.prefs.selectedDeviceFilter === 'all')
+    );
+    const devBadgeHtml = showHostOnCard
       ? `<span class="sess-device-badge ${devEntry?.online ? 'is-online' : ''}" aria-label="Host machine: ${S.esc(devLabel)}">${devEntry?.online ? '●' : '◐'} ${S.esc(devLabel)}</span>`
       : '';
     const isPinnedCard = S.isRowPinned(r);
@@ -3798,17 +3837,74 @@
     const isSubCard = Boolean(subMeta?.isSubRow);
     const subCount = Number(subMeta?.subCount || 0);
     const subCollapsed = Boolean(subMeta?.subCollapsed);
-    const effParentId = typeof S.getEffectiveParentId === 'function' ? S.getEffectiveParentId(r) : '';
     const subToggleHtml =
       subCount > 0
-        ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount} linked</span></button>`
+        ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount}</span></button>`
         : '';
+    const isRunningOrLimit =
+      r.status === 'working' ||
+      r.dot === 'running' ||
+      sessBgRunning > 0 ||
+      (r.bgTask?.state === 'running' &&
+        !isExpiredOneShotBgTimer(r.bgTask) &&
+        (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0));
+    const stopBtnHtml = isRunningOrLimit
+      ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
+      : typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)
+        ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id)}" aria-label="${S.esc(S.LIMIT_STOP_TIP || 'Stop: cancel the automatic resume')}">■ Stop</button>`
+        : '';
+    const nonDefaultBranch =
+      r.branch && !/^(main|master)$/i.test(String(r.branch).trim()) ? String(r.branch).trim() : '';
+    const ctxToneCls = ctxPct >= 90 ? ' is-crit' : ctxPct >= 75 ? ' is-warn' : '';
+    const ctxMetricHtml = safeUsed > 0
+      ? `<span class="sess-meta-item sess-ctx-metric tabular${ctxToneCls}" aria-label="Context window usage"><span class="sess-ctx-ratio">${S.fmtCompact(safeUsed)} / ${S.fmtCompact(limTok)} · </span>${ctxPct}%</span>`
+      : '';
+    const ageStr =
+      typeof S.shortSidebarAge === 'function'
+        ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
+        : S.timeAgo(S.getRowLastWorkedMs(r));
+    const metaItems = [
+      r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
+      nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',
+      displayModel ? `<span class="sess-meta-item">${S.esc(displayModel)}</span>` : '',
+      ctxMetricHtml,
+      ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : ''
+    ].filter(Boolean);
+    const metaTextHtml = metaItems.length ? `<span class="sess-meta-text">${metaItems.join('')}</span>` : '';
+    const searchInChatPillHtml = (() => {
+      const qCur = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
+      const hit =
+        qCur.length >= 3 &&
+        String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
+          ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
+          : null;
+      return hit && hit.matchCount > 0
+        ? `<button type="button" class="search-in-chat-pill tabular" data-open-search-hit="${S.esc(r.id)}">${hit.matchCount} in chat</button>`
+        : '';
+    })();
+    const exceptionPillsHtml = [
+      devBadgeHtml,
+      grpObj ? `<span class="tag-pill sess-group-pill">${S.esc(grpObj.name)}</span>` : '',
+      !r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : '',
+      !r.archived && typeof S.renderCutOffPillHtml === 'function' ? S.renderCutOffPillHtml(r) : '',
+      relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : '',
+      S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : '',
+      !r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : '',
+      nextModelLabel
+        ? `<span class="tag-pill sess-next-model" data-micro-tip="Your next message here runs on ${S.esc(nextModelLabel)}" aria-label="Next message runs on ${S.esc(nextModelLabel)}">Next: ${S.esc(nextModelLabel)}</span>`
+        : '',
+      showNeonCardPill && r.id
+        ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
+        : '',
+      bgPillHtml,
+      subToggleHtml
+    ].filter(Boolean).join('');
     return `
-      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}">
-        <div class="sess-left">
-          <span class="sess-status-dot ${sessionCardDotClass(r, statusCls, isOpenTabCard)}" aria-label="${S.esc(r.status || 'idle')}"></span>
-          <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-          <div class="sess-body">
+      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}>
+        <div class="sess-main-row">
+          <div class="sess-left">
+            <span class="sess-status-dot ${sessionCardDotClass(r, statusCls, isOpenTabCard)}" aria-label="${S.esc(r.status || 'idle')}"></span>
+            <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
@@ -3818,106 +3914,31 @@
                   ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
                   : ''
               }
-              ${
-                (() => {
-                  const qCur = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
-                  const hit =
-                    qCur.length >= 3 &&
-                    String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
-                      ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
-                      : null;
-                  return hit && hit.matchCount > 0
-                    ? `<button type="button" class="search-in-chat-pill tabular" data-open-search-hit="${S.esc(r.id)}">${hit.matchCount} in chat</button>`
-                    : '';
-                })()
-              }
-            </div>
-            <div class="sess-sub-row tabular">
-              ${devBadgeHtml}
-              ${!r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : ''}
-              ${!r.archived && typeof S.renderCutOffPillHtml === 'function' ? S.renderCutOffPillHtml(r) : ''}
-              ${relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : ''}
-              ${S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : ''}
-              ${!r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : ''}
-              ${r.folder ? `<span class="tag-pill">${S.esc(r.folder)}</span>` : ''}
-              ${r.branch ? `<span>⎇ ${S.esc(r.branch)}</span>` : ''}
-              <span>${S.esc(displayModel)}</span>
-              ${
-                nextModelLabel
-                  ? `<span class="tag-pill sess-next-model" data-micro-tip="Your next message here runs on ${S.esc(nextModelLabel)}" aria-label="Next message runs on ${S.esc(nextModelLabel)}">Next: ${S.esc(nextModelLabel)}</span>`
-                  : ''
-              }
-              ${
-                showNeonCardPill && r.id
-                  ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
-                  : ''
-              }
-              ${
-                safeUsed > 0
-                  ? `<span class="tag-pill tabular" aria-label="Context window usage">${S.fmtCompact(safeUsed)} / ${S.fmtCompact(limTok)} · ${ctxPct}%</span>`
-                  : ''
-              }
-              ${bgPillHtml}
-              <span>· ${S.timeAgo(S.getRowLastWorkedMs(r))}</span>
-              ${isOpenTabCard ? `<span class="tag-pill" style="color:var(--brass)">Open Tab</span>` : ''}
-              ${subToggleHtml}
+              ${searchInChatPillHtml}
             </div>
           </div>
-        </div>
-        <div class="sess-right">
-          ${
-            r.status === 'working' ||
-            r.dot === 'running' ||
-            sessBgRunning > 0 ||
-            (r.bgTask?.state === 'running' &&
-              !isExpiredOneShotBgTimer(r.bgTask) &&
-              (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0))
-              ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
-              : typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)
-                ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id)}" aria-label="${S.esc(S.LIMIT_STOP_TIP || 'Stop: cancel the automatic resume')}">■ Stop</button>`
+          <div class="sess-right">
+            ${stopBtnHtml}
+            ${
+              !r.archived && isOpenTabCard
+                ? `<button type="button" class="sess-icon-btn sess-close-tab-btn" data-close-editor-tab="${S.esc(r.id)}" aria-label="Close session tab">${S.UI_ICONS.close}</button>`
                 : ''
-          }
-          ${
-            !r.archived && isOpenTabCard
-              ? `<button type="button" class="sess-act-btn" data-close-editor-tab="${S.esc(r.id)}" aria-label="Close session tab">Close Tab</button>`
-              : ''
-          }
-          ${
-            !r.archived && r.id
-              ? `<button type="button" class="sess-act-btn pin-btn${isPinnedCard ? ' active' : ''}" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${!isPinnedCard}" aria-pressed="${isPinnedCard}" aria-label="${isPinnedCard ? 'Unpin chat' : 'Pin chat'}">${isPinnedCard ? S.PIN_FILLED_SVG : S.PIN_OUTLINE_SVG}<span>${isPinnedCard ? 'Pinned' : 'Pin'}</span></button>`
-              : ''
-          }
-          ${
-            // A read-only session's (Codex until Phase 5) linked session starts as Claude Code (sidebar.js
-            // openNewLinkedSession), as the desktop row menu's does.
-            !r.archived && r.id
-              ? `<button type="button" class="sess-act-btn" data-sess-act="new-linked" data-id="${S.esc(r.id)}" aria-label="Start new linked sub-session">+ Linked</button>`
-              : ''
-          }
-          ${
-            !r.archived && r.id
-              ? `<button type="button" class="sess-act-btn" data-sess-act="link-parent" data-id="${S.esc(r.id)}" aria-label="${effParentId ? 'Change parent plan' : 'Link under plan'}">${effParentId ? 'Relink' : 'Link'}</button>`
-              : ''
-          }
-          ${
-            !r.archived && r.id && effParentId
-              ? `<button type="button" class="sess-act-btn" data-sess-act="unlink-parent" data-id="${S.esc(r.id)}" aria-label="Unlink from parent plan">↳ Unlink</button>`
-              : ''
-          }
-          <button type="button" class="sess-act-btn" data-sess-act="group" data-id="${S.esc(r.id || '')}" aria-label="Assign or move session to a group">
-            ${S.esc(grpObj ? grpObj.name : 'Group')}
-          </button>
-          ${
-            grpObj && !r.archived
-              ? `<button type="button" class="sess-act-btn" data-sess-act="group-remove" data-id="${S.esc(r.id || '')}" aria-label="Remove from ${S.esc(grpObj.name)}">✕</button>`
-              : ''
-          }
-          <button type="button" class="sess-act-btn" data-sess-act="unread" data-id="${S.esc(r.id || '')}" data-val="${!r.unread}" aria-label="Toggle unread">
-            ${r.unread ? '● Unread' : '○ Read'}
-          </button>
-          <button type="button" class="sess-act-btn" data-sess-act="archive" data-id="${S.esc(r.id || '')}" data-val="${!r.archived}" aria-label="${r.archived ? 'Unarchive' : 'Archive'}">
-            ${r.archived ? 'Restore' : 'Archive'}
-          </button>
+            }
+            ${
+              r.archived && r.id
+                ? `<button type="button" class="sess-act-btn sess-restore-btn" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="false" aria-label="Restore session">Restore</button>`
+                : ''
+            }
+            ${
+              r.id
+                ? `<button type="button" class="sess-icon-btn sess-more-btn" data-sess-ctx-menu="${S.esc(r.id)}" aria-label="Session actions">${S.UI_ICONS.more}</button>`
+                : ''
+            }
+          </div>
+        </div>
+        <div class="sess-sub-row tabular">
+          ${metaTextHtml}
+          ${exceptionPillsHtml}
         </div>
       </div>
     `;
@@ -3953,7 +3974,7 @@
       : { rows: items, metaById: null };
     const bodyHtml = org.rows.length
       ? org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('')
-      : `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Use <strong>Group</strong> on any session card to move it here.</div>`;
+      : `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
 
     const moveUpBtnHtml = canMoveUp
       ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-up" data-group-id="${S.esc(id)}" data-micro-tip="Move group up" aria-label="Move ${S.esc(name)} up">${S.UI_ICONS.arrowUp}</button>`
@@ -6183,6 +6204,7 @@
     renderNotifModal,
     renderPulseView,
     renderSessionsView,
+    resolveSessionCardSummary,
     renderWorkspacesView,
     reorderPulseQuotaCard,
     syncProviderNewSessionButtons

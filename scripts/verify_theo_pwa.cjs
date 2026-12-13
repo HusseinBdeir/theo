@@ -8219,13 +8219,15 @@ async function main() {
             const totalOccurrences = document.querySelectorAll('#view-sessions .session-card[data-session-id="pin-grp-old-pinned"]').length;
             const cardIds = [...document.querySelectorAll('#view-sessions .session-card[data-session-id]')].map((c) => c.dataset.sessionId);
             const pCard = document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"]');
-            const hasGlyph = Boolean(pCard?.querySelector('.sess-pin-glyph'));
-            const activePinBtn = pCard?.querySelector('.sess-act-btn.pin-btn.active');
-            const hasActiveBtn = Boolean(activePinBtn);
-            const activePinColor = activePinBtn ? getComputedStyle(activePinBtn).color : '';
+            const pinGlyph = pCard?.querySelector('.sess-pin-glyph');
+            const hasGlyph = Boolean(pinGlyph);
+            const activePinColor = pinGlyph ? getComputedStyle(pinGlyph).color : '';
+            pCard?.querySelector('[data-sess-ctx-menu]')?.click();
+            const sheetPinLabel = document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="pin"]')?.textContent?.trim() || '';
+            document.getElementById('ide-context-sheet-backdrop')?.click();
             const overflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
             const titles = document.querySelectorAll('[title]').length;
-            return { cardIds, hasPinShelf: Boolean(pinShelf), alphaPinBadgeExpanded, alphaCardIds, alphaCount, ugCardIds, ugCount, alphaCollapsed, alphaBadgeText, alphaBadgeColor, alphaBadgeRole, alphaBadgeAria, overflowXCollapsed, alphaReexpandedByBadge, alphaPinBadgeAfterExpand, totalOccurrences, hasGlyph, hasActiveBtn, activePinColor, overflowX, titles };
+            return { cardIds, hasPinShelf: Boolean(pinShelf), alphaPinBadgeExpanded, alphaCardIds, alphaCount, ugCardIds, ugCount, alphaCollapsed, alphaBadgeText, alphaBadgeColor, alphaBadgeRole, alphaBadgeAria, overflowXCollapsed, alphaReexpandedByBadge, alphaPinBadgeAfterExpand, totalOccurrences, hasGlyph, sheetPinLabel, activePinColor, overflowX, titles };
           })()`);
           assert.strictEqual(mobPin.hasPinShelf, false, `Mobile ${theme} Sessions must NOT render [data-session-group="pinned"] shelf`);
           assert.strictEqual(mobPin.alphaPinBadgeExpanded, 0, `Mobile ${theme} expanded group must render 0 .group-pin-badge`);
@@ -8244,9 +8246,9 @@ async function main() {
           assert.strictEqual(mobPin.overflowXCollapsed, 0, `Mobile 390x844 ${theme} collapsed group with pin badge must have 0px overflow`);
           assert.strictEqual(mobPin.alphaReexpandedByBadge && mobPin.alphaPinBadgeAfterExpand === 0, true, `Mobile ${theme} clicking .group-pin-badge must expand grp-alpha and remove badge`);
           assert.strictEqual(mobPin.hasGlyph, true, `Mobile ${theme} session card must show .sess-pin-glyph`);
-          assert.strictEqual(mobPin.hasActiveBtn, true, `Mobile ${theme} session card must mark .sess-act-btn.pin-btn.active`);
+          assert.strictEqual(mobPin.sheetPinLabel, 'Unpin Chat', `Mobile ${theme} session action sheet must show Unpin Chat`);
           if (theme === 'light') {
-            assert.strictEqual(mobPin.activePinColor, 'rgb(138, 92, 24)', 'Light theme .sess-act-btn.pin-btn.active must use --brass-deep for WCAG AA contrast');
+            assert.strictEqual(mobPin.activePinColor, 'rgb(138, 92, 24)', 'Light theme .sess-pin-glyph must use --brass-deep for WCAG AA contrast');
             assert.strictEqual(mobPin.alphaBadgeColor, 'rgb(138, 92, 24)', 'Light theme .group-pin-badge must use --brass-deep for WCAG AA contrast');
           }
           assert.strictEqual(mobPin.overflowX, 0, `Mobile 390x844 ${theme} Sessions with pins must have 0px overflow`);
@@ -8284,7 +8286,8 @@ async function main() {
           const ugPinArch = Boolean(rowsAfterBulk.find((r) => r.id === 'pin-ug-pinned-closed')?.archived);
           const ugPinStillPinned = Boolean(rowsAfterBulk.find((r) => r.id === 'pin-ug-pinned-closed')?.pinned);
           window.__theoLastQuarantinedCmd = null;
-          document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"] [data-sess-act="archive"]')?.click();
+          document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"] [data-sess-ctx-menu]')?.click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="archive"]')?.click();
           const singleCmd = window.__theoLastQuarantinedCmd;
           const rowsAfterSingle = window.__theoTestWs.getState()?.rows || [];
           const pinnedAfterArch = rowsAfterSingle.find((r) => r.id === 'pin-ug-pinned-closed');
@@ -8312,7 +8315,8 @@ async function main() {
 
         // 4. Multi-Host LWW override vs stale snapshot, then newer WS rowPatch(seq:2) re-pin
         const lwwPrep = await evalJs(`(() => {
-          document.querySelector('#view-sessions .session-card[data-session-id="pin-grp-old-pinned"] .sess-act-btn.pin-btn')?.click();
+          document.querySelector('#view-sessions .session-card[data-session-id="pin-grp-old-pinned"] [data-sess-ctx-menu]')?.click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="pin"]')?.click();
           const rowPinned = Boolean((window.__theoTestWs.getState()?.rows || []).find((r) => r.id === 'pin-grp-old-pinned')?.pinned);
           const hasMobPinnedShelf = Boolean(document.querySelector('#view-sessions [data-session-group="pinned"]'));
           const mobAlphaOrder = [...document.querySelectorAll('#view-sessions [data-session-group="grp-alpha"] .session-card[data-session-id]')].map((c) => c.dataset.sessionId);
@@ -26282,7 +26286,11 @@ async function main() {
           return { blw: cs.borderLeftWidth, brw: cs.borderRightWidth, blc: cs.borderLeftColor, brc: cs.borderRightColor };
         })()`);
         assert.ok(subCardCss63 && subCardCss63.blw === subCardCss63.brw && subCardCss63.blc === subCardCss63.brc, `idle sub-card must not override left border: ${JSON.stringify(subCardCss63)}`);
-        await evalJs(`(() => { document.querySelector('.session-card[data-session-id="p63-solo"] [data-sess-act="link-parent"]')?.click(); return true; })()`);
+        await evalJs(`(() => {
+          document.querySelector('.session-card[data-session-id="p63-solo"] [data-sess-ctx-menu]')?.click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="link-parent"]')?.click();
+          return true;
+        })()`);
         await waitCond63(`!document.getElementById('link-parent-modal')?.hidden`, 'link-parent modal opens');
         const pickIds63 = await evalJs(`Array.from(document.querySelectorAll('#link-parent-list [data-link-parent-pick]')).map((b) => b.getAttribute('data-link-parent-pick'))`);
         assert.ok(pickIds63.indexOf('p63-root') !== -1 && pickIds63.indexOf('p63-root') < pickIds63.indexOf('p63-alpha'), `plan root must rank before Alpha baseline: ${JSON.stringify(pickIds63)}`);
