@@ -4,8 +4,8 @@
 // both options"; the PC side is theo-hub test/steer-running-turn.test.cjs). A running Claude turn the PC marks
 // `steerable` offers Steer (button, Ctrl+Enter, and on the queued strip) beside Queue; a steer is a `send` with
 // `steer: true`, never a queueFollowUp or a forced interrupt; the PC's "queued instead" answer shows the queued strip,
-// a failure gives the text back; a run that cannot take one (Antigravity) offers only Queue; a steer in the
-// transcript shows a Steered tag and no edit; Steer and Queue fit side by side on a phone.
+// a failure gives the text back; an unsteerable run offers only Queue while a steerable Antigravity hub run offers Steer;
+// a steer in the transcript shows a Steered tag and no edit; Steer and Queue fit side by side on a phone.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl }) {
     const prevState103 = srv.mockStatePayload;
@@ -21,6 +21,7 @@ module.exports = {
       groups: [],
       rows: [
         { id: 'st103-claude', title: 'Steerable run', provider: 'claude', folder: 'theo', status: 'working', dot: 'running', category: 'working', open: true, at: now103 - 1000, deviceId: 'host-103', steerable: true },
+        { id: 'st103-agy-hub', title: 'Antigravity hub run', provider: 'antigravity', model: 'Gemini 4 Carbon (High)', folder: 'theo', status: 'working', dot: 'running', category: 'working', open: true, at: now103 - 1500, deviceId: 'host-103', steerable: true },
         { id: 'st103-agy', title: 'Antigravity run', provider: 'antigravity', folder: 'theo', status: 'working', dot: 'running', category: 'working', open: true, at: now103 - 2000, deviceId: 'host-103' }
       ]
     };
@@ -37,6 +38,14 @@ module.exports = {
           { id: 'q103-1', role: 'user', kind: 'steer', text: 'also check the legend', createdAt: new Date(now103 - 7000).toISOString(), toolCalls: [], editable: false },
           { id: 'a103-2', role: 'assistant', text: 'Checking the legend next.', createdAt: new Date(now103 - 6000).toISOString(), toolCalls: [] }
         ]
+      },
+      'st103-agy-hub': {
+        id: 'st103-agy-hub',
+        provider: 'antigravity',
+        title: 'Antigravity hub run',
+        model: 'Gemini 4 Carbon (High)',
+        status: 'working',
+        messages: [{ id: 'u103-ah', role: 'user', text: 'Steerable Antigravity task', createdAt: new Date(now103 - 5500).toISOString(), toolCalls: [] }]
       },
       'st103-agy': {
         id: 'st103-agy',
@@ -98,7 +107,7 @@ module.exports = {
           activeTab: 'chat',
           composerMode: 'reply',
           selectedThreadId: 'st103-claude',
-          openEditorTabs: ['st103-claude', 'st103-agy'],
+          openEditorTabs: ['st103-claude', 'st103-agy-hub', 'st103-agy'],
           theme: 'dark',
           themeUserSet: true
         }));
@@ -252,7 +261,7 @@ module.exports = {
       await reply103(null);
       await type103('');
 
-      // 8. A running Antigravity session (the PC never marks it steerable): Queue only, and no Steer on its queued strip
+      // 8. An unsteerable running session: Queue only, and no Steer on its queued strip
       assert.ok(await openSession103('st103-agy'), '#103 open the Antigravity session');
       await waitCond103(`String(window.__theoTestWs?.getPrefs?.()?.selectedThreadId || document.querySelector('.ide-tree-row.active')?.dataset?.ideOpenSession || '') === 'st103-agy' || ${userBubbleHas103('Long Antigravity task')}`, 'Antigravity session open');
       await type103('Queue this for Antigravity');
@@ -263,6 +272,23 @@ module.exports = {
       await waitCond103(`!document.getElementById('composer-queued-strip').hidden`, 'Antigravity: queued');
       assert.strictEqual(await evalJs(`Boolean(document.querySelector('#composer-queued-strip [data-queued-act="steer"]'))`), false, '#103 no Steer on a queued strip the run cannot take');
       await evalJs(`(() => { document.querySelector('#composer-queued-strip [data-queued-act="cancel"]')?.click(); return true; })()`);
+
+      // 8b. A steerable Antigravity hub session (Gemini / Carbon / GPT-OSS): Steer shows and sends steer:true
+      assert.ok(await openSession103('st103-agy-hub'), '#103 open the steerable Antigravity hub session');
+      await waitCond103(`String(window.__theoTestWs?.getPrefs?.()?.selectedThreadId || document.querySelector('.ide-tree-row.active')?.dataset?.ideOpenSession || '') === 'st103-agy-hub' || ${userBubbleHas103('Steerable Antigravity task')}`, 'Antigravity hub session open');
+      await reply103({ out: { ok: true, steered: true } });
+      await clearCmds103();
+      await type103('Steer Carbon mid-turn');
+      await waitCond103(steerShown103, 'Antigravity hub: Steer shows');
+      await evalJs(`(() => { document.getElementById('composer-steer-btn').click(); return true; })()`);
+      await waitCond103(`(window.__st103Cmds || []).length >= 1`, 'Antigravity hub steer dispatched');
+      const agySteerSent103 = await cmds103();
+      assert.deepStrictEqual(
+        agySteerSent103.map((c) => [c.type, c.steer, c.id, c.prompt]),
+        [['send', true, 'st103-agy-hub', 'Steer Carbon mid-turn']],
+        `#103 Antigravity hub Steer: ${JSON.stringify(agySteerSent103)}`
+      );
+      await reply103(null);
 
       // 9. Phone: Steer and Queue fit side by side inside the composer, neither cut off nor overlapping
       assert.ok(await openSession103('st103-claude'), '#103 back to the steerable session');
