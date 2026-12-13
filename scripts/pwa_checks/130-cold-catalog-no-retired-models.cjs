@@ -149,6 +149,7 @@ module.exports = {
           desktopWorkbenchBootV92: true,
           selectedThreadId: flashId,
           composerMode: 'reply',
+          lastNewSessionProvider: 'antigravity',
           openEditorTabs: [argonId, flashId, planId],
           closedEditorTabIds: [],
           // An owner who once picked Flash as their default, and Argon High for the Flash session.
@@ -360,8 +361,8 @@ module.exports = {
       assert.ok(!RETIRED_RE.test(`${argonSend130.model} ${argonSend130.displayModel || ''}`), `#130 reply must name nothing retired: ${JSON.stringify(argonSend130)}`);
 
       // 4. A new Antigravity session: Carbon High.
-      await evalJs(`(() => { document.getElementById('btn-sess-new-agy')?.click(); return true; })()`);
-      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__'`, 'new Antigravity session');
+      await evalJs(`(() => { document.getElementById('btn-sess-new-session')?.click(); return true; })()`);
+      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__' && window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode === 'new-antigravity'`, 'new Antigravity session');
       await sleep(60);
       const newCfg130 = await evalJs(`(() => {
         const c = window.__theoTestWs.getModelRecommenderApi().getEffectiveSessionModelConfig(null, 'antigravity', true);
@@ -379,8 +380,8 @@ module.exports = {
       assert.strictEqual(newSend130.effort, 'high');
 
       // A new-session pick naming Argon Low (an older draft's saved model, a phase plan) is Carbon Low.
-      await evalJs(`(() => { document.getElementById('btn-sess-new-agy')?.click(); return true; })()`);
-      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__'`, 'new Antigravity session again');
+      await evalJs(`(() => { document.getElementById('btn-sess-new-session')?.click(); return true; })()`);
+      await waitCond130(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === '__new__' && window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode === 'new-antigravity'`, 'new Antigravity session again');
       const newPick130 = await evalJs(`(() => {
         const api = window.__theoTestWs.getModelRecommenderApi();
         const applied = api.setSessionModelConfig({ provider: 'antigravity', threadId: '__new__', modelId: 'gemini-4-argon', effort: 'low', persistProviderDefault: false });
