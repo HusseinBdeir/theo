@@ -5336,7 +5336,8 @@
     const label = S.providerLabel((row && row.provider) || S.threadsCache?.[sessionIdOrProv]?.provider || sessionIdOrProv) || 'This';
     return `${label} sessions are read-only in THEO for now: their history is here, replies come later.`;
   }
-  // The message box of a read-only session gives way to one line that says so (the form keeps its place).
+  // The message box of a read-only session gives way to one line that says so (the form keeps its place), and a
+  // button that carries the session on in Claude Code (continueReadOnlyInClaude).
   function syncReadOnlyComposer(meta) {
     const form = S.$('chat-composer-form');
     const note = S.$('composer-readonly-note');
@@ -5345,13 +5346,61 @@
     if (!note) return;
     if (note.hidden === on) note.hidden = !on;
     if (on) {
-      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span>${S.esc(readOnlySessionNote(meta.viewProv))}</span>`;
+      const tid = String(meta.tid || '').trim();
+      const continueHtml = tid
+        ? `<button type="button" class="composer-readonly-continue" data-readonly-continue="${S.esc(tid)}" aria-label="Continue this session in a new Claude Code session"><span class="prov-glyph">${S.PROVIDER_ICONS.claude || ''}</span><span>Continue in Claude Code</span></button>`
+        : '';
+      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(readOnlySessionNote(meta.viewProv))}</span>${continueHtml}`;
       if (note.dataset.renderSig !== html) {
         note.dataset.renderSig = html;
         S.domPatch.setHtml(note, html);
       }
     }
   }
+
+  // "Continue in Claude Code" (owner 2026-12-13, Codex plan idea #2): while THEO only reads a provider's sessions
+  // (Codex until Phase 5), one tap opens a new Claude Code session linked under the session shown (under its family's
+  // root, one level), in its repo, with a draft whose Context line names it. The PC hands that session the read-only
+  // one's history when it starts (theo-hub remote.js expandCrossSessionContextForSend reads Codex since Phase 4: the
+  // parent and every conversation:// link). Nothing is sent until the owner sends, and the read-only session itself is
+  // never written to. A session with no row here (a search hit) or archived is named in the draft but not linked.
+  // Returns true when the draft was opened.
+  function continueReadOnlyInClaude(sessionId) {
+    const id = String(sessionId || '').trim();
+    if (!id || S.isPinLocked?.() || !isReadOnlySession(id) || typeof S.enterNewSessionMode !== 'function') return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const row = rows.find((r) => r && r.id === id) || null;
+    const detail = S.threadsCache?.[id] || S.historicalThreadWindowById?.get?.(id) || null;
+    const rawTitle = String(row?.title || detail?.title || '').trim();
+    const shortTitle = typeof S.familyShortTitle === 'function' ? S.familyShortTitle : null;
+    // The link's words and the quoted name hold no brackets or quotes (the namers read `Context: [words](link)`).
+    const tidy = (t) => String(t || '').replace(/["[\]]/g, '').replace(/\s+/g, ' ').trim();
+    const linkTitle = tidy(shortTitle ? shortTitle(rawTitle, { peel: false, max: 120 }) : rawTitle.slice(0, 120)) || 'Session';
+    const headTitle = tidy(shortTitle ? shortTitle(rawTitle) : '') || linkTitle;
+    const provName = S.providerLabel(row?.provider || detail?.provider || '') || 'Codex';
+    const rootId = row && !row.archived ? S.getEffectiveParentIdOrSelf?.(id, rows) || id : '';
+    const rootRow = rootId ? rows.find((r) => r && r.id === rootId) || row : null;
+    const prompt = `Continue "${headTitle}" from ${provName}.\n\nContext: [${linkTitle}](conversation://${id})`;
+    clearSavedNewDraftModelOverride();
+    S.enterNewSessionMode('claude', {
+      parentId: rootId,
+      groupId: (rootRow && rootRow.group) || (row && row.group) || '',
+      repoPrefix: groupingRouteForRow(row || detail).repo
+    });
+    const inp = S.$('composer-input');
+    if (!inp) return false;
+    // As a grouping button's fill: a box still holding exactly what such a button wrote is replaced, anything else is
+    // kept and the draft goes below it.
+    const cur = String(inp.value || '').trim();
+    if (cur && !composerAttachments.length && readGroupingFills().includes(hashSuggestText(cur))) inp.value = '';
+    const filled = insertComposerPrefill(prompt);
+    noteGroupingFill(prompt);
+    filled?.dispatchEvent(new Event('input', { bubbles: true }));
+    // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
+    flushComposerDraftSave();
+    return true;
+  }
+  S.continueReadOnlyInClaude = continueReadOnlyInClaude;
 
   function resolveStreamSessionMeta(targetToken, rows = [], fallbackNewMode = 'new-antigravity') {
     const clean = String(targetToken || '').trim();
@@ -18111,6 +18160,13 @@
         ev.preventDefault();
         ev.stopPropagation();
         openUserTurnEdit(editBtn.getAttribute('data-edit-user-turn') || '', paneSideForTarget(editBtn));
+        return;
+      }
+      const continueBtn = ev.target?.closest?.('[data-readonly-continue]');
+      if (continueBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        continueReadOnlyInClaude(continueBtn.getAttribute('data-readonly-continue') || '');
         return;
       }
       const groupingBtn = ev.target?.closest?.('[data-grouping-start]');

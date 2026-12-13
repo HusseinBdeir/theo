@@ -8833,6 +8833,8 @@
           // Check #114: the real command door and the provider reader.
           dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), openFeatures: () => S.OPEN_FEATURES, startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h), handleStreamDelta: (d) => S.handleStreamDelta(d), enterNewSessionMode: (p, o) => S.enterNewSessionMode(p, o),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),
+          // Check #122: "Continue in Claude Code" on a read-only session, and a new linked session in its family.
+          continueReadOnlyInClaude: (id) => S.continueReadOnlyInClaude?.(id), openNewLinkedSession: (id, p) => S.openNewLinkedSession?.(id, p),
           buildMigrationUrl: () => S.buildTheoMigrationUrl(),
           renderSidebar: () => S.renderIdeSidebar(),
           // Check #110: a PC shown offline gets no Mark as Read when a session is left.

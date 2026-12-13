@@ -3462,6 +3462,55 @@ html[data-theme="dark"] .tools-details {
   flex-shrink: 0;
 }
 
+/* The note's text takes the row; "Continue in Claude Code" sits at its end, and drops below it on a phone. */
+.composer-readonly-note {
+  flex-wrap: wrap;
+}
+
+.composer-readonly-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.composer-readonly-continue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 10px;
+  flex-shrink: 0;
+  max-width: 100%;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--chip-bg);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.composer-readonly-continue:focus-visible {
+  outline: 2px solid var(--steel);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .composer-readonly-continue:hover {
+    background: var(--chip-hover-bg);
+    border-color: color-mix(in srgb, var(--brass) 55%, transparent);
+    color: var(--text-heading);
+  }
+}
+
+@media (pointer: coarse) {
+  .composer-readonly-continue {
+    height: 32px;
+  }
+}
+
 .composer-suggest-strip {
   display: flex;
   align-items: center;

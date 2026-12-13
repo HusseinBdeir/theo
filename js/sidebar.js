@@ -4019,9 +4019,16 @@
     const rootId = getEffectiveParentIdOrSelf(sid, rows) || sid;
     const rootRow = rows.find((x) => x && x.id === rootId) || rRow;
     const safeTitle = familyShortTitle(rootRow?.title || '') || 'Parent Plan';
-    const prov = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
-    // A family whose root is read-only here (Codex until Phase 5) starts no new session from it.
-    if (S.isReadOnlyProvider(prov)) return false;
+    const rootProv = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
+    // A family whose root is read-only here (Codex until Phase 5) never starts a session of that provider: its new
+    // linked session is the tapped row's provider when that one runs here, else Claude Code, as the read-only note's
+    // "Continue in Claude Code" (chat.js continueReadOnlyInClaude), which puts Claude sessions in such families.
+    const tappedProv = rRow?.provider || fallbackProv || '';
+    const prov = !S.isReadOnlyProvider(rootProv)
+      ? rootProv
+      : tappedProv && !S.isReadOnlyProvider(tappedProv) && S.liveProviderOf(tappedProv) !== S.REFUSED_PROVIDER
+        ? tappedProv
+        : 'claude';
     enterNewSessionMode(prov, {
       parentId: rootId,
       groupId: rootRow?.group || '',
