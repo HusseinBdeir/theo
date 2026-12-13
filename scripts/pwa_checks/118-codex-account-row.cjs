@@ -225,16 +225,18 @@ module.exports = {
       await waitCond118(`Boolean(document.querySelector(${JSON.stringify(rowSel(CODEX_A) + ' .ide-qfill')}))`, 'Codex row opened');
       const sideOpen118 = await evalJs(`(() => {
         const a = document.querySelector(${JSON.stringify(rowSel(CODEX_A))});
+        const tip = a?.querySelector('[data-side-acct-toggle]')?.getAttribute('data-micro-tip') || '';
         return {
           fills: Array.from(a.querySelectorAll('.ide-qfill')).map((f) => f.className.replace('ide-qfill', '').trim()),
           labels: Array.from(a.querySelectorAll('.ide-qlbl')).map((l) => l.textContent.trim()),
-          email: a.querySelector('.ide-acct-email')?.textContent.trim() || ''
+          hasEmailRow: Boolean(a.querySelector('.ide-acct-email, .ide-acct-sub')),
+          tipHasEmail: tip.includes('codex118a@example.com')
         };
       })()`);
       assert.deepStrictEqual(
         sideOpen118,
-        { fills: ['codex', 'codex'], labels: ['Session (5hr)', 'Weekly (7 day)'], email: 'codex118a@example.com' },
-        `#118 an opened Codex row: two bars in the Codex tone: ${JSON.stringify(sideOpen118)}`
+        { fills: ['codex', 'codex'], labels: ['Session (5hr)', 'Weekly (7 day)'], hasEmailRow: false, tipHasEmail: true },
+        `#118 an opened Codex row: two bars in the Codex tone, email in hover tip only: ${JSON.stringify(sideOpen118)}`
       );
 
       // (a) Pulse: the same accounts as cards.

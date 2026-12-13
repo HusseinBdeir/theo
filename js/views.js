@@ -3505,6 +3505,7 @@
       S.persistCache();
     }
     renderPulseView();
+    S.renderIdeSidebar?.();
     await S.dispatchRemoteCommand({
       type: 'sessionAction',
       action: 'accountReorder',
@@ -3515,7 +3516,7 @@
       targetAccountId: opts.targetAccountId || '',
       position: opts.position || '',
       orderedIds: fullOrder
-    });
+    }).catch(() => {});
   }
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {

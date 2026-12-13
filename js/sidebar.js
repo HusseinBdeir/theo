@@ -3163,8 +3163,14 @@
     const email = String(acct?.account?.email || acct?.email || '').trim();
     const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
     const signedInCount = ordered.filter((x) => x.provKey === prov && S.isSignedInQuotaCard(x.acct)).length;
-    const canUp = ordered.length > 1 && idx > 0;
-    const canDown = ordered.length > 1 && idx < ordered.length - 1;
+    const canReorder = ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
+    const canUp = canReorder && idx > 0;
+    const canDown = canReorder && idx < ordered.length - 1;
+    const isAppleKb = /Mac|iPhone|iPad|iPod/i.test(
+      (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ''
+    );
+    const altUpHint = isAppleKb ? '⌥↑' : 'Alt+↑';
+    const altDownHint = isAppleKb ? '⌥↓' : 'Alt+↓';
     // Upgrade Plan Phase 2: the account row's menu keeps the fleet Claude mode (Bypass / Auto / Plan) one click away
     // now that the row is compact; the composer's mode pill stays the other way in.
     const curClaudeMode = /*parity:fleet_permission_mode*/ prov === 'claude' ? String(S.getEffectiveClaudePermissionMode?.() || '') : '';
@@ -3189,10 +3195,10 @@
           : ''
       }
       <button type="button" class="ctx-menu-item" data-acct-menu-act="label" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}" data-account-nick="${S.esc(nick)}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Edit Label…</span></span>
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Edit Label…</span></span><span class="meta-timestamp">F2</span>
       </button>
-      ${canUp ? `<button type="button" class="ctx-menu-item" data-account-move="up" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowUp}</span><span>Move Up</span></span></button>` : ''}
-      ${canDown ? `<button type="button" class="ctx-menu-item" data-account-move="down" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowDown}</span><span>Move Down</span></span></button>` : ''}
+      ${canUp ? `<button type="button" class="ctx-menu-item" data-account-move="up" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowUp}</span><span>Move Up</span></span><span class="meta-timestamp">${altUpHint}</span></button>` : ''}
+      ${canDown ? `<button type="button" class="ctx-menu-item" data-account-move="down" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.arrowDown}</span><span>Move Down</span></span><span class="meta-timestamp">${altDownHint}</span></button>` : ''}
       ${claudeModeItemsHtml}
       <button type="button" class="ctx-menu-item" data-acct-menu-act="refresh" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
         <span>Refresh Quotas</span>
@@ -6986,27 +6992,12 @@
         } else {
           barsHtml = limits.map((l) => renderSideRow(l, false)).join('');
         }
-        const canMoveUp = canReorderSide && cardIdx > 0;
-        const canMoveDown = canReorderSide && cardIdx < ordered.length - 1;
-        const moveBtnsHtml =
-          canReorderSide && (canMoveUp || canMoveDown)
-            ? `<span class="ide-acct-move-group${canMoveUp && canMoveDown ? ' dual' : ''}">${
-                canMoveUp
-                  ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="up" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move up" aria-label="Move account up">${S.UI_ICONS.arrowUp}</button>`
-                  : ''
-              }${
-                canMoveDown
-                  ? `<button type="button" class="ide-acct-icon-btn ide-acct-move-btn" data-account-move="down" data-account-id="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Move down" aria-label="Move account down">${S.UI_ICONS.arrowDown}</button>`
-                  : ''
-              }</span>`
-            : '';
         const isEditingLabel = Boolean(
           activeInlineAcctEdit && activeInlineAcctEdit.accountId === acctId && activeInlineAcctEdit.surface === 'sidebar'
         );
         const editRowHtml = isEditingLabel
           ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${provKey}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(activeInlineAcctEdit.value ?? nick)}" placeholder="Label (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
           : '';
-        const subRowHtml = `<div class="ide-acct-sub">${email ? `<span class="ide-acct-email">${S.esc(email)}</span>` : '<span></span>'}<span class="ide-acct-sub-tools">${moveBtnsHtml}<button type="button" class="ide-acct-icon-btn" data-account-label="${S.esc(acctId)}" data-account-prov="${provKey}" data-account-nick="${S.esc(nick)}" data-account-surface="sidebar" data-micro-tip="Edit account label" aria-label="Edit account label">${S.UI_ICONS.pencil}</button></span></div>`;
         const roleActive = Boolean(multi && isActive && badgeTxt);
         return `
           <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
@@ -7025,15 +7016,24 @@
               </div>
             </div>
             ${editRowHtml}
-            ${isExpanded ? `${subRowHtml}${barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}` : ''}
+            ${isExpanded && barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}
           </div>
         `;
       };
-      S.domPatch.patchKeyed(accountsEl, ordered, {
-        key: ({ acct, provKey }) => `acct:${acct?.id || `${provKey}:default`}`,
-        create: () => document.createElement('div'),
-        update: (el, entry) => S.domPatch.setOuterHtml(el, cardHtmlFor(entry, ordered.indexOf(entry)).trim())
-      });
+      const typingSidebarLabel = Boolean(
+        activeInlineAcctEdit &&
+          activeInlineAcctEdit.surface === 'sidebar' &&
+          document.activeElement &&
+          accountsEl.contains(document.activeElement) &&
+          document.activeElement.matches('.ide-acct-inline-edit')
+      );
+      if (!typingSidebarLabel) {
+        S.domPatch.patchKeyed(accountsEl, ordered, {
+          key: ({ acct, provKey }) => `acct:${acct?.id || `${provKey}:default`}`,
+          create: () => document.createElement('div'),
+          update: (el, entry) => S.domPatch.setOuterHtml(el, cardHtmlFor(entry, ordered.indexOf(entry)).trim())
+        });
+      }
       syncAccountStandbyNotice(signedInCards);
     } else if (side3pPill) {
       side3pPill.hidden = !(has3pSide || hide3pSide);
@@ -8784,6 +8784,181 @@
     return true;
   }
 
+  let draggedAcctCardId = '';
+  function attachAcctReorderDnd(container) {
+    if (!container || container.dataset.acctDndAttached) return;
+    container.dataset.acctDndAttached = '1';
+    let dragDownX = 0;
+    let dragDownY = 0;
+    let hasDragDown = false;
+    let dragDownBlocked = false;
+    container.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        dragDownX = Number(e.clientX || 0);
+        dragDownY = Number(e.clientY || 0);
+        hasDragDown = true;
+        dragDownBlocked = Boolean(
+          e.target.closest?.('.ide-acct-actions, .quota-head-actions, input, textarea, [data-acct-label-form]')
+        );
+      },
+      true
+    );
+    const clearDownPoint = () => {
+      hasDragDown = false;
+      dragDownBlocked = false;
+    };
+    container.addEventListener('pointerup', clearDownPoint, true);
+    container.addEventListener('pointercancel', clearDownPoint, true);
+    const clearDragClasses = () => {
+      container.querySelectorAll('.is-dragging, .drag-over-before, .drag-over-after').forEach((el) => {
+        el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after');
+      });
+    };
+    container.addEventListener('dragstart', (e) => {
+      if (hasDragDown && Math.hypot(Number(e.clientX || 0) - dragDownX, Number(e.clientY || 0) - dragDownY) < 4) {
+        e.preventDefault();
+        return;
+      }
+      if (
+        dragDownBlocked ||
+        e.target.closest?.('.ide-acct-actions, .quota-head-actions, input, textarea, [data-acct-label-form]')
+      ) {
+        e.preventDefault();
+        return;
+      }
+      const card = e.target.closest?.('[data-quota-card-id][draggable="true"]');
+      if (!card) return;
+      const editingThisOrFocused = Boolean(
+        activeInlineAcctEdit &&
+          (document.activeElement?.matches?.('.ide-acct-inline-edit') ||
+            activeInlineAcctEdit.accountId === card.dataset.quotaCardId)
+      );
+      if (S.isPinLocked() || editingThisOrFocused) {
+        e.preventDefault();
+        return;
+      }
+      draggedAcctCardId = card.dataset.quotaCardId || '';
+      card.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('text/plain', draggedAcctCardId);
+        } catch {}
+      }
+    });
+    container.addEventListener('dragover', (e) => {
+      if (!draggedAcctCardId) return;
+      const card = e.target.closest?.('[data-quota-card-id]');
+      if (!card || card.classList.contains('is-offline') || card.dataset.quotaCardId === draggedAcctCardId) return;
+      e.preventDefault();
+      const rect = card.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      container.querySelectorAll('.drag-over-before, .drag-over-after').forEach((el) => {
+        el.classList.remove('drag-over-before', 'drag-over-after');
+      });
+      card.classList.add(before ? 'drag-over-before' : 'drag-over-after');
+    });
+    container.addEventListener('drop', async (e) => {
+      if (!draggedAcctCardId) return;
+      const card = e.target.closest?.('[data-quota-card-id]');
+      clearDragClasses();
+      if (!card || card.classList.contains('is-offline') || !card.dataset.quotaCardId || card.dataset.quotaCardId === draggedAcctCardId) {
+        draggedAcctCardId = '';
+        return;
+      }
+      e.preventDefault();
+      const targetId = card.dataset.quotaCardId;
+      const rect = card.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      const srcId = draggedAcctCardId;
+      draggedAcctCardId = '';
+      await S.reorderPulseQuotaCard(srcId, {
+        targetAccountId: targetId,
+        position,
+        provider: S.providerOfAccountId(srcId)
+      });
+    });
+    container.addEventListener('dragend', () => {
+      draggedAcctCardId = '';
+      clearDownPoint();
+      clearDragClasses();
+    });
+  }
+
+  function attachSidebarAccountInteractions(accountsEl) {
+    if (!accountsEl || accountsEl.dataset.acctInteractionsAttached) return;
+    accountsEl.dataset.acctInteractionsAttached = '1';
+    accountsEl.addEventListener('input', (e) => {
+      if (activeInlineAcctEdit && e.target?.matches?.('.ide-acct-inline-edit')) {
+        activeInlineAcctEdit.value = e.target.value;
+      }
+    });
+    accountsEl.addEventListener('contextmenu', (e) => {
+      if (S.isPinLocked() || e.target.closest?.('input, textarea, [data-acct-label-form]')) return;
+      const card = e.target.closest?.('.ide-acct-card[data-quota-card-id]:not(.is-offline)');
+      if (!card) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openAccountContextMenu(
+        card.dataset.quotaCardId || '',
+        card.dataset.accountProv || 'antigravity',
+        e.clientX,
+        e.clientY
+      );
+    });
+    accountsEl.addEventListener('keydown', async (e) => {
+      if (S.isPinLocked() || e.target.closest?.('input, textarea')) return;
+      const card =
+        e.target.closest?.('.ide-acct-card[data-quota-card-id]:not(.is-offline)') ||
+        document.activeElement?.closest?.('.ide-acct-card[data-quota-card-id]:not(.is-offline)');
+      if (!card) return;
+      const acctId = card.dataset.quotaCardId || '';
+      const prov = S.accountProviderOf(card.dataset.accountProv);
+      if (!acctId) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const { ordered } = S.getOrderedPulseQuotaCards();
+        const canReorder = ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
+        const idx = ordered.findIndex((x) => x.id === acctId);
+        const dir = e.key === 'ArrowUp' ? 'up' : 'down';
+        if (!canReorder || idx < 0 || (dir === 'up' && idx === 0) || (dir === 'down' && idx >= ordered.length - 1)) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const movePromise = S.reorderPulseQuotaCard(acctId, { direction: dir, provider: prov });
+        const movedToggle = Array.from(accountsEl.querySelectorAll('.ide-acct-card[data-quota-card-id]'))
+          .find((el) => el.dataset.quotaCardId === acctId)
+          ?.querySelector('[data-side-acct-toggle]');
+        movedToggle?.focus({ preventScroll: true });
+        await movePromise;
+        return;
+      }
+      if (e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey && !S.hasBlockingModalOpen?.()) {
+        e.preventDefault();
+        e.stopPropagation();
+        const { ordered } = S.getOrderedPulseQuotaCards();
+        const entry = ordered.find((x) => x.id === acctId);
+        const curNick = String(entry?.acct?.nickname || entry?.acct?.account?.nickname || '').trim();
+        activeInlineAcctEdit = { accountId: acctId, provider: prov, surface: 'sidebar', value: curNick };
+        renderIdeSidebar();
+        setTimeout(() => {
+          const inp = accountsEl.querySelector('.ide-acct-inline-edit');
+          inp?.focus({ preventScroll: true });
+          inp?.select();
+        }, 20);
+        return;
+      }
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = card.getBoundingClientRect();
+        openAccountContextMenu(acctId, prov, rect.left + 24, rect.bottom + 2);
+      }
+    });
+  }
+
   function attachGroupReorderDnd(treeEl) {
     if (!treeEl || treeEl.dataset.groupDndAttached) return;
     treeEl.dataset.groupDndAttached = '1';
@@ -9053,7 +9228,9 @@
     alignLinkedChildrenGroup,
     applyPendingLocalOverrides,
     archivePlanWithChildren,
+    attachAcctReorderDnd,
     attachGroupReorderDnd,
+    attachSidebarAccountInteractions,
     closeLinkParentModal,
     compareChronoRowsPinnedStable,
     getOpenTabSortIds,

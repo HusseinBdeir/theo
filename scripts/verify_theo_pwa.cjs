@@ -9647,8 +9647,10 @@ async function main() {
         const refreshAcctCmd = window.__theoLastQuarantinedCmd || null;
         document.getElementById('acct-details-close')?.click();
 
-        // Inline nickname edit + move down reorder
-        document.querySelector('#ide-sidebar-accounts [data-account-label="antigravity:p2-a@example.com"]')?.click();
+        // Inline nickname edit + move down reorder via account actions menu (email/arrow sub-row removed)
+        document.querySelector('#ide-sidebar-accounts [data-acct-ctx-menu="antigravity:p2-a@example.com"]')?.click();
+        await new Promise((r) => setTimeout(r, 20));
+        document.querySelector('#ide-context-menu [data-acct-menu-act="label"][data-account-id="antigravity:p2-a@example.com"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
         const nickInp = document.querySelector('#ide-sidebar-accounts .ide-acct-inline-edit');
         if (nickInp) nickInp.value = 'Primary Work';
@@ -9656,7 +9658,9 @@ async function main() {
         await new Promise((r) => setTimeout(r, 50));
         const savedRole = document.querySelector('#ide-sidebar-accounts .ide-acct-role')?.textContent?.trim() || '';
         const orderBeforeMove = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card')).map((e) => e.dataset.quotaCardId);
-        document.querySelector('#ide-sidebar-accounts [data-account-move="down"][data-account-id="antigravity:p2-a@example.com"]')?.click();
+        document.querySelector('#ide-sidebar-accounts [data-acct-ctx-menu="antigravity:p2-a@example.com"]')?.click();
+        await new Promise((r) => setTimeout(r, 20));
+        document.querySelector('#ide-context-menu [data-account-move="down"][data-account-id="antigravity:p2-a@example.com"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         const orderAfterMove = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card')).map((e) => e.dataset.quotaCardId);
 
@@ -11521,7 +11525,7 @@ async function main() {
                 casts: [cast(obs), cast(plate), cast(ink)],
                 order: lum(obs) < lum(plate) && lum(plate) < lum(ink),
                 mutedOnInk: ratio(muted, ink),
-                subFont: sub ? parseFloat(getComputedStyle(sub).fontSize) : 0,
+                hasEmailSubRow: Boolean(sub),
                 qlblFont: qlbl ? parseFloat(getComputedStyle(qlbl).fontSize) : 0,
                 qmetaFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-qmeta')).fontSize),
                 planFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-acct-plan')).fontSize),
@@ -11716,7 +11720,8 @@ async function main() {
         assert.ok(p8.casts.every((c) => c <= 3), `Graphite surfaces must carry no colour cast (channel spread ${p8.casts} for ${p8.obs} ${p8.plate} ${p8.ink})`);
         assert.strictEqual(p8.order, true, `Graphite planes must run reading area < sidebar < cards in lightness (${p8.obs} ${p8.plate} ${p8.ink})`);
         assert.ok(p8.mutedOnInk >= 4.4, `--text-muted must stay readable on a card (contrast ${p8.mutedOnInk.toFixed(2)}, need 4.4)`);
-        assert.ok(Math.min(p8.subFont, p8.qlblFont, p8.qmetaFont, p8.planFont) >= 11, `Account detail text must be 11px or larger (email ${p8.subFont}px, quota label ${p8.qlblFont}px, reset and percent ${p8.qmetaFont}px, plan ${p8.planFont}px)`);
+        assert.strictEqual(p8.hasEmailSubRow, false, 'Expanded sidebar account cards must omit the redundant .ide-acct-sub email row');
+        assert.ok(Math.min(p8.qlblFont, p8.qmetaFont, p8.planFont) >= 11, `Account detail text must be 11px or larger (quota label ${p8.qlblFont}px, reset and percent ${p8.qmetaFont}px, plan ${p8.planFont}px)`);
         assert.strictEqual(p8.activeBorder, 'active-dot', 'The account in use must carry the live dot when a provider has several');
         assert.strictEqual(p8.idleBorder, 'use-button', 'A standby account must offer its Use button');
         assert.strictEqual(p8.idleRowColour, p8.primaryColour, `Session titles must use the primary text colour (got ${p8.idleRowColour})`);

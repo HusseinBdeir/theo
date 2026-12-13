@@ -7215,6 +7215,12 @@
     });
 
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target?.classList?.contains('ide-acct-inline-edit')) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        return;
+      }
       if (e.key === 'Escape' && e.target?.classList?.contains('ide-acct-inline-edit')) {
         e.preventDefault();
         e.stopPropagation();
@@ -7225,64 +7231,10 @@
       }
     });
 
-    // HTML5 Drag & Drop Account Card Reordering across Sidebar & Pulse
-    let draggedAcctCardId = '';
-    const attachAcctReorderDnd = (container) => {
-      if (!container) return;
-      container.addEventListener('dragstart', (e) => {
-        const card = e.target.closest?.('[data-quota-card-id][draggable="true"]');
-        if (!card) return;
-        draggedAcctCardId = card.dataset.quotaCardId || '';
-        card.classList.add('is-dragging');
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', draggedAcctCardId);
-        }
-      });
-      container.addEventListener('dragover', (e) => {
-        if (!draggedAcctCardId) return;
-        const card = e.target.closest?.('[data-quota-card-id]');
-        if (!card || card.dataset.quotaCardId === draggedAcctCardId) return;
-        e.preventDefault();
-        const rect = card.getBoundingClientRect();
-        const before = e.clientY < rect.top + rect.height / 2;
-        container.querySelectorAll('.drag-over-before, .drag-over-after').forEach((el) => {
-          el.classList.remove('drag-over-before', 'drag-over-after');
-        });
-        card.classList.add(before ? 'drag-over-before' : 'drag-over-after');
-      });
-      container.addEventListener('drop', async (e) => {
-        if (!draggedAcctCardId) return;
-        const card = e.target.closest?.('[data-quota-card-id]');
-        container.querySelectorAll('.is-dragging, .drag-over-before, .drag-over-after').forEach((el) => {
-          el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after');
-        });
-        if (!card || !card.dataset.quotaCardId || card.dataset.quotaCardId === draggedAcctCardId) {
-          draggedAcctCardId = '';
-          return;
-        }
-        e.preventDefault();
-        const targetId = card.dataset.quotaCardId;
-        const rect = card.getBoundingClientRect();
-        const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-        const srcId = draggedAcctCardId;
-        draggedAcctCardId = '';
-        await S.reorderPulseQuotaCard(srcId, {
-          targetAccountId: targetId,
-          position,
-          provider: S.providerOfAccountId(srcId)
-        });
-        S.renderIdeSidebar();
-      });
-      container.addEventListener('dragend', () => {
-        draggedAcctCardId = '';
-        container.querySelectorAll('.is-dragging, .drag-over-before, .drag-over-after').forEach((el) => {
-          el.classList.remove('is-dragging', 'drag-over-before', 'drag-over-after');
-        });
-      });
-    };
-    attachAcctReorderDnd($('ide-sidebar-accounts'));
-    attachAcctReorderDnd($('pulse-quota-grid'));
+    // HTML5 Drag & Drop Account Card Reordering + Desktop Sidebar Account Shortcuts/Menu
+    S.attachAcctReorderDnd($('ide-sidebar-accounts'));
+    S.attachAcctReorderDnd($('pulse-quota-grid'));
+    S.attachSidebarAccountInteractions($('ide-sidebar-accounts'));
     S.attachGroupReorderDnd($('ide-sidebar-tree'));
 
     // Desktop Sidebar Rich Hover Card, Pointer-Hover Order Freeze, Keyboard & Right-Click Context Menu
@@ -7844,7 +7796,8 @@
         prefs.activeTab === 'chat' &&
         !S.isNewSessionMode() &&
         S.cleanTargetThreadId(prefs.selectedThreadId) &&
-        !e.target?.closest?.('#ide-sidebar-tree')
+        !e.target?.closest?.('#ide-sidebar-tree') &&
+        !e.target?.closest?.('#ide-sidebar-accounts')
       ) {
         const ae = document.activeElement;
         const inField = Boolean(
@@ -8175,6 +8128,7 @@
         ($('link-parent-modal') && !$('link-parent-modal').hidden)
     );
   }
+  S.hasBlockingModalOpen = hasBlockingModalOpen;
 
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;

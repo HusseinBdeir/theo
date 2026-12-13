@@ -16482,18 +16482,10 @@ html[data-theme="dark"] .btn-approve {
   }
 }
 
-@media (min-width: 1025px) and (hover: hover) {
-  /* Reorder arrows and the label pencil appear on hover or keyboard focus; the menu stays */
-  .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-move-group,
-  .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-move-btn,
-  .ide-acct-card:not(:hover):not(:focus-within) .ide-acct-icon-btn[data-account-label] {
-    display: none;
-  }
-}
-
 @media (hover: hover) {
   .quota-card:not(:hover):not(:focus-within) .ide-acct-move-group {
-    display: none;
+    opacity: 0;
+    pointer-events: none;
   }
 }
 
@@ -21554,27 +21546,17 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   font-size: var(--fs-xs);
 }
 
-.ide-acct-card.is-compact .ide-acct-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px 8px 2px 22px;
-  min-width: 0;
-}
-
-.ide-acct-card.is-compact .ide-acct-sub-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .ide-acct-card.is-compact .ide-qstack {
   padding: 2px 8px 0 22px;
 }
 
 .ide-acct-card.is-compact .ide-acct-edit-row {
   padding: 2px 6px 4px 22px;
+}
+
+.ide-acct-card.is-compact.is-dragging,
+.ide-acct-card.is-compact.is-dragging .ide-acct-toggle {
+  cursor: grabbing;
 }
 
 @media (hover: hover) {
