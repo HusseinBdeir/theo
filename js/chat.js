@@ -5403,6 +5403,8 @@
     filled?.dispatchEvent(new Event('input', { bubbles: true }));
     // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
     flushComposerDraftSave();
+    S.renderIdeSidebar?.();
+    S.renderSessionsView?.();
     return true;
   }
   S.continueReadOnlyInClaude = continueReadOnlyInClaude;
@@ -9919,7 +9921,7 @@
       return;
     }
     composerDraftMarkKeys = collectComposerDraftMarkKeys();
-    const sig = composerDraftMarkSigOf(composerDraftMarkKeys);
+    const sig = `${composerDraftMarkSigOf(composerDraftMarkKeys)}\u0001${S.getLinkedNewDraftRenderSig?.() || ''}`;
     if (sig === composerDraftMarkShownSig) return;
     composerDraftMarkShownSig = sig;
     for (const redraw of [S.renderIdeSidebar, S.syncAndRenderEditorTabs, S.renderSessionsView]) {
@@ -15373,6 +15375,8 @@
     filled?.dispatchEvent(new Event('input', { bubbles: true }));
     // Saved under the new-session key at once, so an app switch right after the tap keeps the draft.
     flushComposerDraftSave();
+    S.renderIdeSidebar?.();
+    S.renderSessionsView?.();
     return true;
   }
 
@@ -17614,6 +17618,8 @@
         clearSavedNewDraftLinkMeta({ keepGroup: true });
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         renderChatView(true);
+        S.renderIdeSidebar?.();
+        S.renderSessionsView?.();
         S.showToast?.('Detached new draft from parent plan');
       } else {
         S.setSessionParent?.(rawTid, '')?.catch?.(() => {});
@@ -17662,6 +17668,8 @@
           clearSavedNewDraftLinkMeta({ keepGroup: true });
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
           renderChatView(true);
+          S.renderIdeSidebar?.();
+          S.renderSessionsView?.();
           S.showToast?.('Detached new draft from parent plan');
         } else if (S.cleanTargetThreadId?.(S.prefs.selectedThreadId)) {
           S.openLinkParentModal?.(S.prefs.selectedThreadId);

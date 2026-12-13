@@ -4280,7 +4280,7 @@
     Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
     S.noteSplitActiveThreadSelected?.(tid);
   }
-  function openHomeTab() {
+  function openHomeTab(opts = {}) {
     S.flushComposerDraftSave?.();
     S.newDraftModelOverride = null;
     recentResumeUntil = 0;
@@ -4289,9 +4289,10 @@
     Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
     S.noteSplitActiveThreadSelected?.('__home__');
     saveJson(STORAGE_KEYS.PREFS, prefs);
-    if (prefs.activeTab !== 'chat') switchTab('chat');
+    if (!opts.inPlace && prefs.activeTab !== 'chat') switchTab('chat');
     else S.renderChatView(true);
     S.renderIdeSidebar();
+    if (opts.inPlace) S.renderSessionsView?.();
   }
 
   function renderAll() {
@@ -5516,6 +5517,13 @@
       ) {
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
+        if (sid === '__new__') {
+          if (ideOpenRow.closest('#ide-sidebar-tree')) S.noteIdeTreeClick?.();
+          S.deactivateInbox?.();
+          S.closeStatusPopovers?.();
+          S.openLinkedNewDraftRow?.(prov);
+          return;
+        }
         if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && window.innerWidth >= 769) {
           S.openSessionToSide?.(sid, { provider: prov });
           return;
@@ -6005,6 +6013,7 @@
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderChatView();
         S.renderIdeSidebar();
+        S.renderSessionsView?.();
         return;
       }
 
@@ -6483,6 +6492,10 @@
       const sessCard = e.target.closest('.session-card[data-session-id]');
       if (sessCard && sessCard.dataset.sessionId && !e.target.closest('[data-sub-toggle]')) {
         const sidCard = sessCard.dataset.sessionId;
+        if (sidCard === '__new__') {
+          S.openLinkedNewDraftRow?.(sessCard.dataset.sessionProv || '');
+          return;
+        }
         const effPidCard = S.getEffectiveParentId?.(sidCard);
         if (effPidCard) {
           if (!prefs.collapsedParentSessions || typeof prefs.collapsedParentSessions !== 'object') {
@@ -7317,7 +7330,9 @@
         const rowEl = e.target.closest?.('.ide-tree-row[data-ide-open-session]');
         if (rowEl && rowEl.dataset.ideOpenSession) {
           e.preventDefault();
-          S.openSessionContextMenu(rowEl.dataset.ideOpenSession, e.clientX, e.clientY);
+          if (rowEl.dataset.ideOpenSession !== '__new__') {
+            S.openSessionContextMenu(rowEl.dataset.ideOpenSession, e.clientX, e.clientY);
+          }
           return;
         }
         const grpHdr = e.target.closest?.('.ide-tree-group-hdr');
@@ -7353,14 +7368,14 @@
         if (await S.handleSidebarGroupMoveKeydown(e, sideTree, grpBtn)) return;
         if (e.key === 'F2' && !hasBlockingModalOpen()) {
           e.preventDefault();
-          if (rowEl && rowEl.dataset.ideOpenSession) {
+          if (rowEl && rowEl.dataset.ideOpenSession && rowEl.dataset.ideOpenSession !== '__new__') {
             S.beginIdeInlineRename('session', rowEl.dataset.ideOpenSession);
           } else if (grpBtn && grpBtn.dataset.groupId && grpBtn.dataset.groupId !== 'ungrouped' && grpBtn.dataset.groupId !== 'archived') {
             S.beginIdeInlineRename('group', grpBtn.dataset.groupId);
           }
           return;
         }
-        if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && rowEl?.dataset?.ideOpenSession) {
+        if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && rowEl?.dataset?.ideOpenSession && rowEl.dataset.ideOpenSession !== '__new__') {
           e.preventDefault();
           const rect = rowEl.getBoundingClientRect();
           S.openSessionContextMenu(rowEl.dataset.ideOpenSession, rect.left + 24, rect.bottom + 2);

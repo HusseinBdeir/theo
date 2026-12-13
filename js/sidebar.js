@@ -348,9 +348,11 @@
       if (!isNewSessionMode()) {
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         syncAndRenderEditorTabs();
+        renderIdeSidebar();
+        S.renderSessionsView?.();
         return;
       }
-      exitNewSessionModeToReply('', { fromTabClose: true });
+      exitNewSessionModeToReply('', { fromTabClose: true, inPlace: S.prefs.activeTab !== 'chat' });
       renderIdeSidebar();
       S.renderSessionsView();
       return;
@@ -382,6 +384,114 @@
     enterNewSessionMode(prov);
     renderIdeSidebar();
     S.renderSessionsView?.();
+    return true;
+  }
+
+  function linkedNewDraftTitle() {
+    const raw = String(S.peekNewSessionDraft?.()?.text || '')
+      .replace(/\[Referenced Session Context\]:[\s\S]*$/i, ' ')
+      .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ')
+      .replace(SESSION_TITLE_CONTEXT_LINE_RE, '');
+    if (!raw.trim()) return 'New linked session';
+    return sessionTitleFromPrompt(raw) || 'New linked session';
+  }
+
+  function getLinkedNewDraftRow(allRows = S.appState?.rows || []) {
+    let rawParentId = '';
+    let prov = '';
+    const splitHasNew = Boolean(
+      S.isSplitViewLayoutActive?.() &&
+        (S.prefs.splitLeftThreadId === '__new__' || S.prefs.splitRightThreadId === '__new__')
+    );
+    if (isNewSessionMode()) {
+      rawParentId = String(S.prefs.newSessionParentId || '').trim();
+      prov = /*parity:open_session_and_draft*/ /*codex:none*/ S.prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
+    } else if (splitHasNew) {
+      const saved = S.getSavedNewDraftLinkMeta?.();
+      rawParentId = String(saved?.parentId || '').trim();
+      const splitMode = S.prefs.splitNewPaneMode || S.prefs.composerMode;
+      prov = /*parity:open_session_and_draft*/ /*codex:none*/ splitMode === 'new-claude' ? 'claude' : 'antigravity';
+    } else if (!S.prefs.newDraftTabClosed) {
+      const saved = S.getSavedNewDraftLinkMeta?.();
+      if (!saved?.hasContent || !saved?.parentId) return null;
+      const p = String(S.prefs.newDraftTabProv || '').trim();
+      if (!p || S.liveProviderOf(p) === S.REFUSED_PROVIDER) return null;
+      rawParentId = String(saved.parentId).trim();
+      prov = p;
+    } else {
+      return null;
+    }
+    const list = Array.isArray(allRows) ? allRows : [];
+    const rootId = rawParentId ? getEffectiveParentIdOrSelf(rawParentId, list) : '';
+    const parentRow = rootId ? list.find((r) => r && r.id === rootId && !r.archived) : null;
+    if (!parentRow) return null;
+    return {
+      id: '__new__',
+      isLinkedDraft: true,
+      title: linkedNewDraftTitle(),
+      provider: prov,
+      group: parentRow.group || '',
+      parentId: parentRow.id,
+      deviceId: parentRow.deviceId || '',
+      deviceName: parentRow.deviceName || '',
+      status: 'idle',
+      open: true,
+      unread: false,
+      archived: false,
+      at: Date.now()
+    };
+  }
+
+  function getLinkedNewDraftRenderSig() {
+    const row = getLinkedNewDraftRow();
+    if (!row) return '';
+    return `${row.parentId}|${row.provider}|${row.title}|${isNewSessionMode() ? 1 : 0}`;
+  }
+
+  function openLinkedNewDraftRow(provHint = '') {
+    if (S.focusSplitPaneForThread?.('__new__')) return true;
+    deactivateInbox();
+    S.prefs.newDraftTabClosed = false;
+    if (isNewSessionMode()) {
+      const pid = String(S.prefs.newSessionParentId || '').trim();
+      const gid = String(S.prefs.newSessionGroupId || '').trim();
+      if (gid || pid) {
+        if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
+          S.prefs.collapsedSessionGroups = {};
+        }
+        const gKey = gid || 'ungrouped';
+        S.prefs.collapsedSessionGroups[gKey] = false;
+        smartFoldOverrides.delete(gKey);
+        lastRenderedSmartFoldCollapsed.delete(gKey);
+      }
+      if (pid) {
+        if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+          S.prefs.collapsedParentSessions = {};
+        }
+        S.prefs.collapsedParentSessions[pid] = false;
+      }
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
+      else S.renderChatView?.(false);
+      renderIdeSidebar();
+      S.renderSessionsView?.();
+      setTimeout(() => S.$('composer-input')?.focus(), 30);
+      return true;
+    }
+    const pickValid = (raw) => {
+      const p = String(raw || '').trim();
+      return p && S.liveProviderOf(p) !== S.REFUSED_PROVIDER ? S.liveProviderOf(p) : '';
+    };
+    const prov =
+      pickValid(provHint) ||
+      pickValid(S.prefs.newDraftTabProv) ||
+      pickValid(S.getSavedNewDraftLinkMeta?.()?.modelOverride?.provider) ||
+      'antigravity';
+    enterNewSessionMode(prov);
+    if (!S.prefs.newSessionGroupId && !S.prefs.newSessionParentId) {
+      renderIdeSidebar();
+      S.renderSessionsView?.();
+    }
     return true;
   }
 
@@ -2318,9 +2428,19 @@
     const isRenamingThisSession = Boolean(
       activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id
     );
+    const linkedPid =
+      opts.linkedDraftParentId !== undefined
+        ? opts.linkedDraftParentId
+        : getLinkedNewDraftRow()?.parentId || '';
     // A chat holding an unsent draft stays in view (v149): Smart Fold would otherwise hide it once its tab is
     // closed, and the draft's pencil with it.
-    if (isSessionOpenTab(r) || isRowSelectedInSmartFold(r) || isRenamingThisSession || hasSessionDraft(r.id)) {
+    if (
+      isSessionOpenTab(r) ||
+      isRowSelectedInSmartFold(r) ||
+      isRenamingThisSession ||
+      hasSessionDraft(r.id) ||
+      Boolean(linkedPid && r.id === linkedPid)
+    ) {
       return true;
     }
     if (
@@ -3517,6 +3637,8 @@
       roots.splice(0, roots.length, ...rootMeta.map((m) => m.root));
     }
 
+    const linkedDraft = opts.linkedDraftRow && opts.linkedDraftRow.id === '__new__' ? opts.linkedDraftRow : null;
+    let linkedDraftPlaced = false;
     const ordered = [];
     const fullOrderIds = [];
     const metaById = new Map();
@@ -3528,74 +3650,77 @@
       const orphanParentTitle =
         orphanParentRow && !orphanParentRow.archived ? String(orphanParentRow.title || 'Plan') : '';
       const kids = childrenByRoot.get(root.id) || [];
-      if (kids.length === 0) {
+      const hasLinkedDraftForRoot = Boolean(linkedDraft && linkedDraft.parentId === root.id);
+      if (kids.length === 0 && !hasLinkedDraftForRoot) {
         if (orphanParentTitle) {
           metaById.set(root.id, { isSubRow: false, subCount: 0, orphanParentTitle });
         }
         continue;
       }
-      let sortedKids;
-      const frozenKidIds = freezeOrder ? ideFrozenKidOrderByParent.get(root.id) : null;
-      if (frozenKidIds && frozenKidIds.length > 0) {
-        const fRank = new Map(frozenKidIds.map((id, i) => [id, i]));
-        // A draft child adopted by its real id keeps the draft's frozen place (no jump under a press)
-        const heldRank = (id) => {
-          if (fRank.has(id)) return fRank.get(id);
-          const draftId = draftAliasByRealId.get(id);
-          return draftId && fRank.has(draftId) ? fRank.get(draftId) : -1;
-        };
-        // Held children keep their places (odd keys); a child this page just started goes just ahead of the held child
-        // that follows it in the live order (even key), so it shows at the top of its family at once, as it will
-        // when the list is let go (owner 2026-12-11), and joins the hold from then on; any other new child waits at
-        // the end. Never while a press is held on the list (the rows under it must not move before the release).
-        const rankKey = new Map();
-        const placedKidIds = new Set();
-        const pressHeld = isIdeTreePressHeld();
-        let nextHeldKey = Number.MAX_SAFE_INTEGER - 1;
-        const liveKids = [...kids].sort(compareLinkedChildRows);
-        for (let i = liveKids.length - 1; i >= 0; i--) {
-          const kidId = liveKids[i].id;
-          const held = heldRank(kidId);
-          if (held >= 0) {
-            rankKey.set(kidId, held * 2 + 1);
-            nextHeldKey = held * 2;
-          } else if (!pressHeld && isRowPlacedAtOnce(kidId)) {
-            rankKey.set(kidId, nextHeldKey);
-            placedKidIds.add(kidId);
-          } else {
-            rankKey.set(kidId, Number.MAX_SAFE_INTEGER);
-          }
-        }
-        const kidRank = (id) => rankKey.get(id) ?? Number.MAX_SAFE_INTEGER;
-        sortedKids = [...kids].sort((a, b) => {
-          const ai = kidRank(a.id);
-          const bi = kidRank(b.id);
-          return ai !== bi ? ai - bi : compareLinkedChildRows(a, b);
-        });
-        if (placedKidIds.size > 0) {
-          const heldKids = [...frozenKidIds];
-          for (let i = 0; i < sortedKids.length; i++) {
-            if (!placedKidIds.has(sortedKids[i].id)) continue;
-            let insertAt = heldKids.length;
-            for (let k = i + 1; k < sortedKids.length; k++) {
-              const nid = sortedKids[k].id;
-              let hIdx = heldKids.indexOf(nid);
-              if (hIdx < 0 && draftAliasByRealId.has(nid)) hIdx = heldKids.indexOf(draftAliasByRealId.get(nid));
-              if (hIdx >= 0) {
-                insertAt = hIdx;
-                break;
-              }
+      let sortedKids = [];
+      if (kids.length > 0) {
+        const frozenKidIds = freezeOrder ? ideFrozenKidOrderByParent.get(root.id) : null;
+        if (frozenKidIds && frozenKidIds.length > 0) {
+          const fRank = new Map(frozenKidIds.map((id, i) => [id, i]));
+          // A draft child adopted by its real id keeps the draft's frozen place (no jump under a press)
+          const heldRank = (id) => {
+            if (fRank.has(id)) return fRank.get(id);
+            const draftId = draftAliasByRealId.get(id);
+            return draftId && fRank.has(draftId) ? fRank.get(draftId) : -1;
+          };
+          // Held children keep their places (odd keys); a child this page just started goes just ahead of the held child
+          // that follows it in the live order (even key), so it shows at the top of its family at once, as it will
+          // when the list is let go (owner 2026-12-11), and joins the hold from then on; any other new child waits at
+          // the end. Never while a press is held on the list (the rows under it must not move before the release).
+          const rankKey = new Map();
+          const placedKidIds = new Set();
+          const pressHeld = isIdeTreePressHeld();
+          let nextHeldKey = Number.MAX_SAFE_INTEGER - 1;
+          const liveKids = [...kids].sort(compareLinkedChildRows);
+          for (let i = liveKids.length - 1; i >= 0; i--) {
+            const kidId = liveKids[i].id;
+            const held = heldRank(kidId);
+            if (held >= 0) {
+              rankKey.set(kidId, held * 2 + 1);
+              nextHeldKey = held * 2;
+            } else if (!pressHeld && isRowPlacedAtOnce(kidId)) {
+              rankKey.set(kidId, nextHeldKey);
+              placedKidIds.add(kidId);
+            } else {
+              rankKey.set(kidId, Number.MAX_SAFE_INTEGER);
             }
-            heldKids.splice(insertAt, 0, sortedKids[i].id);
           }
-          ideFrozenKidOrderByParent.set(root.id, heldKids);
+          const kidRank = (id) => rankKey.get(id) ?? Number.MAX_SAFE_INTEGER;
+          sortedKids = [...kids].sort((a, b) => {
+            const ai = kidRank(a.id);
+            const bi = kidRank(b.id);
+            return ai !== bi ? ai - bi : compareLinkedChildRows(a, b);
+          });
+          if (placedKidIds.size > 0) {
+            const heldKids = [...frozenKidIds];
+            for (let i = 0; i < sortedKids.length; i++) {
+              if (!placedKidIds.has(sortedKids[i].id)) continue;
+              let insertAt = heldKids.length;
+              for (let k = i + 1; k < sortedKids.length; k++) {
+                const nid = sortedKids[k].id;
+                let hIdx = heldKids.indexOf(nid);
+                if (hIdx < 0 && draftAliasByRealId.has(nid)) hIdx = heldKids.indexOf(draftAliasByRealId.get(nid));
+                if (hIdx >= 0) {
+                  insertAt = hIdx;
+                  break;
+                }
+              }
+              heldKids.splice(insertAt, 0, sortedKids[i].id);
+            }
+            ideFrozenKidOrderByParent.set(root.id, heldKids);
+          }
+        } else {
+          sortedKids = [...kids].sort(compareLinkedChildRows);
+          ideFrozenKidOrderByParent.set(root.id, sortedKids.map((k) => k.id));
         }
-      } else {
-        sortedKids = [...kids].sort(compareLinkedChildRows);
-        ideFrozenKidOrderByParent.set(root.id, sortedKids.map((k) => k.id));
+        for (const k of sortedKids) fullOrderIds.push(k.id);
       }
-      for (const k of sortedKids) fullOrderIds.push(k.id);
-      const collapsed = !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
+      const collapsed = kids.length > 0 && !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
       let subWorking = 0;
       let subInput = 0;
       let subUnread = 0;
@@ -3614,6 +3739,16 @@
         orphanParentTitle
       });
       if (!collapsed) {
+        if (hasLinkedDraftForRoot) {
+          linkedDraftPlaced = true;
+          ordered.push(linkedDraft);
+          metaById.set(linkedDraft.id, {
+            isSubRow: true,
+            isLinkedDraft: true,
+            parentId: root.id,
+            parentTitle: String(root.title || 'Plan')
+          });
+        }
         for (const k of sortedKids) {
           ordered.push(k);
           metaById.set(k.id, {
@@ -3622,7 +3757,20 @@
             parentTitle: String(root.title || 'Plan')
           });
         }
+      } else if (hasLinkedDraftForRoot) {
+        linkedDraftPlaced = true;
       }
+    }
+    if (linkedDraft && !linkedDraftPlaced && opts.includeOrphanLinkedDraft) {
+      const pRow = rowById.get(linkedDraft.parentId);
+      const orphanParentTitle = pRow && !pRow.archived ? String(pRow.title || 'Plan') : '';
+      ordered.unshift(linkedDraft);
+      metaById.set(linkedDraft.id, {
+        isSubRow: false,
+        isLinkedDraft: true,
+        parentId: linkedDraft.parentId,
+        orphanParentTitle
+      });
     }
     return { rows: ordered, metaById, fullOrderIds };
   }
@@ -3644,6 +3792,8 @@
             hasSessionDraft(m.id))
       );
     const protectedFamilies = new Set();
+    const linkedDraft = getLinkedNewDraftRow(rows);
+    if (linkedDraft?.parentId) protectedFamilies.add(linkedDraft.parentId);
     for (const r of rows) {
       if (!r || !r.id || r.archived) continue;
       if (isProtectedMember(r)) {
@@ -4857,6 +5007,7 @@
   function isLeftBehindDraft(id) {
     const clean = String(id || '').trim();
     if (!clean || !hasSessionDraft(clean)) return false;
+    if (clean === '__new__') return !isNewSessionMode();
     return isNewSessionMode() || clean !== String(S.prefs.selectedThreadId || '').trim();
   }
 
@@ -4926,6 +5077,24 @@
     subMeta = null,
     hasEndPill = false
   ) {
+    const isLinkedDraft = Boolean(r.isLinkedDraft || r.id === '__new__');
+    if (isLinkedDraft) {
+      return `
+      <span class="ide-dot open"></span>
+      <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+      ${renderDraftMarkHtml()}
+      <span class="ide-tree-title" data-dp-key="title">${S.esc(r.title || 'New linked session')}</span>
+      ${
+        subMeta?.orphanParentTitle
+          ? `<span class="ide-orphan-parent-pill" data-micro-tip="${S.esc(`Linked under ${subMeta.orphanParentTitle}`)}">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
+          : ''
+      }
+      <span class="ide-tree-age tabular" data-dp-key="age">${S.esc(age)}</span>
+      <span class="ide-tree-acts" data-dp-key="acts">
+        <button type="button" class="ide-row-act" data-dp-key="act:close" data-close-editor-tab="__new__" data-micro-tip="Close linked draft" aria-label="Close linked draft">${S.UI_ICONS.close}</button>
+      </span>
+    `;
+    }
     const isArc = Boolean(r.archived);
     const isDesktop = S.isClaudeDesktopRow(r);
     const subCount = Number(subMeta?.subCount || 0);
@@ -5028,27 +5197,29 @@
 
   let ideRowDeferSeq = 0;
   function patchIdeTreeRowNode(rowEl, r, curSelected, subMeta = null) {
+    const isLinkedDraft = Boolean(r.isLinkedDraft || r.id === '__new__');
     const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     const isSelected = r.id === curSelected;
-    const isOpenTab = isSessionOpenTab(r);
-    const isPinnedRow = S.isRowPinned(r);
-    const qCnt = getSessionPendingQuestionCount(r);
-    const dotCls = ideRowDotClass(r, qCnt, isOpenTab);
-    const age = shortSidebarAge(getRowLastWorkedMs(r));
-    const bgInfo = getSessionRunningBgInfo(r);
-    const bgSig = bgInfoSig(bgInfo);
+    const isOpenTab = isLinkedDraft ? true : isSessionOpenTab(r);
+    const isPinnedRow = isLinkedDraft ? false : S.isRowPinned(r);
+    const qCnt = isLinkedDraft ? 0 : getSessionPendingQuestionCount(r);
+    const dotCls = isLinkedDraft ? 'open' : ideRowDotClass(r, qCnt, isOpenTab);
+    const age = isLinkedDraft ? 'draft' : shortSidebarAge(getRowLastWorkedMs(r));
+    const bgInfo = isLinkedDraft ? null : getSessionRunningBgInfo(r);
+    const bgSig = isLinkedDraft ? '' : bgInfoSig(bgInfo);
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
     const neon = Boolean(
-      !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
+      !isLinkedDraft && !isArc && /*parity:neon_default_model_guard*/ provKey === 'antigravity' && (r.neonWarning || /neon/i.test(String(r.model || '')))
     );
-    const desk = S.isClaudeDesktopRow(r);
-    const relMark = getSessionReleaseMark(r);
-    const limMark = isArc ? null : getSessionLimitMark(r);
-    const cutMark = isArc ? null : getSessionCutOffMark(r);
-    const acctMark = isArc ? null : getSessionAccountMark(r);
+    const desk = isLinkedDraft ? false : S.isClaudeDesktopRow(r);
+    const relMark = isLinkedDraft ? null : getSessionReleaseMark(r);
+    const limMark = isLinkedDraft || isArc ? null : getSessionLimitMark(r);
+    const cutMark = isLinkedDraft || isArc ? null : getSessionCutOffMark(r);
+    const acctMark = isLinkedDraft || isArc ? null : getSessionAccountMark(r);
     const qCur = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
     const hitGroup =
+      !isLinkedDraft &&
       qCur.length >= 3 &&
       String(S.transcriptSearchState?.query || '').trim().toLowerCase() === qCur
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
@@ -5057,23 +5228,25 @@
     // A row with a pill after its title keeps the width of its hover buttons at rest (css .has-end-pill), so the
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
     // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
-    const hasEndPill = Boolean(
-      bgInfo || relMark || limMark || cutMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
-    );
-    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
+    const hasEndPill = isLinkedDraft
+      ? Boolean(subMeta?.orphanParentTitle)
+      : Boolean(
+          bgInfo || relMark || limMark || cutMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+        );
+    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
     if (rowEl.getAttribute('role') !== 'button') rowEl.setAttribute('role', 'button');
     if (rowEl.getAttribute('tabindex') !== '0') rowEl.setAttribute('tabindex', '0');
     if (rowEl.dataset.ideOpenSession !== r.id) rowEl.dataset.ideOpenSession = r.id;
     if (rowEl.dataset.sessionProv !== provKey) rowEl.dataset.sessionProv = provKey;
-    const wantDrag = Boolean(!isArc && r.id && !String(r.id).startsWith('draft-'));
+    const wantDrag = Boolean(!isArc && !isLinkedDraft && r.id && !String(r.id).startsWith('draft-'));
     if (wantDrag) {
       if (rowEl.getAttribute('draggable') !== 'true') rowEl.setAttribute('draggable', 'true');
     } else if (rowEl.hasAttribute('draggable')) {
       rowEl.removeAttribute('draggable');
     }
 
-    const hasDraft = hasSessionDraft(r.id);
+    const hasDraft = isLinkedDraft ? true : hasSessionDraft(r.id);
     if (activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id) {
       syncRowDraftMark(rowEl, hasDraft);
       return;
@@ -5124,7 +5297,7 @@
       const apply = () => {
         rowEl.dataset.rowRenderSig = sig;
         S.domPatch.morphInner(rowEl, html);
-        syncRowDraftMark(rowEl, hasSessionDraft(r.id));
+        syncRowDraftMark(rowEl, isLinkedDraft ? true : hasSessionDraft(r.id));
       };
       if (idChanged) {
         S.domPatch.cancelDeferred(deferKey);
@@ -6942,7 +7115,7 @@
 
     // 3B. Background tasks (Upgrade Plan Phase 2): one status-bar item with a count; a click opens the same list as a
     // popover (#ide-sec-bgtasks, body #ide-sidebar-bgtasks). Pinning a session's tasks still narrows the list.
-    const curSelected = isNewSessionMode() ? '' : String(S.prefs.selectedThreadId || '');
+    const curSelected = isNewSessionMode() ? '__new__' : String(S.prefs.selectedThreadId || '');
     if (secBgTasksEl && sidebarBgEl) {
       let pinnedRow = S.prefs.pinnedBgSessionId
         ? allRows.find((r) => r.id === S.prefs.pinnedBgSessionId)
@@ -7084,9 +7257,13 @@
     // good. An empty list means rows have not arrived yet, and a pointer in the tree means a press may be under way
     // (its blur can save the draft that empties the list), so the filter is kept until both have passed.
     const draftsFreeze = isIdeTreeFrozen();
-    const draftRowCount = provActiveRows.filter((r) => hasSessionDraft(r.id)).length;
+    const linkedDraftAny = getLinkedNewDraftRow(allRows);
+    const linkedDraftInProv = Boolean(linkedDraftAny && S.rowInProviderScope(linkedDraftAny, provScope));
     const everyLiveRow = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived);
-    const draftsAnywhere = everyLiveRow.some((r) => hasSessionDraft(r.id));
+    const linkedDraftAll = getLinkedNewDraftRow(everyLiveRow);
+    const hasLinkedNewDraft = hasSessionDraft('__new__');
+    const draftRowCount = provActiveRows.filter((r) => hasSessionDraft(r.id)).length + (linkedDraftInProv && hasLinkedNewDraft ? 1 : 0);
+    const draftsAnywhere = everyLiveRow.some((r) => hasSessionDraft(r.id)) || Boolean(linkedDraftAll && hasLinkedNewDraft);
     if (S.prefs.sidebarFilter === 'drafts' && everyLiveRow.length > 0 && !draftsAnywhere) {
       if (draftsFreeze) {
         ideDeferredTreeOrderChanged = true;
@@ -7096,7 +7273,11 @@
       }
     }
     const draftsFilterOn = S.prefs.sidebarFilter === 'drafts';
-    syncIdeDraftsChip(draftRowCount, provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length);
+    syncIdeDraftsChip(
+      draftRowCount,
+      provActiveRows.filter((r) => isLeftBehindDraft(r.id)).length +
+        (linkedDraftInProv && isLeftBehindDraft('__new__') ? 1 : 0)
+    );
     // The desktop sidebar has no separate Active toggle: the chips below are its status filters. Input keeps its
     // filter but carries no count, because the Needs you row above is the one place that counts waiting requests.
     const filterChipCounts = {
@@ -7138,6 +7319,15 @@
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
+    const linkedDraftRow =
+      !q &&
+      (S.prefs.sidebarFilter === 'all' ||
+        S.prefs.sidebarFilter === 'open' ||
+        (S.prefs.sidebarFilter === 'drafts' && hasLinkedNewDraft)) &&
+      linkedDraftInProv
+        ? linkedDraftAny
+        : null;
+    const linkedDraftParentId = linkedDraftRow?.parentId || '';
     // The new tab drops its recent row beside the open desktop sidebar (css/theo.css) only while this list is not
     // narrowed by Smart Fold, a status chip, a provider, a PC or a search (a collapsed group still badges its rows).
     // A provider counts only while its row is shown: with the row hidden one provider has no sessions, so a provider
@@ -7176,7 +7366,7 @@
         }
       }
       if (smartFoldActive) {
-        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true })) return false;
+        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
       }
       if (q) {
@@ -7239,6 +7429,7 @@
 
     if (
       filtered.length === 0 &&
+      !linkedDraftRow &&
       !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
       !searchIsLoading &&
@@ -7302,6 +7493,11 @@
 
     if (!q && S.prefs.sidebarFilter !== 'archived' && groups.length > 0) {
       const smartFoldScope = S.prefs.sidebarFilter !== 'archived';
+      const linkedDraftGroupKey = linkedDraftRow
+        ? linkedDraftRow.group && groupIds.has(linkedDraftRow.group)
+          ? linkedDraftRow.group
+          : 'ungrouped'
+        : '';
       const orderedGroups = sortGroupsByOrder(groups, S.prefs.groupOrder);
       const visibleCustom = [];
       for (const g of orderedGroups) {
@@ -7313,6 +7509,7 @@
         if (
           (S.prefs.sidebarFilter !== 'all' || smartFoldActive) &&
           gItems.length === 0 &&
+          linkedDraftGroupKey !== g.id &&
           !(activeIdeRename && activeIdeRename.kind === 'group' && activeIdeRename.id === g.id) &&
           !sessionCreatedGroupIds.has(g.id)
         ) {
@@ -7328,7 +7525,7 @@
         const manualCollapsed =
           S.prefs.sidebarFilter !== 'all'
             ? false
-            : S.isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+            : S.isSessionGroupCollapsed(g.id, gItems.length === 0 && linkedDraftGroupKey !== g.id ? true : Boolean(g.collapsed));
         // The Drafts filter opens every group it lists, a group folded under Smart Fold included (v149).
         const collapsed = resolveSmartFoldCollapsed(g.id, manualCollapsed, gItems, {
           groupId: g.id,
@@ -7345,7 +7542,9 @@
           : '';
         const orgGrp = organizeSectionRowsOneLevel(gItems, {
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
-          freezeOrder: isIdeTreeFrozen()
+          freezeOrder: isIdeTreeFrozen(),
+          linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
+          includeOrphanLinkedDraft: linkedDraftGroupKey === g.id
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(g.id, orgGrp.fullOrderIds);
         groupSpecs.push({
@@ -7370,7 +7569,7 @@
         filtered.filter((r) => !r.group || !groupIds.has(r.group)),
         false
       );
-      if (ungrouped.length > 0) {
+      if (ungrouped.length > 0 || linkedDraftGroupKey === 'ungrouped') {
         const manualUgCollapsed =
           S.prefs.sidebarFilter !== 'all' ? false : S.isSessionGroupCollapsed('ungrouped', false);
         const ugCollapsed = resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungrouped, {
@@ -7384,7 +7583,9 @@
         const archivableCount = archivableIds.length;
         const orgUg = organizeSectionRowsOneLevel(ungrouped, {
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
-          freezeOrder: isIdeTreeFrozen()
+          freezeOrder: isIdeTreeFrozen(),
+          linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
+          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped'
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set('ungrouped', orgUg.fullOrderIds);
         groupSpecs.push({
@@ -7422,7 +7623,9 @@
     const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
     const orgFlat = organizeSectionRowsOneLevel(flatList, {
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
-      freezeOrder: Boolean(isIdeTreeFrozen() && !q)
+      freezeOrder: Boolean(isIdeTreeFrozen() && !q),
+      linkedDraftRow,
+      includeOrphanLinkedDraft: Boolean(linkedDraftRow)
     });
     if (!q && !isIdeTreeFrozen()) ideFrozenOrderByGroup.set('__flat__', orgFlat.fullOrderIds);
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
@@ -7587,17 +7790,21 @@
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
     S.prefs.newSessionParentId = nextParentId;
+    S.prefs.newDraftTabClosed = false;
     S.noteSplitEnteredNewSessionMode?.(nextMode, opts);
     if (nextParentId || nextGroupId) {
       S.setSavedNewDraftLinkMeta?.(nextParentId, nextGroupId);
     } else if (explicitClearParent) {
       S.clearSavedNewDraftLinkMeta?.();
     }
-    if (nextGroupId) {
+    if (nextGroupId || nextParentId) {
       if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
         S.prefs.collapsedSessionGroups = {};
       }
-      S.prefs.collapsedSessionGroups[nextGroupId] = false;
+      const gKey = nextGroupId || 'ungrouped';
+      S.prefs.collapsedSessionGroups[gKey] = false;
+      smartFoldOverrides.delete(gKey);
+      lastRenderedSmartFoldCollapsed.delete(gKey);
     }
     if (nextParentId) {
       if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
@@ -7620,7 +7827,15 @@
       const prefilled = S.insertComposerPrefill?.(opts.prefillPrompt);
       prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
     }
-    if (nextGroupId || nextParentId) renderIdeSidebar();
+    if (nextGroupId || nextParentId || prevNewParentId) {
+      renderIdeSidebar();
+      S.renderSessionsView?.();
+    }
+    if (nextParentId && !S.domPatch?.isPointerHeldWithin?.(S.$('ide-sidebar-tree'))) {
+      document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.scrollIntoView({
+        block: 'nearest'
+      });
+    }
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
@@ -7686,7 +7901,7 @@
     if (!candidateId && fromTabClose && typeof S.openHomeTab === 'function') {
       // Home, the strip's page with no tab open. Its box is the same new-session draft, so the text is kept; the x still
       // closes the tab (red-team round 2: refusing it while a draft had text left a tab that could not be closed).
-      S.openHomeTab();
+      S.openHomeTab({ inPlace: Boolean(opts.inPlace) });
       return;
     }
     if (!candidateId) {
@@ -7709,6 +7924,7 @@
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.updateComposerModePills();
     S.renderChatView(true);
+    renderIdeSidebar();
     S.fetchThreadDetail(candidateId);
   }
 
@@ -8645,7 +8861,15 @@
         const targetRow = e.target.closest?.('.ide-tree-row[data-ide-open-session]');
         const targetSid = targetRow?.dataset?.ideOpenSession || '';
         const targetRowObj = targetSid ? (S.appState?.rows || []).find((x) => x && x.id === targetSid) : null;
-        if (targetRow && targetSid && targetSid !== draggedSessionId && targetRowObj && !targetRowObj.archived && !targetSid.startsWith('draft-')) {
+        if (
+          targetRow &&
+          targetSid &&
+          targetSid !== draggedSessionId &&
+          targetSid !== '__new__' &&
+          targetRowObj &&
+          !targetRowObj.archived &&
+          !targetSid.startsWith('draft-')
+        ) {
           e.preventDefault();
           treeEl.querySelectorAll('.ide-tree-row.drag-over-parent, .ide-tree-group-hdr.drag-over-parent').forEach((el) => {
             if (el !== targetRow) el.classList.remove('drag-over-parent');
@@ -8697,7 +8921,7 @@
         const hdr = e.target.closest?.('.ide-tree-group-hdr');
         const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
         clearDragState();
-        if (targetRow && targetSid && targetSid !== srcSid) {
+        if (targetRow && targetSid && targetSid !== srcSid && targetSid !== '__new__') {
           e.preventDefault();
           await setSessionParent(srcSid, targetSid);
           return;
@@ -8798,6 +9022,8 @@
       const rootId = resolveRowCanonicalParentId(r, rowById);
       if (rootId) ids.add(rootId);
     }
+    const linkedDraft = getLinkedNewDraftRow(allRows);
+    if (linkedDraft?.parentId) ids.add(linkedDraft.parentId);
     return ids;
   }
 
@@ -8868,6 +9094,9 @@
     getEffectiveParentIdOrSelf,
     getFilteredTranscriptHits,
     getLinkedChildrenForParent,
+    getLinkedNewDraftRenderSig,
+    getLinkedNewDraftRow,
+    openLinkedNewDraftRow,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
     getRowLastWorkedMs,
     getRawSessionReleaseMark,

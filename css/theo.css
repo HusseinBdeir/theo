@@ -24823,6 +24823,18 @@ summary,
   }
 }
 
+.ide-tree-row.is-linked-draft:not(.active) .ide-tree-title {
+  color: var(--text-secondary);
+}
+
+.ide-tree-row.is-linked-draft .ide-tree-age {
+  font-style: italic;
+}
+
+.session-card.is-linked-draft {
+  border-style: dashed;
+}
+
 
 @media (display-mode: window-controls-overlay) {
   :root {

@@ -282,12 +282,16 @@ module.exports = {
       assert.strictEqual(after5.parent, PLAN, '#107 a failed send keeps the new draft linked to its plan');
       await frame107([...rows5, new4Unlinked], []);
       await waitCond107(`(() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]'); return Boolean(g && g.querySelector('.ide-tree-row[data-ide-open-session="${NEW4}"]')); })()`, 'dead session back in Ungrouped');
-      assert.deepStrictEqual(await groupOf107('g107-plan'), planBefore5, '#107 after the failed send the plan family reads as before it (no override left on the dead id)');
+      assert.deepStrictEqual(
+        await groupOf107('g107-plan'),
+        [planBefore5[0], '>__new__', ...planBefore5.slice(1)],
+        '#107 after the failed send the plan family holds only the restored linked draft beneath its plan (no override left on the dead id)'
+      );
 
       // 6. A press held on the list when the new session's frame lands: it waits, and takes its place after release.
       await frame107(rows5, []);
       await sleep(200);
-      const planBefore6 = await groupOf107('g107-plan');
+      const planBefore6 = planBefore5;
       await send107('');
       await waitCond107(`Boolean(window.__l107Send && window.__l107Send.draft)`, 'resent draft dispatched');
       assert.ok(await answer107(NEW5), '#107 resend answered');

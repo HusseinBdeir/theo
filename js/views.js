@@ -3700,6 +3700,36 @@
 
   function renderSessionCardHtml(r, subMeta = null) {
     const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
+    if (r.isLinkedDraft || r.id === '__new__') {
+      const provLabel = S.providerLabel(provKey);
+      const isSubCardDraft = subMeta ? Boolean(subMeta.isSubRow) : true;
+      return `
+      <div class="session-card${isSubCardDraft ? ' is-sub-card' : ''} is-linked-draft" data-session-id="__new__" data-session-prov="${provKey}">
+        <div class="sess-left">
+          <span class="sess-status-dot open" aria-label="draft"></span>
+          <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+          <div class="sess-body">
+            <div class="sess-title-row">
+              <span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>
+              <span class="sess-title">${S.esc(r.title || 'New linked session')}</span>
+              ${
+                subMeta?.orphanParentTitle
+                  ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
+                  : ''
+              }
+            </div>
+            <div class="sess-sub-row tabular">
+              <span>${S.esc(provLabel)}</span>
+              <span>· Unsent linked draft</span>
+            </div>
+          </div>
+        </div>
+        <div class="sess-right">
+          <button type="button" class="sess-act-btn" data-close-editor-tab="__new__" aria-label="Close linked draft">Close Draft</button>
+        </div>
+      </div>
+    `;
+    }
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const grpObj = r.group ? groups.find((g) => g && g.id === r.group) : null;
     const td = S.threadsCache[r.id];
@@ -3913,10 +3943,12 @@
     canMoveUp = false,
     canMoveDown = false,
     archivableIds = [],
-    forceExpandSubs = false
+    forceExpandSubs = false,
+    linkedDraftRow = null,
+    includeOrphanLinkedDraft = false
   }) {
     const org = typeof S.organizeSectionRowsOneLevel === 'function'
-      ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs })
+      ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs, linkedDraftRow, includeOrphanLinkedDraft })
       : { rows: items, metaById: null };
     const bodyHtml = org.rows.length
       ? org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('')
@@ -4166,11 +4198,24 @@
     // on; N counts every chat the filter lists. The filter ends by itself with the last draft in the whole list,
     // counted across providers, hosts and hidden Desktop chats so a narrower view never switches it off for good
     // (kept while rows have not arrived yet).
+    const hasDeviceFilter = Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
+    const devFilterVal = hasDeviceFilter ? S.prefs.selectedDeviceFilter : '';
+    const linkedDraftBase = S.getLinkedNewDraftRow?.(rows) || null;
+    const linkedDraftDevMatch = Boolean(
+      linkedDraftBase && (!devFilterVal || !linkedDraftBase.deviceId || linkedDraftBase.deviceId === devFilterVal)
+    );
+    const linkedDraftInProv = Boolean(
+      linkedDraftDevMatch && S.rowInProviderScope(linkedDraftBase, S.prefs.sessProvider || 'all')
+    );
+    const hasLinkedNewDraft = Boolean(S.sessionHasComposerDraft?.('__new__'));
     const isDraftSessRow = (r) => Boolean(r && r.id && !r.archived && S.sessionHasComposerDraft?.(r.id));
-    const draftChipCount = provRows.filter(isDraftSessRow).length;
-    const leftBehindDraftCount = provRows.filter((r) => isDraftSessRow(r) && S.isLeftBehindDraft?.(r.id)).length;
+    const draftChipCount = provRows.filter(isDraftSessRow).length + (linkedDraftInProv && hasLinkedNewDraft ? 1 : 0);
+    const leftBehindDraftCount =
+      provRows.filter((r) => isDraftSessRow(r) && S.isLeftBehindDraft?.(r.id)).length +
+      (linkedDraftInProv && hasLinkedNewDraft && S.isLeftBehindDraft?.('__new__') ? 1 : 0);
     const everyLiveSessRow = (S.appState?.rows || []).filter((r) => r && r.id && !r.archived);
-    const sessDraftsAnywhere = everyLiveSessRow.some(isDraftSessRow);
+    const linkedDraftAllLive = S.getLinkedNewDraftRow?.(everyLiveSessRow) || null;
+    const sessDraftsAnywhere = everyLiveSessRow.some(isDraftSessRow) || Boolean(linkedDraftAllLive && hasLinkedNewDraft);
     if (S.prefs.sessDraftsOnly && everyLiveSessRow.length > 0 && !sessDraftsAnywhere) {
       S.prefs.sessDraftsOnly = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -4221,6 +4266,15 @@
     });
 
     const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sessStatus !== 'archived';
+    const linkedDraftRow =
+      !q &&
+      (S.prefs.sessStatus === 'all' || S.prefs.sessStatus === 'open') &&
+      !S.prefs.sessActiveOnly &&
+      (!S.prefs.sessDraftsOnly || hasLinkedNewDraft) &&
+      linkedDraftInProv
+        ? linkedDraftBase
+        : null;
+    const linkedDraftParentId = linkedDraftRow?.parentId || '';
     const rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
@@ -4232,7 +4286,7 @@
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
-        if (smartFoldActive && !S.isRowOpenInSmartFold(r)) return false;
+        if (smartFoldActive && !S.isRowOpenInSmartFold(r, { linkedDraftParentId })) return false;
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
@@ -4286,7 +4340,6 @@
         String(tsState.query || '').trim().toLowerCase() === q
     );
 
-    const hasDeviceFilter = Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
     const sessFilterActive = Boolean(
       q ||
         S.prefs.sessStatus !== 'all' ||
@@ -4302,6 +4355,7 @@
 
     if (
       filtered.length === 0 &&
+      !linkedDraftRow &&
       !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
       !searchIsLoading &&
@@ -4374,11 +4428,21 @@
     if (!q && groups.length > 0 && S.prefs.sessStatus !== 'archived') {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
       let sectionsHtml = unpairedBannerHtml;
+      const linkedDraftGroupKey = linkedDraftRow
+        ? linkedDraftRow.group && groupIds.has(linkedDraftRow.group)
+          ? linkedDraftRow.group
+          : 'ungrouped'
+        : '';
       const orderedGroups = S.sortGroupsByOrder ? S.sortGroupsByOrder(groups, S.prefs.groupOrder) : groups;
       const visibleCustomGroups = [];
       orderedGroups.forEach((g, idx) => {
         const gItems = filtered.filter((r) => r.group === g.id);
-        if ((sessFilterActive || smartFoldActive) && gItems.length === 0 && !S.isSessionCreatedGroup?.(g.id)) {
+        if (
+          (sessFilterActive || smartFoldActive) &&
+          gItems.length === 0 &&
+          linkedDraftGroupKey !== g.id &&
+          !S.isSessionCreatedGroup?.(g.id)
+        ) {
           return;
         }
         visibleCustomGroups.push({ g, gItems, origIdx: idx });
@@ -4388,7 +4452,7 @@
         const manualCollapsed =
           sessFilterActive
             ? false
-            : isSessionGroupCollapsed(g.id, gItems.length === 0 ? true : Boolean(g.collapsed));
+            : isSessionGroupCollapsed(g.id, gItems.length === 0 && linkedDraftGroupKey !== g.id ? true : Boolean(g.collapsed));
         const isCollapsed = sessFilterActive
           ? false
           : S.resolveSmartFoldCollapsed
@@ -4407,12 +4471,14 @@
           isCustomGroup: true,
           canMoveUp: gi > 0,
           canMoveDown: gi < visibleCustomGroups.length - 1,
-          forceExpandSubs: sessFilterActive || smartFoldActive
+          forceExpandSubs: sessFilterActive || smartFoldActive,
+          linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
+          includeOrphanLinkedDraft: linkedDraftGroupKey === g.id
         });
       });
 
       const ungroupedItems = filtered.filter((r) => !r.group || !groupIds.has(r.group));
-      if (ungroupedItems.length > 0) {
+      if (ungroupedItems.length > 0 || linkedDraftGroupKey === 'ungrouped') {
         // Matches the archive-closed handler in js/app.js, drafted chats and active families left out.
         const archivableIds = typeof S.filterArchivableUngroupedRows === 'function'
           ? S.filterArchivableUngroupedRows(ungroupedItems)
@@ -4446,7 +4512,9 @@
           isCollapsed: isUngroupedCollapsed,
           isCustomGroup: false,
           archivableIds,
-          forceExpandSubs: sessFilterActive || smartFoldActive
+          forceExpandSubs: sessFilterActive || smartFoldActive,
+          linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
+          includeOrphanLinkedDraft: linkedDraftGroupKey === 'ungrouped'
         });
       }
 
@@ -4459,7 +4527,11 @@
       ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'mobile' })}</div>`
       : '';
     const orgFlat = typeof S.organizeSectionRowsOneLevel === 'function'
-      ? S.organizeSectionRowsOneLevel(filtered, { forceExpand: Boolean(q) || sessFilterActive })
+      ? S.organizeSectionRowsOneLevel(filtered, {
+          forceExpand: Boolean(q) || sessFilterActive,
+          linkedDraftRow,
+          includeOrphanLinkedDraft: Boolean(linkedDraftRow)
+        })
       : { rows: filtered, metaById: null };
     container.innerHTML =
       unpairedBannerHtml +
