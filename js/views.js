@@ -528,9 +528,64 @@
     return marker ? `<span hidden>${S.esc(marker)}</span>${content}` : content;
   }
 
+  // The heading should make sense without the excerpt. Only the reported outcome
+  // can say that something finished or shipped. Keep the original message in history.
+  function sessionToastCopy(outcome, title, body) {
+    const name = String(title).replace(/\s+/g, ' ').trim();
+    const prefix = name.split(/\s+[-–—]\s+/, 1)[0];
+    const topic = name.length > 32 && prefix.length >= 6 ? prefix : name;
+    const detail = body.trim();
+    switch (outcome) {
+      case 'Approval Needed': {
+        const tool = detail.match(/^([\w.-]{1,14})(?::|$)/)?.[1];
+        return [tool && tool !== 'Permission' ? `${tool} needs approval` : 'Approval needed', topic];
+      }
+      case 'Question':
+        return [/^[^\n`<>]{1,28}\?$/.test(detail) ? detail : 'Your answer is needed', topic];
+      case 'Live': {
+        const version = detail.match(/^Released in (v\d+(?:\.\d+){1,3})\.(?:\s|$)/i)?.[1];
+        return [version ? `${version} is live` : 'Deployment live', topic];
+      }
+      case 'Not live yet':
+        return ['Not live yet', topic];
+      case 'Done':
+        return ['Task finished', topic];
+      case 'Not done':
+        return ['Task unfinished', topic];
+      case 'Still working':
+        return ['Still working', topic];
+      case 'Reply': {
+        // A short, complete reply can speak for itself. Never promote a cut-off clause.
+        if (/^[^\n`<>*_]{4,27}[.!?]$/.test(detail) && !detail.endsWith('...')) return [detail, topic];
+        // A review bullet often starts with a named function followed by several
+        // lines of code. Use the subject, without trying to infer a verdict.
+        const subject = detail.match(/^(?:[-*•]|\d+[.)])?\s*`([\w.$/-]{1,28})`\s*:/)?.[1];
+        const heading = /\breview\b/i.test(name) ? 'Review feedback' : 'New reply';
+        const context = subject && !topic.includes(subject) ? `${topic} · ${subject}` : topic;
+        return [heading, context];
+      }
+      default:
+        return [outcome, topic];
+    }
+  }
+
   function toastContentHtml(msg, nav) {
     const text = String(msg ?? '');
-    return `${notifIcon(notifKind(text, nav))}<span class="toast-msg">${toastMessageHtml(text, nav)}</span>`;
+    const icon = notifIcon(notifKind(text, nav));
+    // Live frames use "Outcome (session): body" and push uses "Outcome — session: body".
+    // Match the actual session name so punctuation inside it never cuts the title short.
+    if (nav?.sessionTitle && (nav.threadId || nav.tab) && /^theo-(done|app)-/.test(nav.tag)) {
+      const plain = text.replace(notifMarker, '');
+      for (const separator of [` (${nav.sessionTitle}): `, ` — ${nav.sessionTitle}: `]) {
+        const start = plain.indexOf(separator);
+        if (start <= 0) continue;
+        const outcome = plain.slice(0, start).replace(/ from THEO$/, '');
+        const body = plain.slice(start + separator.length);
+        const [heading, context] = sessionToastCopy(outcome, nav.sessionTitle, body);
+        return `<button type="button" class="toast-session">${icon}<span class="toast-msg"><strong>${S.esc(heading)}</strong><span class="toast-preview">${S.esc(context)}</span></span></button>`;
+      }
+    }
+    return `${icon}<span class="toast-msg">${toastMessageHtml(text, nav)}</span>`;
   }
 
   // A request's body (approval, tool permission or question: the host labels tool permissions as questions) is

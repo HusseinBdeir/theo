@@ -3471,8 +3471,8 @@
       playChime('approve');
       showToast(
         isQ
-          ? `Question (${a.title || 'THEO'}): ${String(a.detail || 'Waiting for your answer').slice(0, 100)}`
-          : `Approval Needed (${a.title || 'THEO'}): ${a.toolName || 'Permission'}`,
+          ? `Question (${navTarget.sessionTitle}): ${String(a.detail || 'Waiting for your answer').slice(0, 100)}`
+          : `Approval Needed (${navTarget.sessionTitle}): ${a.toolName || 'Permission'}`,
         navTarget
       );
       if (
@@ -3659,6 +3659,11 @@
       (navTarget.threadId || navTarget.reminderId || navTarget.tab);
     el.className = hasNav ? 'toast is-nav' : 'toast';
     el.innerHTML = S.toastContentHtml(msg, navTarget);
+    const sessionLink = el.querySelector('.toast-session');
+    if (sessionLink) {
+      el.classList.add('is-session');
+      sessionLink.setAttribute('aria-label', `Open session. ${msg}`);
+    }
     let timer = 0;
     const dismiss = () => {
       clearTimeout(timer);
@@ -3686,11 +3691,13 @@
       dismiss();
     };
     if (hasNav) {
-      const openBtn = document.createElement('button');
-      openBtn.type = 'button';
-      openBtn.className = 'toast-cta';
-      openBtn.textContent = 'Open';
-      el.appendChild(openBtn);
+      if (!sessionLink) {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'toast-cta';
+        openBtn.textContent = 'Open';
+        el.appendChild(openBtn);
+      }
       el.addEventListener('click', () => {
         clearTimeout(timer);
         el.remove();
@@ -8467,6 +8474,7 @@
                     threadId: p.threadId || '',
                     provider: p.provider || '',
                     reminderId: p.reminderId || '',
+                    sessionTitle: p.sessionTitle || '',
                     title: p.sessionTitle || p.title || ''
                   }
                 : null;

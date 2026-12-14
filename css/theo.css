@@ -4560,6 +4560,48 @@ html[data-theme="light"] .mobile-bottom-dock {
   border-color: var(--border-strong);
 }
 
+/* Session alerts show the event first and its context underneath. The bell retains the full notice. */
+.toast.is-session {
+  max-width: min(100%, 272px);
+  gap: 2px;
+}
+
+.toast-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toast-session:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+.toast-session .toast-msg > * {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.toast-preview {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.toast.is-one-line .toast-preview {
+  display: none;
+}
+
 .toast-msg {
   flex: 1 1 auto;
   min-width: 0;

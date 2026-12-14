@@ -151,16 +151,65 @@ module.exports = {
           history: Boolean(panel.querySelector('.notif-history + .checked')),
           question: Boolean(toast.querySelector('.notif-icon.is-question')),
           heading: toast.querySelector('.toast-msg strong')?.textContent,
-          plain: toast.querySelector('.toast-msg').textContent === text && !toast.querySelector('img, b'),
-          keyboard: Boolean(toast.querySelector('button.toast-cta'))
+          plain: toast.querySelector('.toast-preview')?.textContent === name && !toast.querySelector('img, b'),
+          keyboard: toast.querySelector('button.toast-session')?.getAttribute('aria-label') === 'Open session. ' + text
         };
         toast.remove();
         return result;
       })()`);
       assert.deepStrictEqual(presentation, {
         title: 'Bell panel build', command: 'npm run build', history: true, question: true,
-        heading: 'Question (Review (docs) <b>draft</b>)', plain: true, keyboard: true
+        heading: 'Your answer is needed', plain: true, keyboard: true
       }, '#108 separate session headings and verbatim previews, with a keyboard-accessible Open action');
+
+      // Real session titles can be entire prompts. Both live frames and push must stay at two lines.
+      const longReply = await evalJs(`(() => {
+        const name = 'Check measurement accuracy (review): ' + 'a long session title '.repeat(8);
+        const nav = { sessionTitle: name, threadId: 'demo', tag: 'theo-done-demo' };
+        return [' (' + name + ')', ' — ' + name].every((suffix) => {
+          const text = '💬 Reply from THEO' + suffix + ': - **Results** from ' + 'the review '.repeat(8);
+          window.__theoTestWs.showToast(text, nav, { keep: false });
+          const toast = document.getElementById('toast-stack').lastElementChild;
+          const lines = Array.from(toast.querySelectorAll('.toast-msg > *'));
+          const ok = toast.offsetWidth <= 280 && toast.offsetHeight <= 56 &&
+            lines.length === 2 && lines[0].textContent === 'Review feedback' && lines[1].textContent === name.trim() &&
+            lines[0].scrollWidth <= lines[0].clientWidth && lines[1].scrollWidth > lines[1].clientWidth &&
+            getComputedStyle(lines[1]).textOverflow === 'ellipsis' &&
+            !toast.querySelector('.toast-cta') && toast.querySelector('button.toast-close');
+          toast.remove();
+          return Boolean(ok);
+        });
+      })()`);
+      assert.ok(longReply, '#108 long session pop-ups use two compact lines and a separate dismiss button');
+
+      const copy108 = await evalJs(`(() => {
+        const tick = String.fromCharCode(96);
+        return [
+          ['💬 Reply from THEO', 'Project A - Check measurement accuracy in the independent review', '- ' + tick + 'usage.summarize' + tick + ': ' + tick + 'prev = usage' + tick],
+          ['Approval Needed', 'Build', 'Bash'],
+          ['❓ Question', 'Deployment', 'Which branch should I use?'],
+          ['✓ Live', 'Studio', 'Released in v1.2.3.'],
+          ['💬 Reply from THEO', 'Build', 'All 12 tests passed.'],
+          ['⏳ Not live yet', 'Release', 'It is live in v1.2.3.'],
+          ['💬 Reply from THEO', 'Release', 'I will check whether it was deployed.']
+        ].map(([kind, sessionTitle, body]) => {
+          const tag = kind === 'Approval Needed' ? 'theo-app-demo' : 'theo-done-demo';
+          window.__theoTestWs.showToast(kind + ' (' + sessionTitle + '): ' + body, { sessionTitle, threadId: 'demo', tag }, { keep: false });
+          const toast = document.getElementById('toast-stack').lastElementChild;
+          const lines = Array.from(toast.querySelectorAll('.toast-msg > *'), el => el.textContent);
+          toast.remove();
+          return lines;
+        });
+      })()`);
+      assert.deepStrictEqual(copy108, [
+        ['Review feedback', 'Project A · usage.summarize'],
+        ['Bash needs approval', 'Build'],
+        ['Which branch should I use?', 'Deployment'],
+        ['v1.2.3 is live', 'Studio'],
+        ['All 12 tests passed.', 'Build'],
+        ['Not live yet', 'Release'],
+        ['New reply', 'Release']
+      ], '#108 actionable headlines preserve the reported outcome and leave raw code in history');
 
       stage108 = '2';
       // 2. The bell again closes it
