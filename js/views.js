@@ -480,6 +480,59 @@
   const NOTIF_ICON_CHECK =
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3 3 6.6-7"/></svg>';
 
+  const notifIcons = {
+    approval: '<path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6Z"/><path d="m9 12 2 2 4-4"/>',
+    question: '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.3-2 2.8m0 3h.01"/>',
+    message: '<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 3V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h5"/>',
+    quota: '<path d="M3.6 18a9 9 0 1 1 16.8 0H3.6ZM12 14l4-5"/>',
+    success: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    pending: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    warning: '<path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3Z"/><path d="M12 10v4m0 3h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/>',
+    empty: '<path d="M3 13 7 4h10l4 9v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 0h5l2 3h4l2-3h5"/>'
+  };
+
+  function notifIcon(kind, unread = false) {
+    return `<span class="notif-icon is-${kind}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${notifIcons[kind]}</svg>${unread ? '<span class="notif-item-dot" role="img" aria-label="Unread"></span>' : ''}</span>`;
+  }
+
+  // A turn-end tag can mean a question or work still in progress. Only show a check for an explicit success.
+  function notifKind(text, nav) {
+    const tag = String(nav?.tag || nav?.id || '');
+    if (tag.startsWith('theo-quota-')) return 'quota';
+    if (/^(❓|Question\b)/i.test(text)) return 'question';
+    if (tag.startsWith('theo-app-') || /^(⚡|Approval needed\b)/i.test(text)) return 'approval';
+    if (/^(⏳|⏸|↻)/.test(text)) return 'pending';
+    if (/^(✓|✅|(?:(?:📋|💻) )?Copied\b)/.test(text)) return 'success';
+    if (/^(⚠|❌|Could not\b|Failed to\b|Unable to\b)/i.test(text)) return 'warning';
+    if (/^theo-(done|unread)-/.test(tag) || nav?.threadId) return 'message';
+    return 'info';
+  }
+
+  const notifMarker = /^(?:⚡|❓|●|✓|💬|⏳|⏸|⚠|✅|❌|📋|💻|🔢|🏷|✎|↻|■)\uFE0F?\s+/u;
+
+  function toastMessageHtml(text, nav) {
+    // Preserve the original text for the history entry, with the leading glyph drawn by notifIcon.
+    const marker = text.match(notifMarker)?.[0] || '';
+    const plain = text.slice(marker.length);
+    // Only split Theo's own "Outcome (session): preview" format, even for titles containing punctuation.
+    let content = S.esc(plain);
+    if (nav?.sessionTitle && /^theo-(app|done)-/.test(nav.tag)) {
+      const session = ` (${nav.sessionTitle})`;
+      const start = plain.indexOf(session + ': ');
+      if (start > 0) {
+        const end = start + session.length;
+        content = `<strong>${S.esc(plain.slice(0, end))}</strong><span class="toast-separator">: </span>${S.esc(plain.slice(end + 2))}`;
+      }
+    }
+    return marker ? `<span hidden>${S.esc(marker)}</span>${content}` : content;
+  }
+
+  function toastContentHtml(msg, nav) {
+    const text = String(msg ?? '');
+    return `${notifIcon(notifKind(text, nav))}<span class="toast-msg">${toastMessageHtml(text, nav)}</span>`;
+  }
+
   // A request's body (approval, tool permission or question: the host labels tool permissions as questions) is
   // shown verbatim with its line breaks; a reply's words (finished or unread session alerts) take the excerpt path;
   // any other alert (quota, briefings, host status and errors) is plain text, so a command, path or error in them
@@ -621,22 +674,27 @@
         const times = Number(p.n) > 1 ? ` · ${Number(p.n)} times` : '';
         return `
           <div class="notif-item-row is-popup${hasNav ? ' is-nav' : ''}" data-dp-key="p:${S.esc(p.id)}" data-notif-popup="${S.esc(p.id)}"${hasNav ? ' tabindex="0" role="button"' : ''}>
-            <span class="notif-item-dot" aria-hidden="true"></span>
+            ${notifIcon(notifKind(p.text, p.nav))}
             <div class="notif-item-body">
-              <div class="notif-item-text">${S.esc(p.text)}</div>
+              <div class="notif-item-text">${toastMessageHtml(p.text, p.nav)}</div>
               <div class="notif-item-meta tabular">${S.esc(S.timeAgo(p.ts))}${times}${hasNav ? ' · <span class="notif-item-cta">Open</span>' : ''}</div>
             </div>
           </div>`;
       }
       const it = e.it;
       const key = S.esc(it.id || it.tag);
+      const title = String(it.title || 'THEO Notification');
+      const kind = notifKind(title, it);
+      const plain = title.replace(notifMarker, '');
+      const parts = plain.match(/^(Approval Needed|Question(?: from THEO)?|Unread Session|Done|Live|Not live yet|Not done|Still working|Reply from THEO)(?: [·—] |: )(.+)$/i);
+      const label = parts ? parts[1].replace(/^Unread Session$/i, 'New reply').replace(/^Approval Needed$/i, 'Approval needed') : '';
       return `
           <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-dp-key="a:${key}" data-notif-open="${key}" tabindex="0">
-            <span class="notif-item-dot" ${it.checked ? 'aria-hidden="true"' : 'role="img" aria-label="Unread"'}></span>
+            ${notifIcon(kind, !it.checked)}
             <div class="notif-item-body">
-              <div class="notif-item-title">${S.esc(String(it.title || 'THEO Notification').replace(/^●\s*/, ''))}</div>
+              <div class="notif-item-meta tabular">${label ? `<span class="notif-label">${S.esc(label)}</span>` : ''}${S.esc(S.timeAgo(it.ts))}</div>
+              <div class="notif-item-title">${S.esc(parts ? parts[2] : plain)}</div>
               ${notifAlertBodyHtml(it)}
-              <div class="notif-item-meta tabular">${S.esc(S.timeAgo(it.ts))}</div>
             </div>
             ${
               it.checked
@@ -650,8 +708,11 @@
     // otherwise move another entry under the pressed node, and the click would open or mark that one.
     const bodyHtml =
       entries.length === 0
-        ? '<div class="notif-panel-empty">No notifications</div>'
-        : `<div class="notif-inbox-list">${entries.map(rowHtml).join('')}</div>`;
+        ? `<div class="notif-panel-empty">${notifIcon('empty')}No notifications</div>`
+        : `<div class="notif-inbox-list">${entries.map((e, i) => {
+            const divider = !e.unread && entries[i - 1]?.unread ? '<div class="notif-history" data-dp-key="history">History</div>' : '';
+            return divider + rowHtml(e);
+          }).join('')}</div>`;
     S.domPatch.runWhenPointerFree(bodyEl, 'notif-panel-body', () => {
       // A focused control the redraw removes (a row's Mark read button once it is read) hands the focus to its row,
       // or to the panel when the row went too, so the keyboard never drops to the page.
@@ -6988,6 +7049,7 @@
     isNotifPanelOpen,
     placeNotifPanel,
     keepToastInPanel,
+    toastContentHtml,
     clearToastHistory,
     getNotifPopupNav,
     consumeNotifHistoryStep,

@@ -3658,10 +3658,7 @@
       typeof navTarget === 'object' &&
       (navTarget.threadId || navTarget.reminderId || navTarget.tab);
     el.className = hasNav ? 'toast is-nav' : 'toast';
-    const textSpan = document.createElement('span');
-    textSpan.className = 'toast-msg';
-    textSpan.textContent = msg;
-    el.appendChild(textSpan);
+    el.innerHTML = S.toastContentHtml(msg, navTarget);
     let timer = 0;
     const dismiss = () => {
       clearTimeout(timer);
@@ -3673,10 +3670,9 @@
     let deadline = Date.now() + ttl;
     let remaining = ttl;
     let heldAtTimeout = false;
-    // While the stack is held (no room for one line, views.js placeToastStack) a toast's time does not run out: it
-    // gets 2.4 s once it shows again.
+    // Keep a toast while the stack is held or one of its actions has keyboard focus.
     const autoDismiss = () => {
-      if (stack.classList.contains('is-held')) {
+      if (stack.classList.contains('is-held') || el.contains(document.activeElement)) {
         heldAtTimeout = true;
         timer = setTimeout(autoDismiss, 500);
         return;
@@ -3690,10 +3686,11 @@
       dismiss();
     };
     if (hasNav) {
-      const ctaSpan = document.createElement('span');
-      ctaSpan.className = 'toast-cta';
-      ctaSpan.textContent = 'Open Task →';
-      el.appendChild(ctaSpan);
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'toast-cta';
+      openBtn.textContent = 'Open Task →';
+      el.appendChild(openBtn);
       el.addEventListener('click', () => {
         clearTimeout(timer);
         el.remove();

@@ -138,6 +138,30 @@ module.exports = {
       const badge1 = await evalJs(`(() => { const b = document.getElementById('rail-push-badge'); return b && !b.hidden ? b.textContent.trim() : ''; })()`);
       assert.ok(Number(d1.count) >= 1 && d1.count === badge1, `#108 the head counts what the bell under it counts: ${JSON.stringify({ count: d1.count, badge1 })}`);
 
+      const presentation = await evalJs(`(() => {
+        const panel = document.getElementById('notif-modal-body');
+        const request = panel.querySelector('[data-notif-open="theo-app-ap108"]');
+        const name = 'Review (docs) <b>draft</b>';
+        const text = '❓ Question (' + name + '): <img src=x> Ready?';
+        window.__theoTestWs.showToast(text, { sessionTitle: name, threadId: 'demo', tag: 'theo-done-demo' }, { keep: false });
+        const toast = document.getElementById('toast-stack').lastElementChild;
+        const result = {
+          title: request.querySelector('.notif-item-title').textContent,
+          command: request.querySelector('.approval-verbatim').textContent,
+          history: Boolean(panel.querySelector('.notif-history + .checked')),
+          question: Boolean(toast.querySelector('.notif-icon.is-question')),
+          heading: toast.querySelector('.toast-msg strong')?.textContent,
+          plain: toast.querySelector('.toast-msg').textContent === text && !toast.querySelector('img, b'),
+          keyboard: Boolean(toast.querySelector('button.toast-cta'))
+        };
+        toast.remove();
+        return result;
+      })()`);
+      assert.deepStrictEqual(presentation, {
+        title: 'Bell panel build', command: 'npm run build', history: true, question: true,
+        heading: 'Question (Review (docs) <b>draft</b>)', plain: true, keyboard: true
+      }, '#108 separate session headings and verbatim previews, with a keyboard-accessible Open action');
+
       stage108 = '2';
       // 2. The bell again closes it
       const d2 = await step108(`document.getElementById('rail-push-btn').click()`);
