@@ -36,7 +36,39 @@ const slugOf = (name) => String(name).replace(/^.*\//, '').replace(/^\d+-/, '');
 
 function passLines(src) {
   const text = String(src || '');
-  return [...text.matchAll(PASS_LINE_RE)].map((m) => ({ n: Number(m[1]), line: text.slice(0, m.index).split('\n').length }));
+  let line = 1, cursor = 0;
+  return [...text.matchAll(PASS_LINE_RE)].map((m) => {
+    for (; cursor < m.index; cursor++) if (text[cursor] === '\n') line++;
+    return { n: Number(m[1]), line };
+  });
+}
+
+// Locate assertions without loading test modules, launching a browser or dumping the whole suite.
+function findChecks(repoRoot, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) throw Error('Expected a check number or search phrase');
+  const num = /^#?\d+$/.test(q) ? Number(q.replace('#', '')) : null;
+  const { files, problems } = listCheckFiles(repoRoot);
+  if (problems.length) throw Error(problems.join('\n'));
+  const suite = { rel: SUITE_REL, src: fs.readFileSync(path.join(repoRoot, SUITE_REL), 'utf8') };
+  const hits = [];
+  for (const { rel, src } of [suite, ...files]) {
+    const lines = src.split('\n');
+    for (const { n, line } of passLines(src)) {
+      const title = lines[line - 1].trim();
+      if (num !== null ? n === num : (rel + ' ' + title).toLowerCase().includes(q)) {
+        hits.push(`${rel}:${line} ${title.slice(0, 160)}`);
+      }
+    }
+  }
+  return hits;
+}
+
+if (require.main === module) {
+  const results = findChecks(path.resolve(__dirname, '..'), process.argv.slice(2).join(' '));
+  for (const row of results.slice(0, 12)) console.log(row);
+  if (results.length > 12) console.log(`... ${results.length - 12} more. Narrow the phrase or use a number.`);
+  if (!results.length) { console.error('No matching checks'); process.exitCode = 1; }
 }
 
 // The check files on disk: [{ name, rel, abs, n, src }] and the problems with the folder's contents.
@@ -250,6 +282,7 @@ module.exports = {
   CHECK_FILE_NAME_RE,
   LAST_INLINE_CHECK,
   SUITE_REL,
+  findChecks,
   passLines,
   listCheckFiles,
   checkNumberProblems,

@@ -22,6 +22,16 @@ function sleepSync(ms) {
   if (ms > 0) Atomics.wait(_sleepSab, 0, 0, Math.max(1, Math.floor(ms)));
 }
 
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon'
+});
+
 function findEdgeBinary() {
   const candidates = [
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -473,6 +483,7 @@ async function openIsolatedPageTarget(cdp) {
 }
 
 module.exports = {
+  MIME_TYPES,
   findEdgeBinary,
   reserveFreePort,
   closeHttpServer,

@@ -4,7 +4,7 @@ const assert = require('assert');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
+const { MIME_TYPES, findEdgeBinary, reserveFreePort } = require('./_gate_browser.cjs');
 const os = require('os');
 const path = require('path');
 
@@ -142,39 +142,6 @@ const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
       : st;
   return true;
 })()`;
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
-
-function findEdgeBinary() {
-  const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Could not find msedge.exe or chrome.exe for headless CDP verification');
-}
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const port = s.address().port;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
@@ -1513,7 +1480,7 @@ async function main() {
   }
 
   const edgeExe = findEdgeBinary();
-  const cdpPort = await getFreePort();
+  const cdpPort = await reserveFreePort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-cdp-verify-'));
   const { srv, port: httpPort } = await startStaticServer(REPO_ROOT);
   const baseUrl = `http://127.0.0.1:${httpPort}`;
