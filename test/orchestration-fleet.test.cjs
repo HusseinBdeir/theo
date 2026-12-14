@@ -628,6 +628,7 @@ async function flushAsync(turns = 6) {
 function makeBaseState(overrides = {}) {
   return {
     supported: true,
+    reviewAvailable: true,
     job: null,
     reason: '',
     accounts: [
@@ -702,6 +703,48 @@ test('validates mount arguments and exposes both CommonJS and browser global The
   assert.ok(vmMount.root.querySelector('.theo-auto-fleet'));
   handle.dispose();
   assert.equal(vmMount.root.firstElementChild, null);
+});
+
+test('review requires explicit host support even on an older connected device', async () => {
+  for (const reviewAvailable of [false, undefined, 'true']) {
+    const {root} = createDomMount();
+    const handle = TheoAutoFleet.mount(root, {
+      deviceId: 'pc-studio', request: async () => makeBaseState({reviewAvailable}), openThread() {}
+    });
+    await flushAsync();
+    assert.equal(root.querySelector('input[name="review"]').disabled, true);
+    assert.match(root.textContent, /review unavailable until this host verifies isolation/i);
+    handle.dispose();
+  }
+});
+
+test('a poll cannot silently drop requested review when the host loses isolation', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const {root} = createDomMount();
+  const actions = [];
+  let reviewAvailable = true;
+  const handle = TheoAutoFleet.mount(root, {
+    deviceId: 'pc-studio', request: async cmd => {
+      actions.push(cmd.action);
+      return makeBaseState({reviewAvailable});
+    }, openThread() {}
+  });
+  await flushAsync();
+  const review = root.querySelector('input[name="review"]');
+  review.checked = true;
+  root.querySelector('textarea[name="prompt"]').value = 'Synthetic task';
+  root.querySelector('select[name="cwd"]').value = WS_HUB;
+  root.querySelector('select[name="accountRef"]').value = ACCT_A;
+  reviewAvailable = false;
+  t.mock.timers.tick(8000);
+  await flushAsync();
+  assert.equal(review.checked, true);
+  assert.equal(review.disabled, false);
+  root.querySelector('button[type="submit"]').click();
+  await flushAsync();
+  assert.deepEqual(actions, ['state','state']);
+  assert.match(root.textContent, /Clear the checkbox/);
+  handle.dispose();
 });
 
 test('renders model names, unchecked optional checks, Manual notice, and required disclosures', async () => {

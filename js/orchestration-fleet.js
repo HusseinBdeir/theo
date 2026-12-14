@@ -202,7 +202,7 @@
         <h3 class="theo-auto-fleet__disclosures-title">Permissions and limits</h3>
         <ul class="theo-auto-fleet__disclosures-list">
           <li><strong>Folder permission:</strong> Auto reads and edits files inside the selected git workspace folder on that device.</li>
-          <li><strong>Filtered source excerpts:</strong> Read-only Codex review and Terra static captures receive filtered source excerpts and static screenshots only.</li>
+          <li><strong>Filtered source excerpts:</strong> Independent review requires verified isolation. Terra receives static screenshots only.</li>
           <li><strong>No automatic correction:</strong> Review and visual findings report back without automatic fix loops; steer manually in THEO to make changes.</li>
           <li><strong>Stale account limits:</strong> Account active markers and quota limits can lag live usage and pause or stop a job when rate-limited.</li>
         </ul>
@@ -221,6 +221,7 @@
     let disposed = false;
     let hasLoadedSupported = false;
     let supported = false;
+    let reviewAvailable = false;
     let offlineLocked = false;
     let actionPending = false;
     let pollInFlight = false;
@@ -276,8 +277,8 @@
         </select>
       </label>
       <label class="theo-auto-fleet__check">
-        <input type="checkbox" name="review">
-        <span>Optional independent read-only Codex review (Astra for Build, Sol for Design)</span>
+        <input type="checkbox" name="review" disabled>
+        <span class="theo-auto-fleet__review">Independent Codex review unavailable until this host verifies isolation.</span>
       </label>
       <label class="theo-auto-fleet__check">
         <input type="checkbox" name="visual">
@@ -507,6 +508,13 @@
 
       offlineLocked = false;
       supported = raw.supported === true;
+      reviewAvailable = supported && raw.reviewAvailable === true;
+      // Preserve a pending request if the capability disappears. The user can
+      // explicitly clear it, but a poll must never silently drop the check.
+      reviewCheckbox.disabled = !reviewAvailable && !reviewCheckbox.checked;
+      form.querySelector('.theo-auto-fleet__review').textContent = !reviewAvailable
+        ? 'Independent Codex review unavailable until this host verifies isolation.'
+        : 'Independent Codex review (Astra for Build, Sol for Design)';
       lastStateReason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
 
       if (!preserveCollections || Array.isArray(raw.workspaces)) {
@@ -608,6 +616,7 @@
 
       let outbound;
       if (cmd.action === 'start') {
+        if (cmd.review && !reviewAvailable) rejectValidation('Independent review unavailable. Clear the checkbox to continue without review.');
         const cwd = typeof cmd.cwd === 'string' ? cmd.cwd.trim() : '';
         if (!cwd || !workspaceSet.has(cwd)) {
           rejectValidation('Select a workspace from this device before starting Auto.');
@@ -747,6 +756,7 @@
     }
 
     function onUserInputClearError() {
+      if (!reviewAvailable && !reviewCheckbox.checked) reviewCheckbox.disabled = true;
       if (!actionPending) {
         lastActionError = '';
       }
