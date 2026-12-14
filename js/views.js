@@ -522,7 +522,7 @@
       const start = plain.indexOf(session + ': ');
       if (start > 0) {
         const end = start + session.length;
-        content = `<strong>${S.esc(plain.slice(0, end))}</strong><span class="toast-separator">: </span>${S.esc(plain.slice(end + 2))}`;
+        content = `<strong>${S.esc(plain.slice(0, end))}</strong>${S.esc(plain.slice(end))}`;
       }
     }
     return marker ? `<span hidden>${S.esc(marker)}</span>${content}` : content;
@@ -692,8 +692,8 @@
           <div class="notif-item-row ${it.checked ? 'checked' : 'unchecked'}" data-dp-key="a:${key}" data-notif-open="${key}" tabindex="0">
             ${notifIcon(kind, !it.checked)}
             <div class="notif-item-body">
-              <div class="notif-item-meta tabular">${label ? `<span class="notif-label">${S.esc(label)}</span>` : ''}${S.esc(S.timeAgo(it.ts))}</div>
               <div class="notif-item-title">${S.esc(parts ? parts[2] : plain)}</div>
+              <div class="notif-item-meta tabular">${label ? `<span class="notif-label">${S.esc(label)}</span>` : ''}${S.esc(S.timeAgo(it.ts))}</div>
               ${notifAlertBodyHtml(it)}
             </div>
             ${

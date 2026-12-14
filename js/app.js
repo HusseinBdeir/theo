@@ -3689,7 +3689,7 @@
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'toast-cta';
-      openBtn.textContent = 'Open Task →';
+      openBtn.textContent = 'Open';
       el.appendChild(openBtn);
       el.addEventListener('click', () => {
         clearTimeout(timer);

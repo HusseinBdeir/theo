@@ -41200,7 +41200,7 @@ async function main() {
         })()`);
         assert.deepStrictEqual(
           nav102,
-          { text: 'Nav 98 finishedOpen Task →', afterClose: { gone: true, sel: 't102-a' }, selAfterOpen: 't102-b', left: 0 },
+          { text: 'Nav 98 finishedOpen', afterClose: { gone: true, sel: 't102-a' }, selAfterOpen: 't102-b', left: 0 },
           `#102 Dismiss never navigates, the toast body does: ${JSON.stringify(nav102)}`
         );
 
@@ -41397,7 +41397,7 @@ async function main() {
           await sleep(240);
           const tr = rect(stack.lastElementChild);
           const dock = rect(document.getElementById('mobile-bottom-dock'));
-          const out = { aboveDock: tr.bottom <= dock.top - 8 + 0.5, inColumn: Math.round(tr.left) === 12 && Math.round(tr.right) === 378 };
+          const out = { aboveDock: tr.bottom <= dock.top - 8 + 0.5, compact: tr.width < innerWidth / 2 && Math.round(tr.right) === 378 };
           // Shown on Pulse, then the Chat tab opens: the message box takes the strip the toast sat in, and the toast
           // moves above it while it shows.
           document.querySelector('#mobile-bottom-dock .dock-btn[data-tab="chat"]')?.click();
@@ -41413,7 +41413,7 @@ async function main() {
         })()`);
         assert.deepStrictEqual(
           phonePulse102,
-          { aboveDock: true, inColumn: true, chatOpened: true, toastKept: true, aboveFormAfterSwitch: true },
+          { aboveDock: true, compact: true, chatOpened: true, toastKept: true, aboveFormAfterSwitch: true },
           `#102 phone toast over the dock, then over the message box after a switch to Chat: ${JSON.stringify(phonePulse102)}`
         );
 
