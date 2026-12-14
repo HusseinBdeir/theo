@@ -605,49 +605,41 @@
 
   const filePreviewInFlightKeys = new Set();
 
-  async function reassembleChunkedDeliverable(firstPayload, rawTarget, sid, wsId, effectiveLocalBase, allowProbeHttp, targetDeviceId) {
-    const chunks = [];
-    const firstBytes = Uint8Array.from(atob(firstPayload.chunkBase64 || ''), (c) => c.charCodeAt(0));
-    chunks.push(firstBytes);
-    let offset = Number(firstPayload.nextOffset || firstBytes.length);
-    const total = Number(firstPayload.totalBytes || firstBytes.length);
-    let safety = 0;
-    while (offset < total && safety < 24) {
-      safety += 1;
-      let part = null;
-      if (!S.isHeadlessBrowser && S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1) {
-        const rpcOut = await S.sendWsRpc(
-          S.edgeWs,
-          {
-            type: 'rpc_cmd',
-            targetDeviceId,
-            cmd: {
-              type: 'getDeliverableChunk',
-              path: rawTarget,
-              sessionId: sid,
-              workspaceId: wsId,
-              offset,
-              length: 512 * 1024,
-              channel: firstPayload.channel || 'sandboxed'
-            }
-          },
-          15000
-        );
-        part = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
+  // The bridge caps raw files at 25 MiB. Require contiguous chunks and a confirmed
+  // end before exposing any bytes, including the last two chunks of a 25 MiB file.
+  async function readDeliverableChunks(path, sid, workspaceId, targetDeviceId, first = null) {
+    const limit = 25 * 1024 * 1024;
+    const channel = first?.channel || 'raw';
+    let merged;
+    let offset = 0;
+    for (let i = 0; i < 64; i++) {
+      let part = i === 0 ? first : null;
+      if (!part) {
+        const rpc = await S.sendWsRpc(S.edgeWs, {
+          type: 'rpc_cmd', targetDeviceId,
+          cmd: { type: 'getDeliverableChunk', path, sessionId: sid, workspaceId, offset, length: 512 * 1024, channel }
+        }, 15000);
+        part = rpc?.result || rpc;
       }
-      if (!part || !part.ok || !part.chunkBase64) break;
-      const b = Uint8Array.from(atob(part.chunkBase64), (c) => c.charCodeAt(0));
-      chunks.push(b);
-      offset = Number(part.nextOffset || offset + b.length);
-      if (part.done || b.length === 0) break;
+      if (!part?.ok) throw new Error(part?.error || 'Transfer interrupted. Please retry.');
+      const total = part.totalBytes;
+      const bytes = Uint8Array.from(atob(part.chunkBase64 || ''), (c) => c.charCodeAt(0));
+      if (!Number.isSafeInteger(total) || total < 0 || total > limit ||
+          (merged && merged.length !== total) || (part.offset != null && part.offset !== offset) ||
+          part.nextOffset !== offset + bytes.length || part.nextOffset > total ||
+          (!bytes.length && total) || part.done !== (part.nextOffset === total)) {
+        throw new Error('Incomplete file transfer. Please retry.');
+      }
+      if (!merged) merged = new Uint8Array(total);
+      merged.set(bytes, offset);
+      offset = part.nextOffset;
+      if (part.done) return merged;
     }
-    const mergedLen = chunks.reduce((a, b) => a + b.length, 0);
-    const merged = new Uint8Array(mergedLen);
-    let pos = 0;
-    for (const c of chunks) {
-      merged.set(c, pos);
-      pos += c.length;
-    }
+    throw new Error('Incomplete file transfer. Please retry.');
+  }
+
+  async function reassembleChunkedDeliverable(firstPayload, rawTarget, sid, wsId, targetDeviceId) {
+    const merged = await readDeliverableChunks(rawTarget, sid, wsId, targetDeviceId, firstPayload);
     const decoded = new TextDecoder('utf-8', { fatal: false }).decode(merged);
     if (firstPayload.kind === 'markdown') {
       return {
@@ -662,6 +654,18 @@
       sandboxedHtml: decoded,
       sourceHtml: firstPayload.sourceHtml || decoded
     };
+  }
+
+  // Only try a deliberately staged copy at the same relative path, on the same
+  // workstation. The bridge still checks real paths and sensitive files.
+  function workspaceCopyPath(filePath) {
+    const match = filePath.replace(/\\/g, '/').match(/^([a-z]:\/Users\/[^/]+|\/(?:Users|home)\/[^/]+)\/Documents\/(.+)$/i);
+    if (!match || match[0].split('/').some((s) => s === '.' || s === '..')) return '';
+    return match[1] + '/bhfirms/theo/exports/Documents/' + match[2];
+  }
+
+  function missingWorkspaceFile(result) {
+    return result?.status === 403 && /outside authorized workspaces/i.test(result.error || '');
   }
 
   async function fetchDeliverablePreview(rawTarget, activeRow = null, opts = {}) {
@@ -700,12 +704,11 @@
     const allowProbeHttp =
       !S.isHeadlessBrowser || Boolean(S.prefs.customBridgeUrl) || Boolean(window.__THEO_ALLOW_PROBE_MOCK_FETCH);
 
-    deliverableInFlightKeys.add(pageKey);
-    let result = null;
-    try {
+    async function requestPreview(path) {
+      let result = null;
       if (effectiveLocalBase && allowProbeHttp) {
         try {
-          const q = `path=${encodeURIComponent(parsed.filePath)}&sessionId=${encodeURIComponent(sid)}&workspaceId=${encodeURIComponent(rpcWsId)}&page=${page}`;
+          const q = `path=${encodeURIComponent(path)}&sessionId=${encodeURIComponent(sid)}&workspaceId=${encodeURIComponent(rpcWsId)}&page=${page}`;
           const res = await S.authFetchLocal(`${effectiveLocalBase}/api/deliverable-preview?${q}`);
           const data = await res.json().catch(() => null);
           if (data && typeof data === 'object') result = data;
@@ -721,7 +724,7 @@
               targetDeviceId,
               cmd: {
                 type: 'getDeliverablePreview',
-                path: parsed.filePath,
+                path,
                 sessionId: sid,
                 workspaceId: rpcWsId,
                 page,
@@ -735,18 +738,32 @@
             if (payload.ok && payload.chunked && (payload.kind === 'html' || payload.kind === 'markdown')) {
               result = await reassembleChunkedDeliverable(
                 payload,
-                parsed.filePath,
+                path,
                 sid,
                 rpcWsId,
-                effectiveLocalBase,
-                allowProbeHttp,
                 targetDeviceId
               );
             } else {
               result = payload;
             }
           }
-        } catch {}
+        } catch (err) {
+          result = { ok: false, error: err.message || 'Preview interrupted. Please retry.' };
+        }
+      }
+      return result;
+    }
+
+    deliverableInFlightKeys.add(pageKey);
+    let result = null;
+    try {
+      const copyPath = workspaceCopyPath(parsed.filePath);
+      const useCopy = !forceRefresh && deliverablePreviewCache.get(cacheKey)?.workspaceCopy === copyPath ? copyPath : '';
+      result = await requestPreview(useCopy || parsed.filePath);
+      if (useCopy && result?.ok) result = { ...result, workspaceCopy: useCopy };
+      if (!useCopy && copyPath && missingWorkspaceFile(result)) {
+        const copy = await requestPreview(copyPath);
+        if (copy?.ok) result = { ...copy, workspaceCopy: copyPath };
       }
 
       if ((!result || !result.ok) && !opts.backgroundPrefetch) {
@@ -772,7 +789,13 @@
     }
 
     if (result) {
-      if (result.ok || !deliverablePreviewCache.has(cacheKey)) {
+      if (forceRefresh) {
+        filePreviewCache.delete(cacheKey);
+        for (const key of deliverablePageCache.keys()) {
+          if (key.startsWith(cacheKey + '::p')) deliverablePageCache.delete(key);
+        }
+      }
+      if (result.ok || forceRefresh || !deliverablePreviewCache.has(cacheKey)) {
         if (deliverablePreviewCache.size >= 24 && !deliverablePreviewCache.has(cacheKey)) {
           const oldest = deliverablePreviewCache.keys().next().value;
           if (oldest) deliverablePreviewCache.delete(oldest);
@@ -822,6 +845,37 @@
     }
 
     return result;
+  }
+
+  async function handleDeliverableButton(data) {
+    const row = (S.appState?.rows || []).find((r) => r?.id === S.prefs.selectedThreadId) || null;
+    if (data.inspDlvApp !== undefined) {
+      return openActiveDeliverableInApp(data.inspDlvApp || activeInspectorFileTarget, row);
+    }
+    if (data.inspDlvExport !== undefined) {
+      return exportActiveDeliverable(data.inspDlvExport || activeInspectorFileTarget, row);
+    }
+    if (data.inspDlvPage !== undefined) {
+      const page = Math.max(1, Number(data.inspDlvPage || 1));
+      if (page === activeDeliverablePage) return;
+      S.activeDeliverablePage = page;
+      S.renderChatView(false);
+      if (activeInspectorFileTarget) {
+        fetchDeliverablePreview(activeInspectorFileTarget, row, { page }).catch(() => {});
+      }
+      return;
+    }
+    if (data.inspSheetIdx !== undefined) {
+      S.activeDeliverableSheetIdx = Math.max(0, Number(data.inspSheetIdx || 0));
+    } else if (data.inspDlvDeckMode !== undefined) {
+      S.activeDeliverableDeckMode = data.inspDlvDeckMode === 'all' ? 'all' : 'single';
+    } else {
+      const act = data.inspDlvZoom;
+      if (act === 'fit') S.activeDeliverableZoomPct = 0;
+      else if (act === 'in') S.activeDeliverableZoomPct = activeDeliverableZoomPct === 0 ? 115 : Math.min(200, activeDeliverableZoomPct + 20);
+      else if (act === 'out') S.activeDeliverableZoomPct = activeDeliverableZoomPct === 0 ? 80 : Math.max(40, activeDeliverableZoomPct - 20);
+    }
+    S.renderChatView(false);
   }
 
   async function openActiveDeliverableInApp(rawTarget, activeRow = null) {
@@ -899,37 +953,23 @@
         const res = await S.authFetchLocal(`${effectiveLocalBase}/api/deliverable-raw?${q}`);
         if (res.ok) {
           blob = await res.blob();
+        } else {
+          const failure = await res.json().catch(() => null);
+          S.showToast(failure?.error || 'Download failed. Please retry.');
+          return;
         }
       } catch {}
     } else if (!S.isHeadlessBrowser && S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1) {
       try {
-        const chunks = [];
-        let offset = 0;
-        for (let i = 0; i < 48; i++) {
-          const rpcOut = await S.sendWsRpc(
-            S.edgeWs,
-            {
-              type: 'rpc_cmd',
-              targetDeviceId,
-              cmd: { type: 'getDeliverableChunk', path: parsed.filePath, sessionId: sid, workspaceId: rpcWsId, offset, length: 512 * 1024, channel: 'raw' }
-            },
-            15000
-          );
-          const part = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
-          if (!part || !part.ok || !part.chunkBase64) break;
-          const b = Uint8Array.from(atob(part.chunkBase64), (c) => c.charCodeAt(0));
-          chunks.push(b);
-          offset = Number(part.nextOffset || offset + b.length);
-          if (part.done || b.length === 0) break;
-        }
-        if (chunks.length) blob = new Blob(chunks, { type: 'application/octet-stream' });
-      } catch {}
-    }
-    if (!blob && cached?.sourceHtml) {
-      blob = new Blob([cached.sourceHtml], { type: 'text/html;charset=utf-8' });
+        const bytes = await readDeliverableChunks(parsed.filePath, sid, rpcWsId, targetDeviceId);
+        blob = new Blob([bytes], { type: 'application/octet-stream' });
+      } catch (err) {
+        S.showToast(err.message || 'Download interrupted. Please retry.');
+        return;
+      }
     }
     if (!blob) {
-      S.showToast('Connect to bridge or Vault to download this file');
+      S.showToast(cached?.error || 'Connect to bridge or Vault to download this file');
       return;
     }
 
@@ -969,6 +1009,7 @@
     const wsId = wsCtx.wsId;
     const rpcWsId = wsCtx.rpcWsId;
     const cacheKey = `${sid || wsId || 'global'}::${parsed.filePath.replace(/\\/g, '/')}`;
+    const sourcePath = deliverablePreviewCache.get(cacheKey)?.workspaceCopy || rawTarget;
     const seq = ++inspectorFetchSeq;
     if (!forceRefresh && filePreviewCache.has(cacheKey)) {
       return filePreviewCache.get(cacheKey);
@@ -991,7 +1032,7 @@
     try {
       if (effectiveLocalBase && allowProbeHttp) {
         try {
-          const q = `path=${encodeURIComponent(rawTarget)}&sessionId=${encodeURIComponent(sid)}&workspaceId=${encodeURIComponent(rpcWsId)}`;
+          const q = `path=${encodeURIComponent(sourcePath)}&sessionId=${encodeURIComponent(sid)}&workspaceId=${encodeURIComponent(rpcWsId)}`;
           const res = await S.authFetchLocal(`${effectiveLocalBase}/api/file-preview?${q}`);
           const data = await res.json().catch(() => null);
           if (data && typeof data === 'object') {
@@ -1007,7 +1048,7 @@
             {
               type: 'rpc_cmd',
               targetDeviceId,
-              cmd: { type: 'getFilePreview', path: rawTarget, sessionId: sid, workspaceId: rpcWsId }
+              cmd: { type: 'getFilePreview', path: sourcePath, sessionId: sid, workspaceId: rpcWsId }
             },
             6500
           );
@@ -1732,7 +1773,9 @@
         return;
       }
 
-      const displayPath = String(delivCached?.relPath || cached?.relPath || parsed.filePath);
+      const actionPath = delivCached?.workspaceCopy || parsed.filePath;
+      const displayPath = (delivCached?.workspaceCopy ? 'Workspace copy \u00b7 ' : '') +
+        String(delivCached?.relPath || cached?.relPath || parsed.filePath);
       const rangeSuffix = parsed.startLine
         ? `#L${parsed.startLine}${parsed.endLine > parsed.startLine ? `-L${parsed.endLine}` : ''}`
         : '';
@@ -1786,7 +1829,7 @@
           ? `<button type="button" class="insp-mini-btn${S.prefs.inspectorFullStage ? ' active' : ''}" data-insp-full-stage="1">${S.prefs.inspectorFullStage ? 'Split' : 'Full Stage'}</button>`
           : '';
         const copyOrShareHtml = deliverableKind
-          ? `<button type="button" class="insp-mini-btn" data-insp-dlv-export="${S.esc(parsed.filePath)}">${window.navigator?.standalone ? 'Share' : 'Download'}</button>`
+          ? `<button type="button" class="insp-mini-btn" data-insp-dlv-export="${S.esc(actionPath)}">${window.navigator?.standalone ? 'Share' : 'Download'}</button>`
           : `<button type="button" class="insp-mini-btn" data-insp-copy-code="${S.esc(cacheKey)}">Copy</button>`;
         subbarEl.innerHTML = `
           <span class="insp-sub-path">
@@ -1821,7 +1864,10 @@
           const isOff = Boolean(S.isSurfaceOffline?.());
           bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.renderSurfaceStateHtml({
             kind: isOff ? 'offline' : 'error',
-            title: delivCached.error || 'Unable to preview deliverable.',
+            title: missingWorkspaceFile(delivCached) ? 'File unavailable in this workspace' : delivCached.error || 'Unable to preview deliverable.',
+            detail: missingWorkspaceFile(delivCached)
+              ? 'Check the file on the session computer, or ask Theo to save a copy in the workspace and link it here.'
+              : '',
             actionLabel: isOff ? 'Reconnect' : 'Retry',
             actionAttrs: isOff ? 'data-ui-state-act="reconnect"' : 'data-ui-state-act="retry-inspector"'
           })}</div>`;
@@ -1862,7 +1908,7 @@
           } else {
             mdBodyHtml = `<pre class="mono">${S.esc(delivCached.sourceHtml || '')}</pre>`;
           }
-          const mdBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Markdown</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open App</button>` : ''}</span></div>`;
+          const mdBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Markdown</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open App</button>` : ''}</span></div>`;
           bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${mdBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card">${fmHtml}<div class="md-body">${mdBodyHtml}</div></div></div></div>`;
           return;
         }
@@ -1876,7 +1922,7 @@
                 <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out">−</button>
                 <button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button>
                 <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in">+</button>
-                ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open App</button>` : ''}
+                ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open App</button>` : ''}
               </span>
             </div>
           `;
@@ -1923,7 +1969,7 @@
             }
             bodyRowsHtml += `<tr>${tds}</tr>`;
           }
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · ${sh.totalRowsInSheet || maxRows} rows</span><span class="insp-deliverable-grp"><button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Open in Excel</button></span></div><div class="insp-sheet-tabs">${tabsHtml}</div><div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><thead>${hdrCols}</thead><tbody>${bodyRowsHtml}</tbody></table></div></div>`;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · ${sh.totalRowsInSheet || maxRows} rows</span><span class="insp-deliverable-grp"><button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open in Excel</button></span></div><div class="insp-sheet-tabs">${tabsHtml}</div><div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><thead>${hdrCols}</thead><tbody>${bodyRowsHtml}</tbody></table></div></div>`;
           return;
         }
         if (
@@ -1932,7 +1978,7 @@
           !delivCached.pageImageBase64 &&
           (Array.isArray(delivCached.blocks) || delivCached.sourceKind === 'vault-r2-download' || delivCached.legacyBinary || delivCached.unsupportedBinary)
         ) {
-          const wordBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Word Document</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">Word</button>` : ''}</span></div>`;
+          const wordBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Word Document</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Word</button>` : ''}</span></div>`;
           let docInnerHtml = '';
           if (delivCached.sourceKind === 'vault-r2-download') {
             docInnerHtml = `<div class="insp-empty">${S.esc(delivCached.file)} (${Math.round((delivCached.size || 0) / 1024)} KB) is stored in Memory Vault without a PDF twin. Connect to workstation or tap Download / Share above to open in Word.</div>`;
@@ -1994,7 +2040,7 @@
             </span>
             <span class="insp-deliverable-grp">
               ${delivCached.blobUrl ? '' : `<button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out">−</button><button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button><button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in">+</button>`}
-              ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(parsed.filePath)}">${appBtnLabel}</button>` : ''}
+              ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">${appBtnLabel}</button>` : ''}
             </span>
           </div>
         `;
@@ -2444,6 +2490,7 @@
     filePreviewCache,
     getDeliverableKindClient,
     getDeliverableViewStateKey,
+    handleDeliverableButton,
     getThreadOpenDetailsMap,
     openActiveDeliverableInApp,
     parsePreviewTargetClient,

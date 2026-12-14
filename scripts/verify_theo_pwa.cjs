@@ -913,7 +913,7 @@ async function main() {
     const fnEnd = appText.indexOf('function getThreadOpenDetailsMap(');
     const fnStart2 = appText.indexOf('function parsePreviewTargetClient(');
     const fnEnd2 = appText.indexOf('function collectSessionTouchedFiles(');
-    const fnStart3 = appText.indexOf('async function reassembleChunkedDeliverable(');
+    const fnStart3 = appText.indexOf('async function readDeliverableChunks(');
     const fnEnd3 = appText.indexOf('async function openActiveDeliverableInApp(');
     assert.ok(fnStart > 0 && fnEnd > fnStart && fnStart2 > 0 && fnEnd2 > fnStart2 && fnStart3 > 0 && fnEnd3 > fnStart3);
     const dlvSlice = [
@@ -973,7 +973,7 @@ async function main() {
       sendWsRpc: async (_ws, body) => {
         wsCalls.push(body);
         if (body.cmd?.type === 'getDeliverableChunk') {
-          return { ok: true, chunkBase64: Buffer.from('</body></html>').toString('base64'), nextOffset: 24, done: true };
+          return { ok: true, chunkBase64: Buffer.from('</body></html>').toString('base64'), offset: 12, nextOffset: 26, totalBytes: 26, done: true };
         }
         return { ok: true, kind: 'pdf', file: 'deck.pdf', pageCount: 1, page: 1, pageImageBase64: 'AA==' };
       },
@@ -1012,12 +1012,10 @@ async function main() {
 
     // Chunk reassembly must NOT abort when effectiveLocalBase is truthy
     const merged = await api.reassembleChunkedDeliverable(
-      { ok: true, kind: 'html', chunkBase64: Buffer.from('<html><body>').toString('base64'), nextOffset: 12, totalBytes: 26 },
+      { ok: true, kind: 'html', chunkBase64: Buffer.from('<html><body>').toString('base64'), nextOffset: 12, totalBytes: 26, channel: 'sandboxed', done: false },
       'big.html',
       's-rem',
       'ws1',
-      'http://127.0.0.1:4318',
-      true,
       'dev-remote-mac'
     );
     assert.strictEqual(merged.sandboxedHtml, '<html><body></body></html>', 'Chunk reassembly must finish even with localBridgeBase set');
