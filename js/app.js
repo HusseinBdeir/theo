@@ -4313,6 +4313,17 @@
     S.syncSessionSelectUi?.();
     updateAppBadgeCount(false);
   }
+  function openChatSession(id, provider) {
+    clearPinnedNav();
+    S.ensureEditorTabOpen(id);
+    assignSelectedThreadPrefs(id);
+    saveJson(STORAGE_KEYS.PREFS, prefs);
+    markNotificationsCheckedForSession(prefs.selectedThreadId);
+    S.emitPrewarmHint(prefs.selectedThreadId, { source: 'open-chat' });
+    switchTab('chat');
+    S.renderIdeSidebar();
+    S.fetchThreadDetail(id, provider);
+  }
   function assignSelectedThreadPrefs(tid) {
     S.flushComposerDraftSave?.();
     S.newDraftModelOverride = null;
@@ -6195,18 +6206,7 @@
       }
 
       const openChat = e.target.closest('[data-open-chat]');
-      if (openChat && openChat.dataset.openChat) {
-        clearPinnedNav();
-        S.ensureEditorTabOpen(openChat.dataset.openChat);
-        assignSelectedThreadPrefs(openChat.dataset.openChat);
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        markNotificationsCheckedForSession(prefs.selectedThreadId);
-        S.emitPrewarmHint(prefs.selectedThreadId, { source: 'open-chat' });
-        switchTab('chat');
-        S.renderIdeSidebar();
-        S.fetchThreadDetail(prefs.selectedThreadId);
-        return;
-      }
+      if (openChat?.dataset.openChat) return openChatSession(openChat.dataset.openChat);
 
       const bulkTarget = e.target.closest('[data-ungrouped-closed-toggle], [data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
       if (bulkTarget) {
@@ -8988,9 +8988,9 @@ init();
   window.TheoAutoFleet?.bind({
     devices: () => S.getUnifiedFleetDevices(), request: S.requestAutoJob, locked: isPinLocked,
     openThread(deviceId, id) {
-      const row = S.appState?.rows?.find(r => r.id === id && r.deviceId === deviceId);
+      const row = S.appState?.rows?.find(r => r.id === id && (r.deviceId || S.appState.device?.id) === deviceId && /*parity:opt_in_auto_jobs*/ r.provider === 'codex');
       if (!row) throw Error('Wait for the job to appear in Sessions and try again.');
-      applyNotificationNav({ threadId: id, provider: row.provider });
+      openChatSession(id, row.provider);
     }
   });
 })();

@@ -65,6 +65,7 @@
       'live_steps_and_focus',
       'model_picker_catalog',
       'open_session_and_draft',
+      'opt_in_auto_jobs',
       'pending_question_ttl',
       'programmatic_direct_listed',
       'provider_account_vault',
