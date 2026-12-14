@@ -1536,13 +1536,15 @@
 
   function isThirdPartyQuotaBar(bar) {
     if (!bar || typeof bar !== 'object') return false;
-    if (bar.pool === '3p') return true;
-    if (/^3p-/i.test(String(bar.key || bar.bucketId || ''))) return true;
+    if (bar.thirdParty === true || bar.pool === '3p') return true;
+    if (/^3p(?:[-_:]|$)/i.test(String(bar.key || bar.bucketId || ''))) return true;
     return /claude\s*(?:&|and)\s*gpt/i.test(String(bar.label || ''));
   }
 
   function hasAnyAntigravityThirdPartyBars() {
-    const prov = appState?.providers?.antigravity;
+    const prov =
+      S.getContextualProviders?.({ surface: 'accounts' })?.providers?.antigravity ||
+      appState?.providers?.antigravity;
     const accts = Array.isArray(prov?.accounts) && prov.accounts.length ? prov.accounts : [];
     for (const a of accts) {
       const lims = Array.isArray(a?.usage?.limits) ? a.usage.limits : Array.isArray(a?.usage?.allLimits) ? a.usage.allLimits : [];
@@ -1661,35 +1663,6 @@
       hide: next,
       value: next
     }).catch(() => {});
-  }
-
-  function formatQuotaResetLine(l, nowMs = Date.now()) {
-    if (!l || typeof l !== 'object') return '';
-    const resetMs = Number(l.reset || 0);
-    if (l.expired || (resetMs > 0 && resetMs <= nowMs)) {
-      return 'Window idle';
-    }
-    if (resetMs > nowMs) {
-      const diffSec = Math.max(0, Math.round((resetMs - nowMs) / 1000));
-      if (diffSec >= 86400) {
-        const d = Math.floor(diffSec / 86400);
-        const h = Math.floor((diffSec % 86400) / 3600);
-        return h > 0 ? `Resets in ${d}d ${h}h` : `Resets in ${d}d`;
-      }
-      if (diffSec >= 3600) {
-        const h = Math.floor(diffSec / 3600);
-        const m = Math.floor((diffSec % 3600) / 60);
-        return m > 0 ? `Resets in ${h}h ${m}m` : `Resets in ${h}h`;
-      }
-      const m = Math.max(1, Math.round(diffSec / 60));
-      return `Resets in ${m}m`;
-    }
-    const rawTxt = String(l.resetText || '').trim();
-    if (!rawTxt) return '';
-    if (/^(window\s+idle|allowance\s+unavailable)$/i.test(rawTxt)) return rawTxt;
-    if (/^resets\s+in\s+/i.test(rawTxt)) return rawTxt.replace(/^resets/i, 'Resets');
-    if (/^in\s+\d/i.test(rawTxt)) return `Resets ${rawTxt}`;
-    return rawTxt;
   }
 
   function collectHighUsageQuotaAlerts(stateObj, nowMs = Date.now()) {
@@ -4141,7 +4114,6 @@
     defaultAgyModelId,
     defaultClaudeModelId,
     extractClaudeModeFields,
-    formatQuotaResetLine,
     getEffectiveClaudePermissionMode,
     getTheoMigrationMeta,
     haptic,
@@ -5809,18 +5781,8 @@
         }
         if (act === 'switch' && accountId) {
           await S.switchAccountFromUi({ provider, accountId });
-        } else if (act === 'new-session' && accountId && S.LIVE_PROVIDERS.includes(provider)) {
-          const curGrp = S.resolveCurrentActiveSessionGroupId();
-          S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'accountNewSession',
-            subAction: 'accountNewSession',
-            accountId,
-            provider,
-            group: curGrp
-          }).catch(() => {});
-          S.enterNewSessionMode(provider, { groupId: curGrp });
-          showToast(`+ Starting new ${S.providerLabel(provider)} session`);
+        } else if (act === 'new-session' && accountId && /*parity:start_on_chosen_account*/ S.SESSION_PROVIDERS.includes(provider)) {
+          S.openPinnedDraft(provider, accountId);
         } else if (act === 'label' && accountId) {
           const curNick = acctMenuAct.dataset.accountNick || '';
           S.activeInlineAcctEdit = { accountId, provider, surface: 'sidebar', value: curNick };
@@ -5831,7 +5793,11 @@
             inp?.select();
           }, 20);
         } else if (act === 'refresh') {
-          const targetDeviceId = S.resolveLiveAccountHostForAdd()?.id || (prefs.selectedDeviceFilter && prefs.selectedDeviceFilter !== 'all' ? prefs.selectedDeviceFilter : '');
+          const ctxHostId = S.getContextualProviders?.({ surface: 'accounts' })?.deviceId || '';
+          const targetDeviceId =
+            ctxHostId ||
+            S.resolveLiveAccountHostForAdd()?.id ||
+            (prefs.selectedDeviceFilter && prefs.selectedDeviceFilter !== 'all' ? prefs.selectedDeviceFilter : '');
           await S.dispatchRemoteCommand({
             type: 'sessionAction',
             action: 'accountRefresh',
@@ -5858,7 +5824,8 @@
         const provider = S.accountProviderOf(acctRemoveBtn.dataset.accountProv);
         const email = acctRemoveBtn.dataset.accountEmail || accountId;
         const provLabel = S.providerLabel(provider) || 'THEO';
-        const provList = appState?.providers?.[provider]?.accounts;
+        const ctxProviders = S.getContextualProviders?.({ surface: 'accounts' })?.providers || appState?.providers;
+        const provList = ctxProviders?.[provider]?.accounts;
         const signedInCount = Array.isArray(provList)
           ? provList.filter(S.isSignedInQuotaCard).length
           : 1;
@@ -7286,15 +7253,23 @@
         const inp = acctForm.querySelector('.ide-acct-inline-edit');
         const cleanLabel = String(inp?.value || '').trim();
         S.activeInlineAcctEdit = null;
-        const provList = appState?.providers?.[provider]?.accounts;
-        if (Array.isArray(provList) && accountId) {
+        const acctCtx = S.getContextualProviders?.({ surface: 'accounts' });
+        const targetDeviceId =
+          acctCtx?.deviceId ||
+          (prefs.selectedDeviceFilter && prefs.selectedDeviceFilter !== 'all' ? prefs.selectedDeviceFilter : '');
+        const applyLabelToList = (provList) => {
+          if (!Array.isArray(provList) || !accountId) return false;
           const item = provList.find((x) => x.id === accountId);
-          if (item) {
-            item.nickname = cleanLabel;
-            if (item.account) item.account.nickname = cleanLabel;
-          }
-          S.persistCache();
+          if (!item) return false;
+          item.nickname = cleanLabel;
+          if (item.account) item.account.nickname = cleanLabel;
+          return true;
+        };
+        let touched = applyLabelToList(acctCtx?.providers?.[provider]?.accounts);
+        if (!targetDeviceId || targetDeviceId === String(appState?.hostId || appState?.deviceId || '').trim()) {
+          touched = applyLabelToList(appState?.providers?.[provider]?.accounts) || touched;
         }
+        if (touched) S.persistCache();
         S.renderPulseView();
         S.renderIdeSidebar();
         if (accountId) {
@@ -7305,7 +7280,8 @@
             accountId,
             provider,
             label: cleanLabel,
-            prompt: false
+            prompt: false,
+            ...(targetDeviceId ? { targetDeviceId } : {})
           }).catch(() => {});
           showToast(cleanLabel ? `🏷️ Saved label "${cleanLabel}"` : 'Cleared account label');
         }
@@ -8880,6 +8856,13 @@
           scrollIdeTreeRowIntoView: (sid, opts) => S.scrollIdeTreeRowIntoView?.(sid, opts),
           getModelRecommenderApi: () => ({
             getSignedInProviderAccounts: S.getSignedInProviderAccounts,
+            getContextualProviders: S.getContextualProviders,
+            inspectAccountUsageCard: S.inspectAccountUsageCard,
+            isAccountUsageStale: S.isAccountUsageStale,
+            hasConfiguredAccountIdentity: S.hasConfiguredAccountIdentity,
+            pinAccountForNewSession: S.pinAccountForNewSession,
+            resolveDraftPinnedAccountId: S.resolveDraftPinnedAccountId,
+            getOrderedPulseQuotaCards: () => S.getOrderedPulseQuotaCards?.() || [],
             inspectAccountFailoverLimits: S.inspectAccountFailoverLimits,
             inspectHostBusySessions: S.inspectHostBusySessions,
             extractAccountPoolSnapshot: S.extractAccountPoolSnapshot,

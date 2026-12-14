@@ -26019,3 +26019,298 @@ html[data-theme="light"] .sess-bulk-link {
     max-height: calc(100vh - var(--ios-pwa-top-clear) - 12px);
   }
 }
+
+/* Multi-Account Usage, Per-Pool Freshness, Eligibility & Explicit Pinning */
+.ide-acct-card.is-compact .ide-acct-row {
+  height: auto;
+  min-height: 26px;
+  padding: 2px 0;
+  align-items: center;
+}
+
+.ide-acct-card.is-compact .ide-acct-toggle {
+  height: auto;
+  min-height: 24px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 4px 2px 2px;
+}
+
+.ide-acct-line-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.ide-acct-card.is-compact .ide-acct-micro {
+  width: 28px;
+}
+
+.ide-acct-line-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding-left: 33px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ide-acct-card.is-compact.is-signed-out .ide-acct-line-badges {
+  padding-left: 19px;
+}
+
+.ide-acct-role-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ide-acct-badge,
+.ide-pool-tag,
+.quota-status-chip,
+.quota-pool-badge,
+.q-stale-tag,
+.ide-qstale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: var(--chip-bg);
+  color: var(--text-secondary);
+}
+
+.ide-acct-badge.is-default,
+.quota-status-chip.is-default {
+  background: var(--brass-glow);
+  border-color: color-mix(in srgb, var(--brass) 36%, transparent);
+  color: var(--brass);
+}
+
+.ide-acct-badge.is-running,
+.quota-status-chip.is-running {
+  background: var(--agy-soft);
+  border-color: color-mix(in srgb, var(--steel) 36%, transparent);
+  color: var(--steel);
+}
+
+.ide-acct-badge.is-eligible,
+.ide-pool-tag.is-fresh,
+.quota-status-chip.is-eligible,
+.quota-pool-badge.is-fresh {
+  background: var(--emerald-soft);
+  border-color: color-mix(in srgb, var(--emerald) 36%, transparent);
+  color: var(--emerald);
+}
+
+.ide-acct-badge.is-warn,
+.ide-acct-badge.is-stale,
+.ide-pool-tag.is-stale,
+.quota-status-chip.is-warn,
+.quota-status-chip.is-stale,
+.quota-pool-badge.is-stale,
+.q-stale-tag,
+.ide-qstale {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 36%, transparent);
+  color: var(--amber);
+}
+
+.ide-acct-badge.is-ineligible,
+.ide-pool-tag.is-ineligible,
+.ide-pool-tag.is-crit,
+.quota-status-chip.is-ineligible,
+.quota-pool-badge.is-ineligible,
+.quota-pool-badge.is-crit {
+  background: var(--crimson-soft);
+  border-color: color-mix(in srgb, var(--crimson) 36%, transparent);
+  color: var(--crimson);
+}
+
+.ide-acct-badge.is-unknown,
+.ide-pool-tag.is-unknown,
+.ide-pool-tag.is-reset,
+.quota-status-chip.is-unknown,
+.quota-pool-badge.is-unknown,
+.quota-pool-badge.is-reset {
+  background: var(--chip-bg);
+  border-color: var(--chip-border);
+  color: var(--text-muted);
+}
+
+.ide-acct-worst.is-stale,
+.ide-acct-mini-pct.is-stale {
+  color: var(--amber);
+}
+
+.ide-acct-worst.is-unknown,
+.ide-acct-mini-pct.is-unknown {
+  color: var(--text-muted);
+}
+
+.ide-acct-mfill.stale,
+.ide-qfill.stale,
+.q-fill.stale {
+  background: color-mix(in srgb, var(--amber) 55%, var(--bg-elevated));
+}
+
+.ide-qrow.is-stale .ide-qlbl,
+.q-bar-row.is-stale .q-bar-labels > span:first-child {
+  color: var(--text-muted);
+}
+
+.ide-qmeta-strip {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  padding: 1px 0 3px;
+  line-height: 1.3;
+}
+
+.ide-qpool-group + .ide-qpool-group {
+  margin-top: 5px;
+}
+
+.ide-qpool-head,
+.q-pool-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ide-qpool-head .q-pool-toggle-btn,
+.q-pool-head .q-pool-toggle-btn {
+  margin-left: auto;
+}
+
+.quota-title-name {
+  flex-shrink: 0;
+}
+
+.quota-head-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.quota-collapsed-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.quota-collapsed-ident {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-collapsed-pools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.quota-pool-mini {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.quota-pool-mini.is-stale {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 22%, transparent);
+  color: var(--amber);
+}
+
+.quota-pool-mini.is-ineligible,
+.quota-pool-mini.is-crit {
+  background: var(--crimson-soft);
+  border-color: color-mix(in srgb, var(--crimson) 22%, transparent);
+  color: var(--crimson);
+}
+
+.quota-pool-mini.is-unknown {
+  color: var(--text-muted);
+}
+
+.quota-card.is-signed-out,
+.ide-acct-card.is-signed-out {
+  opacity: 0.88;
+}
+
+.q-bar-meta,
+.ide-qmeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vs-model-acct-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  border: 1px solid var(--chip-border);
+  background: var(--chip-bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.vs-model-acct-reset-btn:hover,
+.vs-model-acct-reset-btn:focus-visible {
+  background: var(--chip-hover-bg);
+  color: var(--text-primary);
+}
+
+.vs-model-acct-reset-btn.active {
+  background: var(--brass-glow);
+  border-color: color-mix(in srgb, var(--brass) 36%, transparent);
+  color: var(--text-heading);
+}
+
+@media (max-width: 560px) {
+  .quota-card-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .quota-card-toggle {
+    flex: 1 1 100%;
+  }
+
+  .quota-head-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}

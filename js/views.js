@@ -3404,17 +3404,22 @@
     }
     if (quotaGrid && !(S.activeInlineAcctEdit && document.activeElement && quotaGrid.contains(document.activeElement) && document.activeElement.matches('.ide-acct-inline-edit'))) {
       const signedInCounts = { antigravity: 0, claude: 0 };
-      const htmlCards = ordered.map(({ acct, provKey }, index) => {
+      const htmlCards = ordered.map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }, index) => {
         // The standby notice weighs Antigravity against Claude Code only: a Codex card counts for neither.
         if (isSignedInQuotaCard(acct)) {
           if (/*parity:provider_standby_notice*/ provKey === 'claude') signedInCounts.claude += 1;
           else if (/*parity:provider_standby_notice*/ provKey === 'antigravity') signedInCounts.antigravity += 1;
         }
-        const sameCnt = ordered.filter((x) => x.provKey === provKey).length;
+        const sameProvEntries = ordered.filter((x) => x.provKey === provKey);
+        const sameCnt = sameProvEntries.length;
         return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
           index,
           totalCards: ordered.length,
-          sortByHeadroom
+          sortByHeadroom,
+          sameProvCards: sameProvEntries.map((x) => x.acct),
+          isArraySource,
+          snapshotStale,
+          snapshotAt
         });
       });
       quotaGrid.innerHTML = htmlCards.join('');
@@ -3469,21 +3474,30 @@
   }
 
   function isSignedInQuotaCard(provInfo) {
-    if (!provInfo || provInfo.signedOut) return false;
+    if (typeof S.isAccountEntrySignedIn === 'function') {
+      return S.isAccountEntrySignedIn(provInfo);
+    }
+    if (!provInfo || provInfo.signedOut || provInfo.signedIn === false || provInfo.signInNeeded || provInfo.available === false) {
+      return false;
+    }
     const a = provInfo.account;
     if (a) {
-      if (a.signedOut) return false;
+      if (a.signedOut || a.available === false) return false;
       return Boolean(a.available || a.email);
     }
-    return Boolean(provInfo.email || provInfo.available);
+    return Boolean(provInfo.email || provInfo.available || provInfo.signedIn);
   }
 
   function hasSignedInProviderRemote(provKey) {
-    if (!S.appState?.providers) return true;
-    // Any provider whose accounts THEO keeps (Codex since Codex Phase 3); a name it does not know has none.
+    const ctx =
+      typeof S.getContextualProviders === 'function'
+        ? S.getContextualProviders({ surface: 'composer' })
+        : { providers: S.appState?.providers || null };
+    if (!ctx.providers) return !S.hasProvidersHydrated;
     const prov = S.accountProviderOf(provKey);
-    const raw = S.appState.providers[prov];
-    const list = Array.isArray(raw?.accounts) && raw.accounts.length ? raw.accounts : [raw || {}];
+    const raw = ctx.providers[prov];
+    if (!raw) return false;
+    const list = Array.isArray(raw?.accounts) && raw.accounts.length ? raw.accounts : [raw];
     return list.some(isSignedInQuotaCard);
   }
 
@@ -3620,17 +3634,39 @@
   // Whether + Codex was offered at the last look (the notice above is given on the change, not on every render).
   let codexStartWasOffered = false;
 
-  function getAccountHeadroomMetrics(acct, nowMs = Date.now()) {
+  function getAccountHeadroomMetrics(acct, nowMs = Date.now(), opts = {}) {
+    if (!isSignedInQuotaCard(acct)) {
+      return { known: false, bucket: 1, headroomPct: -1, secondaryHeadroomPct: -1 };
+    }
+    if (
+      typeof S.isAccountUsageStale === 'function' &&
+      S.isAccountUsageStale(acct, nowMs, {
+        snapshotStale: Boolean(opts.snapshotStale),
+        snapshotAt: Number(opts.snapshotAt || 0)
+      })
+    ) {
+      return { known: false, bucket: 1, headroomPct: -1, secondaryHeadroomPct: -1 };
+    }
     const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
     const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
-    const keyWindows = (ownLimits.length ? ownLimits : limits).filter(Boolean).slice(0, 2);
+    const keyWindows = (ownLimits.length ? ownLimits : limits)
+      .filter((l) => l && l.stale !== true && l.usageStale !== true)
+      .slice(0, 2);
+    const barExpired = (l) =>
+      typeof S.resolveQuotaBarReset === 'function'
+        ? S.resolveQuotaBarReset(l, nowMs).expired
+        : Boolean(l.expired || l.windowExpired || (l.reset && Number(l.reset) <= nowMs));
     const pctOf = (l) => {
-      const passed = Boolean(l.expired || l.windowExpired || (l.reset && Number(l.reset) <= nowMs));
+      const passed = barExpired(l);
       const known = l.known !== false;
       const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
       return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
     };
-    const keyKnown = keyWindows.filter((l) => l.known !== false);
+    const keyKnown = keyWindows.filter((l) => {
+      const passed = barExpired(l);
+      const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
+      return passed || (l.known !== false && typeof rawPct === 'number' && Number.isFinite(rawPct) && rawPct >= 0);
+    });
     if (!keyKnown.length) {
       return { known: false, bucket: 1, headroomPct: -1, secondaryHeadroomPct: -1 };
     }
@@ -3695,31 +3731,75 @@
   // (Codex plan Phase 3), Codex. A PC on an older build sends none, so no Codex card is drawn at all.
   function getOrderedPulseQuotaCards(opts = {}) {
     ensureAcctOrderFreezeListeners();
-    const agy = S.appState?.providers?.antigravity;
-    const claude = S.appState?.providers?.claude;
-    const codex = S.appState?.providers?.codex;
-    const agyList = Array.isArray(agy?.accounts) && agy.accounts.length ? agy.accounts : [agy || {}];
-    const claudeList = Array.isArray(claude?.accounts) && claude.accounts.length ? claude.accounts : [claude || {}];
+    const ctx =
+      typeof S.getContextualProviders === 'function'
+        ? S.getContextualProviders({ surface: 'accounts', deviceId: opts?.deviceId || '' })
+        : {
+            deviceId: String(S.appState?.device?.id || ''),
+            providers: S.appState?.providers || null,
+            accountOrder: S.appState?.accountOrder || [],
+            snapshotStale: false
+          };
+    const provs = ctx.providers || {};
+    const agy = provs.antigravity;
+    const claude = provs.claude;
+    const codex = provs.codex;
+    const agyIsArray = Array.isArray(agy?.accounts);
+    const claudeIsArray = Array.isArray(claude?.accounts);
+    const codexIsArray = Array.isArray(codex?.accounts);
+    const agyList = agyIsArray && agy.accounts.length ? agy.accounts : [agy || {}];
+    const claudeList = claudeIsArray && claude.accounts.length ? claude.accounts : [claude || {}];
     const codexList =
-      codex && typeof codex === 'object' ? (Array.isArray(codex.accounts) && codex.accounts.length ? codex.accounts : [codex]) : [];
+      codex && typeof codex === 'object' ? (codexIsArray && codex.accounts.length ? codex.accounts : [codex]) : [];
     const agySignedIn = agyList.filter(isSignedInQuotaCard);
     const claudeSignedIn = claudeList.filter(isSignedInQuotaCard);
     const codexSignedIn = codexList.filter(isSignedInQuotaCard);
     const totalSignedIn = agySignedIn.length + claudeSignedIn.length + codexSignedIn.length;
-    const visAgy = totalSignedIn > 0 ? agySignedIn : agyList;
-    const visClaude = totalSignedIn > 0 ? claudeSignedIn : claudeList;
-    const visCodex = totalSignedIn > 0 ? codexSignedIn : codexList;
+    const keepConfiguredOrSignedIn = (list, pk) =>
+      totalSignedIn > 0
+        ? list.filter(
+            (a) =>
+              isSignedInQuotaCard(a) ||
+              (typeof S.hasConfiguredAccountIdentity === 'function' && S.hasConfiguredAccountIdentity(a, pk))
+          )
+        : list;
+    const visAgy = keepConfiguredOrSignedIn(agyList, 'antigravity');
+    const visClaude = keepConfiguredOrSignedIn(claudeList, 'claude');
+    const visCodex = keepConfiguredOrSignedIn(codexList, 'codex');
     const combined = [
-      ...visAgy.map((acct) => ({ acct, provKey: 'antigravity', id: acct?.id || 'antigravity:default' })),
-      ...visClaude.map((acct) => ({ acct, provKey: 'claude', id: acct?.id || 'claude:default' })),
-      ...visCodex.map((acct) => ({ acct, provKey: 'codex', id: acct?.id || 'codex:default' }))
+      ...visAgy.map((acct) => ({
+        acct,
+        provKey: 'antigravity',
+        id: acct?.id || 'antigravity:default',
+        isArraySource: agyIsArray,
+        snapshotStale: ctx.snapshotStale,
+        snapshotAt: ctx.snapshotAt || 0
+      })),
+      ...visClaude.map((acct) => ({
+        acct,
+        provKey: 'claude',
+        id: acct?.id || 'claude:default',
+        isArraySource: claudeIsArray,
+        snapshotStale: ctx.snapshotStale,
+        snapshotAt: ctx.snapshotAt || 0
+      })),
+      ...visCodex.map((acct) => ({
+        acct,
+        provKey: 'codex',
+        id: acct?.id || 'codex:default',
+        isArraySource: codexIsArray,
+        snapshotStale: ctx.snapshotStale,
+        snapshotAt: ctx.snapshotAt || 0
+      }))
     ];
     const orderSource =
-      Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
-        ? S.appState.accountOrder
-        : Array.isArray(S.prefs.accountOrder)
-          ? S.prefs.accountOrder
-          : [];
+      Array.isArray(ctx.accountOrder) && ctx.accountOrder.length
+        ? ctx.accountOrder
+        : Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
+          ? S.appState.accountOrder
+          : Array.isArray(S.prefs.accountOrder)
+            ? S.prefs.accountOrder
+            : [];
     const orderMap = new Map();
     orderSource.forEach((id, idx) => {
       if (id && !orderMap.has(id)) orderMap.set(id, idx);
@@ -3745,7 +3825,9 @@
       claude: visClaude.length,
       codex: visCodex.length
     };
-    const hasMultiPerProvider = totalSignedIn > 0 && Object.values(sameProvCounts).some((n) => n > 1);
+    const hasMultiPerProvider =
+      (totalSignedIn > 0 || combined.some((e) => S.hasConfiguredAccountIdentity?.(e.acct, e.provKey))) &&
+      Object.values(sameProvCounts).some((n) => n > 1);
     const sortByHeadroom = opts?.ignoreSortMode ? false : Boolean(S.prefs?.accountSortByHeadroom);
     let ordered = manualOrdered;
     if (!sortByHeadroom) {
@@ -3764,7 +3846,12 @@
           entry,
           manualIdx,
           signedIn: isSignedInQuotaCard(entry.acct),
-          metrics: getAccountHeadroomMetrics(entry.acct, nowMs)
+          metrics: getAccountHeadroomMetrics(entry.acct, nowMs, {
+            provKey: pk,
+            isArraySource: entry.isArraySource,
+            snapshotStale: entry.snapshotStale,
+            snapshotAt: entry.snapshotAt || 0
+          })
         });
       });
       const freshOrdered = [];
@@ -3804,6 +3891,7 @@
       }
     }
     return {
+      deviceId: ctx.deviceId,
       ordered,
       sameProvCounts,
       sortByHeadroom,
@@ -3813,7 +3901,7 @@
 
   async function reorderPulseQuotaCard(accountId, opts = {}) {
     if (!accountId || S.prefs?.accountSortByHeadroom) return;
-    const { ordered } = getOrderedPulseQuotaCards();
+    const { ordered, deviceId } = getOrderedPulseQuotaCards();
     const ids = ordered.map((x) => x.id).filter(Boolean);
     const fromIdx = ids.indexOf(accountId);
     if (fromIdx === -1) return;
@@ -3831,16 +3919,29 @@
       const [moved] = nextIds.splice(fromIdx, 1);
       nextIds.splice(toIdx, 0, moved);
     }
-    const existingExtra = (Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : []).filter(
-      (id) => id && !nextIds.includes(id)
-    );
+    const ctxSnap =
+      deviceId &&
+      (S.hostSnapshotsByDevice?.get?.(deviceId) ||
+        (S.appState?.hostSnapshotsByDevice && typeof S.appState.hostSnapshotsByDevice === 'object'
+          ? S.appState.hostSnapshotsByDevice[deviceId]
+          : null));
+    const baseOrder = Array.isArray(ctxSnap?.accountOrder)
+      ? ctxSnap.accountOrder
+      : Array.isArray(S.prefs?.accountOrder) && S.prefs.accountOrder.length
+        ? S.prefs.accountOrder
+        : Array.isArray(S.appState?.accountOrder)
+          ? S.appState.accountOrder
+          : [];
+    const existingExtra = baseOrder.filter((id) => id && !nextIds.includes(id));
     const fullOrder = [...nextIds, ...existingExtra];
-    S.prefs.accountOrder = fullOrder;
+    const prevPrefOrder = Array.isArray(S.prefs?.accountOrder) ? S.prefs.accountOrder : [];
+    const preservedForeignIds = prevPrefOrder.filter((id) => id && !fullOrder.includes(id));
+    S.prefs.accountOrder = [...fullOrder, ...preservedForeignIds];
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-    if (S.appState) {
-      S.appState.accountOrder = fullOrder;
+    const sortProvs = (provsObj) => {
+      if (!provsObj || typeof provsObj !== 'object') return;
       for (const pk of S.ACCOUNT_PROVIDERS) {
-        const list = S.appState.providers?.[pk]?.accounts;
+        const list = provsObj[pk]?.accounts;
         if (Array.isArray(list)) {
           list.sort((a, b) => {
             const ia = fullOrder.indexOf(a?.id);
@@ -3852,6 +3953,17 @@
           });
         }
       }
+    };
+    if (ctxSnap && typeof ctxSnap === 'object') {
+      ctxSnap.accountOrder = fullOrder;
+      sortProvs(ctxSnap.providers);
+    }
+    const stateDevId = String(S.appState?.device?.id || S.appState?.hostId || '').trim();
+    if (S.appState && (!deviceId || !stateDevId || stateDevId === deviceId)) {
+      S.appState.accountOrder = fullOrder;
+      sortProvs(S.appState.providers);
+      S.persistCache();
+    } else if (ctxSnap) {
       S.persistCache();
     }
     renderPulseView();
@@ -3865,14 +3977,52 @@
       direction: opts.direction || '',
       targetAccountId: opts.targetAccountId || '',
       position: opts.position || '',
-      orderedIds: fullOrder
+      orderedIds: fullOrder,
+      ...(deviceId ? { targetDeviceId: deviceId } : {})
     }).catch(() => {});
   }
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {
-    const acctId = provInfo?.id || `${key}:default`;
-    const label = S.providerLabel(key);
-    if (!isSignedInQuotaCard(provInfo)) {
+    const nowMs = Date.now();
+    const hide3p = /*parity:third_party_quota_toggle*/ key === 'antigravity' && S.isThirdPartyQuotaHidden();
+    const info = S.inspectAccountUsageCard(provInfo, key, {
+      nowMs,
+      hide3p,
+      sameProvCards: orderCtx?.sameProvCards || [],
+      isArraySource: orderCtx?.isArraySource !== false,
+      snapshotStale: Boolean(orderCtx?.snapshotStale),
+      snapshotAt: Number(orderCtx?.snapshotAt || 0)
+    });
+    const acctId = info.id;
+    const label = info.providerLabel || S.providerLabel(key);
+    const multi = sameProvCount > 1;
+    if (!info.signedIn) {
+      if (info.hasIdentity) {
+        const signedOutNickHtml = info.identityShort
+          ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? ' claude' : ''}"><span class="quota-nick-text">${S.esc(info.identityShort)}</span></span>`
+          : '';
+        const runChipHtml =
+          info.runningCount > 0
+            ? `<span class="quota-status-chip is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
+            : '';
+        return `
+          <div class="quota-card is-secondary is-signed-out${multi ? ' multi' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${key}">
+            <div class="quota-card-head">
+              <div class="quota-prov-title">
+                <span class="prov-glyph">${S.PROVIDER_ICONS[key]}</span>
+                <div class="quota-title-stack">
+                  <div class="quota-title-line"><span class="quota-title-name">${S.esc(label)}</span>${signedOutNickHtml}<span class="quota-status-chip is-ineligible" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>${runChipHtml}</div>
+                  <div class="meta-timestamp">${S.esc(info.identityFull)} · Not signed in</div>
+                </div>
+              </div>
+              <div class="quota-head-actions">
+                <button type="button" class="quota-switch-btn" data-account-add-remote="${key}">+ Sign in</button>
+                <button type="button" class="quota-nick-btn" data-account-remove="${S.esc(acctId)}" data-account-prov="${key}" data-account-email="${S.esc(info.email || info.identityFull)}" aria-label="Remove account">${S.UI_ICONS.close}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
       return `
         <div class="quota-card is-secondary" data-quota-card-id="${S.esc(acctId)}">
           <div class="quota-card-head">
@@ -3890,11 +4040,10 @@
         </div>
       `;
     }
-    const plan = provInfo?.account?.plan || S.providerPlanFallback(key);
-    const email = provInfo?.account?.email || '';
-    const nick = String(provInfo?.nickname || provInfo?.account?.nickname || '').trim();
-    const isActive = provInfo?.active !== false;
-    const multi = sameProvCount > 1;
+
+    const email = info.email;
+    const nick = info.nickname;
+    const isActive = info.isDefault;
     const collapseKey = multi ? acctId : key;
     const isCollapsed = S.isQuotaCardCollapsed(collapseKey, acctId, multi, isActive);
     const cardIndex = typeof orderCtx?.index === 'number' ? orderCtx.index : 0;
@@ -3902,49 +4051,79 @@
     const canReorder = !orderCtx?.sortByHeadroom && totalCards > 1;
     const canMoveUp = canReorder && cardIndex > 0;
     const canMoveDown = canReorder && cardIndex < totalCards - 1;
-    const limits = provInfo?.usage?.limits?.length
-      ? provInfo.usage.limits
-      : provInfo?.usage?.allLimits || [];
+    const limits = info.limits;
 
-    const nowMs = Date.now();
-    const visibleLimits =
-      /*parity:third_party_quota_toggle*/ key === 'antigravity' && S.isThirdPartyQuotaHidden()
-        ? limits.filter((l) => !S.isThirdPartyQuotaBar(l))
-        : limits;
-    const knownPcts = visibleLimits
-      .filter((l) => l && l.known !== false)
-      .map((l) => {
-        const passed = Boolean(l.expired || l.windowExpired || (l.reset && l.reset <= nowMs));
-        const rawP = l.pct !== undefined ? l.pct : l.usedPercent;
-        return passed ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawP || 0))));
-      });
-    const headroomMetrics = orderCtx?.sortByHeadroom ? getAccountHeadroomMetrics(provInfo, nowMs) : null;
+    const freshKnownPcts = !info.accountUsageStale
+      ? info.pools
+          .filter((p) => p && p.eligible && !p.stale && p.usedPct !== null)
+          .map((p) => p.usedPct)
+      : [];
+    const headroomMetrics = orderCtx?.sortByHeadroom
+      ? getAccountHeadroomMetrics(provInfo, nowMs, {
+          provKey: key,
+          isArraySource: orderCtx?.isArraySource !== false,
+          snapshotStale: Boolean(orderCtx?.snapshotStale),
+          snapshotAt: Number(orderCtx?.snapshotAt || 0)
+        })
+      : null;
     const peakPct = orderCtx?.sortByHeadroom
       ? headroomMetrics?.known
         ? 100 - headroomMetrics.headroomPct
         : null
-      : knownPcts.length
-        ? Math.max(...knownPcts)
+      : freshKnownPcts.length
+        ? Math.max(...freshKnownPcts)
         : null;
     const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
-    const collapsedPctHtml =
-      isCollapsed && peakPct !== null
+    const collapsedPctHtml = isCollapsed
+      ? peakPct !== null
         ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}%</span>`
-        : '';
-    const renderPulseBar = (l, isThirdParty) => {
-      const passed = Boolean(l.expired || (l.reset && l.reset <= nowMs));
-      const known = l.known !== false;
-      const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
-      const pct = passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
+        : info.accountUsageStale
+          ? '<span class="quota-status-chip is-stale">Stale</span>'
+          : '<span class="quota-status-chip is-unknown">Unknown</span>'
+      : '';
+
+    const renderPoolStateChip = (pool) => {
+      if (!pool) return '';
+      if (!pool.eligible) {
+        return `<span class="quota-pool-badge is-ineligible" data-pool-status="${S.esc(pool.key)}:ineligible">${S.esc(pool.ineligibleReason || 'Ineligible')}</span>`;
+      }
+      if (pool.stale) {
+        return `<span class="quota-pool-badge is-stale" data-pool-status="${S.esc(pool.key)}:stale">${S.esc(pool.staleLabel)}</span>`;
+      }
+      if (pool.unknown) {
+        return `<span class="quota-pool-badge is-unknown" data-pool-status="${S.esc(pool.key)}:unknown">Unknown</span>`;
+      }
+      if (pool.resetPassed) {
+        return `<span class="quota-pool-badge is-reset" data-pool-status="${S.esc(pool.key)}:reset">Window idle</span>`;
+      }
+      if (pool.exhausted) {
+        return `<span class="quota-pool-badge is-crit" data-pool-status="${S.esc(pool.key)}:exhausted">Exhausted</span>`;
+      }
+      return `<span class="quota-pool-badge is-fresh" data-pool-status="${S.esc(pool.key)}:fresh">Eligible</span>`;
+    };
+
+    const renderPulseBar = (bEval, isThirdParty) => {
+      const l = bEval.raw || bEval;
+      const passed = bEval.resetPassed;
+      const known = bEval.hasValidPct || passed;
+      const pct = passed || !known ? 0 : bEval.pct ?? 0;
       const pctTxt = known ? `${pct}%` : '—';
-      // A Codex bar wears its own tone (css .q-fill.codex); the plain fill is Antigravity's blue.
-      const cls = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ key === 'claude' ? 'claude' : key === 'codex' ? 'codex' : '';
-      const resetTxt = S.formatQuotaResetLine(l, nowMs);
+      const cls = bEval.stale
+        ? 'stale'
+        : pct >= 90
+          ? 'crit'
+          : pct >= 78
+            ? 'warn'
+            : isThirdParty
+              ? 'third-party'
+              : /*parity:provider_quota_bars*/ (key === 'claude' ? 'claude' : key === 'codex' ? 'codex' : '');
+      const resetTxt = bEval.resetText;
+      const staleTxt = bEval.stale && !passed ? '<span class="q-stale-tag">Stale</span>' : '';
       return `
-        <div class="q-bar-row tabular">
+        <div class="q-bar-row tabular${bEval.stale ? ' is-stale' : ''}">
           <div class="q-bar-labels">
-            <span>${S.esc(l.label)}</span>
-            <span class="q-bar-meta">${resetTxt ? `<span class="q-reset">${S.esc(resetTxt)}</span>` : ''}<span class="q-pct">${pctTxt}</span></span>
+            <span>${S.esc(l.label || bEval.label)}</span>
+            <span class="q-bar-meta">${staleTxt}${resetTxt ? `<span class="q-reset">${S.esc(resetTxt)}</span>` : ''}<span class="q-pct">${pctTxt}</span></span>
           </div>
           <div class="q-track">
             <div class="q-fill ${cls}" style="width:${pct}%"></div>
@@ -3952,45 +4131,89 @@
         </div>
       `;
     };
+
     let barsHtml = '';
-    if (!limits.length) {
-      barsHtml = `<div class="meta-timestamp">${S.esc(provInfo?.usageMessage || (isActive ? 'Quota telemetry ready.' : 'Signed in · Standby'))}</div>`;
+    if (!limits.length && info.pools.every((p) => !p.bars.length && p.eligible)) {
+      const emptyMsg = info.accountUsageStale
+        ? `${info.freshnessLabel || 'Stale'} · Refresh required`
+        : provInfo?.usageMessage || 'Usage unknown';
+      barsHtml = `<div class="meta-timestamp">${S.esc(emptyMsg)}</div>`;
     } else if (/*parity:third_party_quota_toggle*/ key === 'antigravity') {
-      const hide3p = S.isThirdPartyQuotaHidden();
-      const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
-      const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
+      const gemPool = info.pools.find((p) => p.key === 'gemini') || null;
+      const tpPool = info.pools.find((p) => p.key === '3p') || null;
+      const rawTpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
       if (hide3p) {
-        barsHtml = gemBars.length
-          ? gemBars.map((l) => renderPulseBar(l, false)).join('')
-          : tpBars.length
-            ? `<div class="q-pool-hidden-note"><span>Claude &amp; GPT pool hidden</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">Show</button></div>`
-            : `<div class="meta-timestamp">${S.esc(provInfo?.usageMessage || (isActive ? 'Quota telemetry ready.' : 'Signed in · Standby'))}</div>`;
-      } else if (tpBars.length) {
-        const gemHtml = gemBars.length
-          ? `<div class="q-pool-group"><div class="q-pool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span></div>${gemBars.map((l) => renderPulseBar(l, false)).join('')}</div>`
-          : '';
-        const tpHtml = `<div class="q-pool-3p"><div class="q-pool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBars.map((l) => renderPulseBar(l, true)).join('')}</div>`;
+        barsHtml =
+          gemPool && gemPool.bars.length
+            ? `<div class="q-pool-group" data-quota-pool="gemini"><div class="q-pool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderPoolStateChip(gemPool)}</div>${gemPool.bars.map((b) => renderPulseBar(b, false)).join('')}</div>`
+            : rawTpBars.length
+              ? `<div class="q-pool-hidden-note"><span>Claude &amp; GPT pool hidden</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">Show</button></div>`
+              : `<div class="meta-timestamp">${S.esc(info.freshnessLabel || provInfo?.usageMessage || 'Usage unknown')}</div>`;
+      } else if (tpPool) {
+        const gemBody =
+          gemPool && gemPool.bars.length
+            ? gemPool.bars.map((b) => renderPulseBar(b, false)).join('')
+            : `<div class="meta-timestamp">${S.esc(gemPool?.summaryText || 'Usage unknown')}</div>`;
+        const tpBody = tpPool.bars.length
+          ? tpPool.bars.map((b) => renderPulseBar(b, true)).join('')
+          : `<div class="meta-timestamp">${S.esc(tpPool.summaryText || 'Usage unknown')}</div>`;
+        const gemHtml = `<div class="q-pool-group" data-quota-pool="gemini"><div class="q-pool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderPoolStateChip(gemPool)}</div>${gemBody}</div>`;
+        const tpHtml = `<div class="q-pool-3p" data-quota-pool="3p"><div class="q-pool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span>${renderPoolStateChip(tpPool)}<button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBody}</div>`;
         barsHtml = gemHtml + tpHtml;
       } else {
-        barsHtml = gemBars.map((l) => renderPulseBar(l, false)).join('');
+        barsHtml =
+          gemPool && gemPool.bars.length
+            ? `<div class="q-pool-group" data-quota-pool="gemini"><div class="q-pool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderPoolStateChip(gemPool)}</div>${gemPool.bars.map((b) => renderPulseBar(b, false)).join('')}</div>`
+            : `<div class="meta-timestamp">${S.esc(gemPool?.summaryText || 'Usage unknown')}</div>`;
       }
+    } else if (info.pools.length > 1) {
+      barsHtml = info.pools
+        .map((pool) => {
+          const pBars = pool.bars.length
+            ? pool.bars.map((b) => renderPulseBar(b, false)).join('')
+            : `<div class="meta-timestamp">${S.esc(pool.summaryText)}</div>`;
+          return `<div class="q-pool-group" data-quota-pool="${S.esc(pool.key)}"><div class="q-pool-head"><span class="q-pool-title">${S.esc(pool.label)}</span>${renderPoolStateChip(pool)}</div>${pBars}</div>`;
+        })
+        .join('');
     } else {
-      barsHtml = limits.map((l) => renderPulseBar(l, false)).join('');
+      const onlyPool = info.pools[0] || null;
+      barsHtml =
+        onlyPool && onlyPool.bars.length
+          ? onlyPool.bars.map((b) => renderPulseBar(b, false)).join('')
+          : `<div class="meta-timestamp">${S.esc(onlyPool?.summaryText || 'Usage unknown')}</div>`;
     }
 
-    const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-    const shortPlan = /^Google AI\s+/i.test(plan) ? plan.replace(/^Google AI\s+/i, '') : plan;
-    const nickText = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Standby') : '');
+    const shortPlan = info.shortPlan;
+    const nickText = info.identityShort;
     const nickActive = Boolean(multi && isActive && nickText);
     const headerNickHtml = nickText
-      ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${nickActive ? ` aria-label="Active · ${S.esc(nickText)} drives new ${S.esc(label)} sessions"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
+      ? `<span class="quota-nick-pill${/*parity:provider_ui_label*/ /*codex:none*/ key === 'claude' ? ' claude' : ''}${nickActive ? ' is-active' : ''}"${isActive ? ` aria-label="Default login · ${S.esc(nickText)}"` : ''}>${nickActive ? '<span class="quota-active-dot"></span>' : ''}<span class="quota-nick-text">${S.esc(nickText)}</span></span>`
       : '';
 
-    const statusControlHtml = !isActive
-      ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Switch active ${S.esc(label)} account to ${S.esc(email || label)} (keeps other accounts signed in)">${S.UI_ICONS.swap}<span>Use</span></button>`
-      : multi && !nickActive
-        ? `<span class="quota-active-pill" aria-label="Currently active for new ${S.esc(label)} sessions"><span class="quota-active-dot"></span>Active</span>`
+    const defaultBadgeHtml = isActive
+      ? '<span class="quota-status-chip is-default" data-acct-badge="default" aria-label="Provider default login">Default</span>'
+      : '';
+    const runningBadgeHtml =
+      info.runningCount > 0
+        ? `<span class="quota-status-chip is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
         : '';
+    const eligBadgeHtml = `<span class="quota-status-chip ${info.eligible ? (info.allPoolsEligible ? 'is-eligible' : 'is-warn') : 'is-ineligible'}" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
+    const headBadgesHtml = `<span class="quota-head-badges">${defaultBadgeHtml}${runningBadgeHtml}${eligBadgeHtml}</span>`;
+
+    const statusControlHtml = !isActive
+      ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
+      : '';
+
+    const collapsedPoolsSummaryHtml = isCollapsed
+      ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
+          .map((p) => {
+            const sumClean = String(p.summaryText || '').toLowerCase().startsWith(`${p.shortLabel.toLowerCase()} `)
+              ? String(p.summaryText).slice(p.shortLabel.length + 1).trim()
+              : p.summaryText;
+            return `<span class="quota-pool-mini${!p.eligible ? ' is-ineligible' : p.stale ? ' is-stale' : p.unknown ? ' is-unknown' : p.exhausted ? ' is-crit' : ''}" data-pool-summary="${S.esc(p.key)}">${S.esc(`${p.shortLabel}: ${sumClean}`)}</span>`;
+          })
+          .join('')}</span></div>`
+      : '';
 
     const moveBtnsHtml = canReorder && (canMoveUp || canMoveDown)
       ? `<span class="ide-acct-move-group${canMoveUp && canMoveDown ? ' dual' : ''}">${
@@ -4000,25 +4223,29 @@
         }</span>`
       : '';
 
+    const subMetaParts = [info.identityFull, info.freshnessLabel].filter(Boolean);
+
     return `
-      <div class="quota-card${isCollapsed ? ' collapsed' : ''}${isActive ? ' is-active' : ' is-secondary'}${multi ? ' multi' : ''}" data-quota-card-id="${S.esc(acctId)}" ${canReorder ? 'draggable="true"' : ''}>
+      <div class="quota-card${isCollapsed ? ' collapsed' : ''}${isActive ? ' is-active' : ' is-secondary'}${multi ? ' multi' : ''}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${key}" ${canReorder ? 'draggable="true"' : ''}>
         <div class="quota-card-head">
-          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : 'Hide'} ${S.esc(email || label)} usage">
+          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : 'Hide'} ${S.esc(info.identityFull || label)} usage">
             <div class="quota-prov-title">
               <svg class="quota-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
               <span class="prov-glyph">${S.PROVIDER_ICONS[key]}</span>
               <div class="quota-title-stack">
                 <div class="quota-title-line"><span class="quota-title-name">${S.esc(label)}</span>${headerNickHtml}</div>
+                ${headBadgesHtml}
+                ${collapsedPoolsSummaryHtml}
               </div>
             </div>
           </button>
           <div class="quota-head-actions">
             ${collapsedPctHtml}
             ${statusControlHtml}
-            ${isCollapsed && !multi ? `<span class="plan-pill">${S.esc(shortPlan)}</span>` : ''}
+            ${isCollapsed ? `<span class="plan-pill">${S.esc(shortPlan)}</span>` : ''}
             ${moveBtnsHtml}
             <button type="button" class="quota-nick-btn" data-account-label="${S.esc(acctId)}" data-account-prov="${key}" data-account-nick="${S.esc(nick)}" aria-label="${nick ? 'Edit account label' : 'Set account label (e.g. Friend, Work)'}">${S.UI_ICONS.pencil}</button>
-            <button type="button" class="quota-nick-btn" data-account-remove="${S.esc(acctId)}" data-account-prov="${key}" data-account-email="${S.esc(email)}" aria-label="${multi ? 'Disconnect account' : 'Sign out account'}">${S.UI_ICONS.close}</button>
+            <button type="button" class="quota-nick-btn" data-account-remove="${S.esc(acctId)}" data-account-prov="${key}" data-account-email="${S.esc(email || info.identityFull)}" aria-label="${multi ? 'Disconnect account' : 'Sign out account'}">${S.UI_ICONS.close}</button>
           </div>
         </div>
         ${
@@ -4028,7 +4255,7 @@
                 S.activeInlineAcctEdit && S.activeInlineAcctEdit.accountId === acctId && S.activeInlineAcctEdit.surface === 'pulse'
                   ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${key}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(S.activeInlineAcctEdit.value ?? nick)}" placeholder="Nickname (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
                   : ''
-              }<div class="quota-sub-line">${email ? `<span class="meta-timestamp">${S.esc(email)}</span>` : '<span></span>'}<span class="plan-pill">${S.esc(shortPlan)}</span></div><div class="quota-bars-stack">${barsHtml}</div>`
+              }<div class="quota-sub-line"><span class="meta-timestamp">${S.esc(subMetaParts.join(' · '))}</span><span class="plan-pill">${S.esc(shortPlan)}</span></div><div class="quota-bars-stack">${barsHtml}</div>`
         }
       </div>
     `;

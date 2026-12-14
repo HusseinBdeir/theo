@@ -631,12 +631,15 @@ function buildSeedCachePayload() {
               label: 'Primary',
               plan: 'Ultra (20x)',
               active: true,
+              available: true,
+              hasCredential: true,
               usage: {
+                at: now,
                 limits: [
-                  { label: 'Session (5hr)', pct: 2, usedPercent: 2, reset: now + 3600000 },
-                  { label: 'Weekly (7 day)', pct: 88, usedPercent: 88, reset: now + 129600000 },
-                  { label: 'Claude & GPT (5hr)', pct: 91, usedPercent: 91, reset: now + 18000000 },
-                  { label: 'Claude & GPT (7 day)', pct: 14, usedPercent: 14, expired: true, reset: 0, resetText: 'Window idle' }
+                  { at: now, label: 'Session (5hr)', pct: 2, usedPercent: 2, reset: now + 3600000 },
+                  { at: now, label: 'Weekly (7 day)', pct: 88, usedPercent: 88, reset: now + 129600000 },
+                  { at: now, label: 'Claude & GPT (5hr)', pct: 91, usedPercent: 91, reset: now + 18000000 },
+                  { at: now, label: 'Claude & GPT (7 day)', pct: 14, usedPercent: 14, expired: true, reset: 0, resetText: 'Window idle' }
                 ]
               }
             }
@@ -651,11 +654,14 @@ function buildSeedCachePayload() {
               label: 'Work',
               plan: 'Max 20x',
               active: true,
+              available: true,
+              hasCredential: true,
               usage: {
+                at: now,
                 limits: [
-                  { label: 'Session (5hr)', usedPercent: 22, reset: now + 7200000 },
-                  { label: 'Weekly (7 day)', usedPercent: 41, reset: now + 172800000 },
-                  { label: 'Fable limit', usedPercent: 18, reset: now + 172800000 }
+                  { at: now, label: 'Session (5hr)', usedPercent: 22, reset: now + 7200000 },
+                  { at: now, label: 'Weekly (7 day)', usedPercent: 41, reset: now + 172800000 },
+                  { at: now, label: 'Fable limit', usedPercent: 18, reset: now + 172800000 }
                 ]
               }
             }
@@ -4968,6 +4974,8 @@ async function main() {
     console.log('[PASS] Adversarial #16b: Phone-only readiness card, Apply PC setup from the phone & honest account sign-in verified');
 
     // Adversarial #17: Full multi-pool quota bars (Gemini + Claude & GPT on Antigravity, plus usedPercent-only Fable on Claude) across Pulse and Desktop IDE Sidebar
+    // Restore the online device whose account readings are under test after the offline fleet scenario.
+    await setFleetDevices(buildSeedCachePayload().state.devices);
     const quotaPoolVerify = await evalJs(`(async () => {
       document.querySelector('[data-tab="pulse"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -4975,7 +4983,7 @@ async function main() {
         label: row.querySelector('.q-bar-labels > span:first-child')?.textContent?.trim() || '',
         pct: row.querySelector('.q-pct')?.textContent?.trim() || '',
         reset: row.querySelector('.q-reset')?.textContent?.trim() || '',
-        crit: Boolean(row.querySelector('.q-fill.crit'))
+        tone: row.querySelector('.q-fill')?.className, crit: Boolean(row.querySelector('.q-fill.crit'))
       }));
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -5013,7 +5021,7 @@ async function main() {
     const side3p5h = quotaPoolVerify.sidebarBars.find((b) => b.label === 'Claude & GPT (5hr)');
     const pulse3p7d = quotaPoolVerify.pulseBars.find((b) => b.label === 'Claude & GPT (7 day)');
     const side3p7d = quotaPoolVerify.sidebarBars.find((b) => b.label === 'Claude & GPT (7 day)');
-    assert.strictEqual(pulse3p5h.crit, true, 'Claude & GPT (5hr) >= 90% must render .crit bar on Pulse');
+    assert.strictEqual(pulse3p5h.crit, true, 'Claude & GPT (5hr) >= 90% must render .crit bar on Pulse ' + JSON.stringify(pulse3p5h));
     assert.strictEqual(side3p5h.crit, true, 'Claude & GPT (5hr) >= 90% must render .crit bar on Desktop IDE sidebar');
     assert.strictEqual(pulse3p7d.reset, 'Window idle', 'Expired Claude & GPT (7 day) must show Window idle on Pulse');
     assert.strictEqual(side3p7d.reset, 'Window idle', 'Expired Claude & GPT (7 day) must show Window idle on Desktop IDE sidebar');
@@ -7611,6 +7619,12 @@ async function main() {
         res.writeHead(404);
         res.end();
       });
+      // A reload can leave a connection between accept and WebSocket upgrade.
+      const pinConnections = new Set();
+      pinWsServer.on('connection', socket => {
+        pinConnections.add(socket);
+        socket.once('close', () => pinConnections.delete(socket));
+      });
       pinWsServer.on('upgrade', (req, socket) => {
         const key = req.headers['sec-websocket-key'];
         if (!key) {
@@ -8572,7 +8586,10 @@ async function main() {
         try { await evalJs("document.documentElement.setAttribute('data-theme', 'dark')"); } catch {}
         try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
         for (const s of pinSockets) { try { s.destroy(); } catch {} }
-        await new Promise((r) => pinWsServer.close(r));
+        await new Promise(resolve => {
+          pinWsServer.close(resolve);
+          for (const socket of pinConnections) socket.destroy();
+        });
       }
     }
 
@@ -8611,6 +8628,12 @@ async function main() {
       const grpWsServer = http.createServer((_req, res) => {
         res.writeHead(404);
         res.end();
+      });
+      // A reload can leave a connection between accept and WebSocket upgrade.
+      const grpConnections = new Set();
+      grpWsServer.on('connection', socket => {
+        grpConnections.add(socket);
+        socket.once('close', () => grpConnections.delete(socket));
       });
       grpWsServer.on('upgrade', (req, socket) => {
         const key = req.headers['sec-websocket-key'];
@@ -8878,7 +8901,10 @@ async function main() {
         try { await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId); } catch {}
         try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
         for (const s of grpSockets) { try { s.destroy(); } catch {} }
-        await new Promise((r) => grpWsServer.close(r));
+        await new Promise(resolve => {
+          grpWsServer.close(resolve);
+          for (const socket of grpConnections) socket.destroy();
+        });
       }
     }
 

@@ -1728,9 +1728,14 @@
   // beside the name, same words as the VS Code sidebar. Host text is escaped where it is drawn.
   const drawnAccountMarks = new WeakMap();
   function getSessionAccountMark(r) {
-    // A Claude chat on a chosen account, or a Codex session on a Codex account that is not the active one (an
-    // Antigravity chat is always on its engine's one login).
-    if (!r?.id || r.archived || (/*parity:session_account_pill*/ r.provider !== 'claude' && /*parity:session_account_pill*/ r.provider !== 'codex')) return null;
+    // Any Claude, Codex, or isolated Gemini chat running on an account other than its provider's default login.
+    if (
+      !r?.id ||
+      r.archived ||
+      (/*parity:session_account_pill*/ r.provider !== 'claude' && r.provider !== 'codex' && r.provider !== 'antigravity')
+    ) {
+      return null;
+    }
     const m = r.accountMark;
     if (!m || typeof m !== 'object') return null;
     if (drawnAccountMarks.has(m)) return drawnAccountMarks.get(m);
@@ -1740,7 +1745,7 @@
       const who = typeof m.email === 'string' && m.email && m.email !== label ? `${label} (${m.email})` : label;
       drawn = {
         label,
-        tip: `Runs on ${who}, not the active account${m.exact ? '' : ' (from when the chat started)'}. Switching accounts does not move it.`
+        tip: `Runs on ${who}, not the default login${m.exact ? '' : ' (from when the chat started)'}. Changing default login does not move it.`
       };
     }
     drawnAccountMarks.set(m, drawn);
@@ -2786,7 +2791,9 @@
     const bodyEl = S.$('acct-details-body');
     if (!bodyEl) return;
     const { ordered } = S.getOrderedPulseQuotaCards();
-    const signedInRows = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));
+    const visibleRows = ordered.filter(
+      ({ acct, provKey }) => S.isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey)
+    );
     const fleetHosts = S.getUnifiedFleetDevices();
     const hostListHtml = fleetHosts.length
       ? fleetHosts
@@ -2804,29 +2811,37 @@
           .join('')
       : '<div class="acct-details-meta">No paired host connected yet.</div>';
 
-    const acctsHtml = signedInRows.length
-      ? signedInRows
-          .map(({ acct, provKey }) => {
-            const label = S.providerLabel(provKey);
-            const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
-            const email = String(acct?.account?.email || acct?.email || '').trim();
-            const plan = String(acct?.account?.plan || acct?.plan || S.providerPlanFallback(provKey).replace(/^(?:Google AI|Claude)\s+/i, '')).trim();
-            const isActive = acct?.active !== false;
-            const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
-            const limSummary = limits.length
-              ? limits
-                  .slice(0, 3)
-                  .map((l) => `${String(l.label || '').trim()}: ${l.known === false ? '—' : `${Math.round(Number(l.pct ?? l.usedPercent ?? 0))}%`}`)
-                  .join(' · ')
-              : acct?.usageMessage || 'Window idle';
+    const nowMs = Date.now();
+    const acctsHtml = visibleRows.length
+      ? visibleRows
+          .map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }) => {
+            const sameProvCards = visibleRows.filter((x) => x.provKey === provKey).map((x) => x.acct);
+            const info = S.inspectAccountUsageCard(acct, provKey, {
+              nowMs,
+              hide3p: /*parity:third_party_quota_toggle*/ provKey === 'antigravity' && S.isThirdPartyQuotaHidden(),
+              sameProvCards,
+              isArraySource: isArraySource !== false,
+              snapshotStale: Boolean(snapshotStale),
+              snapshotAt: Number(snapshotAt || 0)
+            });
+            const statusTags = [
+              info.isDefault ? '<span class="ide-acct-live-pill">Default</span>' : '',
+              info.runningCount > 0 ? `<span class="ide-plan-tag tabular">Running ${info.runningCount}</span>` : '',
+              `<span class="ide-plan-tag">${S.esc(info.eligibilityLabel)}</span>`
+            ]
+              .filter(Boolean)
+              .join(' ');
+            const poolSummary = info.signedIn
+              ? info.pools.map((p) => `${p.shortLabel}: ${p.summaryText}`).join(' · ')
+              : 'Not signed in';
             return `
-              <div class="acct-details-item">
+              <div class="acct-details-item" data-details-account-id="${S.esc(info.id)}">
                 <div class="acct-details-top">
-                  <span>${S.esc(label)}${nick ? ` · ${S.esc(nick)}` : ''}</span>
-                  <span class="${isActive ? 'ide-acct-live-pill' : 'ide-plan-tag'}">${isActive ? '● Active' : 'Standby'}</span>
+                  <span>${S.esc(info.providerLabel)}${info.identityShort ? ` · ${S.esc(info.identityShort)}` : ''}</span>
+                  <span>${statusTags}</span>
                 </div>
-                <div class="acct-details-meta">${email ? `${S.esc(email)} · ` : ''}${S.esc(plan)}</div>
-                <div class="acct-details-meta">${S.esc(limSummary)}</div>
+                <div class="acct-details-meta">${S.esc(info.identityFull)} · ${S.esc(info.shortPlan)}${info.freshnessLabel ? ` · ${S.esc(info.freshnessLabel)}` : ''}</div>
+                <div class="acct-details-meta">${S.esc(poolSummary)}</div>
               </div>
             `;
           })
@@ -2835,7 +2850,7 @@
 
     bodyEl.innerHTML = `
       <div class="acct-details-section">
-        <div class="acct-details-heading">Connected accounts (${signedInRows.length})</div>
+        <div class="acct-details-heading">Connected accounts (${visibleRows.length})</div>
         ${acctsHtml}
       </div>
       <div class="acct-details-section">
@@ -3196,16 +3211,32 @@
     const idx = ordered.findIndex((x) => x.id === accountId);
     const entry = idx >= 0 ? ordered[idx] : null;
     if (!entry) return;
-    const { acct } = entry;
+    const { acct, isArraySource, snapshotStale, snapshotAt } = entry;
     // The card's own provider (an account provider: Codex too), not the button's attribute.
     const prov = S.accountProviderOf(entry.provKey || provKey);
-    // A new session on this account only for a provider this app runs sessions for (never Codex yet).
-    const canNewSession = S.LIVE_PROVIDERS.includes(prov);
-    const isActive = acct?.active !== false;
-    const email = String(acct?.account?.email || acct?.email || '').trim();
-    const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
+    const sameProvCards = ordered.filter((x) => x.provKey === prov).map((x) => x.acct);
+    const info = S.inspectAccountUsageCard(acct, prov, {
+      nowMs: Date.now(),
+      hide3p: /*parity:third_party_quota_toggle*/ prov === 'antigravity' && S.isThirdPartyQuotaHidden(),
+      sameProvCards,
+      isArraySource: isArraySource !== false,
+      snapshotStale: Boolean(snapshotStale),
+      snapshotAt: Number(snapshotAt || 0)
+    });
+    const canNewSession = Boolean(
+      info.signedIn &&
+        info.eligible &&
+        S.SESSION_PROVIDERS.includes(prov) &&
+        (S.LIVE_PROVIDERS.includes(prov) || S.canStartProviderSession?.(prov))
+    );
+    const isActive = info.isDefault;
+    const email = info.email || info.identityFull;
+    const nick = info.nickname;
     const signedInCount = ordered.filter((x) => x.provKey === prov && S.isSignedInQuotaCard(x.acct)).length;
-    const canReorder = !sortByHeadroom && ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
+    const canReorder =
+      !sortByHeadroom &&
+      ordered.length > 1 &&
+      ordered.every((x) => S.isSignedInQuotaCard(x.acct) || S.hasConfiguredAccountIdentity?.(x.acct, x.provKey));
     const canUp = canReorder && idx > 0;
     const canDown = canReorder && idx < ordered.length - 1;
     const isAppleKb = /Mac|iPhone|iPad|iPod/i.test(
@@ -3225,8 +3256,8 @@
         : '';
     menuEl.innerHTML = `
       ${
-        !isActive
-          ? `<button type="button" class="ctx-menu-item" data-acct-menu-act="switch" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.swap}</span><span>Set Active Account</span></span></button>`
+        info.signedIn && !isActive
+          ? `<button type="button" class="ctx-menu-item" data-acct-menu-act="switch" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.swap}</span><span>Set Default Login</span></span></button>`
           : ''
       }
       ${
@@ -7295,6 +7326,9 @@
       syncSideSortBtn(sortByHeadroom, hasMultiPerProvider);
       accountsEl.dataset.acctSort = sortByHeadroom ? 'headroom' : 'manual';
       const signedInCards = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));
+      const configuredCards = ordered.filter(
+        ({ acct, provKey }) => S.isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey)
+      );
       // An open Antigravity card carries its own pool toggle; the header pill shows while every card is a row.
       const sideExpanded =
         S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
@@ -7312,32 +7346,90 @@
         side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
       if (acctsCountEl) {
-        acctsCountEl.hidden = signedInCards.length === 0;
-        acctsCountEl.textContent = String(signedInCards.length);
+        acctsCountEl.hidden = configuredCards.length === 0;
+        acctsCountEl.textContent = String(configuredCards.length);
       }
-      // Upgrade Plan Phase 2: one 26 px row per account (provider icon, plan, the two key windows as micro bars,
-      // the worse of the two as a number). A click on the row opens that account's full card in place. Expansion
-      // is the sidebar's own (prefs.sideAcctExpanded), so the phone's Pulse cards keep their own collapse state.
       const nowMs = Date.now();
-      const canReorderSide = !sortByHeadroom && ordered.length > 1 && ordered.every(({ acct }) => S.isSignedInQuotaCard(acct));
+      const canReorderSide =
+        !sortByHeadroom &&
+        ordered.length > 1 &&
+        ordered.every(({ acct, provKey }) => S.isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey));
       const expandedMap =
         S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
           ? S.prefs.sideAcctExpanded
           : {};
       const isSideExpanded = (id) => Object.prototype.hasOwnProperty.call(expandedMap, id) && expandedMap[id] === true;
-      const pctOf = (l) => {
-        const passed = Boolean(l.expired || l.windowExpired || (l.reset && l.reset <= nowMs));
-        const known = l.known !== false;
-        const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
-        return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
+      const toneOf = (pct, provKey, isThirdParty = false, isStale = false) =>
+        isStale
+          ? 'stale'
+          : pct >= 90
+            ? 'crit'
+            : pct >= 78
+              ? 'warn'
+              : isThirdParty
+                ? 'third-party'
+                : /*parity:provider_quota_bars*/ (provKey === 'claude' ? 'claude' : provKey === 'antigravity' ? 'agy' : provKey === 'codex' ? 'codex' : '');
+      const renderSidePoolChip = (pool) => {
+        if (!pool) return '';
+        if (!pool.eligible) {
+          return `<span class="ide-pool-tag is-ineligible" data-pool-status="${S.esc(pool.key)}:ineligible">${S.esc(pool.ineligibleReason || 'Ineligible')}</span>`;
+        }
+        if (pool.stale) {
+          return `<span class="ide-pool-tag is-stale" data-pool-status="${S.esc(pool.key)}:stale">${S.esc(pool.staleLabel)}</span>`;
+        }
+        if (pool.unknown) {
+          return `<span class="ide-pool-tag is-unknown" data-pool-status="${S.esc(pool.key)}:unknown">Unknown</span>`;
+        }
+        if (pool.resetPassed) {
+          return `<span class="ide-pool-tag is-reset" data-pool-status="${S.esc(pool.key)}:reset">Window idle</span>`;
+        }
+        if (pool.exhausted) {
+          return `<span class="ide-pool-tag is-crit" data-pool-status="${S.esc(pool.key)}:exhausted">Exhausted</span>`;
+        }
+        return `<span class="ide-pool-tag is-fresh" data-pool-status="${S.esc(pool.key)}:fresh">Eligible</span>`;
       };
-      // Each provider's bars wear its own tone; a Codex bar its own neutral one (css .ide-qfill.codex).
-      const toneOf = (pct, provKey, isThirdParty = false) =>
-        pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : isThirdParty ? 'third-party' : /*parity:provider_quota_bars*/ provKey === 'claude' ? 'claude' : provKey === 'antigravity' ? 'agy' : provKey === 'codex' ? 'codex' : '';
-      const cardHtmlFor = ({ acct, provKey }, cardIdx) => {
-        const acctId = acct?.id || `${provKey}:default`;
-        const label = S.providerLabel(provKey);
-        if (!S.isSignedInQuotaCard(acct)) {
+      const cardHtmlFor = (entry) => {
+        const { acct, provKey, isArraySource, snapshotStale, snapshotAt } = entry;
+        const sameProvCards = ordered.filter((x) => x.provKey === provKey).map((x) => x.acct);
+        const info = S.inspectAccountUsageCard(acct, provKey, {
+          nowMs,
+          hide3p: /*parity:third_party_quota_toggle*/ provKey === 'antigravity' && hide3pSide,
+          sameProvCards,
+          isArraySource: isArraySource !== false,
+          snapshotStale: Boolean(snapshotStale),
+          snapshotAt: Number(snapshotAt || 0)
+        });
+        const acctId = info.id;
+        const label = info.providerLabel || S.providerLabel(provKey);
+        if (!info.signedIn) {
+          if (info.hasIdentity) {
+            const runTagHtml =
+              info.runningCount > 0
+                ? `<span class="ide-acct-badge is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
+                : '';
+            const signedOutTip = `${label} · ${info.identityFull} · ${info.eligibilityLabel}`;
+            return `
+              <div class="ide-acct-card is-compact is-offline is-signed-out" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
+                <div class="ide-acct-row">
+                  <span class="ide-acct-toggle is-static" data-micro-tip="${S.esc(signedOutTip)}" aria-label="${S.esc(`${label} account ${info.identityShort}: ${signedOutTip}`)}">
+                    <span class="ide-acct-line-top">
+                      <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+                      <span class="ide-acct-plan">${S.esc(label)}</span>
+                      ${info.identityShort ? `<span class="ide-acct-role"><span class="ide-acct-role-inner"><span class="ide-acct-role-text">${S.esc(info.identityShort)}</span></span></span>` : ''}
+                    </span>
+                    <span class="ide-acct-line-badges">
+                      <span class="ide-acct-badge is-ineligible" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>
+                      ${runTagHtml}
+                    </span>
+                  </span>
+                  <div class="ide-acct-actions">
+                    <button type="button" class="ide-acct-use-btn" data-account-add-remote="${provKey}">+ Sign in</button>
+                    <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
           return `
             <div class="ide-acct-card is-compact is-offline" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}">
               <div class="ide-acct-row">
@@ -7352,86 +7444,153 @@
             </div>
           `;
         }
-        const isActive = acct?.active !== false;
+        const isActive = info.isDefault;
         const multi = (sameProvCounts[provKey] || 1) > 1;
         const isExpanded = isSideExpanded(acctId);
-        const email = String(acct?.account?.email || acct?.email || '').trim();
-        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const plan = String(acct?.account?.plan || acct?.plan || S.providerPlanFallback(provKey))
-          .replace(/^Google AI\s+/i, '')
-          .replace(/^Claude\s+/i, '')
-          .trim();
-        // Never fall back to acct?.label (provider name) so "Antigravity [Antigravity]" never occurs
-        const nick = String(acct?.nickname || acct?.account?.nickname || '').trim();
-        const badgeTxt = nick || (multi ? shortEmail || (isActive ? 'Primary' : 'Secondary') : '');
-        const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
-        const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
-        const keyWindows = (ownLimits.length ? ownLimits : limits).filter(Boolean).slice(0, 2);
-        const keyKnown = keyWindows.filter((l) => l.known !== false);
-        const worstPct = keyKnown.length ? Math.max(...keyKnown.map(pctOf)) : null;
-        const worstTone = worstPct === null ? '' : worstPct >= 90 ? ' crit' : worstPct >= 78 ? ' warn' : '';
-        const microHtml = keyWindows.length
-          ? `<span class="ide-acct-micro" aria-hidden="true">${keyWindows
-              .map((l) => {
-                const pct = pctOf(l);
-                return `<span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pct, provKey)}" style="width:${pct}%"></span></span>`;
+        const plan = info.shortPlan;
+        const nick = info.nickname;
+        const badgeTxt = info.identityShort;
+        const limits = info.limits;
+        const primaryPool = info.pools[0] || null;
+        const secondaryPools = info.pools.slice(1);
+        const microBarsSource = primaryPool ? primaryPool.bars.slice(0, 2) : [];
+        const microHtml = microBarsSource.length
+          ? `<span class="ide-acct-micro" aria-hidden="true">${microBarsSource
+              .map((b) => {
+                const pct = b.resetPassed || !b.hasValidPct ? 0 : b.pct ?? 0;
+                return `<span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pct, provKey, false, b.stale)}" style="width:${pct}%"></span></span>`;
               })
               .join('')}</span>`
           : '';
-        const windowsTip = keyWindows
-          .map((l) => `${stripLedgerSuffix(l.label)} ${l.known === false ? 'unknown' : `${pctOf(l)}%`}`)
+
+        let worstText = '';
+        let worstTone = '';
+        if (!info.eligible) {
+          worstText = 'Off';
+          worstTone = ' crit';
+        } else if (primaryPool?.stale || info.accountUsageStale) {
+          worstText = 'Stale';
+          worstTone = ' warn is-stale';
+        } else if (!primaryPool || primaryPool.unknown) {
+          worstText = '?';
+          worstTone = ' is-unknown';
+        } else if (primaryPool.resetPassed) {
+          worstText = '0%';
+        } else if (primaryPool.usedPct !== null) {
+          worstText = `${primaryPool.usedPct}%`;
+          worstTone = primaryPool.usedPct >= 90 ? ' crit' : primaryPool.usedPct >= 78 ? ' warn' : '';
+        }
+
+        const secondaryPoolBadgesHtml = secondaryPools
+          .map((sp) => {
+            const spVal = !sp.eligible
+              ? 'Ineligible'
+              : sp.stale
+                ? 'Stale'
+                : sp.unknown
+                  ? '?'
+                  : sp.resetPassed
+                    ? 'Idle'
+                    : sp.usedPct !== null
+                      ? `${sp.usedPct}%`
+                      : '?';
+            const spCls = !sp.eligible || sp.exhausted
+              ? ' is-ineligible'
+              : sp.stale
+                ? ' is-stale'
+                : sp.unknown
+                  ? ' is-unknown'
+                  : '';
+            return `<span class="ide-acct-badge is-pool${spCls}" data-pool-summary="${S.esc(sp.key)}">${S.esc(`${sp.shortLabel} ${spVal}`)}</span>`;
+          })
+          .join('');
+
+        const poolsTip = info.pools
+          .map((p) => `${p.shortLabel}: ${p.summaryText}${!p.eligible ? ` (${p.ineligibleReason || 'Ineligible'})` : ''}`)
           .join(' · ');
         const rowTip = [
           `${label}${nick ? ` (${nick})` : ''}`,
-          email,
+          info.identityFull,
           plan,
-          isActive ? (multi ? 'Active' : '') : 'Standby',
-          windowsTip || String(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))
+          isActive ? 'Default' : '',
+          info.runningCount > 0 ? `Running ${info.runningCount}` : '',
+          info.eligibilityLabel,
+          info.freshnessLabel,
+          poolsTip || String(acct?.usageMessage || 'Usage unknown')
         ]
           .filter(Boolean)
           .join(' · ');
-        const renderSideRow = (l, isThirdParty) => {
-          const known = l.known !== false;
-          const pct = pctOf(l);
+
+        const renderSideRow = (bEval, isThirdParty) => {
+          const l = bEval.raw || bEval;
+          const known = bEval.hasValidPct || bEval.resetPassed;
+          const pct = bEval.resetPassed || !known ? 0 : bEval.pct ?? 0;
           const pctTxt = known ? `${pct}%` : '—';
-          const rst = S.formatQuotaResetLine(l, nowMs);
+          const rst = bEval.resetText;
+          const staleMark = bEval.stale && !bEval.resetPassed ? '<span class="ide-qstale">Stale</span>' : '';
           return `
-            <div class="ide-qrow tabular">
+            <div class="ide-qrow tabular${bEval.stale ? ' is-stale' : ''}">
               <div class="ide-qlabels">
-                <span class="ide-qlbl">${S.esc(stripLedgerSuffix(l.label))}</span>
-                <span class="ide-qmeta">${rst ? `<span class="ide-qrst">${S.esc(rst)}</span>` : ''}<strong>${pctTxt}</strong></span>
+                <span class="ide-qlbl">${S.esc(stripLedgerSuffix(l.label || bEval.label))}</span>
+                <span class="ide-qmeta">${staleMark}${rst ? `<span class="ide-qrst">${S.esc(rst)}</span>` : ''}<strong>${pctTxt}</strong></span>
               </div>
-              <div class="ide-qtrack"><div class="ide-qfill ${toneOf(pct, provKey, isThirdParty)}" style="width:${pct}%"></div></div>
+              <div class="ide-qtrack"><div class="ide-qfill ${toneOf(pct, provKey, isThirdParty, bEval.stale)}" style="width:${pct}%"></div></div>
             </div>
           `;
         };
         let barsHtml = '';
-        if (!limits.length) {
-          barsHtml = `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || (isActive ? 'Window idle' : 'Signed in · Standby'))}</div>`;
+        if (!limits.length && info.pools.every((p) => !p.bars.length && p.eligible)) {
+          const emptyTxt = info.accountUsageStale
+            ? `${info.freshnessLabel || 'Stale'} · Refresh required`
+            : acct?.usageMessage || 'Usage unknown';
+          barsHtml = `<div class="ide-acct-empty-usage">${S.esc(emptyTxt)}</div>`;
         } else if (/*parity:third_party_quota_toggle*/ provKey === 'antigravity') {
-          const gemBars = limits.filter((l) => !S.isThirdPartyQuotaBar(l));
-          const tpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
+          const gemPool = info.pools.find((p) => p.key === 'gemini') || null;
+          const tpPool = info.pools.find((p) => p.key === '3p') || null;
+          const rawTpBars = limits.filter((l) => S.isThirdPartyQuotaBar(l));
           if (hide3pSide) {
-            if (!gemBars.length && tpBars.length) {
+            if ((!gemPool || !gemPool.bars.length) && rawTpBars.length) {
               barsHtml = `<div class="q-pool-hidden-note"><span>Claude &amp; GPT hidden</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">Show</button></div>`;
-            } else if (tpBars.length) {
-              barsHtml = `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">+ Claude &amp; GPT</button></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`;
+            } else if (rawTpBars.length && gemPool) {
+              barsHtml = `<div class="ide-qpool-group" data-quota-pool="gemini"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderSidePoolChip(gemPool)}<button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="show" aria-label="Show Claude and GPT quota bars">+ Claude &amp; GPT</button></div>${gemPool.bars.map((b) => renderSideRow(b, false)).join('')}</div>`;
             } else {
-              barsHtml = gemBars.length
-                ? gemBars.map((l) => renderSideRow(l, false)).join('')
-                : `<div class="ide-acct-empty-usage">${S.esc(acct?.usageMessage || 'Window idle')}</div>`;
+              barsHtml =
+                gemPool && gemPool.bars.length
+                  ? `<div class="ide-qpool-group" data-quota-pool="gemini"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderSidePoolChip(gemPool)}</div>${gemPool.bars.map((b) => renderSideRow(b, false)).join('')}</div>`
+                  : `<div class="ide-acct-empty-usage">${S.esc(gemPool?.summaryText || acct?.usageMessage || 'Usage unknown')}</div>`;
             }
-          } else if (tpBars.length) {
-            const gemHtml = gemBars.length
-              ? `<div class="ide-qpool-group"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span></div>${gemBars.map((l) => renderSideRow(l, false)).join('')}</div>`
-              : '';
-            const tpHtml = `<div class="ide-qpool-3p"><div class="ide-qpool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span><button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBars.map((l) => renderSideRow(l, true)).join('')}</div>`;
+          } else if (tpPool) {
+            const gemBody =
+              gemPool && gemPool.bars.length
+                ? gemPool.bars.map((b) => renderSideRow(b, false)).join('')
+                : `<div class="ide-acct-empty-usage">${S.esc(gemPool?.summaryText || 'Usage unknown')}</div>`;
+            const tpBody = tpPool.bars.length
+              ? tpPool.bars.map((b) => renderSideRow(b, true)).join('')
+              : `<div class="ide-acct-empty-usage">${S.esc(tpPool.summaryText || 'Usage unknown')}</div>`;
+            const gemHtml = `<div class="ide-qpool-group" data-quota-pool="gemini"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderSidePoolChip(gemPool)}</div>${gemBody}</div>`;
+            const tpHtml = `<div class="ide-qpool-3p" data-quota-pool="3p"><div class="ide-qpool-head"><span class="q-pool-dot third-party"></span><span class="q-pool-title">Claude &amp; GPT pool</span>${renderSidePoolChip(tpPool)}<button type="button" class="q-pool-toggle-btn" data-toggle-3p-quota="hide" aria-label="Hide Claude and GPT quota bars">Hide</button></div>${tpBody}</div>`;
             barsHtml = gemHtml + tpHtml;
           } else {
-            barsHtml = gemBars.map((l) => renderSideRow(l, false)).join('');
+            barsHtml =
+              gemPool && gemPool.bars.length
+                ? `<div class="ide-qpool-group" data-quota-pool="gemini"><div class="ide-qpool-head"><span class="q-pool-dot agy"></span><span class="q-pool-title">Gemini models</span>${renderSidePoolChip(gemPool)}</div>${gemPool.bars.map((b) => renderSideRow(b, false)).join('')}</div>`
+                : `<div class="ide-acct-empty-usage">${S.esc(gemPool?.summaryText || 'Usage unknown')}</div>`;
           }
+        } else if (info.pools.length > 1) {
+          barsHtml = info.pools
+            .map((pool) => {
+              const pBody = pool.bars.length
+                ? pool.bars.map((b) => renderSideRow(b, false)).join('')
+                : `<div class="ide-acct-empty-usage">${S.esc(pool.summaryText)}</div>`;
+              return `<div class="ide-qpool-group" data-quota-pool="${S.esc(pool.key)}"><div class="ide-qpool-head"><span class="q-pool-title">${S.esc(pool.label)}</span>${renderSidePoolChip(pool)}</div>${pBody}</div>`;
+            })
+            .join('');
         } else {
-          barsHtml = limits.map((l) => renderSideRow(l, false)).join('');
+          const onlyPool = info.pools[0] || null;
+          barsHtml =
+            onlyPool && onlyPool.bars.length
+              ? onlyPool.bars.map((b) => renderSideRow(b, false)).join('')
+              : `<div class="ide-acct-empty-usage">${S.esc(onlyPool?.summaryText || 'Usage unknown')}</div>`;
         }
         const isEditingLabel = Boolean(
           activeInlineAcctEdit && activeInlineAcctEdit.accountId === acctId && activeInlineAcctEdit.surface === 'sidebar'
@@ -7440,24 +7599,41 @@
           ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${provKey}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(activeInlineAcctEdit.value ?? nick)}" placeholder="Label (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
           : '';
         const roleActive = Boolean(multi && isActive && badgeTxt);
+        const defaultTagHtml = isActive
+          ? '<span class="ide-acct-badge is-default" data-acct-badge="default">Default</span>'
+          : '';
+        const runningTagHtml =
+          info.runningCount > 0
+            ? `<span class="ide-acct-badge is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
+            : '';
+        const eligTagHtml = !info.eligible
+          ? '<span class="ide-acct-badge is-ineligible" data-acct-badge="eligibility">Ineligible</span>'
+          : !info.allPoolsEligible
+            ? `<span class="ide-acct-badge is-warn" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`
+            : '<span class="ide-acct-badge is-eligible" data-acct-badge="eligibility">Eligible</span>';
+        const badgesRowHtml = `${defaultTagHtml}${runningTagHtml}${eligTagHtml}${secondaryPoolBadgesHtml}`;
+        const expandedMetaStripHtml = `<div class="ide-qmeta-strip tabular"><span>${S.esc([info.identityFull, isActive ? 'Default' : '', info.runningCount > 0 ? `Running ${info.runningCount}` : '', info.eligibilityLabel, info.freshnessLabel].filter(Boolean).join(' · '))}</span></div>`;
         return `
-          <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
+          <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
             <div class="ide-acct-row">
               <button type="button" class="ide-acct-toggle" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-micro-tip="${S.esc(rowTip)}" aria-label="${S.esc(`${label} account${badgeTxt ? ` ${badgeTxt}` : ''}: ${rowTip}`)}">
-                <span class="ide-chevron-sm" aria-hidden="true">${isExpanded ? S.CHEVRON_DOWN_SVG : S.CHEVRON_RIGHT_SVG}</span>
-                <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                <span class="ide-acct-plan">${S.esc(plan)}</span>
-                ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span>` : ''}
-                ${microHtml}
-                <span class="ide-acct-worst tabular${worstTone}">${worstPct === null ? '' : `${worstPct}%`}</span>
+                <span class="ide-acct-line-top">
+                  <span class="ide-chevron-sm" aria-hidden="true">${isExpanded ? S.CHEVRON_DOWN_SVG : S.CHEVRON_RIGHT_SVG}</span>
+                  <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+                  <span class="ide-acct-plan">${S.esc(plan)}</span>
+                  ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}"><span class="ide-acct-role-inner">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span></span>` : ''}
+                  ${microHtml}
+                  <span class="ide-acct-worst tabular${worstTone}" data-acct-worst="${S.esc(worstText)}">${S.esc(worstText)}</span>
+                </span>
+                ${badgesRowHtml ? `<span class="ide-acct-line-badges">${badgesRowHtml}</span>` : ''}
               </button>
               <div class="ide-acct-actions">
-                ${!isActive ? `<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}">${S.UI_ICONS.swap}<span>Use</span></button>` : ''}
+                ${!isActive ? `<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Set default login" aria-label="Set default ${S.esc(label)} login">${S.UI_ICONS.swap}<span>Use</span></button>` : ''}
                 <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
               </div>
             </div>
             ${editRowHtml}
-            ${isExpanded && barsHtml ? `<div class="ide-qstack">${barsHtml}</div>` : ''}
+            ${isExpanded && barsHtml ? `<div class="ide-qstack">${expandedMetaStripHtml}${barsHtml}</div>` : ''}
           </div>
         `;
       };
@@ -8208,7 +8384,16 @@
             ? { ...savedOv }
             : null
         : null;
-      S.newDraftModelOverride = restoreSavedMod;
+      if (restoreSavedMod && restoreSavedMod.autoPrestaged) {
+        delete restoreSavedMod.accountId;
+        delete restoreSavedMod.ownFolder;
+        delete restoreSavedMod.autoPrestaged;
+      }
+      S.newDraftModelOverride =
+        restoreSavedMod &&
+        (restoreSavedMod.modelId || restoreSavedMod.customModel || restoreSavedMod.effort || restoreSavedMod.accountId)
+          ? restoreSavedMod
+          : null;
       S.syncSavedNewDraftModelOverride?.();
     }
     // An entry the app makes in place (the kept tab shown after the last tab closed or the shown session was archived, a
@@ -9448,7 +9633,9 @@
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         if (S.prefs?.accountSortByHeadroom) return;
         const { ordered } = S.getOrderedPulseQuotaCards();
-        const canReorder = ordered.length > 1 && ordered.every((x) => S.isSignedInQuotaCard(x.acct));
+        const canReorder =
+          ordered.length > 1 &&
+          ordered.every((x) => S.isSignedInQuotaCard(x.acct) || S.hasConfiguredAccountIdentity?.(x.acct, x.provKey));
         const idx = ordered.findIndex((x) => x.id === acctId);
         const dir = e.key === 'ArrowUp' ? 'up' : 'down';
         if (!canReorder || idx < 0 || (dir === 'up' && idx === 0) || (dir === 'down' && idx >= ordered.length - 1)) {

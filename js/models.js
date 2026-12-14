@@ -389,9 +389,12 @@
     if (!raw) return false;
     const list = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : [raw];
     return list.some((c) => {
-      if (!c || c.signedOut) return false;
+      if (!c || c.signedOut || c.signInNeeded === true || c.available === false) return false;
       const a = c.account;
-      if (a) return !a.signedOut && Boolean(a.available || a.email);
+      if (a) {
+        if (a.signedOut || a.signInNeeded === true || a.available === false) return false;
+        return Boolean(a.available || a.email || c.available || c.email);
+      }
       return Boolean(c.email || c.available);
     });
   }
@@ -2014,6 +2017,7 @@
     threadId,
     persistProviderDefault = true,
     accountId = '',
+    clearAccountPin = false,
     fromPhasePlanModel = false
   } = {}) {
     const rawTidArg = String(threadId || '').trim();
@@ -2112,56 +2116,54 @@
       S.prefs.threadModelConfig = {};
     }
 
-    const cleanAcctId = String(accountId || '').trim();
+    const cleanAcctId = clearAccountPin ? '' : String(accountId || '').trim();
     const prevDraftAcctId =
-      isNewDraft && S.newDraftModelOverride?.provider === cleanProv
+      !clearAccountPin &&
+      isNewDraft &&
+      S.newDraftModelOverride?.provider === cleanProv &&
+      !S.newDraftModelOverride?.autoPrestaged
         ? String(S.newDraftModelOverride.accountId || '').trim()
         : '';
-    const effDraftAcctId = cleanAcctId || prevDraftAcctId;
-    const keepAutoPrestage = Boolean(
-      isNewDraft &&
-        !cleanAcctId &&
-        effDraftAcctId &&
-        S.newDraftModelOverride?.autoPrestaged === true &&
-        S.newDraftModelOverride.provider === cleanProv &&
-        S.newDraftModelOverride.accountId === effDraftAcctId
-    );
+    const effDraftAcctId = clearAccountPin ? '' : cleanAcctId || prevDraftAcctId;
     const preserveDraftOverride = Boolean(
-      isNewDraft && !modelId && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
+      isNewDraft &&
+        !modelId &&
+        S.newDraftModelOverride &&
+        S.newDraftModelOverride.provider === cleanProv &&
+        !S.newDraftModelOverride.autoPrestageOnly &&
+        (!clearAccountPin || Boolean(S.newDraftModelOverride.modelId || S.newDraftModelOverride.customModel))
     );
-    const wasAutoOnly = Boolean(keepAutoPrestage && S.newDraftModelOverride?.autoPrestageOnly === true);
     const persistDefault = Boolean(
       persistProviderDefault !== false &&
         !(
           isNewDraft &&
           (cleanAcctId ||
-            (prevDraftAcctId && !keepAutoPrestage) ||
-            (preserveDraftOverride && !wasAutoOnly))
+            prevDraftAcctId ||
+            preserveDraftOverride)
         )
     );
-    if (isNewDraft && cleanAcctId) {
+    if (isNewDraft && (cleanAcctId || clearAccountPin)) {
       clearStandbyPrestageUndo(cleanProv);
     }
     const shouldWriteDraftOverride = Boolean(
       isNewDraft &&
-        (persistProviderDefault === false || effDraftAcctId || (preserveDraftOverride && !keepAutoPrestage))
+        (persistProviderDefault === false || effDraftAcctId || preserveDraftOverride)
     );
     if (shouldWriteDraftOverride) {
       const effFromPhasePlan = Boolean(
         fromPhasePlanModel || (preserveDraftOverride && S.newDraftModelOverride?.fromPhasePlanModel)
       );
-      // A standby staged to start this chat in its own folder (the owner was told the active account stays) keeps
-      // that promise while the same account stays staged; js/chat.js sends it as expectOwnFolder.
+      const matchedDraftAcct =
+        effDraftAcctId && S.LIVE_PROVIDERS.includes(cleanProv)
+          ? getSignedInProviderAccounts(cleanProv).find((a) => a && a.id === effDraftAcctId) || null
+          : null;
+      // Pinned Gemini and Claude drafts start in their own isolated folder without switching the shared login.
       const keepOwnFolder = Boolean(
         effDraftAcctId &&
-          S.newDraftModelOverride?.ownFolder === true &&
-          S.newDraftModelOverride.provider === cleanProv &&
-          S.newDraftModelOverride.accountId === effDraftAcctId
-      );
-      const effAutoPrestageOnly = Boolean(
-        keepAutoPrestage &&
-          persistProviderDefault !== false &&
-          S.newDraftModelOverride?.autoPrestageOnly === true
+          ((S.newDraftModelOverride?.ownFolder === true &&
+            S.newDraftModelOverride.provider === cleanProv &&
+            S.newDraftModelOverride.accountId === effDraftAcctId) ||
+            canStartOnChosenAccount(cleanProv, matchedDraftAcct, true))
       );
       S.newDraftModelOverride = {
         provider: cleanProv,
@@ -2176,25 +2178,7 @@
         effort: nextEffort,
         ...(effDraftAcctId ? { accountId: effDraftAcctId } : {}),
         ...(keepOwnFolder ? { ownFolder: true } : {}),
-        ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {}),
-        ...(keepAutoPrestage
-          ? {
-              autoPrestaged: true,
-              ...(effAutoPrestageOnly ? { autoPrestageOnly: true } : {}),
-              ...(S.newDraftModelOverride?.autoPrestagedFromId
-                ? { autoPrestagedFromId: S.newDraftModelOverride.autoPrestagedFromId }
-                : {}),
-              ...(S.newDraftModelOverride?.autoPrestagedTriggerWindow
-                ? { autoPrestagedTriggerWindow: S.newDraftModelOverride.autoPrestagedTriggerWindow }
-                : {}),
-              ...(Number.isFinite(Number(S.newDraftModelOverride?.autoPrestagedTriggerPct))
-                ? { autoPrestagedTriggerPct: Number(S.newDraftModelOverride.autoPrestagedTriggerPct) }
-                : {}),
-              ...(Number.isFinite(Number(S.newDraftModelOverride?.autoPrestagedHeadroomPct))
-                ? { autoPrestagedHeadroomPct: Number(S.newDraftModelOverride.autoPrestagedHeadroomPct) }
-                : {})
-            }
-          : {})
+        ...(effFromPhasePlan ? { fromPhasePlanModel: true } : {})
       };
     } else if (isNewDraft) {
       S.newDraftModelOverride = null;
@@ -2470,16 +2454,36 @@
     return acctPools?.[resolveModelSubPoolKey('claude', modelEntry)]?.remainingPct ?? null;
   }
 
+  function resolveDraftPinnedAccountId(provKey) {
+    if (!S.newDraftModelOverride || S.newDraftModelOverride.autoPrestaged) return '';
+    if (S.newDraftModelOverride.provider !== provKey) return '';
+    return String(S.newDraftModelOverride.accountId || '').trim();
+  }
+
+  function resolveBoundRowAccountId(activeRow, provKey) {
+    if (!activeRow?.id) return '';
+    const candidates = [
+      activeRow?.accountMark?.accountId,
+      activeRow?.accountId,
+      S.threadsCache?.[activeRow.id]?.accountMark?.accountId,
+      S.threadsCache?.[activeRow.id]?.accountId
+    ];
+    for (const raw of candidates) {
+      const id = String(raw || '').trim();
+      if (id && (!provKey || id.startsWith(`${provKey}:`))) return id;
+    }
+    if (S.prefs?.threadModelConfig?.[activeRow.id]?.provider === provKey) {
+      return String(S.prefs.threadModelConfig[activeRow.id].accountId || '').trim();
+    }
+    return '';
+  }
+
   function resolvePickerSelectedAccount(provKey, isNewDraft, activeRow) {
     const accts = getSignedInProviderAccounts(provKey);
     if (!accts.length) return null;
     const stagedId = isNewDraft
-      ? S.newDraftModelOverride?.provider === provKey
-        ? String(S.newDraftModelOverride.accountId || '').trim()
-        : ''
-      : activeRow?.id && S.prefs?.threadModelConfig?.[activeRow.id]?.provider === provKey
-        ? String(S.prefs.threadModelConfig[activeRow.id].accountId || '').trim()
-        : '';
+      ? resolveDraftPinnedAccountId(provKey)
+      : resolveBoundRowAccountId(activeRow, provKey);
     if (stagedId) {
       const hit = accts.find((a) => a.id === stagedId);
       if (hit) return hit;
@@ -2493,60 +2497,47 @@
     { id: 'codex', label: 'ChatGPT' }
   ];
 
-  function getSignedInCodexPreviewAccounts() {
-    const rawProv = /*parity:provider_account_vault*/ S.appState?.providers?.codex;
+  function getSignedInCodexPreviewAccounts(opts = {}) {
+    const ctx = getContextualProviders({ surface: opts.surface || 'composer', deviceId: opts.deviceId || '' });
+    const rawProv = /*parity:provider_account_vault*/ ctx.providers?.codex;
     if (!rawProv || typeof rawProv !== 'object') return [];
-    const rawList = Array.isArray(rawProv.accounts) && rawProv.accounts.length ? rawProv.accounts : [rawProv];
+    const hasExplicitAccounts = Array.isArray(rawProv.accounts);
+    const rawList = hasExplicitAccounts ? rawProv.accounts : [rawProv];
     const signedIn = rawList.filter(isAccountEntrySignedIn);
     if (!signedIn.length) return [];
-    const orderMap = getOrderedAccountSortMap();
-    const explicitActiveIdx = signedIn.findIndex((a) => a.active === true);
-    const fallbackActiveIdx = explicitActiveIdx >= 0 ? explicitActiveIdx : signedIn.findIndex((a) => a.active !== false);
-    const effectiveActiveIdx = fallbackActiveIdx;
-    const nowMs = Date.now();
+    const orderMap = getOrderedAccountSortMap(ctx.accountOrder);
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
     return signedIn
       .map((a, idx) => {
-        const email = String(a.email || a.account?.email || '').trim();
-        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const nickname = String(a.nickname || a.account?.nickname || '').trim();
-        const workspaceName = String(a.workspaceName || a.account?.workspaceName || '').trim();
-        const isActive = idx === effectiveActiveIdx;
-        const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
-        const plan = String(a.plan || a.account?.plan || 'ChatGPT').trim();
-        const limits =
-          Array.isArray(a?.usage?.allLimits) && a.usage.allLimits.length
-            ? a.usage.allLimits
-            : Array.isArray(a?.usage?.limits)
-              ? a.usage.limits
-              : [];
-        let remainingPct = null;
-        for (const b of limits) {
-          if (!b || typeof b !== 'object' || b.known === false) continue;
-          const resetRaw = Number(b.reset || 0);
-          const resetAtSec = Number(b.resetAt || 0);
-          const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
-          const expired = Boolean(b.expired || b.windowExpired || (resetMs > 0 && resetMs <= nowMs));
-          if (expired) {
-            remainingPct = 100;
-            break;
-          }
-          const rawPct = b.pct !== undefined ? b.pct : b.usedPercent;
-          if (typeof rawPct === 'number' && Number.isFinite(rawPct)) {
-            remainingPct = Math.max(0, Math.min(100, Math.round(100 - rawPct)));
-            break;
-          }
-        }
-        const id = String(a.id || `codex:${email || (isActive ? 'default' : `acct-${idx}`)}`);
+        const inspected = inspectAccountUsageCard(a, 'codex', {
+          nowMs,
+          sameProvCards: signedIn,
+          isArraySource: hasExplicitAccounts,
+          snapshotStale: ctx.snapshotStale,
+          snapshotAt: ctx.snapshotAt || 0
+        });
+        const corePool = inspected.pools[0] || null;
+        const remainingPct =
+          !inspected.accountUsageStale && corePool && corePool.remainingPct !== null
+            ? corePool.remainingPct
+            : null;
         return {
-          id,
+          id: inspected.id,
           provider: 'codex',
-          email,
-          displayName,
-          workspaceName,
-          plan,
-          active: isActive,
+          email: inspected.email,
+          displayName: inspected.identityShort || (inspected.isDefault ? 'Default' : 'Account'),
+          workspaceName: inspected.workspaceName,
+          opaqueSuffix: inspected.opaqueSuffix,
+          plan: inspected.plan || 'ChatGPT',
+          active: inspected.isDefault,
+          eligible: inspected.eligible,
+          ineligibleReason: inspected.ineligibleReason,
+          runningCount: inspected.runningCount,
+          usageStale: inspected.accountUsageStale,
+          unprobed: Boolean(corePool ? corePool.unknown : true),
           remainingPct,
           sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
+          raw: a,
           _origIdx: idx
         };
       })
@@ -2558,13 +2549,15 @@
       .map(({ _origIdx, ...rest }) => rest);
   }
 
-  // The Codex account a new Codex session starts on: the one picked on this draft's pills while it is still signed
-  // in, else the active one (a message that names no account starts on the PC's active Codex account). A session
-  // keeps the account it started on, so the pick is made once, before the first message.
-  // { account, picked }: `picked` is true only for an account the owner picked that is still there.
+  // The Codex account a new Codex session starts on: the one explicitly pinned on this draft's pills while it is still
+  // signed in, else none (omitted so host routing chooses from eligible accounts).
+  // { account, picked }: `picked` is true only for an account the owner explicitly pinned that is still there.
   function resolveCodexDraftAccount(accts = getSignedInCodexPreviewAccounts(), ov = S.newDraftModelOverride) {
     if (!Array.isArray(accts) || !accts.length) return { account: null, picked: false };
-    const stagedId = ov && /*parity:start_on_chosen_account*/ ov.provider === 'codex' ? String(ov.accountId || '').trim() : '';
+    const stagedId =
+      ov && !ov.autoPrestaged && /*parity:start_on_chosen_account*/ ov.provider === 'codex'
+        ? String(ov.accountId || '').trim()
+        : '';
     const staged = stagedId ? accts.find((a) => a.id === stagedId) || null : null;
     if (staged) return { account: staged, picked: true };
     return { account: accts.find((a) => a.active) || accts[0], picked: false };
@@ -2579,11 +2572,22 @@
       /*parity:start_on_chosen_account*/ S.newSessionProviderOfMode(S.prefs?.composerMode) === 'codex'
     );
   }
-  // The account id a new Codex session's message names: the picked one, or none (the PC's active account).
-  // `ov`: the draft's saved pick as the send holds it (the live one is cleared while a message is on its way).
+  // The account id a new Codex session's message names: any explicit pin while that configured account still exists in
+  // providers.codex.accounts (even if it transitioned to signedOut/unavailable, so the host fails closed rather than
+  // silently switching accounts), or none when unpinned or when the account was completely removed from THEO.
   S.codexDraftAccountId = (ov = S.newDraftModelOverride) => {
-    const res = resolveCodexDraftAccount(getSignedInCodexPreviewAccounts(), ov);
-    return res.picked && res.account ? res.account.id : '';
+    const pinnedId =
+      ov && !ov.autoPrestaged && /*parity:start_on_chosen_account*/ ov.provider === 'codex'
+        ? String(ov.accountId || '').trim()
+        : '';
+    if (!pinnedId) return '';
+    const ctx = getContextualProviders({ surface: 'composer' });
+    const rawList = ctx.providers?.codex?.accounts;
+    if (Array.isArray(rawList) && rawList.length > 0) {
+      const stillConfigured = rawList.some((a) => a && String(a.id || '').trim() === pinnedId);
+      if (!stillConfigured) return '';
+    }
+    return pinnedId;
   };
 
   function setPickerHtml(el, html) {
@@ -2671,7 +2675,11 @@
           ((/*parity:account_switch_busy_guard*/ acct.provider === 'claude' && hostBusy.claudeSwitchBlocked) ||
             (/*parity:account_switch_busy_guard*/ acct.provider === 'antigravity' && hostBusy.antigravitySwitchDeferred))
       );
-      const isUnprobedStandby = Boolean(!acct.active && (acct.unprobed || !failover.known));
+      const isStaleAcct = Boolean(acct.usageStale);
+      const isIneligibleAcct = acct.eligible === false;
+      const isUnprobedStandby = Boolean(!isStaleAcct && !acct.active && (acct.unprobed || (!failover.known && pct === null)));
+      const isUnknownReading = Boolean(!isStaleAcct && (acct.unprobed || (!failover.known && pct === null)));
+      const needsProbeBtn = Boolean(isStaleAcct || isUnprobedStandby || (!acct.active && isUnknownReading));
       const rawLimits = Array.isArray(acct?.limits)
         ? acct.limits
         : Array.isArray(acct?.usage?.allLimits) && acct.usage.allLimits.length
@@ -2685,10 +2693,7 @@
         const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
         if (b.pool === '3p' || /^3p-/i.test(String(b.key || b.bucketId || '')) || S.isThirdPartyQuotaBar?.(b)) continue;
         if (/\b(fable|argon)\b|extra\s+usage/i.test(kl)) continue;
-        const resetRaw = Number(b.reset || 0);
-        const resetAtSec = Number(b.resetAt || 0);
-        const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
-        const expired = Boolean(b.expired || b.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+        const { resetMs, expired } = resolveQuotaBarReset(b, nowMs);
         if (expired || !(resetMs > nowMs + 90 * 60 * 1000)) continue;
         const rawPct = b.pct !== undefined ? b.pct : b.usedPercent;
         if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) continue;
@@ -2697,50 +2702,67 @@
           break;
         }
       }
+      const effPct = isStaleAcct ? null : pct;
       const resetInMs = Number(primaryPool?.resetInMs || 0);
       const resetMins =
         !failover.overFailoverThreshold &&
-        !isUnprobedStandby &&
-        pct !== null &&
-        pct <= 25 &&
+        !isUnknownReading &&
+        !isStaleAcct &&
+        effPct !== null &&
+        effPct <= 25 &&
         resetInMs > 0 &&
         resetInMs <= 90 * 60 * 1000 &&
         !hasLowLongerBar
           ? Math.max(1, Math.round(resetInMs / 60000))
           : 0;
-      const statusSuffix = failover.overFailoverThreshold
-        ? ' Limit'
-        : isUnprobedStandby
-          ? ' Unprobed'
-          : pct !== null
-            ? ` ${pct}%${resetMins > 0 ? ` · ${resetMins}m` : ''}`
-            : '';
-      const pillText = `${acct.displayName} · ${provShort}${statusSuffix}`;
+      const runBadge = acct.runningCount > 0 ? ` · Running ${acct.runningCount}` : '';
+      const defBadge = acct.active ? ' · Default' : '';
+      const statusSuffix = isIneligibleAcct
+        ? ' · Ineligible'
+        : isStaleAcct
+          ? ' · Stale'
+          : failover.overFailoverThreshold
+            ? ' Limit'
+            : isUnprobedStandby
+              ? ' Unprobed'
+              : isUnknownReading
+                ? ' Unknown'
+                : effPct !== null
+                  ? ` ${effPct}%${resetMins > 0 ? ` · ${resetMins}m` : ''}`
+                  : '';
+      const pillText = `${acct.displayName} · ${provShort}${defBadge}${runBadge}${statusSuffix}`;
       const toneCls =
-        failover.overFailoverThreshold || (pct !== null && pct <= 10)
+        isIneligibleAcct || failover.overFailoverThreshold || (effPct !== null && effPct <= 10)
           ? ' is-crit'
-          : (pct !== null && pct <= 25) || isBusy
+          : isStaleAcct || (effPct !== null && effPct <= 25) || isBusy
             ? ' is-low'
             : '';
-      const tipText = failover.overFailoverThreshold
-        ? `${acct.displayName} (${provFull}): at failover limit`
-        : isUnprobedStandby
-          ? `${acct.displayName} (${provFull}): standby quota unprobed`
-          : isBusy
-            ? `${acct.displayName} (${provFull}): busy chat running on host`
-            : ownFolder
-              ? `Start this chat on ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}); the active account stays as it is`
-              : `Switch to ${acct.displayName} (${provFull}${pct !== null ? `, ${pct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
-      return { pct, provShort, isBusy, isUnprobedStandby, resetMins, pillText, toneCls, tipText };
+      const tipText = isIneligibleAcct
+        ? `${acct.displayName} (${provFull}): ineligible for this request`
+        : failover.overFailoverThreshold && !isStaleAcct
+          ? `${acct.displayName} (${provFull}): at usage limit`
+          : isStaleAcct
+            ? `${acct.displayName} (${provFull}): quota reading is stale (>5m); refresh or pin explicitly`
+            : isUnprobedStandby || isUnknownReading
+              ? `${acct.displayName} (${provFull}): quota unknown; probe or pin explicitly`
+              : isBusy
+                ? `${acct.displayName} (${provFull}): busy chat running on host`
+                : ownFolder
+                  ? `Pin this chat to ${acct.displayName} (${provFull}${effPct !== null ? `, ${effPct}% free` : ''}); default login stays unchanged`
+                  : `${acct.displayName} (${provFull}${effPct !== null ? `, ${effPct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
+      return { pct: effPct, provShort, isBusy, isUnprobedStandby, needsProbeBtn, resetMins, pillText, toneCls, tipText };
     };
 
-    const renderAccountPillHtml = (acct, selectedId) => {
+    const renderAccountPillHtml = (acct, selectedId, readonly = false) => {
       const meta = resolveAccountPillMeta(acct);
       const isSel = Boolean(selectedId && acct.id === selectedId);
+      if (readonly) {
+        return `<span class="vs-model-acct-pill is-readonly${isSel ? ' active' : ''}${meta.toneCls}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></span>`;
+      }
       const pillBtnHtml = `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></button>`;
-      if (!meta.isUnprobedStandby) return pillBtnHtml;
+      if (!meta.needsProbeBtn) return pillBtnHtml;
       const probing = isAccountQuotaProbing(acct.id);
-      return `<span class="vs-model-acct-pill-wrap">${pillBtnHtml}<button type="button" class="vs-model-acct-probe-btn" data-probe-standby-account="${S.esc(acct.id)}" data-probe-acct-prov="${acct.provider}"${probing ? ' disabled aria-busy="true"' : ''} data-micro-tip="Probe standby account quota now" aria-label="${S.esc(`Probe ${acct.displayName} quota now`)}">${probing ? 'Probing...' : 'Probe now'}</button></span>`;
+      return `<span class="vs-model-acct-pill-wrap">${pillBtnHtml}<button type="button" class="vs-model-acct-probe-btn" data-probe-standby-account="${S.esc(acct.id)}" data-probe-acct-prov="${acct.provider}"${probing ? ' disabled aria-busy="true"' : ''} data-micro-tip="Probe account quota now" aria-label="${S.esc(`Probe ${acct.displayName} quota now`)}">${probing ? 'Probing...' : 'Probe now'}</button></span>`;
     };
 
     if (isDraftMode) {
@@ -2757,32 +2779,37 @@
           );
           return;
         }
-        // A Codex draft (one a session can start from): each pill picks the account this session starts on, with no
-        // switch of the active account. The ChatGPT tab looked at from another provider's draft, where no Codex
-        // session can start, only shows the accounts.
-        // (Home's box showing a kept Codex draft only shows them too: the pick is made in the draft's own view.)
         const canPick = isCodexDraftView(cleanProv);
-        const chosen = canPick ? resolveCodexDraftAccount(codexAccts).account : null;
+        const pinnedCodexId = canPick ? S.codexDraftAccountId() : '';
+        const autoCodexBtn =
+          canPick && pinnedCodexId
+            ? `<button type="button" class="vs-model-acct-reset-btn" data-picker-clear-account="codex" data-micro-tip="Clear account pin and restore automatic selection">Auto</button>`
+            : '';
         const pillsHtml = codexAccts
           .map((acct) => {
             const labelParts = [acct.displayName];
-            if (acct.workspaceName) labelParts.push(acct.workspaceName);
-            if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
+            if (acct.active) labelParts.push('Default');
+            if (acct.runningCount > 0) labelParts.push(`Running ${acct.runningCount}`);
+            if (acct.eligible === false) labelParts.push('Ineligible');
+            else if (acct.usageStale) labelParts.push('Stale');
+            else if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
+            else labelParts.push('Unknown');
             const pillText = labelParts.join(' · ');
-            const about = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''})`;
+            const about = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : acct.usageStale ? ', stale' : ''})`;
             const glyph = `<span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span>`;
             if (!canPick) {
-              const tip = `${about} · ${acct.active ? 'new Codex sessions start on this account' : 'a standby Codex account'}`;
+              const tip = `${about} · ${acct.active ? 'default Codex login' : 'connected Codex account'}`;
               return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}">${glyph}</span>`;
             }
-            const isSel = Boolean(chosen && chosen.id === acct.id);
-            const tip = isSel
-              ? `This session starts on ${about}`
-              : `Start this session on ${about}${acct.active ? '' : '; the active Codex account stays as it is'}`;
+            const isExplicitSel = Boolean(pinnedCodexId && pinnedCodexId === acct.id);
+            const isSel = pinnedCodexId ? isExplicitSel : Boolean(acct.active);
+            const tip = isExplicitSel
+              ? `Pinned to ${about} (click again for Auto)`
+              : `Pin this session to ${about}; the active account stays as it is`;
             return `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}" data-picker-select-codex-account="${S.esc(acct.id)}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(tip)}">${glyph}</button>`;
           })
           .join('');
-        setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="${canPick ? 'Codex account for this session' : 'Signed-in ChatGPT accounts'}">${pillsHtml}</div>`);
+        setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="${canPick ? 'Codex account for this session' : 'Signed-in ChatGPT accounts'}">${autoCodexBtn}${pillsHtml}</div>`);
         return;
       }
 
@@ -2796,11 +2823,11 @@
         );
         return;
       }
-      const selectedAcct = resolvePickerSelectedAccount(cleanProv, true, null);
-      const selectedId = selectedAcct?.id || '';
-      const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
+      const pinnedId = resolveDraftPinnedAccountId(cleanProv);
+      const autoBtnHtml = `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${cleanProv}" aria-pressed="${!pinnedId ? 'true' : 'false'}" data-micro-tip="Automatic account selection (omits accountId so host routes by remaining quota)">Auto</button>`;
+      const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, pinnedId)).join('');
       acctEl.hidden = false;
-      setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
+      setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${autoBtnHtml}${pillsHtml}</div>`);
       return;
     }
 
@@ -2847,7 +2874,7 @@
     const parts = [];
     if (sameProvAccts.length > 1) {
       const selectedId = curAcct?.id || '';
-      const pillsHtml = sameProvAccts.map((acct) => renderAccountPillHtml(acct, selectedId)).join('');
+      const pillsHtml = sameProvAccts.map((acct) => renderAccountPillHtml(acct, selectedId, true)).join('');
       parts.push(`<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${pillsHtml}</div>`);
     }
     if (curAcct) {
@@ -3477,21 +3504,22 @@
       }
       const acctAfter = getSignedInProviderAccounts(cleanProv).find((a) => a.id === acctId) || null;
       const failoverAfter = acctAfter ? inspectAccountFailoverLimits(acctAfter) : null;
+      const poolsAfter = acctAfter ? extractAccountPoolSnapshot(acctAfter) : null;
+      const remPct = poolsAfter
+        ? /*parity:model_recommendation*/ cleanProv === 'claude'
+          ? poolsAfter.claudeOpus?.remainingPct ?? poolsAfter.claudeSonnet?.remainingPct ?? null
+          : poolsAfter.carbonHydrogen?.remainingPct ??
+            poolsAfter.argon?.remainingPct ??
+            poolsAfter.thirdParty?.remainingPct ??
+            null
+        : null;
       if (!res?.ok) {
         S.showToast?.(
           res?.mode === 'no_live_link'
             ? 'Connect a live host to probe standby account quota'
             : res?.error || `Could not probe ${acctLabel} quota`
         );
-      } else if (acctAfter && !acctAfter.unprobed && failoverAfter?.known) {
-        const poolsAfter = extractAccountPoolSnapshot(acctAfter);
-        const remPct =
-          /*parity:model_recommendation*/ cleanProv === 'claude'
-            ? poolsAfter.claudeOpus?.remainingPct ?? poolsAfter.claudeSonnet?.remainingPct ?? null
-            : poolsAfter.carbonHydrogen?.remainingPct ??
-              poolsAfter.argon?.remainingPct ??
-              poolsAfter.thirdParty?.remainingPct ??
-              null;
+      } else if (acctAfter && !acctAfter.unprobed && !acctAfter.usageStale && (failoverAfter?.known || remPct !== null)) {
         S.showToast?.(
           `Probed ${acctAfter.displayName}: ${remPct !== null ? `${remPct}% remaining` : 'quota updated'}`
         );
@@ -3606,7 +3634,27 @@
       void S.setComposerCodexAccess?.(level);
       return true;
     }
-    // A Codex account pill on a Codex draft: this session starts on that account (the active one is not switched).
+    const clearAcctBtn = e?.target?.closest?.('[data-picker-clear-account]');
+    if (clearAcctBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      if (!isDraftOrHomeComposer()) return true;
+      const targetProv = S.sessionProviderOf(clearAcctBtn.dataset.pickerClearAccount || S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity');
+      if (targetProv === S.REFUSED_PROVIDER) return true;
+      setSessionModelConfig({ provider: targetProv, persistProviderDefault: false, clearAccountPin: true });
+      if (modPop) {
+        modPop.hidden = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+        positionModelPickerPopover(S.$('composer-model-btn'));
+      }
+      S.syncComposerRecommendationUi?.();
+      S.showToast?.('Automatic account selection enabled (accountId omitted)');
+      return true;
+    }
+    // A Codex account pill on a Codex draft: pins this session to that exact account with no login switch.
     const codexAcctBtn = e?.target?.closest?.('[data-picker-select-codex-account]');
     if (codexAcctBtn) {
       if (S.isPinLocked?.()) return true;
@@ -3617,16 +3665,29 @@
       const acct = getSignedInCodexPreviewAccounts().find((a) => a.id === String(codexAcctBtn.dataset.pickerSelectCodexAccount || '').trim());
       // Only on a Codex draft: a session that has started keeps its account.
       if (!acct || !isCodexDraftView()) return true;
-      setSessionModelConfig({ provider: 'codex', persistProviderDefault: false, accountId: acct.id });
+      if (acct.eligible === false) {
+        S.showToast?.(`Cannot start on ${acct.displayName}: ${acct.ineligibleReason || 'account is ineligible'}`);
+        return true;
+      }
+      if (!acct.usageStale && acct.remainingPct === 0) {
+        S.showToast?.(`Cannot start on ${acct.displayName}: applicable quota is exhausted`);
+        return true;
+      }
+      const alreadyPinned = resolveDraftPinnedAccountId('codex') === acct.id;
+      if (alreadyPinned) {
+        setSessionModelConfig({ provider: 'codex', persistProviderDefault: false, clearAccountPin: true });
+      } else {
+        setSessionModelConfig({ provider: 'codex', persistProviderDefault: false, accountId: acct.id });
+      }
       if (modPop) {
         modPop.hidden = false;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
         positionModelPickerPopover(S.$('composer-model-btn'));
       }
       S.showToast?.(
-        acct.active
-          ? `This session starts on ${acct.displayName} (Codex)`
-          : `This session starts on ${acct.displayName} (Codex); the active account stays as it is`
+        alreadyPinned
+          ? 'Unpinned Codex account; automatic quota selection enabled'
+          : `This session starts on ${acct.displayName} (Codex); the active account stays as it is.`
       );
       return true;
     }
@@ -3645,54 +3706,52 @@
       const activeRow = !isNewDraft
         ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
         : null;
-      if (!isNewDraft && activeRow && activeRow.provider !== prov) return true;
-      const ownFolder = canStartOnChosenAccount(prov, acct, isNewDraft);
-      if (!acct.active) {
-        const failover = inspectAccountFailoverLimits(acct);
-        const liveBusy = inspectHostBusySessions();
-        if (failover.overFailoverThreshold) {
-          S.showToast?.(
-            ownFolder
-              ? `Cannot start on ${acct.displayName}: it is at its usage limit`
-              : 'Cannot switch: standby account is at failover limit'
-          );
-          return true;
+      if (!isNewDraft) {
+        if (activeRow && activeRow.provider !== prov) return true;
+        const boundId = resolveBoundRowAccountId(activeRow, prov);
+        if (boundId ? boundId !== acct.id : !acct.active) {
+          S.showToast?.('Existing chats stay pinned to their account; open + New Session for another account');
         }
-        if (acct.unprobed || !failover.known) {
-          S.showToast?.(
-            ownFolder
-              ? `Cannot start on ${acct.displayName}: its quota is unprobed (tap Probe now first)`
-              : 'Cannot switch: standby quota unprobed (tap Probe now first)'
-          );
-          return true;
-        }
-        if (
-          !ownFolder &&
-          ((/*parity:account_switch_busy_guard*/ prov === 'claude' && liveBusy.claudeSwitchBlocked) ||
-            (/*parity:account_switch_busy_guard*/ prov === 'antigravity' && liveBusy.antigravitySwitchDeferred))
-        ) {
-          S.showToast?.('Cannot switch standby account while another chat is running');
-          return true;
-        }
-        if (!ownFolder) applyAccountSwitchOptimistically(prov, acct.id, liveBusy.deviceId);
+        return true;
       }
-      if (isNewDraft) {
-        pickerPreviewProvider = '';
-        S.activeOpusRouteWorkload = '';
-        if (S.prefs) S.prefs.lastNewSessionProvider = prov;
-        if (!(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode())) {
-          S.enterNewSessionMode?.(prov, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
-        } else if (S.prefs) {
-          S.prefs.composerMode = S.newSessionModeOf(prov) || 'new-antigravity';
-          S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
-          S.updateComposerModePills?.();
+      const alreadyPinned = resolveDraftPinnedAccountId(prov) === acct.id;
+      if (alreadyPinned) {
+        setSessionModelConfig({ provider: prov, persistProviderDefault: false, clearAccountPin: true });
+        if (modPop) {
+          modPop.hidden = false;
+          S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+          positionModelPickerPopover(S.$('composer-model-btn'));
         }
+        S.syncComposerRecommendationUi?.();
+        S.showToast?.('Unpinned account; automatic quota selection enabled');
+        return true;
+      }
+      if (acct.eligible === false) {
+        S.showToast?.(`Cannot start on ${acct.displayName}: ${acct.ineligibleReason || 'account is ineligible'}`);
+        return true;
+      }
+      const failover = inspectAccountFailoverLimits(acct);
+      if (!acct.usageStale && !acct.unprobed && failover.known && failover.overFailoverThreshold) {
+        S.showToast?.(`Cannot start on ${acct.displayName}: it is at its usage limit`);
+        return true;
+      }
+      const ownFolder = canStartOnChosenAccount(prov, acct, true);
+      if (!ownFolder) {
+        S.showToast?.(`Cannot start on ${acct.displayName} in an isolated folder on this PC`);
+        return true;
+      }
+      pickerPreviewProvider = '';
+      S.activeOpusRouteWorkload = '';
+      if (S.prefs) S.prefs.lastNewSessionProvider = prov;
+      if (!(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode())) {
+        S.enterNewSessionMode?.(prov, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
+      } else if (S.prefs) {
+        S.prefs.composerMode = S.newSessionModeOf(prov) || 'new-antigravity';
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.updateComposerModePills?.();
       }
       setSessionModelConfig({ provider: prov, persistProviderDefault: false, accountId: acct.id });
-      if (isNewDraft && acct.active) {
-        setStandbyPrestageUndoEntry(prov, { activeAccountId: acct.id, targetAccountId: '', at: Date.now() });
-      }
-      markDraftOwnFolder(ownFolder, acct.id);
+      markDraftOwnFolder(true, acct.id);
       if (modPop) {
         modPop.hidden = false;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
@@ -3700,9 +3759,7 @@
       }
       S.syncComposerRecommendationUi?.();
       S.showToast?.(
-        ownFolder
-          ? `This chat starts on ${acct.displayName} (Claude Code); the active account stays as it is`
-          : `Switched to ${acct.displayName} (${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : prov === 'codex' ? 'Codex' : 'Antigravity'})`
+        `Pinned this chat to ${acct.displayName} (${providerLabel(prov)}); default login unchanged`
       );
       return true;
     }
@@ -3821,13 +3878,273 @@
     }
   ];
 
-  function getOrderedAccountSortMap() {
+  const USAGE_FRESHNESS_MAX_AGE_MS = 5 * 60_000;
+  const USAGE_CLOCK_SKEW_TOLERANCE_MS = 60_000;
+
+  function pickPositiveTimestamp(...vals) {
+    for (const v of vals) {
+      if (v === null || v === undefined || v === '') continue;
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return 0;
+  }
+
+  function isTimestampStale(at, nowMs = Date.now()) {
+    const n = Number(at);
+    if (!Number.isFinite(n) || n <= 0) return true;
+    if (n > nowMs + USAGE_CLOCK_SKEW_TOLERANCE_MS) return true;
+    return nowMs - n > USAGE_FRESHNESS_MAX_AGE_MS;
+  }
+
+  function resolveQuotaBarReset(bar, nowMs = Date.now()) {
+    if (!bar || typeof bar !== 'object') return { resetMs: 0, expired: false };
+    let resetMs = 0;
+    const parseResetField = (val, isSecondsHint = false) => {
+      if (val === null || val === undefined || val === '') return 0;
+      if (typeof val === 'number') {
+        if (!Number.isFinite(val) || val <= 0) return 0;
+        return isSecondsHint || val < 1e11 ? val * 1000 : val;
+      }
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (!trimmed) return 0;
+        if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+          const num = Number(trimmed);
+          if (!Number.isFinite(num) || num <= 0) return 0;
+          return isSecondsHint || num < 1e11 ? num * 1000 : num;
+        }
+        const parsed = Date.parse(trimmed);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      }
+      return 0;
+    };
+    resetMs =
+      parseResetField(bar.reset, false) ||
+      parseResetField(bar.resetAtMs, false) ||
+      parseResetField(bar.resetAt, true) ||
+      parseResetField(bar.resetTime, false) ||
+      0;
+    const expired = Boolean(bar.expired || bar.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+    return { resetMs, expired };
+  }
+
+  function pickSpecificDeviceId(val) {
+    const s = String(val || '').trim();
+    return s && s !== 'all' && s !== 'auto' ? s : '';
+  }
+
+  function isDeviceKnownOffline(devId) {
+    if (!devId) return false;
+    const mapEntry = S.fleetDevicesMap?.get?.(devId);
+    if (mapEntry && mapEntry.online === false) return true;
+    const stateDevs = Array.isArray(S.appState?.devices) ? S.appState.devices : [];
+    const found = stateDevs.find((d) => d && d.id === devId);
+    return Boolean(found && found.online === false);
+  }
+
+  function filterProvidersForDevice(rawProviders, targetDeviceId, { requireRowDeviceMatch = false } = {}) {
+    if (!rawProviders || typeof rawProviders !== 'object') return {};
+    if (!targetDeviceId) return rawProviders;
+    const out = {};
+    for (const pk of ACCOUNT_PROVIDERS) {
+      const provObj = rawProviders[pk];
+      if (!provObj || typeof provObj !== 'object') continue;
+      if (provObj.deviceId && provObj.deviceId !== targetDeviceId) continue;
+      if (Array.isArray(provObj.accounts)) {
+        const filtered = provObj.accounts.filter((a) => {
+          if (!a || typeof a !== 'object') return false;
+          if (a.deviceId) return a.deviceId === targetDeviceId;
+          return !requireRowDeviceMatch;
+        });
+        if (!filtered.length && requireRowDeviceMatch) continue;
+        out[pk] = { ...provObj, accounts: filtered };
+      } else if (!requireRowDeviceMatch || provObj.deviceId === targetDeviceId) {
+        out[pk] = provObj;
+      }
+    }
+    return out;
+  }
+
+  function countExplicitProviderAccounts(provs) {
+    if (!provs || typeof provs !== 'object') return 0;
+    let total = 0;
+    for (const pk of ACCOUNT_PROVIDERS) {
+      const p = provs[pk];
+      if (Array.isArray(p?.accounts)) total += p.accounts.length;
+    }
+    return total;
+  }
+
+  function buildUnifiedHostSnapshotMap() {
+    const unified = new Map();
+    const stateObj = S.appState?.hostSnapshotsByDevice;
+    if (stateObj && typeof stateObj === 'object') {
+      if (typeof stateObj.entries === 'function') {
+        for (const [k, v] of stateObj.entries()) {
+          if (k && v && typeof v === 'object') unified.set(String(k), v);
+        }
+      } else {
+        for (const [k, v] of Object.entries(stateObj)) {
+          if (k && v && typeof v === 'object') unified.set(String(k), v);
+        }
+      }
+    }
+    const liveMap = S.hostSnapshotsByDevice;
+    if (liveMap && typeof liveMap.entries === 'function') {
+      for (const [k, v] of liveMap.entries()) {
+        if (k && v && typeof v === 'object') unified.set(String(k), v);
+      }
+    }
+    return unified;
+  }
+
+  function hasFreshExplicitAccountTimestampInProviders(provs, nowMs) {
+    if (!provs || typeof provs !== 'object') return false;
+    for (const pk of ACCOUNT_PROVIDERS) {
+      const p = provs[pk];
+      if (!p || typeof p !== 'object') continue;
+      const list = Array.isArray(p.accounts) && p.accounts.length ? p.accounts : [p];
+      for (const a of list) {
+        if (!isAccountEntrySignedIn(a) || a?.usageStale === true) continue;
+        const at = pickPositiveTimestamp(a?.usage?.at, a?.quotaUpdatedAt);
+        if (at > 0 && !isTimestampStale(at, nowMs)) return true;
+      }
+    }
+    return false;
+  }
+
+  function evaluateHostSnapshotStale(snap, devId, rawProvs, nowMs) {
+    if (snap?.snapshotStale === true || snap?.online === false || (devId && isDeviceKnownOffline(devId))) {
+      return true;
+    }
+    const snapAt = pickPositiveTimestamp(snap?.generatedAt, snap?.updatedAt);
+    if (snapAt > 0 && isTimestampStale(snapAt, nowMs)) {
+      return !hasFreshExplicitAccountTimestampInProviders(rawProvs, nowMs);
+    }
+    return false;
+  }
+
+  function getContextualProviders(opts = {}) {
+    const surface = opts.surface === 'composer' ? 'composer' : 'accounts';
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+    const snaps = buildUnifiedHostSnapshotMap();
+    const hasSnapMap = snaps.size > 0;
+    const filterDev = pickSpecificDeviceId(S.prefs?.selectedDeviceFilter);
+    const compDev = pickSpecificDeviceId(S.prefs?.composerTargetDevice);
+    const explicitDev = pickSpecificDeviceId(opts.deviceId);
+    const targetDev =
+      explicitDev ||
+      (surface === 'composer'
+        ? compDev || filterDev
+        : filterDev || (hasSnapMap && compDev && snaps.get(compDev)?.providers ? compDev : ''));
+
+    if (targetDev) {
+      if (hasSnapMap && snaps.has(targetDev)) {
+        const snap = snaps.get(targetDev);
+        const rawProvs =
+          snap?.providers ||
+          (S.appState?.device?.id === targetDev ? S.appState.providers : null);
+        const snapAt = pickPositiveTimestamp(snap?.generatedAt, snap?.updatedAt);
+        const snapshotStale = evaluateHostSnapshotStale(snap, targetDev, rawProvs, nowMs);
+        return {
+          deviceId: targetDev,
+          providers: filterProvidersForDevice(rawProvs, targetDev),
+          accountOrder: Array.isArray(snap?.accountOrder) ? snap.accountOrder : [],
+          snapshotAt: snapAt,
+          snapshotStale
+        };
+      }
+      if (S.appState?.providersByDevice && typeof S.appState.providersByDevice === 'object') {
+        const byDev = S.appState.providersByDevice[targetDev];
+        if (byDev && typeof byDev === 'object') {
+          const snapAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
+          return {
+            deviceId: targetDev,
+            providers: filterProvidersForDevice(byDev, targetDev),
+            accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
+            snapshotAt: snapAt,
+            snapshotStale: evaluateHostSnapshotStale(S.appState, targetDev, byDev, nowMs)
+          };
+        }
+      }
+      const stateDevId = String(S.appState?.device?.id || S.appState?.hostId || '').trim();
+      if (stateDevId && stateDevId !== targetDev) {
+        return {
+          deviceId: targetDev,
+          providers: filterProvidersForDevice(S.appState?.providers, targetDev, { requireRowDeviceMatch: true }),
+          accountOrder: [],
+          snapshotAt: 0,
+          snapshotStale: isDeviceKnownOffline(targetDev)
+        };
+      }
+      const snapAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
+      return {
+        deviceId: targetDev,
+        providers: filterProvidersForDevice(S.appState?.providers, targetDev),
+        accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
+        snapshotAt: snapAt,
+        snapshotStale: evaluateHostSnapshotStale(S.appState, targetDev, S.appState?.providers, nowMs)
+      };
+    }
+
+    if (hasSnapMap) {
+      const stateOwnId = String(S.appState?.device?.id || S.appState?.hostId || '').trim();
+      const entries = Array.from(snaps.entries()).sort((a, b) => {
+        const aOnline = a[1]?.online === false || isDeviceKnownOffline(a[0]) ? 0 : 1;
+        const bOnline = b[1]?.online === false || isDeviceKnownOffline(b[0]) ? 0 : 1;
+        if (aOnline !== bOnline) return bOnline - aOnline;
+        const aHasProvs = a[1]?.providers ? 1 : 0;
+        const bHasProvs = b[1]?.providers ? 1 : 0;
+        if (aHasProvs !== bHasProvs) return bHasProvs - aHasProvs;
+        const aLocal = S.localWsDevice?.id && a[0] === S.localWsDevice.id ? 1 : 0;
+        const bLocal = S.localWsDevice?.id && b[0] === S.localWsDevice.id ? 1 : 0;
+        if (aLocal !== bLocal) return bLocal - aLocal;
+        const aOwn = stateOwnId && a[0] === stateOwnId ? 1 : 0;
+        const bOwn = stateOwnId && b[0] === stateOwnId ? 1 : 0;
+        if (aOwn !== bOwn) return bOwn - aOwn;
+        const aRich = countExplicitProviderAccounts(a[1]?.providers) > 0 ? 1 : 0;
+        const bRich = countExplicitProviderAccounts(b[1]?.providers) > 0 ? 1 : 0;
+        if (aRich !== bRich) return bRich - aRich;
+        return Number(b[1]?.generatedAt || b[1]?.updatedAt || 0) - Number(a[1]?.generatedAt || a[1]?.updatedAt || 0);
+      });
+      const [bestDevId, bestSnap] = entries[0];
+      const bestProvs = bestSnap?.providers || S.appState?.providers || {};
+      const snapAt = pickPositiveTimestamp(bestSnap?.generatedAt, bestSnap?.updatedAt);
+      return {
+        deviceId: bestDevId,
+        providers: bestProvs,
+        accountOrder:
+          Array.isArray(bestSnap?.accountOrder) && bestSnap.accountOrder.length
+            ? bestSnap.accountOrder
+            : Array.isArray(S.appState?.accountOrder)
+              ? S.appState.accountOrder
+              : [],
+        snapshotAt: snapAt,
+        snapshotStale: evaluateHostSnapshotStale(bestSnap, bestDevId, bestProvs, nowMs)
+      };
+    }
+
+    const fallbackDevId = String(S.appState?.device?.id || S.appState?.hostId || '').trim();
+    const fallbackAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
+    return {
+      deviceId: fallbackDevId,
+      providers: S.appState?.providers || null,
+      accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
+      snapshotAt: fallbackAt,
+      snapshotStale: evaluateHostSnapshotStale(S.appState, fallbackDevId, S.appState?.providers, nowMs)
+    };
+  }
+
+  function getOrderedAccountSortMap(explicitOrder = null) {
+    const ctxOrder = Array.isArray(explicitOrder) && explicitOrder.length ? explicitOrder : null;
     const orderSource =
-      Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
+      ctxOrder ||
+      (Array.isArray(S.appState?.accountOrder) && S.appState.accountOrder.length
         ? S.appState.accountOrder
         : Array.isArray(S.prefs?.accountOrder)
           ? S.prefs.accountOrder
-          : [];
+          : []);
     const map = new Map();
     orderSource.forEach((id, idx) => {
       if (id && !map.has(id)) map.set(id, idx);
@@ -3845,37 +4162,564 @@
   }
 
   function isAccountEntrySignedIn(entry) {
-    if (!entry || entry.signedOut || entry.signedIn === false) return false;
-    if (entry.account) {
-      return !entry.account.signedOut && Boolean(entry.account.available || entry.account.email);
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      entry.signedOut === true ||
+      entry.signedIn === false ||
+      entry.signInNeeded === true ||
+      entry.available === false
+    ) {
+      return false;
+    }
+    if (entry.account && typeof entry.account === 'object') {
+      if (entry.account.signedOut === true || entry.account.available === false) return false;
+      return Boolean(entry.account.available || entry.account.email);
     }
     return Boolean(entry.available || entry.email || entry.signedIn);
   }
 
-  function getSignedInProviderAccounts(provKey = 'antigravity') {
+  function hasConfiguredAccountIdentity(entry, provKey = '') {
+    if (!entry || typeof entry !== 'object') return false;
+    const rawId = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const cleanProv = accountProviderOf(provKey || entry.provider || rawId);
+    const isPlaceholder =
+      !rawId ||
+      rawId === cleanProv ||
+      rawId === `${cleanProv}:default` ||
+      /:default$/i.test(rawId);
+    const email = String(entry.account?.email || entry.email || '').trim();
+    const nick = String(entry.nickname || entry.account?.nickname || '').trim();
+    return Boolean(!isPlaceholder || email || nick);
+  }
+
+  function parsePositiveSafeCount(val) {
+    if (Number.isSafeInteger(val) && val > 0) return val;
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+
+  function isAccountUsageStale(acct, nowMs = Date.now(), { snapshotStale = false, snapshotAt = 0 } = {}) {
+    if (!acct || typeof acct !== 'object') return true;
+    if (snapshotStale || acct.usageStale === true) return true;
+    const hasExplicitAt = acct.usage?.at !== undefined || acct.quotaUpdatedAt !== undefined;
+    const at = pickPositiveTimestamp(acct.usage?.at, acct.quotaUpdatedAt);
+    if (hasExplicitAt) {
+      return isTimestampStale(at, nowMs);
+    }
+    if (snapshotAt > 0) {
+      return isTimestampStale(snapshotAt, nowMs);
+    }
+    return false;
+  }
+
+  function isPoolSupportedByModels(provKey, poolKey, supportedModels) {
+    if (!Array.isArray(supportedModels)) return true;
+    if (supportedModels.length === 0) return false;
+    const ids = supportedModels
+      .map((m) => (m && typeof m === 'object' ? (m.enabled === false || m.eligible === false ? '' : String(m.id || '')) : String(m || '')))
+      .filter(Boolean);
+    if (!ids.length) return false;
+    if (/*parity:provider_quota_bars*/ /*codex:own*/ provKey === 'antigravity') {
+      if (poolKey === '3p') return ids.some((id) => /claude|gpt|openai|opus|sonnet|haiku|fable/i.test(id));
+      return ids.some((id) => /gemini|argon|carbon|hydrogen|flash|orchestrator|m427|m525|m667/i.test(id));
+    }
+    if (/*parity:provider_quota_bars*/ /*codex:own*/ provKey === 'claude') {
+      if (['opus', 'sonnet', 'haiku', 'fable'].includes(poolKey)) {
+        return ids.some((id) => id.toLowerCase().includes(poolKey));
+      }
+    }
+    return true;
+  }
+
+  function resolvePoolEligibility(acct, provKey, poolKey, signedIn) {
+    if (!signedIn) {
+      return { eligible: false, reason: acct?.signInNeeded ? 'Sign in needed' : 'Signed out' };
+    }
+    if (acct?.eligible === false || acct?.account?.eligible === false) {
+      return { eligible: false, reason: String(acct?.ineligibleReason || acct?.blockedReason || 'Ineligible').trim() };
+    }
+    if (acct?.pool != null && String(acct.pool).trim() && acct.pool !== poolKey) {
+      return { eligible: false, reason: 'Pool ineligible' };
+    }
+    if (Array.isArray(acct?.eligiblePools) && !acct.eligiblePools.includes(poolKey)) {
+      return { eligible: false, reason: 'Pool ineligible' };
+    }
+    const peEntry = acct?.poolEligibility && typeof acct.poolEligibility === 'object' ? acct.poolEligibility[poolKey] : undefined;
+    if (peEntry === false || (peEntry && typeof peEntry === 'object' && peEntry.eligible === false)) {
+      const r = peEntry && typeof peEntry === 'object' && peEntry.reason ? String(peEntry.reason).trim() : '';
+      return { eligible: false, reason: r || 'Pool ineligible' };
+    }
+    const pmEntry = acct?.pools && typeof acct.pools === 'object' ? acct.pools[poolKey] : undefined;
+    if (pmEntry && typeof pmEntry === 'object' && pmEntry.eligible === false) {
+      return { eligible: false, reason: String(pmEntry.reason || pmEntry.ineligibleReason || 'Pool ineligible').trim() };
+    }
+    const models = acct?.supportedModels ?? acct?.models;
+    if (Array.isArray(models) && !isPoolSupportedByModels(provKey, poolKey, models)) {
+      return { eligible: false, reason: 'Unsupported pool' };
+    }
+    return { eligible: true, reason: '' };
+  }
+
+  function evaluatePoolDescriptor({ key, label, shortLabel, isThirdParty = false, bars = [], acct, provKey, signedIn, accountUsageStale, usageAt, nowMs }) {
+    const elig = resolvePoolEligibility(acct, provKey, key, signedIn);
+    const poolMeta = acct?.pools && typeof acct.pools === 'object' ? acct.pools[key] : null;
+    const poolHasAt = poolMeta?.at !== undefined || poolMeta?.updatedAt !== undefined;
+    const poolAt = poolHasAt ? pickPositiveTimestamp(poolMeta?.at, poolMeta?.updatedAt) : usageAt;
+    const poolClockStale = poolHasAt ? isTimestampStale(poolAt, nowMs) : accountUsageStale;
+    const poolLevelStale = Boolean(poolMeta?.stale === true || poolMeta?.usageStale === true || poolClockStale);
+    const usageUnavailable = acct?.usage?.available === false || acct?.usage?.known === false || poolMeta?.known === false;
+
+    const evaluatedBars = bars.map((b) => {
+      const { resetMs, expired: resetPassed } = resolveQuotaBarReset(b, nowMs);
+      const barHasAt = b?.at !== undefined || b?.updatedAt !== undefined;
+      const barAt = barHasAt ? pickPositiveTimestamp(b?.at, b?.updatedAt) : poolAt;
+      const barStale = Boolean(
+        b?.stale === true ||
+          b?.usageStale === true ||
+          (barHasAt ? isTimestampStale(barAt, nowMs) : poolLevelStale)
+      );
+      const rawPct = b?.pct !== undefined ? b.pct : b?.usedPercent;
+      const hasValidPct =
+        !usageUnavailable &&
+        b?.known !== false &&
+        typeof rawPct === 'number' &&
+        Number.isFinite(rawPct) &&
+        rawPct >= 0;
+      const pct = resetPassed ? 0 : hasValidPct ? Math.max(0, Math.min(100, Math.round(rawPct))) : null;
+      const exhaustedByUnits = b?.remainingUnits === 0 && typeof b?.unit === 'string' && b.unit.trim() !== '';
+      const effPct = !resetPassed && exhaustedByUnits ? 100 : pct;
+      const resetText =
+        typeof S.formatQuotaResetLine === 'function'
+          ? S.formatQuotaResetLine(b, nowMs)
+          : resetPassed
+            ? 'Window idle'
+            : resetMs > nowMs
+              ? `Resets in ${Math.max(1, Math.round((resetMs - nowMs) / 60000))}m`
+              : '';
+      return {
+        raw: b,
+        label: String(b?.label || b?.key || label).trim(),
+        known: Boolean(resetPassed || hasValidPct),
+        hasValidPct,
+        pct: effPct,
+        resetMs,
+        resetPassed,
+        resetText,
+        stale: barStale,
+        exhausted: Boolean(!resetPassed && effPct !== null && effPct >= 100)
+      };
+    });
+
+    const anyBars = evaluatedBars.length > 0;
+    const anyStale = anyBars ? evaluatedBars.some((b) => b.stale && !b.resetPassed) : Boolean(poolLevelStale);
+    const allReset = anyBars && evaluatedBars.every((b) => b.resetPassed);
+    const anyExhausted = evaluatedBars.some((b) => b.exhausted && !b.stale);
+    const knownFreshBars = evaluatedBars.filter((b) => !b.stale && (b.hasValidPct || b.resetPassed));
+    const anyUnknownBar = !anyBars || usageUnavailable || evaluatedBars.some((b) => !b.hasValidPct && !b.resetPassed);
+    const staleBarsWithPct = evaluatedBars.filter((b) => b.hasValidPct);
+
+    const ageMin =
+      poolAt > 0 && poolAt <= nowMs + USAGE_CLOCK_SKEW_TOLERANCE_MS
+        ? Math.max(0, Math.floor(Math.max(0, nowMs - poolAt) / 60000))
+        : null;
+    const staleAgeText = ageMin !== null && ageMin > 0 ? `Stale (${ageMin}m)` : 'Stale';
+
+    let state = 'unknown';
+    let usedPct = null;
+    let remainingPct = null;
+    let resetMs = 0;
+    let resetText = '';
+
+    if (!elig.eligible) {
+      state = 'ineligible';
+    } else if (anyExhausted) {
+      state = 'exhausted';
+      usedPct = 100;
+      remainingPct = 0;
+      const exBar = evaluatedBars.find((b) => b.exhausted && !b.stale);
+      resetMs = exBar?.resetMs || 0;
+      resetText = exBar?.resetText || '';
+    } else if (anyStale && anyBars) {
+      state = 'stale';
+      if (staleBarsWithPct.length) {
+        usedPct = Math.max(...staleBarsWithPct.map((b) => b.pct ?? 0));
+      }
+      const nextRst = evaluatedBars.filter((b) => b.resetMs > nowMs).sort((a, b) => a.resetMs - b.resetMs)[0] || null;
+      resetMs = nextRst?.resetMs || 0;
+      resetText = nextRst?.resetText || '';
+    } else if (anyUnknownBar) {
+      state = anyStale ? 'stale' : 'unknown';
+    } else if (allReset) {
+      state = 'reset';
+      usedPct = 0;
+      remainingPct = 100;
+      resetText = 'Window idle';
+    } else if (knownFreshBars.length) {
+      state = 'fresh';
+      let worst = knownFreshBars[0];
+      for (const b of knownFreshBars) {
+        if ((b.pct ?? 0) > (worst.pct ?? 0)) worst = b;
+      }
+      usedPct = worst.pct ?? 0;
+      remainingPct = Math.max(0, Math.min(100, 100 - usedPct));
+      resetMs = worst.resetMs || 0;
+      resetText = worst.resetText || '';
+    }
+
+    let summaryText = '';
+    if (state === 'ineligible') summaryText = elig.reason || 'Ineligible';
+    else if (state === 'stale') summaryText = staleAgeText;
+    else if (state === 'unknown') summaryText = 'Unknown';
+    else if (state === 'reset') summaryText = 'Window idle';
+    else if (state === 'exhausted') summaryText = `100%${resetText ? ` · ${resetText}` : ''}`;
+    else summaryText = `${usedPct}%${resetText ? ` · ${resetText}` : ''}`;
+
+    return {
+      key,
+      label,
+      shortLabel,
+      isThirdParty,
+      eligible: elig.eligible,
+      ineligibleReason: elig.reason,
+      state,
+      stale: state === 'stale',
+      staleLabel: staleAgeText,
+      unknown: state === 'unknown',
+      resetPassed: state === 'reset',
+      exhausted: state === 'exhausted',
+      usedPct,
+      remainingPct,
+      resetMs,
+      resetText,
+      summaryText,
+      bars: evaluatedBars
+    };
+  }
+
+  function extractRawIdentityParts(acct, provKey) {
+    const rawId = typeof acct?.id === 'string' && acct.id.trim() ? acct.id.trim() : `${provKey}:default`;
+    const isPlaceholderId = rawId === provKey || rawId === `${provKey}:default` || /:default$/i.test(rawId);
+    const idPayload = !isPlaceholderId && rawId.startsWith(`${provKey}:`) ? rawId.slice(provKey.length + 1) : !isPlaceholderId ? rawId : '';
+    const hashIdx = idPayload.indexOf('#');
+    const opaqueSuffix = hashIdx >= 0 ? idPayload.slice(hashIdx + 1).trim() : '';
+    const idBase = hashIdx >= 0 ? idPayload.slice(0, hashIdx).trim() : idPayload;
+    const rawEmail = String(acct?.account?.email || acct?.email || '').trim();
+    const email = rawEmail || (idBase.includes('@') ? idBase : '');
+    const shortEmail = email.includes('@') ? email.split('@')[0] : email;
+    const nickname = String(acct?.nickname || acct?.account?.nickname || '').trim();
+    const workspaceName = String(acct?.workspaceName || acct?.account?.workspaceName || '').trim();
+    return {
+      id: rawId,
+      isPlaceholderId,
+      idBase,
+      opaqueSuffix,
+      email,
+      shortEmail,
+      nickname,
+      workspaceName
+    };
+  }
+
+  function inspectAccountUsageCard(acct, provKey, opts = {}) {
+    const cleanProv = accountProviderOf(provKey || acct?.provider);
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+    const hide3p = Boolean(opts.hide3p);
+    const isArraySource = opts.isArraySource !== false;
+    const sameProvCards = Array.isArray(opts.sameProvCards) ? opts.sameProvCards : [];
+    const parts = extractRawIdentityParts(acct, cleanProv);
+    const signedIn = isAccountEntrySignedIn(acct);
+    const signInNeeded = Boolean(acct?.signInNeeded === true);
+    const signedOut = !signedIn;
+    const hasIdentity = hasConfiguredAccountIdentity(acct, cleanProv);
+    const isDefault = Boolean(signedIn && (isArraySource ? acct?.active === true : acct?.active !== false));
+    const runningCount = parsePositiveSafeCount(acct?.runningCount);
+    const pendingCount = parsePositiveSafeCount(acct?.pendingCount);
+
+    const peerParts = sameProvCards
+      .filter((p) => p && p !== acct)
+      .map((p) => extractRawIdentityParts(p, cleanProv));
+    const sameShortDiffDomain = Boolean(
+      parts.shortEmail &&
+        peerParts.some(
+          (p) =>
+            p.shortEmail &&
+            p.shortEmail.toLowerCase() === parts.shortEmail.toLowerCase() &&
+            p.email.toLowerCase() !== parts.email.toLowerCase()
+        )
+    );
+    const sameEmailCollision = Boolean(
+      parts.email &&
+        peerParts.some((p) => p.email && p.email.toLowerCase() === parts.email.toLowerCase())
+    );
+    const sameNickCollision = Boolean(
+      parts.nickname &&
+        peerParts.some((p) => p.nickname && p.nickname.toLowerCase() === parts.nickname.toLowerCase())
+    );
+    const distinctEmail = sameShortDiffDomain ? parts.email : parts.shortEmail || parts.idBase;
+    const scopeTag = parts.workspaceName || (parts.opaqueSuffix ? `#${parts.opaqueSuffix.slice(0, 8)}` : '');
+    let identityShort = '';
+    if (parts.nickname) {
+      if (sameNickCollision && (scopeTag || distinctEmail)) {
+        identityShort = `${parts.nickname} · ${scopeTag || distinctEmail}`;
+      } else if (scopeTag && sameEmailCollision) {
+        identityShort = `${parts.nickname} · ${scopeTag}`;
+      } else {
+        identityShort = parts.nickname;
+      }
+    } else if (distinctEmail) {
+      identityShort = scopeTag ? `${distinctEmail} · ${scopeTag}` : distinctEmail;
+    } else if (scopeTag) {
+      identityShort = scopeTag;
+    } else if (!parts.isPlaceholderId) {
+      identityShort = parts.id;
+    }
+
+    const detailBits = [];
+    if (parts.email) detailBits.push(parts.email);
+    else if (parts.idBase) detailBits.push(parts.idBase);
+    if (parts.workspaceName) detailBits.push(parts.workspaceName);
+    if (parts.opaqueSuffix) detailBits.push(`#${parts.opaqueSuffix}`);
+    const identityFull = detailBits.join(' · ') || identityShort || providerLabel(cleanProv);
+
+    const plan = String(
+      acct?.account?.plan || acct?.account?.planName || acct?.plan || acct?.planName || providerPlanFallback(cleanProv)
+    ).trim();
+    const shortPlan = plan
+      .replace(/^Google AI\s+/i, '')
+      .replace(/^Claude\s+/i, '')
+      .trim();
+
+    const hasExplicitAt = acct?.usage?.at !== undefined || acct?.quotaUpdatedAt !== undefined;
+    const usageAt = pickPositiveTimestamp(acct?.usage?.at, acct?.quotaUpdatedAt);
+    const accountUsageStale = signedIn
+      ? isAccountUsageStale(acct, nowMs, {
+          snapshotStale: Boolean(opts.snapshotStale),
+          snapshotAt: Number(opts.snapshotAt || 0)
+        })
+      : false;
+    const ageMinutes =
+      usageAt > 0 && usageAt <= nowMs + USAGE_CLOCK_SKEW_TOLERANCE_MS
+        ? Math.max(0, Math.floor(Math.max(0, nowMs - usageAt) / 60000))
+        : null;
+
+    const limits =
+      signedIn && Array.isArray(acct?.usage?.limits) && acct.usage.limits.length
+        ? acct.usage.limits
+        : signedIn && Array.isArray(acct?.usage?.allLimits)
+          ? acct.usage.allLimits
+          : signedIn && Array.isArray(acct?.limits)
+            ? acct.limits
+            : [];
+    const is3p = (l) =>
+      typeof S.isThirdPartyQuotaBar === 'function'
+        ? S.isThirdPartyQuotaBar(l)
+        : Boolean(l?.pool === '3p' || /^3p-/i.test(String(l?.key || l?.bucketId || '')));
+
+    const pools = [];
+    if (/*parity:third_party_quota_toggle*/ cleanProv === 'antigravity') {
+      const gemBars = limits.filter((l) => l && !is3p(l));
+      const tpBars = limits.filter((l) => l && is3p(l));
+      const has3pMeta = Boolean(
+        tpBars.length ||
+          acct?.pools?.['3p'] ||
+          acct?.pool === '3p' ||
+          (Array.isArray(acct?.eligiblePools) && acct.eligiblePools.includes('3p')) ||
+          (acct?.poolEligibility && Object.prototype.hasOwnProperty.call(acct.poolEligibility, '3p'))
+      );
+      pools.push(
+        evaluatePoolDescriptor({
+          key: 'gemini',
+          label: 'Gemini models',
+          shortLabel: 'Gemini',
+          isThirdParty: false,
+          bars: gemBars,
+          acct,
+          provKey: cleanProv,
+          signedIn,
+          accountUsageStale,
+          usageAt,
+          nowMs
+        })
+      );
+      if (!hide3p && has3pMeta) {
+        pools.push(
+          evaluatePoolDescriptor({
+            key: '3p',
+            label: 'Claude & GPT pool',
+            shortLabel: '3P',
+            isThirdParty: true,
+            bars: tpBars,
+            acct,
+            provKey: cleanProv,
+            signedIn,
+            accountUsageStale,
+            usageAt,
+            nowMs
+          })
+        );
+      }
+    } else if (/*parity:provider_quota_bars*/ /*codex:own*/ cleanProv === 'claude') {
+      const coreBars = [];
+      const subPoolBars = { opus: [], sonnet: [], fable: [] };
+      for (const l of limits) {
+        if (!l || typeof l !== 'object') continue;
+        const kl = `${l.key || ''} ${l.bucketId || ''} ${l.pool || ''} ${l.label || ''}`.toLowerCase();
+        if (/extra[-_ ]*usage/.test(kl)) continue;
+        if (isFableQuotaBar(l) || l.pool === 'fable') subPoolBars.fable.push(l);
+        else if (l.pool === 'opus' || /(?:^|[-_ ])opus(?:$|[-_ ])/.test(String(l.key || '').toLowerCase())) subPoolBars.opus.push(l);
+        else if (l.pool === 'sonnet' || /(?:^|[-_ ])sonnet(?:$|[-_ ])/.test(String(l.key || '').toLowerCase())) subPoolBars.sonnet.push(l);
+        else coreBars.push(l);
+      }
+      pools.push(
+        evaluatePoolDescriptor({
+          key: 'core',
+          label: 'Core quota',
+          shortLabel: 'Core',
+          bars: coreBars,
+          acct,
+          provKey: cleanProv,
+          signedIn,
+          accountUsageStale,
+          usageAt,
+          nowMs
+        })
+      );
+      for (const [subKey, subLabel, subShort] of [
+        ['opus', 'Opus pool', 'Opus'],
+        ['sonnet', 'Sonnet pool', 'Sonnet'],
+        ['fable', 'Fable pool', 'Fable']
+      ]) {
+        if (subPoolBars[subKey].length || acct?.pools?.[subKey]) {
+          pools.push(
+            evaluatePoolDescriptor({
+              key: subKey,
+              label: subLabel,
+              shortLabel: subShort,
+              bars: subPoolBars[subKey],
+              acct,
+              provKey: cleanProv,
+              signedIn,
+              accountUsageStale,
+              usageAt,
+              nowMs
+            })
+          );
+        }
+      }
+    } else {
+      pools.push(
+        evaluatePoolDescriptor({
+          key: 'core',
+          label: 'Codex quota',
+          shortLabel: 'Codex',
+          bars: limits.filter(Boolean),
+          acct,
+          provKey: cleanProv,
+          signedIn,
+          accountUsageStale,
+          usageAt,
+          nowMs
+        })
+      );
+    }
+
+    const acctEligBase =
+      signedIn &&
+      acct?.eligible !== false &&
+      acct?.account?.eligible !== false &&
+      !(Array.isArray(acct?.supportedModels) && acct.supportedModels.length === 0);
+    const anyPoolEligible = pools.some((p) => p.eligible);
+    const allPoolsEligible = pools.length > 0 && pools.every((p) => p.eligible);
+    const eligible = Boolean(acctEligBase && anyPoolEligible);
+    const ineligibleReason = !signedIn
+      ? signInNeeded
+        ? 'Sign in needed'
+        : 'Signed out'
+      : !eligible
+        ? String(acct?.ineligibleReason || acct?.blockedReason || pools.find((p) => !p.eligible)?.ineligibleReason || 'Ineligible').trim()
+        : '';
+    const eligibilityLabel = !signedIn
+      ? ineligibleReason
+      : !eligible
+        ? ineligibleReason || 'Ineligible'
+        : !allPoolsEligible
+          ? `${pools.filter((p) => p.eligible).map((p) => p.shortLabel).join('/')} only`
+          : 'Eligible';
+
+    let freshnessLabel = '';
+    if (!signedIn) {
+      freshnessLabel = ineligibleReason;
+    } else if (accountUsageStale) {
+      freshnessLabel = limits.length
+        ? ageMinutes !== null && ageMinutes > 0
+          ? `Stale · ${ageMinutes}m ago`
+          : 'Stale'
+        : 'Usage unknown';
+    } else if (!limits.length || pools.every((p) => p.unknown)) {
+      freshnessLabel = 'Usage unknown';
+    } else if (hasExplicitAt && ageMinutes !== null) {
+      freshnessLabel = ageMinutes <= 0 ? 'Updated just now' : `Updated ${ageMinutes}m ago`;
+    }
+
+    return {
+      id: parts.id,
+      isPlaceholderId: parts.isPlaceholderId,
+      provKey: cleanProv,
+      providerLabel: providerLabel(cleanProv),
+      email: parts.email,
+      shortEmail: parts.shortEmail,
+      nickname: parts.nickname,
+      workspaceName: parts.workspaceName,
+      opaqueSuffix: parts.opaqueSuffix,
+      identityShort,
+      identityFull,
+      plan,
+      shortPlan,
+      signedIn,
+      signedOut,
+      signInNeeded,
+      hasIdentity,
+      isDefault,
+      runningCount,
+      pendingCount,
+      eligible,
+      allPoolsEligible,
+      ineligibleReason,
+      eligibilityLabel,
+      hasExplicitAt,
+      usageAt,
+      ageMinutes,
+      accountUsageStale,
+      freshnessLabel,
+      limits,
+      pools
+    };
+  }
+
+  function getSignedInProviderAccounts(provKey = 'antigravity', opts = {}) {
     const cleanProv = S.liveProviderOf(provKey);
-    const rawProv = S.appState?.providers?.[cleanProv];
+    if (cleanProv === S.REFUSED_PROVIDER) return [];
+    const ctx = getContextualProviders({ surface: opts.surface || 'composer', deviceId: opts.deviceId || '' });
+    const rawProv = ctx.providers?.[cleanProv];
     if (!rawProv) return [];
     const hasExplicitAccounts = Array.isArray(rawProv.accounts);
     const rawList = hasExplicitAccounts ? rawProv.accounts : [rawProv];
     const signedIn = rawList.filter(isAccountEntrySignedIn);
     if (!signedIn.length) return [];
 
-    const orderMap = getOrderedAccountSortMap();
-    const explicitActiveIdx = signedIn.findIndex((a) => a.active === true);
-    const fallbackActiveIdx = explicitActiveIdx >= 0 ? explicitActiveIdx : signedIn.findIndex((a) => a.active !== false);
-    const effectiveActiveIdx = fallbackActiveIdx;
+    const orderMap = getOrderedAccountSortMap(ctx.accountOrder);
+    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
 
     return signedIn
       .map((a, idx) => {
-        const email = String(a.email || a.account?.email || '').trim();
-        const shortEmail = email.includes('@') ? email.split('@')[0] : email;
-        const nickname = String(a.nickname || a.account?.nickname || '').trim();
-        const isActive = idx === effectiveActiveIdx;
-        const displayName = nickname || shortEmail || (isActive ? 'Primary' : 'Standby');
-        const plan = String(
-          a.plan || a.account?.plan || (/*parity:provider_ui_label*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Max' : 'Google AI Pro')
-        ).trim();
+        const inspected = inspectAccountUsageCard(a, cleanProv, {
+          nowMs,
+          sameProvCards: signedIn,
+          isArraySource: hasExplicitAccounts,
+          snapshotStale: ctx.snapshotStale,
+          snapshotAt: ctx.snapshotAt || 0
+        });
         const tierId = String(a.tierId || a.account?.tierId || '').trim();
         const limits =
           Array.isArray(a?.usage?.allLimits) && a.usage.allLimits.length
@@ -3890,20 +4734,25 @@
         });
         const unprobed =
           relevantLimits.length === 0 || relevantLimits.every((b) => b.known === false);
-        const id = String(a.id || `${cleanProv}:${email || (isActive ? 'default' : `acct-${idx}`)}`);
         return {
-          id,
+          id: inspected.id,
           provider: cleanProv,
-          email,
-          shortEmail,
-          nickname,
-          displayName,
-          plan,
+          email: inspected.email,
+          shortEmail: inspected.shortEmail,
+          nickname: inspected.nickname,
+          workspaceName: inspected.workspaceName,
+          opaqueSuffix: inspected.opaqueSuffix,
+          displayName: inspected.identityShort || (inspected.isDefault ? 'Default' : 'Account'),
+          plan: inspected.plan,
           tierId,
-          planMultiplier: inferAccountPlanMultiplier(plan, tierId),
-          active: isActive,
-          // The PC can start a new chat in this standby account's own folder without switching (theo-hub).
-          startsInOwnFolder: Boolean(!isActive && a.startsInOwnFolder === true),
+          planMultiplier: inferAccountPlanMultiplier(inspected.plan, tierId),
+          active: inspected.isDefault,
+          eligible: inspected.eligible,
+          ineligibleReason: inspected.ineligibleReason,
+          runningCount: inspected.runningCount,
+          usageStale: inspected.accountUsageStale,
+          startsInOwnFolder:
+            a.startsInOwnFolder === false ? false : Boolean(a.startsInOwnFolder === true || inspected.eligible),
           limits,
           unprobed,
           sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
@@ -3919,30 +4768,130 @@
       .map(({ _origIdx, ...rest }) => rest);
   }
 
-  // A new Claude chat can start on a standby account without switching the active one (owner 2026-12-09, "build
-  // ideas #1 and #2"): each Claude account has its own login folder on the PC, and a chat keeps the folder it started
-  // in. The PC marks a standby account whose folder is ready (`startsInOwnFolder`, theo-hub claude-homes.js
-  // checkChosenAccountHome); picking it for a new chat then stages it on the send instead of switching, so nothing
-  // else running moves and the busy guard does not apply. The PC decides again at send time and switches the old
-  // way if the folder cannot be used. An existing chat, or an Antigravity account, still switches.
+  // Both Gemini (antigravity) and Claude Code (claude) start pinned new sessions in their own isolated folder without
+  // switching the shared default login. Fails closed when an account is signed out, ineligible, or explicitly marked
+  // startsInOwnFolder === false by an older host.
   function canStartOnChosenAccount(provider, acct, isNewChat) {
-    return Boolean(
-      /*parity:start_on_chosen_account*/ /*codex:own*/ provider === 'claude' &&
-        isNewChat &&
-        acct &&
-        !acct.active &&
-        (acct.startsInOwnFolder === true || acct.raw?.startsInOwnFolder === true)
-    );
+    if (!isNewChat || !acct) return false;
+    if (
+      /*parity:start_on_chosen_account*/ /*codex:own*/ provider !== 'claude' &&
+      /*parity:start_on_chosen_account*/ /*codex:own*/ provider !== 'antigravity'
+    ) {
+      return false;
+    }
+    const raw = acct.raw && typeof acct.raw === 'object' ? acct.raw : acct;
+    if (!isAccountEntrySignedIn(raw) && !isAccountEntrySignedIn(acct)) return false;
+    if (acct.eligible === false || raw.eligible === false) return false;
+    if (acct.startsInOwnFolder === false || raw.startsInOwnFolder === false) return false;
+    return true;
   }
 
-  // Records on the new-chat draft that its staged account was promised its own folder (no switch). Cleared by
-  // setSessionModelConfig when another account is staged.
+  // Records on the new-chat draft that its staged account runs in its own folder (no login switch).
   function markDraftOwnFolder(ownFolder, accountId) {
     const ov = S.newDraftModelOverride;
-    if (!ownFolder || !ov || /*parity:start_on_chosen_account*/ /*codex:none*/ ov.provider !== 'claude' || ov.accountId !== accountId) return;
+    if (
+      !ownFolder ||
+      !ov ||
+      (/*parity:start_on_chosen_account*/ /*codex:none*/ ov.provider !== 'claude' &&
+        /*parity:start_on_chosen_account*/ /*codex:none*/ ov.provider !== 'antigravity') ||
+      ov.accountId !== accountId
+    ) {
+      return;
+    }
     ov.ownFolder = true;
     // Saved with the draft too, so a reload keeps the promise (js/chat.js sanitizeSavedDraftModelOverride).
     S.syncSavedNewDraftModelOverride?.();
+  }
+
+  function formatQuotaResetLine(l, nowMs = Date.now()) {
+    if (!l || typeof l !== 'object') return '';
+    const { resetMs, expired } = resolveQuotaBarReset(l, nowMs);
+    if (expired) {
+      return 'Window idle';
+    }
+    if (resetMs > nowMs) {
+      const diffSec = Math.max(0, Math.round((resetMs - nowMs) / 1000));
+      if (diffSec >= 86400) {
+        const d = Math.floor(diffSec / 86400);
+        const h = Math.floor((diffSec % 86400) / 3600);
+        return h > 0 ? `Resets in ${d}d ${h}h` : `Resets in ${d}d`;
+      }
+      if (diffSec >= 3600) {
+        const h = Math.floor(diffSec / 3600);
+        const m = Math.floor((diffSec % 3600) / 60);
+        return m > 0 ? `Resets in ${h}h ${m}m` : `Resets in ${h}h`;
+      }
+      const m = Math.max(1, Math.round(diffSec / 60));
+      return `Resets in ${m}m`;
+    }
+    const rawTxt = String(l.resetText || '').trim();
+    if (!rawTxt) return '';
+    if (/^(window\s+idle|allowance\s+unavailable)$/i.test(rawTxt)) return rawTxt;
+    if (/^resets\s+in\s+/i.test(rawTxt)) return rawTxt.replace(/^resets/i, 'Resets');
+    if (/^in\s+\d/i.test(rawTxt)) return `Resets ${rawTxt}`;
+    return rawTxt;
+  }
+
+  function openPinnedDraft(provider, accountId) {
+    const deviceId = getContextualProviders({ surface: 'accounts' }).deviceId || '';
+    const opts = { deviceId, surface: 'accounts' };
+    const preview = pinAccountForNewSession(provider, accountId, { ...opts, checkOnly: true });
+    if (!preview?.ok) return S.showToast(preview?.error || 'Unable to pin account');
+    S.enterNewSessionMode(provider, { groupId: S.resolveCurrentActiveSessionGroupId() });
+    const pinned = pinAccountForNewSession(provider, accountId, opts);
+    S.showToast(pinned?.ok
+      ? `+ New ${S.providerLabel(provider)} session pinned to ${pinned.displayName || accountId}`
+      : pinned?.error || 'Unable to pin account');
+  }
+
+  function pinAccountForNewSession(provider, accountId, opts = {}) {
+    const cleanProv = S.sessionProviderOf(provider);
+    const cleanId = String(accountId || '').trim();
+    if (cleanProv === S.REFUSED_PROVIDER || !cleanId) return { ok: false, error: 'Invalid provider or account' };
+    const reqDeviceId = pickSpecificDeviceId(opts?.deviceId);
+    const lookupOpts = {
+      surface: opts?.surface === 'accounts' ? 'accounts' : 'composer',
+      ...(reqDeviceId ? { deviceId: reqDeviceId } : {})
+    };
+    const nowMs = Date.now();
+    const syncComposerTargetIfMismatched = () => {
+      if (!reqDeviceId || !S.prefs) return;
+      const curCompDev = pickSpecificDeviceId(S.prefs.composerTargetDevice);
+      if (curCompDev && curCompDev !== reqDeviceId) {
+        S.prefs.composerTargetDevice = reqDeviceId;
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+    };
+    if (/*parity:start_on_chosen_account*/ cleanProv === 'codex') {
+      const acct = getSignedInCodexPreviewAccounts(lookupOpts).find((a) => a.id === cleanId);
+      if (!acct) return { ok: false, error: 'Account is not signed in' };
+      if (acct.eligible === false) {
+        return { ok: false, error: `Cannot start on ${acct.displayName}: ${acct.ineligibleReason || 'account is ineligible'}` };
+      }
+      if (!acct.usageStale && acct.remainingPct === 0) {
+        return { ok: false, error: `Cannot start on ${acct.displayName}: applicable quota is exhausted` };
+      }
+      if (opts?.checkOnly) return { ok: true, accountId: acct.id, displayName: acct.displayName, ownFolder: true };
+      syncComposerTargetIfMismatched();
+      setSessionModelConfig({ provider: 'codex', persistProviderDefault: false, accountId: acct.id });
+      return { ok: true, accountId: acct.id, displayName: acct.displayName, ownFolder: true };
+    }
+    const acct = getSignedInProviderAccounts(cleanProv, lookupOpts).find((a) => a.id === cleanId);
+    if (!acct) return { ok: false, error: 'Account is not signed in' };
+    if (acct.eligible === false) {
+      return { ok: false, error: `Cannot start on ${acct.displayName}: ${acct.ineligibleReason || 'account is ineligible'}` };
+    }
+    const failover = inspectAccountFailoverLimits(acct, nowMs);
+    if (!acct.usageStale && failover.overFailoverThreshold) {
+      return { ok: false, error: `Cannot start on ${acct.displayName}: it is at its usage limit` };
+    }
+    const ownFolder = canStartOnChosenAccount(cleanProv, acct, true);
+    if (!ownFolder) return { ok: false, error: `Cannot start on ${acct.displayName}: isolated folder not ready on this PC` };
+    if (opts?.checkOnly) return { ok: true, accountId: acct.id, displayName: acct.displayName, ownFolder: true };
+    syncComposerTargetIfMismatched();
+    setSessionModelConfig({ provider: cleanProv, persistProviderDefault: false, accountId: acct.id });
+    markDraftOwnFolder(true, acct.id);
+    return { ok: true, accountId: acct.id, displayName: acct.displayName, ownFolder: true };
   }
 
   function resolveAccountHostDeviceId(targetDeviceId = '') {
@@ -4057,8 +5006,7 @@
 
   function evaluateQuotaBarPct(bar, nowMs = Date.now()) {
     if (!bar || typeof bar !== 'object') return null;
-    const resetRaw = Number(bar.reset || 0);
-    const passed = Boolean(bar.expired || (resetRaw > 0 && resetRaw <= nowMs));
+    const { resetMs: resetRaw, expired: passed } = resolveQuotaBarReset(bar, nowMs);
     if (passed) {
       return {
         remainingPct: 100,
@@ -4070,8 +5018,8 @@
     }
     if (bar.known === false) return null;
     const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
-    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) return null;
-    const remainingPct = Math.max(0, Math.min(100, Math.round(100 - rawPct)));
+    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0) return null;
+    const remainingPct = Math.max(0, Math.min(100, Math.round(100 - Math.min(100, rawPct))));
     const resetAtMs = resetRaw > nowMs ? resetRaw : null;
     const resetInMs = resetAtMs ? resetAtMs - nowMs : null;
     return {
@@ -4436,106 +5384,15 @@
     };
   }
 
-  function syncNewDraftStandbyPrestage(opts = {}) {
-    if (S.isPinLocked?.() || !S.isNewSessionMode?.() || S.prefs?.selectedThreadId !== '__new__') {
-      return { changed: false, active: false, state: null };
+  function syncNewDraftStandbyPrestage() {
+    // Manual stays the default in THEO and unpinned new sessions omit accountId so the host routes across eligible
+    // accounts with fresh quota and live reservations; strip any legacy auto-prestaged accountId.
+    if (S.newDraftModelOverride?.autoPrestaged === true) {
+      S.newDraftModelOverride = stripAutoPrestageFromOverride(S.newDraftModelOverride);
+      S.syncSavedNewDraftModelOverride?.();
+      return { changed: true, active: false, state: null };
     }
-    const cleanProv = S.liveProviderOf(
-      opts.provider ||
-        (/*parity:open_session_and_draft*/ /*codex:none*/ S.prefs?.composerMode === 'new-claude'
-          ? 'claude'
-          : 'antigravity')
-    );
-    if (cleanProv === S.REFUSED_PROVIDER) {
-      return { changed: false, active: false, state: null };
-    }
-
-    const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
-    const evalRes = evaluateStandbyPrestageCandidate(cleanProv, { ...opts, nowMs });
-    let prevUndo = getStandbyPrestageUndoEntry(cleanProv, nowMs);
-    if (
-      prevUndo &&
-      (!evalRes.activeAccount ||
-        prevUndo.activeAccountId !== evalRes.activeAccount.id ||
-        evalRes.reason === 'active_below_threshold')
-    ) {
-      clearStandbyPrestageUndo(cleanProv);
-      prevUndo = null;
-    }
-
-    const ov = S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv ? S.newDraftModelOverride : null;
-    if (ov && ov.accountId && !ov.autoPrestaged) {
-      return { changed: false, active: false, state: null };
-    }
-
-    if (ov && ov.autoPrestaged === true) {
-      if (!evalRes.eligible || prevUndo) {
-        S.newDraftModelOverride = stripAutoPrestageFromOverride(ov);
-        S.syncSavedNewDraftModelOverride?.();
-        return { changed: true, active: false, state: null };
-      }
-      const curCfg = ov.autoPrestageOnly ? getEffectiveSessionModelConfig(null, cleanProv, true) : null;
-      const nextOwn = Boolean(evalRes.ownFolder);
-      const modelSyncChanged = Boolean(
-        curCfg &&
-          (ov.modelId !== curCfg.modelId ||
-            String(ov.customModel || '') !== String(curCfg.customModel || '') ||
-            String(ov.effort || '') !== String(curCfg.effort || ''))
-      );
-      const didChange = Boolean(
-        modelSyncChanged ||
-          ov.accountId !== evalRes.targetAccount.id ||
-          Boolean(ov.ownFolder) !== nextOwn ||
-          ov.autoPrestagedFromId !== evalRes.activeAccount.id ||
-          ov.autoPrestagedTriggerWindow !== evalRes.triggerWindow ||
-          ov.autoPrestagedTriggerPct !== evalRes.triggerUsedPct ||
-          ov.autoPrestagedHeadroomPct !== evalRes.targetHeadroomPct
-      );
-      if (didChange) {
-        if (curCfg) {
-          ov.modelId = curCfg.modelId;
-          if (curCfg.customModel) ov.customModel = curCfg.customModel;
-          else delete ov.customModel;
-          ov.effort = curCfg.effort;
-        }
-        ov.accountId = evalRes.targetAccount.id;
-        if (nextOwn) ov.ownFolder = true;
-        else delete ov.ownFolder;
-        ov.autoPrestagedFromId = evalRes.activeAccount.id;
-        ov.autoPrestagedTriggerWindow = evalRes.triggerWindow;
-        ov.autoPrestagedTriggerPct = evalRes.triggerUsedPct;
-        ov.autoPrestagedHeadroomPct = evalRes.targetHeadroomPct;
-        S.syncSavedNewDraftModelOverride?.();
-      }
-      return { changed: didChange, active: true, state: getNewDraftStandbyPrestageState() };
-    }
-
-    if (!evalRes.eligible || prevUndo) {
-      return { changed: false, active: false, state: null };
-    }
-
-    const curCfg = getEffectiveSessionModelConfig(null, cleanProv, true);
-    const metaFields = {
-      accountId: evalRes.targetAccount.id,
-      ...(evalRes.ownFolder ? { ownFolder: true } : {}),
-      autoPrestaged: true,
-      autoPrestageOnly: !ov,
-      autoPrestagedFromId: evalRes.activeAccount.id,
-      autoPrestagedTriggerWindow: evalRes.triggerWindow,
-      autoPrestagedTriggerPct: evalRes.triggerUsedPct,
-      autoPrestagedHeadroomPct: evalRes.targetHeadroomPct
-    };
-    S.newDraftModelOverride = ov
-      ? { ...ov, ...metaFields }
-      : {
-          provider: cleanProv,
-          modelId: curCfg.modelId,
-          ...(curCfg.customModel ? { customModel: curCfg.customModel } : {}),
-          effort: curCfg.effort,
-          ...metaFields
-        };
-    S.syncSavedNewDraftModelOverride?.();
-    return { changed: true, active: true, state: getNewDraftStandbyPrestageState() };
+    return { changed: false, active: false, state: null };
   }
 
   function undoNewDraftStandbyPrestage(opts = {}) {
@@ -4571,6 +5428,7 @@
 
   function inspectAccountFailoverLimits(acctEntry, nowMs = Date.now()) {
     const cleanProv = S.liveProviderOf(acctEntry?.provider);
+    const staleEntry = isAccountUsageStale(acctEntry?.raw || acctEntry, nowMs) || acctEntry?.usageStale === true;
     const rawLimits = Array.isArray(acctEntry?.limits)
       ? acctEntry.limits
       : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
@@ -4580,13 +5438,11 @@
           : [];
     const evalUsed = (bar) => {
       if (!bar || typeof bar !== 'object') return null;
-      const resetRaw = Number(bar.reset || 0);
-      const resetAtSec = Number(bar.resetAt || 0);
-      const resetMs = resetRaw > 0 ? resetRaw : resetAtSec > 0 ? resetAtSec * 1000 : 0;
-      const expired = Boolean(bar.expired || bar.windowExpired || (resetMs > 0 && resetMs <= nowMs));
+      const { expired } = resolveQuotaBarReset(bar, nowMs);
+      if (staleEntry || bar.stale === true || bar.usageStale === true) return { known: false, pct: null };
       if (bar.known === false && !expired) return { known: false, pct: null };
       const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
-      if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) {
+      if (typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0) {
         return expired ? { known: true, pct: 0 } : { known: false, pct: null };
       }
       const pct = expired ? 0 : Math.max(0, Math.min(100, Math.round(rawPct)));
@@ -4649,6 +5505,7 @@
 
   function extractAccountPoolSnapshot(acctEntry, nowMs = Date.now()) {
     const cleanProv = S.liveProviderOf(acctEntry?.provider);
+    const acctStale = isAccountUsageStale(acctEntry?.raw || acctEntry, nowMs) || acctEntry?.usageStale === true;
     const rawLimits = Array.isArray(acctEntry?.limits)
       ? acctEntry.limits
       : Array.isArray(acctEntry?.usage?.allLimits) && acctEntry.usage.allLimits.length
@@ -4656,6 +5513,14 @@
         : Array.isArray(acctEntry?.usage?.limits)
           ? acctEntry.usage.limits
           : [];
+    const barIsStale = (b) => {
+      if (!b || typeof b !== 'object') return true;
+      if (b.stale === true || b.usageStale === true) return true;
+      if (b.at !== undefined || b.updatedAt !== undefined) {
+        return isTimestampStale(pickPositiveTimestamp(b.at, b.updatedAt), nowMs);
+      }
+      return acctStale;
+    };
     const thirdPartyChecker = (b) =>
       typeof S.isThirdPartyQuotaBar === 'function'
         ? S.isThirdPartyQuotaBar(b)
@@ -4666,6 +5531,7 @@
       const argonEvals = [];
       const tpEvals = [];
       for (const b of rawLimits) {
+        if (barIsStale(b)) continue;
         const ev = evaluateQuotaBar(b, nowMs);
         if (!ev) continue;
         const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
@@ -4673,8 +5539,8 @@
         else if (/argon/.test(kl)) argonEvals.push(ev);
         else geminiEvals.push(ev);
       }
-      // Only the active account's liveAntigravityCatalog reflects its own per-model fractions.
-      const liveFrac = doesLiveAgyCatalogMatchAccount(acctEntry) ? readLiveAntigravitySubPoolFractions() : {};
+      // Only the active account's fresh liveAntigravityCatalog reflects its own per-model fractions.
+      const liveFrac = !acctStale && doesLiveAgyCatalogMatchAccount(acctEntry) ? readLiveAntigravitySubPoolFractions() : {};
       return {
         carbonHydrogen: buildSubPoolMetric(geminiEvals, liveFrac.carbonHydrogen ?? null, 'Gemini live quota'),
         argon: buildSubPoolMetric([...geminiEvals, ...argonEvals], liveFrac.argon ?? null, 'Argon live quota'),
@@ -4683,15 +5549,12 @@
       };
     }
 
-    // The "Fable limit" bar (key fable / claude-fable) limits Fable only, as the PC's own pools have it
-    // (theo-hub account limits: core and fable): Fable running out leaves Opus and Sonnet free, and Fable is held by
-    // both its own bar and the account's shared ones. An account that reports no Fable bar shows Fable no number:
-    // the shared bars alone would overstate what Fable has left.
     const coreEvals = [];
     const opusEvals = [];
     const sonnetEvals = [];
     const fableEvals = [];
     for (const b of rawLimits) {
+      if (barIsStale(b)) continue;
       if (isFableQuotaBar(b)) {
         const fev = evaluateQuotaBarPct(b, nowMs);
         if (fev) fableEvals.push(fev);
@@ -5161,12 +6024,14 @@
         const pools = extractAccountPoolSnapshot(acct, nowMs);
         const failover = inspectAccountFailoverLimits(acct, nowMs);
         const isStandby = !acct.active;
-        // A new chat on a Claude standby whose folder is ready needs no switch, so a busy host does not hold it.
+        // New chats on Gemini and Claude standbys run in their own isolated folder without switching login.
         const startsInOwnFolder = canStartOnChosenAccount(provKey, acct, isNewDraft || provKey !== activeRow?.provider);
         const switchBlockedByBusy = Boolean(
           isStandby && !startsInOwnFolder && /*parity:account_switch_busy_guard*/ provKey === 'claude' && hostBusy.claudeSwitchBlocked
         );
-        const switchDeferredByBusy = Boolean(isStandby && /*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred);
+        const switchDeferredByBusy = Boolean(
+          isStandby && !startsInOwnFolder && /*parity:account_switch_busy_guard*/ provKey === 'antigravity' && hostBusy.antigravitySwitchDeferred
+        );
 
         for (const modelEntry of cat) {
           const subPoolKey = resolveModelSubPoolKey(provKey, modelEntry);
@@ -5481,11 +6346,30 @@
     }
   }
 
-  function rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId) {
-    const curList = S.appState?.providers?.[cleanProv]?.accounts;
-    if (Array.isArray(curList) && prevActiveId && curList.some((x) => x && x.id === prevActiveId)) {
-      for (const item of curList) {
-        if (item) item.active = item.id === prevActiveId;
+  function getEditableProviderObjects(cleanProv, targetDeviceId = '') {
+    const out = [];
+    const seen = new Set();
+    const addObj = (obj) => {
+      if (obj && typeof obj === 'object' && !seen.has(obj)) {
+        seen.add(obj);
+        out.push(obj);
+      }
+    };
+    const ctx = getContextualProviders({ surface: 'accounts', deviceId: targetDeviceId });
+    addObj(ctx.providers?.[cleanProv]);
+    if (!targetDeviceId || !S.appState?.device?.id || S.appState.device.id === (ctx.deviceId || targetDeviceId)) {
+      addObj(S.appState?.providers?.[cleanProv]);
+    }
+    return out;
+  }
+
+  function rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId, targetDeviceId = '') {
+    for (const provObj of getEditableProviderObjects(cleanProv, targetDeviceId)) {
+      const curList = provObj?.accounts;
+      if (Array.isArray(curList) && prevActiveId && curList.some((x) => x && x.id === prevActiveId)) {
+        for (const item of curList) {
+          if (item) item.active = item.id === prevActiveId;
+        }
       }
     }
     if (/*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'antigravity' && optimisticSwitchedAgyAcctId === cleanAcctId) {
@@ -5498,13 +6382,14 @@
     refreshOpenPickerAndRecommendUi();
   }
 
-  function rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx) {
-    const provObj = S.appState?.providers?.[cleanProv];
-    if (provObj && Array.isArray(provObj.accounts) && victimSnapshot) {
-      provObj.accounts = provObj.accounts.filter((x) => x && x.id !== `${cleanProv}:default`);
-      if (!provObj.accounts.some((x) => x && x.id === cleanAcctId)) {
-        const at = Math.max(0, Math.min(Number(victimIdx || 0), provObj.accounts.length));
-        provObj.accounts.splice(at, 0, victimSnapshot);
+  function rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx, targetDeviceId = '') {
+    for (const provObj of getEditableProviderObjects(cleanProv, targetDeviceId)) {
+      if (provObj && Array.isArray(provObj.accounts) && victimSnapshot) {
+        provObj.accounts = provObj.accounts.filter((x) => x && x.id !== `${cleanProv}:default`);
+        if (!provObj.accounts.some((x) => x && x.id === cleanAcctId)) {
+          const at = Math.max(0, Math.min(Number(victimIdx || 0), provObj.accounts.length));
+          provObj.accounts.splice(at, 0, JSON.parse(JSON.stringify(victimSnapshot)));
+        }
       }
     }
     S.persistCache?.();
@@ -5518,21 +6403,34 @@
     const cleanProv = accountProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
-    const provObj = S.appState?.providers?.[cleanProv];
-    const prevActiveId = Array.isArray(provObj?.accounts)
-      ? provObj.accounts.find((x) => x && x.active)?.id || ''
+    const resolvedDev = String(targetDeviceId || resolveAccountHostDeviceId()).trim();
+    const provObjs = getEditableProviderObjects(cleanProv, resolvedDev);
+    const primaryProvObj = provObjs[0] || null;
+    const targetCard = Array.isArray(primaryProvObj?.accounts)
+      ? primaryProvObj.accounts.find((x) => x && x.id === cleanAcctId) || null
+      : null;
+    if (targetCard && !isAccountEntrySignedIn(targetCard)) {
+      const msg = 'Cannot set a signed-out account as default login.';
+      S.showToast?.(msg);
+      return { ok: false, error: msg };
+    }
+    const prevActiveId = Array.isArray(primaryProvObj?.accounts)
+      ? primaryProvObj.accounts.find((x) => x && x.active === true)?.id || ''
       : '';
-    if (Array.isArray(provObj?.accounts)) {
+    if (provObjs.some((p) => Array.isArray(p?.accounts))) {
       markAccountSwitchOptimistic(cleanProv, cleanAcctId);
-      for (const item of provObj.accounts) {
-        if (item) item.active = item.id === cleanAcctId;
+      for (const provObj of provObjs) {
+        if (Array.isArray(provObj?.accounts)) {
+          for (const item of provObj.accounts) {
+            if (item) item.active = item.id === cleanAcctId;
+          }
+        }
       }
       S.persistCache?.();
       S.renderPulseView?.();
       S.renderIdeSidebar?.();
       S.renderAccountDetailsModal?.();
     }
-    const resolvedDev = String(targetDeviceId || resolveAccountHostDeviceId()).trim();
     let rawRes = null;
     try {
       rawRes = await S.dispatchRemoteCommand?.({
@@ -5556,12 +6454,12 @@
       innerRes?.mode === 'cloud';
     const failed = !rawRes || rawRes.ok === false || innerRes?.ok === false || asyncQueuedOrCloud;
     if (failed) {
-      rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId);
+      rollbackAccountSwitchInPlace(cleanProv, cleanAcctId, prevActiveId, resolvedDev);
       const errMsg = asyncQueuedOrCloud
-        ? 'Host is offline; connect to switch active accounts.'
-        : String(innerRes?.error || rawRes?.error || 'Account switch failed');
+        ? 'Host is offline; connect to change default login.'
+        : String(innerRes?.error || rawRes?.error || 'Default login change failed');
       if (innerRes?.busy && !force && typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        if (window.confirm(`${errMsg}\n\nSwitch account anyway?`)) {
+        if (window.confirm(`${errMsg}\n\nChange default login anyway?`)) {
           return await switchAccountFromUi({
             provider: cleanProv,
             accountId: cleanAcctId,
@@ -5573,33 +6471,38 @@
       S.showToast?.(errMsg);
       return { ...(innerRes || rawRes || {}), ok: false, error: errMsg };
     }
-    S.showToast?.(`Switched active ${providerLabel(cleanProv) || 'provider'} account`);
+    S.showToast?.(`Updated default ${providerLabel(cleanProv) || 'provider'} login`);
     return innerRes || rawRes || { ok: true };
   }
 
-  async function removeAccountFromUi({ provider, accountId, email = '', signedInCount = 2 } = {}) {
+  async function removeAccountFromUi({ provider, accountId, email = '', signedInCount = 2, targetDeviceId = '' } = {}) {
     const cleanProv = accountProviderOf(provider);
     const cleanAcctId = String(accountId || '').trim();
     if (!cleanAcctId) return { ok: false, error: 'Missing account id' };
-    const provObj = S.appState?.providers?.[cleanProv];
+    const resolvedDev = String(targetDeviceId || resolveAccountHostDeviceId()).trim();
+    const provObjs = getEditableProviderObjects(cleanProv, resolvedDev);
+    const primaryProvObj = provObjs[0] || null;
     const provLabel = providerLabel(cleanProv);
-    const victimIdx = Array.isArray(provObj?.accounts)
-      ? provObj.accounts.findIndex((x) => x && x.id === cleanAcctId)
+    const victimIdx = Array.isArray(primaryProvObj?.accounts)
+      ? primaryProvObj.accounts.findIndex((x) => x && x.id === cleanAcctId)
       : -1;
     const victimSnapshot =
-      victimIdx >= 0 ? JSON.parse(JSON.stringify(provObj.accounts[victimIdx])) : null;
-    if (provObj && Array.isArray(provObj.accounts)) {
-      provObj.accounts = provObj.accounts.filter((x) => x && x.id !== cleanAcctId);
-      if (provObj.accounts.length === 0) {
-        provObj.accounts = [
-          {
-            id: `${cleanProv}:default`,
-            provider: cleanProv,
-            active: false,
-            account: { available: false, signedOut: true, email: '', name: provLabel, plan: '' },
-            usage: null
-          }
-        ];
+      victimIdx >= 0 ? JSON.parse(JSON.stringify(primaryProvObj.accounts[victimIdx])) : null;
+    if (provObjs.some((p) => Array.isArray(p?.accounts))) {
+      for (const provObj of provObjs) {
+        if (!Array.isArray(provObj?.accounts)) continue;
+        provObj.accounts = provObj.accounts.filter((x) => x && x.id !== cleanAcctId);
+        if (provObj.accounts.length === 0) {
+          provObj.accounts = [
+            {
+              id: `${cleanProv}:default`,
+              provider: cleanProv,
+              active: false,
+              account: { available: false, signedOut: true, email: '', name: provLabel, plan: '' },
+              usage: null
+            }
+          ];
+        }
       }
       S.persistCache?.();
       S.renderPulseView?.();
@@ -5615,7 +6518,8 @@
         accountId: cleanAcctId,
         provider: cleanProv,
         liveOnly: true,
-        confirm: false
+        confirm: false,
+        ...(resolvedDev ? { targetDeviceId: resolvedDev } : {})
       });
     } catch (err) {
       rawRes = { ok: false, error: String(err?.message || err || 'Could not remove account') };
@@ -5628,7 +6532,7 @@
       innerRes?.mode === 'cloud';
     const failed = !rawRes || rawRes.ok === false || innerRes?.ok === false || asyncQueuedOrCloud;
     if (failed) {
-      rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx);
+      rollbackAccountRemovalInPlace(cleanProv, cleanAcctId, victimSnapshot, victimIdx, resolvedDev);
       const errMsg = asyncQueuedOrCloud
         ? 'Host is offline; connect to remove an account.'
         : String(innerRes?.error || rawRes?.error || 'Could not remove account');
@@ -5726,41 +6630,14 @@
       }
     }
 
-    const switchModeStr = String(target.switchMode || '');
-    const allowsImmediateSwitch =
-      !switchModeStr || switchModeStr === 'immediate' || switchModeStr === 'new_session_immediate';
-    const immediateSwitch = Boolean(
-      target.isStandbyAccount &&
-        target.accountId &&
-        !ownFolder &&
-        !providerBusyNow &&
+    const isForNewSession = Boolean(curIsNew || needNewSession);
+    const willStageAcct = Boolean(
+      isForNewSession &&
         !targetBlockedByFailover &&
-        allowsImmediateSwitch
+        target.accountId &&
+        ownFolder &&
+        (target.isStandbyAccount || Boolean(opts.pinAccount))
     );
-    if (immediateSwitch) {
-      applyAccountSwitchOptimistically(cleanProv, target.accountId, liveBusy.deviceId);
-    }
-
-    const willStageAcct = Boolean(!targetBlockedByFailover && target.accountId && (immediateSwitch || target.isStandbyAccount));
-    if (
-      (curIsNew || needNewSession) &&
-      !willStageAcct &&
-      S.newDraftModelOverride?.autoPrestaged === true &&
-      S.newDraftModelOverride.provider === cleanProv
-    ) {
-      const activeForRec =
-        (matchedAcct?.active ? matchedAcct.id : '') ||
-        getSignedInProviderAccounts(cleanProv).find((a) => a.active)?.id ||
-        String(S.newDraftModelOverride.autoPrestagedFromId || '').trim();
-      if (activeForRec) {
-        setStandbyPrestageUndoEntry(cleanProv, {
-          activeAccountId: activeForRec,
-          targetAccountId: String(S.newDraftModelOverride.accountId || '').trim(),
-          at: Date.now()
-        });
-      }
-      S.newDraftModelOverride = stripAutoPrestageFromOverride(S.newDraftModelOverride);
-    }
     const cfg = setSessionModelConfig({
       provider: cleanProv,
       modelId: target.modelId,
@@ -5772,7 +6649,7 @@
 
     const startsInOwnFolder = Boolean(ownFolder && willStageAcct);
     const deferredReason =
-      target.isStandbyAccount && !immediateSwitch && !startsInOwnFolder
+      target.isStandbyAccount && !startsInOwnFolder
         ? isAtFailover
           ? 'limit'
           : isUnprobed
@@ -5785,7 +6662,7 @@
       applied: true,
       target,
       config: cfg,
-      switchedAccountImmediately: immediateSwitch,
+      switchedAccountImmediately: false,
       accountSwitchBlockedReason: deferredReason,
       stagedAccountId: willStageAcct ? target.accountId : '',
       ...(startsInOwnFolder ? { startsInOwnFolder: true } : {}),
@@ -5921,7 +6798,9 @@
     }
 
     const MIN_OPUS_HEADROOM = 8;
-    const effAgyRem = bestAgy ? bestAgy.effRem - (bestAgy.isStandby && hostBusy.antigravitySwitchDeferred ? 8 : 0) : -1;
+    const effAgyRem = bestAgy
+      ? bestAgy.effRem - (bestAgy.isStandby && !bestAgy.ownFolder && hostBusy.antigravitySwitchDeferred ? 8 : 0)
+      : -1;
     const effClRem = bestCl
       ? bestCl.effRem - (bestCl.isStandby && !bestCl.ownFolder && hostBusy.claudeSwitchBlocked ? 25 : 0)
       : -1;
@@ -6034,17 +6913,18 @@
       S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
       S.updateComposerModePills?.();
     }
-    if (route.isStandbyAccount && route.accountId && route.switchMode === 'immediate') {
-      applyAccountSwitchOptimistically(route.provider, route.accountId, route.targetDeviceId || '');
-    }
+    const routeAcct = route.accountId
+      ? getSignedInProviderAccounts(route.provider).find((a) => a.id === route.accountId) || null
+      : null;
+    const routeOwnFolder = Boolean(route.isStandbyAccount && canStartOnChosenAccount(route.provider, routeAcct, true));
     const cfg = setSessionModelConfig({
       provider: route.provider,
       modelId: route.modelId,
       effort: route.effort,
       persistProviderDefault: false,
-      accountId: route.isStandbyAccount ? route.accountId : ''
+      accountId: routeOwnFolder ? route.accountId : ''
     });
-    markDraftOwnFolder(route.switchMode === 'own_folder', route.accountId);
+    markDraftOwnFolder(routeOwnFolder, route.accountId);
     const inp = S.$?.('composer-input');
     if (inp) {
       if (route.hint) inp.placeholder = route.hint;
@@ -6060,6 +6940,7 @@
     CHEVRON_DOWN_SVG,
     CHEVRON_RIGHT_SVG,
     OPUS_WORKLOAD_ROUTES,
+    USAGE_FRESHNESS_MAX_AGE_MS,
     applyModelRecommendation,
     applyOpusWorkloadRoute,
     canStartOnChosenAccount,
@@ -6069,22 +6950,32 @@
     extractAccountPoolSnapshot,
     formatModelApplyToast,
     formatModelRecommendationText,
+    getContextualProviders,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
     getNewDraftStandbyPrestageState,
+    getSignedInCodexPreviewAccounts,
     getSignedInProviderAccounts,
     handleModelRecGlobalClick,
+    hasConfiguredAccountIdentity,
     inferDefaultContextLimit,
     ingestLiveAntigravityCatalog,
     ingestLiveClaudeCatalog,
     ingestLiveCodexCatalog,
-    latestModelVersionsOnly,
     inspectAccountFailoverLimits,
+    inspectAccountUsageCard,
     inspectHostBusySessions,
+    isAccountEntrySignedIn,
     isAccountQuotaProbing,
+    isAccountUsageStale,
+    isOrchestratorModelRaw,
+    latestModelVersionsOnly,
     markAccountSwitchOptimistic,
     modelPickKey,
     normalizeDisplayModel,
+    formatQuotaResetLine,
+    openPinnedDraft,
+    pinAccountForNewSession,
     positionModelPickerPopover,
     probeStandbyAccountQuota,
     recommendAccountAndModel,
@@ -6094,20 +6985,48 @@
     resetModelPickerPreview,
     resolveBestOpusPoolRoute,
     resolveDisplayContextMetrics,
+    resolveDraftPinnedAccountId,
+    resolveQuotaBarReset,
     resolveScopedModelEntry,
     rowPcModel,
     rowRanModel,
     sanitizeStandbyPrestageUndoMap,
     savedSessionModelPick,
-    isOrchestratorModelRaw,
-    shouldShowSessionNeonPill,
     scoreRegisteredAccountPools,
     setSessionModelConfig,
+    shouldShowSessionNeonPill,
     switchAccountFromUi,
     syncNewDraftStandbyPrestage,
     undoNewDraftStandbyPrestage
   });
+  let _newDraftModelOverride = S.newDraftModelOverride || null;
+  function sanitizeAssignedDraftOverride(val) {
+    if (!val || typeof val !== 'object') return null;
+    if (val.autoPrestaged) {
+      const copy = { ...val };
+      delete copy.accountId;
+      delete copy.ownFolder;
+      delete copy.autoPrestaged;
+      delete copy.autoPrestageOnly;
+      delete copy.autoPrestagedFromId;
+      delete copy.autoPrestagedTriggerWindow;
+      delete copy.autoPrestagedTriggerPct;
+      delete copy.autoPrestagedHeadroomPct;
+      return copy.modelId || copy.customModel || copy.effort ? copy : null;
+    }
+    return val;
+  }
+  _newDraftModelOverride = sanitizeAssignedDraftOverride(_newDraftModelOverride);
+
   Object.defineProperties(S, {
+    newDraftModelOverride: {
+      get: () => _newDraftModelOverride,
+      set: (v) => {
+        _newDraftModelOverride = sanitizeAssignedDraftOverride(v);
+      },
+      enumerable: true,
+      configurable: true
+    },
     lastModelAnchorEl: { get: () => lastModelAnchorEl, set: (v) => { lastModelAnchorEl = v; }, enumerable: true, configurable: true },
     lastPickerRecResult: { get: () => lastPickerRecResult, set: (v) => { lastPickerRecResult = v; }, enumerable: true, configurable: true },
     liveAntigravityCatalog: { get: () => liveAntigravityCatalog, set: (v) => { liveAntigravityCatalog = v; }, enumerable: true, configurable: true },
