@@ -3858,7 +3858,7 @@
   function syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isNewDraft) {
     const modeBtn = S.$('composer-claude-mode-btn');
     if (modeBtn) {
-      if (/*parity:composer_mode_pill*/ provKey === 'claude') {
+      if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'claude') {
         const activeMode =
           typeof S.getEffectiveClaudePermissionMode === 'function'
             ? S.getEffectiveClaudePermissionMode()
@@ -3894,7 +3894,7 @@
 
     const agyModeBtn = S.$('composer-agy-mode-btn');
     if (agyModeBtn) {
-      if (/*parity:composer_mode_pill*/ provKey === 'antigravity') {
+      if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'antigravity') {
         const curAgyMode =
           String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
             ? 'plan'
@@ -3921,6 +3921,28 @@
         }
       } else {
         agyModeBtn.hidden = true;
+      }
+    }
+
+    // Codex: how much this session asks (composerCodexAccessContext). Shown only where a choice can be made.
+    const codexAccessBtn = S.$('composer-codex-access-btn');
+    if (codexAccessBtn) {
+      const accessCtx = /*parity:composer_mode_pill*/ provKey === 'codex' ? composerCodexAccessContext() : null;
+      const lvl = accessCtx && accessCtx.kind ? codexAccessLevelOf(accessCtx.level) : null;
+      if (lvl) {
+        codexAccessBtn.hidden = false;
+        codexAccessBtn.className = `composer-agy-mode-pill composer-codex-access-pill ${lvl.cls}`;
+        codexAccessBtn.dataset.curCodexAccess = lvl.id;
+        const tip = accessCtx.note || `${lvl.label}: ${lvl.desc} Click to change.`;
+        codexAccessBtn.dataset.microTip = tip;
+        codexAccessBtn.setAttribute('aria-label', `How much Codex asks: ${lvl.label}. Click to change.`);
+        const sig = `${lvl.id}:${accessCtx.note ? 'held' : ''}`;
+        if (codexAccessBtn.dataset.modeHtmlSig !== sig) {
+          codexAccessBtn.dataset.modeHtmlSig = sig;
+          codexAccessBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span class="agy-mode-long">${S.esc(lvl.label)}</span><span class="agy-mode-short">${S.esc(lvl.short)}</span>`;
+        }
+      } else {
+        codexAccessBtn.hidden = true;
       }
     }
 
@@ -4027,6 +4049,180 @@
     return `<div class="vs-steps-card${isOpen ? ' is-open' : ''}" data-dp-key="turn-steps-card" data-steps-card-key="${S.esc(key)}"><button type="button" class="vs-steps-head" data-toggle-steps-card="${S.esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="vs-steps-head-left"><span>Plan Steps</span><span class="vs-steps-count tabular">${doneCnt}/${steps.length}</span></span><span class="vs-steps-chev" aria-hidden="true">${S.CHEVRON_DOWN_SVG}</span></button><div class="vs-steps-list"${isOpen ? '' : ' hidden'}>${focusLine}${rowsHtml}</div></div>`;
   }
 
+  // ---- How much a Codex session asks (owner 2026-12-13: "Choose how much a Codex session asks") ----
+  //
+  // One choice per session, on the composer pill: Full access (Codex runs every command without asking, anywhere
+  // on the PC: the default, by the owner's word of 2026-12-13 and 2026-12-14, "all commands should be allowed for
+  // chatgpt", as Claude Code's Bypass is), Ask each time (Codex asks before each command), Work in folder (Codex
+  // runs commands without asking and its sandbox keeps their writes inside the session's folder; a write anywhere
+  // else still asks), Read only (Codex runs commands without asking and its sandbox blocks their file writes). So
+  // the pill only ever restricts a session. The PC that runs the session keeps the choice (its row says `codexAccess`) and reads it at the session's
+  // next turn, so a message to a session that exists never names a level: only the pill's own command changes it. A
+  // new session's first message names the level its draft shows (the owner's last choice on this device, in prefs).
+  // The words say what a level does not do as well: on Windows Codex's sandbox limits what a command may write, not
+  // what it may read or reach over the network (theo-hub test/codex-runs.test.cjs section 17 holds that fact). So
+  // the two levels that stop asking are a guard against accidents, never a security wall: a command can read THEO's
+  // own key and reach THEO's service and other programs on the PC. The owner chose to ship them said that plainly
+  // (2026-12-14, "Release both"); CODEX_ACCESS_LIMIT is those words, shown under the levels in the pill's menu, and
+  // no level's own words promise more than its sandbox does.
+  const CODEX_ACCESS_LIMIT =
+    'Work in folder and Read only guard against accidents. They are not a security wall: a command can still read your files, use the network and reach other programs on this PC, THEO included, which can run anything.';
+  const CODEX_ACCESS_LEVELS = Object.freeze([
+    { id: 'full', label: 'Full access', short: 'Full', cls: 'is-full', desc: 'Codex runs every command without asking, anywhere on this PC. New Codex sessions start here.' },
+    { id: 'ask', label: 'Ask each time', short: 'Ask', cls: 'is-ask', desc: 'Codex asks before each command.' },
+    {
+      id: 'folder',
+      label: 'Work in folder',
+      short: 'Folder',
+      cls: 'is-folder',
+      desc: "Codex runs commands without asking. Its sandbox keeps their writes inside the session's folder; a write anywhere else still asks. They can still read other files and use the network."
+    },
+    {
+      id: 'read',
+      label: 'Read only',
+      short: 'Read',
+      cls: 'is-read',
+      desc: 'Codex runs commands without asking. Its sandbox blocks their file writes. They can still read your files and use the network.'
+    }
+  ]);
+  const CODEX_ACCESS_DEFAULT = 'full';
+  const codexAccessLevelOf = (id) => CODEX_ACCESS_LEVELS.find((l) => l.id === id) || null;
+  // What this page asked the PC for, until the PC's own row says it: { access, note, until }. A choice on its way is
+  // kept longer than one the PC has answered (its next list carries the answer).
+  const codexAccessLocal = new Map();
+  // The pill's command on its way to the PC, by session, as a promise of whether the PC took it: a message typed
+  // right after a tap waits for it, and is not sent when the level did not change.
+  const codexAccessPending = new Map();
+
+  // The pill's state for the open view: { kind: 'draft' | 'session' | '', sessionId, level, note }.
+  //   'draft': a new Codex session's own draft, on a PC that takes a level;
+  //   'session': a Codex session its PC can send to, whose PC says its level.
+  function composerCodexAccessContext() {
+    const none = { kind: '', sessionId: '', level: '', note: '' };
+    const sel = String(S.prefs.selectedThreadId || '').trim();
+    if (S.isNewSessionMode?.()) {
+      if (/*parity:composer_mode_pill*/ S.newSessionProviderOfMode(S.prefs.composerMode) !== 'codex') return none;
+      const offered = S.codexAccessLevelsOffered?.() || [];
+      if (!offered.length) return none;
+      const saved = String(S.prefs.codexAccessMode || '');
+      // The level last picked on this device, else the default (Full access), else whatever its PC offers first.
+      return { kind: 'draft', sessionId: '', level: offered.includes(saved) ? saved : offered.includes(CODEX_ACCESS_DEFAULT) ? CODEX_ACCESS_DEFAULT : offered[0], note: '' };
+    }
+    if (!sel || sel === '__home__' || sel === '__new__' || isReadOnlySession(sel)) return none;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sel) || null;
+    const rec = row || S.threadsCache?.[sel] || null;
+    if (!rec || /*parity:composer_mode_pill*/ S.providerOfFeature(rec.provider, 'composer_mode_pill') !== 'codex') return none;
+    const local = codexAccessLocal.get(sel);
+    if (local && local.until > Date.now()) return { kind: 'session', sessionId: sel, level: local.access, note: local.note || '' };
+    if (local) codexAccessLocal.delete(sel);
+    const level = codexAccessLevelOf(String(rec.codexAccess || ''))?.id || '';
+    if (!level) return none;
+    return { kind: 'session', sessionId: sel, level, note: String(rec.codexAccessNote || '') };
+  }
+
+  // The folder a session works in, by its short name, for the pill's words ('' when this page does not know it).
+  function codexAccessFolderName(ctx) {
+    if (ctx.kind === 'draft') return String(S.prefs.composerRepoPrefix || '').trim();
+    const row = (S.appState?.rows || []).find((r) => r && r.id === ctx.sessionId) || null;
+    const folder = String(row?.folder || S.threadsCache?.[ctx.sessionId]?.folder || '').replace(/^Scope:\s*/i, '').trim();
+    return /^workspace$/i.test(folder) ? '' : folder;
+  }
+
+  // The menu the pill opens (js/sidebar.js openCodexAccessMenu draws it): the three levels, the one in use marked.
+  function codexAccessMenuModel() {
+    const ctx = composerCodexAccessContext();
+    if (!ctx.kind) return null;
+    const folder = codexAccessFolderName(ctx);
+    return {
+      current: ctx.level,
+      note: ctx.note,
+      limit: CODEX_ACCESS_LIMIT,
+      levels: CODEX_ACCESS_LEVELS.map((l) => ({
+        id: l.id,
+        label: l.label,
+        desc:
+          l.id === 'folder' && folder
+            ? `Codex runs commands without asking. Its sandbox keeps their writes inside ${folder}; a write anywhere else still asks. They can still read other files and use the network.`
+            : l.desc
+      }))
+    };
+  }
+
+  // The pill's choice. A draft keeps it for its first message; a session's goes to its PC, and the pill shows the
+  // PC's answer (which is Ask each time, with why, when Work in folder was chosen for a folder too wide for it).
+  async function setComposerCodexAccess(levelId) {
+    if (S.isPinLocked?.()) return false;
+    const lvl = codexAccessLevelOf(levelId);
+    const ctx = composerCodexAccessContext();
+    if (!lvl || !ctx.kind) return false;
+    if (ctx.kind === 'draft') {
+      S.prefs.codexAccessMode = lvl.id;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      renderChatView(false);
+      S.showToast?.(`${lvl.label}: ${lvl.desc}`);
+      return true;
+    }
+    const sid = ctx.sessionId;
+    if (sid.startsWith('draft-')) {
+      S.showToast?.('This session is still starting. Choose again in a moment.');
+      return false;
+    }
+    if (ctx.level === lvl.id && !ctx.note) return true;
+    codexAccessLocal.set(sid, { access: lvl.id, note: '', until: Date.now() + 60 * 1000 });
+    renderChatView(false);
+    const outcome = sendCodexAccessToPc(sid, lvl);
+    codexAccessPending.set(sid, outcome);
+    const took = await outcome;
+    if (codexAccessPending.get(sid) === outcome) codexAccessPending.delete(sid);
+    return took;
+  }
+
+  // The pill's command, sent and answered: true when the PC took the choice (the pill then shows the PC's word).
+  async function sendCodexAccessToPc(sid, lvl) {
+    // Over a live link or not at all (`liveOnly`): a choice of what Codex may do without asking is never left in
+    // the cloud queue or this device's outbox to land later, unseen.
+    const sentCmd = S.dispatchRemoteCommand({
+      type: 'sessionAction',
+      action: 'setCodexAccess',
+      subAction: 'setCodexAccess',
+      id: sid,
+      sessionId: sid,
+      provider: 'codex',
+      access: lvl.id,
+      liveOnly: true
+    });
+    let res = null;
+    try {
+      res = await sentCmd;
+    } catch {}
+    const out = res?.out && typeof res.out === 'object' ? res.out : {};
+    // A later tap on the same session has taken over the pill: this answer only reports a failure.
+    const stillMine = codexAccessLocal.get(sid)?.access === lvl.id;
+    const applied = codexAccessLevelOf(String(out.access || ''));
+    // Only the PC's own answer changes the pill: no answer (no live link, a timeout, an older PC) puts it back to
+    // what the PC's list says.
+    if (!res || res.ok === false || out.ok === false || !applied) {
+      if (stillMine) codexAccessLocal.delete(sid);
+      renderChatView(false);
+      const why =
+        res?.mode === 'no_live_link'
+          ? 'This PC is not reachable right now, so the choice was not changed.'
+          : res?.timedOut
+            ? 'The PC did not confirm the choice in time. Check the pill and choose again.'
+            : res?.error || out.error || 'Could not change how much this session asks.';
+      S.showToast?.(why);
+      if (res?.timedOut) S.syncData?.({ toast: false })?.catch?.(() => {});
+      return false;
+    }
+    const note = String(out.note || '').trim();
+    // The PC answered: its word, held only until its next list carries the same.
+    if (stillMine) codexAccessLocal.set(sid, { access: applied.id, note, until: Date.now() + 20 * 1000 });
+    renderChatView(false);
+    S.showToast?.(note || `${applied.label}: ${applied.desc}${out.running ? ' From the next message.' : ''}`);
+    // Taken: the level picked, or Ask each time in its place (the PC's answer for a folder it will not open up).
+    return applied.id === lvl.id || applied.id === 'ask';
+  }
+
   function cycleAntigravityComposerMode() {
     if (S.isPinLocked?.()) return;
     const cur =
@@ -4092,7 +4288,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       prompt: text,
-      ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
+      ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
     });
     const sendFailed2 = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
     if (sendFailed2) {
@@ -16390,7 +16586,7 @@
         textContent: a.textContent || '',
         ...(a.stagedFile ? { stagedFile: a.stagedFile } : {})
       }));
-    const agyMode = q.mode || (/*parity:composer_mode_pill*/ provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
+    const agyMode = q.mode || (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
 
     const res = await S.dispatchRemoteCommand({
       type: 'send',
@@ -16441,6 +16637,21 @@
     if (!S.isNewSessionMode?.() && isReadOnlySession(S.prefs.selectedThreadId)) {
       S.showToast(readOnlySessionNote(S.prefs.selectedThreadId));
       return;
+    }
+    // A Codex pill tapped just before Send: its command reaches the PC first, so this message's turn runs at the
+    // level the pill shows. When the PC did not take the choice the message is not sent (it would run at the level
+    // the owner had just moved away from); the text stays in the box.
+    const pillSid = S.isNewSessionMode?.() ? '' : String(S.prefs.selectedThreadId || '');
+    if (pillSid && codexAccessPending.has(pillSid)) {
+      let pillTook = false;
+      try {
+        pillTook = (await codexAccessPending.get(pillSid)) === true;
+      } catch {}
+      if (String(S.prefs.selectedThreadId || '') !== pillSid || S.isNewSessionMode?.()) return;
+      if (!pillTook) {
+        S.showToast('How much this session asks did not change, so your message was not sent. It is still in the box.');
+        return;
+      }
     }
     const draftOwnerKey = composerDraftBoundKey !== null ? composerDraftBoundKey : currentComposerDraftKey();
     const sendBtn = S.$('composer-send-btn');
@@ -16626,16 +16837,24 @@
         ? S.prefs.threadModelConfig[targetId]
         : null;
     const pickedExistingAccountId =
-      /*parity:start_on_chosen_account*/ provider === 'claude' &&
+      /*parity:start_on_chosen_account*/ /*codex:none*/ provider === 'claude' &&
       existingModelCfg &&
       existingModelCfg.provider === provider &&
       Number(existingModelCfg.accountPickedAt || 0) > 0
         ? String(existingModelCfg.accountId || '').trim().slice(0, 120)
         : '';
+    // A new Codex session names the Codex account picked on its draft's pills only while that account is still
+    // signed in (else none: it starts on the PC's active one, as the pills then show).
     const stagedAccountId =
-      isNew && prevNewDraftModelOverride && prevNewDraftModelOverride.provider === provider
-        ? String(prevNewDraftModelOverride.accountId || '').trim()
-        : pickedExistingAccountId;
+      isNew && /*parity:start_on_chosen_account*/ provider === 'codex'
+        ? String(S.codexDraftAccountId?.(prevNewDraftModelOverride) || '').slice(0, 160)
+        : isNew && prevNewDraftModelOverride && prevNewDraftModelOverride.provider === provider
+          ? String(prevNewDraftModelOverride.accountId || '').trim()
+          : pickedExistingAccountId;
+    // A new Codex session starts at the level its draft's pill shows (none where its PC takes no level: it then asks
+    // each time, as before the pill). A message to a session that exists never names one: its PC keeps the choice.
+    const codexAccessAtSend = isNew && /*parity:composer_mode_pill*/ provider === 'codex' ? composerCodexAccessContext() : null;
+    const newCodexAccess = codexAccessAtSend && codexAccessAtSend.kind === 'draft' ? codexAccessAtSend.level : '';
     // A new chat staged on a standby the PC says can take it in its own folder was promised "the active account stays":
     // the PC refuses rather than switch if that folder turns out not to be ready.
     const expectOwnFolder = Boolean(
@@ -16672,7 +16891,7 @@
         threadId: targetId,
         provider,
         steer: true,
-        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -16712,7 +16931,7 @@
         attachments: preparedFileAttachments,
         clientAttachments: sentAttachments,
         provider,
-        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
         cliModel: modelCfg.cliModel,
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
@@ -16734,7 +16953,7 @@
         id: targetId,
         threadId: targetId,
         provider,
-        ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -16886,6 +17105,8 @@
         provider,
         // A session this page just started takes messages (a Codex one reads so until its PC's own row says it).
         readOnly: false,
+        // (A Codex one shows the level it was sent with until its PC's row says its own.)
+        ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
         title: cleanTitle,
         model: modelCfg.displayLabel,
         effort: modelCfg.effort,
@@ -17144,13 +17365,14 @@
       provider,
       ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
-      ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+      ...(/*parity:composer_mode_pill*/ /*codex:own*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       ...(explicitNewAgyNeonPick ? { allowNeon: true } : {}),
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
       ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
+      ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
       prompt: text,
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
@@ -17294,12 +17516,13 @@
               draftThreadId: draftId || undefined,
               provider,
               ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
-              ...(/*parity:composer_mode_pill*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+              ...(/*parity:composer_mode_pill*/ /*codex:own*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
               model: modelCfg.cliModel,
               effort: modelCfg.effort,
               displayModel: modelCfg.displayLabel,
               ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
               ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
+              ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
               prompt: text,
               group: targetGroupId || undefined,
               groupName: targetGroupName || undefined,
@@ -17312,6 +17535,13 @@
       }
     }
 
+    // A Codex turn the PC runs at another level than the one chosen says why (Work in folder in a folder too wide
+    // for it runs as Ask each time).
+    const codexAccessNote = isNew ? String(res?.out?.codexAccessNote || '').trim() : '';
+    if (codexAccessNote) {
+      S.showToast(codexAccessNote);
+      return;
+    }
     // A live stream needs no notice (the reply starts in the pane at once); the slower routes say where the prompt went.
     if (res.mode !== 'local_ws' && res.mode !== 'edge_ws') {
       S.showToast(
@@ -19272,6 +19502,7 @@
     closeMermaidLightbox,
     closeSlashPopover,
     coalesceThreadMessages,
+    codexAccessMenuModel,
     countDraftSelections,
     cycleAntigravityComposerMode,
     extractQuestionsStepIndex,
@@ -19341,6 +19572,7 @@
     scheduleComposerDraftSave,
     scheduleComposerRecommendationSync,
     sessionHasComposerDraft,
+    setComposerCodexAccess,
     stepKindFilterByTurnKey,
     stopActiveSession,
     stopVoiceDictation,

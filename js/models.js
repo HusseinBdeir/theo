@@ -35,6 +35,8 @@
   // outside THEO, or on a PC that does not run Codex yet, still opens read-only. Codex Phase 6 opened continuity: the
   // PC resumes a Codex session after an outage, a cut-off turn or a usage limit, marks a cut-off one "Cut off" and a
   // waiting one with the limit pill (both with their Resume), and moves new sessions to a standby account at 95% / 99%.
+  // Since 2026-12-13 a Codex session also has its own composer pill (how much it asks before it acts) and a new one
+  // starts on the Codex account picked for it in the model picker.
   const PROVIDERS = Object.freeze(['antigravity', 'claude', 'codex']);
   const LIVE_PROVIDERS = Object.freeze(['antigravity', 'claude']);
   const OPEN_FEATURES = Object.freeze({
@@ -50,6 +52,7 @@
       'collapsed_group_input_badge',
       'collapsed_group_unread_badge',
       'collapsed_group_working_badge',
+      'composer_mode_pill',
       'cross_session_context_reader',
       'cut_off_mark',
       'failed_turn_classification',
@@ -74,6 +77,7 @@
       'session_content_search',
       'session_rename_archive_groups',
       'smart_fold_sidebar_mode',
+      'start_on_chosen_account',
       'steer_running_turn',
       'sub_sessions',
       'user_stop_recorded',
@@ -233,12 +237,14 @@
     queueFollowUp: 'queued_followup_prompt',
     cancelQueuedFollowUp: 'queued_followup_prompt'
   });
-  // Codex Phase 6 adds the two Resume presses: "Cut off" and the limit pill's "Resume now".
+  // Codex Phase 6 adds the two Resume presses: "Cut off" and the limit pill's "Resume now". `setCodexAccess` is the
+  // composer pill's choice of how much a Codex session asks.
   const ENGINE_SESSION_ACTION_KEYS = Object.freeze({
     interrupt: 'user_stop_recorded',
     stop: 'user_stop_recorded',
     cancel: 'user_stop_recorded',
     setModel: 'model_picker_catalog',
+    setCodexAccess: 'composer_mode_pill',
     cutOffResume: 'cut_off_mark',
     limitResumeNow: 'limit_wait_pill'
   });
@@ -945,9 +951,13 @@
 
   // Codex's own model list, as the PC's Codex engine gives it (state.codexModelCatalog, Codex plan Phase 5): each
   // { id, model, label, description, isDefault, efforts, defaultEffort }. Empty until a PC that runs Codex sends one.
-  let liveCodexCatalog = { updatedAt: 0, models: [] };
+  // `accessLevels`: the ask levels the PC takes for a Codex session ('full' | 'ask' | 'folder' | 'read', the composer pill).
+  // A PC on a build before the pill names none, and a new Codex draft then shows no pill.
+  const CODEX_ACCESS_LEVEL_IDS = Object.freeze(['full', 'ask', 'folder', 'read']);
+  let liveCodexCatalog = { updatedAt: 0, models: [], accessLevels: [] };
   function ingestLiveCodexCatalog(catObj) {
     if (!catObj || typeof catObj !== 'object' || !Array.isArray(catObj.models)) return;
+    const accessLevels = (Array.isArray(catObj.accessLevels) ? catObj.accessLevels : []).filter((l) => CODEX_ACCESS_LEVEL_IDS.includes(l));
     const models = [];
     for (const raw of catObj.models) {
       if (!raw || typeof raw !== 'object') continue;
@@ -973,8 +983,10 @@
     // A list read from the engine earlier than the one held (a slower path, another PC's older copy) is not taken.
     const readAt = Number(catObj.updatedAt || 0) || 0;
     if (readAt && liveCodexCatalog.models.length && readAt < Number(liveCodexCatalog.updatedAt || 0)) return;
-    liveCodexCatalog = { updatedAt: readAt || Date.now(), models };
+    liveCodexCatalog = { updatedAt: readAt || Date.now(), models, accessLevels };
   }
+  // The ask levels a new Codex session can be started with ([] when the PC that lists Codex's models takes none).
+  S.codexAccessLevelsOffered = () => liveCodexCatalog.accessLevels.slice();
   // The picker's entries for Codex. With no list yet, one entry that leaves the choice to Codex itself (nothing is
   // sent as the model, so the session runs on Codex's own default).
   function codexPickerCatalog() {
@@ -2545,6 +2557,34 @@
       .map(({ _origIdx, ...rest }) => rest);
   }
 
+  // The Codex account a new Codex session starts on: the one picked on this draft's pills while it is still signed
+  // in, else the active one (a message that names no account starts on the PC's active Codex account). A session
+  // keeps the account it started on, so the pick is made once, before the first message.
+  // { account, picked }: `picked` is true only for an account the owner picked that is still there.
+  function resolveCodexDraftAccount(accts = getSignedInCodexPreviewAccounts(), ov = S.newDraftModelOverride) {
+    if (!Array.isArray(accts) || !accts.length) return { account: null, picked: false };
+    const stagedId = ov && /*parity:start_on_chosen_account*/ ov.provider === 'codex' ? String(ov.accountId || '').trim() : '';
+    const staged = stagedId ? accts.find((a) => a.id === stagedId) || null : null;
+    if (staged) return { account: staged, picked: true };
+    return { account: accts.find((a) => a.active) || accts[0], picked: false };
+  }
+  // Is the open view a new Codex session's own draft (the new-session view, its mode Codex's)? Only there is the
+  // account picked.
+  function isCodexDraftView(provKey = S.newSessionProviderOfMode(S.prefs?.composerMode)) {
+    return (
+      /*parity:start_on_chosen_account*/ provKey === 'codex' &&
+      typeof S.isNewSessionMode === 'function' &&
+      S.isNewSessionMode() &&
+      /*parity:start_on_chosen_account*/ S.newSessionProviderOfMode(S.prefs?.composerMode) === 'codex'
+    );
+  }
+  // The account id a new Codex session's message names: the picked one, or none (the PC's active account).
+  // `ov`: the draft's saved pick as the send holds it (the live one is cleared while a message is on its way).
+  S.codexDraftAccountId = (ov = S.newDraftModelOverride) => {
+    const res = resolveCodexDraftAccount(getSignedInCodexPreviewAccounts(), ov);
+    return res.picked && res.account ? res.account.id : '';
+  };
+
   function setPickerHtml(el, html) {
     if (!el) return;
     const next = String(html ?? '');
@@ -2716,17 +2756,32 @@
           );
           return;
         }
+        // A Codex draft (one a session can start from): each pill picks the account this session starts on, with no
+        // switch of the active account. The ChatGPT tab looked at from another provider's draft, where no Codex
+        // session can start, only shows the accounts.
+        // (Home's box showing a kept Codex draft only shows them too: the pick is made in the draft's own view.)
+        const canPick = isCodexDraftView(cleanProv);
+        const chosen = canPick ? resolveCodexDraftAccount(codexAccts).account : null;
         const pillsHtml = codexAccts
           .map((acct) => {
             const labelParts = [acct.displayName];
             if (acct.workspaceName) labelParts.push(acct.workspaceName);
             if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
             const pillText = labelParts.join(' · ');
-            const tip = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''}) · ${acct.active ? 'new Codex sessions start on this account' : 'make it the active Codex account in Account & Usage to start sessions on it'}`;
-            return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span></span>`;
+            const about = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : ''})`;
+            const glyph = `<span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span>`;
+            if (!canPick) {
+              const tip = `${about} · ${acct.active ? 'new Codex sessions start on this account' : 'a standby Codex account'}`;
+              return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}">${glyph}</span>`;
+            }
+            const isSel = Boolean(chosen && chosen.id === acct.id);
+            const tip = isSel
+              ? `This session starts on ${about}`
+              : `Start this session on ${about}${acct.active ? '' : '; the active Codex account stays as it is'}`;
+            return `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}" data-picker-select-codex-account="${S.esc(acct.id)}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(tip)}">${glyph}</button>`;
           })
           .join('');
-        setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Signed-in ChatGPT accounts">${pillsHtml}</div>`);
+        setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="${canPick ? 'Codex account for this session' : 'Signed-in ChatGPT accounts'}">${pillsHtml}</div>`);
         return;
       }
 
@@ -3525,6 +3580,55 @@
       }
       return true;
     }
+    // The composer's Codex pill (how much the session asks): it opens its menu, and a level picked there is set
+    // (js/sidebar.js openCodexAccessMenu, js/chat.js setComposerCodexAccess).
+    const codexAccessOpenBtn = e?.target?.closest?.('[data-codex-access-open]');
+    if (codexAccessOpenBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      if (modPop && !modPop.hidden) {
+        modPop.hidden = true;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      }
+      S.haptic?.(8);
+      S.openCodexAccessMenu?.(codexAccessOpenBtn);
+      return true;
+    }
+    const codexAccessSetBtn = e?.target?.closest?.('[data-codex-access-set]');
+    if (codexAccessSetBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const level = String(codexAccessSetBtn.dataset.codexAccessSet || '');
+      S.closeIdeContextMenu?.();
+      S.haptic?.(8);
+      void S.setComposerCodexAccess?.(level);
+      return true;
+    }
+    // A Codex account pill on a Codex draft: this session starts on that account (the active one is not switched).
+    const codexAcctBtn = e?.target?.closest?.('[data-picker-select-codex-account]');
+    if (codexAcctBtn) {
+      if (S.isPinLocked?.()) return true;
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      S.haptic?.(8);
+      const acct = getSignedInCodexPreviewAccounts().find((a) => a.id === String(codexAcctBtn.dataset.pickerSelectCodexAccount || '').trim());
+      // Only on a Codex draft: a session that has started keeps its account.
+      if (!acct || !isCodexDraftView()) return true;
+      setSessionModelConfig({ provider: 'codex', persistProviderDefault: false, accountId: acct.id });
+      if (modPop) {
+        modPop.hidden = false;
+        S.$('composer-model-btn')?.setAttribute('aria-expanded', 'true');
+        positionModelPickerPopover(S.$('composer-model-btn'));
+      }
+      S.showToast?.(
+        acct.active
+          ? `This session starts on ${acct.displayName} (Codex)`
+          : `This session starts on ${acct.displayName} (Codex); the active account stays as it is`
+      );
+      return true;
+    }
     const pickerAcctBtn = e?.target?.closest?.('[data-picker-select-account]');
     if (pickerAcctBtn) {
       if (S.isPinLocked?.()) return true;
@@ -3822,7 +3926,7 @@
   // way if the folder cannot be used. An existing chat, or an Antigravity account, still switches.
   function canStartOnChosenAccount(provider, acct, isNewChat) {
     return Boolean(
-      /*parity:start_on_chosen_account*/ provider === 'claude' &&
+      /*parity:start_on_chosen_account*/ /*codex:own*/ provider === 'claude' &&
         isNewChat &&
         acct &&
         !acct.active &&
@@ -3834,7 +3938,7 @@
   // setSessionModelConfig when another account is staged.
   function markDraftOwnFolder(ownFolder, accountId) {
     const ov = S.newDraftModelOverride;
-    if (!ownFolder || !ov || /*parity:start_on_chosen_account*/ ov.provider !== 'claude' || ov.accountId !== accountId) return;
+    if (!ownFolder || !ov || /*parity:start_on_chosen_account*/ /*codex:none*/ ov.provider !== 'claude' || ov.accountId !== accountId) return;
     ov.ownFolder = true;
     // Saved with the draft too, so a reload keeps the promise (js/chat.js sanitizeSavedDraftModelOverride).
     S.syncSavedNewDraftModelOverride?.();

@@ -11877,6 +11877,69 @@ html[data-theme="light"] .q-dock-btn.primary {
   color: var(--crimson);
 }
 
+/* The composer's Codex pill menu: each level with what it means under it. */
+.ctx-access-head {
+  padding: 4px 9px 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ctx-menu-item.ctx-access-item {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 320px;
+}
+
+.ctx-access-item .ctx-menu-ico {
+  margin-top: 2px;
+  color: var(--emerald);
+}
+
+.ctx-access-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ctx-access-title {
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.ctx-access-desc {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
+.ctx-access-note {
+  max-width: 320px;
+  padding: 6px 9px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--amber);
+}
+
+.ctx-access-limit {
+  max-width: 320px;
+  padding: 6px 9px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.ide-context-menu.is-phone-sheet .ctx-menu-item.ctx-access-item,
+.ide-context-menu.is-phone-sheet .ctx-access-note,
+.ide-context-menu.is-phone-sheet .ctx-access-limit {
+  max-width: none;
+}
+
 .ide-context-sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -19531,6 +19594,26 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .composer-agy-mode-pill.is-plan {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border-color: var(--emerald-line);
+}
+
+/* Codex: how much the session asks. Full access (the default) wears Claude's Bypass amber; Ask each time is the
+   plain pill; Work in folder is steel; Read only reads as the safe one. */
+.composer-codex-access-pill.is-full {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.composer-codex-access-pill.is-folder {
+  color: var(--steel);
+  background: var(--steel-soft);
+  border-color: var(--steel-line);
+}
+
+.composer-codex-access-pill.is-read {
   color: var(--emerald);
   background: var(--emerald-soft);
   border-color: var(--emerald-line);

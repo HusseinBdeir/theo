@@ -3734,6 +3734,89 @@
     }
   }
 
+  // The menu of the composer's Codex pill (how much the session asks: js/chat.js codexAccessMenuModel): the three
+  // levels, each with what it means, the one in use marked. A bottom sheet on a phone, a menu above the pill elsewhere.
+  // A second tap on the pill closes it.
+  function openCodexAccessMenu(anchorEl = null) {
+    if (S.isPinLocked()) return false;
+    const menuEl = S.$('ide-context-menu');
+    if (!menuEl) return false;
+    if (!menuEl.hidden && menuEl.querySelector('[data-codex-access-set]')) {
+      closeIdeContextMenu();
+      return false;
+    }
+    const model = S.codexAccessMenuModel?.();
+    if (!model) return false;
+    S.hideIdeMicroTip();
+    const isPhoneSheet = (window.innerWidth || 1280) <= 640 || (window.innerHeight || 800) <= 520;
+    const nodes = [];
+    const head = document.createElement('div');
+    head.className = 'ctx-access-head';
+    head.textContent = 'How much Codex asks';
+    nodes.push(head);
+    for (const lvl of model.levels) {
+      const on = lvl.id === model.current;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ctx-menu-item ctx-access-item${on ? ' active' : ''}`;
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      btn.setAttribute('data-codex-access-set', lvl.id);
+      const ico = document.createElement('span');
+      ico.className = 'ctx-menu-ico';
+      ico.setAttribute('aria-hidden', 'true');
+      if (on) ico.innerHTML = S.UI_ICONS.check || '';
+      const words = document.createElement('span');
+      words.className = 'ctx-access-words';
+      const title = document.createElement('span');
+      title.className = 'ctx-access-title';
+      title.textContent = lvl.label;
+      const desc = document.createElement('span');
+      desc.className = 'ctx-access-desc';
+      desc.textContent = lvl.desc;
+      words.append(title, desc);
+      btn.append(ico, words);
+      nodes.push(btn);
+    }
+    if (model.note) {
+      const note = document.createElement('div');
+      note.className = 'ctx-access-note';
+      note.textContent = model.note;
+      nodes.push(note);
+    }
+    // What the levels that stop asking do not do (a guard against accidents, not a security wall): always shown.
+    if (model.limit) {
+      const limit = document.createElement('div');
+      limit.className = 'ctx-access-limit';
+      limit.textContent = model.limit;
+      nodes.push(limit);
+    }
+    menuEl.replaceChildren(...nodes);
+    resetIdeContextMenuSurface(menuEl);
+    if (isPhoneSheet) {
+      menuEl.classList.add('is-phone-sheet');
+      menuEl.setAttribute('role', 'dialog');
+      menuEl.setAttribute('aria-modal', 'true');
+      menuEl.setAttribute('aria-label', 'How much Codex asks');
+      const backdrop = S.$('ide-context-sheet-backdrop');
+      if (backdrop) backdrop.hidden = false;
+      menuEl.hidden = false;
+      menuEl.scrollTop = 0;
+    } else {
+      menuEl.setAttribute('aria-label', 'How much Codex asks');
+      menuEl.hidden = false;
+      const aRect = anchorEl?.getBoundingClientRect?.() || { left: 16, top: (window.innerHeight || 800) - 80 };
+      const mRect = menuEl.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.max(8, Math.min(aRect.left, vw - (mRect.width || 280) - 8));
+      const top = Math.max(8, Math.min(aRect.top - (mRect.height || 200) - 6, vh - (mRect.height || 200) - 8));
+      menuEl.style.left = `${left}px`;
+      menuEl.style.top = `${top}px`;
+    }
+    return true;
+  }
+
   function isParentSubSessionsCollapsed(parentId) {
     const pid = String(parentId || '').trim();
     if (!pid) return false;
@@ -9757,6 +9840,7 @@
     noteOwnerNavigation,
     forgetShownSessionForRead,
     closeIdeContextMenu,
+    openCodexAccessMenu,
     closeOtherEditorTabs,
     closeReadEditorTabs,
     ensureEditorTabOpen,

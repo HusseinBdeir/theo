@@ -4749,7 +4749,7 @@
         !e.target?.closest?.('[data-group-ctx-menu]') &&
         !e.target?.closest?.('[data-acct-ctx-menu]') &&
         !e.target?.closest?.('[data-sess-bulk-act="group"]') &&
-        !e.target?.closest?.('#btn-editor-tabs-overflow')
+        !e.target?.closest?.('#btn-editor-tabs-overflow, [data-codex-access-open]')
       ) {
         S.closeIdeContextMenu();
       }
