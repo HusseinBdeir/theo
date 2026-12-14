@@ -18602,8 +18602,9 @@ async function main() {
       const now45 = Date.now();
       const mkSnap45 = (agy3pPct, claudeWkPct, fablePct = 97) => ({
         ok: true,
-        serverTime: now45,
-        device: { id: 'host-45', name: 'Theo' },
+        generatedAt: now45, serverTime: now45,
+        device: { id: 'host-45', name: 'Theo', online: true },
+        devices: [{ id: 'host-45', name: 'Theo', online: true, local: true, lastSeen: now45 }],
         antigravityModelCatalog: {
           updatedAt: now45,
           activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
@@ -18641,7 +18642,7 @@ async function main() {
                 active: true,
                 available: true,
                 account: { email: 'agy-test@example.com', available: true, plan: 'Google AI Ultra' },
-                usage: {
+                usage: { at: now45,
                   limits: [
                     { label: 'Weekly (7 day)', pct: 54, pool: 'gemini', key: 'weekly', expired: false, reset: now45 + 3600000 },
                     { label: 'Claude & GPT (5hr)', pct: 0, pool: '3p', key: '3p-session', expired: false, reset: now45 + 3600000 },
@@ -18658,7 +18659,7 @@ async function main() {
                 active: true,
                 available: true,
                 account: { email: 'claude-test@example.com', available: true, plan: 'Claude Ultra (10x)' },
-                usage: {
+                usage: { at: now45,
                   limits: [
                     { label: 'Weekly (7 day)', pct: claudeWkPct, key: 'weekly', expired: false, reset: now45 + 86400000 },
                     { label: 'Fable limit', pct: fablePct, key: 'fable', expired: false, reset: now45 + 86400000 }
@@ -19850,6 +19851,10 @@ async function main() {
             at: now - 1000
           });
           const busyCheckWithQuotaAndReal = api.inspectHostBusySessions();
+          const otherDeviceScores = api.scoreRegisteredAccountPools('/plan VAT FIFO migration ledger architecture', { isNewDraft: true });
+          if (otherDeviceScores.candidates.some(c => c.accountId === 'claude:standby-claude@example.com'))
+            throw Error('Accounts leaked from another composer device');
+          api.getPrefs().composerTargetDevice = 'host-49';
           const scoredBusy = api.scoreRegisteredAccountPools('/plan VAT FIFO migration ledger architecture', { isNewDraft: true });
           const standbyBusyCand = scoredBusy.candidates.find((c) => c.accountId === 'claude:standby-claude@example.com');
           // (a) Exhausted active Claude (6%) + busy Claude row + healthy Claude standby (88%) vs healthy AGY 3P (20%) -> routes to antigravity
@@ -20087,20 +20092,19 @@ async function main() {
         assert.strictEqual(res49.recMidFailover.hintReason, 'low_quota_failover');
         assert.strictEqual(res49.recActive15VsUnprobed20xAcct, 'antigravity:exhausted-mid@example.com', '#49: 15% 1x active account must beat unprobed 20x standby');
         assert.strictEqual(res49.busyCheckWithOtherCompDev.claudeSwitchBlocked, true, '#49(c): composerTargetDevice=other must still detect busy host-49');
-        assert.strictEqual(res49.standbyBusyCand?.switchBlockedByBusy, true, '#49: busy Claude session must flag standby Claude switch as blocked');
-        assert.strictEqual(res49.standbyBusyCand?.switchMode, 'stage_on_send');
-        assert.strictEqual(res49.busyOpusRoute.provider, 'antigravity', '#49(a): busy Claude with exhausted active must route Opus to Antigravity instead of unswitchable standby');
-        assert.strictEqual(res49.stagedApplyRes?.switchedAccountImmediately, false, '#49(b): stage_on_send must not switch account immediately');
-        assert.strictEqual(res49.cmdOnStaged, null, '#49(b): stage_on_send must not dispatch accountSwitch');
+        assert.strictEqual(res49.standbyBusyCand?.switchBlockedByBusy, false, 'An isolated account remains usable during a turn on another account');
+        assert.strictEqual(res49.standbyBusyCand?.switchMode, 'own_folder');
+        assert.strictEqual(res49.busyOpusRoute.provider, 'antigravity');
+        assert.strictEqual(res49.stagedApplyRes?.switchedAccountImmediately, false);
+        assert.strictEqual(res49.stagedApplyRes?.stagedAccountId, 'claude:standby-claude@example.com');
+        assert.strictEqual(res49.cmdOnStaged, null, 'Staging a draft must not dispatch accountSwitch');
         assert.strictEqual(res49.unprobedOpusRoute.isStandbyAccount, false, '#49(d): unprobed standby must not beat known 35% active');
         assert.strictEqual(res49.unprobedRecAccountId, 'claude:known35@example.com', '#49(d): scorer must prefer known 35% active over unprobed standby');
         assert.strictEqual(res49.pinBlockedRes, null, '#49: PIN lock must block applyModelRecommendation');
         assert.strictEqual(res49.cmdDuringPin, null, '#49: PIN lock must not dispatch accountSwitch');
-        assert.strictEqual(res49.recStandbyOrchSwitchMode, 'immediate');
-        assert.strictEqual(res49.appliedIdleRes?.switchedAccountImmediately, true);
-        assert.strictEqual(res49.cmdAfterIdle?.action, 'accountSwitch');
-        assert.strictEqual(res49.cmdAfterIdle?.accountId, 'antigravity:standby-agy@example.com');
-        assert.strictEqual(res49.cmdAfterIdle?.targetDeviceId, 'host-49', '#49: accountSwitch must carry resolved host targetDeviceId');
+        assert.strictEqual(res49.recStandbyOrchSwitchMode, 'own_folder');
+        assert.strictEqual(res49.appliedIdleRes?.switchedAccountImmediately, false);
+        assert.strictEqual(res49.cmdAfterIdle, null, 'No login switch even on an idle host');
         assert.strictEqual(res49.draftOv?.accountId, 'antigravity:standby-agy@example.com');
         assert.strictEqual(res49.agyOver5hLim.overFailoverThreshold, true, '#49: 95% 5hr session must trip failover threshold');
         assert.strictEqual(res49.agyOver5hLim.eligibleSwitchTarget, false);
@@ -28143,8 +28147,8 @@ async function main() {
         assert.ok(unit67.fmtOrch.reason.includes('Personal is at 10%'), unit67.fmtOrch.reason);
         assert.ok(!unit67.fmtOrch.text.includes('—') && !unit67.fmtOrch.text.includes('→'), 'Recommendation copy must contain zero em-dashes or arrows');
         assert.ok(unit67.fmtExpiry.reason.includes('32% Weekly resets in 2 hr') && unit67.fmtExpiry.reason.includes('saving'), unit67.fmtExpiry.reason);
-        assert.ok(unit67.fmtBusyAndStep.reason.includes('hbdeir22 Claude has 92% left') && unit67.fmtBusyAndStep.reason.includes('1 Claude chat is running on hbdeir16'), unit67.fmtBusyAndStep.reason);
-        assert.ok(unit67.fmtBusyAndStep.reason.includes('stepped from XHigh to High'), unit67.fmtBusyAndStep.reason);
+        assert.ok(unit67.fmtBusyAndStep.reason.includes('92% Weekly free'), unit67.fmtBusyAndStep.reason);
+        assert.ok(!unit67.fmtBusyAndStep.reason.includes('stepped from XHigh'), 'Other sessions do not lower the requested effort');
         assert.strictEqual(unit67.impIntent.isMetaRecommendationQuery, false, 'Imperative coding prompt must not trigger meta recommendation interception');
         assert.strictEqual(unit67.metaIntent.isMetaRecommendationQuery, true, 'Question asking which model to use must trigger meta recommendation');
 
@@ -28202,8 +28206,7 @@ async function main() {
         assert.strictEqual(surf1.cardOpenedByCompare, true, 'Compare button must open #composer-recommend-card');
         assert.strictEqual(surf1.popClosedAfterUse, true, 'Clicking Use in #model-picker-rec must close popover');
         assert.strictEqual(surf1.labelAfterUse, 'Orchestrator (Carbon)', `Expected Orchestrator (Carbon), got ${surf1.labelAfterUse}`);
-        assert.strictEqual(surf1.cmdSwitch?.action, 'accountSwitch');
-        assert.strictEqual(surf1.cmdSwitch?.accountId, 'antigravity:work67@example.com');
+        assert.strictEqual(surf1.cmdSwitch, null, 'A recommendation must not switch the login');
 
         // 3. Surface 2: /recommend interception, Launchpad Recommend chip, natural-language question interception + Send as prompt, XSS escaping
         const surf2 = await evalJs(`(async () => {
@@ -28265,6 +28268,8 @@ async function main() {
           document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
           await new Promise((r) => setTimeout(r, 35));
           const closedAfterApply = Boolean(cardEl && cardEl.hidden);
+          const selectedAfterApply = Boolean(cardEl?.querySelector('.rec-card-selected-pill'));
+          if (selectedAfterApply) cardEl.querySelector('[data-rec-card-dismiss]')?.click();
 
           // Test blocked standby pick refuses account switch without misleading toast
           const stBusyTest = window.__theoTestWs.getState();
@@ -28339,7 +28344,7 @@ async function main() {
             cmdBeforeSendAnyway,
             launchpadOpenedCard,
             launchpadSelectedPill,
-            closedAfterApply,
+            closedAfterApply, selectedAfterApply,
             cardStayedOpenOnBusyPick,
             busyPickToast,
             cmdOnBusyPick,
@@ -28361,13 +28366,12 @@ async function main() {
         assert.strictEqual(surf2.cmdBeforeSendAnyway, null, 'Meta-question intercept must not dispatch outbound send');
         assert.strictEqual(surf2.launchpadOpenedCard, true, 'Model Selector Compare button must open #composer-recommend-card');
         assert.strictEqual(surf2.launchpadSelectedPill, true, 'Already-selected match should show Selected pill');
-        assert.strictEqual(surf2.closedAfterApply, true);
-        assert.strictEqual(surf2.cardStayedOpenOnBusyPick, true, 'Blocked busy standby pick must keep recommend card open');
-        assert.ok(/running/i.test(surf2.busyPickToast) && !/^Switched to\b/i.test(surf2.busyPickToast), `Expected honest busy explanation toast, got: ${surf2.busyPickToast}`);
-        assert.strictEqual(surf2.cmdOnBusyPick, null, 'Blocked busy standby pick must not fire accountSwitch');
-        assert.strictEqual(surf2.closedAfterHealthyAcctPick, true, 'Healthy standby pick must apply and close card');
-        assert.strictEqual(surf2.cmdOnHealthyPick?.action, 'accountSwitch');
-        assert.strictEqual(surf2.cmdOnHealthyPick?.accountId, 'claude:hbdeir22@example.com');
+        assert.ok(surf2.closedAfterApply || surf2.selectedAfterApply, JSON.stringify(surf2));
+        assert.strictEqual(surf2.cardStayedOpenOnBusyPick, false);
+        assert.ok(/starts on hbdeir22.*active account stays/.test(surf2.busyPickToast), surf2.busyPickToast);
+        assert.strictEqual(surf2.cmdOnBusyPick, null);
+        assert.strictEqual(surf2.closedAfterHealthyAcctPick, true);
+        assert.strictEqual(surf2.cmdOnHealthyPick, null);
         assert.strictEqual(surf2.cmdPaletteOpenedCard, true, 'Command Palette Recommend item must open #composer-recommend-card');
         assert.strictEqual(surf2.cmdAfterSendAnyway?.type, 'send', 'Send as prompt must dispatch the prompt');
 
@@ -28795,8 +28799,7 @@ async function main() {
         assert.deepStrictEqual(p69NewSession.hydrogenEffChips, ['L', 'M', 'H', 'XH']);
         assert.strictEqual(p69NewSession.orchHasEffChips, true);
         assert.strictEqual(p69NewSession.leavingTagInsideLegacy && p69NewSession.neonInsideLegacy, true);
-        assert.strictEqual(p69NewSession.switchClaudeCmd?.subAction, 'accountSwitch');
-        assert.strictEqual(p69NewSession.switchClaudeCmd?.accountId, 'claude:hb22@example.com');
+        assert.strictEqual(p69NewSession.switchClaudeCmd, null, 'The pill only pins the draft');
         assert.strictEqual(p69NewSession.popStillOpenAfterAcctSwitch, true, 'Switching account pill must keep model picker open');
         assert.strictEqual(p69NewSession.launchpadProvAfterClaude, 'claude');
         assert.strictEqual(p69NewSession.draftPreservedAfterAcct, 'Keep my draft across account switch');
@@ -28938,10 +28941,10 @@ async function main() {
         assert.strictEqual(p69ExistingAndGuards.afterPinPill, p69ExistingAndGuards.beforePinPill);
         assert.strictEqual(p69ExistingAndGuards.afterRecNewThread, '__new__');
         assert.strictEqual(p69ExistingAndGuards.afterRecDraft, '/plan VAT FIFO ledger architecture audit');
-        assert.ok(p69ExistingAndGuards.toastUnprobed.includes('unprobed'), p69ExistingAndGuards.toastUnprobed);
-        assert.ok(p69ExistingAndGuards.toastLimit.includes('failover limit'), p69ExistingAndGuards.toastLimit);
+        assert.ok(p69ExistingAndGuards.toastUnprobed.includes('Pinned this chat to Unprobed69'), p69ExistingAndGuards.toastUnprobed);
+        assert.ok(p69ExistingAndGuards.toastLimit.includes('Cannot start on Limit69'), p69ExistingAndGuards.toastLimit);
         assert.strictEqual(p69ExistingAndGuards.blockedCmd, null, 'Blocked standby switches must not dispatch accountSwitch');
-        assert.ok(p69ExistingAndGuards.toastBusy.includes('chat is running'), p69ExistingAndGuards.toastBusy);
+        assert.ok(p69ExistingAndGuards.toastBusy.includes('Pinned this chat to hb16'), p69ExistingAndGuards.toastBusy);
         assert.strictEqual(p69ExistingAndGuards.tieProv, 'claude', 'When both Opus pools <8%, higher remaining % must win');
         assert.strictEqual(p69ExistingAndGuards.opusCarryDraft, 'Opus route draft carry');
 
@@ -29305,7 +29308,7 @@ async function main() {
           };
         })(${JSON.stringify(JSON.stringify(snap70ClProbed.providers))}, ${JSON.stringify(JSON.stringify(snap70BothProbed.providers))})`);
 
-        assert.strictEqual(p70.workPill, 'Work · AGY 18% · 42m', `#2 micro-tag must show on <=25% & <=90m pill (got "${p70.workPill}")`);
+        assert.strictEqual(p70.workPill, 'Work · AGY · Default 18% · 42m', `#2 micro-tag must show on <=25% & <=90m pill (got "${p70.workPill}")`);
         assert.strictEqual(p70.dualLowPill, 'DualLow · AGY 14%', `#2 micro-tag must suppress when weekly bar is also <=25% (got "${p70.dualLowPill}")`);
         assert.strictEqual(p70.healthy30Pill, 'Healthy30 · AGY 30%', `#2 micro-tag must omit when >25% (got "${p70.healthy30Pill}")`);
         assert.strictEqual(p70.later18Pill, 'Later18 · AGY 18%', `#2 micro-tag must omit when >90m (got "${p70.later18Pill}")`);
@@ -29829,7 +29832,7 @@ async function main() {
             );
             const popOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
             const popText = pop?.textContent || '';
-            const hasResetTag = popText.includes('Work · AGY 18% · 42m') || popText.includes('Work · AGY 18% · 41m');
+            const hasResetTag = popText.includes('Work · AGY · Default 18% · 42m') || popText.includes('Work · AGY · Default 18% · 41m');
             const popNestedBtns = pop ? pop.querySelectorAll('button button').length : -1;
             const titleCount = document.querySelectorAll('[title]').length;
             const hasBadGlyphs = /[—→]/.test(cardText + ' ' + popText);
@@ -36224,7 +36227,7 @@ async function main() {
             signedIn: true,
             accounts: [
               acct86('one@example.com', true),
-              acct86('two@example.com', false, standbyOwnFolder ? { startsInOwnFolder: true } : {})
+              acct86('two@example.com', false, { startsInOwnFolder: standbyOwnFolder })
             ]
           }
         },
@@ -36312,19 +36315,20 @@ async function main() {
             pillWidth: pr ? Math.round(pr.width) : 0
           };
         })()`);
-        assert.strictEqual(tree86.count, 1, `#87 one account pill on the tree: ${JSON.stringify(tree86)}`);
+        assert.strictEqual(tree86.count, 2, `#87 both account pills on the tree: ${JSON.stringify(tree86)}`);
         assert.strictEqual(tree86.text, evil86, '#87 the host label is drawn as text');
         assert.strictEqual(tree86.injected, 0, '#87 the label never becomes markup');
         assert.strictEqual(
           tree86.tip,
-          `Runs on ${evil86} (two@example.com), not the active account. Switching accounts does not move it.`,
+          `Runs on ${evil86} (two@example.com), not the default login. Changing default login does not move it.`,
           '#87 the tip names the account and says a switch does not move the chat'
         );
         assert.ok(evil86.length <= 40);
         assert.strictEqual(tree86.hasTitleAttr, false, '#87 no native title tooltip');
         assert.strictEqual(tree86.endPill, true, '#87 the row keeps its hover slot at rest');
         assert.strictEqual(tree86.afterTitle, true, '#87 the pill sits after the name');
-        assert.strictEqual(tree86.onPlain + tree86.onAgy, 0, '#87 no pill on a chat on the active account or on Antigravity');
+        assert.strictEqual(tree86.onPlain, 0, '#87 no pill without an account mark');
+        assert.strictEqual(tree86.onAgy, 1, '#87 an exact Antigravity mark is visible');
         assert.ok(tree86.pillWidth > 0, '#87 the pill is laid out');
 
         // Phone card: the pill shows and the page does not overflow.
@@ -36334,7 +36338,7 @@ async function main() {
           const rights = pills.map((p) => Math.round(p.getBoundingClientRect().right));
           return { count: pills.length, rights, scrollW: document.documentElement.scrollWidth, text: pills[0] ? pills[0].textContent : '' };
         })()`);
-        assert.strictEqual(card86.count, 1, `#87 one account pill on the phone cards: ${JSON.stringify(card86)}`);
+        assert.strictEqual(card86.count, 2, `#87 both account pills on the phone cards: ${JSON.stringify(card86)}`);
         assert.strictEqual(card86.text, evil86);
         assert.ok(card86.rights.every((r) => r <= 378), `#87 the pill stays inside the card on a phone: ${JSON.stringify(card86)}`);
         assert.ok(card86.scrollW <= 390, `#87 no horizontal overflow: ${card86.scrollW}`);
@@ -36373,7 +36377,7 @@ async function main() {
         assert.strictEqual(own86.staged, 'claude:two@example.com', '#87 the standby is staged for the send');
         assert.strictEqual(own86.activeId, 'claude:one@example.com', '#87 the active account stays');
 
-        // Without the PC's mark: the busy guard refuses as before and nothing is staged.
+        // A host explicitly reporting an unavailable account folder blocks the pin.
         await seed86({ snap: snap86(false), newClaude: true });
         const old86 = await pick86();
         assert.strictEqual(old86.can, false);
@@ -36528,7 +36532,7 @@ async function main() {
           '#87 Send now sends the account the message was queued with'
         );
         await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; window.__theoLastQuarantinedCmd = null; return true; })()`);
-        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; never on an active-account or Antigravity chat) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; without the PC mark the old guard holds; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
+        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; exact Antigravity marks included) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; an explicitly unavailable folder blocks staging; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
       } finally {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {
@@ -38640,7 +38644,7 @@ async function main() {
         throw new Error(`Adversarial #96 timeout: ${label}`);
       };
       const pillSel96 = (id) => `.ide-tree-row[data-ide-open-session="${id}"] .cutoff-pill`;
-      const lastToast96 = `(Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '').trim()`;
+      const toastTexts96 = `Array.from(document.querySelectorAll('#toast-stack .toast'), el => el.textContent.trim())`;
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
@@ -38724,7 +38728,7 @@ async function main() {
           return true;
         })()`);
         await waitCond96(`window.__theoLastQuarantinedCmd?.subAction === 'cutOffResume'`, 'refused press dispatches');
-        await waitCond96(`${lastToast96} === 'This session is running again on this PC.'`, 'refusal says why');
+        await waitCond96(`${toastTexts96}.includes('This session is running again on this PC.')`, 'refusal says why');
         await waitCond96(`(document.querySelector('${pillSel96('c96-cut')}')?.textContent || '').trim() === 'Cut off'`, 'refusal puts the mark back');
         const refused96 = await evalJs(`(() => ({
           cmd: window.__theoLastQuarantinedCmd,

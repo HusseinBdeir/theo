@@ -4772,7 +4772,7 @@
   // switching the shared default login. Fails closed when an account is signed out, ineligible, or explicitly marked
   // startsInOwnFolder === false by an older host.
   function canStartOnChosenAccount(provider, acct, isNewChat) {
-    if (!isNewChat || !acct) return false;
+    if (!isNewChat || !acct || (acct.provider && acct.provider !== provider)) return false;
     if (
       /*parity:start_on_chosen_account*/ /*codex:own*/ provider !== 'claude' &&
       /*parity:start_on_chosen_account*/ /*codex:own*/ provider !== 'antigravity'
@@ -6072,7 +6072,7 @@
             if (!isNewDraft && provKey !== activeRow?.provider) {
               switchMode = switchBlockedByBusy || switchDeferredByBusy ? 'new_session_stage' : 'new_session_immediate';
             } else {
-              switchMode = switchBlockedByBusy || switchDeferredByBusy ? 'stage_on_send' : 'immediate';
+              switchMode = startsInOwnFolder ? 'own_folder' : 'stage_on_send';
             }
           } else if (!isNewDraft && provKey !== activeRow?.provider) {
             switchMode = 'new_session_immediate';
@@ -6309,10 +6309,7 @@
             ? 'new_session_stage'
             : 'new_session_immediate';
       } else if (effectiveWinner.isStandbyAccount) {
-        switchMode =
-          effectiveWinner.switchBlockedByBusy || effectiveWinner.switchDeferredByBusy
-            ? 'stage_on_send'
-            : 'immediate';
+        switchMode = effectiveWinner.startsInOwnFolder ? 'own_folder' : 'stage_on_send';
       }
     }
 
@@ -6541,14 +6538,6 @@
     }
     S.showToast?.(`${signedInCount <= 1 ? 'Signed out' : 'Disconnected'} ${email || cleanAcctId}`);
     return innerRes || rawRes || { ok: true };
-  }
-
-  function applyAccountSwitchOptimistically(provider, accountId, targetDeviceId = '') {
-    const cleanProv = S.liveProviderOf(provider);
-    const cleanAcctId = String(accountId || '').trim();
-    if (!cleanAcctId) return false;
-    switchAccountFromUi({ provider: cleanProv, accountId: cleanAcctId, targetDeviceId }).catch?.(() => {});
-    return true;
   }
 
   function applyModelRecommendation(recOrResult, opts = {}) {

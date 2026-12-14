@@ -290,7 +290,13 @@ module.exports = {
         groups: [],
         rows: rows.filter((r) => [1, 2, 3, 4].includes(Number(r.id.slice(-2))))
       };
-      await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
+      // A partial refresh preserves older rows (#109). Boot the four-row boundary fixture independently.
+      await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+      await sleep(100);
+      await evalJs(`((state) => {
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state, snapshot: state, threads: {}, updatedAt: Date.now() }));
+      })(${JSON.stringify(srv.mockStatePayload)})`);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
       const noFoldDeadline = Date.now() + 5000;
       while (Date.now() < noFoldDeadline) {
         const cnt = await evalJs(`document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="13300000"]').length`).catch(() => 0);
@@ -298,6 +304,8 @@ module.exports = {
         await sleep(100);
       }
       await sleep(80);
+      assert.strictEqual(await evalJs(`document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="13300000"]').length`),
+        4, '#133 all four protected rows must be visible');
       const zeroClosedHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]'))`);
       assert.strictEqual(zeroClosedHasFold, false, '#133 omits Closed fold when zero closed idle rows exist');
 

@@ -4993,7 +4993,7 @@ html[data-theme="dark"] .toast-cta {
 
   /* Compact two-row Session Cards on Phone */
   .session-card {
-    padding: 6px 9px;
+    padding: 4px 9px;
     gap: 2px;
   }
   .sess-left {
