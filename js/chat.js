@@ -5182,7 +5182,7 @@
     return true;
   }
 
-  let splitNewPaneMeta = { parentId: '', groupId: '', modelOverride: null };
+  let splitNewPaneMeta = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
 
   function saveCurrentSplitNewPaneMeta() {
     if (!S.isNewSessionMode?.()) return;
@@ -5190,9 +5190,17 @@
     splitNewPaneMeta = {
       parentId: String(S.prefs.newSessionParentId || '').trim(),
       groupId: String(S.prefs.newSessionGroupId || '').trim(),
+      repoPrefix: sanitizeSavedDraftRepoPrefix(S.prefs.composerRepoPrefix),
+      repoKnown: true,
       modelOverride: S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null
     };
-    if (splitNewPaneMeta.parentId || splitNewPaneMeta.groupId || splitNewPaneMeta.modelOverride) {
+    if (
+      getSavedNewDraftLinkMeta().hasContent ||
+      splitNewPaneMeta.parentId ||
+      splitNewPaneMeta.groupId ||
+      splitNewPaneMeta.repoPrefix ||
+      splitNewPaneMeta.modelOverride
+    ) {
       newDraftSavedLink = { ...newDraftSavedLink, ...splitNewPaneMeta };
     }
   }
@@ -5208,6 +5216,11 @@
       S.prefs.selectedThreadId = '__new__';
       S.prefs.newSessionParentId = savedLink?.parentId || splitNewPaneMeta.parentId || '';
       S.prefs.newSessionGroupId = savedLink?.groupId || splitNewPaneMeta.groupId || '';
+      if (savedLink?.hasContent) {
+        if (savedLink.repoKnown) S.prefs.composerRepoPrefix = savedLink.repoPrefix || '';
+      } else if (splitNewPaneMeta.repoKnown) {
+        S.prefs.composerRepoPrefix = splitNewPaneMeta.repoPrefix || '';
+      }
       const modOv = savedLink?.modelOverride || splitNewPaneMeta.modelOverride;
       S.newDraftModelOverride = modOv ? { ...modOv } : null;
       S.clearPinnedNav?.();
@@ -5532,13 +5545,23 @@
               (threadDetail.title && threadDetail.title !== 'Session')))
       );
     const initialDraftModelCfg = isNewDraft ? S.getEffectiveSessionModelConfig(null, newProv, true) : null;
+    const savedNewDraftMeta = isNewDraft && !S.isNewSessionMode?.() ? getSavedNewDraftLinkMeta() : null;
+    const newDraftRepo = isNewDraft
+      ? S.isNewSessionMode?.()
+        ? String(S.prefs.composerRepoPrefix || '').trim()
+        : savedNewDraftMeta?.hasContent && savedNewDraftMeta.repoKnown
+          ? savedNewDraftMeta.repoPrefix || ''
+          : splitNewPaneMeta.repoKnown
+            ? splitNewPaneMeta.repoPrefix || ''
+            : String(S.prefs.composerRepoPrefix || '').trim()
+      : '';
     const activeRow = isNewDraft
       ? {
           id: '__new__',
           title: `New ${/*parity:provider_filter*/ newProv === 'claude' ? 'Claude Code' : newProv === 'codex' ? 'Codex' : 'Antigravity'} Session`,
           provider: newProv,
-          folder: S.prefs.composerRepoPrefix
-            ? `Scope: ${S.prefs.composerRepoPrefix}`
+          folder: newDraftRepo
+            ? `Scope: ${newDraftRepo}`
             : 'Workspace',
           model: initialDraftModelCfg.displayLabel,
           effort: initialDraftModelCfg.effort,
@@ -9322,7 +9345,7 @@
   // so a fill can only land in the draft it was started for.
   let phaseHandoffGen = 0;
   let composerDraftSaveTimer = 0;
-  let newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+  let newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
   // Unsent-draft mark (v147): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
@@ -9428,6 +9451,13 @@
     }
   }
 
+  function sanitizeSavedDraftRepoPrefix(raw) {
+    const clean = String(raw || '').trim().slice(0, 120);
+    if (!clean || /[\r\n\0]/.test(clean)) return '';
+    if (S.RETIRED_WORKSPACE_IDS?.has(clean)) return '';
+    return clean;
+  }
+
   function sanitizeSavedDraftModelOverride(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const rawProv = String(raw.provider || '').trim();
@@ -9479,17 +9509,22 @@
     const saved = readComposerDraftStore().items[key] || null;
     if (!saved) return null;
     const savedMod = key === COMPOSER_DRAFT_NEW_KEY ? sanitizeSavedDraftModelOverride(saved.modelOverride) : null;
+    const hasSavedRepoKey = key === COMPOSER_DRAFT_NEW_KEY && Object.prototype.hasOwnProperty.call(saved, 'repoPrefix');
+    const savedRepo = hasSavedRepoKey ? sanitizeSavedDraftRepoPrefix(saved.repoPrefix) : '';
     const entry = {
       text: String(saved.text || ''),
       atts: Array.isArray(saved.refs) ? saved.refs.map((r) => ({ ...r })) : [],
       ...(key === COMPOSER_DRAFT_NEW_KEY && saved.parentId ? { parentId: String(saved.parentId).trim() } : {}),
       ...(key === COMPOSER_DRAFT_NEW_KEY && saved.groupId ? { groupId: String(saved.groupId).trim() } : {}),
+      ...(hasSavedRepoKey ? { repoPrefix: savedRepo, repoKnown: true } : key === COMPOSER_DRAFT_NEW_KEY ? { repoKnown: false } : {}),
       ...(savedMod ? { modelOverride: savedMod } : {})
     };
-    if (key === COMPOSER_DRAFT_NEW_KEY && (entry.parentId || entry.groupId || savedMod)) {
+    if (key === COMPOSER_DRAFT_NEW_KEY) {
       newDraftSavedLink = {
         parentId: entry.parentId || '',
         groupId: entry.groupId || '',
+        repoPrefix: savedRepo,
+        repoKnown: hasSavedRepoKey,
         modelOverride: savedMod ? { ...savedMod } : null
       };
     }
@@ -9499,19 +9534,28 @@
     return entry;
   }
 
-  function setSavedNewDraftLinkMeta(parentId = '', groupId = '') {
+  function setSavedNewDraftLinkMeta(parentId = '', groupId = '', repoPrefix = undefined) {
     const cleanPid = String(parentId || '').trim();
     const cleanGid = String(groupId || '').trim();
+    const nextRepoKnown = repoPrefix !== undefined ? true : Boolean(newDraftSavedLink.repoKnown);
+    const cleanRepo =
+      repoPrefix !== undefined
+        ? sanitizeSavedDraftRepoPrefix(repoPrefix)
+        : sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix);
     const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
     newDraftSavedLink = {
       parentId: cleanPid,
       groupId: cleanGid,
+      repoPrefix: cleanRepo,
+      repoKnown: nextRepoKnown,
       modelOverride: keptMod ? { ...keptMod } : null
     };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
       mem.parentId = cleanPid;
       mem.groupId = cleanGid;
+      mem.repoKnown = nextRepoKnown;
+      if (repoPrefix !== undefined) mem.repoPrefix = cleanRepo;
     }
     try {
       const store = readComposerDraftStore();
@@ -9521,9 +9565,48 @@
         else delete prev.parentId;
         if (cleanGid) prev.groupId = cleanGid;
         else delete prev.groupId;
+        if (repoPrefix !== undefined) prev.repoPrefix = cleanRepo;
         S.saveJson(COMPOSER_DRAFTS_KEY, store);
       }
     } catch {}
+  }
+
+  function syncSavedNewDraftRepoPrefix() {
+    const inNew = Boolean(S.isNewSessionMode?.());
+    const repoKnown = inNew ? true : Boolean(newDraftSavedLink.repoKnown);
+    const repo = inNew
+      ? sanitizeSavedDraftRepoPrefix(S.prefs?.composerRepoPrefix)
+      : sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix);
+    if (inNew) {
+      splitNewPaneMeta.repoPrefix = repo;
+      splitNewPaneMeta.repoKnown = true;
+    }
+    newDraftSavedLink = {
+      parentId: String(newDraftSavedLink.parentId || '').trim(),
+      groupId: String(newDraftSavedLink.groupId || '').trim(),
+      repoPrefix: repo,
+      repoKnown,
+      modelOverride: sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride)
+    };
+    const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
+    if (mem && (String(mem.text || '').trim() || (Array.isArray(mem.atts) && mem.atts.length))) {
+      mem.repoKnown = repoKnown;
+      if (repoKnown) mem.repoPrefix = repo;
+      else delete mem.repoPrefix;
+    } else if (mem) {
+      delete mem.repoPrefix;
+      mem.repoKnown = false;
+    }
+    if (repoKnown) {
+      try {
+        const store = readComposerDraftStore();
+        const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
+        if (prev && (prev.text?.trim() || (prev.refs && prev.refs.length))) {
+          prev.repoPrefix = repo;
+          S.saveJson(COMPOSER_DRAFTS_KEY, store);
+        }
+      } catch {}
+    }
   }
 
   function syncSavedNewDraftModelOverride() {
@@ -9531,6 +9614,8 @@
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
       groupId: String(newDraftSavedLink.groupId || '').trim(),
+      repoPrefix: sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
+      repoKnown: Boolean(newDraftSavedLink.repoKnown),
       modelOverride: mod ? { ...mod } : null
     };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
@@ -9553,6 +9638,8 @@
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
       groupId: String(newDraftSavedLink.groupId || '').trim(),
+      repoPrefix: sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
+      repoKnown: Boolean(newDraftSavedLink.repoKnown),
       modelOverride: null
     };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
@@ -9567,17 +9654,23 @@
     } catch {}
   }
 
-  function clearSavedNewDraftLinkMeta({ keepGroup = false } = {}) {
+  function clearSavedNewDraftLinkMeta({ keepGroup = false, clearRepo = false } = {}) {
     const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
     newDraftSavedLink = {
       parentId: '',
       groupId: keepGroup ? String(newDraftSavedLink.groupId || '').trim() : '',
+      repoPrefix: clearRepo ? '' : sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
+      repoKnown: clearRepo ? false : Boolean(newDraftSavedLink.repoKnown),
       modelOverride: keptMod ? { ...keptMod } : null
     };
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
       mem.parentId = '';
       if (!keepGroup) mem.groupId = '';
+      if (clearRepo) {
+        delete mem.repoPrefix;
+        mem.repoKnown = false;
+      }
     }
     try {
       const store = readComposerDraftStore();
@@ -9585,6 +9678,7 @@
       if (prev) {
         delete prev.parentId;
         if (!keepGroup) delete prev.groupId;
+        if (clearRepo) delete prev.repoPrefix;
         S.saveJson(COMPOSER_DRAFTS_KEY, store);
       }
     } catch {}
@@ -9622,10 +9716,24 @@
     const entry = readComposerDraftEntry(COMPOSER_DRAFT_NEW_KEY);
     const liveHasContent = isLiveNew && Boolean(String(inp.value || '').trim() || composerAttachments.length);
     const storedHasContent = Boolean(entry && (String(entry.text || '').trim() || (entry.atts && entry.atts.length)));
+    const liveNewKnown = Boolean(isLiveNew && S.isNewSessionMode?.());
+    const repoKnown = liveNewKnown
+      ? true
+      : storedHasContent
+        ? Boolean(entry?.repoKnown)
+        : Boolean(newDraftSavedLink.repoKnown);
     return {
       hasContent: liveHasContent || storedHasContent,
       parentId: String(entry?.parentId || newDraftSavedLink.parentId || '').trim(),
       groupId: String(entry?.groupId || newDraftSavedLink.groupId || '').trim(),
+      repoKnown,
+      repoPrefix: sanitizeSavedDraftRepoPrefix(
+        liveNewKnown
+          ? S.prefs?.composerRepoPrefix
+          : storedHasContent
+            ? entry?.repoPrefix || ''
+            : newDraftSavedLink.repoPrefix
+      ),
       modelOverride: sanitizeSavedDraftModelOverride(entry?.modelOverride || newDraftSavedLink.modelOverride)
     };
   }
@@ -9638,18 +9746,28 @@
     const fullAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
     const hasDraftBody = Boolean(fullText.trim() || fullAtts.length);
     const isNewKey = key === COMPOSER_DRAFT_NEW_KEY;
+    const prevHomeEntry = isNewKey && !S.isNewSessionMode?.() && S.prefs?.selectedThreadId === '__home__'
+      ? composerDraftMemByKey.get(key) || readComposerDraftStore().items[key] || null
+      : null;
+    if (isNewKey && !hasDraftBody && prevHomeEntry && prevHomeEntry.repoPrefix && S.prefs.composerRepoPrefix === prevHomeEntry.repoPrefix) {
+      S.prefs.composerRepoPrefix = '';
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      const folderEl = S.$('chat-folder-pill');
+      if (folderEl) folderEl.textContent = 'Workspace';
+      syncComposerRoutingSelectors(null, false);
+    }
     // Text that starts on Home is Home's: Antigravity, unlinked, on Home's model. The shared draft's provider is set so
     // and a link or model an empty new session left behind is dropped (red-team rounds 3 and 4: a provider left over
     // sent Home's text to Claude, a group left over sent it into that group), read before this write replaces the saved
     // copy. A draft typed elsewhere and edited on Home keeps its own (sharedNewDraftProvider).
     if (isNewKey && hasDraftBody && !S.isNewSessionMode?.() && S.prefs?.selectedThreadId === '__home__') {
-      const prevEntry = composerDraftMemByKey.get(key) || readComposerDraftStore().items[key] || null;
+      const prevEntry = prevHomeEntry;
       const prevHadText = Boolean(
         prevEntry &&
           (String(prevEntry.text || '').trim() || (prevEntry.atts && prevEntry.atts.length) || (prevEntry.refs && prevEntry.refs.length))
       );
       if (!prevHadText) {
-        newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+        newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: true, modelOverride: null };
         if (/*parity:open_session_and_draft*/ /*codex:as-claude*/ S.prefs.newDraftTabProv !== 'antigravity') {
           S.prefs.newDraftTabProv = 'antigravity';
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -9666,6 +9784,12 @@
     const effGid = isNewKey && hasDraftBody
       ? String((inNewSessionView ? S.prefs?.newSessionGroupId : newDraftSavedLink.groupId) || '').trim()
       : '';
+    const effRepoKnown = isNewKey && hasDraftBody
+      ? Boolean(inNewSessionView || newDraftSavedLink.repoKnown)
+      : false;
+    const effRepo = isNewKey && hasDraftBody && effRepoKnown
+      ? sanitizeSavedDraftRepoPrefix(inNewSessionView ? S.prefs?.composerRepoPrefix : newDraftSavedLink.repoPrefix)
+      : '';
     const effMod = isNewKey && hasDraftBody
       ? sanitizeSavedDraftModelOverride(
           (S.isNewSessionMode?.() ? S.newDraftModelOverride : null) || newDraftSavedLink.modelOverride
@@ -9675,10 +9799,12 @@
       newDraftSavedLink = {
         parentId: effPid,
         groupId: effGid,
+        repoPrefix: effRepo,
+        repoKnown: effRepoKnown,
         modelOverride: effMod ? { ...effMod } : null
       };
     } else if (isNewKey) {
-      newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+      newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
     }
     composerDraftMemByKey.delete(key);
     composerDraftMemByKey.set(key, {
@@ -9686,6 +9812,7 @@
       atts: fullAtts.slice(),
       ...(effPid ? { parentId: effPid } : {}),
       ...(effGid ? { groupId: effGid } : {}),
+      ...(isNewKey ? (effRepoKnown ? { repoPrefix: effRepo, repoKnown: true } : { repoKnown: false }) : {}),
       ...(effMod ? { modelOverride: effMod } : {})
     });
     trimComposerDraftMemory();
@@ -9695,12 +9822,18 @@
       const refs = lightComposerAttachmentRefs(fullAtts);
       const prev = store.items[key] || null;
       if (cleanText.trim() || refs.length) {
+        const prevRepoMatched =
+          !isNewKey ||
+          (effRepoKnown
+            ? Boolean(prev && Object.prototype.hasOwnProperty.call(prev, 'repoPrefix') && String(prev.repoPrefix || '') === effRepo)
+            : !prev || !Object.prototype.hasOwnProperty.call(prev, 'repoPrefix'));
         if (
           prev &&
           prev.text === cleanText &&
           JSON.stringify(prev.refs || []) === JSON.stringify(refs) &&
           String(prev.parentId || '') === effPid &&
           String(prev.groupId || '') === effGid &&
+          prevRepoMatched &&
           JSON.stringify(prev.modelOverride || null) === JSON.stringify(effMod)
         ) {
           return;
@@ -9710,6 +9843,7 @@
           refs,
           ...(effPid ? { parentId: effPid } : {}),
           ...(effGid ? { groupId: effGid } : {}),
+          ...(effRepoKnown ? { repoPrefix: effRepo } : {}),
           ...(effMod ? { modelOverride: effMod } : {}),
           at: Date.now()
         };
@@ -9758,13 +9892,20 @@
     const inp = S.$('composer-input');
     if (!inp) return;
     const entry = readComposerDraftEntry(key);
-    if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.() && !S.newDraftModelOverride && entry?.modelOverride) {
-      const curProv = S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity';
-      if (entry.modelOverride.provider === curProv) {
-        S.newDraftModelOverride = { ...entry.modelOverride };
-        const compModelEl = S.$('composer-model-label');
-        if (compModelEl && typeof S.getEffectiveSessionModelConfig === 'function') {
-          compModelEl.textContent = S.getEffectiveSessionModelConfig(null, curProv, true).displayLabel;
+    if (key === COMPOSER_DRAFT_NEW_KEY && S.isNewSessionMode?.()) {
+      const hasSavedContent = Boolean(entry && (String(entry.text || '').trim() || (entry.atts && entry.atts.length)));
+      if (hasSavedContent && entry.repoKnown && !S.prefs.composerRepoPrefix && entry.repoPrefix) {
+        S.prefs.composerRepoPrefix = entry.repoPrefix;
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
+      if (!S.newDraftModelOverride && entry?.modelOverride) {
+        const curProv = S.newSessionProviderOfMode(S.prefs?.composerMode) || 'antigravity';
+        if (entry.modelOverride.provider === curProv) {
+          S.newDraftModelOverride = { ...entry.modelOverride };
+          const compModelEl = S.$('composer-model-label');
+          if (compModelEl && typeof S.getEffectiveSessionModelConfig === 'function') {
+            compModelEl.textContent = S.getEffectiveSessionModelConfig(null, curProv, true).displayLabel;
+          }
         }
       }
     }
@@ -9792,6 +9933,8 @@
       newDraftSavedLink = {
         parentId: String(S.prefs.newSessionParentId || '').trim(),
         groupId: String(S.prefs.newSessionGroupId || '').trim(),
+        repoPrefix: sanitizeSavedDraftRepoPrefix(S.prefs.composerRepoPrefix),
+        repoKnown: true,
         modelOverride: sanitizeSavedDraftModelOverride(S.newDraftModelOverride) || newDraftSavedLink.modelOverride || null
       };
     }
@@ -9841,7 +9984,7 @@
     clearTimeout(composerDraftSaveTimer);
     composerDraftSaveTimer = 0;
     if (key === COMPOSER_DRAFT_NEW_KEY) {
-      newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+      newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
     }
     writeComposerDraftEntry(key, '', []);
     if (key === composerDraftBoundKey) composerDraftBoundSig = composerDraftSig('', []);
@@ -9983,7 +10126,7 @@
       if (k === composerDraftBoundKey) continue;
       if (JSON.stringify(oldItems[k] || null) === JSON.stringify(newItems[k] || null)) continue;
       if (k === COMPOSER_DRAFT_NEW_KEY && !newItems[k]) {
-        newDraftSavedLink = { parentId: '', groupId: '', modelOverride: null };
+        newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
       }
       const mem = composerDraftMemByKey.get(k);
       if (mem && !mem.atts.some((a) => a && (a.dataUrl || a.textContent))) composerDraftMemByKey.delete(k);
@@ -10562,8 +10705,12 @@
       });
       if (item.kind === 'mention-repo' && item.repoPrefix && S.isNewSessionMode()) {
         S.prefs.composerRepoPrefix = item.repoPrefix;
+        syncSavedNewDraftRepoPrefix();
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         syncComposerRoutingSelectors(null, true);
+        const folderEl = S.$('chat-folder-pill');
+        if (folderEl) folderEl.textContent = `Scope: ${item.repoPrefix}`;
+        S.syncAndRenderEditorTabs?.();
       }
       const nextText = `${before}${after}`.replace(/\s{2,}/g, ' ');
       inp.value = nextText;
@@ -10571,6 +10718,7 @@
       const pos = Math.min(nextText.length, before.length);
       inp.setSelectionRange(pos, pos);
       updateComposerActionButton();
+      scheduleComposerDraftSave();
     }
   }
 
@@ -16761,7 +16909,10 @@
       const homeDraftLink = homeDraftProv ? getSavedNewDraftLinkMeta() : null;
       if (
         homeDraftProv &&
-        (/*parity:open_session_and_draft*/ /*codex:as-claude*/ homeDraftProv !== 'antigravity' || homeDraftLink?.parentId || homeDraftLink?.groupId)
+        (/*parity:open_session_and_draft*/ /*codex:as-claude*/ homeDraftProv !== 'antigravity' ||
+          homeDraftLink?.parentId ||
+          homeDraftLink?.groupId ||
+          homeDraftLink?.repoPrefix)
       ) {
         S.enterNewSessionMode?.(homeDraftProv);
         // A provider that cannot start a session right now (Codex with no PC that runs it) says so itself and opens
@@ -16780,6 +16931,7 @@
     const prevComposerMode = S.prefs.composerMode;
     const prevNewSessionGroupId = S.prefs.newSessionGroupId;
     const prevNewSessionParentId = S.prefs.newSessionParentId;
+    const prevComposerRepoPrefix = String(S.prefs.composerRepoPrefix || '').trim();
     const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const prevNewDraftModelOverride = S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null;
     const prevActiveOpusRouteWorkload = S.activeOpusRouteWorkload || '';
@@ -17181,7 +17333,7 @@
       S.prefs.newSessionParentId = '';
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;
-      splitNewPaneMeta = { parentId: '', groupId: '', modelOverride: null };
+      splitNewPaneMeta = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.persistCache();
       updateComposerModePills();
@@ -17387,8 +17539,8 @@
       // A draft session that got its real id while this send was in flight answers to that id now.
       const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
       if (isNew && draftId && !composerDraftAliases.has(draftId)) migrateComposerDraftKey(draftId, draftOwnerNow);
-      if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY && (prevNewSessionParentId || prevNewSessionGroupId)) {
-        setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId);
+      if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY && (prevNewSessionParentId || prevNewSessionGroupId || prevComposerRepoPrefix)) {
+        setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId, prevComposerRepoPrefix);
       }
       mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
       // The account picked for this chat goes with the resend: the message never ran.
@@ -17411,6 +17563,7 @@
         S.prefs.composerMode = prevComposerMode;
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
         S.prefs.newSessionParentId = prevNewSessionParentId;
+        S.prefs.composerRepoPrefix = prevComposerRepoPrefix;
         replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
         // Bound early to a run that then died before its first message: that id goes too (js/sidebar.js undoDraftBind).
         const earlyRealId = S.undoDraftBind?.(draftId) || '';
@@ -17418,7 +17571,10 @@
         S.prefs.openEditorTabs = prevOpenEditorTabs;
         if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
         S.newDraftModelOverride = prevNewDraftModelOverride;
-        if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) syncSavedNewDraftModelOverride();
+        if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) {
+          syncSavedNewDraftModelOverride();
+          syncSavedNewDraftRepoPrefix();
+        }
         S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         if (prevNewDraftModelOverride?.autoPrestaged) {
@@ -19000,6 +19156,7 @@
       if (S.isPinLocked?.()) return;
       const val = e.target.value || '';
       S.prefs.composerRepoPrefix = val;
+      if (S.isNewSessionMode?.()) syncSavedNewDraftRepoPrefix();
       if (val) S.recordFreqUsage('repos', val);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       if (S.isNewSessionMode?.()) renderChatView();
@@ -19603,6 +19760,7 @@
     syncComposerQueuedStrip,
     flushComposerDraftSave,
     setSavedNewDraftLinkMeta,
+    syncSavedNewDraftRepoPrefix,
     syncSavedNewDraftModelOverride,
     clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,

@@ -4327,7 +4327,10 @@
     recentResumeUntil = 0;
     clearPinnedNav();
     S.deactivateInbox?.();
-    Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    const savedMeta = S.getSavedNewDraftLinkMeta?.();
+    const homeRepo = savedMeta?.hasContent ? (savedMeta.repoKnown ? savedMeta.repoPrefix || '' : String(prefs.composerRepoPrefix || '').trim()) : '';
+    if (!savedMeta?.hasContent) S.clearSavedNewDraftLinkMeta?.({ clearRepo: true });
+    Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '', composerRepoPrefix: homeRepo });
     S.noteSplitActiveThreadSelected?.('__home__');
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (!opts.inPlace && prefs.activeTab !== 'chat') switchTab('chat');
@@ -4918,6 +4921,7 @@
         haptic(8);
         const scopeVal = String(lpScopeBtn.dataset.launchpadScope || '').trim();
         prefs.composerRepoPrefix = scopeVal;
+        if (S.isNewSessionMode?.()) S.syncSavedNewDraftRepoPrefix?.();
         if (scopeVal) {
           recordFreqUsage('repos', scopeVal);
           const matchedWs = (appState?.workspaces || []).find(
@@ -6079,11 +6083,7 @@
 
       const quickNew = e.target.closest('[data-quick-new]');
       if (quickNew) {
-        const rawProv = String(quickNew.dataset.quickNew || '').trim();
-        const targetProv = !rawProv || rawProv === 'auto'
-          ? S.resolveDefaultNewSessionProvider?.() || 'antigravity'
-          : rawProv;
-        S.enterNewSessionMode(targetProv, { repoPrefix: '' });
+        S.openQuickNewSession(quickNew.dataset.quickNew);
         return;
       }
 

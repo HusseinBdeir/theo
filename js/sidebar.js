@@ -691,6 +691,12 @@
     }
     if (isNewDraft || splitHasNew || parkedNewDraftProv) {
       const newTabProv = parkedNewDraftProv || newDraftProv;
+      const savedTabMeta = !isNewDraft ? S.getSavedNewDraftLinkMeta?.() : null;
+      const newTabFolder = isNewDraft
+        ? String(S.prefs.composerRepoPrefix || '').trim()
+        : savedTabMeta?.hasContent && savedTabMeta.repoKnown
+          ? String(savedTabMeta.repoPrefix || '').trim()
+          : String(S.prefs.composerRepoPrefix || '').trim();
       tabSpecs.push({
         id: '__new__',
         isHome: false,
@@ -701,7 +707,7 @@
         provKey: newTabProv,
         stCls: '',
         rawTitle: `New ${/*parity:provider_filter*/ newTabProv === 'claude' ? 'Claude' : newTabProv === 'codex' ? 'Codex' : 'Antigravity'} Session`,
-        folder: String(S.prefs.composerRepoPrefix || '').trim(),
+        folder: newTabFolder,
         qCnt: 0,
         bgInfo: null,
         closeLabel: 'Close new session draft'
@@ -8141,6 +8147,7 @@
       return;
     }
     const wasNewMode = isNewSessionMode();
+    if (!wasNewMode) S.flushComposerDraftSave?.();
     const explicitClearParent = Boolean(opts && opts.clearParent);
     const hasGroups = Array.isArray(S.appState?.groups);
     const validGroupIds = hasGroups
@@ -8151,8 +8158,9 @@
       if (!clean || clean === 'ungrouped') return '';
       return validGroupIds ? (validGroupIds.has(clean) ? clean : '') : clean;
     };
+    const savedDraftMeta = !wasNewMode ? S.getSavedNewDraftLinkMeta?.() : null;
     const savedNewLink = !wasNewMode && !explicitClearParent && opts.parentId === undefined
-      ? S.getSavedNewDraftLinkMeta?.()
+      ? savedDraftMeta
       : null;
     const restoredParentRaw =
       savedNewLink?.hasContent && savedNewLink?.parentId
@@ -8267,6 +8275,14 @@
     }
     if (opts.repoPrefix !== undefined) {
       S.prefs.composerRepoPrefix = opts.repoPrefix;
+      S.syncSavedNewDraftRepoPrefix?.();
+    } else if (!wasNewMode && !opts.prefillPrompt && savedDraftMeta?.hasContent) {
+      if (savedDraftMeta.repoKnown) {
+        S.prefs.composerRepoPrefix = savedDraftMeta.repoPrefix || '';
+        S.syncSavedNewDraftRepoPrefix?.();
+      }
+    } else {
+      S.syncSavedNewDraftRepoPrefix?.();
     }
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     // In place (showNoSessionTabInPlace): the prefs only; the caller draws, and the owner stays on the view they are on.
@@ -8293,6 +8309,21 @@
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
+  function openQuickNewSession(rawProv = '') {
+    S.flushComposerDraftSave?.();
+    const cleanRaw = String(rawProv || '').trim();
+    const targetProv = !cleanRaw || cleanRaw === 'auto'
+      ? S.resolveDefaultNewSessionProvider?.() || 'antigravity'
+      : cleanRaw;
+    const savedMeta = S.getSavedNewDraftLinkMeta?.();
+    const peek = S.peekNewSessionDraft?.();
+    const hasKeptDraft = Boolean(
+      savedMeta?.hasContent ||
+        (peek && (String(peek.text || '').trim() || Number(peek.atts) > 0))
+    );
+    enterNewSessionMode(targetProv, hasKeptDraft ? {} : { repoPrefix: '' });
+  }
+
   // No session tab left to show (the last tab closed, or the session shown archived or gone; owner 2026-12-12: "you can
   // never get to zero open tabs"). The kept new-session tab, when the strip shows one (`parkedProv`, read while the
   // session that was shown was still selected), is an open tab, so it is shown next, entered as its own tab click enters
@@ -8308,9 +8339,22 @@
       enterNewSessionMode(parkedProv, { inPlace: true });
       return;
     }
+    const savedMeta = S.getSavedNewDraftLinkMeta?.();
+    const homeRepo = savedMeta?.hasContent
+      ? savedMeta.repoKnown
+        ? savedMeta.repoPrefix || ''
+        : String(S.prefs.composerRepoPrefix || '').trim()
+      : '';
+    if (!savedMeta?.hasContent) S.clearSavedNewDraftLinkMeta?.({ clearRepo: true });
     S.activeOpusRouteWorkload = '';
     S.newDraftModelOverride = null;
-    Object.assign(S.prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    Object.assign(S.prefs, {
+      selectedThreadId: '__home__',
+      composerMode: 'reply',
+      newSessionGroupId: '',
+      newSessionParentId: '',
+      composerRepoPrefix: homeRepo
+    });
     S.noteSplitActiveThreadSelected?.('__home__');
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
   }
@@ -9846,6 +9890,7 @@
     ensureEditorTabOpen,
     ensureSelectedThread,
     enterNewSessionMode,
+    openQuickNewSession,
     exitNewSessionModeToReply,
     familyShortTitle,
     sessionTitleFromPrompt,
