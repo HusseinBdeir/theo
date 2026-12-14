@@ -1,0 +1,9 @@
+﻿.orchestration-controls { display: grid; gap: .75rem; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.orchestration-controls[hidden], .orchestration-controls [hidden] { display: none !important; }
+.orchestration-controls__form { display: grid; gap: .75rem; min-width: 0; }
+.orchestration-controls__form h2, .orchestration-controls__message:empty { margin: 0; }
+.orchestration-controls__form label { display: block; min-width: 0; }
+.orchestration-controls__form :is(textarea, input:not([type=checkbox]), select) { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 2.75rem; font: inherit; }
+.orchestration-controls__form textarea { min-height: 6rem; resize: vertical; }
+.orchestration-controls button { min-height: 2.75rem; max-width: 100%; font: inherit; cursor: pointer; }
+.orchestration-controls :is(button, input, textarea, select):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

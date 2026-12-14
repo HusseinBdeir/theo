@@ -3302,6 +3302,28 @@
     };
   }
 
+  // Deliberately live-only. A timeout is ambiguous, so never fail over after sending.
+  async function requestAutoJob(targetDeviceId, input) {
+    if (!targetDeviceId || targetDeviceId === 'auto') throw Error('Choose a connected device.');
+    const read = input.action === 'state';
+    const command = read ? {action:'state',targetDeviceId} :
+      {...input,targetDeviceId,requestId:crypto.randomUUID(),createdAt:Date.now()};
+    const cmd = {version:1,type:read?'autoState':'autoCommand',targetDeviceId,command};
+    let out;
+    const local = isLocalWsAuthoritativeForDevice(targetDeviceId);
+    if (local || (edgeWsAuthed && edgeWs?.readyState===1)) {
+      const response=await sendWsRpc(local?localWs:edgeWs,{type:'rpc_cmd',targetDeviceId,cmd},read?15000:65000);
+      out=response?.result;
+    } else if (connMode==='local' && localBridgeBase && localWsDevice?.id===targetDeviceId) {
+      const res=await authFetchLocal(localBridgeBase+'/api/rpc',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(65000)});
+      out=await res.json();
+    } else throw Error('Connect to the selected host to use Auto.');
+    if(!out?.ok || out.version!==1 || out.deviceId!==targetDeviceId || out.supported!==true)
+      throw Error(out?.error || (read?'Update the selected host to use Auto.':'No confirmation. Check the host before starting another job.'));
+    return out;
+  }
+
   function isLocalWsAuthoritativeForDevice(devId) {
     const cleanId = String(devId || '').trim();
     if (!cleanId || !localWsAuthed || !localWs || localWs.readyState !== 1) {
@@ -9160,6 +9182,7 @@
     getLiveStreamForThread: (tid) =>
       liveStreamsByThreadId.get(cleanTargetThreadId(tid) || String(tid || '').trim()) || null,
     getUnifiedFleetDevices,
+    requestAutoJob,
     handleAccountSignInAct,
     hasAnyPairingCredentials,
     hasLiveAttachmentTransport,

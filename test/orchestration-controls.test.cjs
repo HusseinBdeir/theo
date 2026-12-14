@@ -1,0 +1,46 @@
+﻿'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const panelPath = require.resolve('../js/orchestration-panel.js');
+require(panelPath);
+let panelAction;
+require.cache[panelPath].exports = { mountPanel(target, props, callback) { panelAction = callback; target.props = props; return () => {}; } };
+const { mount } = require('../js/orchestration-controls.js');
+function fixture() {
+  function node() { return { hidden: false, disabled: false, textContent: '', listeners: {}, addEventListener(k, f) { this.listeners[k] = f; }, removeEventListener(k) { delete this.listeners[k]; }, replaceChildren() {}, querySelectorAll() { return []; } }; }
+  const root = node(), form = node(), button = node(), message = node(), panel = node(), resume = node();
+  form.elements = { prompt: { value: 'hello' }, cwd: { value: 'C:\\repo' }, role: { value: 'build' }, review: { checked: true }, visual: { checked: false }, previewUrl: { value: '' } };
+  form.querySelector = () => button;
+  root.querySelector = s => ({ form, '.orchestration-controls__message': message, '.orchestration-controls__panel': panel, '[data-resume]': resume })[s];
+  const element = node(); element.ownerDocument = {}; Object.defineProperty(element, 'innerHTML', { set() { element.firstElementChild = root; } });
+  return { element, root, form, button, message, panel, resume };
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+test('hides without capability, preserves input, validates and locks async starts', async () => {
+  const f = fixture(), calls = []; let finish;
+  const controls = mount(f.element, { onCommand: x => { calls.push(x); return new Promise(r => { finish = r; }); }, onInspect() {}, onSteer() {} });
+  assert.equal(f.root.hidden, true);
+  controls.update({ supported: true, job: null });
+  f.form.elements.previewUrl.value = 'http://example.com';
+  f.form.listeners.submit({ preventDefault() {} });
+  assert.match(f.message.textContent, /loopback/);
+  f.form.elements.previewUrl.value = 'http://localhost:3000';
+  f.form.listeners.submit({ preventDefault() {} }); f.form.listeners.submit({ preventDefault() {} });
+  assert.deepEqual(calls, [{ action: 'start', prompt: 'hello', cwd: 'C:\\repo', role: 'build', review: true, visual: false, previewUrl: 'http://localhost:3000' }]);
+  assert.equal(f.button.disabled, true);
+  controls.update({ supported: true, job: null }); assert.equal(f.form.elements.prompt.value, 'hello');
+  finish(); await tick(); assert.equal(f.button.disabled, false);
+  controls.update({ supported: false }); assert.equal(f.root.hidden, true);
+  controls.dispose(); assert.equal(f.form.listeners.submit, undefined);
+});
+test('routes task and lifecycle actions and permits a new request after terminal', async () => {
+  const f = fixture(), calls = [];
+  const controls = mount(f.element, { onCommand: x => calls.push(x), onInspect: x => calls.push(['inspect', x]), onSteer: x => calls.push(['steer', x]) });
+  const job = { jobId: 'j', status: 'running', tasks: [], paused: true, terminal: false };
+  controls.update({ supported: true, job }); assert.equal(f.form.hidden, true); assert.equal(f.resume.hidden, false);
+  panelAction({ action: 'inspect', jobId: 'j', taskId: 't' }); panelAction({ action: 'steer', jobId: 'j', taskId: 't' });
+  f.resume.listeners.click(); await tick();
+  assert.deepEqual(calls, [['inspect', { jobId: 'j', taskId: 't' }], ['steer', { jobId: 'j', taskId: 't' }], { action: 'resume', jobId: 'j' }]);
+  controls.update({ supported: true, job: { ...job, terminal: true } }); assert.equal(f.form.hidden, false); assert.equal(f.resume.hidden, true);
+  controls.dispose();
+});

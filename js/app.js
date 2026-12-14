@@ -4208,6 +4208,7 @@
 
   // Navigation switching
   function switchTab(tabName) {
+    if (tabName !== 'analytics') document.getElementById('theo-auto')?.removeAttribute('open');
     if (tabName === 'discipline') {
       window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
       return;
@@ -8404,7 +8405,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.74.3', { updateViaCache: 'none' })
+        .register('sw.js?v=155.75.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8984,4 +8985,12 @@
     }
   };
 init();
+  window.TheoAutoFleet?.bind({
+    devices: () => S.getUnifiedFleetDevices(), request: S.requestAutoJob, locked: isPinLocked,
+    openThread(deviceId, id) {
+      const row = S.appState?.rows?.find(r => r.id === id && r.deviceId === deviceId);
+      if (!row) throw Error('Wait for the job to appear in Sessions and try again.');
+      applyNotificationNav({ threadId: id, provider: row.provider });
+    }
+  });
 })();
