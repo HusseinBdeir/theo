@@ -46,6 +46,19 @@ async function verifyUncertainSend() {
   assert.equal(lost.blocked, 'delivery_unknown');
   assert.equal(posts.length, 1, 'socket timeout must not dispatch again via cloud');
   assert.equal(S.outbox.length, 0);
+  api.edgeWsAuthed = false;
+  for (const ok of [true, false]) {
+    S.cancelledSendIds = new Set();
+    api.fetch = async (_, opts) => {
+      posts.push(JSON.parse(opts.body).op);
+      S.cancelledSendIds.add(item.id);
+      return { ok, json: async () => ({ docs: {} }) };
+    };
+    const stopped = await api.dispatchRemoteCommand(item);
+    assert.equal(stopped.blocked, 'cancelled');
+    assert.deepEqual(posts.splice(1), ['get_control'], 'Stop during lookup must prevent posting');
+    assert.equal(S.outbox.length, 0, 'a cancelled send must never enter the offline queue');
+  }
 }
 function fixture(storage = {}, existing = false) {
   let now = 1, next, result;

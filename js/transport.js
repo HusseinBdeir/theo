@@ -6579,6 +6579,9 @@
         resolvedTargetDevice !== localWsDevice.id
     );
 
+    const cancelled = () => cmd.type === 'send' && S.cancelledSendIds?.has(cmd.id);
+    const stopped = { id: cmd.id, ok: false, noRetry: true, blocked: 'cancelled', error: 'Send cancelled.' };
+    if (cancelled()) return stopped;
     const unconfirmedSend = () => ({
       id: cmd.id, ok: false, noRetry: true, blocked: 'delivery_unknown',
       error: 'Delivery unconfirmed. Check the session before resending.'
@@ -6646,6 +6649,7 @@
             error: 'Large attachment chunk upload failed over Direct WS.'
           };
         }
+        if (cancelled()) return stopped;
         const wsRes = await sendWsRpc(
           localWs,
           {
@@ -6688,6 +6692,7 @@
             error: 'Large attachment chunk upload failed over Edge WS.'
           };
         }
+        if (cancelled()) return stopped;
         const edgeRes = await sendWsRpc(
           edgeWs,
           {
@@ -6718,6 +6723,7 @@
     // 3. Direct Local HTTP Bridge (not for a live-only command meant for another PC: the bridge PC would have
     // to pass it on, and it must never end up in a queue)
     if (connMode === 'local' && localBridgeBase && !(cmdObj?.liveOnly && targetsAnotherHost)) {
+      if (cancelled()) return stopped;
       try {
         const endpoint =
           cmd.type === 'send'
@@ -6786,6 +6792,7 @@
     if (cloudCfg.url && cloudCfg.key) {
       let posting = false;
       const runCloudWrite = async () => {
+        if (cancelled()) return false;
         const ctrlGet = new AbortController();
         const tGet = setTimeout(() => ctrlGet.abort(), 12000);
         const curRes = await fetch(cloudCfg.url, {
@@ -6823,6 +6830,7 @@
           nextQueue.activeThreadId = targetThreadId;
         }
 
+        if (cancelled()) return false;
         const ctrlPost = new AbortController();
         const tPost = setTimeout(() => ctrlPost.abort(), 15000);
         posting = true;
@@ -6860,6 +6868,7 @@
     }
 
     // 5. Offline Outbox Queue
+    if (cancelled()) return stopped;
     S.outbox = S.outbox.filter((c) => c && c.id !== cmd.id);
     S.outbox.push(cmd);
     S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);

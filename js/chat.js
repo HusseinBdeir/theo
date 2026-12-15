@@ -16164,6 +16164,13 @@
     const row = (S.appState?.rows || []).find((r) => r.id === tid);
     const detail = S.threadsCache[tid] || null;
     const saved = detail?.cloudSend;
+    if (saved?.cmdId) {
+      // Stay cancelled even if the user restores or dismisses the saved
+      // draft while a connection probe or file upload is still pending.
+      S.cancelledSendIds ??= new Set();
+      S.cancelledSendIds.add(saved.cmdId);
+      if (S.cancelledSendIds.size > 256) S.cancelledSendIds.delete(S.cancelledSendIds.values().next().value);
+    }
     if (saved && S.outbox.some(c => c.id === saved.cmdId)) {
       S.outbox = S.outbox.filter(c => c.id !== saved.cmdId);
       S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
