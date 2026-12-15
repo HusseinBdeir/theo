@@ -111,6 +111,16 @@ module.exports = {
       }
       throw new Error(`Adversarial #136 timeout: ${label}`);
     };
+    const captureSends = () => evalJs(`(() => {
+        window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+        window.__sent136 = [];
+        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
+          const { attachments, ...plain } = cmd || {};
+          window.__sent136.push(JSON.parse(JSON.stringify(plain)));
+          return { ok: true, mode: 'quarantined', ...(cmd && cmd.type === 'send' && cmd.newSession ? { id: 'p136-sent', threadId: 'p136-sent', provider: cmd.provider } : {}) };
+        };
+        return true;
+      })()`);
     const boot = async ({ width = 1440, height = 900, mobile = false, prefs = {} } = {}) => {
       srv.mockStatePayload = snap136;
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile }, sessionId);
@@ -137,16 +147,7 @@ module.exports = {
       })})`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
       await waitCond(`Boolean(window.__theoTestWs && window.__theoTestWs.getState && window.__theoTestWs.getState() && document.getElementById('composer-input'))`, 'boot state');
-      await evalJs(`(() => {
-        window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
-        window.__sent136 = [];
-        window.__THEO_TEST_QUARANTINE_RES = async (cmd) => {
-          const { attachments, ...plain } = cmd || {};
-          window.__sent136.push(JSON.parse(JSON.stringify(plain)));
-          return { ok: true, mode: 'quarantined', ...(cmd && cmd.type === 'send' && cmd.newSession ? { id: 'p136-sent', threadId: 'p136-sent', provider: cmd.provider } : {}) };
-        };
-        return true;
-      })()`);
+      await captureSends();
       await evalJs(`(() => window.__theoTestWs.syncData ? window.__theoTestWs.syncData({ force: true }) : true)()`);
       await waitCond(`(window.__theoTestWs.getState()?.rows || []).some((r) => r.id === 'p136-claude')`, 'rows synced');
     };
@@ -221,9 +222,22 @@ module.exports = {
       })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === 'p136-agy' && ${PREFS_JS}.composerMode === 'reply'`, 'parked Claude draft beside p136-agy');
 
-      // Press #rail-new-session -> must reopen as Claude with Scope: theo intact.
+      // New Session leaves the linked draft behind. Only the parent action resumes it.
+      const resumeLinked = () => evalJs(`(() => {
+        document.querySelector('[data-sess-act="new-linked"][data-id="p136-agy"]').click();
+        return true;
+      })()`);
       await evalJs(`(() => { document.getElementById('rail-new-session').click(); return true; })()`);
-      await waitCond(`${PREFS_JS}.selectedThreadId === '__new__'`, 'reopened kept Claude draft from #rail-new-session');
+      await waitCond(`${PREFS_JS}.selectedThreadId === '__new__'`, 'standalone session from #rail-new-session');
+      const root = await readDraftView();
+      assert.deepStrictEqual([root.mode, root.parent, root.group, root.repo, root.box],
+        ['new-antigravity', '', '', '', ''], `#136 no linked Claude state on New Session: ${JSON.stringify(root)}`);
+      await evalJs(`sessionStorage.setItem('__theo_test_keep_drafts', '1'); window.__prePark136 = 1`);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+      await waitCond(`!window.__prePark136 && Boolean(document.querySelector('[data-sess-act="new-linked"][data-id="p136-agy"]'))`, 'saved linked draft after reload');
+      await evalJs(`sessionStorage.removeItem('__theo_test_keep_drafts')`);
+      await captureSends();
+      await resumeLinked();
       const claudeFromRail = await readDraftView();
       assert.deepStrictEqual(
         [
@@ -240,7 +254,7 @@ module.exports = {
           claudeFromRail.model
         ],
         ['new-claude', 'claude', 'antigravity', 'p136-agy', 'grp-136', 'theo', 'theo', 'Scope: theo', 'theo', 'kept claude draft 136', 'Claude Sonnet 5.5 (Medium)'],
-        `#136 #rail-new-session keeps a parked Claude draft's provider, link, workspace scope, text and model: ${JSON.stringify(claudeFromRail)}`
+        `#136 New linked session restores a parked Claude draft's provider, link, workspace scope, text and model: ${JSON.stringify(claudeFromRail)}`
       );
 
       // Park again with lastNewSessionProvider set to 'codex' and empty composerRepoPrefix, then reopen via + and send.
@@ -252,12 +266,16 @@ module.exports = {
       })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === 'p136-claude'`, 'parked Claude draft beside p136-claude');
       await evalJs(`(() => { document.getElementById('ide-editor-tabs-add').click(); return true; })()`);
-      await waitCond(`${PREFS_JS}.selectedThreadId === '__new__'`, 'reopened kept Claude draft from #ide-editor-tabs-add');
+      await waitCond(`${PREFS_JS}.selectedThreadId === '__new__'`, 'standalone session from #ide-editor-tabs-add');
+      const codex = await readDraftView();
+      assert.deepStrictEqual([codex.mode, codex.parent, codex.repo, codex.box],
+        ['new-codex', '', '', ''], `#136 tab plus starts standalone Codex: ${JSON.stringify(codex)}`);
+      await resumeLinked();
       const claudeFromAdd = await readDraftView();
       assert.deepStrictEqual(
         [claudeFromAdd.mode, claudeFromAdd.repo, claudeFromAdd.folderPill, claudeFromAdd.box, claudeFromAdd.model],
         ['new-claude', 'theo', 'Scope: theo', 'kept claude draft 136', 'Claude Sonnet 5.5 (Medium)'],
-        `#136 #ide-editor-tabs-add keeps a parked Claude draft and scope even when lastNewSessionProvider is codex: ${JSON.stringify(claudeFromAdd)}`
+        `#136 New linked session restores a parked Claude draft and scope even when lastNewSessionProvider is codex: ${JSON.stringify(claudeFromAdd)}`
       );
       await takeSends();
       await submitBox();
@@ -558,7 +576,7 @@ module.exports = {
         `#136 legacy pre-upgrade draft reopened from parked tab keeps Scope: theo: ${JSON.stringify(legacyParked)}`
       );
 
-      // 3c. Split View with __new__ in the unfocused pane: both + New Session and direct tab/pane focus keep
+      // 3c. Split View with __new__ in the unfocused pane: direct tab/pane focus and explicit linked resume keep
       //     provider, model, link, text and Scope: theo.
       await boot({ prefs: { lastNewSessionProvider: 'antigravity', composerRepoPrefix: '' } });
       await evalJs(`(() => {
@@ -596,6 +614,10 @@ module.exports = {
         return true;
       })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === '__new__' && ${PREFS_JS}.splitFocusedPane === 'left'`, 'focused __new__ split pane from #rail-new-session');
+      const splitRoot = await readDraftView();
+      assert.deepStrictEqual([splitRoot.mode, splitRoot.parent, splitRoot.repo, splitRoot.box],
+        ['new-antigravity', '', '', ''], `#136 fresh split session: ${JSON.stringify(splitRoot)}`);
+      await resumeLinked();
       const splitFromRail = await readDraftView();
       assert.deepStrictEqual(
         [
@@ -612,7 +634,7 @@ module.exports = {
           splitFromRail.box
         ],
         [true, '__new__', 'p136-agy', 'left', 'new-claude', 'Claude Sonnet 5.5 (Medium)', 'p136-agy', 'grp-136', 'theo', 'Scope: theo', 'split claude draft 136'],
-        `#136 + New Session focuses unfocused Split View __new__ pane with Claude, model, link and Scope: theo: ${JSON.stringify(splitFromRail)}`
+        `#136 New linked session restores Split View __new__ pane with Claude, model, link and Scope: theo: ${JSON.stringify(splitFromRail)}`
       );
       // Focus p136-agy pane again, clear composerRepoPrefix, then focus __new__ directly via its editor tab.
       await evalJs(`(() => {
@@ -687,6 +709,29 @@ module.exports = {
         `#136 phone kept Claude draft sends as Claude with workspace scope: ${JSON.stringify(phoneSent)}`
       );
 
+      // Phone, while a linked draft is still open and before its debounced save.
+      await boot({ width: 390, height: 844, mobile: true, prefs: { activeTab: 'chat', lastNewSessionProvider: 'codex' } });
+      await evalJs(`window.__theoTestWs.enterNewSessionMode('claude', { parentId: 'p136-agy', repoPrefix: 'theo' })`);
+      await typeInBox('unsent linked text');
+      await evalJs(`document.getElementById('btn-sess-new-session').click()`);
+      const phoneRoot = await readDraftView();
+      assert.deepStrictEqual([phoneRoot.mode, phoneRoot.parent, phoneRoot.repo, phoneRoot.box],
+        ['new-codex', '', '', ''], `#136 phone standalone: ${JSON.stringify(phoneRoot)}`);
+      await typeInBox('independent request');
+      await takeSends();
+      await submitBox();
+      const independent = await takeSends();
+      assert.deepStrictEqual(independent.map(c => [c.provider, c.newSession, c.prompt, c.parentId || '', c.workspace || '']),
+        [['codex', true, 'independent request', '', '']], `#136 standalone send: ${JSON.stringify(independent)}`);
+
+      // Older builds remembered the linked provider as the standalone default.
+      await boot({ prefs: { lastNewSessionProvider: 'claude' } });
+      await evalJs(`window.__theoTestWs.enterNewSessionMode('claude', { parentId: 'p136-agy' })`);
+      await evalJs(`document.getElementById('rail-new-session').click()`);
+      const empty = await readDraftView();
+      assert.deepStrictEqual([empty.mode, empty.parent, empty.box], ['new-antigravity', '', ''],
+        `#136 empty linked composer returns to the source provider: ${JSON.stringify(empty)}`);
+
       // 5. Failed-send rollback on a scoped new-session draft restores composerRepoPrefix and savedRepo.
       await boot({ prefs: { lastNewSessionProvider: 'antigravity', composerRepoPrefix: '' } });
       await evalJs(`(() => {
@@ -706,7 +751,7 @@ module.exports = {
       );
 
       console.log(
-        "[PASS] Adversarial #136: + New Session keeps a kept Claude or Antigravity draft's provider, workspace scope, model, link and text across parked tabs, open drafts, hidden tabs, Split View, Home and phone, while keeping empty new sessions unscoped"
+        "[PASS] Adversarial #136: New Session separates linked drafts from standalone sends and preserves draft provider, model, text and scope across tabs, Split View, Home and phone"
       );
     } finally {
       srv.mockStatePayload = prevState;

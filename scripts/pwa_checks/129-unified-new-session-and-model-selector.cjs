@@ -157,7 +157,7 @@ module.exports = {
         width: 1440,
         height: 900,
         mobile: false,
-        extraPrefs: { newSessionGroupId: 'grp-129', newSessionParentId: 'sess-129-parent' }
+        extraPrefs: { newSessionGroupId: 'grp-129', newSessionParentId: 'sess-129-parent', lastNewSessionProvider: 'codex' }
       });
 
       const desk129 = await evalJs(`(async () => {
@@ -308,7 +308,7 @@ module.exports = {
       assert.strictEqual(desk129.draftAfterTab, 'Draft across provider tabs 129');
       assert.deepStrictEqual(desk129.prefsAfterClaudeTab, {
         mode: 'new-claude',
-        lastNew: 'claude',
+        lastNew: 'codex',
         parent: 'sess-129-parent',
         group: 'grp-129'
       });

@@ -9740,6 +9740,56 @@
     return S.SESSION_PROVIDERS.includes(prov) ? prov : '';
   }
 
+  // The composer has one live new-session slot. Keep a displaced linked draft under
+  // its parent, with the same lifetime and attachment limits as any other draft.
+  function parkLinkedDraft(parentId) {
+    const key = '__linked__:' + parentId;
+    const live = COMPOSER_DRAFT_NEW_KEY;
+    const entry = readComposerDraftEntry(live);
+    const provider = S.newSessionProviderOfMode(S.prefs.composerMode) || sharedNewDraftProvider();
+    const hasContent = Boolean(entry?.text.trim() || entry?.atts.length);
+    if (hasContent) {
+      const store = readComposerDraftStore();
+      composerDraftMemByKey.set(key, { ...entry, provider });
+      if (store.items[live]) {
+        store.items[key] = { ...store.items[live], provider };
+        delete store.items[live];
+        S.saveJson(COMPOSER_DRAFTS_KEY, store);
+      }
+    }
+    clearComposerDraft(live);
+    S.newDraftModelOverride = null;
+    splitNewPaneMeta = { ...newDraftSavedLink };
+    if (composerDraftBoundKey === live) loadComposerDraftInto(live);
+    return hasContent;
+  }
+
+  function resumeLinkedDraft(parentId) {
+    const key = '__linked__:' + parentId;
+    const store = readComposerDraftStore();
+    const entry = composerDraftMemByKey.get(key) || store.items[key];
+    if (!entry?.provider) return false;
+    flushComposerDraftSave();
+    if (getSavedNewDraftLinkMeta().hasContent) {
+      S.showToast('Finish or clear the current draft before reopening the saved linked draft.');
+      return true;
+    }
+    if (!S.canStartProviderSession(entry.provider)) {
+      S.showToast('The provider for this linked draft is unavailable. Your draft is saved.');
+      return true;
+    }
+    S.enterNewSessionMode(entry.provider, {
+      parentId, groupId: entry.groupId || '', repoPrefix: sanitizeSavedDraftRepoPrefix(entry.repoPrefix)
+    });
+    S.newDraftModelOverride = sanitizeSavedDraftModelOverride(entry.modelOverride);
+    mergeIntoComposerDraft(COMPOSER_DRAFT_NEW_KEY, entry.text, entry.atts || entry.refs);
+    clearComposerDraft(key);
+    S.renderChatView(true);
+    S.renderIdeSidebar();
+    S.renderSessionsView?.();
+    return true;
+  }
+
   function getSavedNewDraftLinkMeta() {
     const inp = S.$('composer-input');
     const isLiveNew = Boolean(inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY);
@@ -19432,6 +19482,8 @@
     clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,
     getSavedNewDraftLinkMeta,
+    parkLinkedDraft,
+    resumeLinkedDraft,
     peekNewSessionDraft,
     renderComposerStandbyStrip,
     syncComposerRecommendationUi,

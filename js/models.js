@@ -3860,7 +3860,8 @@
       }
       pickerPreviewProvider = '';
       const isInNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
-      if (S.prefs) S.prefs.lastNewSessionProvider = cleanTarget;
+      // Choosing a provider for a linked continuation must not change New Session.
+      if (S.prefs && !S.prefs.newSessionParentId) S.prefs.lastNewSessionProvider = cleanTarget;
       if (fromChat) {
         S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
       } else if (!isInNewView) {
@@ -4039,7 +4040,7 @@
       }
       pickerPreviewProvider = '';
       S.activeOpusRouteWorkload = '';
-      if (S.prefs) S.prefs.lastNewSessionProvider = prov;
+      if (S.prefs && !S.prefs.newSessionParentId) S.prefs.lastNewSessionProvider = prov;
       if (!(typeof S.isNewSessionMode === 'function' && S.isNewSessionMode())) {
         S.enterNewSessionMode?.(prov, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
       } else if (S.prefs) {

@@ -32785,10 +32785,10 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_GROUPING_SHOT_DIR, 'grouping-model-opened-desktop.png'), Buffer.from(shotModA.data, 'base64'));
         }
 
-        // Inspect g77-src and return via #btn-sess-new-session, then reload while on __new__
+        // Inspect g77-src and return via the parked draft tab, then reload while on __new__
         await evalJs(`(() => { document.querySelector('[data-ide-open-session="g77-src"]')?.click(); return true; })()`);
         await waitCond77(`(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}')).selectedThreadId === 'g77-src'`, 'switch to inspect g77-src');
-        await evalJs(`(() => { document.getElementById('btn-sess-new-session')?.click(); return true; })()`);
+        await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"]')?.click(); return true; })()`);
         await waitCond77(`document.getElementById('composer-model-label')?.textContent?.trim() === 'Gemini 4 Carbon (High)'`, 'return to new-antigravity keeps Carbon High');
         await evalJs(`(() => { sessionStorage.setItem('__theo_test_keep_drafts', '1'); window.__g77PreReload = 1; return true; })()`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
@@ -33192,7 +33192,7 @@ async function main() {
           tmpChip.remove();
           await new Promise((r) => setTimeout(r, 80));
           const whileReply = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode;
-          document.getElementById('ide-editor-tabs-add')?.click();
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"]')?.click();
           await new Promise((r) => setTimeout(r, 80));
           const restoredAfterReturn = {
             mode: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode || '',
@@ -33233,7 +33233,7 @@ async function main() {
         assert.strictEqual(stickyRes.afterUnlink, '', 'Explicit [data-family-unlink="__new__"] clears newSessionParentId');
 
         // 5. Post-reload race guard: reload directly into linked new-claude with empty box, type without waiting
-        //    for the 400ms save timer, click [data-open-conv] immediately, then return via #ide-editor-tabs-add
+        //    for the 400ms save timer, click [data-open-conv] immediately, then return via the parked draft tab
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
         await new Promise((r) => setTimeout(r, 100));
         await evalJs(`(() => {
@@ -33271,7 +33271,7 @@ async function main() {
           chip.click();
           chip.remove();
           await new Promise((r) => setTimeout(r, 60));
-          document.getElementById('ide-editor-tabs-add')?.click();
+          document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"]')?.click();
           await new Promise((r) => setTimeout(r, 60));
           const prefsAfter = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           return {

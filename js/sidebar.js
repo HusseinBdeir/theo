@@ -4610,6 +4610,7 @@
     S.hideIdeMicroTip?.();
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
+    if (S.resumeLinkedDraft(rootId)) return true;
     const safeTitle =
       (familyShortTitle(rootRow?.title || '') || '')
         .replace(/`/g, '')
@@ -8608,9 +8609,17 @@
   function openQuickNewSession(rawProv = '') {
     S.flushComposerDraftSave?.();
     const cleanRaw = String(rawProv || '').trim();
+    const linkedParent = (isNewSessionMode() && S.prefs.newSessionParentId) ||
+      S.getSavedNewDraftLinkMeta?.()?.parentId;
     const targetProv = !cleanRaw || cleanRaw === 'auto'
-      ? S.resolveDefaultNewSessionProvider?.() || 'antigravity'
+      ? S.resolveDefaultNewSessionProvider(Boolean(linkedParent))
       : cleanRaw;
+    if (linkedParent) {
+      const parked = S.parkLinkedDraft(linkedParent);
+      enterNewSessionMode(targetProv, { clearParent: true, groupId: '', repoPrefix: '' });
+      if (parked) S.showToast('Draft saved. Use New linked session on its parent to reopen it.');
+      return;
+    }
     const savedMeta = S.getSavedNewDraftLinkMeta?.();
     const peek = S.peekNewSessionDraft?.();
     const hasKeptDraft = Boolean(

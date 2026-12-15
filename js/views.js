@@ -3555,7 +3555,7 @@
 
   // The provider + New Session opens: the kept draft's, else the one used last, else the first signed in. A
   // provider only some PCs run (Codex) counts only where a session of it can start now.
-  function resolveDefaultNewSessionProvider() {
+  function resolveDefaultNewSessionProvider(leavingLinkedDraft = false) {
     const usable = (raw) => {
       const name = String(raw || '').trim();
       if (!name) return '';
@@ -3579,7 +3579,7 @@
             S.sessionHasComposerDraft?.('__new__')
         );
     const parkedRaw = typeof S.getParkedNewDraftProv === 'function' ? S.getParkedNewDraftProv() : '';
-    const draftProv = hasDraft
+    const draftProv = hasDraft && !leavingLinkedDraft
       ? inNewView
         ? S.newSessionProviderOfMode(S.prefs?.composerMode)
         : splitHasNew
@@ -3594,9 +3594,16 @@
     if (draftProv && S.SESSION_PROVIDERS.includes(draftProv) && !S.LIVE_PROVIDERS.includes(draftProv)) {
       return draftProv;
     }
-    const kept = usable(draftProv || parkedRaw);
+    const kept = leavingLinkedDraft ? '' : usable(draftProv || parkedRaw);
     if (kept) return kept;
     const savedLast = usable(S.prefs?.lastNewSessionProvider);
+    // Older clients also remembered a linked provider as the default. If the two
+    // match, prefer the chat we came from when leaving that draft.
+    if (leavingLinkedDraft && (!savedLast || savedLast === S.prefs.newDraftTabProv)) {
+      const sourceId = inNewView ? S.prefs.lastReplyThreadId : S.prefs.selectedThreadId;
+      const source = usable(S.appState?.rows?.find(row => row?.id === sourceId)?.provider);
+      if (source) return source;
+    }
     if (savedLast) return savedLast;
     if (hasSignedInProviderRemote('antigravity')) return 'antigravity';
     if (hasSignedInProviderRemote('claude')) return 'claude';
