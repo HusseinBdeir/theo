@@ -7,6 +7,9 @@
   const closedEditorTabIds = new Set();
   let lastSyncedClosedPrefRef = null;
   const closedTabHistory = [];
+  // Cache, relay and store lists can each omit real sessions. Remember the
+  // saved strip independently of the rows available to paint this frame.
+  let savedTabIds = new Set(S.prefs.openEditorTabs || []);
   let mruCycleOrder = [];
   let mruCycleIdx = 0;
   let draggingEditorTabId = '';
@@ -38,11 +41,8 @@
     lastSyncedClosedPrefRef = nextArr;
   }
 
-  // v155.36.3: a tab whose session is missing from the PC's list keeps its place only while that session is live: a reply
-  // streaming now, or a message in the last 30 minutes. A session just sent has its real id before its row arrives.
-  // An archived session the list left out (the cloud copy carries only 20 archived rows) has been idle for a day
-  // before the PC archives it, so its tab still goes; so does a tab idle for 30 minutes while a list comes back short.
-  // A cached background task marked running is not proof: without a row nothing ever ends it.
+  // Activity is evidence for a newly bound session without a row, and protects it
+  // from Close Read Tabs. It is never an expiry time for an already saved tab.
   const ROWLESS_TAB_KEEP_MS = 30 * 60 * 1000;
   // A PC clock up to an hour ahead still counts; a stamp further out is ignored, so it cannot keep a tab for long.
   const ROWLESS_TAB_FUTURE_SLACK_MS = 60 * 60 * 1000;
@@ -92,6 +92,7 @@
     const clean = String(tid || '').trim();
     if (!clean || clean === '__new__' || clean === '__home__') return;
     syncClosedEditorTabIds();
+    savedTabIds.add(clean);
     const wasClosed = closedEditorTabIds.delete(clean);
     if (wasClosed) persistClosedEditorTabIds();
     if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
@@ -542,9 +543,9 @@
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
         if (r) return !r.archived;
-        // v155.36.3: a live session missing from the PC's list keeps its tab (isRowlessTabLive); keeping only the selected
-        // one closed a just-sent session's tab as soon as another tab was clicked.
-        if (isRowlessTabLive(id)) return true;
+        // Keep the slot until the row returns. A close removes the id from
+        // prefs, and an explicit archive takes precedence above.
+        if (savedTabIds.has(id) || isRowlessTabLive(id)) return true;
         return Boolean(id === S.prefs.selectedThreadId && isRealCachedThread(S.threadsCache[id]));
       });
     }
@@ -586,13 +587,14 @@
     ].filter((id) => id && id !== '__new__' && id !== '__home__');
     for (const reqId of ensureShownIds) {
       const reqRow = rowById.get(reqId);
-      const hasRealReq = Boolean((reqRow && !reqRow.archived) || isRealCachedThread(S.threadsCache[reqId]));
+      const hasRealReq = reqRow ? !reqRow.archived : isRealCachedThread(S.threadsCache[reqId]);
       if (hasRealReq && !list.includes(reqId)) {
         list.push(reqId);
       }
     }
 
     // No tab-count cap here (v155.38.4, see ensureEditorTabOpen): a redraw never closes a tab.
+    savedTabIds = new Set(list);
     S.prefs.openEditorTabs = list;
     if (JSON.stringify(list) !== prevSerialized) {
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);

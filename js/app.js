@@ -555,6 +555,30 @@
   }
   const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
+  // One-time repair for the Dec 15 restart. Only this browser has the exact
+  // pre-restart heartbeat. Its list is sorted by id, so use the original strip
+  // positions without shipping any session ids. Never replay an older window
+  // over a deliberate close, a reordered strip or tabs opened since the restart.
+  if (!prefs.repairedDec15Tabs && rawOpenEditorTabs.length) {
+    const windows = loadJson('theo_pwa_tabs_windows_v1', {});
+    const snapshot = Object.values(windows || {}).find((entry) => entry?.at === 1797340751501);
+    const ids = cleanTabIdList(snapshot?.ids);
+    if (ids.length === 10) {
+      const original = [2, 9, 1, 4, 5, 3, 6, 7, 0, 8].map((i) => ids[i]);
+      const closed = new Set(cleanTabIdList(prefs.closedEditorTabIds));
+      const missing = original.filter((id) => !closed.has(id) && !rawOpenEditorTabs.includes(id));
+      if (original.some((id) => rawOpenEditorTabs.includes(id))) {
+        for (const id of missing) {
+          const next = original.slice(original.indexOf(id) + 1).find((key) => rawOpenEditorTabs.includes(key));
+          const after = Math.max(...original.map((key) => rawOpenEditorTabs.indexOf(key))) + 1;
+          rawOpenEditorTabs.splice(next ? rawOpenEditorTabs.indexOf(next) : after, 0, id);
+        }
+        prefs.repairedDec15Tabs = true;
+        prefs.openEditorTabs = rawOpenEditorTabs;
+        saveJson(STORAGE_KEYS.PREFS, prefs);
+      }
+    }
+  }
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
   // v155.38.4: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
   // the leftmost tabs in the strip go first (strip order, which drag and drop sets) and the selected tab always stays.
@@ -8314,7 +8338,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.86.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.86.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

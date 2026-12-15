@@ -1,0 +1,66 @@
+'use strict';
+
+// Adversarial #142: a saved tab can be older than the partial list at boot.
+module.exports = {
+  async run({ assert, cdp, sessionId, evalJs, baseUrl, sleep }) {
+    const ids = Array.from({ length: 11 }, (_, i) => '14200000-0000-4000-8000-' + String(i).padStart(12, '0'));
+    const strip = [2, 9, 1, 4, 5, 3, 6, 7, 0, 8, 10].map((n) => ids[n]);
+    const partial = [2, 9, 1, 3, 10].map((n) => ids[n]);
+    const rows = ids.map((id, i) => ({
+      id, title: 'Restore ' + i, provider: 'claude', status: 'completed', deviceId: 'pc142',
+      at: Date.now() - 43200000, parentId: i === 9 ? ids[3] : ''
+    }));
+    const keys = ['theo_remote_prefs_v1', 'theo_remote_cache_v3', 'theo_pwa_tabs_windows_v1'];
+    const navigate = async (path) => {
+      await cdp.send('Page.navigate', { url: baseUrl + path }, sessionId);
+      await sleep(200);
+    };
+    const boot = async (tabs, repair, closed = []) => {
+      await navigate('/manifest.json');
+      const prefs = { desktopWorkbenchBootV92: true, selectedThreadId: ids[3], activeTab: 'chat',
+        openEditorTabs: tabs, closedEditorTabIds: closed, composerMode: 'reply' };
+      const state = { generatedAt: Date.now(), rows: rows.filter((r) => partial.includes(r.id)),
+        device: { id: 'pc142', name: 'PC142' }, groups: [], workspaces: [], approvals: [] };
+      const windows = { old: { ids: ids.slice(0, 10), at: repair ? 1797340751501 : 1797340751500 } };
+      const seed = [prefs, { state, threads: {}, updatedAt: Date.now() }, windows];
+      await evalJs('(' + JSON.stringify(keys) + ').forEach((k,i)=>localStorage.setItem(k,JSON.stringify((' + JSON.stringify(seed) + ')[i])))');
+      await navigate('/?nosse=1');
+      for (let i = 0; i < 60; i++) {
+        if (await evalJs('!!document.querySelector("[data-editor-tab-id^=\\\"14200000-\\\"]")').catch(() => false)) return;
+        await sleep(100);
+      }
+      assert.fail('#142 partial strip did not load');
+    };
+    const saved = () => evalJs("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).openEditorTabs");
+    const redraw = (list) => evalJs(`(() => {
+      const t = window.__theoTestWs;
+      t.getState().rows = ${JSON.stringify(list)};
+      t.renderAll();
+      return [...document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')]
+        .map(el => el.dataset.editorTabId).filter(id => id.startsWith('14200000-'));
+    })()`);
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+      await boot(strip, false);
+      assert.deepStrictEqual(await saved(), strip, '#142 cold start keeps all tabs');
+      assert.deepStrictEqual(await redraw(rows), strip, '#142 original order when the full list arrives');
+      await redraw(rows.filter((r) => partial.includes(r.id)));
+      assert.deepStrictEqual(await saved(), strip, '#142 a later short list is harmless');
+      assert.deepStrictEqual(await redraw(rows), strip);
+      await evalJs(`document.querySelector('[data-close-editor-tab="${ids[4]}"]').click()`);
+      const archived = rows.map((r) => ({ ...r, archived: r.id === ids[6] }));
+      await redraw(archived);
+      const remaining = strip.filter(id => id !== ids[4] && id !== ids[6]);
+      assert.deepStrictEqual(await redraw(rows), remaining, '#142 close and archive stick');
+      await boot(partial, false);
+      assert.deepStrictEqual(await saved(), partial, '#142 another window is not imported');
+      await boot(partial, true, [ids[4]]);
+      assert.deepStrictEqual(await saved(), strip.filter(id => id !== ids[4]), '#142 recovery respects closed tabs and newer tabs');
+      await boot(partial, true);
+      assert.deepStrictEqual(await redraw(rows), strip, '#142 six missing tabs restored beside the newer tab');
+      console.log('[PASS] Adversarial #142: saved tabs survive partial lists, reload and recovery while close and archive still work');
+    } finally {
+      await evalJs('(' + JSON.stringify(keys) + ').forEach(k=>localStorage.removeItem(k))').catch(() => {});
+    }
+  }
+};
