@@ -384,7 +384,8 @@
     const bottomFor = (right) => {
       let bottom = margin;
       for (const r of obstacles) {
-        if (r && r.bottom > vh * 0.5 && meetsColumn(r, right)) bottom = Math.max(bottom, vh - r.top + 10);
+        // A phone task strip can sit entirely above mid-screen when the context drawer is open.
+        if (r && (narrow || r.bottom > vh * 0.5) && meetsColumn(r, right)) bottom = Math.max(bottom, vh - r.top + 10);
       }
       if (meetsColumn(liftedCard, right)) bottom = Math.max(bottom, vh - liftedCard.top + 10);
       if (notifUp && meetsColumn(notifPanel, right)) bottom = Math.max(bottom, vh - notifPanel.top + 10);
