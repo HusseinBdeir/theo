@@ -3047,7 +3047,7 @@
     if (strip) {
       const content = isNewDraft ? '' : waitWatchHtml(activeRow, true);
       if (strip._waitHtml !== content) {
-        strip.innerHTML = content;
+        S.domPatch.setHtml(strip, content);
         strip._waitHtml = content;
       }
       strip.hidden = !content;
