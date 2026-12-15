@@ -5852,11 +5852,7 @@
       update: (rowEl, r) => {
         const meta = metaById?.get(r.id);
         if (meta?.missingParent) {
-          const html = missingParentHtml(r, meta);
-          if (rowEl._parentHtml !== html) {
-            rowEl.innerHTML = html;
-            rowEl._parentHtml = html;
-          }
+          S.domPatch.setHtml(rowEl, missingParentHtml(r, meta));
           return;
         }
         patchIdeTreeRowNode(rowEl, r, curSelected, meta || null);
