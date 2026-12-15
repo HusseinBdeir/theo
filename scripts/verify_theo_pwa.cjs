@@ -4598,7 +4598,7 @@ async function main() {
     assert.deepStrictEqual([readyA.failRows, readyA.okRows, readyA.noteRows], [1, 2, 1]);
     assert.strictEqual(readyA.injected, 0, 'host-supplied text is escaped');
     assert.strictEqual(readyA.xssFlag, 0, 'no script from a host name or a check text runs');
-    assert.ok(readyA.cardText.includes('VS Code closed') && !readyA.cardText.includes('dropped'));
+    assert.ok(readyA.cardText.includes('online') && !readyA.cardText.includes('dropped'));
     assert.ok(readyA.setupCardText.includes('THEO extension'), 'pending step names from pending[] are shown');
     assert.strictEqual(readyA.applyInSetup, 1, 'one Apply button per online PC that takes the request');
     assert.strictEqual(readyA.applyInReady, 1, 'a PC with the background service down offers the setup in the card');
@@ -4644,7 +4644,7 @@ async function main() {
       out.hiddenAfterTap = q()?.querySelector('.pwa-ready-body')?.hasAttribute('hidden');
       out.hostCount = q()?.querySelectorAll('.pwa-ready-host').length;
       out.offlineText = q()?.textContent.includes('offline, last report');
-      out.openHostText = q()?.textContent.includes('VS Code open');
+      out.openHostText = q()?.textContent.includes('online') && !q()?.textContent.includes('VS Code open');
       out.overflowOpen = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       document.querySelector('[data-tab="sessions"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -9668,14 +9668,10 @@ async function main() {
         await new Promise((r) => setTimeout(r, 50));
         const orderAfterMove = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card')).map((e) => e.dataset.quotaCardId);
 
-        // Host Health Stack (all 4 exception cards) + Dismiss AutoReload failure clears card across hostHealth
+        // A legacy host can still report an editor reload failure. No editor actions should be offered.
         const healthStack = document.getElementById('ide-host-health-stack');
         const healthCardCount = healthStack ? healthStack.querySelectorAll('.ide-health-card').length : 0;
-        window.__theoLastQuarantinedCmd = null;
-        document.querySelector('#ide-host-health-stack [data-host-act="dismissAutoReloadFailure"]')?.click();
-        await new Promise((r) => setTimeout(r, 40));
-        const dismissCmd = window.__theoLastQuarantinedCmd || null;
-        const autoReloadFailGoneAfterDismiss = !document.querySelector('#ide-host-health-stack [data-host-act="dismissAutoReloadFailure"]');
+        const editorReloadGone = !healthStack?.querySelector('[data-host-act="reload"], [data-host-act="dismissAutoReloadFailure"]');
 
         // Zero-flicker reconcileIdeTreeDOM + pointer freeze
         const treeEl = document.getElementById('ide-sidebar-tree');
@@ -9799,8 +9795,7 @@ async function main() {
             savedRole,
             orderChanged: JSON.stringify(orderBeforeMove) !== JSON.stringify(orderAfterMove),
             healthCardCount,
-            dismissCmd: dismissCmd ? { subAction: dismissCmd.subAction, targetDeviceId: dismissCmd.targetDeviceId } : null,
-            autoReloadFailGoneAfterDismiss,
+            editorReloadGone,
             titleAfterEscape,
             cmdAfterEscape,
             titleAfterBlank,
@@ -9844,9 +9839,8 @@ async function main() {
       assert.deepStrictEqual(p2Probe.refreshAcctCmd, { subAction: 'accountRefresh', targetDeviceId: 'p2-dev' }, 'Details Refresh Quotas must send accountRefresh with targetDeviceId');
       assert.strictEqual(p2Probe.savedRole, 'Primary Work', 'Inline account label edit must update role badge');
       assert.strictEqual(p2Probe.orderChanged, true, 'Account move down must reorder accounts');
-      assert.strictEqual(p2Probe.healthCardCount, 4, 'Host health stack must surface setup, hold, reload, and patch skip cards when active');
-      assert.deepStrictEqual(p2Probe.dismissCmd, { subAction: 'dismissAutoReloadFailure', targetDeviceId: 'p2-dev' });
-      assert.strictEqual(p2Probe.autoReloadFailGoneAfterDismiss, true, 'Dismiss must clear auto-reload failure card optimistically across hostHealth');
+      assert.strictEqual(p2Probe.healthCardCount, 3, 'Host health stack must surface setup, hold and patch skip cards when active');
+      assert.strictEqual(p2Probe.editorReloadGone, true, 'Old snapshots cannot reintroduce editor reload commands');
       assert.strictEqual(p2Probe.titleAfterEscape, 'Alpha Stream', 'F2 Escape must revert inline session title');
       assert.strictEqual(p2Probe.cmdAfterEscape, null, 'F2 Escape must emit zero rename command');
       assert.strictEqual(p2Probe.titleAfterBlank, 'Alpha Stream', 'F2 blank submit must revert inline session title');
@@ -10299,7 +10293,7 @@ async function main() {
       console.log('[PASS] Adversarial #28: Phase 3 (v92) Desktop Workbench Default, 1-Sidebar Shell, Single-Control Rule, Header Inline Rename & Copy Scrub verified');
     }
 
-    // Adversarial Check #29: Phase 4 (v93) 3-Tab Functional Inspector, Session-True Git Workspace, No-VS-Code Gating, Hardened /compact, Cloud Store Attachment Cap & Pinned ⌘K Go-to-View Routes
+    // Adversarial Check #29: Phase 4 (v93) 3-Tab Functional Inspector, Session-True Git Workspace, Standalone routing, Hardened /compact, Cloud Store Attachment Cap & Pinned ⌘K Go-to-View Routes
     {
       try {
         await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -10353,6 +10347,7 @@ async function main() {
             inspectorTab: 'canvas',
             selectedRepoId: 'resort-operations',
             selectedThreadId: 'p4-hub-s1',
+            composerDirectStream: false,
             edgeAccessKey: 'e'.repeat(64),
             freqUsage: {
               threads: Object.fromEntries(Array.from({ length: 20 }, (_, i) => ['p4-freq-' + i, 50 - i])),
@@ -10423,8 +10418,8 @@ async function main() {
           await new Promise((r) => setTimeout(r, 40));
           const tasksBodyText = document.getElementById('ide-inspector-body')?.textContent || '';
 
-          // No-VS-Code gating: host-novscode hides #btn-chat-open-vscode & context menu Reveal
-          const ideBtnHiddenNoVsCode = document.getElementById('btn-chat-open-vscode')?.hidden === true;
+          // Both host generations must use the standalone controls.
+          const ideBtnHiddenNoVsCode = document.getElementById('btn-chat-open-vscode') === null;
           document.querySelector('.ide-tree-row[data-ide-open-session="p4-hub-s1"] [data-sess-ctx-menu]')?.click();
           await new Promise((r) => setTimeout(r, 25));
           const ctxRevealHiddenNoVsCode = document.querySelector('#ide-context-menu [data-ctx-menu-act="open-vscode"]') === null;
@@ -10447,7 +10442,7 @@ async function main() {
           const memGitBodyText = document.getElementById('ide-inspector-body')?.textContent || '';
           const memHasCommitBtn = document.querySelector('#ide-inspector-body [data-git-prompt-action="commit"]') !== null;
 
-          // Switch to host-vscode session (p4-ide-s2): remote.js remains cleared & #btn-chat-open-vscode + Reveal appear online
+          // Switching sessions clears remote.js even on a host that still advertises the old editor.
           document.querySelector('.ide-tree-row[data-ide-open-session="p4-ide-s2"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
           document.querySelector('#ide-inspector-tabs [data-insp-tab="files"]')?.click();
@@ -10455,8 +10450,8 @@ async function main() {
           const ideFileLeakCheck = document.querySelector('#ide-inspector-subbar .insp-sub-path-txt')?.textContent || '';
           document.getElementById('btn-chat-more')?.click();
           await new Promise((r) => setTimeout(r, 25));
-          const ideBtnVisibleWithVsCode = document.getElementById('btn-chat-open-vscode')?.hidden === false;
-          const ideBtnInsideMoreMenu = Boolean(document.getElementById('chat-more-menu')?.contains(document.getElementById('btn-chat-open-vscode')));
+          const ideBtnAbsentWithVsCode = document.getElementById('btn-chat-open-vscode') === null;
+          const routingMigrated = !('composerDirectStream' in migratedPrefs);
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           await new Promise((r) => setTimeout(r, 20));
           document.querySelector('.ide-tree-row[data-ide-open-session="p4-ide-s2"] [data-sess-ctx-menu]')?.click();
@@ -10496,8 +10491,9 @@ async function main() {
             memGitSubText,
             memGitVaultShown: memGitBodyText.includes('Memory Vault Workspace'),
             memHasCommitBtn,
-            ideBtnVisibleWithVsCode,
-            ideBtnInsideMoreMenu,
+            ideBtnAbsentWithVsCode,
+            routingMigrated,
+            compactMode: window.__theoLastQuarantinedCmd?.executionMode,
             ctxRevealVisibleWithVsCode,
             compactCmdSent,
             optimisticCompactShown,
@@ -10518,8 +10514,10 @@ async function main() {
         assert.strictEqual(p4Check.tasksHasOutlineAndChecks, true, 'Tasks & Outline tab must render Outline, Tasks, and Checks sections');
         assert.strictEqual(p4Check.ideBtnHiddenNoVsCode, true, 'Open in IDE must stay hidden when host vscodeOpen is false');
         assert.strictEqual(p4Check.ctxRevealHiddenNoVsCode, true, 'Context menu Reveal in Desktop VS Code must hide when vscodeOpen is false');
-        assert.strictEqual(p4Check.ideBtnVisibleWithVsCode && p4Check.ideBtnInsideMoreMenu, true, 'Open in IDE must appear inside #chat-more-menu when vscodeOpen is true');
-        assert.strictEqual(p4Check.ctxRevealVisibleWithVsCode, true, 'Context menu Reveal in Desktop VS Code must appear when vscodeOpen is true');
+        assert.strictEqual(p4Check.ideBtnAbsentWithVsCode, true, 'Old hosts cannot reintroduce Open in IDE');
+        assert.strictEqual(p4Check.ctxRevealVisibleWithVsCode, false, 'Old hosts cannot reintroduce Reveal in Desktop');
+        assert.strictEqual(p4Check.routingMigrated, true, 'Remove the old IDE routing preference');
+        assert.strictEqual(p4Check.compactMode, 'direct', 'Dispatch directly even for existing sessions with legacy preferences');
         assert.strictEqual(p4Check.compactCmdSent && p4Check.optimisticCompactShown, true, '/compact must dispatch and show optimistic /compact pill');
 
         // Verify post-compaction token refresh drop (380k -> 92k) on [cp-post, a-summary], Pinned ⌘K Go to View routes, Attachment Cloud guard & Chunk-failure rollback
@@ -10664,13 +10662,13 @@ async function main() {
           document.querySelector('.ide-tree-row[data-ide-open-session="p4-ide-s2"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
         })()`);
-        const onlinePreCheck = await evalJs(`document.getElementById('btn-chat-open-vscode')?.hidden === false`);
-        assert.strictEqual(onlinePreCheck, true, 'p4-ide-s2 Open in IDE must be visible online before offline transition');
+        const onlinePreCheck = await evalJs(`document.getElementById('btn-chat-open-vscode') === null`);
+        assert.strictEqual(onlinePreCheck, true, 'Editor action absent before going offline');
         await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, sessionId);
         const offlineIdeCheck = await evalJs(`(async () => {
           window.dispatchEvent(new Event('offline'));
           await new Promise((r) => setTimeout(r, 30));
-          const ideBtnHiddenOffline = document.getElementById('btn-chat-open-vscode')?.hidden === true;
+          const ideBtnHiddenOffline = document.getElementById('btn-chat-open-vscode') === null;
           document.querySelector('.ide-tree-row[data-ide-open-session="p4-ide-s2"] [data-sess-ctx-menu]')?.click();
           await new Promise((r) => setTimeout(r, 25));
           const ctxRevealHiddenOffline = document.querySelector('#ide-context-menu [data-ctx-menu-act="open-vscode"]') === null;
@@ -10691,7 +10689,7 @@ async function main() {
           return ov;
         })()`);
         assert.strictEqual(mobOverflowP4, 0, '0px horizontal overflow on 390x844 mobile with #chat-more-menu open');
-        console.log('[PASS] Adversarial #29: Phase 4 (v93) 3-Tab Inspector, Session Workspace Truth, No-VS-Code Gating, Offline Gating, Hardened /compact, Chunk Rollback, Attachment Cloud Guard & Pinned ⌘K Views verified');
+        console.log('[PASS] Adversarial #29: Phase 4 (v93) 3-Tab Inspector, Session Workspace Truth, Standalone routing, Offline Gating, Hardened /compact, Chunk Rollback, Attachment Cloud Guard & Pinned ⌘K Views verified');
       } finally {
         srv.mockStatePayload = null;
         await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, sessionId).catch(() => {});
@@ -27579,13 +27577,14 @@ async function main() {
       assert.ok(dStart !== -1 && dEnd > dStart, 'dispatchRemoteCommand bounds found');
       const fetchCalls67 = [];
       const outboxSaved67 = [];
+      const sent67 = [];
       let rpcMockMode67 = 'noRetry';
       const vmBox67 = {
         S: {
           prefs: {
             targetDeviceId: 'dev-67',
             composerRepoPrefix: '',
-            composerDirectStream: true,
+            composerDirectStream: false,
             selectedThreadId: '__new__',
             openEditorTabs: ['__new__']
           },
@@ -27607,16 +27606,19 @@ async function main() {
         connMode: 'local',
         localBridgeBase: '',
         cloudCmdChain: Promise.resolve(true),
-        sendWsRpc: async () => ({
-          type: 'rpc_result',
-          ok: true,
-          result:
-            rpcMockMode67 === 'legacy'
-              ? { ok: false, error: 'Antigravity CLI (agy) binary not found on this device' }
-              : rpcMockMode67 === 'timeout'
-                ? { ok: false, error: 'Peer device RPC timed out' }
-                : { ok: false, noRetry: true, error: 'Print mode: invalid model selection' }
-        }),
+        sendWsRpc: async (_ws, msg) => {
+          sent67.push(msg.cmd);
+          return {
+            type: 'rpc_result',
+            ok: true,
+            result:
+              rpcMockMode67 === 'legacy'
+                ? { ok: false, error: 'Antigravity CLI (agy) binary not found on this device' }
+                : rpcMockMode67 === 'timeout'
+                  ? { ok: false, error: 'Peer device RPC timed out' }
+                  : { ok: false, noRetry: true, error: 'Print mode: invalid model selection' }
+          };
+        },
         fetch: async (url, init) => {
           fetchCalls67.push({ url: String(url), body: init?.body || '' });
           return { ok: true, status: 200, json: async () => ({}) };
@@ -27635,6 +27637,13 @@ async function main() {
       };
       installProviderRule(vmBox67.S);
       vm.runInNewContext(`${tpText.slice(dStart, dEnd)}\nthis.__dispatch67 = dispatchRemoteCommand;`, vmBox67);
+      for (const subAction of ['open', 'openNew', 'reload', 'dismissAutoReloadFailure']) {
+        const rejected = await vmBox67.__dispatch67({ type: 'sessionAction', subAction });
+        assert.ok(!rejected.ok && rejected.noRetry, 'Discard obsolete offline actions');
+      }
+      assert.strictEqual(sent67.length, 0, 'No obsolete commands reach a legacy host');
+      await vmBox67.__dispatch67({ type: 'send', threadId: 'resume-67', provider: 'claude', executionMode: 'ide', prompt: 'Resume' });
+      assert.strictEqual(sent67[0].executionMode, 'direct', 'Queued turns resume directly, including old IDE sends');
       const vmErrRes = await vmBox67.__dispatch67({
         type: 'send',
         newSession: true,
@@ -27642,6 +27651,7 @@ async function main() {
         model: 'MODEL_PLACEHOLDER_M667',
         prompt: 'Start new Carbon session'
       });
+      assert.strictEqual(sent67[1].executionMode, 'direct', 'New turns always use the service');
       assert.strictEqual(vmErrRes.ok, false, 'Terminal host noRetry failure must return ok:false');
       assert.strictEqual(vmErrRes.noRetry, true);
       assert.strictEqual(vmErrRes.error, 'Print mode: invalid model selection');

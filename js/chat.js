@@ -3831,7 +3831,6 @@
   function syncComposerRoutingSelectors(activeRow, isNewDraft) {
     const devSel = S.$('composer-device-select');
     const repoSel = S.$('composer-repo-select');
-    const directBtn = S.$('composer-direct-toggle');
     const fleetDevices = S.getUnifiedFleetDevices();
 
     if (devSel && document.activeElement !== devSel) {
@@ -3871,12 +3870,6 @@
         );
       }
       repoSel.innerHTML = repoOpts.join('');
-    }
-
-    if (directBtn) {
-      const isDirect = S.prefs.composerDirectStream !== false;
-      directBtn.classList.toggle('active', isDirect);
-      directBtn.textContent = isDirect ? 'Direct' : 'IDE Tab';
     }
 
     const routeLblEl = S.$('composer-route-pill-label');
@@ -4387,48 +4380,6 @@
         </div>
       </div>
     `;
-  }
-
-  function resolveSessionHostDevice(activeRow = null, isNewDraft = false) {
-    if ((typeof navigator !== 'undefined' && navigator.onLine === false) || S.connMode === 'offline') {
-      return null;
-    }
-    const fleet = S.getUnifiedFleetDevices();
-    let hostDev = null;
-    if (!isNewDraft && activeRow?.deviceId) {
-      hostDev = fleet.find((d) => d && d.id === activeRow.deviceId) || null;
-    } else if (isNewDraft) {
-      const targetDev =
-        S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
-          ? String(S.prefs.composerTargetDevice).trim()
-          : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
-            ? String(S.prefs.selectedDeviceFilter).trim()
-            : '';
-      if (targetDev) {
-        hostDev = fleet.find((d) => d && d.id === targetDev) || null;
-      }
-      const fallbackNewDevId = S.localWsDevice?.id || S.appState?.device?.id || '';
-      if (!hostDev && fallbackNewDevId) {
-        hostDev = fleet.find((d) => d && d.id === fallbackNewDevId) || null;
-      }
-      if (!hostDev) {
-        hostDev = fleet.find((d) => d && d.isSelf) || fleet.find((d) => d && d.online) || null;
-      }
-    } else {
-      const fallbackDevId = S.localWsDevice?.id || S.appState?.device?.id || '';
-      if (fallbackDevId) {
-        hostDev = fleet.find((d) => d && d.id === fallbackDevId) || null;
-      }
-      if (!hostDev) {
-        hostDev = fleet.find((d) => d && d.isSelf) || fleet.find((d) => d && d.online) || null;
-      }
-    }
-    return hostDev;
-  }
-
-  function isHostVsCodeOpenForSession(activeRow = null, isNewDraft = false) {
-    const hostDev = resolveSessionHostDevice(activeRow, isNewDraft);
-    return Boolean(hostDev && hostDev.online !== false && hostDev.pwaReady && hostDev.pwaReady.vscodeOpen === true);
   }
 
   const pendingCompactByThread = new Map();
@@ -5797,10 +5748,6 @@
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
-    const openIdeBtn = S.$('btn-chat-open-vscode');
-    if (openIdeBtn) {
-      openIdeBtn.hidden = !isHostVsCodeOpenForSession(activeRow, isNewDraft);
-    }
     const moreCompactBtn = S.$('btn-chat-more-compact');
     if (moreCompactBtn) {
       moreCompactBtn.hidden = Boolean(isNewDraft || !activeTidForCompact);
@@ -19388,7 +19335,6 @@
     dismissPhasePlanForSession,
     enterNewSessionCarryingDraft,
     hideComposerRecommendCard,
-    isHostVsCodeOpenForSession,
     isSplitViewLayoutActive,
     isThreadVisibleInChat,
     getChatStreamContainersForThread,

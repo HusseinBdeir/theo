@@ -214,7 +214,6 @@
     sessDraftsOnly: false,
     selectedDeviceFilter: 'all',
     composerTargetDevice: 'auto',
-    composerDirectStream: true,
     edgeRelayUrl: '',
     cloudUrl: '',
     cloudKey: '',
@@ -378,7 +377,10 @@
   if (RETIRED_WORKSPACE_IDS.has(String(prefs.selectedRepoId || '').trim())) {
     prefs.selectedRepoId = 'isabi-app';
   }
-  if (rawStoredPrefs && (rawInspTab !== prefs.inspectorTab || RETIRED_WORKSPACE_IDS.has(String(rawStoredPrefs.selectedRepoId || '').trim()))) {
+  // Discard the retired IDE routing choice even when a previous client explicitly disabled streaming.
+  const legacyRouting = Object.prototype.hasOwnProperty.call(prefs, 'composerDirectStream');
+  delete prefs.composerDirectStream;
+  if (rawStoredPrefs && (legacyRouting || rawInspTab !== prefs.inspectorTab || RETIRED_WORKSPACE_IDS.has(String(rawStoredPrefs.selectedRepoId || '').trim()))) {
     saveJson(STORAGE_KEYS.PREFS, prefs);
   }
   if (!['preview', 'source', 'diff'].includes(prefs.inspectorViewMode)) {
@@ -584,7 +586,6 @@
   if (!prefs.telemetryProv) prefs.telemetryProv = 'all';
   if (!prefs.selectedDeviceFilter) prefs.selectedDeviceFilter = 'all';
   if (!prefs.composerTargetDevice) prefs.composerTargetDevice = 'auto';
-  prefs.composerDirectStream = prefs.composerDirectStream !== false;
   prefs.freqUsage = Object.assign(
     { devices: {}, repos: {}, threads: {}, commands: {}, skills: {}, checks: {} },
     prefs.freqUsage && typeof prefs.freqUsage === 'object' ? prefs.freqUsage : {}
@@ -801,7 +802,7 @@
         if (typeof pv === 'string' && isSafeEdgeEndpointUrl(pv)) out[pk] = pv.trim();
         continue;
       }
-      if (pk === 'pin' || pk === 'pinHash') continue;
+      if (pk === 'pin' || pk === 'pinHash' || pk === 'composerDirectStream') continue;
       if (pk === 'notif' && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if ((pk === 'freqUsage' || pk === 'selectedModelByProvider' || pk === 'selectedThinkingEffort' || pk === 'threadModelConfig' || pk === 'standbyPrestageUndoByProv') && (!pv || typeof pv !== 'object' || Array.isArray(pv))) continue;
       if (pk === 'openEditorTabs' && !Array.isArray(pv)) continue;
@@ -2909,7 +2910,6 @@
     const approvals = appState?.approvals || [];
     const workspaces = appState?.workspaces || [];
     const dirtyRepos = workspaces.filter((w) => Number(w.dirtyCount || 0) > 0);
-    const openTabs = rows.filter((r) => r.open);
     const todayTok = Number(appState?.summary?.today?.tokens || 0);
 
     for (let d = 0; d < daysCount; d++) {
@@ -2932,8 +2932,7 @@
               ? `${approvals.length} approval${approvals.length === 1 ? '' : 's'} waiting · `
               : '';
           const title = `THEO AI Workbench Morning Brief ⚡`;
-          const tabTxt = openTabs.length > 0 ? ` (${openTabs.length} open in VS Code)` : '';
-          const body = `${waitTxt}${rows.length} active AI sessions across Antigravity & Claude Code${tabTxt}.`;
+          const body = `${waitTxt}${rows.length} active AI sessions.`;
           const exp = Math.floor(dtAm.getTime() / 1000) + 57600;
           const [vapid, bodyB64] = await Promise.all([
             signVapid(subJson.endpoint, exp),
@@ -2966,7 +2965,7 @@
               : 'All BHFIRMS git repos clean';
           const tokTxt = todayTok > 0 && d === 0 ? ` · ${fmtCompact(todayTok)} tokens today` : '';
           const title = `THEO Evening AI & Git Digest ⎇`;
-          const body = `${dirtyTxt}${tokTxt}. ${rows.length} active sessions (${openTabs.length} open).`;
+          const body = `${dirtyTxt}${tokTxt}. ${rows.length} active sessions.`;
           const exp = Math.floor(dtPm.getTime() / 1000) + 57600;
           const [vapid, bodyB64] = await Promise.all([
             signVapid(subJson.endpoint, exp),
@@ -5245,15 +5244,6 @@
           saveJson(STORAGE_KEYS.PREFS, prefs);
           S.renderIdeSidebar();
           showToast(prefs.pinnedBgSessionId ? '📌 Pinned session Side Agents in sidebar' : 'Unpinned Side Agents');
-        } else if (cAct === 'open-vscode') {
-          const revealRes = await S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'open',
-            subAction: 'open',
-            id: sid,
-            provider: prov
-          });
-          showToast(S.describeVsCodeOpenReply(revealRes, 'Opened session tab in desktop VS Code'));
         }
         return;
       }
@@ -5967,54 +5957,15 @@
         e.stopPropagation();
         const hAct = hostActBtn.dataset.hostAct;
         const targetDeviceId = hostActBtn.dataset.deviceId || '';
-        if (hAct === 'checkPcSetup' || hAct === 'reload' || hAct === 'dismissAutoReloadFailure') {
+        if (hAct === 'checkPcSetup') {
           await S.dispatchRemoteCommand({
             type: 'sessionAction',
             action: hAct,
             subAction: hAct,
             ...(targetDeviceId ? { targetDeviceId } : {})
           }).catch(() => {});
-          if (hAct === 'dismissAutoReloadFailure') {
-            const clearArFailure = (arObj) => {
-              if (!arObj || typeof arObj !== 'object') return;
-              arObj.failure = null;
-              arObj.canaryFailure = null;
-              if (arObj.state === 'failed') {
-                arObj.state = arObj.pending || arObj.pendingReload ? 'waiting' : 'idle';
-              }
-            };
-            clearArFailure(appState?.autoReload);
-            for (const d of Array.isArray(appState?.devices) ? appState.devices : []) {
-              if (!targetDeviceId || d?.id === targetDeviceId) {
-                clearArFailure(d?.hostHealth?.autoReload);
-              }
-            }
-            for (const snap of S.hostSnapshotsByDevice.values()) {
-              clearArFailure(snap?.autoReload);
-              for (const d of Array.isArray(snap?.devices) ? snap.devices : []) {
-                if (!targetDeviceId || d?.id === targetDeviceId) {
-                  clearArFailure(d?.hostHealth?.autoReload);
-                }
-              }
-            }
-            if (targetDeviceId) {
-              clearArFailure(S.fleetDevicesMap.get(targetDeviceId)?.hostHealth?.autoReload);
-            } else {
-              for (const d of S.fleetDevicesMap.values()) {
-                clearArFailure(d?.hostHealth?.autoReload);
-              }
-            }
-            S.persistCache();
-            S.renderIdeHostHealthCards();
-          }
           S.syncData({ toast: false });
-          showToast(
-            hAct === 'reload'
-              ? '↻ Sent window reload to PC'
-              : hAct === 'dismissAutoReloadFailure'
-                ? 'Dismissed auto-reload alert'
-                : '↻ Rechecking PC setup…'
-          );
+          showToast('↻ Rechecking PC setup…');
         }
         return;
       }
@@ -6654,18 +6605,6 @@
           });
         }
         if (prefs.activeTab === 'chat') S.renderChatView();
-        return;
-      }
-
-      if (e.target.closest('#composer-direct-toggle')) {
-        prefs.composerDirectStream = !(prefs.composerDirectStream !== false);
-        saveJson(STORAGE_KEYS.PREFS, prefs);
-        S.syncComposerRoutingSelectors(null, S.isNewSessionMode());
-        showToast(
-          prefs.composerDirectStream
-            ? 'Direct CLI Stream enabled (<25ms live tokens, works without VS Code)'
-            : 'VS Code IDE Tab dispatch enabled'
-        );
         return;
       }
 
@@ -7633,45 +7572,6 @@
     });
     $('btn-ctx-compact')?.addEventListener('click', async () => {
       await S.triggerActiveSessionCompact();
-    });
-
-    $('btn-chat-open-vscode')?.addEventListener('click', async () => {
-      const moreMenu = $('chat-more-menu');
-      if (moreMenu) moreMenu.hidden = true;
-      $('btn-chat-more')?.setAttribute('aria-expanded', 'false');
-      const isNewDraft = S.isNewSessionMode();
-      const activeRow = isNewDraft ? null : (appState?.rows || []).find((r) => r.id === prefs.selectedThreadId) || null;
-      if (!S.isHostVsCodeOpenForSession(activeRow, isNewDraft)) {
-        showToast('VS Code is not open on that PC. The session is fully usable here in THEO.');
-        return;
-      }
-      if (isNewDraft) {
-        const prov = /*parity:open_session_and_draft*/ /*codex:none*/ prefs.composerMode === 'new-claude' ? 'claude' : 'antigravity';
-        const newTabRes = await S.dispatchRemoteCommand({
-          type: 'sessionAction',
-          action: 'openNew',
-          subAction: 'openNew',
-          id: '',
-          threadId: '',
-          provider: prov,
-          group: prefs.newSessionGroupId || ''
-        });
-        showToast(
-          S.describeVsCodeOpenReply(
-            newTabRes,
-            `Opened new blank ${/*parity:provider_ui_label*/ prov === 'claude' ? 'Claude Code' : prov === 'codex' ? 'Codex' : 'Antigravity'} tab in VS Code`
-          )
-        );
-        return;
-      }
-      const openTabRes = await S.dispatchRemoteCommand({
-        type: 'sessionAction',
-        action: 'open',
-        subAction: 'open',
-        id: prefs.selectedThreadId,
-        provider: activeRow?.provider || 'antigravity'
-      });
-      showToast(S.describeVsCodeOpenReply(openTabRes, 'Opened session tab in VS Code'));
     });
 
     $('btn-chat-stop')?.addEventListener('click', async (e) => {

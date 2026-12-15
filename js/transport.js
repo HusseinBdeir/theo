@@ -706,7 +706,6 @@
       ready: okCount === required.length,
       okCount,
       totalCount: required.length,
-      vscodeOpen: Boolean(raw.vscodeOpen),
       // The PC's build runs an account sign-in itself and reports its progress (the sign-in sheet needs that).
       signIn: raw.signIn === true,
       checks
@@ -844,20 +843,6 @@
         since: Number(h.since || h.heldAt || h.updatedAt || 0)
       };
     }
-    if (raw.autoReload && typeof raw.autoReload === 'object') {
-      const ar = raw.autoReload;
-      const failAt = Number(ar.failure?.firstAt || ar.canaryFailure?.at || 0);
-      out.autoReload = {
-        pending: Boolean(ar.pending ?? ar.pendingReload),
-        state: clip(ar.state, 32),
-        reasons: Array.isArray(ar.reasons) ? ar.reasons.map((x) => clip(x, 80)).filter(Boolean).slice(0, 4) : [],
-        blockers: Array.isArray(ar.blockers)
-          ? ar.blockers.map((b) => ({ code: clip(b?.code, 40), label: clip(b?.label || b?.code, 120) })).slice(0, 5)
-          : [],
-        since: Number(ar.since || 0),
-        failure: failAt > 0 || ar.canaryFailure ? { firstAt: failAt || 1 } : null
-      };
-    }
     const skipMsg = clip(raw.skipMessage || raw.bridge?.skipMessage || raw.bridge?.patchSkipNotice, 360);
     if (skipMsg) out.skipMessage = skipMsg;
     if (raw.parityDue && typeof raw.parityDue === 'object' && !Array.isArray(raw.parityDue)) {
@@ -895,7 +880,6 @@
       out.attachFailed = true;
       out.bridgeMessage = clip(raw.bridgeMessage || raw.bridge?.message, 280);
     }
-    if (raw.hasVsCodeUi) out.hasVsCodeUi = true;
     return Object.keys(out).length ? out : null;
   }
 
@@ -6412,6 +6396,11 @@
     // is answered "do not retry" here; it is neither sent, queued nor put in the outbox.
     const providerRefused = S.commandProviderRefusal(cmdObj) || S.readOnlySessionCommandRefusal?.(cmdObj);
     if (providerRefused) return providerRefused;
+    // Older clients can leave editor-only actions in the offline outbox. Never replay those on reconnect.
+    const action = cmdObj?.type === 'sessionAction' ? cmdObj.subAction || cmdObj.action : cmdObj?.type;
+    if (['open', 'new', 'openNew', 'reload', 'reloadWindow', 'dismissAutoReloadFailure'].includes(action)) {
+      return { ok: false, noRetry: true, error: 'This editor action has been retired.' };
+    }
     refreshCloudConfig();
     const targetThreadId =
       cleanTargetThreadId(cmdObj?.threadId) ||
@@ -6452,14 +6441,6 @@
       cmdObj?.workspace !== undefined
         ? String(cmdObj.workspace || '').trim()
         : String(S.prefs.composerRepoPrefix || '').trim();
-    const resolvedExecMode =
-      cmdObj?.executionMode ||
-      (S.prefs.composerDirectStream === false
-        ? 'ide'
-        : cmdObj?.newSession
-          ? 'direct'
-          : 'auto');
-
     if (resolvedTargetDevice) S.recordFreqUsage('devices', resolvedTargetDevice);
     if (resolvedWorkspace) S.recordFreqUsage('repos', resolvedWorkspace);
     if (targetThreadId) S.recordFreqUsage('threads', targetThreadId);
@@ -6473,7 +6454,8 @@
       threadId: targetThreadId,
       targetDeviceId: resolvedTargetDevice || undefined,
       workspace: resolvedWorkspace || undefined,
-      executionMode: resolvedExecMode,
+      // Explicit for older hosts that can otherwise route a resumed turn through an open editor.
+      executionMode: 'direct',
       createdAt: cmdObj?.createdAt || Date.now(),
       status: 'pending'
     };
@@ -8480,19 +8462,6 @@
     const direct = mode === 'local_ws' || mode === 'edge_ws' || mode === 'local';
     return { mode, reply, answered: direct && !reply.queued, queuedOnAnotherPc: direct && Boolean(reply.queued) };
   }
-
-  // What to say after asking a PC to show a session in a VS Code tab. VS Code is optional: a PC with no window
-  // open answers `opened: false`, and the session is already usable here.
-  function describeVsCodeOpenReply(res, openedText) {
-    const { mode, reply, answered } = readDirectPcReply(res);
-    if (mode === 'quarantined') return openedText;
-    if (answered && (reply.opened === false || reply.standalone)) {
-      return 'VS Code is not open on that PC. The session is fully usable here in THEO.';
-    }
-    if (answered) return openedText;
-    return 'Sent to the PC. A tab opens there only if VS Code is running.';
-  }
-
   // What to tell the user about an Apply PC setup tap. "Started" is said only when that PC answered that it
   // started; a request still on its way, refused, or unconfirmed is said as that.
   function describePcSetupReply(name, res) {
@@ -8688,12 +8657,8 @@
       renderAccountSignInModal();
       return;
     }
-    // `started` is absent when a VS Code window on that PC took the request: the sign-in runs in its terminal
-    // there (which keeps the link to itself), and the status below still reports how it ends.
-    if (reply.started !== true) {
-      session.viaVsCode = true;
-      session.note = `VS Code is open on ${session.hostName}: the sign-in is running in its terminal there.`;
-    }
+    // Older hosts may hand off sign-in locally without returning a link. Keep polling the same attempt.
+    session.finishOnHost = reply.started !== true;
     session.phase = 'pending';
     applyAccountSignInReply(reply);
     renderAccountSignInModal();
@@ -8910,8 +8875,8 @@
       return;
     }
     if (!authUrl && !verifyUrl) {
-      body.innerHTML = s.viaVsCode
-        ? `<div class="acct-signin-wait">The sign-in opened in the VS Code window on ${host}. Finish it in the browser there; this sheet closes when the account is added. To sign in from here instead, close VS Code on ${host} and start again.</div>${statusLine}${cancelRow}`
+      body.innerHTML = s.finishOnHost
+        ? `<div class="acct-signin-wait">Check ${host} for the sign-in prompt. This sheet closes when the account is added.</div>${statusLine}${cancelRow}`
         : `<div class="acct-signin-wait">Preparing the sign-in link on ${host}…</div>${statusLine}${cancelRow}`;
       return;
     }
@@ -9143,7 +9108,6 @@
     computePreviewLookupKeyClient,
     connectEdgeWs,
     connectLocalWs,
-    describeVsCodeOpenReply,
     dispatchRemoteCommand,
     downloadPcSetupLauncher,
     emitPrewarmHint,
@@ -9268,7 +9232,6 @@
   window.__theoWsDeltaStats = wsDeltaStats;
   if (S.isHeadlessBrowser) {
     try {
-      window.__theoDescribeVsCodeOpenReply = describeVsCodeOpenReply;
       // Open tabs reported to the PCs' auto-archive (#93).
       window.__theoPwaOpenTabs = {
         collect: collectPwaOpenTabIds,

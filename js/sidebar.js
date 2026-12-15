@@ -2734,7 +2734,7 @@
           ? String(acctReply.error || `The PC could not start the ${acctProvName} sign-in.`)
           : acctReplyInfo.answered
             ? `🔐 ${acctProvName} sign-in requested on the PC. Existing accounts stay signed in.`
-            : `The PC did not answer directly. The ${acctProvName} sign-in opens there only if VS Code is running when the request arrives.`
+            : `The PC has not confirmed the ${acctProvName} sign-in yet. Check the account list before trying again.`
     );
   }
 
@@ -2928,23 +2928,21 @@
       `);
     }
 
-    // Read hot-swap hold, auto-reload, and bridge notices across ALL matching target hosts
+    // Read hot-swap hold and bridge notices across ALL matching target hosts
     const healthSources = [];
     const seenHealthIds = new Set();
     for (const d of targetHosts) {
       if (d?.hostHealth) {
         seenHealthIds.add(d.id);
         healthSources.push({
-          devId: d.id,
           prefix: multiHostLabel(d),
           hh: d.hostHealth
         });
       }
     }
-    if (!devFilter && (S.appState?.hotSwapHold || S.appState?.autoReload || S.appState?.bridge)) {
+    if (!devFilter && (S.appState?.hotSwapHold || S.appState?.bridge)) {
       const topHh = {
         ...(S.appState.hotSwapHold ? { hotSwapHold: S.appState.hotSwapHold } : {}),
-        ...(S.appState.autoReload ? { autoReload: S.appState.autoReload } : {}),
         ...(S.appState.bridge?.skipMessage || S.appState.bridge?.patchSkipNotice
           ? { skipMessage: S.appState.bridge.skipMessage || S.appState.bridge.patchSkipNotice }
           : {}),
@@ -2952,12 +2950,12 @@
           ? { attachFailed: true, bridgeMessage: S.appState.bridge.message || '' }
           : {})
       };
-      if (!healthSources.length || (!seenHealthIds.has(primaryId) && (topHh.hotSwapHold?.held || topHh.autoReload || topHh.skipMessage || topHh.attachFailed))) {
-        healthSources.push({ devId: primaryId, prefix: '', hh: topHh });
+      if (!healthSources.length || (!seenHealthIds.has(primaryId) && (topHh.hotSwapHold?.held || topHh.skipMessage || topHh.attachFailed))) {
+        healthSources.push({ prefix: '', hh: topHh });
       }
     }
 
-    for (const { devId: hhDevId, prefix, hh } of healthSources) {
+    for (const { prefix, hh } of healthSources) {
       const hold = hh.hotSwapHold?.held ? hh.hotSwapHold : null;
       if (hold) {
         const holdLabel = hold.file || hold.stage || hold.version || '';
@@ -2967,46 +2965,6 @@
               <span>${S.esc(prefix)}THEO updates held${holdLabel ? ` (${S.esc(holdLabel)})` : ''}</span>
             </div>
             <div class="ide-health-sub">${S.esc(hold.error || hold.reason || 'A recent extension hot-swap failed verification.')}</div>
-          </div>
-        `);
-      }
-
-      const arRaw =
-        hh.autoReload &&
-        (hh.autoReload.pending || hh.autoReload.failure || hh.autoReload.pendingReload || hh.autoReload.canaryFailure)
-          ? hh.autoReload
-          : null;
-      if (arRaw) {
-        const isCanaryFail = Boolean(arRaw.failure || arRaw.canaryFailure || arRaw.state === 'failed');
-        const arPending = Boolean(arRaw.pending ?? arRaw.pendingReload);
-        const arReasons = Array.isArray(arRaw.reasons) && arRaw.reasons.length ? arRaw.reasons.join(' · ') : '';
-        const arBlockers = Array.isArray(arRaw.blockers) && arRaw.blockers.length
-          ? arRaw.blockers.map((b) => b.label || b.code).filter(Boolean).join(', ')
-          : '';
-        const arTitle = arPending
-          ? `${prefix}THEO update ready`
-          : isCanaryFail
-            ? `${prefix}THEO auto-reload check failed`
-            : `${prefix}THEO update status`;
-        const arSub =
-          arRaw.canaryFailure?.reason ||
-          arRaw.reason ||
-          arReasons ||
-          (arBlockers ? `Waiting on: ${arBlockers}` : isCanaryFail ? 'Previous canary reload failed.' : 'Reload the VS Code window to finish applying the bundle.');
-        cards.push(`
-          <div class="ide-health-card ${isCanaryFail ? 'is-crit' : 'is-info'}" data-health-kind="auto-reload">
-            <div class="ide-health-head">
-              <span>${S.esc(arTitle)}</span>
-            </div>
-            <div class="ide-health-sub">${S.esc(arSub)}</div>
-            <div class="ide-health-acts">
-              <button type="button" class="ide-link-pill" data-host-act="reload" data-device-id="${S.esc(hhDevId)}">Reload Window</button>
-              ${
-                isCanaryFail
-                  ? `<button type="button" class="ide-link-pill" data-host-act="dismissAutoReloadFailure" data-device-id="${S.esc(hhDevId)}">Dismiss</button>`
-                  : ''
-              }
-            </div>
           </div>
         `);
       }
@@ -3495,7 +3453,6 @@
     const effParentRow = effParentId ? (S.appState?.rows || []).find((x) => x && x.id === effParentId) : null;
     const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
     // "Reveal in VS Code" is offered only when connected and that host reports VS Code open and online.
-    const canRevealInVsCode = S.isHostVsCodeOpenForSession(r, false);
     let sheetHeadHtml = '';
     if (isPhoneSheet) {
       const devEntry = summary?.devEntry || (r.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null);
@@ -3576,13 +3533,6 @@
           : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="pin-bg" data-id="${S.esc(r.id)}">
         <span>${isPinnedBg ? 'Unpin Side Agents' : 'Pin Side Agents in Sidebar'}</span>
       </button>`
-      }
-      ${
-        canRevealInVsCode
-          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="open-vscode" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span>Reveal in Desktop VS Code</span>
-      </button>`
-          : ''
       }
       <button type="button" class="ctx-menu-item" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${S.isRowPinned(r) ? 'false' : 'true'}">
         <span>${S.isRowPinned(r) ? 'Unpin Chat' : 'Pin Chat'}</span>

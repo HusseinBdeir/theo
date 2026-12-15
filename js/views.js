@@ -793,7 +793,7 @@
     const readyOnline = online.filter((d) => d.pwaReady.ready);
     let tone = 'is-pending';
     let title = 'Not ready for phone-only use yet';
-    let sub = 'Fix the items marked below, then VS Code can stay closed.';
+    let sub = 'Fix the items marked below to run sessions from your phone.';
     if (online.length === 0) {
       tone = 'is-off';
       title = 'No PC is online';
@@ -804,11 +804,11 @@
         online.length === 1
           ? `${online[0].name || online[0].id} is ready for phone-only use`
           : `${online.length} PCs are ready for phone-only use`;
-      sub = 'VS Code can stay closed. Keep one PC switched on and awake.';
+      sub = 'Keep one PC switched on and awake.';
     } else if (readyOnline.length > 0) {
       tone = 'is-partial';
       title = `${readyOnline.length} of ${online.length} online PCs are ready for phone-only use`;
-      sub = 'Sessions on a ready PC work with VS Code closed. The others need the items below.';
+      sub = 'You can run sessions on any ready PC. The others need the items below.';
     }
     const hasNotes = hosts.some((d) =>
       d.pwaReady.checks.some((c) => !c.ok && (c.level === 'info' ? d.online : true))
@@ -834,7 +834,7 @@
             <div class="pwa-ready-host-head">
               <span class="sess-device-badge ${d.online ? 'is-online' : ''}">${d.online ? '●' : '◐'} ${S.esc(d.name || d.id)}</span>
               <span class="fleet-setup-pill ${pr.ready ? 'is-ready' : 'is-pending'} tabular">${pr.ready ? '✓' : '!'} ${pr.okCount}/${pr.totalCount}</span>
-              <span class="meta-timestamp">${d.online ? (pr.vscodeOpen ? 'VS Code open' : 'VS Code closed') : 'offline, last report'}</span>
+              <span class="meta-timestamp">${d.online ? 'online' : 'offline, last report'}</span>
             </div>
             <ul class="pwa-ready-list">${rows}</ul>
             ${needsSetup && d.online ? `<div class="pwa-ready-host-actions">${S.renderApplyPcSetupButtonHtml(d, 'btn-ghost-sm')}</div>` : ''}
