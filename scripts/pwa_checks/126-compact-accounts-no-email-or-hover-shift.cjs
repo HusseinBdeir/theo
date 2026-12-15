@@ -246,7 +246,7 @@ module.exports = {
             role: r(c.querySelector('.ide-acct-role')),
             micro: r(c.querySelector('.ide-acct-micro')),
             worst: r(c.querySelector('.ide-acct-worst')),
-            useBtn: r(c.querySelector('.ide-acct-use-btn')),
+            useBtn: r(c.querySelector('[data-account-switch]')),
             menuRect: r(menuBtn),
             menuOpacity: menuBtn ? parseFloat(getComputedStyle(menuBtn).opacity || '0') : -1,
             qstack: r(c.querySelector('.ide-qstack')),
@@ -266,7 +266,7 @@ module.exports = {
       // 1. Desktop 1440x900: expanded account omits .ide-acct-sub / .ide-acct-email and keeps email in hover tooltip.
       await boot(1440, 900, false, {});
       await moveMouse(900, 500);
-      const restLayout = await measureSidebarLayout();
+      let restLayout = await measureSidebarLayout();
       assert.strictEqual(restLayout.emailDomCount, 0, '#126 desktop sidebar must render zero .ide-acct-sub / .ide-acct-email rows');
       assert.strictEqual(restLayout.inlineArrowCount, 0, '#126 desktop sidebar must render zero inline hover-arrow/pencil buttons');
       const expandedRest = restLayout.cards.find((c) => c.id === AGY_3);
@@ -276,14 +276,16 @@ module.exports = {
         `#126 quota stack must sit directly beneath the 26px account row without wasted vertical gap (row bottom=${expandedRest.row.bottom}, qstack top=${expandedRest.qstack.top})`
       );
 
-      // 2. Hovering collapsed active, collapsed standby, and expanded account rows + username pill:
+      await evalJs(`document.querySelector('#ide-sidebar-accounts .is-expanded [data-side-acct-toggle]').click()`);
+      restLayout = await measureSidebarLayout();
+      // 2. Hovering collapsed rows and identities:
       //    0.0px vertical or horizontal layout shift on every card, quota bar, and SESSIONS below, while email shows in hover micro-tip!
       const targetsToHover = [AGY_1, AGY_2, AGY_3];
       for (const targetId of targetsToHover) {
         await moveMouse(900, 500);
         const pt = await evalJs(`(() => {
           const c = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${targetId}"]');
-          const role = c?.querySelector('.ide-acct-role') || c?.querySelector('.ide-acct-toggle');
+          const role = c?.querySelector('.ide-acct-role') || c?.querySelector('.acct-disclosure');
           const b = role.getBoundingClientRect();
           return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
         })()`);
@@ -330,8 +332,7 @@ module.exports = {
             `#126 hovering ${targetId} must cause 0px shift on card ${rc.id}`
           );
           if (rc.id === targetId) {
-            assert.strictEqual(rc.menuOpacity, 0, `#126 ${targetId} menu icon stays opacity 0 at rest`);
-            assert.strictEqual(hc.menuOpacity, 1, `#126 ${targetId} menu icon fades to opacity 1 on hover without moving`);
+            assert.deepStrictEqual(rc.menuRect, hc.menuRect, '#126 management actions stay in detail view');
           }
         }
       }
@@ -361,7 +362,7 @@ module.exports = {
       })()`);
       assert.strictEqual(narrowOverflow, false, '#126 240px narrow sidebar account rows must not overflow sidebar');
       const narrowPt = await evalJs(`(() => {
-        const b = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${AGY_3}"] .ide-acct-toggle').getBoundingClientRect();
+        const b = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${AGY_3}"] .acct-disclosure').getBoundingClientRect();
         return { x: b.left + 30, y: b.top + 10 };
       })()`);
       await moveMouse(narrowPt.x, narrowPt.y);
@@ -473,7 +474,7 @@ module.exports = {
         const container = document.getElementById('ide-sidebar-accounts');
         const cardC = container.querySelector('.ide-acct-card[data-quota-card-id="${AGY_3}"]');
         const cardA = container.querySelector('.ide-acct-card[data-quota-card-id="${AGY_1}"]');
-        const useBtn = cardC.querySelector('.ide-acct-use-btn');
+        const useBtn = cardC.querySelector('[data-account-switch]');
         const rc = cardC.getBoundingClientRect();
         const ra = cardA.getBoundingClientRect();
 

@@ -5682,6 +5682,16 @@
       const quotaToggle = e.target.closest('[data-quota-collapse]');
       if (quotaToggle) {
         const provKey = quotaToggle.dataset.quotaCollapse;
+        if (window.matchMedia('(max-width: 760px)').matches) {
+          const id = quotaToggle.closest('[data-quota-card-id]').dataset.quotaCardId;
+          const back = quotaToggle.getAttribute('aria-expanded') === 'true';
+          S.phoneAccount = back ? null : { id, host: S.getContextualProviders({ surface: 'accounts' }).deviceId };
+          S.renderPulseView();
+          const target = Array.from($('pulse-quota-grid').children).find(c => c.dataset.quotaCardId === id);
+          target?.querySelector('[data-quota-collapse]')?.focus({ preventScroll: true });
+          target?.scrollIntoView({ block: back ? 'nearest' : 'start' });
+          return;
+        }
         if (!prefs.collapsedQuotaCards || typeof prefs.collapsedQuotaCards !== 'object') {
           prefs.collapsedQuotaCards = {};
         }
@@ -7255,6 +7265,15 @@
     // HTML5 Drag & Drop Account Card Reordering + Desktop Sidebar Account Shortcuts/Menu
     S.attachAcctReorderDnd($('ide-sidebar-accounts'));
     S.attachAcctReorderDnd($('pulse-quota-grid'));
+    $('pulse-quota-grid')?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || event.target.closest('input, textarea') || S.hasBlockingModalOpen?.()) return;
+      const back = event.currentTarget.querySelector('.phone-detail [data-quota-collapse]');
+      if (back) {
+        event.stopPropagation();
+        event.preventDefault();
+        back.click();
+      }
+    });
     S.attachSidebarAccountInteractions($('ide-sidebar-accounts'));
     S.attachGroupReorderDnd($('ide-sidebar-tree'));
 
@@ -8295,7 +8314,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.85.2', { updateViaCache: 'none' })
+        .register('sw.js?v=155.86.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

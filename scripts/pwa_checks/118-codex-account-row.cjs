@@ -205,8 +205,8 @@ module.exports = {
       );
       assert.deepStrictEqual(
         [side118.aMicroCodex, side118.aMicroOther, side118.aGlyphMark, side118.aGlyphSameAsAgy],
-        [2, 0, true, false],
-        `#118 a Codex row's two key windows wear the Codex tone and its own mark: ${JSON.stringify(side118)}`
+        [1, 0, true, false],
+        `#118 a Codex row's summary meter wears the Codex tone and its own mark: ${JSON.stringify(side118)}`
       );
       assert.ok(side118.aMicroBg && side118.agyMicroBg && side118.aMicroBg !== side118.agyMicroBg, `#118 the Codex tone is not Antigravity's: ${side118.aMicroBg} vs ${side118.agyMicroBg}`);
       assert.ok(side118.menuProvs.every(([id, prov]) => prov === id.split(':')[0]), `#118 every row's menu button names its own provider: ${JSON.stringify(side118.menuProvs)}`);
@@ -225,18 +225,18 @@ module.exports = {
       await waitCond118(`Boolean(document.querySelector(${JSON.stringify(rowSel(CODEX_A) + ' .ide-qfill')}))`, 'Codex row opened');
       const sideOpen118 = await evalJs(`(() => {
         const a = document.querySelector(${JSON.stringify(rowSel(CODEX_A))});
-        const tip = a?.querySelector('[data-side-acct-toggle]')?.getAttribute('data-micro-tip') || '';
+        const profile = a?.querySelector('.acct-profile')?.textContent || '';
         return {
           fills: Array.from(a.querySelectorAll('.ide-qfill')).map((f) => f.className.replace('ide-qfill', '').trim()),
           labels: Array.from(a.querySelectorAll('.ide-qlbl')).map((l) => l.textContent.trim()),
           hasEmailRow: Boolean(a.querySelector('.ide-acct-email, .ide-acct-sub')),
-          tipHasEmail: tip.includes('codex118a@example.com')
+          profileHasEmail: profile.includes('codex118a@example.com')
         };
       })()`);
       assert.deepStrictEqual(
         sideOpen118,
-        { fills: ['codex', 'codex'], labels: ['Session (5hr)', 'Weekly (7 day)'], hasEmailRow: false, tipHasEmail: true },
-        `#118 an opened Codex row: two bars in the Codex tone, email in hover tip only: ${JSON.stringify(sideOpen118)}`
+        { fills: ['codex', 'codex'], labels: ['Session (5hr)', 'Weekly (7 day)'], hasEmailRow: false, profileHasEmail: true },
+        `#118 an opened Codex row: two bars in the Codex tone, email in account profile: ${JSON.stringify(sideOpen118)}`
       );
 
       // (a) Pulse: the same accounts as cards.

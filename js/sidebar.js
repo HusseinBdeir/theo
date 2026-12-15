@@ -2302,6 +2302,40 @@
   }
 
   // Phase 2 State: Inline Account Edit, Add Account Tray, Details Modal, Host Health & Tree Reconciler
+  let accountListTop = 0;
+  let accountViewHost = '';
+  let accountRefreshState = null;
+
+  function accountHost() {
+    return S.getContextualProviders?.({ surface: 'accounts' })?.deviceId || S.prefs.selectedDeviceFilter || '';
+  }
+
+  async function refreshUsage(button) {
+    const host = accountHost();
+    const id = button.dataset.refreshUsage;
+    const provider = button.dataset.accountProv;
+    if (!id || S.isPinLocked() || (accountRefreshState?.busy && accountRefreshState.id === id && accountRefreshState.host === host)) return;
+    const request = { id, host, busy: true };
+    accountRefreshState = request;
+    const repaint = button.closest('#pulse-quota-grid') ? S.renderPulseView : renderIdeSidebar;
+    repaint();
+    try {
+      const targetDeviceId = host && host !== 'all' ? host : S.resolveLiveAccountHostForAdd()?.id;
+      const result = await S.dispatchRemoteCommand({
+        type: 'sessionAction', action: 'accountRefresh', subAction: 'accountRefresh',
+        accountId: id, provider, ...(targetDeviceId ? { targetDeviceId } : {})
+      });
+      if (request !== accountRefreshState || host !== accountHost()) return;
+      if (result?.ok === false || result?.error) throw new Error('Refresh failed');
+      await S.syncData({ toast: false });
+    } catch {
+      request.failed = true;
+    } finally {
+      request.busy = false;
+      if (request === accountRefreshState && host === accountHost()) repaint();
+    }
+  }
+
   let activeInlineAcctEdit = null; // { accountId, provider, surface: 'sidebar'|'pulse', value }
   let addAccountTrayState = null; // { provider: 'antigravity'|'claude', label: '', surface: 'tray'|'modal' }
   let activeIdeRename = null; // { kind: 'session'|'group', id, origText, el }
@@ -7070,19 +7104,36 @@
       toggleStatusPopover(statusPopBtn.dataset.statusPop || '');
       return true;
     }
+    const refresh = e.target.closest('[data-refresh-usage]');
+    if (refresh) {
+      e.preventDefault();
+      void refreshUsage(refresh);
+      return true;
+    }
+    if (e.target.closest('#acct-options-btn')) {
+      e.preventDefault();
+      const options = S.$('acct-options');
+      options.hidden = !options.hidden;
+      S.$('acct-options-btn').setAttribute('aria-expanded', String(!options.hidden));
+      return true;
+    }
     const sideAcctToggle = e.target.closest('[data-side-acct-toggle]');
     if (sideAcctToggle) {
       e.preventDefault();
       const acctId = String(sideAcctToggle.dataset.sideAcctToggle || '');
       if (acctId && acctId !== '__proto__' && acctId !== 'constructor' && acctId !== 'prototype') {
         const prefs = S.prefs;
-        if (!prefs.sideAcctExpanded || typeof prefs.sideAcctExpanded !== 'object' || Array.isArray(prefs.sideAcctExpanded)) {
-          prefs.sideAcctExpanded = {};
-        }
-        if (Object.prototype.hasOwnProperty.call(prefs.sideAcctExpanded, acctId)) delete prefs.sideAcctExpanded[acctId];
-        else prefs.sideAcctExpanded[acctId] = true;
-        S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+        const list = S.$('ide-sidebar-accounts');
+        const closing = sideAcctToggle.getAttribute('aria-expanded') === 'true';
+        if (!closing) accountListTop = list.scrollTop;
+        prefs.sideAcctExpanded = closing ? {} : { [acctId]: true };
+        accountRefreshState = null;
         renderIdeSidebar();
+        list.scrollTop = closing ? accountListTop : 0;
+        const toggle = Array.from(list.querySelectorAll('[data-side-acct-toggle]'))
+          .find((btn) => btn.dataset.sideAcctToggle === acctId);
+        toggle?.focus({ preventScroll: true });
+        toggle?.scrollIntoView({ block: 'nearest' });
       }
       return true;
     }
@@ -7311,6 +7362,17 @@
       const configuredCards = ordered.filter(
         ({ acct, provKey }) => S.isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey)
       );
+      const currentHost = accountHost();
+      if (accountViewHost && currentHost !== accountViewHost) {
+        S.prefs.sideAcctExpanded = {};
+        accountRefreshState = null;
+      }
+      accountViewHost = currentHost;
+      const optionsBtn = S.$('acct-options-btn');
+      if (optionsBtn) {
+        const quiet = sideQuietBtn && !sideQuietBtn.hidden && sideQuietBtn.classList.contains('active');
+        optionsBtn.textContent = quiet ? sideQuietBtn.textContent.trim() + ' ⋯' : '•••';
+      }
       // An open Antigravity card carries its own pool toggle; the header pill shows while every card is a row.
       const sideExpanded =
         S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
@@ -7336,11 +7398,10 @@
         !sortByHeadroom &&
         ordered.length > 1 &&
         ordered.every(({ acct, provKey }) => S.isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey));
-      const expandedMap =
-        S.prefs.sideAcctExpanded && typeof S.prefs.sideAcctExpanded === 'object' && !Array.isArray(S.prefs.sideAcctExpanded)
-          ? S.prefs.sideAcctExpanded
-          : {};
-      const isSideExpanded = (id) => Object.prototype.hasOwnProperty.call(expandedMap, id) && expandedMap[id] === true;
+      const selected = signedInCards.find(({ acct, provKey }) => {
+        const id = acct?.id || `${provKey}:default`;
+        return Object.prototype.hasOwnProperty.call(sideExpanded, id) && sideExpanded[id] === true;
+      });
       const toneOf = (pct, provKey, isThirdParty = false, isStale = false) =>
         isStale
           ? 'stale'
@@ -7428,21 +7489,17 @@
         }
         const isActive = info.isDefault;
         const multi = (sameProvCounts[provKey] || 1) > 1;
-        const isExpanded = isSideExpanded(acctId);
+        const isExpanded = selected === entry;
         const plan = info.shortPlan;
         const nick = info.nickname;
         const badgeTxt = info.identityShort;
         const limits = info.limits;
         const primaryPool = info.pools[0] || null;
-        const secondaryPools = info.pools.slice(1);
-        const microBarsSource = !info.quotaNotice && primaryPool ? primaryPool.bars.slice(0, 2) : [];
-        const microHtml = microBarsSource.length
-          ? `<span class="ide-acct-micro" aria-hidden="true">${microBarsSource
-              .map((b) => {
-                const pct = b.resetPassed || !b.hasValidPct ? 0 : b.pct ?? 0;
-                return `<span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pct, provKey, false, b.stale)}" style="width:${pct}%"></span></span>`;
-              })
-              .join('')}</span>`
+        const allStale = info.pools.length > 0 && info.pools.every((p) => p.stale);
+        const secondaryPools = info.quotaNotice || allStale ? [] : info.pools.slice(1);
+        const pctUsed = primaryPool?.usedPct;
+        const microHtml = !info.quotaNotice && info.eligible && primaryPool?.eligible && !primaryPool.stale && !info.accountUsageStale && Number.isFinite(pctUsed)
+          ? `<span class="ide-acct-micro" aria-hidden="true"><span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pctUsed, provKey)}" style="width:${pctUsed}%"></span></span></span>`
           : '';
 
         let worstText = '';
@@ -7457,10 +7514,10 @@
           worstText = 'Stale';
           worstTone = ' warn is-stale';
         } else if (!primaryPool || primaryPool.unknown) {
-          worstText = '?';
+          worstText = 'Unknown';
           worstTone = ' is-unknown';
         } else if (primaryPool.resetPassed) {
-          worstText = '?';
+          worstText = 'Idle';
         } else if (primaryPool.usedPct !== null) {
           worstText = `${primaryPool.usedPct}%`;
           worstTone = primaryPool.usedPct >= 90 ? ' crit' : primaryPool.usedPct >= 78 ? ' warn' : '';
@@ -7510,16 +7567,18 @@
           const l = bEval.raw || bEval;
           const known = bEval.known;
           const pct = bEval.resetPassed || !known ? 0 : bEval.pct ?? 0;
-          const pctTxt = known ? `${pct}%` : '—';
-          const rst = bEval.resetText;
-          const staleMark = bEval.stale && !bEval.resetPassed ? '<span class="ide-qstale">Stale</span>' : '';
+          const current = known && !bEval.stale;
+          const pctTxt = current ? `${pct}% used` : '—';
+          const last = bEval.stale && known ? `Last reading ${pct}%` : '';
+          const meta = [last, bEval.resetText].filter(Boolean).join(' · ');
           return `
             <div class="ide-qrow tabular${bEval.stale ? ' is-stale' : ''}">
               <div class="ide-qlabels">
                 <span class="ide-qlbl">${S.esc(stripLedgerSuffix(l.label || bEval.label))}</span>
-                <span class="ide-qmeta">${staleMark}${rst ? `<span class="ide-qrst">${S.esc(rst)}</span>` : ''}<strong>${pctTxt}</strong></span>
+                <strong>${pctTxt}</strong>
               </div>
-              <div class="ide-qtrack"><div class="ide-qfill ${toneOf(pct, provKey, isThirdParty, bEval.stale)}" style="width:${pct}%"></div></div>
+              ${current ? `<div class="ide-qtrack"><div class="ide-qfill ${toneOf(pct, provKey, isThirdParty)}" style="width:${pct}%"></div></div>` : ''}
+              ${meta ? `<span class="ide-qrst">${S.esc(meta)}</span>` : ''}
             </div>
           `;
         };
@@ -7583,44 +7642,50 @@
         const editRowHtml = isEditingLabel
           ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${provKey}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(activeInlineAcctEdit.value ?? nick)}" placeholder="Label (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
           : '';
-        const roleActive = Boolean(multi && isActive && badgeTxt);
-        const defaultTagHtml = isActive
-          ? '<span class="ide-acct-badge is-default" data-acct-badge="default">Default</span>'
-          : '';
-        const runningTagHtml =
-          info.runningCount > 0
-            ? `<span class="ide-acct-badge is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
-            : '';
-        const eligTagHtml = !info.eligible
-          ? '<span class="ide-acct-badge is-ineligible" data-acct-badge="eligibility">Ineligible</span>'
-          : !info.allPoolsEligible
-            ? `<span class="ide-acct-badge is-warn" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`
-            : '<span class="ide-acct-badge is-eligible" data-acct-badge="eligibility">Eligible</span>';
-        const noticeHtml = info.quotaNotice
-          ? `<span class="ide-acct-badge is-warn">${S.esc(info.quotaNotice)}</span>` : '';
-        const badgesRowHtml = `${defaultTagHtml}${runningTagHtml}${noticeHtml || eligTagHtml}${secondaryPoolBadgesHtml}`;
-        const expandedMetaStripHtml = `<div class="ide-qmeta-strip tabular"><span>${S.esc([info.identityFull, isActive ? 'Default' : '', info.runningCount > 0 ? `Running ${info.runningCount}` : '', info.eligibilityLabel, info.freshnessLabel].filter(Boolean).join(' · '))}</span></div>`;
+        const defaultTag = isActive ? '<span data-acct-badge="default">Default</span>' : '';
+        const running = info.runningCount > 0
+          ? `<span data-acct-badge="running">Running ${info.runningCount}</span>` : '';
+        const restriction = info.quotaNotice ? `<span class="acct-warning">${S.esc(info.quotaNotice)}</span>` : info.allPoolsEligible && info.eligible ? ''
+          : `<span data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
+        const group = multi && ordered[ordered.indexOf(entry) - 1]?.provKey !== provKey
+          ? `<div class="acct-group"><span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>${S.esc(label)}<span>Used</span></div>` : '';
+        const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
+        const freshness = refresh?.busy ? 'Refreshing…' : refresh?.failed ? 'Refresh failed' :
+          info.quotaNotice || (allStale ? info.freshnessLabel || 'Stale' : info.accountUsageStale ? '' : info.freshnessLabel);
+        const actions = `<div class="acct-tools">
+          ${!isActive ? `<button type="button" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}">Set as default</button>` : ''}
+          <button type="button" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}">More actions ⋯</button>
+        </div>`;
         return `
-          <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
+          <div class="ide-acct-card is-compact acct-entry${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}${allStale ? ' all-stale' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide && !isExpanded ? ' draggable="true"' : ''}>
+            ${isExpanded ? '' : group}
             <div class="ide-acct-row">
-              <button type="button" class="ide-acct-toggle" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-micro-tip="${S.esc(rowTip)}" aria-label="${S.esc(`${label} account${badgeTxt ? ` ${badgeTxt}` : ''}: ${rowTip}`)}">
-                <span class="ide-acct-line-top">
-                  <span class="ide-chevron-sm" aria-hidden="true">${isExpanded ? S.CHEVRON_DOWN_SVG : S.CHEVRON_RIGHT_SVG}</span>
-                  <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                  <span class="ide-acct-plan">${S.esc(plan)}</span>
-                  ${badgeTxt ? `<span class="ide-acct-role${roleActive ? ' primary is-active' : ''}"><span class="ide-acct-role-inner">${roleActive ? '<span class="ide-acct-active-dot"></span>' : ''}<span class="ide-acct-role-text">${S.esc(badgeTxt)}</span></span></span>` : ''}
-                  ${microHtml}
-                  <span class="ide-acct-worst tabular${worstTone}" data-acct-worst="${S.esc(worstText)}">${S.esc(worstText)}</span>
-                </span>
-                ${badgesRowHtml ? `<span class="ide-acct-line-badges">${badgesRowHtml}</span>` : ''}
+              <button type="button" class="acct-disclosure" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded}" data-micro-tip="${isExpanded ? '' : S.esc(rowTip)}" aria-label="${isExpanded ? 'All accounts' : S.esc(`${label} account: ${rowTip}`)}">
+                ${isExpanded ? '‹ All accounts' : `
+                  ${multi ? '' : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`}
+                  <span class="acct-who">
+                    <span class="ide-acct-role"><span class="ide-acct-role-text">${S.esc(badgeTxt || label)}</span></span>
+                    ${defaultTag}${running}
+                    <span class="ide-acct-plan">${S.esc(plan)}</span>${restriction}
+                  </span>
+                  <span class="acct-usage tabular">
+                    <span>${microHtml}<span class="ide-acct-worst${worstTone}">${S.esc(worstText)}${!multi && worstText.endsWith('%') ? ' used' : ''}</span></span>
+                    ${secondaryPoolBadgesHtml}
+                  </span><span aria-hidden="true">›</span>`}
               </button>
-              <div class="ide-acct-actions">
-                ${!isActive ? `<button type="button" class="ide-acct-use-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${provKey}" data-micro-tip="Set default login" aria-label="Set default ${S.esc(label)} login">${S.UI_ICONS.swap}<span>Use</span></button>` : ''}
-                <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
-              </div>
             </div>
             ${editRowHtml}
-            ${isExpanded && barsHtml ? `<div class="ide-qstack">${expandedMetaStripHtml}${barsHtml}</div>` : ''}
+            ${isExpanded ? `<div class="ide-qstack">
+              <div class="acct-profile"><strong>${S.esc(badgeTxt || label)}</strong> ${running}
+                <div>${S.esc(label)} · ${S.esc(plan)} ${defaultTag}</div>
+                ${info.identityFull !== badgeTxt ? S.esc(info.identityFull) : ''}
+              </div>
+              <div class="acct-reading"><span role="status">${S.esc(freshness)}</span>
+                <button type="button" data-refresh-usage="${S.esc(acctId)}" data-account-prov="${provKey}" aria-disabled="${Boolean(refresh?.busy)}">${refresh?.failed ? 'Retry' : 'Refresh'}</button>
+              </div>
+              ${info.quotaNotice && !limits.length ? '' : barsHtml}
+            </div>` : ''}
+            ${actions}
           </div>
         `;
       };
@@ -7632,11 +7697,19 @@
           document.activeElement.matches('.ide-acct-inline-edit')
       );
       if (!typingSidebarLabel) {
+        const focused = document.activeElement;
+        const focusId = focused?.closest?.('.acct-entry')?.dataset.quotaCardId;
+        const focusAttr = ['data-side-acct-toggle', 'data-refresh-usage', 'data-acct-ctx-menu', 'data-account-switch']
+          .find((attr) => focused?.hasAttribute(attr));
         S.domPatch.patchKeyed(accountsEl, ordered, {
           key: ({ acct, provKey }) => `acct:${acct?.id || `${provKey}:default`}`,
           create: () => document.createElement('div'),
           update: (el, entry) => S.domPatch.setOuterHtml(el, cardHtmlFor(entry, ordered.indexOf(entry)).trim())
         });
+        if (focusId && focusAttr && !focused.isConnected) {
+          Array.from(accountsEl.querySelectorAll('.acct-entry')).find((c) => c.dataset.quotaCardId === focusId)
+            ?.querySelector(`[${focusAttr}]`)?.focus({ preventScroll: true });
+        }
       }
       syncAccountStandbyNotice(signedInCards);
     } else {
@@ -9509,7 +9582,7 @@
         dragDownY = Number(e.clientY || 0);
         hasDragDown = true;
         dragDownBlocked = Boolean(
-          e.target.closest?.('.ide-acct-actions, .quota-head-actions, input, textarea, [data-acct-label-form]')
+          e.target.closest?.('.ide-acct-actions, .acct-tools, .acct-reading, .quota-head-actions, input, textarea, [data-acct-label-form]')
         );
       },
       true
@@ -9532,7 +9605,7 @@
       }
       if (
         dragDownBlocked ||
-        e.target.closest?.('.ide-acct-actions, .quota-head-actions, input, textarea, [data-acct-label-form]')
+        e.target.closest?.('.ide-acct-actions, .acct-tools, .acct-reading, .quota-head-actions, input, textarea, [data-acct-label-form]')
       ) {
         e.preventDefault();
         return;
@@ -9624,6 +9697,12 @@
         document.activeElement?.closest?.('.ide-acct-card[data-quota-card-id]:not(.is-offline)');
       if (!card) return;
       const acctId = card.dataset.quotaCardId || '';
+      if (e.key === 'Escape' && card.classList.contains('is-expanded') && !S.hasBlockingModalOpen?.()) {
+        e.preventDefault();
+        e.stopPropagation();
+        card.querySelector('[data-side-acct-toggle]')?.click();
+        return;
+      }
       const prov = S.accountProviderOf(card.dataset.accountProv);
       if (!acctId) return;
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -10205,6 +10284,7 @@
     toggleStatusPopover,
     closeStatusPopovers,
     handleSidebarNavigatorClick,
+    getUsageRefresh: (id) => accountRefreshState?.id === id && accountRefreshState.host === accountHost() ? accountRefreshState : null,
     handleInboxKeydown,
     updateEditorTabsOverflowUi,
     getParkedNewDraftProv,

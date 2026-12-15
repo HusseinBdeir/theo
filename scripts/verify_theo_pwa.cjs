@@ -4952,23 +4952,28 @@ async function main() {
       }));
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
-      // Upgrade Plan Phase 2: sidebar accounts are 26 px rows; open every card to read its bars
-      for (const b of Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle][aria-expanded="false"]'))) b.click();
-      await new Promise((r) => setTimeout(r, 60));
-      const sidebarBars = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card .ide-qrow')).map((row) => ({
-        label: row.querySelector('.ide-qlbl')?.textContent?.trim() || '',
-        pct: row.querySelector('.ide-qmeta strong')?.textContent?.trim() || '',
-        reset: row.querySelector('.ide-qrst')?.textContent?.trim() || '',
-        crit: Boolean(row.querySelector('.ide-qfill.crit'))
-      }));
+      const side = document.getElementById('ide-sidebar-accounts');
+      const sidebarBars = [];
+      // Read each detail in turn, leaving Antigravity open for its pool controls.
+      const ids = Array.from(side.querySelectorAll('[data-side-acct-toggle]'), b => b.dataset.sideAcctToggle);
+      for (const id of ids.sort((a,b) => Number(a.startsWith('antigravity')) - Number(b.startsWith('antigravity')))) {
+        side.querySelector('[aria-expanded="true"][data-side-acct-toggle]')?.click();
+        Array.from(side.querySelectorAll('[data-side-acct-toggle]')).find(b => b.dataset.sideAcctToggle === id).click();
+        for (const row of side.querySelectorAll('.is-expanded .ide-qrow')) sidebarBars.push({
+          label: row.querySelector('.ide-qlbl')?.textContent.trim(),
+          pct: row.querySelector('.ide-qlabels strong')?.textContent.trim(),
+          reset: row.querySelector('.ide-qrst')?.textContent.trim(),
+          crit: Boolean(row.querySelector('.ide-qfill.crit'))
+        });
+      }
       return { pulseBars, sidebarBars };
     })()`);
     const expectedPairs = [
-      ['Session (5hr)', '2%'],
-      ['Weekly (7 day)', '88%'],
-      ['Claude & GPT (5hr)', '91%'],
+      ['Session (5hr)', '2% used'],
+      ['Weekly (7 day)', '88% used'],
+      ['Claude & GPT (5hr)', '91% used'],
       ['Claude & GPT (7 day)', '—'],
-      ['Fable limit', '18%']
+      ['Fable limit', '18% used']
     ];
     for (const [expLabel, expPct] of expectedPairs) {
       const pMatch = quotaPoolVerify.pulseBars.find((b) => b.label === expLabel && b.pct === expPct);
@@ -4997,7 +5002,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 30));
       const badgeBeforeHide = document.getElementById('mobile-push-badge')?.textContent?.trim() || '';
       const pulsePoolCardCount = document.querySelectorAll('#view-pulse .q-pool-3p').length;
-      const pulse3pFillCount = document.querySelectorAll('#view-pulse .q-pool-3p .q-fill.third-party').length;
+      const pulse3pFillCount = document.querySelectorAll('#view-pulse .q-pool-3p .q-fill').length;
       const pulseHideBtn = document.querySelector('#view-pulse .q-pool-3p [data-toggle-3p-quota="hide"]');
       pulseHideBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -5045,6 +5050,9 @@ async function main() {
 
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
+      // Switching to the stale peer closes the previous host's account detail.
+      const agyButton = document.querySelector('#ide-sidebar-accounts [data-account-prov="antigravity"] [data-side-acct-toggle]');
+      if (agyButton?.getAttribute('aria-expanded') === 'false') agyButton.click();
       const hiddenSideLabels = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-qlbl')).map((el) => el.textContent?.trim() || '');
       const sideShowPillText = document.getElementById('ide-toggle-3p-pill')?.textContent?.trim() || '';
       const sidePoolBeforeRestore = document.querySelectorAll('#ide-sidebar-accounts .ide-qpool-3p').length;
@@ -5080,7 +5088,7 @@ async function main() {
       };
     })()`);
     assert.ok(togglePoolVerify.pulsePoolCardCount >= 1, 'Pulse must isolate Claude & GPT inside .q-pool-3p');
-    assert.ok(togglePoolVerify.pulse3pFillCount >= 1, 'Non-critical Claude & GPT bar must use .third-party fill class');
+    assert.strictEqual(togglePoolVerify.pulse3pFillCount, 1, 'Only the live 5h window draws a meter, the expired weekly window stays empty');
     assert.ok(togglePoolVerify.hiddenPulseLabels.includes('Session (5hr)') && togglePoolVerify.hiddenPulseLabels.includes('Weekly (7 day)'), 'Hiding 3P must keep Gemini quota bars on Pulse');
     assert.strictEqual(togglePoolVerify.hiddenPulseLabels.some((l) => /Claude\s*&\s*GPT/i.test(l)), false, 'Hiding 3P must remove Claude & GPT bars from Pulse');
     assert.strictEqual(togglePoolVerify.stalePulseLabels.some((l) => /Claude\s*&\s*GPT/i.test(l)), false, 'Stale incoming /api/state snapshot with hideThirdPartyQuota=false must NOT revert optimistic hide toggle');
@@ -9612,17 +9620,23 @@ async function main() {
         const has72Pct = Boolean(pickerEl?.textContent?.includes('72%'));
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-        // Phase 2.1: Accounts & Quota (Upgrade Plan Phase 2: rows open their full card in place; open each to read it)
-        for (const b of Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-side-acct-toggle][aria-expanded="false"]'))) b.click();
-        await new Promise((r) => setTimeout(r, 60));
-        const acctCards = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card'));
-        const roleTexts = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-acct-role')).map((e) => e.textContent.trim());
+        const side = document.getElementById('ide-sidebar-accounts');
+        const acctCards = Array.from(side.querySelectorAll('.ide-acct-card'));
+        const roleTexts = Array.from(side.querySelectorAll('.ide-acct-role'), e => e.textContent.trim());
         const hasDuplicateRole = roleTexts.includes('Antigravity') || roleTexts.includes('Claude Code');
-        const acctHtml = document.getElementById('ide-sidebar-accounts')?.innerHTML || '';
+        let acctHtml = '', hasUnknownDash = false, resetSingleLine = true;
+        for (const id of acctCards.map(c => c.dataset.quotaCardId)) {
+          const button = Array.from(side.querySelectorAll('[data-side-acct-toggle]')).find(b => b.dataset.sideAcctToggle === id);
+          if (!button) continue;
+          if (button.getAttribute('aria-expanded') === 'false') button.click();
+          const detail = side.querySelector('.is-expanded');
+          acctHtml += detail.innerHTML;
+          hasUnknownDash ||= Array.from(detail.querySelectorAll('.ide-qlabels strong')).some(e => e.textContent.trim() === '—');
+          resetSingleLine &&= Array.from(detail.querySelectorAll('.ide-qrst')).every(e => e.getClientRects().length <= 1);
+          detail.querySelector('[data-side-acct-toggle]').click();
+        }
         const hasResetsIn3d = acctHtml.includes('Resets in 3d 2h');
         const hasWindowIdle = acctHtml.includes('Window idle');
-        const hasUnknownDash = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-qmeta strong')).some((e) => e.textContent.trim() === '—');
-        const resetSingleLine = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-qrst')).every((e) => e.getClientRects().length <= 1);
         const claudeEmptyNoFake250 = !acctHtml.includes('Fable limit') && !acctHtml.includes('250M');
         const acctCountBadge = document.getElementById('ide-accounts-count')?.textContent?.trim() || '';
         const pendingLoginHtml = document.getElementById('ide-pending-login-slot')?.innerHTML || '';
@@ -9870,7 +9884,8 @@ async function main() {
       const mobInputFonts = await evalJs(`(async () => {
         document.querySelector('[data-tab="pulse"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
-        document.querySelector('#pulse-quota-grid [data-account-label]')?.click();
+        document.querySelector('#pulse-quota-grid .phone-row [data-quota-collapse]')?.click();
+        document.querySelector('#pulse-quota-grid .phone-detail [data-account-label]')?.click();
         await new Promise((r) => setTimeout(r, 30));
         const inlineFont = parseFloat(getComputedStyle(document.querySelector('#pulse-quota-grid .ide-acct-inline-edit')).fontSize || '0');
         document.querySelector('#pulse-quota-grid [data-acct-label-cancel]')?.click();
@@ -11391,12 +11406,7 @@ async function main() {
           prefs.openEditorTabs = ['sess-32-a', 'sess-32-b'];
           prefs.collapsedQuotaCards = {};
           // Upgrade Plan Phase 2: sidebar accounts are 26 px rows; every card is opened here so its insides are measured
-          prefs.sideAcctExpanded = {
-            'antigravity:a97@example.com': true,
-            'antigravity:b97@example.com': true,
-            'claude:a97@example.com': true,
-            'claude:b97@example.com': true
-          };
+          prefs.sideAcctExpanded = {};
           prefs.inspectorOpen = false;
           prefs.splitWatchOpen = false;
           prefs.customBridgeUrl = location.origin;
@@ -11513,13 +11523,14 @@ async function main() {
                 sameLine: Math.abs(rect(row.querySelector('.ide-bg-title')).top - rect(row.querySelector('.ide-bg-sub')).top) <= 3
               };
               body.innerHTML = prevHtml; sec.hidden = wasHidden; sec.style.maxHeight = '';
+              document.querySelector('#ide-sidebar-accounts [data-side-acct-toggle]').click();
               const sub = document.querySelector('#ide-sidebar-accounts .ide-acct-sub');
               const qlbl = document.querySelector('#ide-sidebar-accounts .ide-qlbl');
               const activeMulti = document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-active.is-multi');
               const idleCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card:not(.is-active)');
               // How a row says which account is in use: the active one carries the live dot, a standby one its Use button
               const markOf = (card) =>
-                !card ? 'missing' : card.querySelector('.ide-acct-active-dot') ? 'active-dot' : card.querySelector('[data-account-switch]') ? 'use-button' : 'none';
+                !card ? 'missing' : card.querySelector('[data-acct-badge="default"]') ? 'default-label' : card.querySelector('[data-account-switch]') ? 'use-button' : 'none';
               const idleRow = document.querySelector('#ide-sidebar-tree .ide-tree-row:not(.active)');
               return {
                 obs, plate, ink,
@@ -11528,7 +11539,7 @@ async function main() {
                 mutedOnInk: ratio(muted, ink),
                 hasEmailSubRow: Boolean(sub),
                 qlblFont: qlbl ? parseFloat(getComputedStyle(qlbl).fontSize) : 0,
-                qmetaFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-qmeta')).fontSize),
+                qmetaFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-qlabels')).fontSize),
                 planFont: parseFloat(getComputedStyle(document.querySelector('#ide-sidebar-accounts .ide-acct-plan')).fontSize),
                 activeBorder: markOf(activeMulti),
                 idleBorder: markOf(idleCard),
@@ -11573,7 +11584,7 @@ async function main() {
           assert.strictEqual(card.nameClipped, false, `Account plan "${card.name}" must not be truncated`);
           assert.strictEqual(card.headOverflow, false, `Account row "${card.name}" must not overflow`);
           assert.ok(card.roleRight <= card.headRight, `Account label "${card.role}" must stay inside its card`);
-          assert.strictEqual(card.menuVisible, true, `Account card "${card.name}" must always show its menu button`);
+          assert.strictEqual(card.menuVisible, false, `Account card "${card.name}" keeps management actions in the detail view`);
         }
         assert.strictEqual(p32.cards[0].role, 'A deliberately long account label', 'First card must carry the long label');
 
@@ -11723,7 +11734,7 @@ async function main() {
         assert.ok(p8.mutedOnInk >= 4.4, `--text-muted must stay readable on a card (contrast ${p8.mutedOnInk.toFixed(2)}, need 4.4)`);
         assert.strictEqual(p8.hasEmailSubRow, false, 'Expanded sidebar account cards must omit the redundant .ide-acct-sub email row');
         assert.ok(Math.min(p8.qlblFont, p8.qmetaFont, p8.planFont) >= 11, `Account detail text must be 11px or larger (quota label ${p8.qlblFont}px, reset and percent ${p8.qmetaFont}px, plan ${p8.planFont}px)`);
-        assert.strictEqual(p8.activeBorder, 'active-dot', 'The account in use must carry the live dot when a provider has several');
+        assert.strictEqual(p8.activeBorder, 'default-label', 'The default login must be named when a provider has several');
         assert.strictEqual(p8.idleBorder, 'use-button', 'A standby account must offer its Use button');
         assert.strictEqual(p8.idleRowColour, p8.primaryColour, `Session titles must use the primary text colour (got ${p8.idleRowColour})`);
         assert.ok(p8.connHeight <= 28, `Connection status must be one line (got ${p8.connHeight}px)`);
@@ -37425,12 +37436,12 @@ async function main() {
             if (!r.width || !r.height || !shown(el)) continue;
             if (r.right > sr.right + 0.5) past.push((el.id || String(el.className?.baseVal ?? el.className)) + ' ' + Math.round(r.right));
           }
-          const clipped = [...side.querySelectorAll('.ide-provider-tab, .ide-acct-toggle, #ide-sidebar-filters .ide-fchip')]
+          const clipped = [...side.querySelectorAll('.ide-provider-tab, .acct-disclosure, #ide-sidebar-filters .ide-fchip')]
             .filter((el) => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1)
             .map((el) => (el.id || el.className) + ' ' + el.scrollWidth + '>' + el.clientWidth);
           const chips = [...document.querySelectorAll('#ide-sidebar-filters .ide-fchip')].filter((c) => c.getClientRects().length);
           const provNames = [...side.querySelectorAll('.ide-provider-tab:not([hidden]) .prov-glyph + span')].map((s) => ({ text: s.textContent.trim(), w: Math.round(s.getBoundingClientRect().width) }));
-          const useBtns = [...side.querySelectorAll('.ide-acct-use-btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().right));
+          const useBtns = [...side.querySelectorAll('.acct-entry:not(.is-active) .acct-disclosure')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().right));
           const worst = [...side.querySelectorAll('.ide-acct-worst')].filter((b) => b.getClientRects().length).map((b) => b.scrollWidth <= b.clientWidth + 1);
           return { past, clipped, chipsInside: chips.every((c) => c.getBoundingClientRect().right <= sr.right + 0.5), chipCount: chips.length, provNames, useBtns, worst, sideOverflowX: side.scrollWidth > side.clientWidth };
         })()`);
@@ -37440,8 +37451,8 @@ async function main() {
         assert.ok(fit90.chipCount >= 6 && fit90.chipsInside, `#91 every filter chip is inside the sidebar (they wrap): ${JSON.stringify(fit90)}`);
         assert.deepStrictEqual(fit90.provNames.map((p) => p.text), ['Antigravity', 'Claude'], '#91 the provider names stay in the page for screen readers');
         assert.ok(fit90.provNames.every((p) => p.w <= 1), `#91 the provider names are hidden from view when narrow: ${JSON.stringify(fit90.provNames)}`);
-        assert.strictEqual(fit90.useBtns.length, 2, `#91 both standby accounts keep their Use button: ${JSON.stringify(fit90)}`);
-        assert.ok(fit90.useBtns.every((r) => r <= thin90.sideRight), `#91 the Use buttons stay inside: ${JSON.stringify(fit90)}`);
+        assert.strictEqual(fit90.useBtns.length, 2, `#91 both standby accounts open details: ${JSON.stringify(fit90)}`);
+        assert.ok(fit90.useBtns.every((r) => r <= thin90.sideRight), `#91 the account disclosures stay inside: ${JSON.stringify(fit90)}`);
         assert.ok(fit90.worst.length >= 4 && fit90.worst.every(Boolean), `#91 every account percentage is whole: ${JSON.stringify(fit90)}`);
 
         // 6. Wide end: 600 px (half of 1440 is 720).

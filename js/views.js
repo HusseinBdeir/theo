@@ -3405,6 +3405,11 @@
     }
     if (quotaGrid && !(S.activeInlineAcctEdit && document.activeElement && quotaGrid.contains(document.activeElement) && document.activeElement.matches('.ide-acct-inline-edit'))) {
       const signedInCounts = { antigravity: 0, claude: 0 };
+      const phone = window.matchMedia('(max-width: 760px)').matches;
+      if (S.phoneAccount && (!phone || S.phoneAccount.host !== S.getContextualProviders({ surface: 'accounts' }).deviceId ||
+          !ordered.some(({acct, provKey}) => (acct.id || `${provKey}:default`) === S.phoneAccount.id && isSignedInQuotaCard(acct)))) {
+        S.phoneAccount = null;
+      }
       const htmlCards = ordered.map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }, index) => {
         // The standby notice weighs Antigravity against Claude Code only: a Codex card counts for neither.
         if (isSignedInQuotaCard(acct)) {
@@ -3415,6 +3420,7 @@
         const sameCnt = sameProvEntries.length;
         return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
           index,
+          phone,
           totalCards: ordered.length,
           sortByHeadroom,
           sameProvCards: sameProvEntries.map((x) => x.acct),
@@ -3423,7 +3429,14 @@
           snapshotAt
         });
       });
-      quotaGrid.innerHTML = htmlCards.join('');
+      const previous = document.activeElement;
+      const focusCard = previous?.closest?.('#pulse-quota-grid [data-quota-card-id]')?.dataset.quotaCardId;
+      const focusKey = ['data-refresh-usage', 'data-quota-collapse'].find(key => previous?.hasAttribute(key));
+      S.domPatch.setHtml(quotaGrid, htmlCards.join(''));
+      if (focusCard && focusKey && !previous.isConnected) {
+        Array.from(quotaGrid.children).find(c => c.dataset.quotaCardId === focusCard)
+          ?.querySelector(`[${focusKey}]`)?.focus({ preventScroll: true });
+      }
       const standbyEl = S.$('pulse-standby-note');
       if (standbyEl) {
         const notice = computeProviderStandbyNotice(signedInCounts);
@@ -4039,7 +4052,8 @@
     const nick = info.nickname;
     const isActive = info.isDefault;
     const collapseKey = multi ? acctId : key;
-    const isCollapsed = S.isQuotaCardCollapsed(collapseKey, acctId, multi, isActive);
+    const phone = orderCtx?.phone;
+    const isCollapsed = phone ? S.phoneAccount?.id !== acctId : S.isQuotaCardCollapsed(collapseKey, acctId, multi, isActive);
     const cardIndex = typeof orderCtx?.index === 'number' ? orderCtx.index : 0;
     const totalCards = typeof orderCtx?.totalCards === 'number' ? orderCtx.totalCards : sameProvCount;
     const canReorder = !orderCtx?.sortByHeadroom && totalCards > 1;
@@ -4047,30 +4061,18 @@
     const canMoveDown = canReorder && cardIndex < totalCards - 1;
     const limits = info.limits;
 
-    const freshKnownPcts = !info.accountUsageStale
-      ? info.pools
-          .filter((p) => p && p.eligible && !p.stale && p.usedPct !== null)
-          .map((p) => p.usedPct)
-      : [];
-    const headroomMetrics = orderCtx?.sortByHeadroom
-      ? getAccountHeadroomMetrics(provInfo, nowMs, {
-          provKey: key,
-          isArraySource: orderCtx?.isArraySource !== false,
-          snapshotStale: Boolean(orderCtx?.snapshotStale),
-          snapshotAt: Number(orderCtx?.snapshotAt || 0)
-        })
-      : null;
-    const peakPct = orderCtx?.sortByHeadroom
-      ? headroomMetrics?.known
-        ? 100 - headroomMetrics.headroomPct
-        : null
-      : freshKnownPcts.length
-        ? Math.max(...freshKnownPcts)
-        : null;
+    const primary = info.pools[0];
+    const allStale = info.pools.length > 0 && info.pools.every((p) => p.stale);
+    const sorted = orderCtx?.sortByHeadroom ? getAccountHeadroomMetrics(provInfo, nowMs, {
+      provKey: key, isArraySource: orderCtx.isArraySource !== false,
+      snapshotStale: Boolean(orderCtx.snapshotStale), snapshotAt: Number(orderCtx.snapshotAt || 0)
+    }) : null;
+    const peakPct = sorted ? (sorted.known ? 100 - sorted.headroomPct : null)
+      : !info.accountUsageStale && primary?.eligible && !primary.stale ? primary.usedPct : null;
     const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
     const collapsedPctHtml = isCollapsed && !info.quotaNotice
       ? peakPct !== null
-        ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}%</span>`
+        ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}% used</span>`
         : info.accountUsageStale
           ? '<span class="quota-status-chip is-stale">Stale</span>'
           : '<span class="quota-status-chip is-unknown">Unknown</span>'
@@ -4101,7 +4103,7 @@
       const passed = bEval.resetPassed;
       const known = bEval.known;
       const pct = passed || !known ? 0 : bEval.pct ?? 0;
-      const pctTxt = known ? `${pct}%` : '—';
+      const pctTxt = known && !bEval.stale ? `${pct}% used` : '—';
       const cls = bEval.stale
         ? 'stale'
         : pct >= 90
@@ -4112,16 +4114,14 @@
               ? 'third-party'
               : /*parity:provider_quota_bars*/ (key === 'claude' ? 'claude' : key === 'codex' ? 'codex' : '');
       const resetTxt = bEval.resetText;
-      const staleTxt = bEval.stale && !passed ? '<span class="q-stale-tag">Stale</span>' : '';
+      const staleTxt = bEval.stale && known ? `<span class="q-stale-tag">Last reading ${pct}%</span>` : '';
       return `
         <div class="q-bar-row tabular${bEval.stale ? ' is-stale' : ''}">
           <div class="q-bar-labels">
             <span>${S.esc(l.label || bEval.label)}</span>
             <span class="q-bar-meta">${staleTxt}${resetTxt ? `<span class="q-reset">${S.esc(resetTxt)}</span>` : ''}<span class="q-pct">${pctTxt}</span></span>
           </div>
-          <div class="q-track">
-            <div class="q-fill ${cls}" style="width:${pct}%"></div>
-          </div>
+          ${known && !bEval.stale ? `<div class="q-track"><div class="q-fill ${cls}" style="width:${pct}%"></div></div>` : ''}
         </div>
       `;
     };
@@ -4191,10 +4191,10 @@
       info.runningCount > 0
         ? `<span class="quota-status-chip is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
         : '';
-    const eligBadgeHtml = `<span class="quota-status-chip ${info.eligible ? (info.allPoolsEligible ? 'is-eligible' : 'is-warn') : 'is-ineligible'}" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
+    const eligBadgeHtml = info.eligible && info.allPoolsEligible ? '' : `<span class="quota-status-chip ${info.eligible ? (info.allPoolsEligible ? 'is-eligible' : 'is-warn') : 'is-ineligible'}" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
     const noticeHtml = info.quotaNotice
       ? `<span class="quota-status-chip is-warn">${S.esc(info.quotaNotice)}</span>` : '';
-    const headBadgesHtml = `<span class="quota-head-badges">${defaultBadgeHtml}${runningBadgeHtml}${noticeHtml || eligBadgeHtml}</span>`;
+    const headBadgesHtml = `<span class="quota-head-badges">${defaultBadgeHtml}${runningBadgeHtml}${phone && !isCollapsed ? eligBadgeHtml : noticeHtml || eligBadgeHtml}</span>`;
 
     const statusControlHtml = !isActive
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
@@ -4202,7 +4202,12 @@
 
     const collapsedPoolsSummaryHtml = isCollapsed && !info.quotaNotice
       ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
-          .map((p) => {
+          .map((p, i) => {
+            if (phone && allStale && i > 0) return '';
+            if (phone && allStale) return '<span class="quota-pool-mini is-stale">Stale</span>';
+            if (phone && !p.stale && Number.isFinite(p.usedPct)) {
+              return `<span class="quota-pool-mini${p.exhausted ? ' is-crit' : ''}" data-pool-summary="${S.esc(p.key)}">${S.esc(p.shortLabel)} ${p.usedPct}% used</span>`;
+            }
             const sumClean = String(p.summaryText || '').toLowerCase().startsWith(`${p.shortLabel.toLowerCase()} `)
               ? String(p.summaryText).slice(p.shortLabel.length + 1).trim()
               : p.summaryText;
@@ -4219,18 +4224,24 @@
         }</span>`
       : '';
 
-    const subMetaParts = [info.identityFull, info.freshnessLabel].filter(Boolean);
+    const refresh = S.getUsageRefresh?.(acctId);
+    const subMetaParts = [info.identityFull, phone || (info.accountUsageStale && !allStale) ? '' : info.freshnessLabel].filter(Boolean);
+    const reading = phone ? `<div class="acct-reading"><span role="status">${S.esc(refresh?.busy ? 'Refreshing…' :
+      refresh?.failed ? 'Refresh failed' : info.freshnessLabel || (allStale ? 'Stale' : ''))}</span>
+      <button type="button" data-refresh-usage="${S.esc(acctId)}" data-account-prov="${key}" aria-disabled="${Boolean(refresh?.busy)}">${refresh?.failed ? 'Retry' : 'Refresh'}</button></div>` : '';
 
     return `
-      <div class="quota-card${isCollapsed ? ' collapsed' : ''}${isActive ? ' is-active' : ' is-secondary'}${multi ? ' multi' : ''}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${key}" ${canReorder ? 'draggable="true"' : ''}>
+      <div class="quota-card${phone ? isCollapsed ? ' phone-row' : ' phone-detail' : ''}${allStale ? ' all-stale' : ''}${isCollapsed ? ' collapsed' : ''}${isActive ? ' is-active' : ' is-secondary'}${multi ? ' multi' : ''}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${key}" ${canReorder ? 'draggable="true"' : ''}>
         <div class="quota-card-head">
-          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : 'Hide'} ${S.esc(info.identityFull || label)} usage">
+          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : phone ? 'All accounts, close' : 'Hide'} ${S.esc(info.identityFull || label)} usage">
+            ${phone && !isCollapsed ? '<span class="phone-back">‹ All accounts</span>' : ''}
             <div class="quota-prov-title">
               <svg class="quota-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
               <span class="prov-glyph">${S.PROVIDER_ICONS[key]}</span>
               <div class="quota-title-stack">
-                <div class="quota-title-line"><span class="quota-title-name">${S.esc(label)}</span>${headerNickHtml}</div>
+                <div class="quota-title-line"><span class="quota-title-name">${S.esc(phone ? nickText || label : label)}</span>${phone ? '' : headerNickHtml}</div>
                 ${headBadgesHtml}
+                ${phone ? `<span class="phone-plan">${S.esc(label)}${isCollapsed ? ' · ' + S.esc(shortPlan) : ''}</span>` : ''}
                 ${collapsedPoolsSummaryHtml}
               </div>
             </div>
@@ -4251,7 +4262,7 @@
                 S.activeInlineAcctEdit && S.activeInlineAcctEdit.accountId === acctId && S.activeInlineAcctEdit.surface === 'pulse'
                   ? `<form class="ide-acct-edit-row" data-acct-label-form="${S.esc(acctId)}" data-acct-prov="${key}"><input type="text" class="ide-acct-inline-edit" value="${S.esc(S.activeInlineAcctEdit.value ?? nick)}" placeholder="Nickname (e.g. Work, Personal)" maxlength="32" autocomplete="off"><button type="submit" class="ide-link-pill">Save</button><button type="button" class="ide-link-pill" data-acct-label-cancel="1">Cancel</button></form>`
                   : ''
-              }<div class="quota-sub-line"><span class="meta-timestamp">${S.esc(subMetaParts.join(' · '))}</span><span class="plan-pill">${S.esc(shortPlan)}</span></div><div class="quota-bars-stack">${barsHtml}</div>`
+              }<div class="quota-sub-line"><span class="meta-timestamp">${S.esc(subMetaParts.join(' · '))}</span><span class="plan-pill">${S.esc(shortPlan)}</span></div>${reading}<div class="quota-bars-stack">${barsHtml}</div>`
         }
       </div>
     `;

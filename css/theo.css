@@ -26519,3 +26519,194 @@ html[data-theme="light"] .sess-bulk-link {
     justify-content: flex-end;
   }
 }
+
+/* Account list and the selected login share a single scrolling region. */
+#ide-sidebar-accounts { container-type: inline-size; }
+#ide-sidebar-accounts:has(> :nth-child(4)),
+.ide-explorer-sidebar #ide-sidebar-accounts:has(.is-expanded) {
+  max-height: 47vh;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scroll-padding: 4px;
+}
+#ide-sidebar-accounts:has(.is-expanded) > :not(.is-expanded),
+.acct-entry.collapsed .acct-tools,
+.acct-entry .ide-pool-tag.is-fresh,
+.acct-entry.all-stale .ide-pool-tag.is-stale,
+.quota-card .quota-pool-badge.is-fresh,
+.quota-card.all-stale .quota-pool-badge.is-stale {
+  display: none;
+}
+#ide-sidebar-accounts .acct-entry {
+  flex: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.acct-group, .acct-reading, .acct-tools, #acct-options:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  padding: 4px 6px;
+}
+.acct-group {
+  border-top: 1px solid var(--border-subtle);
+  font-weight: 600;
+  padding-bottom: 1px;
+}
+.acct-group .prov-glyph, .acct-group svg, #acct-options svg { width: 14px; height: 14px; }
+.acct-group span:last-child { margin-left: auto; margin-right: 14px; }
+#ide-sidebar-accounts .acct-entry .ide-acct-row { height: auto; }
+.acct-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  padding: 3px 6px;
+  background: transparent;
+  border: none;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  text-align: left;
+  line-height: 1.35;
+}
+.acct-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.acct-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0 6px;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+}
+#ide-sidebar-accounts .acct-who :is(.ide-acct-role,.ide-acct-role-text,.ide-acct-plan) {
+  display: block;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+#ide-sidebar-accounts .acct-who .ide-acct-plan {
+  flex: 1 0 100%;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.acct-entry [data-acct-badge="running"], .acct-disclosure[aria-expanded="true"] { color: var(--steel); font-weight: 600; }
+.acct-usage { display: grid; text-align: right; gap: 1px; max-width: 45%; }
+.acct-usage > span:first-child { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.acct-usage .ide-acct-worst { width: auto; min-width: 34px; font-size: var(--fs-sm); }
+#ide-sidebar-accounts .acct-usage .ide-acct-badge {
+  display: block;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: var(--fs-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  line-height: 1.3;
+}
+@container (max-width: 345px) {
+  #ide-sidebar-accounts .acct-usage .ide-acct-micro { display: none; }
+}
+#ide-sidebar-accounts .acct-entry .ide-qstack {
+  padding: 6px;
+  gap: 10px;
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+}
+.acct-profile { overflow-wrap: anywhere; color: var(--text-secondary); line-height: 1.5; }
+.acct-profile strong { color: var(--text-primary); font-size: var(--fs-lg); }
+.acct-reading, .acct-tools { justify-content: space-between; }
+.acct-reading { background: var(--tint-1); border-radius: var(--r-md); }
+.all-stale .acct-reading { background: var(--amber-soft); color: var(--amber); }
+.acct-tools { border-top: 1px solid var(--border-subtle); }
+.acct-tools button, .acct-reading button, #acct-options .ide-link-pill {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  border: none;
+  background: transparent;
+  color: var(--steel);
+  padding: 4px;
+  min-height: 28px;
+  cursor: pointer;
+}
+#acct-options .active { background: var(--steel-soft); }
+.acct-tools button:hover, .acct-reading button:hover, #acct-options button:hover { text-decoration: underline; }
+.acct-entry .ide-qlabels { font-size: var(--fs-sm); flex-wrap: wrap; gap: 3px; }
+.acct-entry .ide-qlbl, .acct-entry .ide-qrst { white-space: normal; overflow-wrap: anywhere; }
+.acct-entry .ide-qrst { font-size: var(--fs-xs); color: var(--text-secondary); }
+.acct-entry .ide-qpool-head { flex-wrap: wrap; }
+.acct-entry .ide-qrow { display: grid; gap: 4px; }
+@media (pointer: coarse) {
+  .acct-disclosure, .acct-tools button, .acct-reading button, #acct-options .ide-link-pill { min-height: 44px; }
+}
+
+#pulse-quota-grid:has(.phone-detail) > :not(.phone-detail),
+.phone-row .quota-head-actions,
+.phone-row .quota-collapsed-ident,
+.phone-detail .quota-chevron,
+.phone-detail .quota-active-dot,
+.phone-row .quota-active-dot { display: none; }
+#pulse-quota-grid :is(.phone-row, .phone-detail) {
+  scroll-margin-top: 64px;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 4px;
+}
+.phone-row .quota-card-toggle, .phone-detail .quota-card-toggle { width: 100%; min-height: 44px; }
+.phone-row .quota-title-stack, .phone-detail .quota-title-stack { gap: 3px; }
+.phone-row .quota-title-line, .phone-detail .quota-title-line { flex-wrap: wrap; }
+#pulse-quota-grid :is(.phone-row, .phone-detail) :is(.quota-nick-pill, .quota-nick-text, .quota-status-chip, .quota-pool-mini) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.phone-plan { color: var(--text-secondary); font-size: var(--fs-sm); }
+.phone-back { display: block; color: var(--steel); margin-bottom: 10px; }
+.phone-detail .quota-head-actions button { min-width: 44px; min-height: 44px; }
+.phone-detail .quota-sub-line, .phone-detail .q-bar-labels, .phone-detail .q-bar-meta { flex-wrap: wrap; white-space: normal; }
+.phone-detail .quota-sub-line .meta-timestamp { overflow-wrap: anywhere; white-space: normal; }
+.phone-detail .acct-reading { margin-bottom: 10px; }
+
+#pulse-quota-grid :is(.phone-row, .phone-detail) .quota-title-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+}
+#pulse-quota-grid .phone-row .quota-pool-mini { font-size: var(--fs-sm); }
+.phone-row .quota-collapsed-pools { gap: 4px 12px; }
+.phone-detail .quota-head-actions { order: 2; }
+.phone-detail .quota-card-head { display: contents; }
+#pulse-quota-grid .phone-detail { display: flex; flex-direction: column; gap: 8px; }
+#pulse-quota-grid .phone-detail .quota-card-toggle { flex: none; }
+.phone-detail .quota-head-actions { border-top: 1px solid var(--border-subtle); margin-top: 8px; }
+
+.acct-disclosure .prov-glyph, .acct-disclosure .prov-glyph svg { width: 14px; height: 14px; }
+.acct-disclosure .prov-glyph { flex: none; }
+@media (pointer: fine) {
+  .acct-entry:not(.is-multi) .acct-disclosure { min-height: 30px; padding-block: 1px; line-height: 1.2; }
+}

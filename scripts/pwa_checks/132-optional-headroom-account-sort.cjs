@@ -215,16 +215,24 @@ module.exports = {
       assert.strictEqual(initCheck.draggables, true, '#132 manual mode keeps draggable=true');
       assert.deepStrictEqual(
         initCheck.visibleCtrls,
-        ['ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn', 'ide-acct-add-btn', 'ide-acct-details-btn'],
-        '#132 all 5 header controls should fit in 300px sidebar'
+        ['ide-acct-add-btn', 'ide-acct-details-btn', 'acct-options-btn'],
+        '#132 primary header controls should fit in 300px sidebar'
       );
-      assert.strictEqual(initCheck.hdrHeight, 28, `#132 5-control header height must remain 28px (got ${initCheck.hdrHeight})`);
+      assert.strictEqual(initCheck.hdrHeight, 28, `#132 account header height must remain 28px (got ${initCheck.hdrHeight})`);
       assert.strictEqual(initCheck.labelLines, 1, '#132 header label must remain 1 line');
-      assert.strictEqual(initCheck.labelClipped, false, '#132 header label must not clip with 5 controls');
+      assert.strictEqual(initCheck.labelClipped, false, '#132 header label must not clip with options');
       assert.strictEqual(initCheck.rowOverflow, false, '#132 header row must not overflow horizontally');
       assert.ok(initCheck.rightEdge <= initCheck.sideRight - 8, `#132 header actions must fit inside 300px sidebar (${initCheck.rightEdge} > ${initCheck.sideRight - 8})`);
 
-      // 2b. Minimum-width narrow sidebar (240px / html.sidebar-narrow) with all 5 header controls visible.
+      const options = await evalJs(`(() => {
+        const button = document.getElementById('acct-options-btn');
+        button.click();
+        const ids = Array.from(document.querySelectorAll('#acct-options button')).filter(b => b.offsetWidth).map(b => b.id);
+        button.click();
+        return ids;
+      })()`);
+      assert.deepStrictEqual(options, ['ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
+      // 2b. Minimum-width narrow sidebar (240px / html.sidebar-narrow) with primary header controls visible.
       const narrowCheck = await evalJs(`(() => {
         document.documentElement.style.setProperty('--ide-sidebar-w', '240px');
         document.documentElement.classList.add('sidebar-narrow');
@@ -332,16 +340,23 @@ module.exports = {
 
       // 5. Hovering a sidebar card while headroom sort is active shifts height by 0px AND freezes order across telemetry updates until pointer leaves.
       //    Also verify clicking an account row toggle (mouse focus without :focus-visible) does NOT keep the order stuck frozen once pointer leaves.
-      await evalJs(`(() => {
-        window.__theoTestWs.closeFloatingUiMenus?.();
-        document.querySelector('#ide-sidebar-accounts .ide-acct-card [data-side-acct-toggle]')?.click();
-        return true;
-      })()`);
-      await waitCond(`Boolean(document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-expanded'))`, 'clicked sidebar card expanded (retains click focus)');
-      await evalJs(`(() => {
-        document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-expanded [data-side-acct-toggle]')?.click();
-        return true;
-      })()`);
+      await evalJs(`window.__theoTestWs.closeFloatingUiMenus?.()`);
+      // A synthetic .click() preserves keyboard modality. Exercise real mouse focus and pointer leave.
+      const mouseToggle = async () => {
+        const point = await evalJs(`(() => {
+          const btn = document.querySelector('#ide-sidebar-accounts .is-expanded [data-side-acct-toggle]') ||
+            document.querySelector('#ide-sidebar-accounts [data-side-acct-toggle]');
+          btn.scrollIntoView({ block: 'nearest' });
+          const rect = btn.getBoundingClientRect();
+          return { x: rect.left + 18, y: rect.top + rect.height / 2 };
+        })()`);
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+          await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 }, sessionId);
+        }
+      };
+      await mouseToggle();
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-expanded'))`, 'clicked sidebar card expanded');
+      await mouseToggle();
       await waitCond(`!document.querySelector('#ide-sidebar-accounts .ide-acct-card.is-expanded')`, 'collapsed clicked sidebar card without blur');
       const cardRectRest = await evalJs(`(() => {
         const c = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id]');

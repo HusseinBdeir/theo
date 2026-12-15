@@ -584,14 +584,29 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
 
     // Narrow 240px sidebar + hover stability (0px layout shift) + expanded independent pool chips
     const hoverAndExpandCheck = await evalJs(`(async () => {
-      // Expand AGY_STANDBY, CLAUDE_STANDBY_A, and CLAUDE_STANDBY_STALE
-      for (const id of [${JSON.stringify(AGY_STANDBY)}, ${JSON.stringify(CLAUDE_STANDBY_A)}, ${JSON.stringify(CLAUDE_STANDBY_STALE)}]) {
-        document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="' + id + '"] [data-side-acct-toggle]')?.click();
-      }
-      await new Promise((r) => setTimeout(r, 60));
-      const agyCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${AGY_STANDBY}"]');
-      const claudeCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${CLAUDE_STANDBY_A}"]');
-      const staleCard = document.querySelector('#ide-sidebar-accounts .ide-acct-card[data-quota-card-id="${CLAUDE_STANDBY_STALE}"]');
+      const side = document.getElementById('ide-sidebar-accounts');
+      const open = (id) => {
+        side.querySelector('[data-side-acct-toggle="' + id + '"]').click();
+        const selected = side.querySelector('.is-expanded');
+        if (selected?.dataset.quotaCardId !== id || Array.from(side.children).filter(c => c.offsetWidth).length !== 1)
+          throw new Error('Expected only the selected account');
+        return selected;
+      };
+      const back = () => side.querySelector('.is-expanded [data-side-acct-toggle]').click();
+      const staleCard = open(${JSON.stringify(CLAUDE_STANDBY_STALE)});
+      const staleBarCount = staleCard.querySelectorAll('.ide-qfill').length;
+      const staleLabels = (staleCard.innerText.match(/Stale/g) || []).length;
+      const refresh = staleCard.querySelector('[data-refresh-usage]');
+      refresh.click();
+      side.querySelector('[data-refresh-usage]').click();
+      await new Promise((r) => setTimeout(r, 100));
+      const refreshes = window.__capturedCmds.filter(c => c.action === 'accountRefresh');
+      side.querySelector('.is-expanded button').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+      const restored = document.activeElement?.dataset.sideAcctToggle;
+      const claudeCard = open(${JSON.stringify(CLAUDE_STANDBY_A)});
+      const claudePools = Array.from(claudeCard.querySelectorAll('[data-pool-status]')).map(el => el.dataset.poolStatus);
+      back();
+      const agyCard = open(${JSON.stringify(AGY_STANDBY)});
       const rowRect = agyCard.querySelector('.ide-acct-row').getBoundingClientRect();
       const qstackRect = agyCard.querySelector('.ide-qstack').getBoundingClientRect();
 
@@ -618,8 +633,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       return {
         qstackGap: Math.round((qstackRect.top - rowRect.bottom) * 100) / 100,
         agyPools: Array.from(agyCard.querySelectorAll('[data-pool-status]')).map((el) => el.getAttribute('data-pool-status')),
-        claudePools: Array.from(claudeCard.querySelectorAll('[data-pool-status]')).map((el) => el.getAttribute('data-pool-status')),
-        staleBarCount: staleCard.querySelectorAll('.ide-qfill.stale').length,
+        claudePools, staleBarCount, staleLabels, restored, refreshes,
         modalCount,
         boundaryErrs,
         narrowOverflow
@@ -631,7 +645,12 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     assert.ok(hoverAndExpandCheck.qstackGap <= 2, `Expected qstack gap <= 2px, got ${hoverAndExpandCheck.qstackGap}`);
     assert.deepEqual(hoverAndExpandCheck.agyPools, ['gemini:fresh', '3p:ineligible']);
     assert.deepEqual(hoverAndExpandCheck.claudePools, ['core:fresh', 'opus:reset', 'fable:unknown']);
-    assert.equal(hoverAndExpandCheck.staleBarCount, 2, 'Stale Claude card bars must wear .stale class');
+    assert.equal(hoverAndExpandCheck.staleBarCount, 0, 'No live meters for stale readings');
+    assert.equal(hoverAndExpandCheck.staleLabels, 1);
+    assert.equal(hoverAndExpandCheck.restored, CLAUDE_STANDBY_STALE);
+    assert.deepEqual(hoverAndExpandCheck.refreshes.map(c => [c.accountId, c.provider, c.targetDeviceId]),
+      [[CLAUDE_STANDBY_STALE, 'claude', 'host-alpha']]);
+    await evalJs(`document.querySelector('#ide-sidebar-accounts .is-expanded [data-side-acct-toggle]').click()`);
     assert.equal(hoverAndExpandCheck.modalCount, 7, 'Account Details modal must list all 7 connected identities');
     assert.equal(hoverAndExpandCheck.narrowOverflow, false, 'Zero overflow in 240px narrow sidebar');
 
@@ -781,7 +800,17 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       };
     })()`);
 
-    assert.equal(mobilePulse.initialExpandedCount, 3, 'Default 7-row Pulse starts with 3 expanded default cards and 4 collapsed standby cards');
+    assert.equal(mobilePulse.initialExpandedCount, 0, 'Phone starts with the full account list');
+    assert.equal(await evalJs(`(() => {
+      const grid = document.getElementById('pulse-quota-grid');
+      const card = grid.querySelector('[data-quota-card-id="${CLAUDE_STANDBY_STALE}"]');
+      card.querySelector('[data-quota-collapse]').click();
+      const detail = grid.querySelector('.phone-detail');
+      const valid = detail && detail.querySelector('[data-refresh-usage]') && !detail.querySelector('.q-fill') &&
+        grid.scrollWidth <= grid.clientWidth && Array.from(grid.children).filter(c => c.offsetWidth).length === 1;
+      detail.querySelector('[data-quota-collapse]').click();
+      return valid && Array.from(grid.children).filter(c => c.offsetWidth).length === 7;
+    })()`), true);
     assert.equal(mobilePulse.docOverflowX, false, 'Zero horizontal overflow on 390x844 mobile Pulse');
     assert.equal(mobilePulse.titleClipped, false, 'Provider titles unclipped on 390x844 mobile Pulse');
     assert.equal(mobilePulse.cards.length, 7);
