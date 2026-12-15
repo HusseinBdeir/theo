@@ -8921,6 +8921,17 @@
   }
 
   // The new session's group and parent go on its row as soon as the row is known to be the draft's.
+  S.showRenewalDecision = function(resEntry) {
+    // Only trusted local wording, even when a remote receipt is malformed.
+    const decision = resEntry?.quotaDecision || resEntry?.result?.quotaDecision;
+    if (decision?.policy === 'renewal') {
+      const why = decision.reason === 'weekly_priority' ? 'weekly balance and time to reset'
+        : decision.reason === 'short_priority' ? 'short-window balance and time to reset'
+        : decision.reason === 'load' ? 'fewer active starts' : 'available quota';
+      S.showToast?.('Account selected by ' + why);
+    }
+  };
+
   function applyPendingNewSessionLinkToRow(row) {
     if (!row || !pendingNewSessionBind) return;
     if (pendingNewSessionBind.groupId) {
@@ -8956,14 +8967,7 @@
           ''
       );
       if (resolvedId) {
-        // Only trusted local wording, even when a remote receipt is malformed.
-        const decision = resEntry?.quotaDecision || resEntry?.result?.quotaDecision;
-        if (decision?.policy === 'renewal') {
-          const why = decision.reason === 'weekly_priority' ? 'weekly balance and time to reset'
-            : decision.reason === 'short_priority' ? 'short-window balance and time to reset'
-            : decision.reason === 'load' ? 'fewer active starts' : 'available quota';
-          S.showToast?.('Account selected by ' + why);
-        }
+        S.showRenewalDecision?.(resEntry);
         applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId));
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,

@@ -78,6 +78,7 @@
         ref: item.ref,
         label: nonempty(item.label) ? item.label.trim() : item.ref,
         active: item.active === true,
+        ...(nonempty(item.detail) && {detail:item.detail.trim()}),
       });
     }
     return list;
@@ -764,7 +765,7 @@
       const renewal = accounts.find(acct => acct.label === 'Codex · Use quota before reset');
       if (renewal) {
         accountMetaEl.textContent = selectedAcct === renewal
-          ? 'Use quota before reset favors eligible accounts with more quota renewing soon. Weekly balances come first. Short windows break close ties.'
+          ? 'Use quota before reset favors eligible accounts with more quota renewing soon. Weekly balances come first. Short windows break close ties.' + (renewal.detail ? ' ' + renewal.detail : '')
           : accountMetaEl.textContent + ' Choose “Use quota before reset” to factor in reset times.';
       }
 

@@ -17363,6 +17363,7 @@
         res?.out?.id || res?.out?.result?.id || res?.out?.result?.sessionId || ''
       );
       if (returnedRealId) {
+        S.showRenewalDecision?.(res.out);
         // The send's own answer names the session: a certain bind.
         S.bindDraftThreadToRealSession(draftId, returnedRealId, provider, { certain: true });
       }
