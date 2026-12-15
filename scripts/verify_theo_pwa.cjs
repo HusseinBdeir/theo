@@ -4967,7 +4967,7 @@ async function main() {
       ['Session (5hr)', '2%'],
       ['Weekly (7 day)', '88%'],
       ['Claude & GPT (5hr)', '91%'],
-      ['Claude & GPT (7 day)', '0%'],
+      ['Claude & GPT (7 day)', '—'],
       ['Fable limit', '18%']
     ];
     for (const [expLabel, expPct] of expectedPairs) {
@@ -20039,7 +20039,7 @@ async function main() {
         assert.strictEqual(res49.snap0.argon.remainingPct, 6, '#49: active Argon live fraction 0.06 must throttle argon sub-pool to 6%');
         assert.strictEqual(res49.snap0.flash.remainingPct, 6, '#49: active Flash live fraction 0.06 must throttle flash sub-pool to 6%');
         assert.strictEqual(res49.snap0.carbonHydrogen.remainingPct, 42, '#49: active Carbon/Hydrogen sub-pool must read min(42% session, 44% live) = 42%');
-        assert.strictEqual(res49.expSnap.claudeOpus.remainingPct, 100, '#49: expired reset window must evaluate to 100% free');
+        assert.strictEqual(res49.expSnap.claudeOpus.remainingPct, null, '#49: expired reset window requires a fresh reading');
         assert.strictEqual(res49.suppressed5hSnap.carbonHydrogen.expiringSoonHours, null, '#49: 5h window resetting in 2h must NOT trigger urgency while 7d weekly has >12h left');
         assert.strictEqual(res49.recExpiryRec.accountId, 'claude:burn2h@example.com', '#49: 32% free resetting in 2h must beat 68% free resetting in 6d');
         assert.strictEqual(res49.recStepDownRec.effortSteppedDown, true, '#49: xhigh under <25% quota with >24h reset must step down');

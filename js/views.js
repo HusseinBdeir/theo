@@ -3649,28 +3649,19 @@
     }
     const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
     const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
-    const keyWindows = (ownLimits.length ? ownLimits : limits)
-      .filter((l) => l && l.stale !== true && l.usageStale !== true)
-      .slice(0, 2);
-    const barExpired = (l) =>
-      typeof S.resolveQuotaBarReset === 'function'
-        ? S.resolveQuotaBarReset(l, nowMs).expired
-        : Boolean(l.expired || l.windowExpired || (l.reset && Number(l.reset) <= nowMs));
-    const pctOf = (l) => {
-      const passed = barExpired(l);
-      const known = l.known !== false;
-      const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
-      return passed || !known ? 0 : Math.min(100, Math.max(0, Math.round(Number(rawPct || 0))));
-    };
-    const keyKnown = keyWindows.filter((l) => {
-      const passed = barExpired(l);
-      const rawPct = l.pct !== undefined ? l.pct : l.usedPercent;
-      return passed || (l.known !== false && typeof rawPct === 'number' && Number.isFinite(rawPct) && rawPct >= 0);
-    });
-    if (!keyKnown.length) {
+    const keyWindows = (ownLimits.length ? ownLimits : limits).slice(0, 2);
+    const usedList = [];
+    for (const bar of keyWindows) {
+      const raw = bar?.pct ?? bar?.usedPercent;
+      if (!bar || bar.known === false || bar.stale || bar.usageStale ||
+          S.resolveQuotaBarReset(bar, nowMs).expired || !Number.isFinite(raw) || raw < 0 ||
+          S.isAccountUsageStale({ usage: { at: bar.at ?? bar.updatedAt } }, nowMs)) continue;
+      usedList.push(bar.remainingUnits === 0 && bar.unit ? 100 : Math.min(100, Math.round(raw)));
+    }
+    if (!usedList.length || acct.usage?.known === false || acct.usage?.available === false ||
+        (usedList.length !== keyWindows.length && !usedList.includes(100))) {
       return { known: false, bucket: 1, headroomPct: -1, secondaryHeadroomPct: -1 };
     }
-    const usedList = keyKnown.map(pctOf);
     const worstUsed = Math.max(...usedList);
     const bestUsed = Math.min(...usedList);
     const headroomPct = 100 - worstUsed;
@@ -4105,7 +4096,7 @@
     const renderPulseBar = (bEval, isThirdParty) => {
       const l = bEval.raw || bEval;
       const passed = bEval.resetPassed;
-      const known = bEval.hasValidPct || passed;
+      const known = bEval.known;
       const pct = passed || !known ? 0 : bEval.pct ?? 0;
       const pctTxt = known ? `${pct}%` : '—';
       const cls = bEval.stale

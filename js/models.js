@@ -4286,7 +4286,7 @@
         typeof rawPct === 'number' &&
         Number.isFinite(rawPct) &&
         rawPct >= 0;
-      const pct = resetPassed ? 0 : hasValidPct ? Math.max(0, Math.min(100, Math.round(rawPct))) : null;
+      const pct = resetPassed ? null : hasValidPct ? Math.max(0, Math.min(100, Math.round(rawPct))) : null;
       const exhaustedByUnits = b?.remainingUnits === 0 && typeof b?.unit === 'string' && b.unit.trim() !== '';
       const effPct = !resetPassed && exhaustedByUnits ? 100 : pct;
       const resetText =
@@ -4300,7 +4300,7 @@
       return {
         raw: b,
         label: String(b?.label || b?.key || label).trim(),
-        known: Boolean(resetPassed || hasValidPct),
+        known: !resetPassed && hasValidPct,
         hasValidPct,
         pct: effPct,
         resetMs,
@@ -4315,8 +4315,8 @@
     const anyStale = anyBars ? evaluatedBars.some((b) => b.stale && !b.resetPassed) : Boolean(poolLevelStale);
     const allReset = anyBars && evaluatedBars.every((b) => b.resetPassed);
     const anyExhausted = evaluatedBars.some((b) => b.exhausted && !b.stale);
-    const knownFreshBars = evaluatedBars.filter((b) => !b.stale && (b.hasValidPct || b.resetPassed));
-    const anyUnknownBar = !anyBars || usageUnavailable || evaluatedBars.some((b) => !b.hasValidPct && !b.resetPassed);
+    const knownFreshBars = evaluatedBars.filter((b) => !b.stale && b.hasValidPct && !b.resetPassed);
+    const anyUnknownBar = !anyBars || usageUnavailable || (!allReset && evaluatedBars.some((b) => !b.hasValidPct || b.resetPassed));
     const staleBarsWithPct = evaluatedBars.filter((b) => b.hasValidPct);
 
     const ageMin =
@@ -4352,8 +4352,7 @@
       state = anyStale ? 'stale' : 'unknown';
     } else if (allReset) {
       state = 'reset';
-      usedPct = 0;
-      remainingPct = 100;
+      // A reset invalidates the reading until a new observation arrives.
       resetText = 'Window idle';
     } else if (knownFreshBars.length) {
       state = 'fresh';
@@ -4882,7 +4881,7 @@
       return { ok: false, error: `Cannot start on ${acct.displayName}: ${acct.ineligibleReason || 'account is ineligible'}` };
     }
     const failover = inspectAccountFailoverLimits(acct, nowMs);
-    if (!acct.usageStale && failover.overFailoverThreshold) {
+    if (!acct.usageStale && (failover.sessionPct >= 100 || failover.weeklyPct >= 100)) {
       return { ok: false, error: `Cannot start on ${acct.displayName}: it is at its usage limit` };
     }
     const ownFolder = canStartOnChosenAccount(cleanProv, acct, true);
@@ -5007,19 +5006,11 @@
   function evaluateQuotaBarPct(bar, nowMs = Date.now()) {
     if (!bar || typeof bar !== 'object') return null;
     const { resetMs: resetRaw, expired: passed } = resolveQuotaBarReset(bar, nowMs);
-    if (passed) {
-      return {
-        remainingPct: 100,
-        expired: true,
-        resetAtMs: null,
-        resetInMs: null,
-        label: String(bar.label || bar.key || '').trim()
-      };
-    }
-    if (bar.known === false) return null;
+    if (passed || bar.known === false) return { unknown: true };
     const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
-    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0) return null;
-    const remainingPct = Math.max(0, Math.min(100, Math.round(100 - Math.min(100, rawPct))));
+    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0) return { unknown: true };
+    const depleted = bar.remainingUnits === 0 && typeof bar.unit === 'string' && bar.unit.trim();
+    const remainingPct = depleted ? 0 : Math.max(0, Math.round(100 - rawPct));
     const resetAtMs = resetRaw > nowMs ? resetRaw : null;
     const resetInMs = resetAtMs ? resetAtMs - nowMs : null;
     return {
@@ -5032,7 +5023,7 @@
   }
 
   function buildSubPoolMetric(evals, liveFractionPct = null, liveLabel = '') {
-    const valid = evals.filter(Boolean);
+    const valid = evals.filter((ev) => ev && !ev.unknown);
     if (typeof liveFractionPct === 'number' && Number.isFinite(liveFractionPct)) {
       valid.push({
         remainingPct: Math.max(0, Math.min(100, Math.round(liveFractionPct))),
@@ -5042,7 +5033,7 @@
         label: liveLabel || 'Model quota'
       });
     }
-    if (!valid.length) {
+    if (!valid.length || (evals.some((ev) => ev?.unknown) && !valid.some((ev) => ev.remainingPct === 0))) {
       return {
         remainingPct: null,
         bottleneckLabel: '',
@@ -5440,12 +5431,12 @@
       if (!bar || typeof bar !== 'object') return null;
       const { expired } = resolveQuotaBarReset(bar, nowMs);
       if (staleEntry || bar.stale === true || bar.usageStale === true) return { known: false, pct: null };
-      if (bar.known === false && !expired) return { known: false, pct: null };
+      if (expired || bar.known === false) return { known: false, pct: null };
       const rawPct = bar.pct !== undefined ? bar.pct : bar.usedPercent;
       if (typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0) {
-        return expired ? { known: true, pct: 0 } : { known: false, pct: null };
+        return { known: false, pct: null };
       }
-      const pct = expired ? 0 : Math.max(0, Math.min(100, Math.round(rawPct)));
+      const pct = Math.min(100, rawPct);
       return { known: true, pct };
     };
     let sessionBar = null;
@@ -5531,8 +5522,8 @@
       const argonEvals = [];
       const tpEvals = [];
       for (const b of rawLimits) {
-        if (barIsStale(b)) continue;
-        const ev = evaluateQuotaBar(b, nowMs);
+        if (isExcludedQuotaBar(b)) continue;
+        const ev = barIsStale(b) ? { unknown: true } : evaluateQuotaBar(b, nowMs);
         if (!ev) continue;
         const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
         if (thirdPartyChecker(b)) tpEvals.push(ev);
@@ -5554,13 +5545,13 @@
     const sonnetEvals = [];
     const fableEvals = [];
     for (const b of rawLimits) {
-      if (barIsStale(b)) continue;
       if (isFableQuotaBar(b)) {
-        const fev = evaluateQuotaBarPct(b, nowMs);
+        const fev = barIsStale(b) ? { unknown: true } : evaluateQuotaBarPct(b, nowMs);
         if (fev) fableEvals.push(fev);
         continue;
       }
-      const ev = evaluateQuotaBar(b, nowMs);
+      if (isExcludedQuotaBar(b)) continue;
+      const ev = barIsStale(b) ? { unknown: true } : evaluateQuotaBar(b, nowMs);
       if (!ev) continue;
       const kl = `${b.key || ''} ${b.bucketId || ''} ${b.label || ''}`.toLowerCase();
       if (/opus/.test(kl)) opusEvals.push(ev);

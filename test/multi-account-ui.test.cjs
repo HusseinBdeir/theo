@@ -1158,7 +1158,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
 
     // =========================================================================
     // 6. Red-Team Negative & Boundary Checks:
-    //    - Reset countdowns rendered for resetTime/resetAt/resetAtMs + expired pct:100 pinnable & 100% headroom
+    //    - Reset countdowns rendered for resetTime/resetAt/resetAtMs + expired pct:100 pinnable with unknown headroom
     //    - Explicit Codex/Claude/Gemini pin preserved when account flips to signedOut before Send (fail-closed, never omits accountId)
     //    - Replies on bound sessions emit zero accountSwitch
     //    - Cross-device "New Session with Account" + fail-closed before enterNewSessionMode on non-own-folder/exhausted
@@ -1193,7 +1193,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       prefs.activeTab = prevTabRT || 'chat';
       window.__theoTestWs.renderAll();
 
-      // Mutate CLAUDE_DEFAULT bars to pct:100 with expired resetTime: must evaluate as 0% used (100% headroom) and be pinnable!
+      // Mutate CLAUDE_DEFAULT bars to pct:100 with expired resetTime: must remain pinnable with unknown headroom.
       const claudeDefSnap = st.hostSnapshotsByDevice['host-alpha'].providers.claude.accounts.find((a) => a.id === ${JSON.stringify(CLAUDE_DEFAULT)});
       const savedDefLimits = JSON.parse(JSON.stringify(claudeDefSnap.usage.limits));
       const expiredIsoRT = new Date(nowRT - 30_000).toISOString();
@@ -1205,7 +1205,22 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       prefs.accountSortByHeadroom = true;
       window.__theoTestWs.renderAll();
       const expiredTopClaudeId = (api.getOrderedPulseQuotaCards().ordered || []).find((x) => x.provKey === 'claude')?.acct?.id || '';
+      const expiredBalance = api.inspectAccountUsageCard(claudeDefSnap, 'claude').pools[0].remainingPct;
+      const mixedBalance = api.extractAccountPoolSnapshot({
+        provider: 'claude', limits: [claudeDefSnap.usage.limits[0], { key: 'weekly', pct: 35 }]
+      }, nowRT).claudeOpus.remainingPct;
       const pinExpired100 = api.pinAccountForNewSession('claude', ${JSON.stringify(CLAUDE_DEFAULT)});
+      const canPin = (pct) => {
+        claudeDefSnap.usage.limits = [{ key: 'session', pct }, { key: 'weekly', pct: 99 }];
+        return api.pinAccountForNewSession('claude', claudeDefSnap.id, { checkOnly: true }).ok;
+      };
+      const nearLimit = canPin(95);
+      const atLimit = canPin(100);
+      const staleMix = (pct) => api.extractAccountPoolSnapshot({
+        provider: 'claude', limits: [{ key: 'session', pct: 4, stale: true }, { key: 'weekly', pct }]
+      }, nowRT).claudeOpus.remainingPct;
+      const unknownMixed = staleMix(20);
+      const exhaustedMixed = staleMix(100);
       prefs.accountSortByHeadroom = false;
       claudeDefSnap.usage.limits = savedDefLimits;
       window.__theoTestWs.renderAll();
@@ -1368,7 +1383,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       return {
         agyDefaultResetTexts,
         pulseCollapsedSummaryText,
-        expiredTopClaudeId,
+        expiredTopClaudeId, expiredBalance, mixedBalance, nearLimit, atLimit, unknownMixed, exhaustedMixed,
         pinExpired100Ok: pinExpired100.ok,
         unpinnedPressedCount,
         pinnedPressedCount,
@@ -1443,7 +1458,13 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       /Resets in /i.test(redTeamBoundaryProbe.pulseCollapsedSummaryText),
       `Collapsed Pulse pool summary must include reset countdown: ${redTeamBoundaryProbe.pulseCollapsedSummaryText}`
     );
-    assert.equal(redTeamBoundaryProbe.expiredTopClaudeId, CLAUDE_DEFAULT, 'Expired pct:100 account must sort at 100% headroom');
+    assert.equal(redTeamBoundaryProbe.nearLimit, true, 'Advisory thresholds must allow explicit pins with remaining quota');
+    assert.equal(redTeamBoundaryProbe.atLimit, false, 'Known exhaustion must block this pin');
+    assert.equal(redTeamBoundaryProbe.unknownMixed, null);
+    assert.equal(redTeamBoundaryProbe.exhaustedMixed, 0);
+    assert.equal(redTeamBoundaryProbe.expiredBalance, null);
+    assert.equal(redTeamBoundaryProbe.mixedBalance, null);
+    assert.equal(redTeamBoundaryProbe.expiredTopClaudeId, CLAUDE_STANDBY_A, 'A measured balance must outrank expired quota');
     assert.equal(redTeamBoundaryProbe.pinExpired100Ok, true, 'Expired pct:100 account must remain pinnable');
     assert.equal(redTeamBoundaryProbe.unpinnedPressedCount, 1, 'Unpinned Codex picker must mark only the default account pill');
     assert.equal(redTeamBoundaryProbe.pinnedPressedCount, 1, 'Pinned Codex picker must mark only the pinned account pill');

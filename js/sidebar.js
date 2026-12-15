@@ -7523,7 +7523,7 @@
 
         const renderSideRow = (bEval, isThirdParty) => {
           const l = bEval.raw || bEval;
-          const known = bEval.hasValidPct || bEval.resetPassed;
+          const known = bEval.known;
           const pct = bEval.resetPassed || !known ? 0 : bEval.pct ?? 0;
           const pctTxt = known ? `${pct}%` : '—';
           const rst = bEval.resetText;
