@@ -4209,6 +4209,7 @@
           : Number(remoteThread._fetchedAt || existing?._fetchedAt || 0);
         S.threadsCache[tid] = {
           ...remoteThread,
+          ...(existing?.cloudSend ? { cloudSend: existing.cloudSend } : {}),
           ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
           messages: [...existing.messages]
         };
@@ -4296,6 +4297,7 @@
           : remoteThread.title;
       S.threadsCache[tid] = {
         ...remoteThread,
+        ...(existing?.cloudSend ? { cloudSend: existing.cloudSend } : {}),
         ...(preservedTitle ? { title: preservedTitle } : {}),
         ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
         messages: remoteMsgs
@@ -6465,7 +6467,8 @@
   // Live sockets can take over sync before a queued send has a receipt. Read only
   // the control document in that case. Never submit another send to check delivery.
   async function readCloudSendResult(id) {
-    if (lastCloudQueue?.results?.[id]) return lastCloudQueue.results[id];
+    const cached = lastCloudQueue?.results?.[id];
+    if (cached && !S.deliveryUncertain?.(cached)) return cached;
     if (!cloudCfg.url || !cloudCfg.key || S.isHeadlessBrowser) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -6576,11 +6579,17 @@
         resolvedTargetDevice !== localWsDevice.id
     );
 
+    const unconfirmedSend = () => ({
+      id: cmd.id, ok: false, noRetry: true, blocked: 'delivery_unknown',
+      error: 'Delivery unconfirmed. Check the session before resending.'
+    });
     const unwrapTerminalHostFailure = (raw, modeName) => {
       const payload = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
-      const isFail = Boolean((payload && payload.ok === false) || raw?.ok === false);
+      const isFail = Boolean(payload?.ok === false || raw?.ok === false ||
+        (cmd.type === 'send' && (raw?.started === false || payload?.started === false)));
       if (!isFail) return null;
       const errStr = String(payload?.error || raw?.error || '').trim();
+      if (cmd.type === 'send' && /Peer device RPC timed out/i.test(errStr)) return unconfirmedSend();
       const isTransientRelayMiss =
         Boolean(payload?.deferCommand || payload?.wrongDevice || raw?.deferCommand || raw?.wrongDevice) ||
         /Peer device RPC timed out|Target device .* is offline|not reachable over a live link/i.test(errStr);
@@ -6612,7 +6621,7 @@
     // answering: a 10 s wait read a slow but done change as "could not reach a PC". A sign-in code is answered once
     // the PC has it checked (Antigravity's waits on Google, up to 25 s on the PC). A Cut off Resume may wait on THEO's own
     // resume pass (its lock, up to 10 s) and then a window send (up to 8 s) before the PC answers.
-    const wsTimeoutMs =
+    const wsTimeoutMs = cmd.type === 'send' ? 45000 :
       subActionName === 'editUserMessage' ||
       subActionName === 'releaseShipNext' ||
       subActionName === 'releaseEntryTicket' ||
@@ -6659,6 +6668,7 @@
           return { ok: true, mode: 'local_ws', id: cmd.id, out: wsRes.result || wsRes };
         }
       } catch (wsErr) {
+        if (cmd.type === 'send' && wsErr?.message !== 'ws_not_open') return unconfirmedSend();
         if (/timeout/i.test(String(wsErr?.message || wsErr))) wsTimedOut = true;
       }
     }
@@ -6700,6 +6710,7 @@
           return { ok: true, mode: 'edge_ws', id: cmd.id, out: edgeRes.result || edgeRes };
         }
       } catch (edgeErr) {
+        if (cmd.type === 'send' && edgeErr?.message !== 'ws_not_open') return unconfirmedSend();
         if (/timeout/i.test(String(edgeErr?.message || edgeErr))) wsTimedOut = true;
       }
     }
@@ -6720,6 +6731,7 @@
                   : '/api/session-action';
         const res = await authFetchLocal(`${localBridgeBase}${endpoint}`, {
           method: 'POST',
+          ...(cmd.type === 'send' && typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(wsTimeoutMs) } : {}),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...cmd,
@@ -6728,16 +6740,19 @@
             threadId: cmd.newSession ? '' : targetThreadId
           })
         });
-        if (res.ok) {
+        if (cmd.type === 'send' && !res.ok && (res.status >= 500 || res.status === 408)) return unconfirmedSend();
+        if (res.ok || cmd.type === 'send') {
           const out = await res.json();
           const terminalLocalErr = unwrapTerminalHostFailure(out, 'local');
           if (terminalLocalErr) return terminalLocalErr;
-          if (out && out.ok !== false) {
+          if (res.ok && out && out.ok !== false) {
             setTimeout(() => syncData(), 500);
             return { ok: true, mode: 'local', id: cmd.id, out };
           }
         }
-      } catch {}
+      } catch {
+        if (cmd.type === 'send') return unconfirmedSend();
+      }
     }
 
     // A command marked `liveOnly` (an account sign-in step, which may carry a one-time code) reaches a PC over
@@ -6769,6 +6784,7 @@
 
     // 4. Cloud Relay Command Queue (serialized + fast get_control)
     if (cloudCfg.url && cloudCfg.key) {
+      let posting = false;
       const runCloudWrite = async () => {
         const ctrlGet = new AbortController();
         const tGet = setTimeout(() => ctrlGet.abort(), 12000);
@@ -6782,14 +6798,21 @@
           await maybeHandleEdgeHttpAuthError(curRes);
           return null;
         }
-        const rawCur = curRes.ok ? await curRes.json() : {};
+        if (!curRes.ok) return false;
+        const rawCur = await curRes.json();
         const curStore =
           rawCur?.docs && typeof rawCur.docs === 'object' ? rawCur.docs : rawCur || {};
-        const existingCmds = Array.isArray(curStore?.queue?.commands)
-          ? curStore.queue.commands
-              .filter((c) => c && c.id && c.id !== cmd.id)
-              .slice(-14)
-          : [];
+        const commands = Array.isArray(curStore?.queue?.commands) ? curStore.queue.commands : [];
+        if (cmd.type === 'send' && (curStore.queue?.results?.[cmd.id] || commands.some(c => c?.id === cmd.id))) {
+          return true;
+        }
+        const others = commands.filter(c => c?.id && c.id !== cmd.id);
+        // Never evict an outstanding prompt to make room for e.g. a transcript request.
+        const pendingSend = c => c.status === 'pending' && (c.type === 'send' || c.type === 'sendPrompt');
+        const pendingCount = others.filter(pendingSend).length;
+        if (pendingCount > 14) return false;
+        const keep = new Set(pendingCount === 14 ? [] : others.filter(c => !pendingSend(c)).slice(pendingCount - 14));
+        const existingCmds = others.filter(c => pendingSend(c) || keep.has(c));
         existingCmds.push(cmd);
 
         const nextQueue = {
@@ -6802,6 +6825,7 @@
 
         const ctrlPost = new AbortController();
         const tPost = setTimeout(() => ctrlPost.abort(), 15000);
+        posting = true;
         const postRes = await fetch(cloudCfg.url, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -6819,6 +6843,7 @@
           await maybeHandleEdgeHttpAuthError(postRes);
           return false;
         }
+        if (cmd.type === 'send' && !postRes.ok) throw new Error('Queue write unconfirmed');
         return Boolean(postRes.ok);
       };
 
@@ -6829,7 +6854,9 @@
         if (ok) {
           return { ok: true, mode: 'cloud', id: cmd.id, createdAt: cmd.createdAt };
         }
-      } catch {}
+      } catch {
+        if (posting && cmd.type === 'send') return unconfirmedSend();
+      }
     }
 
     // 5. Offline Outbox Queue
@@ -6841,11 +6868,25 @@
   }
 
   async function flushOutbox() {
-    if (!S.outbox.length || connMode === 'offline') return;
+    if (!S.outbox.length || connMode === 'offline' || flushingOutbox) return;
+    flushingOutbox = true;
+    try {
+      await flushPendingCommands();
+    } finally {
+      flushingOutbox = false;
+      renderOutboxBadge();
+    }
+  }
+
+  let flushingOutbox = false;
+  async function flushPendingCommands() {
     const pending = [...S.outbox];
-    S.outbox = [];
-    S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
     for (const item of pending) {
+      if (!S.outbox.includes(item)) continue;
+      // Keep later commands durable while a slow command waits. A send has a separate
+      // recovery record, so a crash in flight resumes the receipt check only.
+      S.outbox = S.outbox.filter(c => c !== item);
+      S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
       if (item && item.type === 'setClaudePermissionMode' && item.defaultMode) {
         const itemTs = Number(item.createdAt || 0);
         if (itemTs > 0 && itemTs < Number(S.claudeModeState.updatedAt || 0)) {
@@ -6879,12 +6920,16 @@
         });
         continue;
       }
-      const flushRes = await dispatchRemoteCommand(item);
+      const flushRes = await dispatchRemoteCommand(item).catch(() => ({
+        ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed. Check the session.'
+      }));
+      if (item?.type === 'send') S.noteSendFlushed?.(item, flushRes);
       // A new session sent offline from a grouping button: how it went out now (same command id), and the session id
       // when the answer names one (v155.19.0).
       if (item && item.type === 'send' && item.newSession && item.draftThreadId) {
         S.noteGroupingSendFlushed?.(item.draftThreadId, flushRes, item.provider);
-        if (flushRes?.mode === 'cloud') S.watchCloudDraft?.(item.draftThreadId, flushRes.id);
+        if (flushRes?.mode === 'cloud' && !S.threadsCache[item.draftThreadId]?.cloudSend)
+          S.watchCloudDraft?.(item.draftThreadId, flushRes.id);
       }
     }
     renderOutboxBadge();

@@ -11,17 +11,55 @@ function read(file, start, end) {
   assert.ok(from >= 0 && to > from);
   return source.slice(from, to);
 }
-const watch = read('chat', 'function watchCloudDraft(', 'async function submitComposerPrompt(');
+const watch = read('chat', 'const deliveryKey =', 'async function submitComposerPrompt(');
 const receipt = read('transport', 'async function readCloudSendResult(', 'async function dispatchRemoteCommand(');
-function fixture() {
+const dispatch = read('transport', 'async function dispatchRemoteCommand(', 'async function flushOutbox(');
+async function verifyUncertainSend() {
+  const posts = [];
+  const S = {
+    prefs: {}, outbox: [], STORAGE_KEYS: {}, recordFreqUsage() {}, saveJson() {},
+    commandProviderRefusal() { return null; }
+  };
+  const api = {
+    S, AbortController, setTimeout, clearTimeout, cleanTargetThreadId: v => v || '',
+    localWsAuthed: false, localWsDevice: null, edgeWsAuthed: false, connMode: 'cloud',
+    cloudCfg: { url: 'test', key: 'test' }, cloudCmdChain: Promise.resolve(),
+    refreshCloudConfig() {}, renderOutboxBadge() {},
+    async fetch(_, opts) {
+      const body = JSON.parse(opts.body);
+      if (body.op === 'get_control') return { ok: true, json: async () => ({ docs: {} }) };
+      posts.push(body.patch.queue.commands[0]);
+      return { ok: false, status: 504 };
+    }
+  };
+  vm.runInNewContext(dispatch, api);
+  const item = { type: 'send', id: 'cmd-test', threadId: 'thread', prompt: 'Start', createdAt: 12 };
+  const result = await api.dispatchRemoteCommand(item);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].id, item.id);
+  assert.equal(result.blocked, 'delivery_unknown');
+  assert.equal(S.outbox.length, 0);
+  api.edgeWsAuthed = true;
+  api.edgeWs = { readyState: 1 };
+  api.sendWsRpc = async () => { throw new Error('ws_rpc_timeout'); };
+  const lost = await api.dispatchRemoteCommand(item);
+  assert.equal(lost.blocked, 'delivery_unknown');
+  assert.equal(posts.length, 1, 'socket timeout must not dispatch again via cloud');
+  assert.equal(S.outbox.length, 0);
+}
+function fixture(storage = {}, existing = false) {
   let now = 1, next, result;
   const bound = [], draft = { provider: 'codex', messages: [{ text: 'Question' }] };
   const S = {
     threadsCache: { 'draft-new-1': draft }, pendingNewSessionBind: { draftThreadId: 'draft-new-1' },
-    cleanTargetThreadId: id => id, persistCache() {},
+    cleanTargetThreadId: id => id, persistCache() {}, loadJson: key => JSON.parse(storage[key]),
     bindDraftThreadToRealSession: (...args) => bound.push(args)
   };
   const context = {
+    localStorage: Object.defineProperties(storage, {
+      setItem: { value(k, v) { storage[k] = v; }, configurable: true },
+      removeItem: { value(k) { delete storage[k]; }, configurable: true }
+    }),
     S, Date: { now: () => now }, renderChatView() {}, forgetGroupingDraftStart() {},
     setTimeout: fn => { next = fn; }, clearTimeout() {}, AbortController,
     lastCloudQueue: null, cloudCfg: { url: 'local', key: 'test' },
@@ -30,10 +68,12 @@ function fixture() {
       return { ok: true, json: async () => ({ docs: { queue: { results: { other: { id: 'wrong' }, cmd: result } } } }) };
     }
   };
-  vm.runInNewContext(receipt + watch + "S.readCloudSendResult = readCloudSendResult; watchCloudDraft('draft-new-1', 'cmd');", context);
-  return { S, draft, bound, tick: async (time, value) => { now = time; result = value; await next(); } };
+  vm.runInNewContext(receipt + watch + 'S.readCloudSendResult = readCloudSendResult;', context);
+  if (!existing) context.watchCloudDraft('draft-new-1', 'cmd');
+  return { S, draft, bound, context, tick: async (time, value) => { now = time; result = value; await next(); } };
 }
 (async () => {
+  await verifyUncertainSend();
   const delay = fixture();
   assert.equal(delay.draft.cloudSend.state, 'waiting');
   await delay.tick(91000);
@@ -51,10 +91,49 @@ function fixture() {
   const race = fixture();
   race.S.appState = { activeDirectRuns: [{ draftId: 'draft-new-1', provider: 'codex', threadId: 'real' }] };
   await race.tick(80000, { ok: false, blocked: 'missing_provider' });
-  assert.equal(race.bound[0][1], 'real');
+  assert.equal(race.bound.length, 0, 'an explicit refusal wins over a tentative run');
+  assert.equal(race.draft.cloudSend.state, 'failed');
+  const early = fixture();
+  early.S.threadsCache.real = { provider: 'codex', messages: [] };
+  early.context.movePendingDelivery('draft-new-1', 'real', false);
+  await early.tick(40000, { ok: false, error: 'Account unavailable' });
+  assert.equal(early.S.threadsCache.real.cloudSend.state, 'failed');
+  assert.equal(early.S.threadsCache.real.cloudSend.originalDraftId, 'draft-new-1');
+  const cancelled = fixture();
+  cancelled.draft.cloudSend.state = 'cancelled';
+  await cancelled.tick(40000, { ok: true, id: 'late' });
+  assert.equal(cancelled.draft.cloudSend.state, 'cancelled');
+  assert.equal(cancelled.bound.length, 0);
   const stopped = fixture();
   delete stopped.draft.cloudSend;
   await stopped.tick(10000, { ok: true, id: 'late' });
   assert.equal(stopped.bound.length, 0);
-  console.log('PASS cloud sends: delay, rejection, concurrent draft, exact run, stopped draft');
+  const storage = {};
+  const sent = fixture(storage, true);
+  sent.S.threadsCache.reply = { provider: 'codex', messages: [] };
+  sent.context.saveDelivery('reply', { started: 1, state: 'sending', cmdId: 'cmd',
+    rawText: 'Review it', refs: [{ name: 'report', stagedFile: 'file-1' }],
+    message: { text: 'Review it', optimistic: true } });
+  const refreshed = fixture(storage, true);
+  refreshed.context.resumeDeliveries();
+  await refreshed.tick(35000);
+  const saved = refreshed.S.threadsCache.reply;
+  assert.equal(saved.cloudSend.state, 'delayed');
+  assert.equal(saved.cloudSend.refs[0].stagedFile, 'file-1');
+  await refreshed.tick(50000, { ok: true, result: { ok: false, blocked: 'account_state_unavailable', error: 'Account busy' } });
+  assert.equal(saved.cloudSend.state, 'failed');
+  assert.match(saved.cloudSend.text, /Account busy/);
+  assert.equal(saved.cloudSend.rawText, 'Review it');
+  assert.equal(refreshed.bound.length, 0);
+  const recovered = fixture(storage, true);
+  recovered.context.resumeDeliveries();
+  assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'failed');
+  recovered.context.noteSendFlushed({ id: 'other', threadId: 'reply' }, { ok: true });
+  assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'failed');
+  recovered.context.noteSendFlushed({ id: 'cmd', threadId: 'reply' }, { ok: false, blocked: 'dispatch_uncertain' });
+  assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'uncertain');
+  recovered.context.noteSendFlushed({ id: 'cmd', threadId: 'reply' }, { ok: true, out: { ok: true, via: 'direct' } });
+  assert.equal(recovered.S.threadsCache.reply.cloudSend, undefined);
+  assert.equal(Object.keys(storage).length, 0);
+  console.log('PASS cloud sends: delay, rejection, concurrent draft, exact run, stopped draft, reply reload and recovery');
 })().catch(err => { console.error(err); process.exitCode = 1; });

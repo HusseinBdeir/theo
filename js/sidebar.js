@@ -8741,6 +8741,8 @@
   function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity', opts = {}) {
     const cleanReal = String(realId || '').trim();
     if (!cleanReal) return false;
+    const delivery = S.threadsCache[draftId]?.cloudSend;
+    if (delivery && ['cancelled', 'failed'].includes(delivery.state)) return false;
     // A grouping button's draft (v155.19.0): a certain id records its start before the draft goes.
     if (draftId && draftId !== cleanReal) {
       S.noteGroupingDraftBound?.(draftId, cleanReal, provider, { certain: Boolean(opts && opts.certain) });
@@ -8799,6 +8801,7 @@
       draftAliasByRealId.set(cleanReal, draftId);
       while (draftAliasByRealId.size > 40) draftAliasByRealId.delete(draftAliasByRealId.keys().next().value);
       noteRowPlacedAtOnce(cleanReal);
+      S.movePendingDelivery?.(draftId, cleanReal, Boolean(opts?.certain));
       S.migrateComposerDraftKey?.(draftId, cleanReal);
       const draftLive = S.liveStreamsByThreadId.get(draftId);
       if (draftLive && !S.liveStreamsByThreadId.has(cleanReal)) {

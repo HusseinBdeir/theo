@@ -6246,6 +6246,7 @@
       `;
       const emptySpecs = [
         { key: 'view:empty', sig: emptyHtml, html: emptyHtml, stepSpecs: null },
+        ...deliveryStatus(paneTid),
         ...buildSessionApprovalItems(false)
       ];
       S.domPatch.patchKeyed(streamEl, emptySpecs, {
@@ -6797,11 +6798,7 @@
         });
       });
 
-      const delivery = S.threadsCache[paneTid]?.cloudSend;
-      if (delivery) {
-        const html = `<div class="turn-bubble" role="status" data-cloud-send="${S.esc(delivery.state)}">${S.esc(delivery.text)}</div>`;
-        streamSpecs.push({ key: 'cloud-send:' + paneTid, sig: html, html, stepSpecs: null });
-      }
+      streamSpecs.push(...deliveryStatus(paneTid));
       streamSpecs.push(...buildSessionApprovalItems(questionRenderedInTurn));
       // A turn cut off mid-command (theo-hub row.cutOff): a notice under the last turn names the command and offers
       // Resume, so the session never reads as finished. Same mark and press as the sidebar pill (sidebar.js).
@@ -11460,7 +11457,7 @@
     if (!cleanId) return false;
     const row = (S.appState?.rows || []).find((r) => r && r.id === cleanId);
     const detail = S.threadsCache[cleanId] || null;
-    if (detail?.cloudSend?.state === 'failed') return false;
+    if (detail?.cloudSend && !(S.liveStreamsByThreadId.get(cleanId)?.receivedAt >= detail.cloudSend.started)) return false;
     const msgs = coalesceThreadMessages(detail?.messages || []);
     const nonOptMsgs = msgs.filter((m) => !m.optimistic);
     const findLastSubstantive = (arr) => {
@@ -16071,7 +16068,8 @@
     const inp = S.$('composer-input');
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
-    const shouldShowStop = isReplyMode && !hasDraft && running;
+    const sending = S.threadsCache[S.prefs.selectedThreadId]?.cloudSend;
+    const shouldShowStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting'].includes(sending?.state));
     const curSelId = String(S.prefs.selectedThreadId || '').trim();
     const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && curSelId !== '__home__' && !curSelId.startsWith('draft-'));
     const shouldShowQueue = isReplyMode && canQueueSession && hasDraft && running;
@@ -16165,7 +16163,20 @@
     }
     const row = (S.appState?.rows || []).find((r) => r.id === tid);
     const detail = S.threadsCache[tid] || null;
-    if (isDraftNew && detail) delete detail.cloudSend;
+    const saved = detail?.cloudSend;
+    if (saved && S.outbox.some(c => c.id === saved.cmdId)) {
+      S.outbox = S.outbox.filter(c => c.id !== saved.cmdId);
+      S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
+      S.renderOutboxBadge();
+      settleDelivery(tid, saved.cmdId, { ok: false, error: 'Queued send cancelled. Your prompt is saved.' });
+      return;
+    }
+    if (saved) {
+      clearTimeout(deliveryTimers.get(saved.cmdId));
+      deliveryTimers.delete(saved.cmdId);
+      saveDelivery(tid, { ...saved, state: 'cancelled',
+        text: 'Stop requested. Check the session before resending this saved prompt.' });
+    }
     if (detail && Array.isArray(detail.messages)) {
       detail.messages = detail.messages.filter((m) => !m.optimistic);
     }
@@ -16492,48 +16503,239 @@
     if (res?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
   }
 
-  function watchCloudDraft(draftId, cmdId, resumeAt = 0) {
-    const draft = S.threadsCache[draftId];
-    if (!draft || !cmdId || (!resumeAt && draft.cloudSend?.cmdId === cmdId)) return;
-    const started = resumeAt || Date.now();
-    const current = () => S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId;
-    const show = (state, text) => {
-      S.threadsCache[draftId].cloudSend = { cmdId, state, text, started };
+  // A queued acknowledgement is not proof of execution. Keep the prompt separately from the
+  // evictable transcript. File bodies stay in memory only, as with composer drafts.
+  const deliveryKey = 'theo_delivery_v1:';
+  const deliveryFiles = new Map();
+  const deliveryTimers = new Map();
+
+  function saveDelivery(tid, record) {
+    const thread = S.threadsCache[tid];
+    if (!thread) return;
+    thread.cloudSend = record;
+    if (record.message) {
+      try {
+        localStorage.setItem(deliveryKey + record.cmdId, JSON.stringify({ ...record, tid, provider: thread.provider }));
+      } catch {
+        S.showToast?.('Storage full. Keep this tab open until the computer confirms your prompt.');
+      }
+    }
+    S.persistCache();
+  }
+
+  function clearDelivery(tid, cmdId) {
+    if (!cmdId) return;
+    clearTimeout(deliveryTimers.get(cmdId));
+    deliveryTimers.delete(cmdId);
+    deliveryFiles.delete(cmdId);
+    try { localStorage.removeItem(deliveryKey + cmdId); } catch {}
+    const thread = S.threadsCache[tid];
+    if (thread?.cloudSend?.cmdId === cmdId) {
+      delete thread.cloudSend;
       S.persistCache();
+    }
+  }
+
+  function movePendingDelivery(from, to, certain) {
+    const saved = S.threadsCache[from]?.cloudSend;
+    if (!saved || from === to) return;
+    if (certain) {
+      clearDelivery(from, saved.cmdId);
+      return;
+    }
+    // An early run can still fail before it accepts the prompt. Follow its real ID
+    // while keeping the draft's recovery details and the same receipt.
+    clearTimeout(deliveryTimers.get(saved.cmdId));
+    deliveryTimers.delete(saved.cmdId);
+    delete S.threadsCache[from].cloudSend;
+    saveDelivery(to, { ...saved, originalDraftId: from });
+    watchCloudDraft(to, saved.cmdId, saved.started);
+  }
+
+  function receiptFailed(r) {
+    return [r, r?.result].some(v => v?.ok === false || v?.started === false || v?.status === 'error');
+  }
+
+  function deliveryUncertain(r) {
+    return [r, r?.result].some(v => v?.reason === 'steer_unconfirmed' ||
+      /command execution timed out/i.test(v?.error || '') ||
+      ['dispatch_uncertain', 'duplicate_or_uncertain', 'delivery_unknown', 'start_uncertain'].includes(v?.blocked));
+  }
+
+  function receiptSessionId(receipt) {
+    return [receipt?.id, receipt?.sessionId, receipt?.result?.id, receipt?.result?.sessionId, receipt?.result?.opened?.id]
+      .map(id => S.cleanTargetThreadId(id || '')).find(Boolean) || '';
+  }
+
+  function settleDelivery(tid, cmdId, receipt) {
+    const thread = S.threadsCache[tid];
+    const saved = thread?.cloudSend;
+    if (!saved || saved.cmdId !== cmdId || saved.state === 'cancelled') return true;
+    const isNew = tid.startsWith('draft-new-');
+    const run = isNew && S.appState?.activeDirectRuns?.find(r => r?.draftId === tid && r.provider === thread.provider);
+    const failed = receiptFailed(receipt);
+    const uncertain = deliveryUncertain(receipt);
+    const real = isNew && !failed && !uncertain && receiptSessionId(receipt);
+    if (real) {
+      if (receipt && !failed) S.showRenewalDecision?.(receipt);
+      clearDelivery(tid, cmdId);
+      S.bindDraftThreadToRealSession(tid, real, thread.provider, { certain: true });
+      return true;
+    }
+    if (run && !failed && !uncertain && S.cleanTargetThreadId(run.threadId || '')) {
+      S.bindDraftThreadToRealSession(tid, run.threadId, thread.provider, { certain: false });
+      return true;
+    }
+    // The host can write the turn before the socket carrying its reply drops.
+    // Only a new, non-optimistic prompt in this exact thread counts.
+    const logged = !isNew && saved.rawText && thread.messages?.some(m => m.role === 'user' &&
+      !m.optimistic && Date.parse(m.createdAt) >= saved.started &&
+      String(m.text || '').trim() === saved.rawText);
+    if (!failed && (logged || (!isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
+        (receipt?.ok === true || receipt?.started === true)))) {
+      clearDelivery(tid, cmdId);
       renderChatView();
-    };
-    if (!resumeAt) show('waiting', 'Queued. Waiting for the computer to confirm this session.');
+      return true;
+    }
+    if (failed || uncertain) {
+      if ((isNew || saved.originalDraftId) && !uncertain) {
+        if (S.pendingNewSessionBind?.draftThreadId === tid) S.pendingNewSessionBind = null;
+        forgetGroupingDraftStart(saved.originalDraftId || tid);
+      }
+      const reason = receipt?.blocked === 'missing_provider'
+        ? 'The computer could not load the available accounts. Check Account & Usage and try again.'
+        : receipt?.error || receipt?.result?.error || 'The computer declined the request.';
+      const text = uncertain ? 'Delivery unconfirmed. Check the session before resending.' :
+        (isNew ? 'Session could not start. ' : 'Message did not start. ') + reason;
+      if (saved.state !== 'uncertain' || !uncertain) {
+        saveDelivery(tid, { ...saved, state: uncertain ? 'uncertain' : 'failed', text });
+        renderChatView();
+        S.showToast?.(text);
+      }
+      return !uncertain;
+    }
+    return false;
+  }
+
+  function watchCloudDraft(tid, cmdId, resumeAt = 0) {
+    const thread = S.threadsCache[tid];
+    if (!thread || !cmdId || deliveryTimers.has(cmdId) || thread.cloudSend?.state === 'cancelled') return;
+    const started = resumeAt || Date.now();
+    if (!resumeAt) {
+      saveDelivery(tid, { cmdId, started, state: 'waiting', text: 'Queued. Waiting for the computer to confirm this session.' });
+      renderChatView();
+    }
+    const current = () => S.threadsCache[tid]?.cloudSend?.cmdId === cmdId;
     const check = async () => {
+      deliveryTimers.delete(cmdId);
       if (!current()) return;
-      const receipt = await S.readCloudSendResult(cmdId);
-      if (!current()) return;
-      const run = S.appState?.activeDirectRuns?.find(r => r?.draftId === draftId && r.provider === draft.provider);
-      const failed = receipt?.ok === false || receipt?.started === false || receipt?.status === 'error' ||
-        receipt?.result?.ok === false || receipt?.result?.started === false;
-      const real = S.cleanTargetThreadId(run?.threadId || (!failed && (receipt?.id || receipt?.result?.id ||
-        receipt?.result?.sessionId || receipt?.result?.opened?.id)) || '');
-      if (real) {
-        if (receipt && !failed) S.showRenewalDecision?.(receipt);
-        S.bindDraftThreadToRealSession(draftId, real, draft.provider, { certain: true });
-        return;
-      }
-      if (failed) {
-        if (S.pendingNewSessionBind?.draftThreadId === draftId) S.pendingNewSessionBind = null;
-        forgetGroupingDraftStart(draftId);
-        const reason = receipt.blocked === 'missing_provider'
-          ? 'The computer could not load the available accounts. Check Account & Usage and try again.'
-          : receipt.error || receipt.result?.error || 'The computer declined the request.';
-        const uncertain = receipt.blocked === 'delivery_unknown' || receipt.blocked === 'start_uncertain';
-        show('failed', uncertain ? 'Delivery unconfirmed. ' + reason : 'Session could not start. ' + reason);
-        return;
-      }
+      const receipt = S.outbox?.some(c => c.id === cmdId) ? null : await S.readCloudSendResult(cmdId);
+      if (!current() || S.threadsCache[tid].cloudSend.state === 'failed') return;
+      if (settleDelivery(tid, cmdId, receipt)) return;
       const age = Date.now() - started;
-      if (age >= 90000 && S.threadsCache[draftId].cloudSend.state === 'waiting') {
-        show('delayed', 'Still waiting for confirmation. Check recent sessions before sending again.');
+      const saved = S.threadsCache[tid].cloudSend;
+      if (age >= 30000 && !['failed', 'delayed', 'uncertain'].includes(saved.state)) {
+        const offline = S.outbox?.some(c => c.id === cmdId);
+        const text = offline ? 'Offline. This prompt is queued on this device.' :
+          'Still waiting for confirmation. Check the session before resending.';
+        saveDelivery(tid, { ...saved, state: 'delayed', text });
+        renderChatView();
       }
-      if (age < 15 * 60000) setTimeout(check, age < 30000 ? 5000 : age < 90000 ? 15000 : 60000);
+      if (age < 15 * 60000) deliveryTimers.set(cmdId, setTimeout(check, age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
     };
-    setTimeout(check, 3000);
+    deliveryTimers.set(cmdId, setTimeout(check, 3000));
+  }
+
+  function noteSendFlushed(item, res) {
+    const tid = (item.draftThreadId && S.realIdBoundFromDraft?.(item.draftThreadId)) || item.draftThreadId || item.threadId;
+    const saved = S.threadsCache[tid]?.cloudSend;
+    if (!saved || saved.cmdId !== item.id || saved.state === 'cancelled') return;
+    if (res.mode === 'queued' || res.mode === 'cloud') {
+      const text = res.mode === 'queued' ? 'Offline. Queued on this device.' : 'Queued. Waiting for the computer to confirm.';
+      saveDelivery(tid, { ...saved, state: 'waiting', text });
+      watchCloudDraft(tid, item.id, saved.started);
+      renderChatView();
+    } else {
+      if (!settleDelivery(tid, item.id, res.out || res)) watchCloudDraft(tid, item.id, saved.started);
+    }
+  }
+
+  function deliveryStatus(tid) {
+    const d = S.threadsCache[tid]?.cloudSend;
+    if (!d) return [];
+    const offline = S.outbox?.some(c => c.id === d.cmdId);
+    const recover = d.message && ['failed', 'delayed', 'uncertain', 'cancelled'].includes(d.state);
+    const button = (action, label) => '<button type="button" class="btn" data-delivery-action="' + action +
+      '" data-delivery-id="' + S.esc(d.cmdId) + '" data-delivery-thread="' + S.esc(tid) + '">' + label + '</button>';
+    const actions = offline ? button('cancel', 'Cancel queued send') : recover
+      ? button('restore', 'Restore draft') + ' ' + button('dismiss', 'Dismiss') : '';
+    const preview = recover ? '<details><summary>Saved prompt</summary><div class="turn-text">' +
+      S.esc(d.message.text) + '</div></details>' : '';
+    const html = '<div class="turn-bubble" role="status" data-cloud-send="' + S.esc(d.state) + '">' +
+      S.esc(d.text) + preview + (actions ? '<div>' + actions + '</div>' : '') + '</div>';
+    return [{ key: 'cloud-send:' + tid, sig: html, html, stepSpecs: null }];
+  }
+
+  function handleDeliveryAction(ev) {
+    const btn = ev.target?.closest?.('[data-delivery-action]');
+    if (!btn || S.isPinLocked?.()) return;
+    const { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } = btn.dataset;
+    const thread = S.threadsCache[tid];
+    const saved = thread?.cloudSend;
+    if (!saved || saved.cmdId !== cmdId) return;
+    if (action === 'cancel') {
+      if (S.outbox.some(c => c.id === cmdId)) stopActiveSession(tid);
+      return;
+    }
+    if (action === 'restore') {
+      const newDraft = tid.startsWith('draft-new-') || saved.originalDraftId;
+      if (newDraft) {
+        flushComposerDraftSave();
+        if (getSavedNewDraftLinkMeta().hasContent) {
+          S.showToast('Finish or clear the current new draft before restoring this prompt.');
+          return;
+        }
+        if (!S.canStartProviderSession(thread.provider)) {
+          S.showToast('This provider is unavailable. Your prompt is saved.');
+          return;
+        }
+        S.enterNewSessionMode(thread.provider, { parentId: saved.parentId || '', groupId: saved.groupId || '',
+          repoPrefix: sanitizeSavedDraftRepoPrefix(saved.repoPrefix) });
+        S.newDraftModelOverride = sanitizeSavedDraftModelOverride(saved.modelOverride);
+      } else if (saved.pickedExistingAccountId) {
+        const cfg = S.prefs.threadModelConfig?.[tid];
+        if (cfg?.accountId === saved.pickedExistingAccountId && !cfg.accountPickedAt) {
+          cfg.accountPickedAt = saved.accountPickedAt || Date.now();
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+      }
+      const atts = deliveryFiles.get(cmdId) || saved.refs || [];
+      const missing = deliveryFiles.has(cmdId) ? [] : saved.reattach || [];
+      mergeIntoComposerDraft(newDraft ? COMPOSER_DRAFT_NEW_KEY : tid,
+        saved.rawText, atts);
+      if (missing.length) S.showToast('Reattach these files before sending: ' + missing.join(', '));
+    }
+    clearDelivery(tid, cmdId);
+    thread.messages = (thread.messages || []).filter(m => !m.optimistic || m.id !== saved.message?.id);
+    S.persistCache();
+    renderChatView(true);
+    updateComposerActionButton();
+  }
+
+  function resumeDeliveries() {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(deliveryKey)) continue;
+        const d = S.loadJson(key, null);
+        if (!d?.tid || !d.message || !d.cmdId || key !== deliveryKey + d.cmdId) continue;
+        const thread = S.threadsCache[d.tid] ||= { id: d.tid, provider: d.provider, messages: [d.message] };
+        if (!thread.cloudSend || thread.cloudSend.started <= d.started) thread.cloudSend = d;
+      }
+    } catch {}
+    for (const [id, thread] of Object.entries(S.threadsCache)) {
+      const saved = thread?.cloudSend;
+      if (saved?.started && !['failed', 'cancelled'].includes(saved.state)) watchCloudDraft(id, saved.cmdId, saved.started);
+    }
   }
 
   async function submitComposerPrompt(submitOpts = {}) {
@@ -16591,6 +16793,11 @@
         S.prefs.selectedThreadId === '__new__' ||
         S.prefs.selectedThreadId === '__home__'
     );
+
+    if (!isNewPre && S.threadsCache[S.prefs.selectedThreadId]?.cloudSend?.message) {
+      S.showToast('A previous prompt still needs confirmation. Check its delivery status first.');
+      return;
+    }
 
     // Phase 2: intercept /recommend [prompt] and meta recommendation questions locally (0 tokens burned)
     if (!submitOpts?.bypassMetaRecommend) {
@@ -16986,6 +17193,18 @@
             String(S.prefs.selectedModelByProvider?.antigravity || '').trim() ===
               String(modelCfg.modelId || '').trim()))
     );
+    const createdAt = Date.now();
+    const cmdId = 'cmd-' + createdAt + '-' + Math.random().toString(16).slice(2, 10);
+    const recovery = {
+      cmdId, started: createdAt, state: 'sending', text: 'Sending. Waiting for confirmation.',
+      rawText, parentId: targetParentId, groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
+      pickedExistingAccountId, accountPickedAt: Number(existingModelCfg?.accountPickedAt || 0),
+      modelOverride: sanitizeSavedDraftModelOverride(prevNewDraftModelOverride), refs: [...lightComposerAttachmentRefs(sentAttachments),
+        ...fileRefs.filter(f => f.stagedFile).map(({ id, name, mime, size, kind, stagedFile }) =>
+          ({ id, name, mime, size, kind, stagedFile }))],
+      reattach: fileRefs.filter(f => !f.stagedFile).map(f => f.name)
+    };
+    if (sentAttachments.length) deliveryFiles.set(cmdId, sentAttachments);
     let draftId = '';
     if (isNew) {
       draftId = `draft-new-${Date.now()}`;
@@ -17051,6 +17270,7 @@
           }
         ]
       };
+      saveDelivery(draftId, { ...recovery, message: S.threadsCache[draftId].messages[0] });
       const chosenDev =
         S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
           ? String(S.prefs.composerTargetDevice).trim()
@@ -17219,9 +17439,6 @@
       if (activeRow) {
         if (sessionLevelPq) activeRow.pendingQuestion = null;
         delete activeRow.promptSuggestion;
-        activeRow.status = 'working';
-        activeRow.statusLabel = 'Running';
-        activeRow.dot = 'running';
         activeRow.at = workedNowMs;
         activeRow.lastWorkedAt = workedNowMs;
         // The PC's word stays for the card until its list names the model this message runs on (models.js rowRanModel).
@@ -17262,7 +17479,7 @@
         baseMsgCount: baseCountBeforePush,
         optimisticAt: Date.now()
       });
-      S.persistCache();
+      saveDelivery(targetId, { ...recovery, message: S.threadsCache[targetId].messages.at(-1) });
       S.renderAll();
     }
 
@@ -17280,7 +17497,8 @@
     }
     const sendRequest = {
       type: 'send',
-      id: targetId,
+      id: cmdId,
+      createdAt,
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
@@ -17301,10 +17519,27 @@
       attachments: preparedFileAttachments,
       newSession: isNew
     };
-    const res = await S.dispatchRemoteCommand(sendRequest);
-
-    const sendFailed = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
+    let deliveryId = draftId || targetId;
+    const slowSend = setTimeout(() => {
+      const d = S.threadsCache[deliveryId]?.cloudSend;
+      if (d?.cmdId === cmdId && d.state === 'sending') {
+        saveDelivery(deliveryId, { ...d, text: 'Still sending. Waiting for the computer to confirm.' });
+        renderChatView();
+      }
+    }, 15000);
+    const res = await S.dispatchRemoteCommand(sendRequest).catch(() => ({
+      ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed.'
+    })).finally(() => clearTimeout(slowSend));
+    if (draftId) deliveryId = S.realIdBoundFromDraft?.(draftId) || draftId;
+    if (S.threadsCache[deliveryId]?.cloudSend?.state === 'cancelled') return;
+    if (deliveryUncertain(res) || deliveryUncertain(res.out)) {
+      settleDelivery(deliveryId, cmdId, deliveryUncertain(res.out) ? res.out : res);
+      watchCloudDraft(deliveryId, cmdId, createdAt);
+      return;
+    }
+    const sendFailed = receiptFailed(res) || receiptFailed(res.out);
     if (sendFailed) {
+      clearDelivery(deliveryId, cmdId);
       // Give the text back to the session it was written for, even if another session is open by now.
       // A draft session that got its real id while this send was in flight answers to that id now.
       const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
@@ -17405,6 +17640,21 @@
       return;
     }
 
+    const queued = res.mode === 'cloud' || res.mode === 'queued';
+    if (queued) {
+      noteSendFlushed({ draftThreadId: draftId, threadId: targetId, id: cmdId }, res);
+    } else if (isNew && !receiptSessionId(res.out) &&
+               res.mode !== 'quarantined') {
+      watchCloudDraft(deliveryId, cmdId, createdAt);
+    } else {
+      clearDelivery(deliveryId, cmdId);
+      if (!isNew && activeRow && !S.stoppedSessionsById.has(targetId)) {
+        activeRow.status = 'working';
+        activeRow.statusLabel = 'Running';
+        activeRow.dot = 'running';
+      }
+      renderChatView();
+    }
     S.recentResumeUntil = 0;
     if (isNew) {
       S.clearStandbyPrestageUndo?.(provider);
@@ -17412,9 +17662,7 @@
         S.pendingNewSessionBind.cmdId = res.id;
       }
       noteGroupingSendDispatched(draftId, res?.id || '', res?.mode || '');
-      const returnedRealId = S.cleanTargetThreadId(
-        res?.out?.id || res?.out?.result?.id || res?.out?.result?.sessionId || ''
-      );
+      const returnedRealId = receiptSessionId(res.out);
       if (returnedRealId) {
         S.showRenewalDecision?.(res.out);
         // The send's own answer names the session: a certain bind.
@@ -17427,20 +17675,6 @@
       setTimeout(() => S.syncData(), 4000);
       setTimeout(() => S.syncData(), 7500);
       setTimeout(() => S.syncData(), 12000);
-      if (isNew && res.id) {
-        watchCloudDraft(draftId, res.id);
-      } else if (res.id && res.createdAt) {
-        setTimeout(() => {
-          const q = S.lastCloudQueue || {};
-          const hasResult = Boolean(q.results && q.results[res.id]);
-          const inQueue =
-            Array.isArray(q.commands) && q.commands.some((c) => c && c.id === res.id);
-          if (!hasResult && !inQueue) {
-            // The Hub deduplicates by both fields, including when a live socket comes back.
-            S.dispatchRemoteCommand({ ...sendRequest, id: res.id, createdAt: res.createdAt }).catch(() => {});
-          }
-        }, 4500);
-      }
     }
 
     // A Codex turn the PC runs at another level than the one chosen says why (Work in folder in a folder too wide
@@ -17454,7 +17688,7 @@
     if (res.mode !== 'local_ws' && res.mode !== 'edge_ws') {
       S.showToast(
         res.mode === 'cloud'
-          ? `Dispatched via THEO Cloud Relay`
+          ? `Queued. Waiting for confirmation.`
           : res.mode === 'local'
             ? `Sent to ${/*parity:provider_ui_label*/ provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'} (Direct Host)`
             : `Queued in Outbox (will send when online)`
@@ -18782,12 +19016,8 @@
   function bindComposerControls() {
     if (typeof document === 'undefined' || window.__theoComposerControlsBound) return;
     window.__theoComposerControlsBound = true;
-    // Reopen the receipt check after a refresh, without resending the prompt.
-    for (const [id, thread] of Object.entries(S.threadsCache)) {
-      const saved = thread?.cloudSend;
-      if (id.startsWith('draft-new-') && saved?.started && saved.state !== 'failed' &&
-          Date.now() - saved.started < 15 * 60000) watchCloudDraft(id, saved.cmdId, saved.started);
-    }
+    resumeDeliveries();
+    document.addEventListener('click', handleDeliveryAction);
     bindComposerKeyboard();
 
     const insertComposerTriggerChar = (ch) => {
@@ -19553,6 +19783,9 @@
     resolveGroupingHeldStarts,
     noteGroupingSendFlushed,
     watchCloudDraft,
+    noteSendFlushed,
+    movePendingDelivery,
+    deliveryUncertain,
     tierYesStartKey,
     noteTierYesPending,
     tierYesStartFor,
