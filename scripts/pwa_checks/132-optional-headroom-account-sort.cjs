@@ -215,7 +215,7 @@ module.exports = {
       assert.strictEqual(initCheck.draggables, true, '#132 manual mode keeps draggable=true');
       assert.deepStrictEqual(
         initCheck.visibleCtrls,
-        ['ide-acct-add-btn', 'ide-acct-details-btn', 'acct-options-btn'],
+        ['ide-acct-add-btn', 'ide-acct-order-btn', 'acct-options-btn'],
         '#132 primary header controls should fit in 300px sidebar'
       );
       assert.strictEqual(initCheck.hdrHeight, 28, `#132 account header height must remain 28px (got ${initCheck.hdrHeight})`);
@@ -231,7 +231,7 @@ module.exports = {
         button.click();
         return ids;
       })()`);
-      assert.deepStrictEqual(options, ['ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
+      assert.deepStrictEqual(options, ['ide-acct-details-btn', 'ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
       // 2b. Minimum-width narrow sidebar (240px / html.sidebar-narrow) with primary header controls visible.
       const narrowCheck = await evalJs(`(() => {
         document.documentElement.style.setProperty('--ide-sidebar-w', '240px');

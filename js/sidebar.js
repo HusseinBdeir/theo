@@ -7146,6 +7146,12 @@
       void refreshUsage(refresh);
       return true;
     }
+    if (e.target.closest('[data-edit-account-order]')) {
+      e.preventDefault();
+      setAccountPreview();
+      S.openAccountOrder();
+      return true;
+    }
     if (e.target.closest('#acct-options-btn')) {
       e.preventDefault();
       const options = S.$('acct-options');
@@ -7396,6 +7402,7 @@
     if (accountsEl) {
       const { ordered, sameProvCounts, sortByHeadroom, hasMultiPerProvider } = S.getOrderedPulseQuotaCards();
       syncSideSortBtn(sortByHeadroom, hasMultiPerProvider);
+      S.$('ide-acct-order-btn').hidden = !S.canEditAccountOrder(ordered);
       accountsEl.dataset.acctSort = sortByHeadroom ? 'headroom' : 'manual';
       const signedInCards = ordered.filter(({ acct }) => S.isSignedInQuotaCard(acct));
       const configuredCards = ordered.filter(

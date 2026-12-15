@@ -3387,6 +3387,7 @@
       toggle3pBtn.setAttribute('aria-pressed', hide3pPulse ? 'true' : 'false');
     }
     const { ordered, sortByHeadroom, hasMultiPerProvider } = getOrderedPulseQuotaCards();
+    S.$('pulse-acct-order-btn').hidden = !canEditAccountOrder(ordered);
     const sortAcctBtn = S.$('btn-toggle-acct-sort');
     if (sortAcctBtn) {
       sortAcctBtn.hidden = !(hasMultiPerProvider || sortByHeadroom);
@@ -3960,6 +3961,89 @@
     };
   }
 
+  function canEditAccountOrder(ordered) {
+    return ordered.length > 1 && ordered.every(({ acct, provKey }) =>
+      isSignedInQuotaCard(acct) || S.hasConfiguredAccountIdentity?.(acct, provKey));
+  }
+
+  function openAccountOrder() {
+    const dialog = S.$('account-order');
+    const list = S.$('account-order-list');
+    const { ordered, deviceId, sortByHeadroom } = getOrderedPulseQuotaCards();
+    if (dialog.open || S.isPinLocked() || !canEditAccountOrder(ordered)) return;
+    const groups = [];
+    for (const entry of ordered) {
+      const provider = entry.provKey;
+      if (groups.at(-1)?.provider !== provider) groups.push({ provider, rows: [] });
+      groups.at(-1).rows.push(entry);
+    }
+    S.$('account-order-sort').hidden = !sortByHeadroom;
+    const controls = (name, i, count) => count < 2 ? '' : ['up', 'down'].map((dir, j) =>
+      `<button type="button" data-order-step="${j ? 1 : -1}" aria-label="Move ${S.esc(name)} ${dir}"${i === (j ? count - 1 : 0) ? ' disabled' : ''}>${j ? S.UI_ICONS.arrowDown : S.UI_ICONS.arrowUp}</button>`
+    ).join('');
+    const ids = () => groups.flatMap(group => group.rows.map(entry => entry.id));
+    const draw = () => {
+      S.domPatch.setHtml(list, groups.map(({ provider, rows }, g) => {
+        const name = S.providerLabel(provider);
+        const peers = rows.map(entry => entry.acct);
+        return `<section data-order-group="${g}">
+          <div class="order-provider"><span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>
+            <strong>${S.esc(name)}</strong>${controls(name, g, groups.length)}</div>
+          ${rows.map(({ acct }, i) => {
+            const info = S.inspectAccountUsageCard(acct, provider, { sameProvCards: peers });
+            const label = info.identityShort || info.identityFull;
+            return `<div class="order-login" data-order-row="${i}">
+              <span class="tabular">${i + 1}</span>
+              <div><strong>${S.esc(label)}</strong><small>${S.esc(info.shortPlan)}</small></div>
+              ${controls(label, i, rows.length)}</div>`;
+          }).join('')}
+        </section>`;
+      }).join(''));
+      dialog.querySelector('[data-order-save]').disabled = !sortByHeadroom && ids().every((id, i) => id === ordered[i].id);
+    };
+    dialog.onkeydown = e => e.stopPropagation();
+    dialog.onclose = () => {
+      if (dialog.open) return;
+      dialog.onclick = null;
+      S.domPatch.setHtml(list, '');
+    };
+    dialog.onclick = e => {
+      e.stopPropagation();
+      const button = e.target.closest('button');
+      if (!button || S.isPinLocked()) return;
+      if (button.hasAttribute('data-order-cancel')) return dialog.close();
+      if (button.hasAttribute('data-order-save')) {
+        const current = getOrderedPulseQuotaCards();
+        const nextIds = ids();
+        dialog.close();
+        if (current.deviceId !== deviceId || current.ordered.length !== ordered.length ||
+            current.ordered.some(entry => !nextIds.includes(entry.id))) {
+          S.showToast('The account list changed. Reopen Reorder to review it.');
+          return;
+        }
+        if (current.sortByHeadroom) S.setAccountSortByHeadroom(false);
+        const moved = getOrderedPulseQuotaCards().ordered.find((entry, i) => entry.id !== nextIds[i]);
+        if (moved) void saveAccountOrder(deviceId, nextIds, moved.id, { provider: moved.provKey });
+        return;
+      }
+      const g = Number(button.closest('[data-order-group]').dataset.orderGroup);
+      const row = button.closest('[data-order-row]');
+      const target = row ? groups[g].rows : groups;
+      const index = row ? Number(row.dataset.orderRow) : g;
+      const next = index + Number(button.dataset.orderStep);
+      if (!target[next]) return;
+      [target[index], target[next]] = [target[next], target[index]];
+      const step = button.dataset.orderStep;
+      draw();
+      const selector = row ? `[data-order-group="${g}"] [data-order-row="${next}"]` : `[data-order-group="${next}"] .order-provider`;
+      const moved = list.querySelector(selector);
+      (moved.querySelector(`[data-order-step="${step}"]:enabled`) || moved.querySelector('button:enabled'))?.focus();
+      moved.scrollIntoView({ block: 'nearest' });
+    };
+    draw();
+    dialog.showModal();
+  }
+
   async function reorderPulseQuotaCard(accountId, opts = {}) {
     if (!accountId || S.prefs?.accountSortByHeadroom) return;
     const { ordered, deviceId } = getOrderedPulseQuotaCards();
@@ -3980,6 +4064,10 @@
       const [moved] = nextIds.splice(fromIdx, 1);
       nextIds.splice(toIdx, 0, moved);
     }
+    return saveAccountOrder(deviceId, nextIds, accountId, opts);
+  }
+
+  async function saveAccountOrder(deviceId, nextIds, accountId, opts) {
     const ctxSnap =
       deviceId &&
       (S.hostSnapshotsByDevice?.get?.(deviceId) ||
@@ -4029,7 +4117,7 @@
     }
     renderPulseView();
     S.renderIdeSidebar?.();
-    await S.dispatchRemoteCommand({
+    const result = await S.dispatchRemoteCommand({
       type: 'sessionAction',
       action: 'accountReorder',
       subAction: 'accountReorder',
@@ -4040,7 +4128,10 @@
       position: opts.position || '',
       orderedIds: fullOrder,
       ...(deviceId ? { targetDeviceId: deviceId } : {})
-    }).catch(() => {});
+    }).catch(() => null);
+    if (!result || (result.ok === false && !result.queued)) {
+      S.showToast('Order updated locally. Could not confirm the change on the host.');
+    }
   }
 
   function renderQuotaCardHtml(provInfo, key, sameProvCount = 1, orderCtx = null) {
@@ -7428,6 +7519,8 @@
     resolveSessionCardSummary,
     renderWorkspacesView,
     reorderPulseQuotaCard,
+    canEditAccountOrder,
+    openAccountOrder,
     resolveDefaultNewSessionProvider,
     syncProviderNewSessionButtons
   });

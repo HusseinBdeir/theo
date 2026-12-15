@@ -4512,6 +4512,53 @@ html[data-theme="light"] .mobile-bottom-dock {
 }
 
 /* Model guide shares the account dialog palette and uses the browser's focus trap. */
+#account-order {
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(780px, 92dvh);
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-md);
+}
+#account-order[open] { display: flex; flex-direction: column; }
+#account-order::backdrop { background: var(--scrim); }
+#account-order header { padding: 16px 18px 12px; }
+#account-order-title { font-size: var(--fs-lg); }
+#account-order p { margin: 5px 0 0; line-height: 1.4; font-size: var(--fs-sm); color: var(--text-secondary); }
+#account-order #account-order-sort { color: var(--amber); }
+#account-order-list { overflow: auto; overscroll-behavior: contain; padding: 0 12px; }
+#account-order-list section { margin-bottom: 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); overflow: hidden; }
+.order-provider, .order-login, #account-order footer { display: flex; align-items: center; gap: 6px; }
+.order-provider, .order-login { padding: 4px 6px 4px 12px; min-height: 40px; }
+.order-provider { background: var(--tint-2); }
+.order-provider strong, .order-login div { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.order-login + .order-login { border-top: 1px solid var(--border-subtle); }
+.order-login strong { font-size: var(--fs-sm); }
+.order-login small, .order-login .tabular { display: block; color: var(--text-secondary); font-size: var(--fs-xs); }
+.order-login .tabular { min-width: 16px; }
+#account-order-list svg { width: 16px; height: 16px; }
+#account-order-list button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+#account-order-list button:enabled:hover { background: var(--steel-soft); color: var(--steel); }
+#account-order button:disabled { opacity: 0.3; cursor: default; }
+#account-order footer { justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border-subtle); }
+@media (pointer: coarse) {
+  #account-order-list button { width: 44px; height: 44px; }
+  #account-order footer button { min-height: 44px; }
+}
+
 #model-guide {
   width: min(600px, calc(100vw - 24px));
   max-width: none;

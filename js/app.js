@@ -4525,6 +4525,7 @@
     }
     overlay.hidden = false;
     $('model-guide')?.close();
+    $('account-order')?.close();
     S.stopVoiceDictation?.({ abortImmediately: true });
     S.clearActiveFleetSetupQr?.(true);
     S.teardownDeliverableInspectorFrames();

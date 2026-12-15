@@ -764,6 +764,36 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     assert.equal(freshnessAndSortProbe.updatedWorst, '22%');
     assert.equal(freshnessAndSortProbe.afterSiblingWorst, freshnessAndSortProbe.beforeSiblingWorst);
 
+    const checkOrderEditor = async (opener, root) => {
+      const result = await evalJs(`(async () => {
+        const ids = () => [...document.querySelectorAll('${root} [data-quota-card-id]')].map(c => c.dataset.quotaCardId);
+        const before = ids();
+        const dialog = document.querySelector('#account-order');
+        const edit = () => {
+          document.getElementById('${opener}').click();
+          const up = selector => dialog.querySelector('[data-order-group="1"] ' + selector + ' [data-order-step="-1"]').click();
+          up('[data-order-row="2"]');
+          up('[data-order-row="1"]');
+          up('.order-provider');
+        };
+        window.__capturedCmds.length = 0;
+        edit();
+        dialog.querySelector('[data-order-cancel]').click();
+        const cancelled = ids();
+        edit();
+        const fits = dialog.scrollWidth <= dialog.clientWidth && dialog.getBoundingClientRect().width <= innerWidth;
+        dialog.querySelector('[data-order-save]').click();
+        await new Promise(r => setTimeout(r, 50));
+        return {before, cancelled, saved: ids(), fits, commands: window.__capturedCmds.filter(c => c.action?.startsWith('account'))};
+      })()`);
+      assert.deepEqual(result.cancelled, result.before);
+      assert.ok(result.fits);
+      const expected = [CLAUDE_STANDBY_STALE, CLAUDE_DEFAULT, CLAUDE_STANDBY_A, AGY_DEFAULT, AGY_STANDBY, CODEX_DEFAULT, CODEX_STANDBY];
+      assert.deepEqual(result.saved, expected);
+      assert.deepEqual(result.commands.map(c => [c.action, c.targetDeviceId, c.orderedIds]), [['accountReorder', 'host-alpha', expected]]);
+    };
+    await checkOrderEditor('ide-acct-order-btn', '#ide-sidebar-accounts');
+
     // =========================================================================
     // 3. Mobile 390x844 Pulse: default 7-card view (3 expanded + 4 collapsed) AND all-7-collapsed view show identity, Default, Running N, eligibility, and per-pool summary; 0px overflow
     // =========================================================================
@@ -837,6 +867,8 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     assert.ok(pulseById[CLAUDE_STANDBY_A].pools.some((p) => p.includes('Fable: Unknown')));
     assert.ok(pulseById[CLAUDE_STANDBY_STALE].pools.some((p) => p.includes('Stale')));
     assert.notEqual(pulseById[CODEX_DEFAULT].ident, pulseById[CODEX_STANDBY].ident);
+
+    await checkOrderEditor('pulse-acct-order-btn', '#pulse-quota-grid');
 
     // =========================================================================
     // 4. Desktop 1440x900: Manual default, omit unpinned accountId, preserve explicit pins, own-folder Gemini & Claude starts, zero login switch
