@@ -12,6 +12,34 @@
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const mounts = new WeakMap();
 
+  // Display order of status groups. Labels describe the group, while every task
+  // and the job keep showing the exact status text the host reported.
+  const TONES = [
+    ['done', 'finished'],
+    ['active', 'running'],
+    ['waiting', 'waiting'],
+    ['paused', 'paused'],
+    ['blocked', 'blocked'],
+    ['failed', 'failed'],
+    ['stopped', 'stopped'],
+    ['unknown', 'unrecognized'],
+  ];
+  // Only unambiguous words are grouped. Anything else stays "unrecognized" rather
+  // than being guessed into a group.
+  const VOCABULARY = {
+    done: ['done', 'complete', 'completed', 'succeeded', 'success', 'successful', 'finished', 'passed'],
+    active: ['running', 'working', 'active', 'started', 'in progress', 'building', 'reviewing', 'executing', 'processing'],
+    waiting: ['queued', 'pending', 'waiting', 'scheduled', 'not started'],
+    paused: ['paused', 'on hold', 'suspended'],
+    blocked: ['blocked', 'needs input', 'needs attention', 'awaiting input', 'awaiting approval', 'rate limited', 'stalled', 'stuck'],
+    failed: ['failed', 'failure', 'error', 'errored', 'crashed', 'timed out', 'timeout'],
+    stopped: ['stopped', 'cancelled', 'canceled', 'aborted', 'skipped', 'killed', 'interrupted'],
+  };
+  const TONE_BY_WORD = new Map();
+  for (const [tone, words] of Object.entries(VOCABULARY)) {
+    for (const word of words) TONE_BY_WORD.set(word, tone);
+  }
+
   function escapeHtml(value) {
     return value.replace(/[&<>"']/g, (character) => entities[character]);
   }
@@ -24,6 +52,50 @@
     return nonempty(value) && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
   }
 
+  function plural(count, one, many) {
+    return `${count} ${count === 1 ? one : many}`;
+  }
+
+  function toneOf(status) {
+    const normalized = status.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (TONE_BY_WORD.has(normalized)) return TONE_BY_WORD.get(normalized);
+    // "failed: tests" or "blocked (needs review)" lead with a known word.
+    const lead = normalized.split(/[\s:;,.()[\]]/, 1)[0];
+    return TONE_BY_WORD.get(lead) || 'unknown';
+  }
+
+  function jobToneOf(job) {
+    if (job.paused === true) return 'paused';
+    const tone = toneOf(job.status);
+    // An ended job that still reads as running or waiting is contradictory, so
+    // claim neither.
+    if (job.terminal === true && (tone === 'active' || tone === 'waiting')) return 'unknown';
+    return tone;
+  }
+
+  function renderTask(task, tone) {
+    const id = escapeHtml(task.taskId);
+    const role = escapeHtml(task.role);
+    const summary = nonempty(task.summary)
+      ? `<p class="orchestration-panel__summary">${escapeHtml(task.summary)}</p>`
+      : '<p class="orchestration-panel__summary" data-empty>No summary reported yet.</p>';
+    return `<li class="orchestration-panel__task" data-tone="${tone}">
+        <div class="orchestration-panel__task-main">
+          <div class="orchestration-panel__task-head">
+            <span class="orchestration-panel__dot" aria-hidden="true"></span>
+            <strong class="orchestration-panel__role">${role}</strong>
+            <span class="orchestration-panel__state">${escapeHtml(task.status)}</span>
+          </div>
+          <p class="orchestration-panel__model"><span class="orchestration-panel__label">Model</span> ${escapeHtml(task.model)}</p>
+          ${summary}
+        </div>
+        <div class="orchestration-panel__actions orchestration-panel__task-actions">
+          <button type="button" data-action="inspect" data-task-id="${id}" aria-label="Inspect ${role} (${id})">Inspect</button>
+          <button type="button" data-action="steer" data-task-id="${id}" aria-label="Steer ${role} (${id}) in the job thread">Steer</button>
+        </div>
+      </li>`;
+  }
+
   function renderPanel({ supported, job, expanded = false }) {
     if (supported === false) return '';
     if (supported !== true || typeof expanded !== 'boolean' ||
@@ -32,8 +104,8 @@
     }
 
     const taskIds = new Set();
-    const statusCounts = new Map();
-    const tasks = [];
+    const groups = new Map(TONES.map(([tone]) => [tone, []]));
+    const items = [];
     for (const task of job.tasks) {
       if (!task || !validId(task.taskId) || taskIds.has(task.taskId) ||
           !nonempty(task.role) || !nonempty(task.model) || !nonempty(task.status) ||
@@ -41,33 +113,65 @@
         throw new TypeError('Invalid orchestration panel task');
       }
       taskIds.add(task.taskId);
-      statusCounts.set(task.status, (statusCounts.get(task.status) || 0) + 1);
-      const id = escapeHtml(task.taskId);
-      const role = escapeHtml(task.role);
-      tasks.push(`<li class="orchestration-panel__task">
-        <div><strong>${role}</strong> · ${escapeHtml(task.model)} · ${escapeHtml(task.status)}</div>
-        <p>${escapeHtml(task.summary)}</p>
-        <div class="orchestration-panel__actions">
-          <button type="button" data-action="inspect" data-task-id="${id}" aria-label="Inspect ${role} (${id})">Inspect</button>
-          <button type="button" data-action="steer" data-task-id="${id}" aria-label="Steer ${role} (${id})">Steer</button>
-        </div>
-      </li>`);
+      const tone = toneOf(task.status);
+      groups.get(tone).push(task);
+      items.push(renderTask(task, tone));
     }
 
-    const progress = Array.from(statusCounts, ([status, count]) => `${count} ${escapeHtml(status)}`);
-    const taskCount = `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`;
-    return `<section class="orchestration-panel" aria-label="Orchestration">
-      <div class="orchestration-panel__progress" role="status">
-        <strong>${escapeHtml(job.status)}</strong>
-        <span>${[taskCount, ...progress].join(' · ')}</span>
+    const total = items.length;
+    const present = TONES.filter(([tone]) => groups.get(tone).length > 0);
+    const jobTone = jobToneOf(job);
+    const flags = [];
+    if (job.paused === true && toneOf(job.status) !== 'paused') {
+      flags.push('<span class="orchestration-panel__flag" data-tone="paused">Paused</span>');
+    }
+    if (job.terminal === true) {
+      flags.push('<span class="orchestration-panel__flag" data-tone="stopped">Ended</span>');
+    }
+
+    const headline = total
+      ? `${groups.get('done').length} of ${plural(total, 'task', 'tasks')} finished`
+      : 'No tasks reported yet';
+
+    let overview = '';
+    if (total) {
+      const cells = present.flatMap(([tone]) =>
+        groups.get(tone).map(() => `<span class="orchestration-panel__cell" data-tone="${tone}"></span>`));
+      const spoken = present.map(([tone, label]) => `${groups.get(tone).length} ${label}`).join(', ');
+      const legend = present.map(([tone, label]) => {
+        const count = groups.get(tone).length;
+        const raw = tone === 'unknown'
+          ? ` (${Array.from(new Set(groups.get(tone).map((task) => escapeHtml(task.status)))).join(', ')})`
+          : '';
+        return `<li data-tone="${tone}"><span class="orchestration-panel__swatch" aria-hidden="true"></span>${count} ${label}${raw}</li>`;
+      });
+      overview = `<div class="orchestration-panel__meter" role="img" aria-label="Task states: ${spoken}">${cells.join('')}</div>
+      <ul class="orchestration-panel__legend" aria-label="Task counts by state">${legend.join('')}</ul>`;
+    }
+
+    const stuck = [...groups.get('failed'), ...groups.get('blocked')];
+    const attention = stuck.length
+      ? `<p class="orchestration-panel__attention" data-tone="${groups.get('failed').length ? 'failed' : 'blocked'}"><strong>Needs attention:</strong> ${
+        stuck.map((task) => `${escapeHtml(task.role)} (${escapeHtml(task.status)})`).join(', ')}</p>`
+      : '';
+
+    return `<section class="orchestration-panel" aria-label="Auto job" data-tone="${jobTone}">
+      <div class="orchestration-panel__head">
+        <div class="orchestration-panel__progress" role="status">
+          <strong class="orchestration-panel__job-status" data-tone="${jobTone}">${escapeHtml(job.status)}</strong>
+          ${flags.join('')}
+          <span class="orchestration-panel__headline">${headline}</span>
+        </div>
+        <div class="orchestration-panel__actions orchestration-panel__job-actions">
+          <button type="button" data-action="pause" aria-label="Pause orchestration">Pause</button>
+          <button type="button" data-action="stop" data-tone="failed" aria-label="Stop orchestration">Stop</button>
+        </div>
       </div>
-      <div class="orchestration-panel__actions">
-        <button type="button" data-action="pause" aria-label="Pause orchestration">Pause</button>
-        <button type="button" data-action="stop" aria-label="Stop orchestration">Stop</button>
-      </div>
+      ${overview}
+      ${attention}
       <details${expanded ? ' open' : ''}>
-        <summary>Task details</summary>
-        ${tasks.length ? `<ul class="orchestration-panel__tasks">${tasks.join('')}</ul>` : '<p>No tasks yet.</p>'}
+        <summary>Task details <span class="orchestration-panel__summary-count">${plural(total, 'task', 'tasks')}</span></summary>
+        ${total ? `<ol class="orchestration-panel__tasks">${items.join('')}</ol>` : '<p class="orchestration-panel__empty">No tasks reported yet.</p>'}
       </details>
     </section>`;
   }
@@ -78,7 +182,13 @@
         typeof element.removeEventListener !== 'function') throw new TypeError('Invalid panel target');
     const { supported, expanded } = props;
     const source = supported === true ? props.job : null;
-    const job = source && { jobId: source.jobId, status: source.status, tasks: source.tasks };
+    const job = source && {
+      jobId: source.jobId,
+      status: source.status,
+      paused: source.paused === true,
+      terminal: source.terminal === true,
+      tasks: source.tasks,
+    };
     const markup = renderPanel({ supported, expanded, job });
     const jobId = job?.jobId;
 
@@ -110,5 +220,5 @@
     return cleanup;
   }
 
-  return { renderPanel, mountPanel };
+  return { renderPanel, mountPanel, toneOf };
 });

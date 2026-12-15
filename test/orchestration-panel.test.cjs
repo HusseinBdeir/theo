@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { mountPanel, renderPanel } = require('../js/orchestration-panel.js');
+const { mountPanel, renderPanel, toneOf } = require('../js/orchestration-panel.js');
 
 const props = Object.freeze({
   supported: true,
@@ -33,19 +33,92 @@ const props = Object.freeze({
   }),
 });
 
+function text(markup) {
+  return markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function task(taskId, status, extra = {}) {
+  return { taskId, role: `Role ${taskId}`, model: 'Synthetic Model', status, summary: `Summary ${taskId}`, ...extra };
+}
+
+function jobWith(tasks, extra = {}) {
+  return { ...props, job: { jobId: 'synthetic-job', status: 'Running', tasks, ...extra } };
+}
+
 test('renders deterministic escaped progress, actions and optional details', () => {
   const markup = renderPanel(props);
   assert.equal(renderPanel(JSON.parse(JSON.stringify(props))), markup);
-  assert.match(markup, /2 tasks · 1 working · 1 done/);
+  assert.match(text(markup), /Running 1 of 2 tasks finished/);
+  assert.match(text(markup), /1 finished 1 running/);
+  assert.match(markup, /aria-label="Task states: 1 finished, 1 running"/);
   assert.match(markup, /<details>/);
   assert.match(renderPanel({ ...props, expanded: true }), /<details open>/);
+  assert.match(text(markup), /Task details 2 tasks/);
   assert.match(markup, /data-task-id="t&quot;&amp;&lt;1&gt;"/);
   assert.match(markup, /Reviewer &lt;input autofocus&gt;/);
   assert.match(markup, /Synthetic &amp; &quot;Local&quot;/);
   assert.match(markup, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.doesNotMatch(markup, /<(input|img)\b/);
   assert.equal(renderPanel({ supported: false }), '');
-  assert.match(renderPanel({ ...props, job: { ...props.job, tasks: [] } }), /0 tasks/);
+  // One job status, then job controls before the task controls (focus order).
+  const order = Array.from(markup.matchAll(/data-action="(\w+)"/g), (m) => m[1]);
+  assert.deepEqual(order, ['pause', 'stop', 'inspect', 'steer', 'inspect', 'steer']);
+  // Each task keeps the host's exact status text next to its group colour.
+  assert.match(markup, /data-tone="active">[\s\S]*?orchestration-panel__state">working</);
+  assert.match(markup, /data-tone="done">[\s\S]*?orchestration-panel__state">done</);
+});
+
+test('groups only unambiguous statuses and keeps the rest visibly unrecognized', () => {
+  for (const [status, tone] of [
+    ['Completed', 'done'], ['in_progress', 'active'], ['In-Progress', 'active'], ['QUEUED', 'waiting'],
+    ['paused', 'paused'], ['rate-limited', 'blocked'], ['blocked (needs review)', 'blocked'],
+    ['failed: tests', 'failed'], ['cancelled', 'stopped'], ['triaging', 'unknown'], ['approved', 'unknown'],
+    ['idle', 'unknown'], ['   ', 'unknown'],
+  ]) {
+    assert.equal(toneOf(status), tone, status);
+  }
+  const markup = renderPanel(jobWith([
+    task('a', 'done'), task('b', 'triaging'), task('c', 'Triaging'), task('d', 'queued'), task('e', 'running'),
+  ]));
+  assert.match(text(markup), /1 of 5 tasks finished/);
+  assert.match(text(markup), /1 finished 1 running 1 waiting 2 unrecognized \(triaging, Triaging\)/);
+  // The strip has one cell per task, grouped in a fixed order, with no percentages.
+  const cells = Array.from(markup.matchAll(/orchestration-panel__cell" data-tone="(\w+)"/g), (m) => m[1]);
+  assert.deepEqual(cells, ['done', 'active', 'waiting', 'unknown', 'unknown']);
+  assert.doesNotMatch(markup, /%|percent|style=/i);
+});
+
+test('shows blocked, failed, paused and ended states honestly', () => {
+  const stuck = renderPanel(jobWith([
+    task('a', 'blocked'), task('b', 'failed: lint', { role: 'Checker <b>' }), task('c', 'done'),
+  ]));
+  assert.match(stuck, /orchestration-panel__attention" data-tone="failed"/);
+  assert.match(text(stuck), /Needs attention: Checker &lt;b&gt; \(failed: lint\), Role a \(blocked\)/);
+  assert.match(renderPanel(jobWith([task('a', 'blocked')])), /attention" data-tone="blocked"/);
+  assert.doesNotMatch(renderPanel(jobWith([task('a', 'running')])), /Needs attention/);
+
+  const paused = renderPanel(jobWith([task('a', 'running')], { status: 'Running', paused: true }));
+  assert.match(paused, /<section class="orchestration-panel" aria-label="Auto job" data-tone="paused">/);
+  assert.match(paused, /data-tone="paused">Paused</);
+  // A status that already says paused does not get a second Paused chip.
+  assert.doesNotMatch(renderPanel(jobWith([], { status: 'Paused', paused: true })), /__flag/);
+
+  const ended = renderPanel(jobWith([task('a', 'running')], { status: 'Running', terminal: true }));
+  assert.match(ended, /data-tone="stopped">Ended</);
+  assert.match(ended, /aria-label="Auto job" data-tone="unknown"/, 'An ended job still reading Running claims no tone');
+  assert.match(renderPanel(jobWith([], { status: 'Completed', terminal: true })), /aria-label="Auto job" data-tone="done"/);
+  assert.match(renderPanel(jobWith([], { status: 'Reconciling' })), /aria-label="Auto job" data-tone="unknown"/);
+  // Only a real boolean true sets a flag.
+  assert.doesNotMatch(renderPanel(jobWith([], { paused: 'true', terminal: 1 })), /__flag/);
+
+  const empty = renderPanel(jobWith([]));
+  assert.match(text(empty), /No tasks reported yet/);
+  assert.match(text(empty), /Task details 0 tasks/);
+  assert.doesNotMatch(empty, /__meter|__legend/);
+
+  const quiet = renderPanel(jobWith([task('a', 'running', { summary: '  ', threadId: 'thread-secret-1' })]));
+  assert.match(quiet, /data-empty>No summary reported yet\./);
+  assert.doesNotMatch(quiet, /thread-secret-1/, 'Thread IDs stay in the inspect card');
 });
 
 test('rejects malformed props and ambiguous task IDs', () => {
@@ -93,6 +166,22 @@ test('owns one delegated listener, ignores foreign clicks and cleans up idempote
   mountPanel(element, { supported: false }, () => assert.fail('Unsupported panel emitted an action'));
   assert.equal(element.firstElementChild, null);
   assert.equal(listeners.size, 0);
+});
+
+test('mount forwards only boolean job flags and drops other job fields', () => {
+  let markup = '';
+  const element = {
+    set innerHTML(value) { markup = value; this.firstElementChild = value ? {} : null; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const job = { ...props.job, paused: true, terminal: false, threadId: 'thread-job-secret', extra: 'ignored' };
+  mountPanel(element, { supported: true, job }, () => {});
+  assert.equal(markup, renderPanel({ supported: true, job: { ...props.job, paused: true, terminal: false } }));
+  assert.match(markup, /data-tone="paused">Paused</);
+  assert.doesNotMatch(markup, /thread-job-secret|ignored/);
+  mountPanel(element, { supported: true, job: { ...props.job, paused: 'yes' } }, () => {});
+  assert.doesNotMatch(markup, /__flag/);
 });
 
 const chrome = process.env.THEO_PANEL_CHROME;
@@ -170,6 +259,19 @@ test('offline Chrome renders and exercises synthetic panels at 390 and 1280 CSS 
         for (const button of target.querySelectorAll('button')) {
           check(button.getBoundingClientRect().height >= 44, 'Action target is too short');
         }
+        const meter = target.querySelector('.orchestration-panel__meter');
+        check(meter.getBoundingClientRect().height >= 6 && meter.children.length === props.job.tasks.length, 'State strip missing');
+        for (const cell of meter.children) check(cell.getBoundingClientRect().width > 0, 'Empty state cell');
+        const firstTask = target.querySelector('.orchestration-panel__task');
+        const main = firstTask.querySelector('.orchestration-panel__task-main').getBoundingClientRect();
+        const taskActions = firstTask.querySelector('.orchestration-panel__task-actions').getBoundingClientRect();
+        if (width === 1280) check(taskActions.left >= main.right - 1 && taskActions.top < main.bottom, 'Desktop task controls not beside the task');
+        else check(taskActions.top >= main.bottom - 1, 'Phone task controls not below the task');
+        const jobButtons = target.querySelectorAll('.orchestration-panel__job-actions button');
+        if (width === 390) {
+          const total = Array.from(jobButtons).reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+          check(total > section.clientWidth * 0.8, 'Phone job controls do not span the panel');
+        }
         cleanup();
         buttons[0].click();
         check(actions.length === 4, 'Cleanup left listener active');
@@ -190,17 +292,20 @@ test('offline Chrome renders and exercises synthetic panels at 390 and 1280 CSS 
     exercise().catch(error => { result.textContent = 'FAIL ' + error.message; });
     </script>`;
 
-  // Use a data URL and ephemeral profile so no fixture page or personal profile is loaded.
+  // Use an ephemeral profile and a page file inside it (a data URL outgrew the
+  // Windows command-line limit) so no personal profile or repo page is loaded.
   const tempRoot = fs.realpathSync(os.tmpdir());
   const profile = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'theo-panel-')));
   assert.equal(path.dirname(profile), tempRoot);
   try {
+    const pageFile = path.join(profile, 'panel-fixture.html');
+    fs.writeFileSync(pageFile, page, 'utf8');
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--disable-background-networking', '--disable-sync',
       '--disable-component-update', '--no-first-run', '--no-default-browser-check',
       '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=127.0.0.1:0',
       `--user-data-dir=${profile}`, '--virtual-time-budget=5000', '--dump-dom',
-      'data:text/html;base64,' + Buffer.from(page).toString('base64'),
+      require('node:url').pathToFileURL(pageFile).href,
     ], { encoding: 'utf8', timeout: 25000, windowsHide: true });
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);

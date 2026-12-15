@@ -4186,8 +4186,13 @@
 
 
   // Navigation switching
-  function switchTab(tabName) {
-    if (tabName !== 'analytics') document.getElementById('theo-auto')?.removeAttribute('open');
+  const ORCHESTRATION_HISTORY_ENTRY = 'theo-auto';
+
+  function switchTab(tabName, { composerOrchestration = false } = {}) {
+    const autoSection = $('theo-auto');
+    const backToChat = $('btn-auto-back-to-chat');
+    if (tabName !== 'analytics') autoSection?.removeAttribute('open');
+    if (backToChat && (!composerOrchestration || tabName !== 'analytics')) backToChat.hidden = true;
     if (tabName === 'discipline') {
       window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
       return;
@@ -4202,10 +4207,12 @@
       S.setSessionSelectMode(false, { skipRender: true });
     }
     const prevTab = prefs.activeTab;
+    const showOrchestration = target === 'analytics' && composerOrchestration && autoSection;
+    if (showOrchestration && prevTab === 'chat') S.prepareComposerForOrchestration();
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (prevTab && prevTab !== target) {
-      pushUiHistoryState('');
+      pushUiHistoryState(showOrchestration ? ORCHESTRATION_HISTORY_ENTRY : '');
     }
 
     $('view-container')?.classList.toggle('chat-active', target === 'chat');
@@ -4291,7 +4298,31 @@
     S.renderIdeSidebar();
     S.syncSessionSelectUi?.();
     updateAppBadgeCount(false);
+
+    if (showOrchestration) {
+      autoSection.open = true;
+      if (backToChat) backToChat.hidden = false;
+      $('theo-auto-summary')?.focus({ preventScroll: true });
+      (backToChat || autoSection).scrollIntoView({ block: 'start', behavior: 'instant' });
+    } else if (target === 'chat' && composerOrchestration) {
+      $('btn-composer-orchestrate')?.focus({ preventScroll: true });
+    }
   }
+
+  function bindComposerOrchestrationNavigation() {
+    $('btn-composer-orchestrate')?.addEventListener('click', () => {
+      if (isPinLocked() || prefs.activeTab !== 'chat') return;
+      // Some deep links open chat without recording its tab in history.
+      if (history.state?.theoTab !== 'chat' || history.state?.overlay) pushUiHistoryState();
+      switchTab('analytics', { composerOrchestration: true });
+    });
+    $('btn-auto-back-to-chat')?.addEventListener('click', () => {
+      if (isPinLocked() || prefs.activeTab !== 'analytics') return;
+      if (history.state?.overlay === ORCHESTRATION_HISTORY_ENTRY) history.back();
+      else switchTab('chat', { composerOrchestration: true });
+    });
+  }
+
   function openChatSession(id, provider) {
     clearPinnedNav();
     S.ensureEditorTabOpen(id);
@@ -4506,6 +4537,8 @@
 
   // Event Wiring
   function bindEvents() {
+    bindComposerOrchestrationNavigation();
+
     document.addEventListener('change', (e) => {
       if (isPinLocked() && !e.target?.closest?.('#pin-overlay')) return;
       const nfEl = e.target.closest('[data-nf]');
@@ -8042,23 +8075,27 @@
         ctxPop.hidden = true;
         return;
       }
-      if (window.innerWidth <= 1024 && prefs.inspectorOpen) {
+      const targetTab = ev.state?.theoTab || (window.innerWidth >= 1025 ? 'chat' : 'pulse');
+      const showOrchestration = targetTab === 'analytics' && ev.state?.overlay === ORCHESTRATION_HISTORY_ENTRY;
+      const returnToComposer = targetTab === 'chat' && prefs.activeTab === 'analytics' &&
+        $('btn-auto-back-to-chat')?.hidden === false;
+      const composerOrchestration = showOrchestration || returnToComposer;
+      if (!composerOrchestration && window.innerWidth <= 1024 && prefs.inspectorOpen) {
         S.setInspectorOpen(false);
         return;
       }
-      if (window.innerWidth <= 900 && prefs.splitWatchOpen) {
+      if (!composerOrchestration && window.innerWidth <= 900 && prefs.splitWatchOpen) {
         prefs.splitWatchOpen = false;
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderSplitWatchPane();
         return;
       }
-      const targetTab = ev.state?.theoTab || (window.innerWidth >= 1025 ? 'chat' : 'pulse');
-      if (targetTab && targetTab !== prefs.activeTab) {
+      if (targetTab !== prefs.activeTab || showOrchestration) {
         // The phone's Back is the owner leaving the chat (no press in the page): js/sidebar.js syncLeftSessionRead.
         S.noteOwnerNavigation?.();
         suppressHistoryPush = true;
         try {
-          switchTab(targetTab);
+          switchTab(targetTab, { composerOrchestration });
         } finally {
           suppressHistoryPush = false;
         }

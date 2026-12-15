@@ -2929,6 +2929,16 @@
     });
     // Focus moving between the box's own controls settles before the next frame reads it
     box.addEventListener('focusout', () => scheduleComposerKeyboardSync());
+    const orchestrate = S.$('btn-composer-orchestrate');
+    if (orchestrate) {
+      const keepEntryInPlace = (ev) => {
+        // A tap may move focus before click. Keep the keyboard layout until navigation begins.
+        if (document.documentElement.classList.contains('composer-kb-open') &&
+          document.activeElement === S.$('composer-input')) ev.preventDefault();
+      };
+      orchestrate.addEventListener('pointerdown', keepEntryInPlace);
+      orchestrate.addEventListener('mousedown', keepEntryInPlace);
+    }
     const more = S.$('btn-composer-kb-more');
     if (more) {
       // A press on the chevron never takes focus from the text, so the keyboard stays up
@@ -2940,6 +2950,18 @@
         toggleComposerKeyboardExtras();
       });
       syncComposerKeyboardMoreBtn();
+    }
+  }
+
+  function prepareComposerForOrchestration() {
+    flushComposerDraftSave();
+    closeSlashPopover();
+    S.$('composer-input')?.blur();
+    followComposerKeyboardViewport(false);
+    dropComposerKeyboard();
+    for (const id of ['ctx-popover', 'bg-tasks-popover']) {
+      const popover = S.$(id);
+      if (popover) popover.hidden = true;
     }
   }
 
@@ -19371,6 +19393,7 @@
     isThreadVisibleInChat,
     getChatStreamContainersForThread,
     getSplitPaneThreadId,
+    prepareComposerForOrchestration,
     openSessionToSide,
     focusSplitPane,
     focusSplitPaneForThread,

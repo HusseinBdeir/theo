@@ -765,6 +765,12 @@
                 <div class="composer-recommend-card" id="composer-recommend-card" role="region" aria-label="Account and model recommendation" hidden></div>
                 <div class="composer-mismatch-strip" id="composer-mismatch-strip" role="region" aria-label="Recommended model switch" hidden></div>
                 <div class="composer-suggest-strip" id="composer-suggest-strip" role="region" aria-label="Suggested follow-up prompts" hidden></div>
+                <div class="composer-orchestration-actions">
+                  <button type="button" class="composer-orchestrate-btn" id="btn-composer-orchestrate" aria-controls="theo-auto">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="1.5" width="4" height="4" rx="1"/><path d="M8 5.5v3m-4.5 2v-2h9v2"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/></svg>
+                    <span>Orchestrate</span>
+                  </button>
+                </div>
                 <div class="composer-box" id="composer-box">
                   <!-- Interactive / & @ Autocomplete Popover -->
                   <div class="composer-slash-popover" id="composer-slash-popover" role="listbox" aria-label="Autocomplete suggestions" hidden></div>
@@ -981,9 +987,13 @@
             </div>
           </div>
 
+          <button type="button" class="auto-back-to-chat-btn" id="btn-auto-back-to-chat" aria-controls="view-chat" hidden>
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5 2.5 8 7 12.5M2.5 8h11"/></svg>
+            <span>Back to chat</span>
+          </button>
           <details class="section-block theo-auto-fleet-picker" id="theo-auto">
-            <summary class="settings-appearance-title">Auto &middot; New job with optional review</summary>
-            <p class="settings-appearance-sub">Choose a connected computer to start or check a task. Manual remains the default.</p>
+            <summary class="settings-appearance-title" id="theo-auto-summary">Orchestration</summary>
+            <p class="settings-appearance-sub">Choose a computer to start a job or check its progress.</p>
             <label>Computer <select id="auto-host"></select></label>
             <div id="auto-controls"></div>
           </details>

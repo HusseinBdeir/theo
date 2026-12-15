@@ -3324,6 +3324,103 @@ html[data-theme="dark"] .tools-details {
   display: none !important;
 }
 
+#view-chat .composer-orchestration-actions {
+  display: flex;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.composer-orchestrate-btn,
+.auto-back-to-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.composer-orchestrate-btn {
+  background: color-mix(in srgb, var(--brass) 13%, var(--bg-ink));
+  border-color: var(--brass-line);
+}
+
+.composer-orchestrate-btn .ui-icon,
+.auto-back-to-chat-btn .ui-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.composer-orchestrate-btn:hover,
+.auto-back-to-chat-btn:hover {
+  background: var(--brass-glow);
+  border-color: var(--brass);
+}
+
+.composer-orchestrate-btn:focus-visible,
+.auto-back-to-chat-btn:focus-visible,
+#theo-auto-summary:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.auto-back-to-chat-btn {
+  margin-block-end: 8px;
+  scroll-margin-block-start: 8px;
+}
+
+/* The composer opens a focused job view. Settings still shows its full contents. */
+#view-analytics:has(> #btn-auto-back-to-chat:not([hidden])) > :not(#theo-auto, #btn-auto-back-to-chat) {
+  display: none !important;
+}
+
+#view-analytics:has(> #btn-auto-back-to-chat:not([hidden])) > #theo-auto {
+  width: min(100%, 840px);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+#btn-auto-back-to-chat:not([hidden]) {
+  margin-inline-start: max(0px, calc(50% - 420px));
+  margin-block: 8px;
+}
+
+#btn-auto-back-to-chat:not([hidden]) + #theo-auto > summary {
+  font-size: 21px;
+  letter-spacing: -.02em;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+#theo-auto > label {
+  display: grid;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+#theo-auto > label select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.auto-back-to-chat-btn[hidden] {
+  display: none;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .composer-orchestrate-btn,
+  .auto-back-to-chat-btn {
+    min-height: 44px;
+  }
+}
+
 .composer-quick-chips {
   display: none !important;
 }
@@ -3546,8 +3643,8 @@ html[data-theme="dark"] .tools-details {
   display: none;
 }
 
-/* A session THEO lists read-only (Codex since Codex Phase 4): its history shows, its message box gives way to a note. */
-.chat-composer.is-read-only > :not(.composer-readonly-note) {
+/* Read-only sessions keep navigation available while a note replaces the message box. */
+.chat-composer.is-read-only > :not(.composer-readonly-note, .composer-orchestration-actions) {
   display: none !important;
 }
 
@@ -23363,6 +23460,7 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
    every strip above it follow the column so their edges line up with the text. Wide tables and code scroll inside. */
 #view-chat .chat-stream > *,
 #view-chat .composer-box,
+#view-chat .composer-orchestration-actions,
 #view-chat .vs-checkpoint-divider,
 #view-chat .q-dock-card,
 #view-chat .chat-live-bgtasks,
