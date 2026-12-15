@@ -49,6 +49,7 @@ const EXPECTED_JS_ORDER = [
   'views.js',
   'orchestration-panel.js',
   'orchestration-controls.js',
+  'orchestration-outcome.js',
   'orchestration-fleet.js',
   'app.js',
 ];

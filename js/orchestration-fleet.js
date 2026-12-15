@@ -778,12 +778,15 @@
       const list = outcome.steps.map(step => {
         const after = (step.dependsOn || []).map(id => numbers.get(id)).join(', ');
         const paths = (step.paths || []).join(', ');
-        const detail = [after && 'After ' + after, paths].filter(Boolean).join(' · ');
-        return '<li>' + escapeHtml(step.title) + (detail ? ' <small>' + escapeHtml(detail) + '</small>' : '') + '</li>';
+        const worker = {interface:'Interface worker',logic:'Logic worker',lead:'Lead worker',
+          review:'Independent reviewer',visual:'Visual reviewer'}[step.id] || 'Worker';
+        const detail = after ? 'After ' + after : paths;
+        return '<li><strong>' + worker + '</strong> · ' + escapeHtml(step.title) +
+          (detail ? ' <small>' + escapeHtml(detail) + '</small>' : '') + '</li>';
       }).join('');
       if (steps.innerHTML !== list) steps.innerHTML = list;
-      const notes = [outcome.parallel && 'Interface and logic can run together.',
-        args.review && outcome.repairLimit && 'Up to ' + outcome.repairLimit + (outcome.repairLimit === 1 ? ' repair round.' : ' repair rounds.'),
+      const notes = [outcome.parallel && 'The first two workers run side by side when capacity allows.',
+        args.review && outcome.repairLimit && 'The lead can fix findings and request another review up to twice.',
         'Edit the request above to change scope.'];
       planSection.querySelector('[data-plan-note]').textContent = notes.filter(Boolean).join(' ');
       return '';
@@ -817,7 +820,7 @@
       resolvedCwd = selectedCwd;
       const planError = previewPlan(choice);
       if (options.draft && cwdSelect.options?.length) {
-        const text = creating && choice ? 'Automatic - New private project' : choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
+        const text = creating && choice ? 'New project' : choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
         if (cwdSelect.options[0].text !== text) cwdSelect.options[0].text = text;
       }
       if (creating) {
@@ -1258,13 +1261,13 @@
       renderInspect();
     }
 
-    function handleSteer({ jobId }) {
+    function handleSteer({ jobId, taskId }) {
       if (disposed || actionPending || offlineLocked || !currentJob || currentJob.jobId !== jobId) return;
-      if (!nonempty(currentJob.threadId)) {
+      const threadId = currentJob.tasks?.find(t=>t.taskId===taskId && t.status==='waiting')?.threadId || currentJob.threadId;
+      if (!nonempty(threadId)) {
         if (controlsMessage) controlsMessage.textContent = 'Job thread is not ready yet.';
         return;
       }
-      const threadId = currentJob.threadId;
       try {
         const maybePromise = openThread(threadId);
         if (maybePromise && typeof maybePromise.then === 'function') {

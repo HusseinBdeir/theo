@@ -832,7 +832,7 @@
   border-radius: var(--r-md);
   background: var(--bg-plate);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-lg);
 }
 
 .theo-auto-fleet__plan ol {
@@ -841,7 +841,7 @@
 }
 
 .theo-auto-fleet__plan li + li {
-  margin-block-start: 4px;
+  margin-block-start: 8px;
 }
 
 .theo-auto-fleet__plan li::marker {
@@ -852,6 +852,13 @@
 .theo-auto-fleet__plan small,
 .theo-auto-fleet__plan p {
   margin: 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-md);
   color: var(--text-secondary);
+}
+
+.theo-auto-fleet__plan small {
+  display: block;
+}
+.theo-auto-fleet .theo-auto-settings summary span {
+  font-size: var(--fs-md);
 }
