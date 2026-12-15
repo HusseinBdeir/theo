@@ -2805,7 +2805,12 @@ html[data-theme="dark"] .md-chip-ico.json { color: var(--amber); }
   color: var(--text-muted);
   font-family: var(--font-ui);
   font-size: var(--fs-xs);
-  cursor: zoom-in;
+}
+
+/* Center the hotspot between the arrows that open a full-screen preview. */
+.md-inline-img-btn,
+.composer-attach-view {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%23111827' fill-opacity='.9' stroke='white' stroke-opacity='.65'/%3E%3Cpath d='M15 8h5v5m0-5-4.5 4.5M13 20H8v-5m0 5 4.5-4.5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 14 14, pointer;
 }
 
 .md-inline-img-btn[hidden] {
@@ -2861,7 +2866,12 @@ html[data-theme="dark"] .md-chip-ico.json { color: var(--amber); }
   gap: 10px;
   padding: 20px;
   background: color-mix(in srgb, var(--bg-obsidian) 78%, transparent);
-  cursor: zoom-out;
+  cursor: pointer;
+}
+
+.md-img-lightbox-head,
+.md-img-lightbox-img {
+  cursor: default;
 }
 
 .md-img-lightbox-head {
@@ -3552,7 +3562,6 @@ html[data-theme="dark"] .tools-details {
   font-family: var(--font-ui);
   font-size: inherit;
   font-weight: inherit;
-  cursor: zoom-in;
 }
 
 .composer-attach-view:hover .composer-attach-name {
