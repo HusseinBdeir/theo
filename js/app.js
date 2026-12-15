@@ -246,6 +246,10 @@
   const uiIcon = (paths, cls = 'ui-icon') =>
     `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const UI_ICONS = {
+    workbench: uiIcon('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M2 6h12"/>'),
+    back: uiIcon('<path d="M7 3.5 2.5 8 7 12.5M3 8h10"/>'),
+    folder: uiIcon('<path d="M1.5 4a1 1 0 0 1 1-1H6l2 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1Z"/>'),
+    pin: uiIcon('<path d="M9 2l5 5-1.5.5-3 3-.5 3L2.5 7l3-.5 3-3zM6 10l-4 4"/>'),
     more: uiIcon('<circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/>'),
     swap: uiIcon('<path d="M2.5 5.5h10.5M10 3l3 2.5-3 2.5M13.5 10.5H3M6 8l-3 2.5L6 13"/>'),
     stop: uiIcon('<rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" stroke="none"/>'),
@@ -8370,7 +8374,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.99.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.100.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

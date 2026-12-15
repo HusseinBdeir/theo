@@ -301,6 +301,18 @@ module.exports = {
         fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'compact-phone-session-sheet.png'), Buffer.from(shotSheet.data, 'base64'));
       }
 
+      const organizeProbe = await evalJs(`(() => {
+        const menu = document.getElementById('ide-context-menu');
+        const visible = (sel) => Boolean(menu.querySelector(sel)?.getClientRects().length);
+        const pin = '[data-sess-act="pin"]';
+        const initial = visible(pin);
+        menu.querySelector('[data-menu-page="organize"]').click();
+        const inside = visible(pin) && visible('[data-sess-act="group"]') && !visible('[data-sess-act="stop"]');
+        menu.querySelector('#session-organize [data-menu-page="main"]').click();
+        return [initial, inside, visible('[data-sess-act="stop"]') && !visible(pin)];
+      })()`);
+      assert.deepStrictEqual(organizeProbe, [false, true, true], '#128 Organize and Back switch actions in place');
+
       // Tapping backdrop dismisses sheet without opening the session underneath.
       await evalJs(`(() => { document.getElementById('ide-context-sheet-backdrop')?.click(); return true; })()`);
       await sleep(100);

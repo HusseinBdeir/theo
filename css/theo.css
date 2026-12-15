@@ -12407,6 +12407,39 @@ html[data-theme="light"] .q-dock-btn.primary {
   color: var(--crimson);
 }
 
+.session-menu:not(.is-phone-sheet) {
+  width: min(19em, calc(100vw - 16px));
+}
+
+.session-menu > div {
+  flex-shrink: 0;
+}
+
+.session-actions + .session-actions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.session-actions .ctx-menu-item:focus-visible {
+  background: var(--bg-elevated);
+  outline-offset: -2px;
+}
+
+.session-actions [data-menu-page="main"] {
+  font-weight: 600;
+}
+
+.session-actions [data-menu-page]:not([data-menu-page="main"])::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
 /* The composer's Codex pill menu: each level with what it means under it. */
 .ctx-access-head {
   padding: 4px 9px 6px;

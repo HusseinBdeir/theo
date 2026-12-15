@@ -2606,7 +2606,9 @@
 
   function resetIdeContextMenuSurface(menuEl = S.$('ide-context-menu')) {
     if (menuEl) {
-      menuEl.classList.remove('is-phone-sheet');
+      menuEl.classList.remove('is-phone-sheet', 'session-menu');
+      menuEl.onclick = null;
+      menuEl.onkeydown = null;
       menuEl.setAttribute('role', 'menu');
       menuEl.removeAttribute('aria-modal');
       menuEl.removeAttribute('aria-label');
@@ -3517,9 +3519,7 @@
       r.group && (S.appState?.groups || []).some((g) => g && g.id === r.group)
     );
     const effParentId = getEffectiveParentId(r);
-    const effParentRow = effParentId ? (S.appState?.rows || []).find((x) => x && x.id === effParentId) : null;
     const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
-    // "Reveal in VS Code" is offered only when connected and that host reports VS Code open and online.
     let sheetHeadHtml = '';
     if (isPhoneSheet) {
       const devEntry = summary?.devEntry || (r.deviceId ? S.fleetDevicesMap.get(r.deviceId) : null);
@@ -3557,110 +3557,126 @@
         </div>
       `;
     }
-    const hint = (txt) => (isPhoneSheet ? '' : `<span class="meta-timestamp">${txt}</span>`);
+    const id = S.esc(r.id);
+    const pinned = S.isRowPinned(r);
+    const role = isPhoneSheet ? '' : 'role="menuitem"';
+    const item = (attrs, label, icon, shortcut = '', danger = false) => `
+      <button type="button" class="ctx-menu-item${danger ? ' danger' : ''}" ${role} ${attrs}>
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS[icon]}</span><span>${label}</span></span>
+        ${shortcut && !isPhoneSheet ? `<span class="meta-timestamp">${shortcut}</span>` : ''}
+      </button>`;
+    const command = (act, label, icon, shortcut) =>
+      item(`data-ctx-menu-act="${act}" data-id="${id}" data-prov="${provKey}"`, label, icon, shortcut);
+    const action = (act, label, icon, val, danger = false) =>
+      item(`data-sess-act="${act}" data-id="${id}"${val == null ? '' : ` data-val="${val}"`}`, label, icon, '', danger);
+    const next = (page, label, icon) => item(`data-menu-page="${page}" aria-controls="session-${page}"`, label, icon);
+    const back = (label) => item(`data-menu-page="main" aria-label="Back to session actions from ${label}"`, label, 'back');
+    const section = (...items) => items.some(Boolean) ? `<div class="session-actions">${items.filter(Boolean).join('')}</div>` : '';
+    const stopLabel = isRunning ? 'Stop Running Session' : isLimitPausedRow(r) ? 'Stop Automatic Resume' : '';
     menuEl.innerHTML = `
       ${sheetHeadHtml}
-      <button type="button" class="ctx-menu-item" data-ctx-menu-act="open" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span>Open in Workbench</span>${hint('↵')}
-      </button>
-      ${
-        isPhoneSheet
-          ? ''
-          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="open-to-side" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.splitCols}</span><span>Open to the Side</span></span><span class="meta-timestamp">Alt+Click</span>
-      </button>`
-      }
-      ${
-        !r.archived
-          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="new-linked" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.branchPlus}</span><span>New Linked Session</span></span><span class="meta-timestamp">Alt+L</span>
-      </button>`
-          : ''
-      }
-      ${
-        isSessionOpenTab(r)
-          ? `<button type="button" class="ctx-menu-item" data-ctx-menu-act="close-tab" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.close}</span><span>Close Tab</span></span>
-      </button>`
-          : ''
-      }
-      ${
-        isPhoneSheet
-          ? ''
-          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Session</span></span><span class="meta-timestamp">F2</span>
-      </button>`
-      }
-      <button type="button" class="ctx-menu-item" data-ctx-menu-act="inspect-outline" data-id="${S.esc(r.id)}" data-prov="${provKey}">
-        <span>Inspect Outline &amp; Files</span>${hint(`${S.MOD_KEY}I`)}
-      </button>
-      ${
-        isPhoneSheet
-          ? ''
-          : `<button type="button" class="ctx-menu-item" data-ctx-menu-act="pin-bg" data-id="${S.esc(r.id)}">
-        <span>${isPinnedBg ? 'Unpin Side Agents' : 'Pin Side Agents in Sidebar'}</span>
-      </button>`
-      }
-      <button type="button" class="ctx-menu-item" data-sess-act="pin" data-id="${S.esc(r.id)}" data-val="${S.isRowPinned(r) ? 'false' : 'true'}">
-        <span>${S.isRowPinned(r) ? 'Unpin Chat' : 'Pin Chat'}</span>
-      </button>
-      <button type="button" class="ctx-menu-item" data-sess-act="group" data-id="${S.esc(r.id)}">
-        <span>Move to Group…</span>
-      </button>
-      ${
-        hasCustomGroup && !r.archived
-          ? `<button type="button" class="ctx-menu-item" data-sess-act="group-remove" data-id="${S.esc(r.id)}"><span>Remove from Group</span></button>`
-          : ''
-      }
-      ${
-        !r.archived
-          ? `<button type="button" class="ctx-menu-item" data-sess-act="link-parent" data-id="${S.esc(r.id)}"><span>${effParentId ? 'Change Parent Plan…' : 'Link under Plan…'}</span></button>`
-          : ''
-      }
-      ${
-        !r.archived && effParentId
-          ? `<button type="button" class="ctx-menu-item" data-sess-act="unlink-parent" data-id="${S.esc(r.id)}"><span>Unlink from ${S.esc((effParentRow?.title || 'Plan').slice(0, 28))}</span></button>`
-          : ''
-      }
-      <button type="button" class="ctx-menu-item" data-sess-act="unread" data-id="${S.esc(r.id)}" data-val="${r.unread ? 'false' : 'true'}">
-        <span>${r.unread ? 'Mark as Read' : 'Mark as Unread'}</span>
-      </button>
-      ${
-        isRunning
-          ? `<button type="button" class="ctx-menu-item danger" data-sess-act="stop" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.stop}</span><span>Stop Running Session</span></span></button>`
-          : isLimitPausedRow(r)
-            ? `<button type="button" class="ctx-menu-item danger" data-sess-act="stop" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.stop}</span><span>Stop Automatic Resume</span></span></button>`
-            : ''
-      }
-      ${
-        !r.archived && linkedKids.length > 0
-          ? `<button type="button" class="ctx-menu-item danger" data-sess-act="archive-family" data-id="${S.esc(r.id)}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.archive}</span><span>Archive Plan &amp; ${linkedKids.length} Linked</span></span></button>`
-          : ''
-      }
-      <button type="button" class="ctx-menu-item${r.archived ? '' : ' danger'}" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${r.archived ? 'false' : 'true'}">
-        <span class="ctx-menu-label"><span class="ctx-menu-ico">${r.archived ? S.UI_ICONS.restore : S.UI_ICONS.archive}</span><span>${r.archived ? 'Restore Session' : 'Archive Session'}</span></span>
-      </button>
+      <div id="session-main">
+        ${section(
+          getShownChatSessionId() !== r.id && command('open', 'Open in Workbench', 'workbench', '↵'),
+          !isPhoneSheet && command('open-to-side', 'Open to the Side', 'splitCols', 'Alt+Click'),
+          isSessionOpenTab(r) && command('close-tab', 'Close Tab', 'close')
+        )}
+        ${section(
+          !r.archived && command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L'),
+          command('inspect-outline', 'Outline &amp; Files', 'search', `${S.MOD_KEY}I`),
+          !isPhoneSheet && command('rename', 'Rename', 'pencil', 'F2'),
+          next('organize', 'Organize', 'folder')
+        )}
+        ${section(
+          stopLabel && action('stop', stopLabel, 'stop', null, true),
+          r.archived ? action('archive', 'Restore Session', 'restore', false)
+            : linkedKids.length ? next('archive', 'Archive', 'archive')
+            : action('archive', 'Archive Session', 'archive', true)
+        )}
+      </div>
+      <div id="session-organize" hidden>
+        ${section(back('Organize'))}
+        ${section(
+          action('pin', pinned ? 'Unpin Chat' : 'Pin Chat', 'pin', !pinned),
+          !isPhoneSheet && command('pin-bg', isPinnedBg ? 'Unpin Side Agents' : 'Pin Side Agents in Sidebar', 'subagent'),
+          action('unread', r.unread ? 'Mark as Read' : 'Mark as Unread', 'inbox', !r.unread)
+        )}
+        ${section(
+          action('group', 'Move to Group…', 'folder'),
+          hasCustomGroup && !r.archived && action('group-remove', 'Remove from Group', 'close'),
+          !r.archived && action('link-parent', effParentId ? 'Change or Unlink Plan…' : 'Link under Plan…', 'route')
+        )}
+      </div>
+      ${linkedKids.length ? `<div id="session-archive" hidden>
+        ${section(back('Archive'))}
+        ${section(
+          action('archive', 'This Plan Only', 'archive', true),
+          action('archive-family', `Plan &amp; ${linkedKids.length} Linked Session${linkedKids.length === 1 ? '' : 's'}`, 'subagent', null, true)
+        )}
+      </div>` : ''}
     `;
     resetIdeContextMenuSurface(menuEl);
+    menuEl.classList.add('session-menu');
+    menuEl.setAttribute('aria-label', 'Session actions');
+    const previousFocus = document.activeElement;
+    let page = menuEl.querySelector('#session-main');
+    const position = (anchorY) => {
+      if (isPhoneSheet) return;
+      const rect = menuEl.getBoundingClientRect();
+      menuEl.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8))}px`;
+      menuEl.style.top = `${Math.max(8, Math.min(anchorY, window.innerHeight - rect.height - 8))}px`;
+    };
+    const showPage = (name) => {
+      const from = page.id.slice('session-'.length);
+      const anchorY = menuEl.getBoundingClientRect().top;
+      page.hidden = true;
+      page = menuEl.querySelector(`#session-${name}`);
+      page.hidden = false;
+      menuEl.scrollTop = 0;
+      position(anchorY);
+      const focus = name === 'main' ? page.querySelector(`[data-menu-page="${from}"]`) : page.querySelector('button');
+      focus.focus({ preventScroll: true });
+    };
+    menuEl.onclick = (e) => {
+      const nav = e.target.closest('[data-menu-page]');
+      if (!nav) return;
+      e.stopPropagation();
+      showPage(nav.dataset.menuPage);
+    };
+    menuEl.onkeydown = (e) => {
+      const buttons = [...page.querySelectorAll('button')];
+      const index = buttons.indexOf(e.target);
+      const dest = e.target.dataset.menuPage;
+      if (e.key === 'Tab') {
+        const controls = [...menuEl.querySelectorAll('.ctx-sheet-close'), ...buttons];
+        const step = e.shiftKey ? -1 : 1;
+        controls[(controls.indexOf(e.target) + step + controls.length) % controls.length].focus();
+      } else if (e.key === 'ArrowRight' && dest && dest !== 'main') showPage(dest);
+      else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && page.id !== 'session-main') showPage('main');
+      else if (e.key === 'Escape') {
+        closeIdeContextMenu();
+        previousFocus?.focus?.({ preventScroll: true });
+      } else if (e.key === 'ArrowDown') buttons[(index + 1) % buttons.length].focus();
+      else if (e.key === 'ArrowUp') buttons[index <= 0 ? buttons.length - 1 : index - 1].focus();
+      else if (e.key === 'Home') buttons[0].focus();
+      else if (e.key === 'End') buttons[buttons.length - 1].focus();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     if (isPhoneSheet) {
       menuEl.classList.add('is-phone-sheet');
       menuEl.setAttribute('role', 'dialog');
       menuEl.setAttribute('aria-modal', 'true');
-      menuEl.setAttribute('aria-label', 'Session actions');
       const backdrop = S.$('ide-context-sheet-backdrop');
       if (backdrop) backdrop.hidden = false;
       menuEl.hidden = false;
       menuEl.scrollTop = 0;
     } else {
       menuEl.hidden = false;
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const rect = menuEl.getBoundingClientRect();
-      const left = Math.max(8, Math.min(clientX, vw - (rect.width || 210) - 8));
-      const top = Math.max(8, Math.min(clientY, vh - (rect.height || 240) - 8));
-      menuEl.style.left = `${left}px`;
-      menuEl.style.top = `${top}px`;
+      position(clientY);
     }
+    page.querySelector('button').focus({ preventScroll: true });
   }
 
   function openBulkGroupSheet(sessionIds, anchorEl = null) {
