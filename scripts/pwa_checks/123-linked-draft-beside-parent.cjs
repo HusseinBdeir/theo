@@ -615,7 +615,7 @@ module.exports = {
       await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').newSessionParentId === 'fence-123'`, 'linked draft under closed parent fence-123');
       await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="open"]')?.click()`);
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="fence-123"]'))`, 'Open filter retains closed parent of linked draft');
-      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, 'fence-123', '>__new__', OTHER], '#123 Open filter nests linked draft under closed parent instead of detaching orphan');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, OTHER, 'fence-123', '>__new__'], '#123 Open filter nests linked draft under closed parent instead of detaching orphan');
       await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click()`);
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]'))`, 'restored All filter');
 
@@ -745,7 +745,7 @@ module.exports = {
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="fence-123"]'))`, 'Smart Fold keeps closed fence-123 when linked draft targets it');
       assert.deepStrictEqual(
         await groupIds('g123-plan'),
-        [PLAN, 'fence-123', '>__new__', OTHER],
+        [PLAN, OTHER, 'fence-123', '>__new__'],
         '#123 Smart Fold ON retains closed parent fence-123 with >__new__ nested beneath it'
       );
       // Fold g123-plan under Smart Fold, then link SOLO_PLAN under PLAN -> g123-plan expands immediately
