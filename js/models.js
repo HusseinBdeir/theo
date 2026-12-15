@@ -2766,7 +2766,7 @@
           id: inspected.id,
           provider: 'codex',
           email: inspected.email,
-          displayName: inspected.identityShort || (inspected.isDefault ? 'Default' : 'Account'),
+          displayName: inspected.identityShort || 'Account',
           workspaceName: inspected.workspaceName,
           opaqueSuffix: inspected.opaqueSuffix,
           plan: inspected.plan || 'ChatGPT',
@@ -2958,7 +2958,6 @@
           ? Math.max(1, Math.round(resetInMs / 60000))
           : 0;
       const runBadge = acct.runningCount > 0 ? ` · Running ${acct.runningCount}` : '';
-      const defBadge = acct.active ? ' · Default' : '';
       const statusSuffix = isIneligibleAcct
         ? ' · Ineligible'
         : isStaleAcct
@@ -2972,7 +2971,7 @@
                 : effPct !== null
                   ? ` ${effPct}%${resetMins > 0 ? ` · ${resetMins}m` : ''}`
                   : '';
-      const pillText = `${acct.displayName} · ${provShort}${defBadge}${runBadge}${statusSuffix}`;
+      const details = ` · ${provShort}${runBadge}${statusSuffix}`;
       const toneCls =
         isIneligibleAcct || failover.overFailoverThreshold || (effPct !== null && effPct <= 10)
           ? ' is-crit'
@@ -2992,16 +2991,21 @@
                 : ownFolder
                   ? `Pin this chat to ${acct.displayName} (${provFull}${effPct !== null ? `, ${effPct}% free` : ''}); default login stays unchanged`
                   : `${acct.displayName} (${provFull}${effPct !== null ? `, ${effPct}% free` : ''}${resetMins > 0 ? `, resets in ${resetMins}m` : ''})`;
-      return { pct: effPct, provShort, isBusy, isUnprobedStandby, needsProbeBtn, resetMins, pillText, toneCls, tipText };
+      return { pct: effPct, provShort, isBusy, isUnprobedStandby, needsProbeBtn, resetMins, details, toneCls, tipText };
+    };
+
+    const renderAccountLabel = (name, details) => {
+      const compact = name.length > 12 ? ' is-long' : '';
+      return `<span class="vs-model-acct-pill-lbl tabular"><span class="vs-model-acct-name${compact}">${S.esc(name)}</span><span class="vs-model-acct-details">${S.esc(details)}</span></span>`;
     };
 
     const renderAccountPillHtml = (acct, selectedId, readonly = false) => {
       const meta = resolveAccountPillMeta(acct);
       const isSel = Boolean(selectedId && acct.id === selectedId);
       if (readonly) {
-        return `<span class="vs-model-acct-pill is-readonly${isSel ? ' active' : ''}${meta.toneCls}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></span>`;
+        return `<span class="vs-model-acct-pill is-readonly${isSel ? ' active' : ''}${meta.toneCls}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span>${renderAccountLabel(acct.displayName, meta.details)}</span>`;
       }
-      const pillBtnHtml = `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(meta.pillText)}</span></button>`;
+      const pillBtnHtml = `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}${meta.toneCls}${meta.isBusy ? ' is-busy' : ''}" data-picker-select-account="${S.esc(acct.id)}" data-picker-acct-prov="${acct.provider}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(meta.tipText)}"><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.[acct.provider] || ''}</span>${renderAccountLabel(acct.displayName, meta.details)}</button>`;
       if (!meta.needsProbeBtn) return pillBtnHtml;
       const probing = isAccountQuotaProbing(acct.id);
       return `<span class="vs-model-acct-pill-wrap">${pillBtnHtml}<button type="button" class="vs-model-acct-probe-btn" data-probe-standby-account="${S.esc(acct.id)}" data-probe-acct-prov="${acct.provider}"${probing ? ' disabled aria-busy="true"' : ''} data-micro-tip="Probe account quota now" aria-label="${S.esc(`Probe ${acct.displayName} quota now`)}">${probing ? 'Probing...' : 'Probe now'}</button></span>`;
@@ -3026,19 +3030,17 @@
         const autoCodexBtn = canPick ? renderAutoAccountButton(viewProv, pinnedCodexId) : '';
         const pillsHtml = codexAccts
           .map((acct) => {
-            const labelParts = [acct.displayName];
-            if (acct.active) labelParts.push('Default');
+            const labelParts = [];
             if (acct.runningCount > 0) labelParts.push(`Running ${acct.runningCount}`);
             if (acct.eligible === false) labelParts.push('Ineligible');
             else if (acct.usageStale) labelParts.push('Stale');
             else if (acct.remainingPct !== null) labelParts.push(`${acct.remainingPct}%`);
             else labelParts.push('Unknown');
-            const pillText = labelParts.join(' · ');
+            const details = ' · ' + labelParts.join(' · ');
             const about = `${acct.displayName} (${acct.plan}${acct.remainingPct !== null ? `, ${acct.remainingPct}% free` : acct.usageStale ? ', stale' : ''})`;
-            const glyph = `<span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span><span class="vs-model-acct-pill-lbl tabular">${S.esc(pillText)}</span>`;
+            const glyph = `<span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS?.codex || ''}</span>${renderAccountLabel(acct.displayName, details)}`;
             if (!canPick) {
-              const tip = `${about} · ${acct.active ? 'default Codex login' : 'connected Codex account'}`;
-              return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}">${glyph}</span>`;
+              return `<span class="vs-model-acct-pill is-readonly" data-micro-tip="${S.esc(about)}">${glyph}</span>`;
             }
             const isSel = pinnedCodexId === acct.id;
             const tip = isSel
@@ -5069,7 +5071,7 @@
           nickname: inspected.nickname,
           workspaceName: inspected.workspaceName,
           opaqueSuffix: inspected.opaqueSuffix,
-          displayName: inspected.identityShort || (inspected.isDefault ? 'Default' : 'Account'),
+          displayName: inspected.identityShort || 'Account',
           plan: inspected.plan,
           tierId,
           planMultiplier: inferAccountPlanMultiplier(inspected.plan, tierId),

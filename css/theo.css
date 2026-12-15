@@ -22220,6 +22220,22 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .vs-model-acct-pill-lbl {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.vs-model-acct-name.is-long {
+  font-size: var(--fs-2xs);
+  max-width: 14ch;
+}
+
+.vs-model-acct-details {
+  flex-shrink: 0;
+  white-space: pre;
+}
+
+.vs-model-acct-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

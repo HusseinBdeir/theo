@@ -73,7 +73,7 @@ module.exports = {
         antigravity: providerOf('antigravity', [card('antigravity', 'agy137@example.com', 'Google AI Pro')]),
         claude: providerOf('claude', [card('claude', 'claude137@example.com', 'Claude Max')]),
         codex: providerOf('codex', [
-          card('codex', 'first137@example.com', 'ChatGPT Plus'),
+          card('codex', 'first137@example.com', 'ChatGPT Plus', { nickname: 'longmanufacturingusername137' }),
           ...(second ? [card('codex', 'second137@example.com', 'ChatGPT Pro', { active: false, nickname: 'Personal' })] : [])
         ])
       },
@@ -269,6 +269,12 @@ module.exports = {
       await newCodexDraft();
       await checkAuto(true);
       const accts0 = await acctPills();
+      assert.ok(accts0.every((acct) => !acct.text.includes('Default')), '#137 the host login is not a routing choice');
+      assert.ok(await evalJs(`(() => {
+        const [long, short] = document.querySelectorAll('#model-picker-accounts .vs-model-acct-name');
+        return parseFloat(getComputedStyle(long).fontSize) < parseFloat(getComputedStyle(short).fontSize)
+          && long.scrollWidth > long.clientWidth && long.closest('button').dataset.microTip.includes(long.textContent);
+      })()`), '#137 a long account name shrinks and keeps its full tooltip');
       assert.deepStrictEqual(
         accts0.map((a) => [a.id, a.tag, a.active, a.pressed]),
         [[ACCT_A, 'BUTTON', false, 'false'], [ACCT_B, 'BUTTON', false, 'false']],

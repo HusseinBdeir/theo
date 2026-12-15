@@ -29338,7 +29338,7 @@ async function main() {
           };
         })(${JSON.stringify(JSON.stringify(snap70ClProbed.providers))}, ${JSON.stringify(JSON.stringify(snap70BothProbed.providers))})`);
 
-        assert.strictEqual(p70.workPill, 'Work · AGY · Default 18% · 42m', `#2 micro-tag must show on <=25% & <=90m pill (got "${p70.workPill}")`);
+        assert.strictEqual(p70.workPill, 'Work · AGY 18% · 42m', `#2 micro-tag must show on <=25% & <=90m pill (got "${p70.workPill}")`);
         assert.strictEqual(p70.dualLowPill, 'DualLow · AGY 14%', `#2 micro-tag must suppress when weekly bar is also <=25% (got "${p70.dualLowPill}")`);
         assert.strictEqual(p70.healthy30Pill, 'Healthy30 · AGY 30%', `#2 micro-tag must omit when >25% (got "${p70.healthy30Pill}")`);
         assert.strictEqual(p70.later18Pill, 'Later18 · AGY 18%', `#2 micro-tag must omit when >90m (got "${p70.later18Pill}")`);
@@ -29862,7 +29862,7 @@ async function main() {
             );
             const popOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
             const popText = pop?.textContent || '';
-            const hasResetTag = popText.includes('Work · AGY · Default 18% · 42m') || popText.includes('Work · AGY · Default 18% · 41m');
+            const hasResetTag = popText.includes('Work · AGY 18% · 42m') || popText.includes('Work · AGY 18% · 41m');
             const popNestedBtns = pop ? pop.querySelectorAll('button button').length : -1;
             const titleCount = document.querySelectorAll('[title]').length;
             const hasBadGlyphs = /[—→]/.test(cardText + ' ' + popText);
