@@ -8497,7 +8497,7 @@ details.ide-side-section:not([open]) .ide-chevron,
   position: relative;
 }
 
-.ide-tree-row.has-end-pill .ide-tree-acts {
+.ide-tree-row.has-end-pill > .ide-tree-acts {
   width: auto;
   margin-left: 0;
 }
@@ -8508,7 +8508,7 @@ details.ide-side-section:not([open]) .ide-chevron,
   pointer-events: none;
 }
 
-.ide-tree-row.has-end-pill .ide-tree-age {
+.ide-tree-row.has-end-pill > .ide-tree-age {
   position: absolute;
   top: 50%;
   right: 7px;
@@ -15609,9 +15609,55 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   padding: 0 7px;
 }
 
-/* Account pill (owner 2026-12-09): the account a Claude chat runs on when it is not the active one. Passive and
-   neutral like a waiting release pill. On a narrow row it shrinks toward its glyph well before the session name gives
-   way; it never folds on hover (the hover slot is kept at rest, so nothing to its right moves under the pointer). */
+/* The account sits beside the age until the row actions appear. */
+.ide-account-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ide-account-end .ide-row-pill.acct-pill {
+  container: account-label / inline-size;
+  justify-content: center;
+  width: 50px;
+  min-width: 18px;
+  padding: 0 3px;
+  gap: 2px;
+}
+
+.ide-account-end .acct-pill > span:has(.acct-suffix) {
+  display: flex;
+}
+
+.ide-account-end .acct-pill > span > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container account-label (width < 28px) {
+  .ide-account-end .ide-row-pill.acct-pill > span {
+    display: none;
+  }
+}
+
+.ide-account-end .acct-suffix,
+.ide-account-end .ide-tree-acts {
+  flex-shrink: 0;
+}
+
+.ide-account-end .ide-tree-age {
+  flex: 0 0 24px;
+  text-align: right;
+}
+
+/* On rows with another badge, keep that click target stationary while the account
+   and actions share the same space. The account can shrink to its glyph. */
+.ide-tree-row.has-end-pill .ide-account-end {
+  width: 110px;
+}
+
 .ide-row-pill.acct-pill {
   flex-shrink: 8;
   min-width: 22px;
@@ -16157,7 +16203,7 @@ html[data-theme="dark"] .btn-approve {
   }
 
   /* The age laid over the hover buttons sits on the row's right padding, as it does in rows without a pill. */
-  .ide-tree-row.has-end-pill .ide-tree-age {
+  .ide-tree-row.has-end-pill > .ide-tree-age {
     right: 8px;
   }
 
@@ -25757,7 +25803,20 @@ summary,
     min-width: 24px;
   }
 
-  html.sidebar-narrow .ide-tree-acts .ide-row-act.link-act {
+  html.sidebar-narrow .ide-tree-row:has(.ide-account-end) {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+
+  html.sidebar-narrow .ide-account-end .ide-tree-acts {
+    gap: 0;
+  }
+
+  html.sidebar-narrow .ide-tree-row.has-end-pill .ide-account-end {
+    width: 104px;
+  }
+
+  html.sidebar-narrow .ide-tree-row > .ide-tree-acts .ide-row-act.link-act {
     display: none;
   }
 }

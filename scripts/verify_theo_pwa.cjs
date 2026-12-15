@@ -36225,7 +36225,7 @@ async function main() {
     // -------------------------------------------------------------------------
     // Adversarial Check #87: chats on two Claude accounts (owner 2026-12-09, "build ideas #1 and #2"). The PC stamps
     // row.accountMark for known accounts including the default: the tree row and the phone card
-    // draw it (escaped, passive, the hover slot kept), including Antigravity rows. A standby the PC marks
+    // draw it (escaped, passive, beside the age), including Antigravity rows. A standby the PC marks
     // startsInOwnFolder takes a new Claude chat with no switch: the picker and the recommender stage it, send no
     // accountSwitch, and a busy Claude chat does not block it. Without the mark both behave as before.
     // -------------------------------------------------------------------------
@@ -36287,7 +36287,7 @@ async function main() {
           {
             id: '86000000-0000-4000-8000-000000000004',
             title: 'A chat on the active account',
-            accountMark: { label: 'DefaultUser', exact: true },
+            accountMark: { label: 'DefaultUser98', exact: true },
             provider: 'claude',
             status: 'completed',
             updatedAt: Math.floor(now86 / 1000) - 60,
@@ -36331,7 +36331,7 @@ async function main() {
         await new Promise((r) => setTimeout(r, 550));
       };
       try {
-        // Desktop tree: one pill, on the chat that runs on the other account, escaped, hover slot kept.
+        // Desktop tree: account labels sit beside the age until actions appear.
         await seed86({ snap: snap86(true) });
         const tree86 = await evalJs(`(() => {
           window.__theoTestWs?.renderSidebar?.();
@@ -36350,12 +36350,14 @@ async function main() {
             endPill: row1 ? row1.classList.contains('has-end-pill') : false,
             afterTitle: Boolean(pill && title && (title.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)),
             owner: rowOf('86000000-0000-4000-8000-000000000004')?.querySelector('.acct-pill')?.textContent,
+            suffix: rowOf('86000000-0000-4000-8000-000000000004')?.querySelector('.acct-suffix')?.textContent,
             onPlain: rowOf('86000000-0000-4000-8000-000000000002')?.querySelector('.acct-pill') ? 1 : 0,
             onAgy: rowOf('86000000-0000-4000-8000-000000000003')?.querySelector('.acct-pill') ? 1 : 0,
             pillWidth: pr ? Math.round(pr.width) : 0
           };
         })()`);
-        assert.strictEqual(tree86.owner, 'DefaultUser', '#87 show the default account too');
+        assert.strictEqual(tree86.suffix, '98', '#87 keep the digits that distinguish similar accounts');
+        assert.strictEqual(tree86.owner, 'DefaultUser98', '#87 show the default account too');
         assert.strictEqual(tree86.count, 3, `#87 all account pills on the tree: ${JSON.stringify(tree86)}`);
         assert.strictEqual(tree86.text, evil86, '#87 the host label is drawn as text');
         assert.strictEqual(tree86.injected, 0, '#87 the label never becomes markup');
@@ -36366,11 +36368,35 @@ async function main() {
         );
         assert.ok(evil86.length <= 40);
         assert.strictEqual(tree86.hasTitleAttr, false, '#87 no native title tooltip');
-        assert.strictEqual(tree86.endPill, true, '#87 the row keeps its hover slot at rest');
+        assert.strictEqual(tree86.endPill, false, '#87 no space reserved for hidden buttons');
         assert.strictEqual(tree86.afterTitle, true, '#87 the pill sits after the name');
         assert.strictEqual(tree86.onPlain, 0, '#87 no pill without an account mark');
         assert.strictEqual(tree86.onAgy, 1, '#87 an exact Antigravity mark is visible');
         assert.ok(tree86.pillWidth > 0, '#87 the pill is laid out');
+
+        const rowMetrics86 = () => evalJs(`(() => {
+          const row = document.querySelector('#ide-sidebar-tree [data-ide-open-session="86000000-0000-4000-8000-000000000001"]');
+          const box = (sel) => row.querySelector(sel).getBoundingClientRect();
+          const title = box('.ide-tree-title'), pill = box('.acct-pill'), actions = box('.ide-tree-acts');
+          return { x: title.x + 2, y: title.y + title.height / 2, title: title.width,
+            width: pill.width, right: pill.right, gap: row.getBoundingClientRect().right - pill.right,
+            actions: actions.width, overlap: pill.right > actions.left + 1,
+            overflow: row.scrollWidth - row.clientWidth };
+        })()`);
+        const move86 = async (x, y) => {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sessionId);
+          await new Promise((r) => setTimeout(r, 80));
+        };
+        await move86(700, 300);
+        const rest86 = await rowMetrics86();
+        await move86(rest86.x, rest86.y);
+        const hover86 = await rowMetrics86();
+        await move86(700, 300);
+        const back86 = await rowMetrics86();
+        assert.ok(rest86.width <= 50 && rest86.gap <= 42 && rest86.actions === 0, JSON.stringify(rest86));
+        assert.ok(hover86.actions >= 60 && hover86.right < rest86.right && !hover86.overlap, JSON.stringify(hover86));
+        assert.ok(rest86.title > hover86.title && rest86.title === back86.title && back86.right === rest86.right);
+        assert.ok(rest86.overflow <= 1 && hover86.overflow <= 1);
 
         // Phone card: the pill shows and the page does not overflow.
         await seed86({ snap: snap86(true), tab: 'sessions', width: 390, height: 844 });
@@ -36573,7 +36599,7 @@ async function main() {
           '#87 Send now sends the account the message was queued with'
         );
         await evalJs(`(() => { window.__THEO_TEST_QUARANTINE_RES = null; window.__theoLastQuarantinedCmd = null; return true; })()`);
-        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, hover slot kept, phone card inside 378 px; exact Antigravity marks included) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; an explicitly unavailable folder blocks staging; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
+        console.log('[PASS] Adversarial #87: the account pill on a chat run on another Claude account (escaped, passive, after the name, compact until hover, phone card inside 378 px; exact Antigravity marks included) & a new Claude chat on a ready standby staged without a switch by the picker and the recommender, a running Claude chat notwithstanding; an explicitly unavailable folder blocks staging; an account picked for an existing chat goes with its next message once (kept through a reload and a failed send)');
       } finally {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {

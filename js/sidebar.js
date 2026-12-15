@@ -1749,9 +1749,14 @@
     return drawn;
   }
 
-  function renderAccountPillHtml(mark) {
+  function renderAccountPillHtml(mark, compact = false) {
     if (!mark) return '';
-    return `<span class="ide-row-pill acct-pill" data-micro-tip="${S.esc(mark.tip)}" aria-label="${S.esc(mark.tip)}">${S.UI_ICONS.acct || ''}<span>${S.esc(mark.label)}</span></span>`;
+    // Preserve the distinguishing digits when a long sidebar name is clipped.
+    const suffix = compact ? mark.label.match(/\d{2}$/)?.[0] : '';
+    const label = suffix && mark.label.length > 2
+      ? `<span>${S.esc(mark.label.slice(0, -2))}</span><span class="acct-suffix">${suffix}</span>`
+      : S.esc(mark.label);
+    return `<span class="ide-row-pill acct-pill" data-micro-tip="${S.esc(mark.tip)}" aria-label="${S.esc(mark.tip)}">${S.UI_ICONS.acct || ''}<span>${label}</span></span>`;
   }
 
   // Usage-limit pill (v155.4.0): a session that stopped on a usage limit and waits for THEO to resume it carries
@@ -5530,7 +5535,7 @@
   }
 
   // A hovered row shows Stop, New linked session, Pin and the menu only (user 2026-12-01: six buttons squeezed the
-  // session name to nothing; below 300 px html.sidebar-narrow hides New linked session too). The is-extra buttons
+  // session name to nothing; below 300 px rows without an account still hide New linked session). The is-extra buttons
   // (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key and the close-tab handlers
   // press them; every one of them is also in the session menu.
   function buildIdeTreeRowInnerHtml(
@@ -5567,6 +5572,7 @@
     `;
     }
     const isArc = Boolean(r.archived);
+    const account = isArc ? null : getSessionAccountMark(r);
     const isDesktop = S.isClaudeDesktopRow(r);
     const subCount = Number(subMeta?.subCount || 0);
     const subCollapsed = Boolean(subMeta?.subCollapsed);
@@ -5611,7 +5617,6 @@
           ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
           : ''
       }
-      ${isArc ? '' : renderAccountPillHtml(getSessionAccountMark(r))}
       ${isArc ? '' : renderLimitPillHtml(r)}
       ${isArc ? '' : renderCutOffPillHtml(r)}
       ${
@@ -5620,6 +5625,8 @@
           : ''
       }
       ${bgInfo ? renderBgRowPillHtml(r.id, bgInfo) : ''}
+      ${account ? '<span class="ide-account-end" data-dp-key="account-end">' : ''}
+      ${renderAccountPillHtml(account, true)}
       <span class="ide-tree-age tabular" data-dp-key="age">${S.esc(age)}</span>
       <span class="ide-tree-acts" data-dp-key="acts">
         ${
@@ -5650,6 +5657,7 @@
         <button type="button" class="ide-row-act" data-dp-key="act:menu" data-sess-ctx-menu="${S.esc(r.id)}" data-micro-tip="Session actions" aria-label="Session actions">${S.UI_ICONS.more}</button>
         <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-dp-key="act:archive" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
       </span>
+      ${account ? '</span>' : ''}
     `;
   }
 
@@ -5699,13 +5707,14 @@
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
         : null;
     const inChatCount = Number(hitGroup?.matchCount || 0);
-    // A row with a pill after its title keeps the width of its hover buttons at rest (css .has-end-pill), so the
+    // Only other badges reserve space. The passive account label can move when actions appear.
+    // A row with an interactive pill keeps the width of its hover buttons at rest (css .has-end-pill), so the
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
     // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
     const hasEndPill = isLinkedDraft
       ? Boolean(subMeta?.orphanParentTitle)
       : Boolean(
-          bgInfo || relMark || limMark || cutMark || acctMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+          bgInfo || relMark || limMark || cutMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
         );
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
