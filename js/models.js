@@ -2883,6 +2883,10 @@
     return viewProv;
   }
 
+  function renderAutoAccountButton(provider, pinnedId) {
+    return `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${provider}" aria-pressed="${!pinnedId}" data-micro-tip="Automatically choose an eligible account based on remaining quota">Auto</button>`;
+  }
+
   function renderModelPickerAccounts(cleanProv, modelCfg) {
     const acctEl = S.$('model-picker-accounts');
     const titleEl = S.$('model-popover-title');
@@ -3019,10 +3023,7 @@
         }
         const canPick = isCodexDraftView(cleanProv);
         const pinnedCodexId = canPick ? S.codexDraftAccountId() : '';
-        const autoCodexBtn =
-          canPick && pinnedCodexId
-            ? `<button type="button" class="vs-model-acct-reset-btn" data-picker-clear-account="codex" data-micro-tip="Clear account pin and restore automatic selection">Auto</button>`
-            : '';
+        const autoCodexBtn = canPick ? renderAutoAccountButton(viewProv, pinnedCodexId) : '';
         const pillsHtml = codexAccts
           .map((acct) => {
             const labelParts = [acct.displayName];
@@ -3039,9 +3040,8 @@
               const tip = `${about} · ${acct.active ? 'default Codex login' : 'connected Codex account'}`;
               return `<span class="vs-model-acct-pill is-readonly${acct.active ? ' active' : ''}" data-micro-tip="${S.esc(tip)}">${glyph}</span>`;
             }
-            const isExplicitSel = Boolean(pinnedCodexId && pinnedCodexId === acct.id);
-            const isSel = pinnedCodexId ? isExplicitSel : Boolean(acct.active);
-            const tip = isExplicitSel
+            const isSel = pinnedCodexId === acct.id;
+            const tip = isSel
               ? `Pinned to ${about} (click again for Auto)`
               : `Pin this session to ${about}; the active account stays as it is`;
             return `<button type="button" class="vs-model-acct-pill${isSel ? ' active' : ''}" data-picker-select-codex-account="${S.esc(acct.id)}" aria-pressed="${isSel ? 'true' : 'false'}" data-micro-tip="${S.esc(tip)}">${glyph}</button>`;
@@ -3062,7 +3062,7 @@
         return;
       }
       const pinnedId = resolveDraftPinnedAccountId(cleanProv);
-      const autoBtnHtml = `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${cleanProv}" aria-pressed="${!pinnedId ? 'true' : 'false'}" data-micro-tip="Automatic account selection (omits accountId so host routes by remaining quota)">Auto</button>`;
+      const autoBtnHtml = renderAutoAccountButton(cleanProv, pinnedId);
       const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, pinnedId)).join('');
       acctEl.hidden = false;
       setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${autoBtnHtml}${pillsHtml}</div>`);
@@ -3948,7 +3948,7 @@
         positionModelPickerPopover(S.$('composer-model-btn'));
       }
       S.syncComposerRecommendationUi?.();
-      S.showToast?.('Automatic account selection enabled (accountId omitted)');
+      S.showToast?.('Automatic account selection enabled');
       return true;
     }
     // A Codex account pill on a Codex draft: pins this session to that exact account with no login switch.

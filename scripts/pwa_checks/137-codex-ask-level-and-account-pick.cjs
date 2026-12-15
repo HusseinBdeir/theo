@@ -232,6 +232,13 @@ module.exports = {
       await evalJs(`(() => { document.querySelector('#model-picker-providers [data-picker-provider="codex"]').click(); return true; })()`);
       await waitCond(`${PREFS_JS}.composerMode === 'new-codex'`, 'the Codex draft');
     };
+    const checkAuto = async (active) => {
+      const state = await evalJs(`(() => {
+        const btn = document.querySelector('#model-picker-accounts [data-picker-clear-account="codex"]');
+        return btn && [btn.offsetWidth > 0, btn.classList.contains('active'), btn.getAttribute('aria-pressed')];
+      })()`);
+      assert.deepStrictEqual(state, [true, active, String(active)], '#137 Auto is visible and reflects the account pin');
+    };
     const acctPills = () =>
       evalJs(`Array.from(document.querySelectorAll('#model-picker-accounts .vs-model-acct-pill')).map((el) => ({ id: el.dataset.pickerSelectCodexAccount || '', tag: el.tagName, text: (el.textContent || '').trim(), active: el.classList.contains('active'), pressed: el.getAttribute('aria-pressed') }))`);
     const closeSelector = async () => {
@@ -260,18 +267,26 @@ module.exports = {
 
       // ---- (b) A new Codex draft: the pill, its menu, the account pills ----
       await newCodexDraft();
+      await checkAuto(true);
       const accts0 = await acctPills();
       assert.deepStrictEqual(
         accts0.map((a) => [a.id, a.tag, a.active, a.pressed]),
-        [[ACCT_A, 'BUTTON', true, 'true'], [ACCT_B, 'BUTTON', false, 'false']],
-        `#137 a Codex draft's account pills are buttons, the active account marked: ${JSON.stringify(accts0)}`
+        [[ACCT_A, 'BUTTON', false, 'false'], [ACCT_B, 'BUTTON', false, 'false']],
+        `#137 a Codex draft's account pills are buttons, neither marked in Auto: ${JSON.stringify(accts0)}`
       );
       assert.ok(/Personal/.test(accts0[1].text), `#137 a standby is named by its label: ${JSON.stringify(accts0)}`);
       await sent();
       await evalJs(`(() => { document.querySelector('#model-picker-accounts [data-picker-select-codex-account="${ACCT_B}"]').click(); return true; })()`);
       await sleep(150);
+      await checkAuto(false);
       const accts1 = await acctPills();
       assert.deepStrictEqual(accts1.map((a) => [a.id, a.active, a.pressed]), [[ACCT_A, false, 'false'], [ACCT_B, true, 'true']], `#137 the picked account is the one marked: ${JSON.stringify(accts1)}`);
+      await evalJs(`document.querySelector('#model-picker-accounts [data-picker-clear-account="codex"]').click()`);
+      await checkAuto(true);
+      assert.deepStrictEqual(await acctPills(), accts0, '#137 Auto removes the manual selection');
+      assert.ok(!await evalJs(`window.__theoTestWs.getModelRecommenderApi().getNewDraftModelOverride()?.accountId`));
+      await evalJs(`document.querySelector('#model-picker-accounts [data-picker-select-codex-account="${ACCT_B}"]').click()`);
+      await checkAuto(false);
       const pickState = await evalJs(`({ ov: window.__theoTestWs.getModelRecommenderApi().getNewDraftModelOverride(), mode: ${PREFS_JS}.composerMode, toasts: ${toastsJs}, popOpen: document.getElementById('model-picker-popover').hidden === false })`);
       assert.deepStrictEqual([pickState.ov?.provider, pickState.ov?.accountId, pickState.mode, pickState.popOpen], ['codex', ACCT_B, 'new-codex', true], `#137 the pick is kept on the draft, which stays a Codex draft: ${JSON.stringify(pickState)}`);
       assert.ok(/starts on Personal \(Codex\); the active account stays as it is/.test(pickState.toasts), `#137 and says what it does: ${pickState.toasts}`);
@@ -435,8 +450,9 @@ module.exports = {
       srv.mockStatePayload = stateWith({ second: false });
       await evalJs(`(() => window.__theoTestWs.syncData({ force: true }))()`);
       await waitCond(`document.querySelectorAll('#model-picker-accounts .vs-model-acct-pill').length === 1`, 'the signed-out account gone from the pills');
+      await checkAuto(true);
       const acctsGone = await acctPills();
-      assert.deepStrictEqual(acctsGone.map((a) => [a.id, a.active]), [[ACCT_A, true]], `#137 with the picked account gone the pills mark the active one: ${JSON.stringify(acctsGone)}`);
+      assert.deepStrictEqual(acctsGone.map((a) => [a.id, a.active]), [[ACCT_A, false]], `#137 with the picked account gone the picker returns to Auto: ${JSON.stringify(acctsGone)}`);
       await closeSelector();
       assert.strictEqual((await pill()).level, 'folder', '#137 a new draft starts at the level last picked on this device');
       await sent();

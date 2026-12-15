@@ -337,7 +337,7 @@ module.exports = {
         };
       })()`);
       assert.deepStrictEqual(
-        [picker.title, picker.tab, picker.models, picker.accounts.length, picker.accounts.every((a) => a[1]), picker.recShown],
+        [picker.title, picker.tab, picker.models, picker.accounts.length, picker.accounts.every((a) => !a[1]), picker.recShown],
         ['Account & Model', 'codex', [['gpt-test-large', 'codex'], ['gpt-test-small', 'codex']], 1, true, false],
         `#124 the picker lists Codex's own models: ${JSON.stringify(picker)}`
       );
