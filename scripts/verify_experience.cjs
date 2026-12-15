@@ -1029,6 +1029,7 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
       text: `Earlier response ${i} with selectable phrase ALPHA_${i}_SELECT_TOKEN ready for reader verification.`
     });
   }
+  streamMsgs.push({ id: 'p5-live-user', role: 'user', text: 'Start a new reply.' });
   streamPayload.state.rows.unshift({
     id: 'p5-stream-thread',
     key: 'claude:p5-stream-thread',
@@ -1232,6 +1233,57 @@ async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixtu
   assert.strictEqual(streamBench.mixedMismatches.length, 0, `Folded Idea #1 mixed-markdown DOM mismatch: ${JSON.stringify(streamBench.mixedMismatches)}`);
   assert.strictEqual(streamBench.pillShown, true, `Jump to latest pill must appear while scrolled up during live stream`);
   assert.ok(streamBench.distAfterJump <= 2 && streamBench.jumpHiddenAfterClick, `Clicking Jump to latest pill must jump to bottom (dist=${streamBench.distAfterJump})`);
+  // Alternate full renders, live patches and a delayed PC history during one reply.
+  const liveLines = await ev(`(async () => {
+    const id = 'p5-stream-thread';
+    const ws = window.__theoTestWs;
+    const cache = ws.getThreadsCache();
+    const original = cache[id];
+    const lines = [];
+    const sample = async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      lines.push(Array.from(document.querySelectorAll('#chat-stream [data-stream-text-body] .md-p'), p => p.textContent));
+    };
+    const history = text => ({ ...original, status: 'working', messages: [
+      { id: 'lines-u', role: 'user', text: 'Check the tabs' },
+      { id: 'lines-a', role: 'assistant', text: 'Checking saved tabs.' },
+      { id: 'lines-s', role: 'assistant', isStreaming: true, text }
+    ] });
+    const frame = (fullText, seq) => window.__theoHandleStreamDelta({
+      runKey: id, seq,
+      threadId: id, provider: 'claude', status: 'working', fullText, toolSteps: [], activeTool: ''
+    });
+    try {
+      cache[id] = history('Reading');
+      ws.renderChatView(false);
+      await sample();
+      frame('Reading history.', 2);
+      await sample();
+      window.__theoIngestThreadDetailFrame({ thread: history('Read') });
+      await sample();
+      frame('Read', 1);
+      await sample();
+      frame('Reading history. Done.', 3);
+      await sample();
+      frame('Checking saved tabs.\\n\\nReading history. Done.', 4);
+      await sample();
+      ws.renderChatView(false);
+      await sample();
+      return lines;
+    } finally {
+      cache[id] = original;
+      ws.renderChatView(false);
+    }
+  })()`);
+  assert.deepStrictEqual(liveLines, [
+    ['Checking saved tabs.', 'Reading'],
+    ['Checking saved tabs.', 'Reading history.'],
+    ['Checking saved tabs.', 'Reading history.'],
+    ['Checking saved tabs.', 'Reading history.'],
+    ['Checking saved tabs.', 'Reading history. Done.'],
+    ['Checking saved tabs.', 'Reading history. Done.'],
+    ['Checking saved tabs.', 'Reading history. Done.']
+  ], 'Live updates and delayed thread refreshes must preserve earlier lines exactly once');
   // Red-team Finding #4: (1) 1-to-2 step growth preserving step-0 card & inner cmd-term-more fold,
   // (2) live-to-finished transition collapsing details.tools-details, (3) Home -> Thread -> Home round-trip.
   const stepGrowth = await ev(`(async () => {

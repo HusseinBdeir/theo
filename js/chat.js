@@ -1893,7 +1893,11 @@
           prev.thoughtBlocks = [...prevBlocks, ...nextBlocks].slice(-18);
         }
         if (m.text) {
-          prev.text = prev.text ? `${prev.text}\n\n${m.text}` : m.text;
+          // A live run can already include the commentary persisted above its tool steps.
+          // A transcript refresh can also be ahead of the last frame in that same reply.
+          const overlay = m.isStreaming || String(m.id || '').startsWith('stream-');
+          if (!prev.text || (overlay && m.text.startsWith(prev.text))) prev.text = m.text;
+          else if (!overlay || !prev.text.startsWith(m.text)) prev.text += `\n\n${m.text}`;
         }
         if (m.thinking) {
           prev.thinking = prev.thinking ? `${prev.thinking}\n\n${m.thinking}` : m.thinking;

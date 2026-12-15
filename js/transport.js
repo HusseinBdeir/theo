@@ -2697,6 +2697,21 @@
       S.renderChatView(false);
       return;
     }
+    // The full render groups adjacent assistant messages into one bubble. Patch that
+    // same body, including commentary already saved before the live message. Keep
+    // the common single-message path independent of the length of the history.
+    const messages = S.threadsCache[tid]?.messages || [];
+    const last = messages.at(-1);
+    let nextText = String(live.fullText || '');
+    if (last?.isStreaming) {
+      nextText = String(last.text || '');
+      let start = messages.length - 1;
+      while (start > 0 && messages[start - 1]?.role === 'assistant') start--;
+      if (start < messages.length - 1) {
+        const turn = S.coalesceThreadMessages(messages.slice(start)).at(-1);
+        nextText = S.resolveQuestionsForTurn(turn).cleanedText;
+      }
+    }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
     const hStr = S.fastHashStr || ((v) => String(v ?? '').length);
     const nextToolsSig = [
@@ -2800,7 +2815,6 @@
         }
       }
       if (textWrap) {
-        const nextText = String(live.fullText || '');
         if (nextText && textWrap.__fastStreamText === nextText && textWrap.firstChild) {
           // Unchanged fullText on a tool/status-only delta: O(1) skip.
         } else if (
@@ -2884,6 +2898,9 @@
     // with no live entry yet holds it in a thread copy built before that split (the PC's streaming reply). Both times
     // come from the PC's clock (the copy carries `liveSteerSplitAt`), never the page's.
     const prevLiveEntry = liveStreamsByThreadId.get(tid) || null;
+    // A relayed copy can arrive behind the local connection for the same run.
+    if (delta.runKey && delta.runKey === prevLiveEntry?.runKey && delta.seq < prevLiveEntry.seq &&
+        !(delta.updatedAt > prevLiveEntry.updatedAt)) return;
     const deltaSplitAt = Number(delta.steerSplitAt || 0);
     const steerSplitNow = prevLiveEntry
       ? deltaSplitAt > Number(prevLiveEntry.steerSplitAt || 0)
@@ -4164,6 +4181,22 @@
           if (!m) return false;
           if (m.isStreaming) {
             if (streamEnded) return false;
+            // The PC's streaming overlay and our live bubble are two copies of
+            // one reply. Keep the longer prefix for the same prompt and steer.
+            const remote = remoteMsgs.at(-1);
+            if (remote?.isStreaming) {
+              const prompt = (msgs) => msgs.findLast((msg) => msg?.role === 'user')?.text;
+              const localText = String(m.text || '');
+              if (
+                localText.length > String(remote.text || '').length &&
+                localText.startsWith(remote.text || '') &&
+                prompt(existing.messages) === prompt(remoteMsgs) &&
+                Number(existing.liveSteerSplitAt || 0) === Number(remoteThread.liveSteerSplitAt || 0)
+              ) {
+                remoteMsgs[remoteMsgs.length - 1] = { ...remote, text: localText };
+              }
+              return false;
+            }
             const streamTxt = String(m.text || '').trim();
             const alreadyInRemote =
               streamTxt &&
