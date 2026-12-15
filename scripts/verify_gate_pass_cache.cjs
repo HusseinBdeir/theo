@@ -81,6 +81,23 @@ function main() {
     const fx = makeFixture(root);
     const base = inputsOf(fx);
 
+    check('only a pin matching the staged archive shares the installer template pass', () => {
+      const bundle = path.join(fx.dist, 'theo-hub-bundle.zip');
+      const installer = path.join(fx.dist, 'install.ps1');
+      const digest = require('crypto').createHash('sha256').update(fs.readFileSync(bundle)).digest('hex');
+      const key = () => inputsOf(fx, { stagedFiles: [...fx.staged, 'install.ps1'] }).key;
+      const template = "$expected = '__THEO_HUB_SHA256__'";
+      write(installer, template);
+      const before = key();
+      write(installer, template.replace('__THEO_HUB_SHA256__', digest));
+      assert.strictEqual(key(), before);
+      write(installer, template.replace('__THEO_HUB_SHA256__', '0'.repeat(64)));
+      assert.notStrictEqual(key(), before);
+      write(installer, template.replace('__THEO_HUB_SHA256__', digest) + '# edited');
+      assert.notStrictEqual(key(), before);
+      fs.unlinkSync(installer);
+    });
+
     check('the key is stable and ignores theo-hub-bundle.zip', () => {
       assert.match(base.key, /^[0-9a-f]{64}$/);
       assert.strictEqual(inputsOf(fx).key, base.key);

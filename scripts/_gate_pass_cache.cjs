@@ -89,7 +89,19 @@ function listFilesRecursive(dir, prefix = '') {
 function hashFiles(baseDir, rels) {
   const files = {};
   for (const rel of [...rels].sort()) {
-    files[rel] = sha256(fs.readFileSync(path.join(baseDir, ...rel.split('/'))));
+    let bytes = fs.readFileSync(path.join(baseDir, ...rel.split('/')));
+    if (rel === 'install.ps1' && fs.existsSync(path.join(baseDir, BUNDLE_FILE))) {
+      // A staged installer contains the archive digest after the browser gate.
+      // Normalize only the verified pin so dry-run output has the same key as
+      // the template. Any other installer change still invalidates the pass.
+      const hash = sha256(fs.readFileSync(path.join(baseDir, BUNDLE_FILE)));
+      const pin = Buffer.from("$expected = '" + hash + "'");
+      const i = bytes.indexOf(pin);
+      if (i >= 0) bytes = Buffer.concat([
+        bytes.subarray(0, i), Buffer.from("$expected = '__THEO_HUB_SHA256__'"), bytes.subarray(i + pin.length)
+      ]);
+    }
+    files[rel] = sha256(bytes);
   }
   return files;
 }
