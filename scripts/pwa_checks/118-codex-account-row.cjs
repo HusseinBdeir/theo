@@ -162,6 +162,31 @@ module.exports = {
         'Codex rows from the PC'
       );
 
+      const badges118 = await evalJs(`(() => {
+        const api = window.__theoTestWs;
+        const state = api.getState();
+        const before = state.rows;
+        const a = ${JSON.stringify(CODEX_A)}, b = ${JSON.stringify(CODEX_B)};
+        const chat = (accountId, n) => ({ ...before[0], provider: 'codex', id: 'badge118-' + n,
+          status: 'working', dot: 'running', accountMark: { exact: true, accountId, label: 'test' } });
+        const read = () => {
+          api.renderAll();
+          return [a, b].map(id => document.querySelector('#ide-sidebar-accounts [data-quota-card-id="' + id +
+            '"] [data-acct-badge="running"]')?.textContent || '');
+        };
+        try {
+          state.rows = [a, b, b, b].map(chat);
+          const started = read();
+          state.rows[3] = { ...state.rows[3], status: 'completed', dot: 'idle', bgRunningCount: 1 };
+          return [started, read()];
+        } finally {
+          state.rows = before;
+          api.renderAll();
+        }
+      })()`);
+      assert.deepStrictEqual(badges118, [['Running 1', 'Running 3'], ['Running 1', 'Running 2']],
+        'Codex account counts follow foreground turns even between usage snapshots');
+
       // (a) The sidebar rows: a Codex row per account, Codex's own mark and tone, never an Antigravity row.
       const side118 = await evalJs(`(() => {
         const q = (id) => document.querySelector('#ide-sidebar-accounts [data-quota-card-id="' + id + '"]');

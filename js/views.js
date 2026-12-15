@@ -3734,6 +3734,30 @@
     }
   }
 
+  // A streamed turn can change the Sessions count before the next account snapshot.
+  // Use the same foreground predicate, and only attribute a turn to an exact login on this PC.
+  function codexCardsWithLiveCounts(cards, deviceId) {
+    const rows = S.appState?.rows;
+    if (!cards.length || !Array.isArray(rows) || !S.isRunningSession) return cards;
+    const onHost = r => !deviceId || (r.deviceId || S.appState?.device?.id || deviceId) === deviceId;
+    const runs = new Map();
+    for (const run of Array.isArray(S.appState.activeDirectRuns) ? S.appState.activeDirectRuns : []) {
+      if (/*parity:session_account_pill*/ run?.provider === 'codex' && run.status === 'working' && onHost(run) && run.threadId && run.runAccountId)
+        runs.set(run.threadId, run.runAccountId);
+    }
+    const counts = new Map();
+    let hasBindings = false;
+    for (const row of rows) {
+      if (/*parity:session_account_pill*/ row?.provider !== 'codex' || !onHost(row)) continue;
+      const id = row.accountMark?.exact ? row.accountMark.accountId : runs.get(row.id);
+      if (!id) continue;
+      hasBindings = true;
+      if (S.isRunningSession(row)) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    // Older hosts can send totals without any account bindings.
+    return hasBindings ? cards.map(a => ({ ...a, runningCount: counts.get(a.id) || 0 })) : cards;
+  }
+
   // Every account card in the owner's order: Antigravity, Claude Code and, from a PC that sends providers.codex
   // (Codex plan Phase 3), Codex. A PC on an older build sends none, so no Codex card is drawn at all.
   function getOrderedPulseQuotaCards(opts = {}) {
@@ -3772,7 +3796,7 @@
         : list;
     const visAgy = keepConfiguredOrSignedIn(agyList, 'antigravity');
     const visClaude = keepConfiguredOrSignedIn(claudeList, 'claude');
-    const visCodex = keepConfiguredOrSignedIn(codexList, 'codex');
+    const visCodex = codexCardsWithLiveCounts(keepConfiguredOrSignedIn(codexList, 'codex'), ctx.deviceId);
     const combined = [
       ...visAgy.map((acct) => ({
         acct,

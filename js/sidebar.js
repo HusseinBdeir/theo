@@ -7518,7 +7518,7 @@
           worstText = 'Off';
           worstTone = ' crit';
         } else if (primaryPool?.stale || info.accountUsageStale) {
-          worstText = 'Stale';
+          worstText = /*parity:provider_quota_bars*/ provKey === 'codex' ? 'Usage delayed' : 'Stale';
           worstTone = ' warn is-stale';
         } else if (!primaryPool || primaryPool.unknown) {
           worstText = 'Unknown';
