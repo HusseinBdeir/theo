@@ -1723,14 +1723,9 @@
     return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span>${watch}</span>`;
   }
 
-  // Account pill (owner 2026-12-09, "build ideas #1 and #2"): each Claude account has its own login folder on the PC
-  // and a chat keeps the one it started in, so chats on two accounts can run side by side. The PC stamps
-  // `row.accountMark` { label, email?, exact } on a chat that runs on an account other than its active one (theo-hub
-  // claude-homes.js accountMarksForProcesses: a folder it knows, never a guess) and this only draws it, a passive pill
-  // beside the name, same words as the VS Code sidebar. Host text is escaped where it is drawn.
+  // Use only host-confirmed accounts, including the default login.
   const drawnAccountMarks = new WeakMap();
   function getSessionAccountMark(r) {
-    // Any Claude, Codex, or isolated Gemini chat running on an account other than its provider's default login.
     if (
       !r?.id ||
       r.archived ||
@@ -1747,7 +1742,7 @@
       const who = typeof m.email === 'string' && m.email && m.email !== label ? `${label} (${m.email})` : label;
       drawn = {
         label,
-        tip: `Runs on ${who}, not the default login${m.exact ? '' : ' (from when the chat started)'}. Changing default login does not move it.`
+        tip: `Runs on ${who}${m.exact ? '' : ' (from when the chat started)'}. Changing default login does not move it.`
       };
     }
     drawnAccountMarks.set(m, drawn);

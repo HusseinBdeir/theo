@@ -36224,8 +36224,8 @@ async function main() {
 
     // -------------------------------------------------------------------------
     // Adversarial Check #87: chats on two Claude accounts (owner 2026-12-09, "build ideas #1 and #2"). The PC stamps
-    // row.accountMark on a chat that runs on an account other than its active one: the tree row and the phone card
-    // draw it (escaped, passive, the hover slot kept), never on an Antigravity row. A standby the PC marks
+    // row.accountMark for known accounts including the default: the tree row and the phone card
+    // draw it (escaped, passive, the hover slot kept), including Antigravity rows. A standby the PC marks
     // startsInOwnFolder takes a new Claude chat with no switch: the picker and the recommender stage it, send no
     // accountSwitch, and a busy Claude chat does not block it. Without the mark both behave as before.
     // -------------------------------------------------------------------------
@@ -36278,7 +36278,16 @@ async function main() {
           },
           {
             id: '86000000-0000-4000-8000-000000000002',
+            title: 'A chat without a known account',
+            provider: 'claude',
+            status: 'completed',
+            updatedAt: Math.floor(now86 / 1000) - 70,
+            deviceId: 'pc86'
+          },
+          {
+            id: '86000000-0000-4000-8000-000000000004',
             title: 'A chat on the active account',
+            accountMark: { label: 'DefaultUser', exact: true },
             provider: 'claude',
             status: 'completed',
             updatedAt: Math.floor(now86 / 1000) - 60,
@@ -36340,17 +36349,19 @@ async function main() {
             injected: document.querySelectorAll('#ide-sidebar-tree .acct-pill img').length + (window.__xss86 ? 1 : 0),
             endPill: row1 ? row1.classList.contains('has-end-pill') : false,
             afterTitle: Boolean(pill && title && (title.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            owner: rowOf('86000000-0000-4000-8000-000000000004')?.querySelector('.acct-pill')?.textContent,
             onPlain: rowOf('86000000-0000-4000-8000-000000000002')?.querySelector('.acct-pill') ? 1 : 0,
             onAgy: rowOf('86000000-0000-4000-8000-000000000003')?.querySelector('.acct-pill') ? 1 : 0,
             pillWidth: pr ? Math.round(pr.width) : 0
           };
         })()`);
-        assert.strictEqual(tree86.count, 2, `#87 both account pills on the tree: ${JSON.stringify(tree86)}`);
+        assert.strictEqual(tree86.owner, 'DefaultUser', '#87 show the default account too');
+        assert.strictEqual(tree86.count, 3, `#87 all account pills on the tree: ${JSON.stringify(tree86)}`);
         assert.strictEqual(tree86.text, evil86, '#87 the host label is drawn as text');
         assert.strictEqual(tree86.injected, 0, '#87 the label never becomes markup');
         assert.strictEqual(
           tree86.tip,
-          `Runs on ${evil86} (two@example.com), not the default login. Changing default login does not move it.`,
+          `Runs on ${evil86} (two@example.com). Changing default login does not move it.`,
           '#87 the tip names the account and says a switch does not move the chat'
         );
         assert.ok(evil86.length <= 40);
@@ -36368,7 +36379,7 @@ async function main() {
           const rights = pills.map((p) => Math.round(p.getBoundingClientRect().right));
           return { count: pills.length, rights, scrollW: document.documentElement.scrollWidth, text: pills[0] ? pills[0].textContent : '' };
         })()`);
-        assert.strictEqual(card86.count, 2, `#87 both account pills on the phone cards: ${JSON.stringify(card86)}`);
+        assert.strictEqual(card86.count, 3, `#87 all account pills on the phone cards: ${JSON.stringify(card86)}`);
         assert.strictEqual(card86.text, evil86);
         assert.ok(card86.rights.every((r) => r <= 378), `#87 the pill stays inside the card on a phone: ${JSON.stringify(card86)}`);
         assert.ok(card86.scrollW <= 390, `#87 no horizontal overflow: ${card86.scrollW}`);
