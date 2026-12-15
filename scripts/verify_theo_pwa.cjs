@@ -24569,8 +24569,7 @@ async function main() {
     }
 
     // Adversarial #58 (v150): numbered choices follow the reply's own pick (Option 1..3 + "(Recommended)",
-    // neutral lists never become the Tab suggestion) and a one-tap chip for the owner's most-sent prompt,
-    // learned once per user turn across loaded sessions, shown only after a similar reply, fill-only.
+    // neutral lists never become the Tab suggestion). History cannot add a pill or keep an empty strip open.
     {
       const now57 = Date.now();
       const resumeTail57 = 'Carry on from where you stopped; re-run or re-check anything that may have been cut off.';
@@ -24692,13 +24691,13 @@ async function main() {
         // tab click pinned navigation for this browser tab, which would reopen that session at boot.
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
         await new Promise((r) => setTimeout(r, 300));
-        await evalJs(`((bridgeOrigin, snap, thrs, oldResumes) => {
+        await evalJs(`((bridgeOrigin, snap, thrs, oldPrompts) => {
           sessionStorage.removeItem('theo_pinned_nav_v1');
           localStorage.removeItem('theo_prompt_suggestions_v1');
           localStorage.setItem('theo_frequent_prompts_v1', JSON.stringify({
-            v: 1, clusters: oldResumes.map(x => ({
+            v: 1, clusters: oldPrompts.map(x => ({
               v: { [x.toLowerCase().replace(/[^a-z]+/g, ' ').trim()]: { x, n: 10 } },
-              ch: 10, ot: 0, t: Date.now()
+              ch: 10, ot: 10, t: Date.now()
             })), threads: {}
           }));
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
@@ -24711,7 +24710,7 @@ async function main() {
             themeUserSet: true
           }));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
-        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)}, ${JSON.stringify([resumeTail57, cutOffTail57])})`);
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)}, ${JSON.stringify([resumeTail57, cutOffTail57, 'Is it live yet?'])})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await waitCond57(`Boolean(document.getElementById('mobile-sync-btn'))`, 'page ready');
         await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
@@ -24733,68 +24732,55 @@ async function main() {
         assert.notStrictEqual(nb57.primary, 'Go with Option 1', `rejected option must not take Tab: ${JSON.stringify(nb57)}`);
         assert.ok(!nb57.fills.includes('Go with Option 1'), `rejected option must not be offered: ${JSON.stringify(nb57)}`);
 
-        // 2. Neutral numbered list: chips #1/#2, none promoted to Tab even after the AI settles empty;
-        //    the owner's habit (3 sends across 3 sessions after similar replies) shows as one frequent chip
+        // Repeated prompts in other threads and the old saved history must never displace reply choices.
         await openTab57('p57-neutral');
-        await waitCond57(`(() => { const s = ${stripState57}; return s.fills.includes('Work on #1') && s.frequent !== ''; })()`, 'neutral chips + frequent chip');
+        await waitCond57(`(() => { const s = ${stripState57}; return s.fills.includes('Work on #1'); })()`, 'neutral chips');
         await new Promise((r) => setTimeout(r, 250));
         const neu57 = await evalJs(stripState57);
         assert.ok(neu57.fills.includes('Work on #1') && neu57.fills.includes('Work on #2'), JSON.stringify(neu57));
         assert.strictEqual(neu57.primary, '', `neutral choices must not take Tab: ${JSON.stringify(neu57)}`);
-        assert.strictEqual(neu57.frequent, 'Would any of these have a strong impact?', JSON.stringify(neu57));
+        assert.deepStrictEqual(neu57.fills, ['Work on #1', 'Work on #2'], JSON.stringify(neu57));
         assert.strictEqual(await evalJs(`document.body.innerText.includes('Ship the release') && !/previous request stopped on a usage limit|engine stopped before|may have been cut off/i.test(document.body.innerText)`), true, 'Only the owner prompt appears in chat');
         assert.strictEqual(neu57.titles, 0);
         if (process.env.THEO_PWA_SHOT_DIR) {
-          // Opt-in visual check: the reply's numbered suggestions as chips + the dashed frequent-prompt chip.
+          // Opt-in visual check: only the reply's numbered suggestions.
           const box58 = await evalJs(`(() => {
             const r = document.getElementById('composer-suggest-strip')?.parentElement?.getBoundingClientRect();
             return r ? { y: Math.max(0, Math.round(r.top) - 150), h: Math.round(r.height) + 170 } : null;
           })()`);
           if (box58) {
             const shot58 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 300, y: box58.y, width: 1140, height: Math.min(420, box58.h), scale: 1 } }, sessionId);
-            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-and-frequent-chips-desktop.png'), Buffer.from(shot58.data, 'base64'));
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-chips-desktop.png'), Buffer.from(shot58.data, 'base64'));
           }
         }
-        const habitCount57 = `(() => {
-          try {
-            const d = JSON.parse(localStorage.getItem('theo_frequent_prompts_v1') || 'null');
-            const c = (d?.clusters || []).find((x) => x.v && x.v['would any of these have a strong impact']);
-            return c ? Math.round((c.ch + c.ot) * 1000) / 1000 : -1;
-          } catch { return -1; }
-        })()`;
-        await waitCond57(`${habitCount57} > 0`, 'frequent store saved (debounced)');
-        assert.strictEqual(await evalJs(`/previous request stopped|limit has reset|engine stopped before|may have been cut off/i.test(localStorage.getItem('theo_frequent_prompts_v1'))`), false, 'Drop cached resume sentences and skip new ones');
-        const countBefore57 = await evalJs(habitCount57);
-        assert.ok(countBefore57 >= 2.9 && countBefore57 <= 3.01, `3 sends learned once each, got ${countBefore57}`);
-
-        // 3. Click fills the box without sending; re-renders never count the same turn twice
-        await evalJs(`(() => { document.querySelector('#composer-suggest-strip .composer-suggest-pill.is-frequent')?.click(); return true; })()`);
+        // Reply choices still fill the composer without sending.
+        await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #1"]')?.click(); return true; })()`);
         await new Promise((r) => setTimeout(r, 200));
-        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Would any of these have a strong impact?', 'Frequent chip fills the composer');
+        assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Work on #1', 'Reply choice fills the composer');
         assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Strip hides once the box holds text');
         await evalJs(`(() => { const inp = document.getElementById('composer-input'); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
         await waitCond57(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip back after clearing');
         await new Promise((r) => setTimeout(r, 900));
-        assert.strictEqual(await evalJs(habitCount57), countBefore57, 'Re-renders and re-syncs never count a turn again');
-        // Two reloads: the per-session high-water mark survives, so nothing is counted twice
+        // Reopen the same conversation with the legacy browser data still present.
         for (let boot57 = 0; boot57 < 2; boot57 += 1) {
           await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
           await waitCond57(`Boolean(document.getElementById('mobile-sync-btn'))`, `reload ${boot57 + 1} ready`);
           await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-          await waitCond57(`(() => { const s = ${stripState57}; return s.frequent !== ''; })()`, `frequent chip after reload ${boot57 + 1}`);
+          await openTab57('p57-neutral');
+          await waitCond57(`(${stripState57}).fills.includes('Work on #1')`, 'neutral choices after reload');
           await new Promise((r) => setTimeout(r, 1000));
-          assert.strictEqual(await evalJs(habitCount57), countBefore57, `Reload ${boot57 + 1} must not count a turn again`);
+          assert.deepStrictEqual((await evalJs(stripState57)).fills, neu57.fills, 'Only reply choices survive a reload');
         }
 
-        // 4. Plain reply: the habit was typed after lists of choices, so no frequent chip here
+        // A plain reply has no choices. The entire strip, including its dismiss button, must disappear.
         await openTab57('p57-plain');
         await new Promise((r) => setTimeout(r, 400));
         const pl57 = await evalJs(stripState57);
-        assert.strictEqual(pl57.frequent, '', `no frequent chip after a plain reply: ${JSON.stringify(pl57)}`);
+        assert.ok(pl57.hidden && !pl57.fills.length, JSON.stringify(pl57));
 
         // 5. Phone 390x844, dark & light: the longer strip scrolls inside itself, 0 px page overflow
         await openTab57('p57-neutral');
-        await waitCond57(`(() => { const s = ${stripState57}; return s.frequent !== ''; })()`, 'frequent chip back for phone check');
+        await waitCond57(`(() => { const s = ${stripState57}; return s.fills.includes('Work on #1'); })()`, 'choices back for phone check');
         for (const theme57 of ['dark', 'light']) {
           await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme57)}); return true; })()`);
           await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
@@ -24803,15 +24789,16 @@ async function main() {
             const rect = strip?.getBoundingClientRect();
             return { width: window.innerWidth, scrollW: document.documentElement.scrollWidth, stripRight: rect ? Math.round(rect.right) : 0 };
           })()`);
+          assert.deepStrictEqual((await evalJs(stripState57)).fills, neu57.fills, 'Only reply choices on phone');
           assert.ok(mob57.scrollW <= mob57.width, `Phone ${theme57} overflow (${mob57.scrollW} > ${mob57.width})`);
           assert.ok(mob57.stripRight <= mob57.width + 1, `Phone ${theme57} strip clipped (${mob57.stripRight} > ${mob57.width})`);
           if (process.env.THEO_PWA_SHOT_DIR && theme57 === 'dark') {
             await new Promise((r) => setTimeout(r, 150));
             const shotM58 = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 844 - 330, width: 390, height: 330, scale: 1 } }, sessionId);
-            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-and-frequent-chips-phone.png'), Buffer.from(shotM58.data, 'base64'));
+            fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'choice-chips-phone.png'), Buffer.from(shotM58.data, 'base64'));
           }
         }
-        console.log('[PASS] Adversarial #58: Choice chips follow the reply (Option 1..3 + Recommended, neutral never on Tab, no Park) & frequent-prompt chip (learned once per turn across sessions, context-matched, fill-only, phone 0px overflow) verified');
+        console.log('[PASS] Adversarial #58: Choice chips follow the reply (Option 1..3 + Recommended, neutral never on Tab, no Park), no history pills, fill only, phone 0px overflow verified');
       } finally {
         srv.mockStatePayload = prevState57;
         srv.mockThreadHandler = prevThreadHandler57;

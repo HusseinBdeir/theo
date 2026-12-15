@@ -2099,7 +2099,7 @@
   }
 
   // The Hub sends these as real turns. Keep their ordinals for editing later prompts,
-  // but don't show them or learn their sentences as the owner's frequent prompts.
+  // but keep them out of chat and reply suggestions.
   function hasRecoveryIntro(text) {
     const prefix = /^continue\s+[-–—]\s+Note:\s+/i.exec(text);
     if (!prefix) return false;
@@ -2114,7 +2114,7 @@
     );
   }
 
-  // Earlier clients split these notes into separate sentences before saving them.
+  // A suggested follow-up can contain just one sentence from a recovery note.
   const recoverySentences = new Set([
     'The limit has reset.',
     'THEO switched to a standby account that has room for this model.',
@@ -2132,8 +2132,8 @@
     return hasRecoveryIntro(body) && /(?:cut off|carry on|each step finishes quickly)\.$/i.test(body);
   }
 
-  function isRecoverySuggestion(text, norm = normalizePromptSentence(text)) {
-    return hasRecoveryIntro(text) || recoverySentences.has(norm);
+  function isRecoverySuggestion(text) {
+    return hasRecoveryIntro(text) || recoverySentences.has(normalizePromptSentence(text));
   }
 
   function isNonSubstantiveUserTurn(m) {
@@ -12301,34 +12301,6 @@
     return { chips: neutral.map(label), recommended: '', kind: choice.kind };
   }
 
-  // Frequent prompts (v150): a one-tap chip for what the owner types most. Learned on this device from the
-  // user turns of every session the app has loaded, so prompts typed in VS Code or on another device count
-  // too. Each user turn counts once (per session, a high-water mark on the turn's own time and id, kept
-  // across reloads), sentences are clustered so "would any of these have a strong impact?" and "what do you
-  // think of these, would any have a strong impact?" are one habit, counts fade with a 21-day half-life,
-  // and a habit is shown after replies like the ones it was typed after (a list of choices, or anything
-  // else). Learning runs in idle-time slices, never inside a render. Fill only: the chip never sends.
-  const FREQ_PROMPTS_KEY = 'theo_frequent_prompts_v1';
-  const FREQ_HALF_LIFE_MS = 21 * 24 * 3600 * 1000;
-  const FREQ_MAX_CLUSTERS = 80;
-  const FREQ_MAX_VARIANTS = 6;
-  const FREQ_MAX_THREADS = 600;
-  // Faded counts: 3 sends stay above 2.5 for about 6 days, 2 sends never qualify.
-  const FREQ_MIN_TOTAL = 2.5;
-  const FREQ_MIN_CONTEXT = 1.75;
-  const FREQ_SWEEP_EVERY_MS = 20000;
-  const FREQ_SLICE_MS = 8;
-  const SUGGEST_FREQ_SVG =
-    '<svg class="suggest-pill-ico is-frequent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.8v2.6h2.6"/><path d="M8 5.4V8l1.8 1.2"/></svg>';
-  let freqStore = null;
-  let freqNormIndex = null;
-  let freqSaveTimer = 0;
-  let freqLastSweepAt = 0;
-  let freqLastSweepCount = -1;
-  let freqSweepQueue = null;
-  let freqSweepChanged = false;
-  const freqThreadSigs = new Map();
-
   function hashSuggestText(str) {
     let h = 2166136261;
     const s = String(str || '');
@@ -12339,72 +12311,6 @@
     return h.toString(36);
   }
 
-  const finiteNonNeg = (x, cap) => {
-    const n = Number(x);
-    return Number.isFinite(n) && n > 0 ? Math.min(n, cap) : 0;
-  };
-
-  function rebuildFreqNormIndex() {
-    freqNormIndex = new Map();
-    for (const c of freqStore.clusters) {
-      for (const norm of Object.keys(c.v)) freqNormIndex.set(norm, c);
-    }
-  }
-
-  function loadFreqStore() {
-    if (freqStore) return freqStore;
-    let parsed = null;
-    try {
-      parsed = JSON.parse(localStorage.getItem(FREQ_PROMPTS_KEY) || 'null');
-    } catch {}
-    const now = Date.now();
-    const clusters = [];
-    for (const c of Array.isArray(parsed?.clusters) ? parsed.clusters.slice(0, FREQ_MAX_CLUSTERS) : []) {
-      if (!c || typeof c !== 'object' || !c.v || typeof c.v !== 'object') continue;
-      const v = Object.create(null);
-      for (const [norm, ent] of Object.entries(c.v).slice(0, FREQ_MAX_VARIANTS)) {
-        if (!norm || norm.length > 140) continue;
-        const x = String(ent?.x || '').slice(0, 140);
-        if (!x || isRecoverySuggestion(x)) continue;
-        v[norm] = { x, n: finiteNonNeg(ent?.n, 1e6) };
-      }
-      if (!Object.keys(v).length) continue;
-      const t = finiteNonNeg(c.t, now) || now;
-      clusters.push({ v, ch: finiteNonNeg(c.ch, 1e6), ot: finiteNonNeg(c.ot, 1e6), t });
-    }
-    const threads = new Map();
-    const rawThreads = parsed?.threads && typeof parsed.threads === 'object' ? parsed.threads : {};
-    for (const [k, rec] of Object.entries(rawThreads).slice(0, FREQ_MAX_THREADS)) {
-      if (!k || k.length > 16 || !Array.isArray(rec)) continue;
-      const hw = finiteNonNeg(rec[0], now + 365 * 86400000);
-      const ids = Array.isArray(rec[1]) ? rec[1].filter((x) => typeof x === 'string' && x.length < 80).slice(0, 20) : [];
-      const hsRaw = Number(rec[2]);
-      const hs = Number.isFinite(hsRaw) && hsRaw >= 0 ? Math.min(hsRaw, 1e9) : -1;
-      threads.set(k, { hw, ids, hs });
-    }
-    freqStore = { clusters, threads };
-    rebuildFreqNormIndex();
-    return freqStore;
-  }
-
-  function saveFreqStoreSoon() {
-    if (freqSaveTimer) return;
-    freqSaveTimer = setTimeout(() => {
-      freqSaveTimer = 0;
-      if (!freqStore) return;
-      const threads = {};
-      for (const [k, rec] of freqStore.threads) threads[k] = [rec.hw, rec.ids, rec.hs];
-      const clusters = freqStore.clusters.map((c) => ({ v: c.v, ch: c.ch, ot: c.ot, t: c.t }));
-      try {
-        localStorage.setItem(FREQ_PROMPTS_KEY, JSON.stringify({ v: 1, clusters, threads }));
-      } catch {}
-    }, 800);
-  }
-
-  function freqDecay(ms) {
-    return ms <= 0 ? 1 : Math.pow(0.5, ms / FREQ_HALF_LIFE_MS);
-  }
-
   function normalizePromptSentence(s) {
     return String(s || '')
       .toLowerCase()
@@ -12412,258 +12318,6 @@
       .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-  }
-
-  function splitPromptSentences(text) {
-    const body = String(text || '')
-      .replace(/\r\n?/g, '\n')
-      .replace(/```[\s\S]*?```/g, '\n')
-      .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1>/gi, '\n')
-      .split('\n')
-      .filter((ln) => {
-        const t = ln.trim();
-        return t && !/^(?:>|\[|attached:)/i.test(t);
-      })
-      .join('\n');
-    const out = [];
-    for (const piece of body.split(/(?<=[?!.])\s+|\n+/)) {
-      const s = piece.trim().replace(/^(?:and|also|then|so|but|plus|ok(?:ay)?)[,\s]+/i, '').trim();
-      if (s) out.push(s);
-    }
-    return out;
-  }
-
-  function isLearnablePromptSentence(raw, norm) {
-    if (raw.length < 8 || raw.length > 90 || isRecoverySuggestion(raw, norm)) return false;
-    // Numbers, commands, links, paths and file names belong to one task, not to a habit.
-    if (/\d|^\/|https?:|[`@\\]|[\w-]\/[\w-]|\b[\w-]+\.[a-z]{1,5}\b/i.test(raw)) return false;
-    return norm.split(' ').length >= 3;
-  }
-
-  function classifyReplyContext(text) {
-    const s = String(text || '');
-    const listItems = s.split('\n').filter((ln) => CHOICE_LIST_ITEM_RE.test(ln)).length;
-    return listItems >= 2 || /\b(?:Suggestion|Idea|Option|Recommendation|Improvement)s?\b/i.test(s) ? 'ch' : 'ot';
-  }
-
-  function freqClusterRep(c) {
-    if (c._rep) return c._rep;
-    let bestNorm = '';
-    let best = null;
-    for (const [norm, ent] of Object.entries(c.v)) {
-      if (!best || ent.n > best.n || (ent.n === best.n && norm.length < bestNorm.length)) {
-        best = ent;
-        bestNorm = norm;
-      }
-    }
-    const set = new Set(bestNorm.split(' ').filter(Boolean));
-    c._rep = { norm: bestNorm, text: best ? best.x : '', set };
-    return c._rep;
-  }
-
-  function findFreqCluster(store, norm, sentSet) {
-    const exact = freqNormIndex.get(norm);
-    if (exact) return exact;
-    let best = null;
-    let bestJac = 0;
-    for (const c of store.clusters) {
-      const repSet = freqClusterRep(c).set;
-      if (!repSet.size) continue;
-      let shared = 0;
-      for (const t of repSet) if (sentSet.has(t)) shared += 1;
-      if (!shared) continue;
-      const repIn = shared / repSet.size;
-      const sentIn = shared / sentSet.size;
-      const ok =
-        (repSet.size >= 4 && repIn >= 0.85 && sentSet.size <= repSet.size * 2.2) ||
-        (sentSet.size >= 4 && sentIn >= 0.85 && repSet.size <= sentSet.size * 2.2);
-      if (!ok) continue;
-      const jac = shared / (repSet.size + sentSet.size - shared);
-      if (jac > bestJac) {
-        bestJac = jac;
-        best = c;
-      }
-    }
-    return best;
-  }
-
-  function trimFreqClusters(store, now) {
-    if (store.clusters.length <= FREQ_MAX_CLUSTERS) return;
-    store.clusters.sort((a, b) => (b.ch + b.ot) * freqDecay(now - b.t) - (a.ch + a.ot) * freqDecay(now - a.t));
-    store.clusters.length = FREQ_MAX_CLUSTERS;
-    rebuildFreqNormIndex();
-  }
-
-  function recordFrequentPromptSentence(store, raw, norm, ctx, ts, now) {
-    let c = findFreqCluster(store, norm, new Set(norm.split(' ').filter(Boolean)));
-    if (!c) {
-      c = { v: Object.create(null), ch: 0, ot: 0, t: ts };
-      store.clusters.push(c);
-    }
-    if (ts >= c.t) {
-      const k = freqDecay(ts - c.t);
-      c.ch *= k;
-      c.ot *= k;
-      c.t = ts;
-      c[ctx] += 1;
-    } else {
-      c[ctx] += freqDecay(c.t - ts);
-    }
-    const ent = c.v[norm] || { x: raw, n: 0 };
-    ent.n += 1;
-    if (ts >= c.t) ent.x = raw;
-    c.v[norm] = ent;
-    freqNormIndex.set(norm, c);
-    const variants = Object.entries(c.v);
-    if (variants.length > FREQ_MAX_VARIANTS) {
-      variants.sort((a, b) => a[1].n - b[1].n);
-      delete c.v[variants[0][0]];
-      if (freqNormIndex.get(variants[0][0]) === c) freqNormIndex.delete(variants[0][0]);
-    }
-    c._rep = null;
-    // Keep the working set bounded inside a long ingest, not only after it.
-    if (store.clusters.length > FREQ_MAX_CLUSTERS + 40) trimFreqClusters(store, now);
-  }
-
-  function freqTurnId(m) {
-    if (m.id !== undefined && m.id !== null && m.id !== '') return `i${String(m.id).slice(0, 60)}`;
-    if (Number.isFinite(Number(m.stepIndex))) return `s${Number(m.stepIndex)}`;
-    if (Number.isFinite(Number(m.turnOrdinal))) return `o${Number(m.turnOrdinal)}`;
-    return `h${hashSuggestText(m.text || '')}`;
-  }
-
-  function ingestThreadUserPrompts(tid, messages, now) {
-    const list = Array.isArray(messages) ? messages : [];
-    if (!tid || !list.length) return false;
-    const last = list[list.length - 1];
-    const sig = `${list.length}:${last?.id || last?.stepIndex || ''}:${String(last?.text || '').length}`;
-    if (freqThreadSigs.get(tid) === sig) return false;
-    freqThreadSigs.set(tid, sig);
-    if (freqThreadSigs.size > FREQ_MAX_THREADS) freqThreadSigs.delete(freqThreadSigs.keys().next().value);
-    const store = loadFreqStore();
-    const tKey = hashSuggestText(tid);
-    const rec = store.threads.get(tKey) || { hw: 0, ids: [], hs: -1 };
-    let hw = rec.hw;
-    let hwIds = rec.ids.slice();
-    let hs = rec.hs;
-    let lastAssistantText = '';
-    let changed = false;
-    for (const m of list) {
-      if (!m) continue;
-      if (m.role === 'assistant') {
-        lastAssistantText = String(m.finalReplyText || m.text || '');
-        continue;
-      }
-      if (m.role !== 'user' || isNonSubstantiveUserTurn(m)) continue;
-      // Optimistic copies of a send or an answer are skipped: the server's copy of that turn is the one counted.
-      if (m.optimistic || /^(?:local|opt)-/.test(String(m.id || ''))) continue;
-      let ts = Number(m.at) || Date.parse(m.createdAt || '') || 0;
-      if (ts > 0 && ts < 1e11) ts *= 1000; // a live overlay turn carries seconds
-      const id = freqTurnId(m);
-      if (ts > 0) {
-        // Each turn once, across reloads: turns at or before this session's high-water mark were counted.
-        // (A host clock ahead of this device only moves the mark forward; its later turns still sort after.)
-        if (ts < rec.hw || (ts === rec.hw && rec.ids.includes(id))) continue;
-        if (ts > hw) {
-          hw = ts;
-          hwIds = [id];
-        } else if (ts === hw && !hwIds.includes(id)) {
-          hwIds.push(id);
-        }
-      } else {
-        // Antigravity turns can come without a time: their step number orders them instead.
-        const step = Number(m.stepIndex);
-        if (!Number.isFinite(step) || step <= rec.hs) continue;
-        hs = Math.max(hs, step);
-      }
-      changed = true;
-      let human = extractTaskNotificationsFromText(m.text || '', m.taskNotifications).humanText;
-      const wrapped = String(human || '').match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
-      human = stripClaudeInternalTags(wrapped ? wrapped[1] : human).trim();
-      // Long turns are specs or pasted material, not habits.
-      if (!human || human.length > 400 || isRecoveryPrompt(human)) continue;
-      const ctx = classifyReplyContext(lastAssistantText);
-      for (const raw of splitPromptSentences(human)) {
-        const norm = normalizePromptSentence(raw);
-        if (isLearnablePromptSentence(raw, norm)) recordFrequentPromptSentence(store, raw, norm, ctx, Math.min(ts || now, now), now);
-      }
-    }
-    if (!changed) return false;
-    store.threads.delete(tKey);
-    store.threads.set(tKey, { hw, ids: hwIds.slice(-20), hs });
-    while (store.threads.size > FREQ_MAX_THREADS) store.threads.delete(store.threads.keys().next().value);
-    trimFreqClusters(store, now);
-    saveFreqStoreSoon();
-    return true;
-  }
-
-  const freqIdle = (fn) =>
-    typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
-      ? window.requestIdleCallback(fn, { timeout: 1500 })
-      : setTimeout(fn, 60);
-
-  function runFrequentPromptSweepSlice() {
-    const queue = freqSweepQueue;
-    if (!queue) return;
-    const t0 = performance.now();
-    const now = Date.now();
-    while (queue.length && performance.now() - t0 < FREQ_SLICE_MS) {
-      const tid = queue.shift();
-      const thr = S.threadsCache?.[tid];
-      if (thr && ingestThreadUserPrompts(tid, thr.messages, now)) freqSweepChanged = true;
-    }
-    if (queue.length) {
-      freqIdle(runFrequentPromptSweepSlice);
-      return;
-    }
-    freqSweepQueue = null;
-    if (freqSweepChanged) {
-      freqSweepChanged = false;
-      // New habits learned: show them on the open session (the next sweep finds nothing new, so no loop).
-      syncComposerPromptSuggestions();
-    }
-  }
-
-  // Learning never runs inside a render: the open session is queued first, then every cached session,
-  // and the queue is worked in ~8 ms idle slices.
-  function scheduleFrequentPromptSweep(tid, now) {
-    const entries = Object.keys(S.threadsCache || {});
-    const full = now - freqLastSweepAt >= FREQ_SWEEP_EVERY_MS || entries.length !== freqLastSweepCount;
-    const queue = [];
-    if (tid) queue.push(tid);
-    if (full) {
-      freqLastSweepAt = now;
-      freqLastSweepCount = entries.length;
-      for (const id of entries) {
-        if (id !== tid && !/^(?:__new__|draft-new-|cmd-)/.test(id)) queue.push(id);
-      }
-    }
-    if (freqSweepQueue) {
-      for (const id of queue) if (!freqSweepQueue.includes(id)) freqSweepQueue.push(id);
-      return;
-    }
-    freqSweepQueue = queue;
-    freqIdle(runFrequentPromptSweepSlice);
-  }
-
-  function pickFrequentPromptChip(replyText, exclude, now) {
-    const store = loadFreqStore();
-    const ctx = classifyReplyContext(replyText);
-    const other = ctx === 'ch' ? 'ot' : 'ch';
-    let best = null;
-    let bestScore = 0;
-    for (const c of store.clusters) {
-      const k = freqDecay(now - c.t);
-      const total = (c.ch + c.ot) * k;
-      const score = (c[ctx] + 0.25 * c[other]) * k;
-      if (total < FREQ_MIN_TOTAL || score < FREQ_MIN_CONTEXT || score <= bestScore) continue;
-      const rep = freqClusterRep(c).text;
-      const text = sanitizeClientSuggestedPrompt(rep ? rep.charAt(0).toUpperCase() + rep.slice(1) : '');
-      if (!text || exclude.has(text.toLowerCase())) continue;
-      best = text;
-      bestScore = score;
-    }
-    return best || '';
   }
 
   function extractDeterministicPromptSuggestions(messages, activeRow, threadDetail) {
@@ -12777,7 +12431,7 @@
     };
   }
 
-  function applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh, frequent = '') {
+  function applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh) {
     const stripEl = S.$('composer-suggest-strip');
     const inp = S.$('composer-input');
     const cleanPrimary = sanitizeClientSuggestedPrompt(primary);
@@ -12792,15 +12446,11 @@
       cleanChips.push(cc);
       if (cleanChips.length >= 3) break;
     }
-    let cleanFrequent = sanitizeClientSuggestedPrompt(frequent);
-    if (cleanFrequent && seen.has(cleanFrequent.toLowerCase())) cleanFrequent = '';
-
     activeComposerSuggestionState = {
       threadId: tid || '',
       turnKey: turnKey || '',
       primary: cleanPrimary,
-      chips: cleanChips,
-      frequent: cleanFrequent
+      chips: cleanChips
     };
 
     if (inp) {
@@ -12809,7 +12459,7 @@
     }
 
     if (!stripEl) return;
-    if (!cleanPrimary && cleanChips.length === 0 && !cleanFrequent) {
+    if (!cleanPrimary && cleanChips.length === 0) {
       if (!stripEl.hidden) stripEl.hidden = true;
       if (lastRenderedSuggestSig !== '') {
         stripEl.innerHTML = '';
@@ -12818,7 +12468,7 @@
       return;
     }
 
-    const sig = `${tid}|${turnKey}|${cleanPrimary}|${cleanChips.join('\u0001')}|${cleanFrequent}`;
+    const sig = `${tid}|${turnKey}|${cleanPrimary}|${cleanChips.join('\u0001')}`;
     if (sig !== lastRenderedSuggestSig) {
       const parts = [];
       if (cleanPrimary) {
@@ -12829,11 +12479,6 @@
       for (const chip of cleanChips) {
         parts.push(
           `<button type="button" class="composer-suggest-pill" data-suggest-fill="${S.esc(chip)}" aria-label="Fill prompt: ${S.esc(chip)}"><span class="suggest-pill-text">${S.esc(chip)}</span></button>`
-        );
-      }
-      if (cleanFrequent) {
-        parts.push(
-          `<button type="button" class="composer-suggest-pill is-frequent" data-suggest-fill="${S.esc(cleanFrequent)}" data-suggest-frequent="1" aria-label="Fill a prompt you often send: ${S.esc(cleanFrequent)}">${SUGGEST_FREQ_SVG}<span class="suggest-pill-text">${S.esc(cleanFrequent)}</span></button>`
         );
       }
       parts.push(
@@ -12949,16 +12594,7 @@
       }
     }
 
-    let frequent = '';
-    try {
-      const nowMs = Date.now();
-      // Learning happens in idle slices; this render only reads what is already learned.
-      scheduleFrequentPromptSweep(tid, nowMs);
-      const exclude = new Set([primary, ...chips].filter(Boolean).map((c) => String(c).toLowerCase()));
-      frequent = pickFrequentPromptChip(det.cleanBody, exclude, nowMs);
-    } catch {}
-
-    applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh, frequent);
+    applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh);
   }
 
   function getPrimaryComposerSuggestion() {
