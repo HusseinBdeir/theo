@@ -3762,9 +3762,9 @@
 
   function accountGroupHeader(provider, count) {
     const open = !S.prefs.foldedAccountProviders.includes(provider);
-    return `<button type="button" class="acct-group" data-acct-group="${S.esc(provider)}" aria-expanded="${open}">
+    return `<button type="button" class="acct-group${count === 1 ? ' acct-single' : ''}" aria-label="${S.esc(S.providerLabel(provider))} accounts (${count})" data-acct-group="${S.esc(provider)}" aria-expanded="${open}">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>${S.esc(S.providerLabel(provider))}
+      <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span><span>${S.esc(S.providerLabel(provider))}</span>
       <span class="tabular">${count}</span><span>${open ? 'Used' : ''}</span>
     </button>`;
   }

@@ -26594,8 +26594,31 @@ html[data-theme="light"] .sess-bulk-link {
 }
 
 /* Provider groups remain in place while the account preview floats next to them. */
-#ide-sidebar-accounts { container-type: inline-size; }
-.ide-explorer-sidebar #ide-sidebar-accounts {
+#ide-sidebar-accounts {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  grid-auto-rows: max-content;
+}
+#ide-sidebar-accounts > .ide-acct-card { grid-column: 1 / -1; }
+/* Single logins share the row with their provider control to leave room for Sessions. */
+#ide-sidebar-accounts .acct-single[aria-expanded="true"] {
+  grid-column: 1;
+  padding: 0;
+  gap: 3px;
+  justify-content: center;
+  border: none;
+}
+#ide-sidebar-accounts .acct-single[aria-expanded="true"] span:not(.prov-glyph) { display: none; }
+#ide-sidebar-accounts .acct-single[aria-expanded="true"] + .ide-acct-card { grid-column: 2; }
+#ide-sidebar-accounts .acct-single + .acct-entry .acct-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 7px;
+  justify-content: flex-end;
+}
+.acct-single + .acct-entry .acct-window b { min-width: 0; }
+.ide-explorer-sidebar #ide-sidebar-accounts:has(> :nth-child(5)) {
   max-height: 47vh;
   overflow: hidden auto;
   scrollbar-width: thin;
