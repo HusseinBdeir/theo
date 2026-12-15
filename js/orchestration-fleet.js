@@ -210,6 +210,8 @@
       job: {
         jobId: rawJob.jobId,
         status: rawJob.status.trim(),
+        recovery: rawJob.recovery?.version===3 ? rawJob.recovery : undefined,
+        waiting: rawJob.waiting===true,
         paused: rawJob.paused === true,
         terminal: rawJob.terminal === true,
         threadId: validId(rawJob.threadId) ? rawJob.threadId : (nonempty(rawJob.threadId) ? rawJob.threadId.trim() : ''),
@@ -1366,7 +1368,41 @@
           return {...d,error};
         }
       }
-      function queueView(status) {
+      async function queueView(status) {
+        if (!current(n) || !owner?.queueId || (!status.missing && status.id !== owner.queueId))
+          throw Error('Checking the current run.');
+        const recovery=status.recovery?.version===3 ? status.recovery : undefined;
+        if (status.missing) throw Error('Waiting for the original queue receipt. Check the server before retrying.');
+        if (recovery && status.jobId && status.deviceId) {
+          const queueId=owner.queueId;
+          const server=list().find(d=>d.id===status.deviceId);
+          const label=server ? name(server) : owner.name || 'the original server';
+          if (owner.jobId && owner.jobId!==status.jobId) throw Error('The original job could not be confirmed.');
+          jobServer=target=status.deviceId;
+          remember({queueId,id:target,jobId:status.jobId,name:label});
+          const row=await probe(server || {id:target,online:false},{intentId:queueId});
+          if (!current(n)||owner?.queueId!==queueId) throw Error('Updating the current run.');
+          const live=row.state;
+          const matched=live?.load?.receipt===status.jobId && live.job?.jobId===status.jobId;
+          if (status.terminal || (matched && live.job.terminal && !live.load.unresolved)) {
+            remember(null);
+            hosts.disabled=false;
+            hint('Last run on '+label);
+            if (matched && live.job.terminal) return {...live,job:{...live.job,recovery}};
+            return {supported:true,reason:'The original run ended. Reconnect to inspect its result.',
+              job:{jobId:status.jobId,status:'Run ended',terminal:true,tasks:[],recovery}};
+          }
+          const stopping=recovery.stopRequested || live?.job?.status==='Stop requested' && matched;
+          if (matched && !live.job.terminal) {
+            hint('Running on '+label);
+            return {...live,job:{...live.job,recovery:{...recovery,stopRequested:stopping},
+              status:stopping?'Stop requested':live.job.status}};
+          }
+          const title=stopping?'Stop requested':'Waiting for '+(recovery.pinned?'pinned server · ':'')+label;
+          hint(title);
+          return {supported:true,reason:'Checking the original job on '+label+'. No replacement will start.',
+            job:{jobId:status.jobId,status:title,terminal:false,tasks:[],waiting:true,recovery}};
+        }
         const phase = status.phase;
         if (status.missing || status.terminal) {
           remember(null);
@@ -1383,11 +1419,11 @@
           return read();
         }
         const waiting = phase === 'waiting' || phase === 'paused';
-        const title = waiting ? 'Waiting for a server' : 'Confirming start on '+name(list().find(d=>d.id===status.deviceId));
+        const title = recovery?.stopRequested ? 'Stop requested' : waiting ? 'Waiting for a server' : 'Confirming start on '+name(list().find(d=>d.id===status.deviceId));
         const reason = waiting ? 'Will start automatically when a matching server is free. Expires at '+
           new Date(status.expires).toLocaleTimeString()+'.' : 'Checking the original server before enabling job controls.';
         hint(title);
-        return {supported:true,reason,job:{jobId:status.id,status:title,paused:phase==='paused',terminal:false,tasks:[]}};
+        return {supported:true,reason,job:{jobId:status.id,status:title,recovery,waiting:!waiting,paused:phase==='paused',terminal:false,tasks:[]}};
       }
       async function read() {
         if (!current(n)) throw Error('Reopen Orchestrate to continue.');
@@ -1395,7 +1431,7 @@
         const stamp = revision;
         const rows = await Promise.all(list().map(d => probe(d,{
           ...(ctx.deviceId === d.id ? {threadId:ctx.threadId} : {}),
-          ...(owner?.id === d.id ? {intentId:owner.intentId} : {}),
+          ...(owner?.id === d.id ? {intentId:owner.intentId,sentAt:owner.at} : {}),
           role:selected()?.role.value, visual:selected()?.visual.checked
         })));
         if (!current(n) || stamp !== revision) throw Error('Updating server selection…');
@@ -1419,8 +1455,8 @@
           throw Error(server ? server + ' - ' + reason : 'Connect a paired server to run this task.');
         }
         const s = chosen.state;
-        if (owner && !owner.jobId && !s.load?.receipt && (!s.job || s.job.terminal)) {
-          if (!s.load || Date.now()-owner.at < 140000) throw Error('Checking whether the original server accepted Start.');
+        if (owner && !owner.jobId && !s.load?.receipt) {
+          if (!s.load || s.load.rejectedIntent!==owner.intentId) throw Error('Checking whether the original server accepted Start.');
           remember(null);
         }
         if (owner && (owner.jobId || s.load?.receipt) && s.job?.jobId !== (owner.jobId || s.load.receipt)) {
@@ -1476,16 +1512,18 @@
           }
         }
         if (!current(n) || pending) throw Error('Wait for the server check.');
-        if (owner?.queueId && input.jobId === owner.queueId) {
+        if (owner?.queueId && (input.jobId === owner.queueId ||
+            (input.jobId===owner.jobId && input.action==='stop'))) {
           const status = await queue({action:input.action==='stop'?'cancel':input.action,id:owner.queueId});
           const result = await queueView(status);
-          if (status.phase==='sent' || status.jobId) {
+          if (!status.recovery && (status.phase==='sent' || status.jobId)) {
             result.reason='Dispatch already began. Wait for confirmation and use the job controls.';
           }
           return result;
         }
         if (!target) throw Error('Wait for the server check.');
         if (input.action !== 'start') {
+          if(owner?.jobId && input.jobId!==owner.jobId) throw Error('Stale control. Refresh the run.');
           const result = await request(jobServer,input);
           if (result.job?.terminal) { resultId = result.job.jobId; remember(null); hosts.disabled = false; }
           return result;
@@ -1514,7 +1552,7 @@
               const candidates = available.map(d=>({id:d.id,cwd:d.id===original ? input.cwd :
                 d.state.load.projects.find(w=>w.id===project.id).path}));
               remember({queueId:id});
-              const status = await queue({action:'enqueue',id,project:project.id,preferred:winner?.id,
+              const status = await queue({action:'enqueue',id,pinned:pin()!=='auto',project:project.id,preferred:winner?.id,
                 candidates,task:{...input,baseline}});
               if (!status.missing && !status.terminal) clearStartedDraft(input.prompt);
               return queueView(status);

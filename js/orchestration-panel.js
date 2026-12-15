@@ -201,6 +201,17 @@
         </section>`
       : '';
 
+    const rec=job.recovery;
+    const phases={waiting:'Waiting for a server',sent:'Start sent',running:'Running',paused:'Paused',
+      cancelled:'Cancelled',expired:'Expired',finished:'Run ended',blocked:'Needs attention'};
+    const steps={build:'Build',design:'Design',review:'Review',visual:'Visual check'};
+    const history=rec?.version===3 && Array.isArray(rec.events) ? rec.events.slice(-32)
+      .filter(e=>e && Object.hasOwn(phases,e.phase)).map(e=>{
+        const label=e.stopRequested && e.phase!=='finished'?'Stop requested':phases[e.phase];
+        const time=Number.isSafeInteger(e.at) && e.at>0?new Date(e.at).toLocaleTimeString():'';
+        return '<li>'+escapeHtml([time,label,Object.hasOwn(steps,e.step)?steps[e.step]:''].filter(Boolean).join(' · '))+'</li>';
+      }).join('') : '';
+    const lastStep=history && Object.hasOwn(steps,rec.step) ? steps[rec.step] : '';
     return `<section class="orchestration-panel" aria-label="Auto job" data-tone="${jobTone}">
       <div class="orchestration-panel__head">
         <div class="orchestration-panel__progress" role="status">
@@ -213,11 +224,13 @@
           <button type="button" data-action="stop" data-tone="failed" aria-label="Stop orchestration">Stop</button>
         </div>
       </div>
+      ${lastStep ? '<p class="orchestration-panel__headline">Last confirmed step · '+lastStep+'</p>' : ''}
       ${overview}
       ${attention}
       ${reviews}
       <details${expanded ? ' open' : ''}>
         <summary>Task details <span class="orchestration-panel__summary-count">${plural(total, 'task', 'tasks')}</span></summary>
+        ${history ? '<h3>Run history</h3><ol>'+history+'</ol>' : ''}
         ${total ? `<ol class="orchestration-panel__tasks">${items.join('')}</ol>` : '<p class="orchestration-panel__empty">No tasks reported yet.</p>'}
       </details>
     </section>`;
@@ -232,6 +245,7 @@
     const job = source && {
       jobId: source.jobId,
       status: source.status,
+      recovery: source.recovery,
       paused: source.paused === true,
       terminal: source.terminal === true,
       tasks: source.tasks,

@@ -33,7 +33,7 @@
       const job = state.job, active = !!job && !job.terminal;
       form.hidden = active;
       form.querySelector('button').disabled = pending || !!state.busy || !!callbacks.blockStart?.();
-      resume.hidden = !active || !job.paused;
+      resume.hidden = !active || !job.paused || !!job.recovery?.stopRequested || !!job.waiting;
       resume.disabled = pending || !!state.busy;
       message.textContent = state.reason || '';
       const keepOpen = job && job.jobId === renderedJobId && panelTarget.querySelector?.('details')?.open;
@@ -52,7 +52,9 @@
         }
         panelTarget.querySelectorAll('button').forEach(button => {
           const action = button.dataset.action;
-          if (action === 'pause' && (job.paused || job.terminal) || action === 'stop' && job.terminal) button.hidden = true;
+          if ((action === 'pause' && (job.paused || job.terminal || job.waiting)) ||
+              (action === 'stop' && job.terminal) ||
+              (job.recovery?.stopRequested && action !== 'inspect')) button.hidden = true;
           button.disabled = pending || !!state.busy;
         });
       } else panelTarget.replaceChildren();
