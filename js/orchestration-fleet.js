@@ -1368,6 +1368,7 @@
           return {...d,error};
         }
       }
+      let confirmedHistory;
       async function queueView(status) {
         if (!current(n) || !owner?.queueId || (!status.missing && status.id !== owner.queueId))
           throw Error('Checking the current run.');
@@ -1382,6 +1383,7 @@
           remember({queueId,id:target,jobId:status.jobId,name:label});
           const row=await probe(server || {id:target,online:false},{intentId:queueId});
           if (!current(n)||owner?.queueId!==queueId) throw Error('Updating the current run.');
+          confirmedHistory={queueId,jobId:status.jobId,recovery};
           const live=row.state;
           const matched=live?.load?.receipt===status.jobId && live.job?.jobId===status.jobId;
           if (status.terminal || (matched && live.job.terminal && !live.load.unresolved)) {
@@ -1525,6 +1527,12 @@
         if (input.action !== 'start') {
           if(owner?.jobId && input.jobId!==owner.jobId) throw Error('Stale control. Refresh the run.');
           const result = await request(jobServer,input);
+          if (!current(n) || result.job?.jobId!==input.jobId) throw Error('Checking the original job.');
+          if (owner?.queueId && confirmedHistory?.queueId===owner.queueId &&
+              confirmedHistory.jobId===input.jobId) {
+            // Pause and Resume return a local job, without relay history.
+            return {...result,job:{...result.job,recovery:confirmedHistory.recovery}};
+          }
           if (result.job?.terminal) { resultId = result.job.jobId; remember(null); hosts.disabled = false; }
           return result;
         }
