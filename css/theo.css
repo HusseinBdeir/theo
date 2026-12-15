@@ -9064,7 +9064,8 @@ details.code-step-card[open] .step-row-chev {
 
 /* 6. Floating VS Code Command Capsule & Slash/@Mention Autocomplete */
 #view-chat .chat-composer {
-  padding: 4px 16px 12px;
+  padding: 4px 16px 6px;
+  gap: 5px;
   background: var(--bg-obsidian);
   flex-shrink: 0;
 }
