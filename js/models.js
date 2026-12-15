@@ -21,7 +21,7 @@
   });
 
   window.__theoRegisterModule('models', (S) => {
-  // Read the scheduled comparison only when requested, over the same authenticated
+  // The picker and the guide read the scheduled comparison over the same authenticated
   // host channels as the Inspector. Keep the report out of the public PWA and storage.
   const guideTasks = {
     code: ['Coding', 'Implementation, debugging and tests'],
@@ -104,17 +104,22 @@
     if (preferred && rows.slice(1).some(r => r[0] === preferred)) guidePeer.value = preferred;
     guideCompare();
   }
-  function guideShow(data, host) {
+  const GUIDE_MAX_AGE = 2 * 60 * 60 * 1000;
+  function guideTaskKeys(data) {
     if (data?.version !== 1 || !Number.isFinite(data.at) || !Array.isArray(data.scores)) throw Error();
-    const names = Object.keys(data.models);
     const tasks = Object.keys(guideTasks).filter(k => Array.isArray(data.tasks[k]) &&
-      data.tasks[k].length && data.tasks[k].every(row => Array.isArray(row) && names.includes(row[0])));
+      data.tasks[k].length && data.tasks[k].every(row => Array.isArray(row) && typeof row[0] === 'string' && Object.hasOwn(data.models,row[0])));
     if (!tasks.length) throw Error();
+    return tasks;
+  }
+  function guideShow(data, host) {
+    const tasks = guideTaskKeys(data);
+    const names = Object.keys(data.models);
     guideData = data;
     const old = guideTask.value;
     guideTask.replaceChildren(...tasks.map(k => new Option(guideTasks[k][0], k)));
     if (tasks.includes(old)) guideTask.value = old;
-    const stale = Date.now() - data.at*1000 > 2*3600000;
+    const stale = Date.now() - data.at*1000 > GUIDE_MAX_AGE;
     const status = S.$('guide-status');
     status.classList.toggle('guide-warning', stale || !!data.missing.length || !!data.gaps.length);
     status.textContent = [
@@ -134,6 +139,90 @@
     guideSelect(guidePeer.value);
     S.$('guide-content').hidden = false;
   }
+  async function fetchGuide(transport) {
+    const cmd = {type:'getFilePreview', path:'Reports/theo-models/current.json', workspaceId:'theo-memory'};
+    const parse = (result, host) => {
+      if (!result?.ok || result.truncated) throw Error();
+      const data = JSON.parse(result.content);
+      guideTaskKeys(data);
+      return {data, host};
+    };
+    const local = transport.localWsDevice || transport.appState?.device;
+    if (transport.connMode === 'local' && transport.localBridgeBase) {
+      try {
+        const query = new URLSearchParams({path:cmd.path,workspaceId:cmd.workspaceId});
+        const res = await transport.authFetchLocal(transport.localBridgeBase + '/api/file-preview?' + query,
+          {cache:'no-store',signal:AbortSignal.timeout(35000)});
+        if (res.ok) return parse(await res.json(), local?.name || 'Local host');
+      } catch {}
+    }
+    if (transport.edgeWsAuthed && transport.edgeWs?.readyState === 1) {
+      const hosts = transport.getUnifiedFleetDevices().filter(d => d.online && d.id);
+      if (!hosts.length && transport.appState?.device?.id) hosts.push(transport.appState.device);
+      return Promise.any(hosts.map(async d => {
+        const rpc = await transport.sendWsRpc(transport.edgeWs,{type:'rpc_cmd',targetDeviceId:d.id,cmd},35000);
+        return parse(rpc?.result || rpc, d.name);
+      }));
+    }
+    return null;
+  }
+
+  // Cache only the task order in memory. Never infer access or removal from a report:
+  // the planner can omit a provider or an account with no quota left.
+  const pickerTask = document.getElementById('picker-task');
+  let ranking = null;
+  let rankingRequest = null;
+  function rankingScope() {
+    return S.connMode === 'local' ? S.localBridgeBase : S.edgeWs;
+  }
+  function freshRanking() {
+    if (!ranking || ranking.scope !== rankingScope()) return null;
+    const age = Date.now() - ranking.at * 1000;
+    return age >= -300000 && age <= GUIDE_MAX_AGE ? ranking : null;
+  }
+  function applyRanking(data, scope) {
+    if (scope !== rankingScope() || (freshRanking() && data.at < ranking.at)) return;
+    const tasks = {};
+    for (const key of guideTaskKeys(data)) {
+      tasks[key] = data.tasks[key].filter(([id,,fit]) => fit === 1 || fit === 2)
+        .map(([id]) => ({id, provider: data.models[id]?.provider}));
+    }
+    ranking = {scope, at: data.at, tasks, readAt: Date.now()};
+    if (S.$('model-picker-popover')?.hidden === false) refreshOpenPickerAndRecommendUi();
+  }
+  function inferPickerTask() {
+    const text = String(S.$('composer-input')?.value || '').slice(0,4000);
+    const {kind} = classifyPromptIntent(text, {attachments:S.composerAttachments});
+    if (/\b(code review|review (?:my |the )?(?:code|diff|pr|changes)|pull request)\b/i.test(text)) return 'review';
+    if (/\b(ui|ux|css|layout|interface design|redesign)\b/i.test(text)) return 'ui';
+    if (/\b(architecture|systems engineering|migration|distributed systems)\b/i.test(text)) return 'systems';
+    if (/\b(reasoning|reason through)\b/i.test(text)) return 'reason';
+    if (/\b(fix|debug|implement|refactor|code|bug|tests?)\b/i.test(text)) return 'code';
+    return ({orchestrator:'systems', deep_reasoning:'reason', visual_browser_ui:'visual',
+      quick_lookup:'quick', large_context:'systems'})[kind] || 'code';
+  }
+  function preparePickerRanking() {
+    if (!pickerTask) return;
+    pickerTask.value = inferPickerTask();
+    const scope = rankingScope();
+    if (!scope || rankingRequest?.scope === scope) return;
+    if (freshRanking() && Date.now() - ranking.readAt < 5 * 60 * 1000) return;
+    const request = {scope};
+    rankingRequest = request;
+    fetchGuide(S).then(found => {
+      if (found && rankingRequest === request) applyRanking(found.data, scope);
+    }).catch(() => {}).finally(() => {
+      if (rankingRequest === request) rankingRequest = null;
+    });
+  }
+  if (pickerTask) {
+    pickerTask.replaceChildren(...Object.entries(guideTasks).map(([k,[name]]) => new Option(name,k)),
+      new Option('Catalog groups',''));
+    pickerTask.onchange = () => {
+      refreshOpenPickerAndRecommendUi();
+      pickerTask.closest('.vs-model-scroll').scrollTop = 0;
+    };
+  }
   async function readGuide(transport = S) {
     const seq = ++guideVersion;
     const status = S.$('guide-status');
@@ -145,35 +234,16 @@
     }, 4000);
     status.classList.remove('guide-warning');
     S.$('guide-content').hidden = true;
-    const cmd = {type:'getFilePreview', path:'Reports/theo-models/current.json', workspaceId:'theo-memory'};
-    const accept = (result, name) => {
-      if (seq !== guideVersion) return true;
-      if (!result?.ok || result.truncated) return false;
-      guideShow(JSON.parse(result.content), name);
-      return true;
-    };
-    const local = transport.localWsDevice || transport.appState?.device;
-    if (transport.connMode === 'local' && transport.localBridgeBase) {
-      try {
-        const query = new URLSearchParams({path:cmd.path,workspaceId:cmd.workspaceId});
-        const res = await transport.authFetchLocal(transport.localBridgeBase + '/api/file-preview?' + query,
-          {cache:'no-store',signal:AbortSignal.timeout(35000)});
-        if (res.ok && accept(await res.json(), local?.name || 'Local host')) return;
-      } catch {}
-    }
-    if (transport.edgeWsAuthed && transport.edgeWs?.readyState === 1 && seq === guideVersion) {
-      const hosts = transport.getUnifiedFleetDevices().filter(d => d.online && d.id);
-      if (!hosts.length && transport.appState?.device?.id) hosts.push(transport.appState.device);
-      try {
-        const found = await Promise.any(hosts.map(async d => {
-          const rpc = await transport.sendWsRpc(transport.edgeWs,{type:'rpc_cmd',targetDeviceId:d.id,cmd},35000);
-          const result = rpc?.result || rpc;
-          if (!result.ok || result.truncated || JSON.parse(result.content).version !== 1) throw Error();
-          return {result,host:d.name};
-        }));
-        if (accept(found.result,found.host)) return;
-      } catch {}
-    }
+    const scope = rankingScope();
+    try {
+      const found = await fetchGuide(transport);
+      if (seq !== guideVersion) return;
+      if (found) {
+        guideShow(found.data, found.host);
+        applyRanking(found.data, scope);
+        return;
+      }
+    } catch {}
     if (seq !== guideVersion) return;
     status.classList.add('guide-warning');
     status.textContent = 'No report available. Connect to the PC running the hourly model comparison, then reload.';
@@ -2554,7 +2624,8 @@
   function classifyPickerModelGroup(provKey, modelEntry) {
     const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
     const tagMeta = `${modelEntry?.tagTitle || ''} ${modelEntry?.badge || ''}`.toLowerCase();
-    if (/\b(leaving\s+soon|deprecated|retiring|legacy)\b/.test(tagMeta)) {
+    if (/\b(leaving\s+soon|deprecated|retiring|legacy)\b/.test(tagMeta) ||
+        (/*parity:model_picker_catalog*/ provKey === 'codex' && /\b(legacy|previous generation|deprecated)\b/i.test(modelEntry.desc))) {
       return 'secondary';
     }
     if (Boolean(modelEntry?.isOrchestrator || /orchestrator/.test(idLbl))) {
@@ -3081,6 +3152,7 @@
     const cleanProv = S.providerOfFeature(provKey, 'model_picker_catalog');
     const isCodexPicker = /*parity:model_picker_catalog*/ cleanProv === 'codex';
     const viewProv = renderModelPickerProviders(cleanProv);
+    const rankBar = S.$('picker-ranking');
     const scroll = bodyEl.closest('.vs-model-scroll');
     if (scroll && scroll.dataset.provider !== viewProv) {
       scroll.scrollTop = 0;
@@ -3089,6 +3161,7 @@
     // The ChatGPT tab looked at from a draft of another provider, where no Codex session can start now: the
     // accounts, and why (a draft that can start one is a Codex draft, and gets Codex's own list below).
     if (/*parity:provider_ui_label*/ viewProv === 'codex' && !isCodexPicker) {
+      if (rankBar) rankBar.hidden = true;
       renderModelPickerAccounts(cleanProv, modelCfg);
       const recEl = S.$('model-picker-rec');
       if (recEl) {
@@ -3098,7 +3171,8 @@
       setPickerHtml(bodyEl, renderCodexBlockedPanelHtml());
       return;
     }
-    const catalog = latestModelVersionsOnly(getEffectiveModelCatalog(cleanProv));
+    const eligible = getEffectiveModelCatalog(cleanProv).filter(m => m.liveCatalogEntry?.inClientPicker !== false);
+    const catalog = latestModelVersionsOnly(eligible);
     if (titleEl) {
       titleEl.textContent = isDraftOrHomeComposer()
         ? 'Account & Model'
@@ -3168,18 +3242,47 @@
       return `<div class="vs-model-family-row${isFamSel ? ' active' : ''}${isSecondary ? ' is-secondary-model' : ''}"><button type="button" class="vs-model-family-btn${isFamSel ? ' active' : ''}" data-select-ai-model="${S.esc(m.id)}" data-model-prov="${cleanProv}"${quotaAttr}><span class="vs-model-item-check">${isFamSel ? CHECK_MARK_SVG : ''}</span><span class="vs-model-item-name">${S.esc(m.label)}</span>${tagHtml}${quotaBarHtml}</button><div class="vs-model-inline-efforts" role="group" aria-label="${S.esc(`${m.label} thinking level`)}">${chipsHtml}</div></div>`;
     };
 
-    const grouped = { orchestrator: [], frontier: [], fast: [], secondary: [] };
+    // Join only exact versions on the selected provider, after newest-version filtering.
+    // A report can rearrange eligible buttons but never creates a model or an effort.
+    const report = freshRanking();
+    const provider = ({antigravity:'gemini', claude:'claude', codex:'codex'})[cleanProv];
+    const task = pickerTask?.value;
+    const rows = report?.tasks[task]?.filter(r => r.provider === provider) || [];
+    const order = new Map(rows.map((r,i) => [r.id,i]));
+    const grouped = { matches: [], other: [], orchestrator: [], frontier: [], fast: [], secondary: [] };
+    const priority = new Map();
     for (const m of catalog) {
-      grouped[classifyPickerModelGroup(cleanProv, m)].push(m);
+      const group = classifyPickerModelGroup(cleanProv, m);
+      grouped[group].push(m);
+      if (!order.size || group === 'secondary' || group === 'orchestrator') continue;
+      const id = stripEffortSuffixForCatalog(m.id).toLowerCase();
+      const rank = order.get(id) ?? order.get(String(m.cliModel || '').toLowerCase());
+      if (rank === undefined) grouped.other.push(m);
+      else priority.set(m, rank);
+    }
+    if (rankBar) rankBar.hidden = !report;
+    if (rankBar && report) {
+      S.$('picker-rank-status').textContent = !task ? 'Catalog groups' :
+        priority.size ? 'Guide ' + guideDate(report.at) : 'No ranked match';
+    }
+    let specs = PICKER_GROUP_SPECS;
+    if (priority.size) {
+      grouped.matches = [...priority.keys()].sort((a,b) => priority.get(a) - priority.get(b));
+      specs = [
+        {id:'matches', title:'Best matches for ' + guideTasks[task][0].toLowerCase()},
+        PICKER_GROUP_SPECS.find(spec => spec.id === 'orchestrator'),
+        {id:'other', title:'Other available models'}
+      ];
     }
 
     const groupBlocks = [];
-    for (const spec of PICKER_GROUP_SPECS) {
+    for (const spec of specs) {
       const items = grouped[spec.id];
       if (!items.length) continue;
       const rows = items.map((m) => renderModelRowHtml(m, false)).join('');
-      groupBlocks.push(`<div class="vs-model-group-hdr">${S.esc(spec.title)}</div>${rows}`);
+      groupBlocks.push(`<div class="vs-model-group-hdr" data-model-group="${spec.id}">${S.esc(spec.title)}</div>${rows}`);
     }
+    if (!catalog.length) groupBlocks.push('<div class="vs-model-group-hdr">No models offered by this provider.</div>');
     const secondaryItems = grouped.secondary;
     let familyGroupsHtml = groupBlocks.join('<div class="vs-model-menu-sep" role="separator"></div>');
     if (secondaryItems.length) {
@@ -3610,7 +3713,7 @@
       `
       <div class="vs-model-rec-head">
         <span class="vs-model-rec-badge">${S.esc(fmt.intentBadge)}</span>
-        <span class="vs-model-rec-title">Recommended</span>
+        <span class="vs-model-rec-title">Account suggestion</span>
         ${
           fmt.isAlreadySelected
             ? '<span class="vs-model-rec-selected">Selected</span>'
@@ -7184,6 +7287,7 @@
     openPinnedDraft,
     pinAccountForNewSession,
     positionModelPickerPopover,
+    preparePickerRanking,
     probeStandbyAccountQuota,
     recommendAccountAndModel,
     removeAccountFromUi,

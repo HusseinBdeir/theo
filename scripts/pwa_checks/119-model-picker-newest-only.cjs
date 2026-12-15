@@ -223,6 +223,67 @@ module.exports = {
       assert.deepStrictEqual(claudePick.chips['Claude Opus 5.5'], ['Low', 'Medium', 'High', 'XHigh'], JSON.stringify(claudePick.chips));
       assert.deepStrictEqual(claudePick.checked, ['Claude Opus 5.5'], JSON.stringify(claudePick.checked));
 
+      // The paired report can move offered versions but never adds a button, changes a pick,
+      // transfers a predecessor's rank, or removes models that have no score yet.
+      const ranked = await evalJs(`(async () => {
+        const $ = id => document.getElementById(id);
+        const report = {
+          version:1, at:Date.now()/1000, missing:[], gaps:[], checked:{}, changes:[], scores:[],
+          models:{}, tasks:{code:[],review:[]}
+        };
+        const keys = ['claude-absent-8','claude-opus-4-7','claude-haiku-5-5','claude-fable-5-2','claude-sonnet-5-5'];
+        for (const key of keys) {
+          report.models[key] = {provider:key.includes('sonnet') ? 'gemini' : 'claude', rates:null};
+          report.tasks.code.push([key,'high',2,1,true]);
+        }
+        report.tasks.review = report.tasks.code.slice().reverse();
+        const read = () => window.__theoTestWs.readModelGuide({
+          connMode:'local',localBridgeBase:location.origin,
+          authFetchLocal:async () => new Response(JSON.stringify({ok:true,content:JSON.stringify(report)}))
+        });
+        const ids = () => Array.from($('model-picker-body').querySelectorAll('[data-select-ai-model]'), b=>b.dataset.selectAiModel);
+        const before = $('composer-model-label').textContent;
+        const draft = $('composer-input').value;
+        $('composer-input').value = 'Review the diff';
+        $('composer-model-btn').click();
+        const task = $('picker-task');
+        const choose = k => { task.value=k; task.dispatchEvent(new Event('change')); };
+        report.at -= 10000;
+        await read();
+        const stale = $('picker-ranking').hidden;
+        report.at += 10000;
+        await read();
+        const review = ids();
+        const inferred = task.value;
+        const visible = !$('picker-ranking').hidden;
+        choose('code');
+        const coding = ids();
+        const groups = Array.from($('model-picker-body').querySelectorAll('[data-model-group]'), h=>h.dataset.modelGroup);
+        const added = {modelId:'claude-new-7',label:'Claude New 7',inClientPicker:true,efforts:['high']};
+        const cat = ${JSON.stringify(snap119.claudeModelCatalog)};
+        cat.updatedAt = Date.now()+2000;
+        cat.models = cat.models.filter(m=>!m.modelId.includes('haiku')).concat(added);
+        window.__theoTestWs.getModelRecommenderApi().ingestLiveClaudeCatalog(cat);
+        choose('code');
+        const updated = ids();
+        report.at += 10;
+        report.models[added.modelId] = {provider:'claude', rates:null};
+        report.tasks.code.unshift([added.modelId,'high',2,2,true]);
+        await read();
+        const reranked = ids();
+        const unchanged = before === $('composer-model-label').textContent && $('composer-input').value === 'Review the diff';
+        $('btn-close-model-picker').click();
+        $('composer-input').value = draft;
+        return {stale, visible, inferred, review, coding, groups, updated, reranked, unchanged};
+      })()`);
+      assert.ok(ranked.stale && ranked.visible && ranked.unchanged, JSON.stringify(ranked));
+      assert.strictEqual(ranked.inferred, 'review');
+      assert.deepStrictEqual(ranked.groups, ['matches','other']);
+      assert.deepStrictEqual(ranked.review.slice(0,2), ['claude-fable-5-2','claude-haiku-5-5']);
+      assert.deepStrictEqual(ranked.coding, ['claude-haiku-5-5','claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5']);
+      assert.deepStrictEqual(ranked.updated, ['claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5','claude-new-7']);
+      assert.deepStrictEqual(ranked.reranked, ['claude-new-7','claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5']);
+
       // 3. Antigravity picker on a new chat.
       await seedAndLoad({ ...basePrefs, selectedThreadId: '__new__', composerMode: 'new-antigravity' });
       const agyPick = await evalJs(readPickerJs);

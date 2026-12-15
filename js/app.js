@@ -4876,6 +4876,7 @@
           if (!nextOpen) S.modelPickerAdjustEffortOpen = false;
           else if (modPop.hidden) S.modelPickerAdjustEffortOpen = false;
           S.resetModelPickerPreview?.();
+          if (nextOpen) S.preparePickerRanking();
           S.renderChatView(false);
           modPop.hidden = !nextOpen;
           if (nextOpen) {

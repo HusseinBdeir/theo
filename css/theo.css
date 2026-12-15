@@ -13065,6 +13065,37 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   scrollbar-width: thin;
 }
 
+#picker-ranking:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+#picker-task {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  color: var(--text-heading);
+  font: inherit;
+}
+
+.vs-model-group-hdr[data-model-group="matches"] {
+  color: var(--brass);
+}
+
+#picker-rank-status {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+}
+
 .vs-model-info {
   display: flex;
   justify-content: space-between;
