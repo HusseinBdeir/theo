@@ -1,5 +1,8 @@
 exports/
 scripts/*
+!scripts/efficiency/
+scripts/efficiency/*
+!scripts/efficiency/*.py
 !scripts/verify_theo_pwa.cjs
 !scripts/_pwa_checks.cjs
 !scripts/pwa_checks/

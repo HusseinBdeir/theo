@@ -61,6 +61,14 @@ async function main() {
   put(repo, '102-earlier-number.cjs', checkSrc(102));
   commitAll(repo, 'test(pwa): #102');
   assert.deepStrictEqual(order(repo), [103, 102]);
+  assert.deepStrictEqual(pc.passLines('a\r\nb\n[PASS] Adversarial #2: [PASS] Adversarial #3:'), [
+    { n: 2, line: 3 }, { n: 3, line: 3 }
+  ]);
+  assert.strictEqual(pc.findChecks(repo, '#103').length, 1);
+  assert.deepStrictEqual(pc.findChecks(repo, 'LATER-NUMBER'), pc.findChecks(repo, '103'));
+  assert.deepStrictEqual(pc.findChecks(repo, '1030'), []);
+  assert.throws(() => pc.findChecks(repo, '  '), /Expected/);
+  step('lookup by exact number or phrase reports matching source locations');
   step('files run in the order their commits landed (#103 then #102), not by number');
 
   // 2. One commit adding two: by number, after the earlier commits.

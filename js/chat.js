@@ -6974,6 +6974,19 @@
     return `<span class="md-file-chip"><span class="md-chip-ico${icoCls}">${ico}</span><span>${S.esc(clean)}</span></span>`;
   }
 
+  // Decode Markdown destinations once. Tool paths and bare filenames are already literal.
+  function localMarkdownPath(href) {
+    if (!href.includes('%')) return href;
+    try {
+      const path = decodeURIComponent(href);
+      // Never turn encoded controls, separators or a scheme into a different target.
+      if (/[\x00-\x1f\x7f]/.test(path) || /%(?:2f|5c|3a|23)/i.test(href)) return href;
+      return path;
+    } catch {
+      return href;
+    }
+  }
+
   function extractInlineImageBaseName(rawTarget = '') {
     const clean = String(rawTarget || '').replace(/[?#].*$/, '').trim();
     const parts = clean.split(/[\\/]/).filter(Boolean);
@@ -7628,7 +7641,7 @@
       // Convert relative local file markdown links (e.g. [showcase.html](bhfirms/memory/.../showcase.html)) into clickable file chips, skipping image syntax ![alt](...)
       src = src.replace(
         /(`[^`\n]+`)|(^|[^!])\[`?([^`[\]\n\x00]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s[\x00]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
-        (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
+        (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, localMarkdownPath(targetUrl))}`)
       );
       // Convert any bare file:/// URLs into compact basename chips, while skipping backtick spans
       src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)\x00]+)/gi, (full, backtickSpan, prefix, rawPath) => {
@@ -8229,7 +8242,7 @@
     );
     src = src.replace(
       /(`[^`\n]+`)|(^|[^!])\[`?([^`\]\n]+)`?\]\(((?!(?:https?|mailto|tel|javascript|data|blob|file|conversation):|\/\/|#)[^)\s]+\.(?:html?|xhtml|pdf|pptx|ppsx|pptm|xlsx|xlsm|xls|xlsb|ods|csv|tsv|docx?|md|markdown|mdx|py|js|jsx|ts|tsx|cjs|mjs|json|css|svg|ps1|sh|bat|cmd|cs|sql|yml|yaml|toml|xml|png|jpe?g|gif|webp|bmp|ico|avif)(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi,
-      (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, targetUrl)}`)
+      (full, backtickSpan, prefix, label, targetUrl) => (backtickSpan ? backtickSpan : `${prefix}${pushChip(label, localMarkdownPath(targetUrl))}`)
     );
     src = src.replace(/(`[^`\n]+`)|(^|[\s(])file:\/\/\/([^\s)]+)/gi, (full, backtickSpan, prefix, rawPath) => {
       if (backtickSpan) return backtickSpan;

@@ -18,6 +18,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const {
+  MIME_TYPES,
   closeHttpServer,
   openGateBrowserSession,
   openIsolatedPageTarget,
@@ -31,16 +32,6 @@ function parseArg(flag) {
   }
   return '';
 }
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
 
 // Static `.innerHTML =` writes across js/ (Upgrade Plan B13). Phase 2 drew the sidebar tree, the Inbox and the
 // status-bar lists through js/dom-patch.js; Phase 5 moved #chat-stream and patchLiveStreamingDom onto dom-patch.js.

@@ -5063,50 +5063,11 @@
         S.renderChatView(false);
         return;
       }
-      const inspSheetBtn = e.target.closest('[data-insp-sheet-idx]');
-      if (inspSheetBtn) {
-        S.activeDeliverableSheetIdx = Math.max(0, Number(inspSheetBtn.dataset.inspSheetIdx || 0));
-        S.renderChatView(false);
-        return;
-      }
-      const inspPageBtn = e.target.closest('[data-insp-dlv-page]');
-      if (inspPageBtn) {
-        const nextP = Math.max(1, Number(inspPageBtn.dataset.inspDlvPage || 1));
-        if (nextP !== S.activeDeliverablePage) {
-          S.activeDeliverablePage = nextP;
-          const activeRow = (appState?.rows || []).find((r) => r && r.id === prefs.selectedThreadId) || null;
-          S.renderChatView(false);
-          if (S.activeInspectorFileTarget) {
-            S.fetchDeliverablePreview(S.activeInspectorFileTarget, activeRow, { page: nextP }).catch(() => {});
-          }
-        }
-        return;
-      }
-      const inspDeckModeBtn = e.target.closest('[data-insp-dlv-deck-mode]');
-      if (inspDeckModeBtn) {
-        S.activeDeliverableDeckMode = inspDeckModeBtn.dataset.inspDlvDeckMode === 'all' ? 'all' : 'single';
-        S.renderChatView(false);
-        return;
-      }
-      const inspZoomBtn = e.target.closest('[data-insp-dlv-zoom]');
-      if (inspZoomBtn) {
-        const act = inspZoomBtn.dataset.inspDlvZoom;
-        if (act === 'fit') S.activeDeliverableZoomPct = 0;
-        else if (act === 'in') S.activeDeliverableZoomPct = S.activeDeliverableZoomPct === 0 ? 115 : Math.min(200, S.activeDeliverableZoomPct + 20);
-        else if (act === 'out') S.activeDeliverableZoomPct = S.activeDeliverableZoomPct === 0 ? 80 : Math.max(40, S.activeDeliverableZoomPct - 20);
-        S.renderChatView(false);
-        return;
-      }
-      const inspDlvAppBtn = e.target.closest('[data-insp-dlv-app]');
-      if (inspDlvAppBtn) {
-        const activeRow = (appState?.rows || []).find((r) => r && r.id === prefs.selectedThreadId) || null;
-        await S.openActiveDeliverableInApp(inspDlvAppBtn.dataset.inspDlvApp || S.activeInspectorFileTarget, activeRow);
-        return;
-      }
-      const inspDlvExportBtn = e.target.closest('[data-insp-dlv-export]');
-      if (inspDlvExportBtn) {
-        const activeRow = (appState?.rows || []).find((r) => r && r.id === prefs.selectedThreadId) || null;
-        await S.exportActiveDeliverable(inspDlvExportBtn.dataset.inspDlvExport || S.activeInspectorFileTarget, activeRow);
+      const deliverableButton = e.target.closest(
+        '[data-insp-sheet-idx], [data-insp-dlv-page], [data-insp-dlv-deck-mode], [data-insp-dlv-zoom], [data-insp-dlv-app], [data-insp-dlv-export]'
+      );
+      if (deliverableButton) {
+        await S.handleDeliverableButton(deliverableButton.dataset);
         return;
       }
       const inspCopyBtn = e.target.closest('[data-insp-copy-code]');
@@ -8388,7 +8349,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.75.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.75.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

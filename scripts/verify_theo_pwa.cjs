@@ -4,7 +4,7 @@ const assert = require('assert');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
+const { MIME_TYPES, findEdgeBinary, reserveFreePort } = require('./_gate_browser.cjs');
 const os = require('os');
 const path = require('path');
 
@@ -142,39 +142,6 @@ const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
       : st;
   return true;
 })()`;
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
-
-function findEdgeBinary() {
-  const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Could not find msedge.exe or chrome.exe for headless CDP verification');
-}
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const port = s.address().port;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
@@ -952,7 +919,7 @@ async function main() {
     const fnEnd = appText.indexOf('function getThreadOpenDetailsMap(');
     const fnStart2 = appText.indexOf('function parsePreviewTargetClient(');
     const fnEnd2 = appText.indexOf('function collectSessionTouchedFiles(');
-    const fnStart3 = appText.indexOf('async function reassembleChunkedDeliverable(');
+    const fnStart3 = appText.indexOf('async function readDeliverableChunks(');
     const fnEnd3 = appText.indexOf('async function openActiveDeliverableInApp(');
     assert.ok(fnStart > 0 && fnEnd > fnStart && fnStart2 > 0 && fnEnd2 > fnStart2 && fnStart3 > 0 && fnEnd3 > fnStart3);
     const dlvSlice = [
@@ -1012,7 +979,7 @@ async function main() {
       sendWsRpc: async (_ws, body) => {
         wsCalls.push(body);
         if (body.cmd?.type === 'getDeliverableChunk') {
-          return { ok: true, chunkBase64: Buffer.from('</body></html>').toString('base64'), nextOffset: 24, done: true };
+          return { ok: true, chunkBase64: Buffer.from('</body></html>').toString('base64'), offset: 12, nextOffset: 26, totalBytes: 26, done: true };
         }
         return { ok: true, kind: 'pdf', file: 'deck.pdf', pageCount: 1, page: 1, pageImageBase64: 'AA==' };
       },
@@ -1051,12 +1018,10 @@ async function main() {
 
     // Chunk reassembly must NOT abort when effectiveLocalBase is truthy
     const merged = await api.reassembleChunkedDeliverable(
-      { ok: true, kind: 'html', chunkBase64: Buffer.from('<html><body>').toString('base64'), nextOffset: 12, totalBytes: 26 },
+      { ok: true, kind: 'html', chunkBase64: Buffer.from('<html><body>').toString('base64'), nextOffset: 12, totalBytes: 26, channel: 'sandboxed', done: false },
       'big.html',
       's-rem',
       'ws1',
-      'http://127.0.0.1:4318',
-      true,
       'dev-remote-mac'
     );
     assert.strictEqual(merged.sandboxedHtml, '<html><body></body></html>', 'Chunk reassembly must finish even with localBridgeBase set');
@@ -1519,7 +1484,7 @@ async function main() {
   }
 
   const edgeExe = findEdgeBinary();
-  const cdpPort = await getFreePort();
+  const cdpPort = await reserveFreePort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-cdp-verify-'));
   const { srv, port: httpPort } = await startStaticServer(REPO_ROOT);
   const baseUrl = `http://127.0.0.1:${httpPort}`;
