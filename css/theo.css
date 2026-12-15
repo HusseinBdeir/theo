@@ -22147,7 +22147,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 /* 2. Compact accounts: one 26 px row per account; the full card opens in place below its row. */
 .ide-explorer-sidebar .ide-accounts-body {
   gap: 1px;
-  padding: 0 6px 4px;
+  padding: 0 6px 2px;
 }
 
 .ide-acct-card.is-compact {
@@ -26024,7 +26024,7 @@ html[data-theme="light"] .sess-bulk-link {
 .ide-acct-card.is-compact .ide-acct-row {
   height: auto;
   min-height: 26px;
-  padding: 2px 0;
+  padding: 0;
   align-items: center;
 }
 
@@ -26034,17 +26034,18 @@ html[data-theme="light"] .sess-bulk-link {
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  gap: 2px;
-  padding: 2px 4px 2px 2px;
+  gap: 0;
+  padding: 0 4px 0 2px;
 }
 
 .ide-acct-line-top {
+  line-height: 1.15;
   display: flex;
   align-items: center;
   gap: 5px;
   width: 100%;
   min-width: 0;
-  min-height: 20px;
+  min-height: 17px;
 }
 
 .ide-acct-card.is-compact .ide-acct-micro {
@@ -26091,6 +26092,12 @@ html[data-theme="light"] .sess-bulk-link {
   border: 1px solid var(--border-subtle);
   background: var(--chip-bg);
   color: var(--text-secondary);
+}
+
+.ide-acct-card.is-compact .ide-acct-badge {
+  padding: 0 4px;
+  font-size: var(--fs-xs);
+  line-height: 1.15;
 }
 
 .ide-acct-badge.is-default,
