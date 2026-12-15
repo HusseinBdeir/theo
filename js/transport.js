@@ -8598,7 +8598,7 @@
     return `${host.name || host.id} cannot add a ${S.providerLabel(provider) || 'new'} account yet. Nothing was sent.`;
   }
 
-  async function startAccountSignIn(provider, label, host) {
+  async function startAccountSignIn(provider, label, host, switchOnComplete = true) {
     // The sign-in door: nothing is started for a provider this app does not add accounts for (never Antigravity's
     // sign-in). Codex passes since Phase 3 of the Codex plan; its sheet shows a device code.
     const providerRefused = S.commandProviderRefusal({ type: 'sessionAction', action: 'accountAdd', subAction: 'accountAdd', provider });
@@ -8614,6 +8614,7 @@
     stopAccountSignInPolling();
     acctSignIn = {
       provider: S.accountProviderOf(provider),
+      switchOnComplete,
       label: String(label || ''),
       hostId: host.id,
       hostName: host.name || 'the PC',
@@ -8635,7 +8636,7 @@
     const reply = await sendAccountSignInStep('accountAdd', {
       provider: session.provider,
       label: session.label,
-      switchOnComplete: true,
+      switchOnComplete: session.switchOnComplete,
       // This sheet takes the code a sign-in page shows: the PC may use Antigravity's code sign-in.
       codeSignIn: true
     });
@@ -8701,6 +8702,7 @@
     }
     acctSignIn = {
       provider,
+      switchOnComplete: pl.switchOnComplete !== false,
       label: String(pl.label || ''),
       hostId: host.id,
       hostName: host.name || 'the PC',
@@ -8972,7 +8974,7 @@
       return;
     }
     if (act === 'retry') {
-      startAccountSignIn(s.provider, s.label, { id: s.hostId, name: s.hostName });
+      startAccountSignIn(s.provider, s.label, { id: s.hostId, name: s.hostName }, s.switchOnComplete);
       return;
     }
     if (act === 'cancel') {

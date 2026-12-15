@@ -475,6 +475,64 @@ module.exports = {
       })()`);
       assert.strictEqual(pinBlocked, 'false', '#132 PIN lock must block [data-toggle-acct-sort] clicks');
 
+      // 9. An ended session or an unverified balance must never outrank a fresh 0% reading.
+      const state = makeState(true);
+      state.devices[0].pwaReady = { ok: true, signIn: true, vscodeOpen: true };
+      const example = (alias, status, limit, age = 0) => {
+        const email = alias + '@example.com';
+        const signedOut = status === 'sign_in_required';
+        return {
+          id: 'claude:' + email, provider: 'claude', active: false, eligible: !signedOut, quotaUpdatedAt: now - age,
+          account: { email, available: !signedOut, signedOut, plan: 'Claude Ultra' },
+          ...(status ? { quotaStatus: { state: status, attemptedAt: now, lastSuccessAt: now - age } } : {}),
+          usage: limit ? { at: now - age, limits: [limit] } : null
+        };
+      };
+      const wk = { key: 'weekly', label: 'Weekly (7 day)', pct: 0, reset: now + 86400000 };
+      state.providers.claude.accounts.push(
+        example('ended', 'sign_in_required', null, 610000),
+        example('failed', 'refresh_failed', null),
+        example('legacy', null, { ...wk, reset: now - 1, expired: true }),
+        example('stale', 'stale', { ...wk, pct: 25 }, 600000),
+        example('unverified', null, wk),
+        example('fresh', 'current', wk)
+      );
+      state.providers.claude.failedIds = ['claude:unverified@example.com'];
+      await boot(state, { accountSortByHeadroom: true, accountOrder: [] });
+      const inspect = (root) => evalJs(`Array.from(document.querySelectorAll('${root} [data-quota-card-id^="claude:"]'))
+        .map(c => [c.dataset.quotaCardId, c.textContent.trim(), !!c.querySelector("[data-account-switch]")])`);
+      const desktop = await inspect('#ide-sidebar-accounts');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, sessionId);
+      await evalJs('document.querySelector(".dock-btn[data-tab=pulse]")?.click()');
+      await waitCond('document.querySelectorAll("#pulse-quota-grid .quota-card").length>=3','mobile pulse');
+      const phone = await inspect('#pulse-quota-grid');
+      await evalJs(`(() => {
+        window.__theoLastQuarantinedCmd=null;
+        document.querySelector('#pulse-quota-grid [data-recover-login]')?.click();
+      })()`);
+      await waitCond('document.querySelector("[data-add-acct-form]")', 'recovery form');
+      await evalJs(`(() => {
+        document.querySelector('[data-add-acct-form]')?.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+      })()`);
+      await waitCond('window.__theoLastQuarantinedCmd?.subAction === "accountAdd"', 'recovery request');
+      const command = await evalJs(`(() => {
+        const c=window.__theoLastQuarantinedCmd;
+        return [c?.provider,c?.subAction,c?.switchOnComplete];
+      })()`);
+      assert.deepStrictEqual(command,['claude','accountAdd',false]);
+      for (const cards of [desktop, phone]) {
+        const row = k => cards.find(a => a[0] === 'claude:' + k + '@example.com');
+        assert.strictEqual(cards[0][0], 'claude:fresh@example.com');
+        assert.match(row('ended')[1],/sign in again/i);
+        assert.match(row('failed')[1],/refresh failed/i);
+        assert.match(row('unverified')[1], /refresh failed/i);
+        assert.strictEqual(row('ended')[2], false);
+        for (const k of ['ended', 'failed', 'stale', 'legacy', 'unverified']) {
+          assert.doesNotMatch(row(k)[1], /[0-9]+%/);
+        }
+        assert.match(row('fresh')[1],/0%/);
+      }
+
       console.log(
         '[PASS] Adversarial #132: optional By headroom toggle sorts signed-in accounts per provider by remaining quota headroom, ' +
           'keeps manual drag/Alt+Arrow order by default without clobbering accountOrder, and updates desktop sidebar, context menu, and Pulse'

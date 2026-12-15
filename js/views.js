@@ -3650,7 +3650,9 @@
     }
     const limits = acct?.usage?.limits?.length ? acct.usage.limits : acct?.usage?.allLimits || [];
     const ownLimits = limits.filter((l) => l && !S.isThirdPartyQuotaBar(l));
-    const keyWindows = (ownLimits.length ? ownLimits : limits).slice(0, 2);
+    const mainWindows = (ownLimits.length ? ownLimits : limits).filter(bar =>
+      !/(?:^|[-_ ])(?:fable|sonnet|opus|extra[-_ ]usage)(?:$|[-_ ])/i.test(String(bar.key || bar.bucketId || '')));
+    const keyWindows = mainWindows.slice(0, 2);
     const usedList = [];
     for (const bar of keyWindows) {
       const raw = bar?.pct ?? bar?.usedPercent;
@@ -4003,12 +4005,12 @@
               <div class="quota-prov-title">
                 <span class="prov-glyph">${S.PROVIDER_ICONS[key]}</span>
                 <div class="quota-title-stack">
-                  <div class="quota-title-line"><span class="quota-title-name">${S.esc(label)}</span>${signedOutNickHtml}<span class="quota-status-chip is-ineligible" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>${runChipHtml}</div>
+                  <div class="quota-title-line"><span class="quota-title-name">${S.esc(label)}</span>${signedOutNickHtml}<span class="quota-status-chip is-ineligible" data-acct-badge="eligibility">${S.esc(info.recoverLogin ? 'Signed out' : info.eligibilityLabel)}</span>${runChipHtml}</div>
                   <div class="meta-timestamp">${S.esc(info.identityFull)} · Not signed in</div>
                 </div>
               </div>
               <div class="quota-head-actions">
-                <button type="button" class="quota-switch-btn" data-account-add-remote="${key}">+ Sign in</button>
+                <button type="button" class="quota-switch-btn" data-account-add-remote="${key}" ${info.recoverLogin ? 'data-recover-login="1"' : ''}>${info.recoverLogin ? 'Sign in again' : '+ Sign in'}</button>
                 <button type="button" class="quota-nick-btn" data-account-remove="${S.esc(acctId)}" data-account-prov="${key}" data-account-email="${S.esc(info.email || info.identityFull)}" aria-label="Remove account">${S.UI_ICONS.close}</button>
               </div>
             </div>
@@ -4066,7 +4068,7 @@
         ? Math.max(...freshKnownPcts)
         : null;
     const miniPctCls = peakPct !== null ? (peakPct >= 90 ? 'crit' : peakPct >= 78 ? 'warn' : '') : '';
-    const collapsedPctHtml = isCollapsed
+    const collapsedPctHtml = isCollapsed && !info.quotaNotice
       ? peakPct !== null
         ? `<span class="ide-acct-mini-pct${miniPctCls ? ` ${miniPctCls}` : ''} tabular">${peakPct}%</span>`
         : info.accountUsageStale
@@ -4190,13 +4192,15 @@
         ? `<span class="quota-status-chip is-running tabular" data-acct-badge="running">Running ${info.runningCount}</span>`
         : '';
     const eligBadgeHtml = `<span class="quota-status-chip ${info.eligible ? (info.allPoolsEligible ? 'is-eligible' : 'is-warn') : 'is-ineligible'}" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
-    const headBadgesHtml = `<span class="quota-head-badges">${defaultBadgeHtml}${runningBadgeHtml}${eligBadgeHtml}</span>`;
+    const noticeHtml = info.quotaNotice
+      ? `<span class="quota-status-chip is-warn">${S.esc(info.quotaNotice)}</span>` : '';
+    const headBadgesHtml = `<span class="quota-head-badges">${defaultBadgeHtml}${runningBadgeHtml}${noticeHtml || eligBadgeHtml}</span>`;
 
     const statusControlHtml = !isActive
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
       : '';
 
-    const collapsedPoolsSummaryHtml = isCollapsed
+    const collapsedPoolsSummaryHtml = isCollapsed && !info.quotaNotice
       ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
           .map((p) => {
             const sumClean = String(p.summaryText || '').toLowerCase().startsWith(`${p.shortLabel.toLowerCase()} `)

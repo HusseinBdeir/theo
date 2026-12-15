@@ -2643,16 +2643,17 @@
         !S.prefs.sidebarCollapsed &&
         !opts.preferModal
     );
+    const recoverProvider = opts.recoverLogin ? prov : '';
     if (sidebarVisible) {
       const sec = S.$('ide-sec-accounts');
       if (sec) sec.open = true;
-      addAccountTrayState = { provider: prov, label: '', surface: 'tray' };
+      addAccountTrayState = { provider: prov, recoverProvider, label: '', surface: 'tray' };
       trayEl.innerHTML = renderAddAccountTrayHtml('tray');
       trayEl.hidden = false;
       setTimeout(() => S.$('ide-add-tray-label')?.focus(), 20);
       return;
     }
-    addAccountTrayState = { provider: prov, label: '', surface: 'modal' };
+    addAccountTrayState = { provider: prov, recoverProvider, label: '', surface: 'modal' };
     const modal = S.$('acct-signin-modal');
     const titleEl = S.$('acct-signin-title');
     const bodyEl = S.$('acct-signin-body');
@@ -2711,9 +2712,10 @@
       S.showToast(`${pcName} cannot add a ${S.providerLabel(provider) || 'new'} account yet. Nothing was sent.`);
       return;
     }
+    const switchOnComplete = addAccountTrayState.recoverProvider !== provider;
     closeAddAccountTray();
     if (acctSignInHost) {
-      S.startAccountSignIn(provider, label, acctSignInHost);
+      S.startAccountSignIn(provider, label, acctSignInHost, switchOnComplete);
       return;
     }
     const acctRes = await S.dispatchRemoteCommand({
@@ -2722,7 +2724,7 @@
       subAction: 'accountAdd',
       provider,
       label,
-      switchOnComplete: true
+      switchOnComplete
     }).catch(() => null);
     const acctProvName = S.providerLabel(provider);
     const acctReplyInfo = S.readDirectPcReply(acctRes);
@@ -7398,12 +7400,12 @@
                       ${info.identityShort ? `<span class="ide-acct-role"><span class="ide-acct-role-inner"><span class="ide-acct-role-text">${S.esc(info.identityShort)}</span></span></span>` : ''}
                     </span>
                     <span class="ide-acct-line-badges">
-                      <span class="ide-acct-badge is-ineligible" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>
+                      <span class="ide-acct-badge is-ineligible" data-acct-badge="eligibility">${S.esc(info.recoverLogin ? 'Signed out' : info.eligibilityLabel)}</span>
                       ${runTagHtml}
                     </span>
                   </span>
                   <div class="ide-acct-actions">
-                    <button type="button" class="ide-acct-use-btn" data-account-add-remote="${provKey}">+ Sign in</button>
+                    <button type="button" class="ide-acct-use-btn" data-account-add-remote="${provKey}" ${info.recoverLogin ? 'data-recover-login="1"' : ''}>${info.recoverLogin ? 'Sign in again' : '+ Sign in'}</button>
                     <button type="button" class="ide-acct-icon-btn" data-acct-ctx-menu="${S.esc(acctId)}" data-acct-prov="${provKey}" data-micro-tip="Account actions" aria-label="Account actions">${S.UI_ICONS.more}</button>
                   </div>
                 </div>
@@ -7433,7 +7435,7 @@
         const limits = info.limits;
         const primaryPool = info.pools[0] || null;
         const secondaryPools = info.pools.slice(1);
-        const microBarsSource = primaryPool ? primaryPool.bars.slice(0, 2) : [];
+        const microBarsSource = !info.quotaNotice && primaryPool ? primaryPool.bars.slice(0, 2) : [];
         const microHtml = microBarsSource.length
           ? `<span class="ide-acct-micro" aria-hidden="true">${microBarsSource
               .map((b) => {
@@ -7445,7 +7447,10 @@
 
         let worstText = '';
         let worstTone = '';
-        if (!info.eligible) {
+        if (info.quotaNotice) {
+          worstText = '—';
+          worstTone = ' is-unknown';
+        } else if (!info.eligible) {
           worstText = 'Off';
           worstTone = ' crit';
         } else if (primaryPool?.stale || info.accountUsageStale) {
@@ -7455,7 +7460,7 @@
           worstText = '?';
           worstTone = ' is-unknown';
         } else if (primaryPool.resetPassed) {
-          worstText = '0%';
+          worstText = '?';
         } else if (primaryPool.usedPct !== null) {
           worstText = `${primaryPool.usedPct}%`;
           worstTone = primaryPool.usedPct >= 90 ? ' crit' : primaryPool.usedPct >= 78 ? ' warn' : '';
@@ -7591,7 +7596,9 @@
           : !info.allPoolsEligible
             ? `<span class="ide-acct-badge is-warn" data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`
             : '<span class="ide-acct-badge is-eligible" data-acct-badge="eligibility">Eligible</span>';
-        const badgesRowHtml = `${defaultTagHtml}${runningTagHtml}${eligTagHtml}${secondaryPoolBadgesHtml}`;
+        const noticeHtml = info.quotaNotice
+          ? `<span class="ide-acct-badge is-warn">${S.esc(info.quotaNotice)}</span>` : '';
+        const badgesRowHtml = `${defaultTagHtml}${runningTagHtml}${noticeHtml || eligTagHtml}${secondaryPoolBadgesHtml}`;
         const expandedMetaStripHtml = `<div class="ide-qmeta-strip tabular"><span>${S.esc([info.identityFull, isActive ? 'Default' : '', info.runningCount > 0 ? `Running ${info.runningCount}` : '', info.eligibilityLabel, info.freshnessLabel].filter(Boolean).join(' · '))}</span></div>`;
         return `
           <div class="ide-acct-card is-compact${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>

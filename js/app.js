@@ -1677,9 +1677,10 @@
         ? stateObj.hideThirdPartyQuota
         : isThirdPartyQuotaHidden();
 
+    const quotaProviders = S.withQuotaFailures(stateObj.providers, stateObj);
     for (const provKey of ['antigravity', 'claude']) {
       const provLabel = /*parity:provider_ui_label*/ provKey === 'claude' ? 'Claude Code' : provKey === 'codex' ? 'Codex' : 'Antigravity';
-      let provInfo = stateObj.providers?.[provKey] || null;
+      let provInfo = quotaProviders?.[provKey] || null;
       if (!provInfo && /*parity:provider_quota_alerts*/ provKey === 'antigravity' && stateObj.usage) {
         provInfo = {
           id: 'antigravity',
@@ -1690,6 +1691,7 @@
       }
       if (
         /*parity:provider_quota_alerts*/ provKey === 'claude' &&
+        !provInfo?.quotaStatus &&
         (!provInfo?.usage?.limits || !provInfo.usage.limits.length) &&
         Number(stateObj.claudeUsage?.fiveHourPct || 0) > 0
       ) {
@@ -1735,12 +1737,14 @@
                   nickname: provInfo.account?.nickname || '',
                   active: true,
                   account: provInfo.account || {},
+                  quotaStatus: provInfo.quotaStatus,
                   usage: provInfo.usage
                 }
               ];
 
       for (const acct of targetAccounts) {
-        if (!acct) continue;
+        if (!acct || acct.account?.signedOut || acct.signInNeeded || acct.usageStale ||
+            (acct.quotaStatus && acct.quotaStatus.state !== 'current')) continue;
         const acctObj = acct.account || provInfo.account || {};
         const acctEmail = String(acctObj.email || '').trim();
         const acctNick = String(acct.nickname || acctObj.nickname || '').trim();
@@ -1765,7 +1769,7 @@
               : [];
 
         for (const bar of rawLimits) {
-          if (!bar || typeof bar !== 'object') continue;
+          if (!bar || typeof bar !== 'object' || bar.known === false || bar.stale || bar.usageStale || bar.windowExpired) continue;
           if (/*parity:third_party_quota_toggle*/ provKey === 'antigravity' && hide3p && isThirdPartyQuotaBar(bar)) continue;
           const resetMs = Number(bar.reset || 0);
           const isExpired = Boolean(bar.expired || (resetMs > 0 && resetMs <= nowMs));
@@ -5870,6 +5874,7 @@
         e.stopPropagation();
         const hintProv = addAcctRemoteBtn.dataset.accountAddRemote;
         S.openAddAccountTray(hintProv || '', {
+          recoverLogin: addAcctRemoteBtn.dataset.recoverLogin === '1',
           preferModal: !addAcctRemoteBtn.closest('#ide-explorer-sidebar')
         });
         return;
@@ -8289,7 +8294,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.84.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.85.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

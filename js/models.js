@@ -4202,6 +4202,20 @@
     return false;
   }
 
+  // Older probes can report failed IDs without a cause. Scope them to the same host snapshot.
+  function withQuotaFailures(providers, snapshot) {
+    const claude = providers?.claude;
+    if (!Array.isArray(claude?.accounts)) return providers;
+    const failed = new Set([snapshot?.failedIds, claude.failedIds].filter(Array.isArray).flat());
+    if (!failed.size) return providers;
+    const accounts = claude.accounts.map((row) =>
+      row?.id && failed.has(row.id) && !row.quotaStatus
+        ? { ...row, quotaStatus: { state: 'refresh_failed' } }
+        : row
+    );
+    return { ...providers, claude: { ...claude, accounts } };
+  }
+
   function getContextualProviders(opts = {}) {
     const surface = opts.surface === 'composer' ? 'composer' : 'accounts';
     const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
@@ -4226,7 +4240,7 @@
         const snapshotStale = evaluateHostSnapshotStale(snap, targetDev, rawProvs, nowMs);
         return {
           deviceId: targetDev,
-          providers: filterProvidersForDevice(rawProvs, targetDev),
+          providers: withQuotaFailures(filterProvidersForDevice(rawProvs, targetDev), snap),
           accountOrder: Array.isArray(snap?.accountOrder) ? snap.accountOrder : [],
           snapshotAt: snapAt,
           snapshotStale
@@ -4238,7 +4252,7 @@
           const snapAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
           return {
             deviceId: targetDev,
-            providers: filterProvidersForDevice(byDev, targetDev),
+            providers: withQuotaFailures(filterProvidersForDevice(byDev, targetDev), byDev),
             accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
             snapshotAt: snapAt,
             snapshotStale: evaluateHostSnapshotStale(S.appState, targetDev, byDev, nowMs)
@@ -4258,7 +4272,7 @@
       const snapAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
       return {
         deviceId: targetDev,
-        providers: filterProvidersForDevice(S.appState?.providers, targetDev),
+        providers: withQuotaFailures(filterProvidersForDevice(S.appState?.providers, targetDev), S.appState),
         accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
         snapshotAt: snapAt,
         snapshotStale: evaluateHostSnapshotStale(S.appState, targetDev, S.appState?.providers, nowMs)
@@ -4290,7 +4304,7 @@
       const snapAt = pickPositiveTimestamp(bestSnap?.generatedAt, bestSnap?.updatedAt);
       return {
         deviceId: bestDevId,
-        providers: bestProvs,
+        providers: withQuotaFailures(bestProvs, bestSnap),
         accountOrder:
           Array.isArray(bestSnap?.accountOrder) && bestSnap.accountOrder.length
             ? bestSnap.accountOrder
@@ -4306,7 +4320,7 @@
     const fallbackAt = pickPositiveTimestamp(S.appState?.generatedAt, S.appState?.updatedAt);
     return {
       deviceId: fallbackDevId,
-      providers: S.appState?.providers || null,
+      providers: withQuotaFailures(S.appState?.providers || null, S.appState),
       accountOrder: Array.isArray(S.appState?.accountOrder) ? S.appState.accountOrder : [],
       snapshotAt: fallbackAt,
       snapshotStale: evaluateHostSnapshotStale(S.appState, fallbackDevId, S.appState?.providers, nowMs)
@@ -4345,6 +4359,7 @@
       entry.signedOut === true ||
       entry.signedIn === false ||
       entry.signInNeeded === true ||
+      entry.quotaStatus?.state === 'sign_in_required' ||
       entry.available === false
     ) {
       return false;
@@ -4378,7 +4393,7 @@
 
   function isAccountUsageStale(acct, nowMs = Date.now(), { snapshotStale = false, snapshotAt = 0 } = {}) {
     if (!acct || typeof acct !== 'object') return true;
-    if (snapshotStale || acct.usageStale === true) return true;
+    if (snapshotStale || acct.usageStale === true || (acct.quotaStatus && acct.quotaStatus.state !== 'current')) return true;
     const hasExplicitAt = acct.usage?.at !== undefined || acct.quotaUpdatedAt !== undefined;
     const at = pickPositiveTimestamp(acct.usage?.at, acct.quotaUpdatedAt);
     if (hasExplicitAt) {
@@ -4452,13 +4467,15 @@
       const barHasAt = b?.at !== undefined || b?.updatedAt !== undefined;
       const barAt = barHasAt ? pickPositiveTimestamp(b?.at, b?.updatedAt) : poolAt;
       const barStale = Boolean(
-        b?.stale === true ||
+        (acct?.quotaStatus && acct.quotaStatus.state !== 'current') ||
+          b?.stale === true ||
           b?.usageStale === true ||
           (barHasAt ? isTimestampStale(barAt, nowMs) : poolLevelStale)
       );
       const rawPct = b?.pct !== undefined ? b.pct : b?.usedPercent;
       const hasValidPct =
         !usageUnavailable &&
+        (!barStale || /*parity:provider_quota_bars*/ /*codex:own*/ provKey !== 'claude') &&
         b?.known !== false &&
         typeof rawPct === 'number' &&
         Number.isFinite(rawPct) &&
@@ -4605,7 +4622,8 @@
     const sameProvCards = Array.isArray(opts.sameProvCards) ? opts.sameProvCards : [];
     const parts = extractRawIdentityParts(acct, cleanProv);
     const signedIn = isAccountEntrySignedIn(acct);
-    const signInNeeded = Boolean(acct?.signInNeeded === true);
+    const quotaState = acct?.quotaStatus?.state;
+    const signInNeeded = Boolean(acct?.signInNeeded === true || quotaState === 'sign_in_required');
     const signedOut = !signedIn;
     const hasIdentity = hasConfiguredAccountIdentity(acct, cleanProv);
     const isDefault = Boolean(signedIn && (isArraySource ? acct?.active === true : acct?.active !== false));
@@ -4808,7 +4826,9 @@
     const anyPoolEligible = pools.some((p) => p.eligible);
     const allPoolsEligible = pools.length > 0 && pools.every((p) => p.eligible);
     const eligible = Boolean(acctEligBase && anyPoolEligible);
-    const ineligibleReason = !signedIn
+    const ineligibleReason = quotaState === 'sign_in_required' && hasIdentity
+      ? 'Sign in again'
+      : !signedIn
       ? signInNeeded
         ? 'Sign in needed'
         : 'Signed out'
@@ -4823,8 +4843,12 @@
           ? `${pools.filter((p) => p.eligible).map((p) => p.shortLabel).join('/')} only`
           : 'Eligible';
 
+    const quotaNotice = quotaState === 'refresh_failed' ? 'Refresh failed'
+      : quotaState === 'unknown' || quotaState === 'stale' || pools[0]?.resetPassed ? 'Waiting for current usage' : '';
     let freshnessLabel = '';
-    if (!signedIn) {
+    if (signedIn && quotaNotice) {
+      freshnessLabel = quotaNotice;
+    } else if (!signedIn) {
       freshnessLabel = ineligibleReason;
     } else if (accountUsageStale) {
       freshnessLabel = limits.length
@@ -4855,6 +4879,8 @@
       signedIn,
       signedOut,
       signInNeeded,
+      recoverLogin: quotaState === 'sign_in_required' && hasIdentity,
+      quotaNotice,
       hasIdentity,
       isDefault,
       runningCount,
@@ -7108,6 +7134,7 @@
     formatModelApplyToast,
     formatModelRecommendationText,
     getContextualProviders,
+    withQuotaFailures,
     getEffectiveModelCatalog,
     getEffectiveSessionModelConfig,
     getNewDraftStandbyPrestageState,
