@@ -4434,6 +4434,68 @@ html[data-theme="light"] .mobile-bottom-dock {
   max-width: 460px;
 }
 
+/* Model guide shares the account dialog palette and uses the browser's focus trap. */
+#model-guide {
+  width: min(600px, calc(100vw - 24px));
+  max-width: none;
+  margin: auto;
+  padding: 0;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-md); line-height: 1.45; font-family: var(--font-ui);
+  overflow: hidden;
+}
+#model-guide[open] { display: flex; flex-direction: column; max-height: min(850px, 90dvh); }
+#model-guide::backdrop { background: var(--scrim); }
+#model-guide header { display:flex; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--border-subtle); }
+#model-guide header strong { flex:1; color:var(--text-heading); font-size:var(--fs-lg); }
+#model-guide button, #model-guide select {
+  background:var(--chip-bg); color:var(--text-primary); border:1px solid var(--border-subtle);
+  border-radius:var(--r-md); padding:6px 9px; cursor:pointer; font:inherit; min-height:32px;
+}
+#model-guide button:hover { background:var(--chip-hover-bg); }
+#model-guide select { display:block; width:100%; margin-top:5px; color:var(--text-heading); font-size:var(--fs-md); }
+#model-guide option { background:var(--bg-card); color:var(--text-primary); }
+#model-guide .guide-scroll { padding:14px 18px 18px; overflow:auto; overscroll-behavior:contain; }
+#guide-status, #model-guide small, #model-guide p, #model-guide label {
+  color:var(--text-secondary); font-size:var(--fs-sm); font-weight:400;
+}
+#guide-status::before { content:""; background:var(--steel); width:7px; height:7px; border-radius:50%; display:inline-block; margin-right:7px; }
+#guide-status.guide-warning::before { background:var(--brass); }
+.guide-selectors, .guide-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:14px; }
+.guide-selectors label, .guide-model { min-width:0; overflow-wrap:anywhere; }
+.guide-model { padding:12px; border:1px solid var(--border-subtle); border-radius:var(--r-lg); background:var(--surface-raise); }
+.guide-model:first-child { background:var(--agy-soft); border-color:var(--agy); }
+.guide-model span { display:block; font-size:var(--fs-xs); color:var(--text-secondary); font-weight:600; }
+.guide-model:first-child span { color:var(--agy); }
+.guide-model strong { display:block; font-size:var(--fs-lg); color:var(--text-heading); margin:4px 0; }
+#model-guide p { margin:10px 0; overflow-wrap:anywhere; }
+#model-guide h3 { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px; margin:18px 0 7px; font-size:var(--fs-md); color:var(--text-heading); }
+.guide-row { display:grid; grid-template-columns:32% 1fr 1fr; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border-subtle); font-variant-numeric:tabular-nums; }
+.guide-row > * { min-width:0; overflow-wrap:anywhere; }
+.guide-row span { text-transform:capitalize; }
+.guide-row small { display:block; }
+.guide-row i { display:block; margin-top:5px; height:4px; border-radius:var(--r-sm); background:var(--agy); }
+.guide-row i:only-child { max-width:100%; }
+.guide-row div:nth-child(3) i { background:var(--text-muted); }
+.guide-labels { font-size:var(--fs-sm); color:var(--text-secondary); }
+#guide-log { border-top:1px solid var(--border-subtle); margin-top:14px; padding-top:12px; }
+#guide-log summary { cursor:pointer; font-weight:600; }
+#guide-log a { color:var(--steel); text-decoration:underline; }
+@media(max-width:640px) {
+  #model-guide .guide-scroll { padding:12px; }
+  #model-guide header { padding:9px 12px; }
+  #model-guide button, #model-guide select { min-height:40px; }
+  #model-guide select { font-size:var(--fs-xl); padding:6px 3px; }
+  .guide-selectors { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .guide-model { padding:9px; }
+  .guide-row { gap:7px; font-size:var(--fs-sm); }
+  [data-model-guide].vs-model-compare-btn { min-height:28px; }
+}
+
 .conn-modal-body {
   padding: 14px 16px 16px;
   display: flex;

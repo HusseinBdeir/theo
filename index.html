@@ -681,7 +681,8 @@
             <div class="vs-model-menu-head">
               <span class="vs-model-menu-title" id="model-popover-title">Model Selection</span>
               <div class="vs-model-head-actions">
-                <button type="button" class="vs-model-compare-btn" id="btn-model-picker-recommend" data-open-recommend-card="picker-head" data-micro-tip="Compare all signed-in account pools" aria-label="Compare all signed-in account pools">Compare</button>
+                <button type="button" class="vs-model-compare-btn" data-model-guide aria-haspopup="dialog">Model guide</button>
+                <button type="button" class="vs-model-compare-btn" id="btn-model-picker-recommend" data-open-recommend-card="picker-head" data-micro-tip="Compare all signed-in account pools" aria-label="Compare all signed-in account pools">Pools</button>
                 <button type="button" class="vs-model-close-btn" id="btn-close-model-picker" aria-label="Close Model Selector"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
               </div>
             </div>
@@ -1133,12 +1134,31 @@
     </div>
   </div>
 
+  <dialog id="model-guide" aria-labelledby="model-guide-title">
+    <header>
+      <strong id="model-guide-title">Model guide</strong>
+      <button type="button" id="guide-refresh" data-micro-tip="Read the latest report from the connected host">Reload</button>
+      <button type="button" id="guide-close" aria-label="Close model guide" autofocus>✕</button>
+    </header>
+    <div class="guide-scroll">
+      <div id="guide-status" role="status"></div>
+      <div id="guide-content" hidden>
+        <div class="guide-selectors">
+          <label>Task<select id="guide-task"></select></label>
+          <label>Compare with<select id="guide-peer"></select></label>
+        </div>
+        <div id="guide-result" aria-live="polite"></div>
+        <details id="guide-log"><summary>Catalog changes and sources</summary><div></div></details>
+      </div>
+    </div>
+  </dialog>
   <!-- Accounts & Host Diagnostics Modal (VS Code Details Parity) -->
   <div class="cmd-modal" id="acct-details-modal" role="dialog" aria-modal="true" aria-labelledby="acct-details-title" hidden>
     <div class="cmd-dialog conn-dialog">
       <div class="cmd-input-row">
         <span class="conn-dot is-live"></span>
         <strong id="acct-details-title" style="flex:1;font-size:var(--fs-lg)">Accounts &amp; Host Diagnostics</strong>
+        <button type="button" class="vs-model-compare-btn" data-model-guide aria-haspopup="dialog">Model guide</button>
         <button type="button" class="cmd-esc" id="acct-details-close">ESC</button>
       </div>
       <div class="brass-rule-single" style="margin:0 16px"></div>

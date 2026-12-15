@@ -4476,6 +4476,7 @@
       return;
     }
     overlay.hidden = false;
+    $('model-guide')?.close();
     S.stopVoiceDictation?.({ abortImmediately: true });
     S.clearActiveFleetSetupQr?.(true);
     S.teardownDeliverableInspectorFrames();
@@ -8832,6 +8833,7 @@
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {
           applyNotificationNav: (nav) => applyNotificationNav(nav),
+          readModelGuide: S.testModelGuide,
           // Check #114: the real command door and the provider reader.
           dispatchRemoteCommand: (cmd) => S.dispatchRemoteCommand(cmd), liveProviderOf: (v) => S.liveProviderOf(v), knownProvider: (v) => S.knownProvider(v), openFeatures: () => S.OPEN_FEATURES, startAccountSignIn: (p, l, h) => S.startAccountSignIn(p, l, h), handleStreamDelta: (d) => S.handleStreamDelta(d), enterNewSessionMode: (p, o) => S.enterNewSessionMode(p, o),
           checkLiveStateNotifications: (st) => checkLiveStateNotifications(st),

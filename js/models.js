@@ -21,6 +21,183 @@
   });
 
   window.__theoRegisterModule('models', (S) => {
+  // Read the scheduled comparison only when requested, over the same authenticated
+  // host channels as the Inspector. Keep the report out of the public PWA and storage.
+  const guideTasks = {
+    code: ['Coding', 'Implementation, debugging and tests'],
+    systems: ['Systems engineering', 'Changes spanning services, data and sync'],
+    ui: ['Interface design', 'Layouts, interactions and visual detail'],
+    visual: ['Visual analysis', 'Understanding screenshots and using a computer'],
+    quick: ['Quick tasks', 'Short, routine work with a low token cost'],
+    reason: ['Deep reasoning', 'Complex problems and multi-step decisions'],
+    review: ['Code review', 'Independent checks for defects and regressions']
+  };
+  const guide = document.getElementById('model-guide');
+  const guideTask = document.getElementById('guide-task');
+  const guidePeer = document.getElementById('guide-peer');
+  let guideVersion = 0;
+  let guideData;
+  function modelLabel(key) {
+    return String(key).replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, 'Claude $1 $2.$3')
+      .replace(/^gemini-/, 'Gemini ').replace(/^gpt-/, 'GPT~').replace(/-/g, ' ')
+      .replace(/\b[a-z]/g, c => c.toUpperCase()).replace('~', '-');
+  }
+  const guideDate = at => at ? new Date(at * 1000).toLocaleString([], {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+  }) : 'Unknown';
+  function guideRows() {
+    return guideData.tasks[guideTask.value] || [];
+  }
+  function guideCompare() {
+    const rows = guideRows();
+    const winner = rows[0];
+    const peer = rows.find(r => r[0] === guidePeer.value);
+    const out = S.$('guide-result');
+    if (!winner?.[2]) {
+      out.textContent = 'No verified task match. Check the provider list before choosing.';
+      return;
+    }
+    const items = [winner, peer].filter(Boolean);
+    const price = n => Number.isFinite(n) ? '$' + Number(n.toFixed(3)) : '—';
+    const scores = guideData.scores.filter(([, values]) => peer && items.every(([k]) => Number.isFinite(values[k])));
+    const effort = s => s === 'xhigh' ? 'Extra high' : String(s).replace(/^./, c => c.toUpperCase());
+    const label = k => S.esc(modelLabel(k));
+    const cell = ([key,level],i) => `<div class="guide-model">
+      <span>${i ? 'Alternative' : 'Recommended'}</span>
+      <strong>${label(key)}</strong><small>${S.esc(effort(level))} effort</small></div>`;
+    const rates = items.map(r => guideData.models[r[0]].rates);
+    const prices = ['Input','Output'].map((heading,i) => {
+      const values = rates.map(r => r?.[i]);
+      const max = Math.max(0, ...values.filter(Number.isFinite));
+      return `<div class="guide-row"><span>${heading}</span>${values.map(v =>
+        `<div>${price(v)}<i style="width:${max && Number.isFinite(v) ? Math.max(1,100*v/max) : 0}%"></i></div>`).join('')}</div>`;
+    }).join('');
+    const roleOnly = winner[3] <= 0;
+    const reason = (guideTask.value === 'quick'
+      ? 'Reference cost comes first among strong task matches.'
+      : roleOnly ? 'Task fit determines this recommendation.'
+        : 'Task fit comes first. Head-to-head results help separate similar matches.') +
+      (winner[4] ? ' The provider also highlights this use.' : '');
+    const benchmark = scores.map(([name,values]) => {
+      const test = name.replace(/-openai$/, '').replace(/(\d)-(\d)/g, '$1.$2')
+        .replace(/-/g,' ').replace('frontiercode','FrontierCode').replace('frontierswe','FrontierSWE')
+        .replace('terminal bench','Terminal-Bench').replace(' aa',' AA').replace('osworld','OSWorld');
+      const source = name.endsWith('-openai') ? 'OpenAI' : 'Google';
+      return `<div class="guide-row"><span>${S.esc(test)}<small>${source}</small></span>${items.map(([k]) =>
+        `<div>${Number(values[k])}%</div>`).join('')}</div>`;
+    }).join('');
+    setPickerHtml(out, `<div class="guide-pair">${items.map(cell).join('')}</div>
+      <p><b>${guideTasks[guideTask.value][1]}.</b> ${reason}</p>
+      <h3>API prices <small>USD per million tokens</small></h3>
+      <div class="guide-row guide-labels"><span>Tokens</span>${items.map(([k]) => `<div>${label(k)}</div>`).join('')}</div>
+      ${prices}<p>Reference rates only. Subscription limits and available quota can differ.</p>
+      ${peer ? `<h3>Shared benchmarks <small>Higher is better</small></h3>
+        ${benchmark ? `<div class="guide-row guide-labels"><span>Test</span><div>${label(winner[0])}</div><div>${label(peer[0])}</div></div>${benchmark}`
+        : '<p>No comparable results for these models in the same published test.</p>'}` : ''}
+      <p>Comparing models leaves your session and account unchanged.</p>`);
+  }
+  function guideSelect(preferred) {
+    const rows = guideRows();
+    guidePeer.replaceChildren(...rows.slice(1).map(([key]) => new Option(modelLabel(key), key)));
+    guidePeer.disabled = rows.length < 2;
+    if (guidePeer.disabled) guidePeer.add(new Option('No alternative', ''));
+    if (preferred && rows.slice(1).some(r => r[0] === preferred)) guidePeer.value = preferred;
+    guideCompare();
+  }
+  function guideShow(data, host) {
+    if (data?.version !== 1 || !Number.isFinite(data.at) || !Array.isArray(data.scores)) throw Error();
+    const names = Object.keys(data.models);
+    const tasks = Object.keys(guideTasks).filter(k => Array.isArray(data.tasks[k]) &&
+      data.tasks[k].length && data.tasks[k].every(row => Array.isArray(row) && names.includes(row[0])));
+    if (!tasks.length) throw Error();
+    guideData = data;
+    const old = guideTask.value;
+    guideTask.replaceChildren(...tasks.map(k => new Option(guideTasks[k][0], k)));
+    if (tasks.includes(old)) guideTask.value = old;
+    const stale = Date.now() - data.at*1000 > 2*3600000;
+    const status = S.$('guide-status');
+    status.classList.toggle('guide-warning', stale || !!data.missing.length || !!data.gaps.length);
+    status.textContent = [
+      stale ? 'Outdated report' : 'Checked hourly', host, guideDate(data.at), names.length + ' models',
+      data.missing.length ? 'Unavailable: ' + data.missing.join(', ') : '',
+      data.gaps.length ? 'Incomplete sources: ' + data.gaps.join(', ') : ''
+    ].filter(Boolean).join(' · ');
+    const log = S.$('guide-log').querySelector('div');
+    const changes = data.changes.slice().reverse().map(c =>
+      `<p><b>${S.esc(guideDate(c.at))}</b> ${S.esc([c.added.length && 'Available: ' + c.added.map(modelLabel).join(', '),
+        c.absent.length && 'No longer visible: ' + c.absent.map(modelLabel).join(', ')].filter(Boolean).join(' · '))}</p>`).join('');
+    setPickerHtml(log, `${changes}<p>Provider catalogs are checked hourly. Public prices and tests are refreshed daily. The earlier report stays visible if a source is temporarily unavailable.</p>
+      <p><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Google rates</a> · ${guideDate(data.checked.google)}<br>
+      <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" target="_blank" rel="noopener noreferrer">LiteLLM rates</a> · ${guideDate(data.checked.rates)}<br>
+      <a href="https://deepmind.google/models/gemini/" target="_blank" rel="noopener noreferrer">Google tests</a> · ${guideDate(data.checked.tests)}<br>
+      <a href="https://openai.com/index/introducing-gpt-6-3-astra/" target="_blank" rel="noopener noreferrer">OpenAI tests</a> · GPT-6.3 Astra release</p>`);
+    guideSelect(guidePeer.value);
+    S.$('guide-content').hidden = false;
+  }
+  async function readGuide(transport = S) {
+    const seq = ++guideVersion;
+    const status = S.$('guide-status');
+    status.textContent = 'Reading the latest comparison…';
+    setTimeout(() => {
+      if (seq === guideVersion && S.$('guide-content').hidden && !status.classList.contains('guide-warning')) {
+        status.textContent = 'Waiting for the host. You can close this guide and keep working.';
+      }
+    }, 4000);
+    status.classList.remove('guide-warning');
+    S.$('guide-content').hidden = true;
+    const cmd = {type:'getFilePreview', path:'Reports/theo-models/current.json', workspaceId:'theo-memory'};
+    const accept = (result, name) => {
+      if (seq !== guideVersion) return true;
+      if (!result?.ok || result.truncated) return false;
+      guideShow(JSON.parse(result.content), name);
+      return true;
+    };
+    const local = transport.localWsDevice || transport.appState?.device;
+    if (transport.connMode === 'local' && transport.localBridgeBase) {
+      try {
+        const query = new URLSearchParams({path:cmd.path,workspaceId:cmd.workspaceId});
+        const res = await transport.authFetchLocal(transport.localBridgeBase + '/api/file-preview?' + query,
+          {cache:'no-store',signal:AbortSignal.timeout(35000)});
+        if (res.ok && accept(await res.json(), local?.name || 'Local host')) return;
+      } catch {}
+    }
+    if (transport.edgeWsAuthed && transport.edgeWs?.readyState === 1 && seq === guideVersion) {
+      const hosts = transport.getUnifiedFleetDevices().filter(d => d.online && d.id);
+      if (!hosts.length && transport.appState?.device?.id) hosts.push(transport.appState.device);
+      try {
+        const found = await Promise.any(hosts.map(async d => {
+          const rpc = await transport.sendWsRpc(transport.edgeWs,{type:'rpc_cmd',targetDeviceId:d.id,cmd},35000);
+          const result = rpc?.result || rpc;
+          if (!result.ok || result.truncated || JSON.parse(result.content).version !== 1) throw Error();
+          return {result,host:d.name};
+        }));
+        if (accept(found.result,found.host)) return;
+      } catch {}
+    }
+    if (seq !== guideVersion) return;
+    status.classList.add('guide-warning');
+    status.textContent = 'No report available. Connect to the PC running the hourly model comparison, then reload.';
+  }
+  if (guide) {
+    document.querySelectorAll('[data-model-guide]').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      guide.showModal();
+      readGuide();
+    }));
+    guide.addEventListener('keydown', e => e.stopPropagation());
+    guide.addEventListener('click', e => e.stopPropagation());
+    guide.addEventListener('close', () => {
+      guideVersion++;
+      guideData = null;
+      S.$('guide-content').hidden = true;
+      S.$('guide-log').open = false;
+    });
+    document.getElementById('guide-close').onclick = () => guide.close();
+    document.getElementById('guide-refresh').onclick = () => readGuide();
+    if (S.isHeadlessBrowser) S.testModelGuide = readGuide;
+    guideTask.onchange = () => guideSelect();
+    guidePeer.onchange = guideCompare;
+  }
   // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
   // PROVIDERS: every provider THEO knows. LIVE_PROVIDERS: the ones this app lists, opens and sends to. Codex is
   // known and not live until its phases land: a Codex command is never sent, and nothing of Codex is ever shown or run
