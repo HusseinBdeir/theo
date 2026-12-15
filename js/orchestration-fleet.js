@@ -761,6 +761,13 @@
           : 'Select an account for this job.';
       }
 
+      const renewal = accounts.find(acct => acct.label === 'Codex · Use quota before reset');
+      if (renewal) {
+        accountMetaEl.textContent = selectedAcct === renewal
+          ? 'Use quota before reset favors eligible accounts with more quota renewing soon. Weekly balances come first. Short windows break close ties.'
+          : accountMetaEl.textContent + ' Choose “Use quota before reset” to factor in reset times.';
+      }
+
       const hasPrompt = nonempty(promptTextarea.value);
       const tooLong = (promptTextarea.value || '').trim().length > 16000;
       promptBadgeEl.textContent = tooLong ? '16,000 character limit' : hasPrompt ? 'Task entered' : 'Required';

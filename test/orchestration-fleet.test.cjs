@@ -862,6 +862,41 @@ test('requires explicit workspace and explicit account selection with zero fallb
   handle.dispose();
 });
 
+test('renewal is a host option and submits only its opaque account reference', async (t) => {
+  const { root } = createDomMount();
+  const sent = [];
+  const renewal = 'c'.repeat(64);
+  const accounts = [
+    { ref: ACCT_A, label: 'Codex · Most available quota' },
+    { ref: ACCT_B, label: 'Work Codex' },
+    { ref: renewal, label: 'Codex · Use quota before reset' }
+  ];
+  const handle = TheoAutoFleet.mount(root, {
+    deviceId: 'pc-studio',
+    draft: { cwd: WS_THEO },
+    request: async cmd => {
+      sent.push(cmd);
+      return makeBaseState({ accounts, defaults: { accountRef: ACCT_A } });
+    },
+    openThread() {}
+  });
+  t.after(() => handle.dispose());
+  await flushAsync();
+  const select = root.querySelector('select[name="accountRef"]');
+  const meta = root.querySelector('[data-fleet-account-meta]');
+  assert.equal(select.value, ACCT_A);
+  assert.match(meta.textContent, /Use quota before reset/);
+  select.value = renewal;
+  select.dispatchEvent(createEvent('change', { bubbles: true }));
+  assert.match(meta.textContent, /Weekly balances/);
+  root.querySelector('textarea[name="prompt"]').value = 'Check the workspace';
+  root.querySelector('button[type="submit"]').click();
+  await flushAsync();
+  assert.equal(sent[1].action, 'start');
+  assert.equal(sent[1].accountRef, renewal);
+  assert.equal('quotaPolicy' in sent[1], false);
+});
+
 test('passes core command without accountRef on pause, resume, and stop', async () => {
   const { root } = createDomMount();
   const sent = [];

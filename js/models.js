@@ -2775,6 +2775,7 @@
           ineligibleReason: inspected.ineligibleReason,
           runningCount: inspected.runningCount,
           usageStale: inspected.accountUsageStale,
+          hasRenewalWindow: inspected.pools.some(p => p.bars.some(b => b.windowLabel)),
           unprobed: Boolean(corePool ? corePool.unknown : true),
           remainingPct,
           sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx,
@@ -2883,8 +2884,11 @@
     return viewProv;
   }
 
-  function renderAutoAccountButton(provider, pinnedId) {
-    return `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${provider}" aria-pressed="${!pinnedId}" data-micro-tip="Automatically choose an eligible account based on remaining quota">Auto</button>`;
+  function renderAutoAccountButton(provider, pinnedId, accounts) {
+    const tip = accounts.some(a => a.hasRenewalWindow)
+      ? 'Keep this model and choose an eligible account by remaining quota and time to reset, when known.'
+      : 'Automatically choose an eligible account based on remaining quota';
+    return `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${provider}" aria-pressed="${!pinnedId}" data-micro-tip="${tip}">Auto</button>`;
   }
 
   function renderModelPickerAccounts(cleanProv, modelCfg) {
@@ -3027,7 +3031,7 @@
         }
         const canPick = isCodexDraftView(cleanProv);
         const pinnedCodexId = canPick ? S.codexDraftAccountId() : '';
-        const autoCodexBtn = canPick ? renderAutoAccountButton(viewProv, pinnedCodexId) : '';
+        const autoCodexBtn = canPick ? renderAutoAccountButton(viewProv, pinnedCodexId, codexAccts) : '';
         const pillsHtml = codexAccts
           .map((acct) => {
             const labelParts = [];
@@ -3064,7 +3068,7 @@
         return;
       }
       const pinnedId = resolveDraftPinnedAccountId(cleanProv);
-      const autoBtnHtml = renderAutoAccountButton(cleanProv, pinnedId);
+      const autoBtnHtml = renderAutoAccountButton(cleanProv, pinnedId, provAccts);
       const pillsHtml = provAccts.map((acct) => renderAccountPillHtml(acct, pinnedId)).join('');
       acctEl.hidden = false;
       setPickerHtml(acctEl, `<div class="vs-model-acct-pills" role="group" aria-label="Provider accounts">${autoBtnHtml}${pillsHtml}</div>`);
@@ -4614,8 +4618,12 @@
             : resetMs > nowMs
               ? `Resets in ${Math.max(1, Math.round((resetMs - nowMs) / 60000))}m`
               : '';
+      const kind = b?.windowKind;
+      const showWindow = (kind === 'weekly' || kind === 'short') && elig.eligible && b.eligible !== false && b.available !== false &&
+        !accountUsageStale && !poolLevelStale && !barStale && barAt > 0 && !resetPassed && hasValidPct;
       return {
         raw: b,
+        windowLabel: showWindow ? (kind === 'weekly' ? 'Weekly' : 'Short') : '',
         label: String(b?.label || b?.key || label).trim(),
         known: !resetPassed && hasValidPct,
         hasValidPct,
@@ -4691,6 +4699,15 @@
     else if (state === 'exhausted') summaryText = `100%${resetText ? ` · ${resetText}` : ''}`;
     else summaryText = `${usedPct}%${resetText ? ` · ${resetText}` : ''}`;
 
+    for (const bar of evaluatedBars) {
+      if (!bar.windowLabel) continue;
+      const timing = bar.resetMs > nowMs ? bar.resetText : 'Reset time unknown';
+      const timed = bar.resetMs > nowMs && Number.isSafeInteger(bar.raw.durationMs) && bar.raw.durationMs > 0;
+      const priority = !timed || state !== 'fresh' ? ''
+        : bar.raw.windowKind === 'weekly' ? ' · Auto compares weekly first'
+        : ' · Auto uses this if weekly scores are close or unavailable';
+      bar.renewalText = `${bar.windowLabel} · ${100 - bar.pct}% left · ${timing}${priority}`;
+    }
     return {
       key,
       label,
@@ -5080,6 +5097,7 @@
           ineligibleReason: inspected.ineligibleReason,
           runningCount: inspected.runningCount,
           usageStale: inspected.accountUsageStale,
+          hasRenewalWindow: inspected.pools.some(p => p.bars.some(b => b.windowLabel)),
           startsInOwnFolder:
             a.startsInOwnFolder === false ? false : Boolean(a.startsInOwnFolder === true || inspected.eligible),
           limits,

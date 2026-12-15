@@ -3781,9 +3781,10 @@
     if (!pool?.eligible || pool.stale) return '';
     // A primary Codex window can be weekly. Never infer the duration from its position.
     const windows = [];
-    for (const { raw, label, known, stale, pct } of pool.bars) {
+    for (const { raw, label, windowLabel, known, stale, pct } of pool.bars) {
       const hint = [raw.key, raw.bucketId, raw.window, label].join(' ');
-      const name = /\b(?:5\s*h(?:r|rs|ours?)?|five[_ -]hours?)\b/i.test(hint) || raw.windowMinutes === 300 ? '5h'
+      const name = raw.windowKind ? windowLabel
+        : /\b(?:5\s*h(?:r|rs|ours?)?|five[_ -]hours?)\b/i.test(hint) || raw.windowMinutes === 300 ? '5h'
         : /\b(?:weekly|7\s*d(?:ays?)?|seven[_ -]days?)\b/i.test(hint) || raw.windowMinutes === 10080 ? '7d' : '';
       if (name && known && !stale && Number.isFinite(pct)) windows.push({name, pct});
     }
@@ -4250,6 +4251,7 @@
       return `<span class="quota-pool-badge is-fresh" data-pool-status="${S.esc(pool.key)}:fresh">Eligible</span>`;
     };
 
+    const refresh = S.getUsageRefresh?.(acctId);
     const renderPulseBar = (bEval, isThirdParty) => {
       const l = bEval.raw || bEval;
       const passed = bEval.resetPassed;
@@ -4265,7 +4267,8 @@
             : isThirdParty
               ? 'third-party'
               : /*parity:provider_quota_bars*/ (key === 'claude' ? 'claude' : key === 'codex' ? 'codex' : '');
-      const resetTxt = bEval.resetText;
+      const renewal = !refresh?.failed && bEval.renewalText;
+      const resetTxt = renewal ? '' : bEval.resetText;
       const staleTxt = bEval.stale && known ? `<span class="q-stale-tag">Last reading ${pct}%</span>` : '';
       return `
         <div class="q-bar-row tabular${bEval.stale ? ' is-stale' : ''}">
@@ -4274,6 +4277,7 @@
             <span class="q-bar-meta">${staleTxt}${resetTxt ? `<span class="q-reset">${S.esc(resetTxt)}</span>` : ''}<span class="q-pct">${pctTxt}</span></span>
           </div>
           ${known && !bEval.stale ? `<div class="q-track"><div class="q-fill ${cls}" style="width:${pct}%"></div></div>` : ''}
+          ${renewal ? `<span class="q-reset">${S.esc(renewal)}</span>` : ''}
         </div>
       `;
     };
@@ -4378,7 +4382,6 @@
         }</span>`
       : '';
 
-    const refresh = S.getUsageRefresh?.(acctId);
     const subMetaParts = [info.identityFull, phone || (info.accountUsageStale && !allStale) ? '' : info.freshnessLabel].filter(Boolean);
     const reading = phone ? `<div class="acct-reading"><span role="status">${S.esc(refresh?.busy ? 'Refreshing…' :
       refresh?.failed ? 'Refresh failed' : info.freshnessLabel || (allStale ? 'Stale' : ''))}</span>

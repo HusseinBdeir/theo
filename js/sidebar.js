@@ -7602,6 +7602,7 @@
           .filter(Boolean)
           .join(' · ');
 
+        const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
         const renderSideRow = (bEval, isThirdParty) => {
           const l = bEval.raw || bEval;
           const known = bEval.known;
@@ -7609,7 +7610,7 @@
           const current = known && !bEval.stale;
           const pctTxt = current ? `${pct}% used` : '—';
           const last = bEval.stale && known ? `Last reading ${pct}%` : '';
-          const meta = [last, bEval.resetText].filter(Boolean).join(' · ');
+          const meta = (!refresh?.failed && bEval.renewalText) || [last, bEval.resetText].filter(Boolean).join(' · ');
           return `
             <div class="ide-qrow tabular${bEval.stale ? ' is-stale' : ''}">
               <div class="ide-qlabels">
@@ -7686,7 +7687,6 @@
           ? `<span data-acct-badge="running">Running ${info.runningCount}</span>` : '';
         const restriction = info.quotaNotice ? `<span class="acct-warning">${S.esc(info.quotaNotice)}</span>` : info.allPoolsEligible && info.eligible ? ''
           : `<span data-acct-badge="eligibility">${S.esc(info.eligibilityLabel)}</span>`;
-        const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
         const freshness = refresh?.busy ? 'Refreshing…' : refresh?.failed ? 'Refresh failed' :
           info.quotaNotice || (allStale ? info.freshnessLabel || 'Stale' : info.accountUsageStale ? '' : info.freshnessLabel);
         const actions = `<div class="acct-tools">
@@ -8956,6 +8956,14 @@
           ''
       );
       if (resolvedId) {
+        // Only trusted local wording, even when a remote receipt is malformed.
+        const decision = resEntry?.quotaDecision || resEntry?.result?.quotaDecision;
+        if (decision?.policy === 'renewal') {
+          const why = decision.reason === 'weekly_priority' ? 'weekly balance and time to reset'
+            : decision.reason === 'short_priority' ? 'short-window balance and time to reset'
+            : decision.reason === 'load' ? 'fewer active starts' : 'available quota';
+          S.showToast?.('Account selected by ' + why);
+        }
         applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId));
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
