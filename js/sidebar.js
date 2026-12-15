@@ -8107,7 +8107,7 @@
 
     // When searching (q !== ''), rank by exact match + operational frequency descending (Hard Rule #11).
     // When not searching (!q): pinned first, then sessions with a tab open in this window above closed ones
-    // (getOpenTabSortIds), each band ordered running first, then most recently worked on.
+    // (getOpenTabSortIds), each band ordered by last work.
     const nowRankMs = Date.now();
     const rowBaseWeight = (r) =>
       (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
@@ -10157,29 +10157,18 @@
       );
     }
     return (
-      (S.isSessionActivelyRunning(b?.id) ? 1 : 0) - (S.isSessionActivelyRunning(a?.id) ? 1 : 0) ||
       getRowLastWorkedMs(b) - getRowLastWorkedMs(a) ||
       String(a?.id || a?.key || '').localeCompare(String(b?.id || b?.key || ''))
     );
   }
 
-  // Owner 2026-12-10 ("the tabs that are open should show before the tabs that are closed"): in the desktop sidebar (and
-  // the phone Sessions list since 2026-12-12) a session with a tab in this window's strip sorts above every session
-  // whose tab is closed. Pinned rows stay first, and
-  // each band keeps running first, then last worked. "Open" is the row light's own test (isSessionOpenTab), so a row lit
-  // as open never sits among closed ones. A linked child's open tab lifts its family root too, since the child is drawn
-  // under it.
+  // Desktop and phone rank parents and standalone sessions by their own tabs and last work.
+  // Children and linked drafts join their parent after sorting.
   function getOpenTabSortIds(allRows = S.appState?.rows || []) {
     const ids = new Set();
-    const rowById = buildAllRowsMap(allRows);
-    for (const r of rowById.values()) {
-      if (r.archived || !isSessionOpenTab(r)) continue;
-      ids.add(r.id);
-      const rootId = resolveRowCanonicalParentId(r, rowById);
-      if (rootId) ids.add(rootId);
+    for (const r of allRows) {
+      if (r?.id && !r.archived && isSessionOpenTab(r)) ids.add(r.id);
     }
-    const linkedDraft = getLinkedNewDraftRow(allRows);
-    if (linkedDraft?.parentId) ids.add(linkedDraft.parentId);
     return ids;
   }
 

@@ -4967,7 +4967,7 @@
   let phoneCloseHoldTimer = 0;
   let phoneCloseHoldPressHooked = false;
 
-  // Called before the tab closes: the open set it holds (getOpenTabSortIds) still has that card and its family root.
+  // Called before the tab closes: the open set it holds (getOpenTabSortIds) still has that card.
   function holdSessionCardOrder() {
     for (const id of S.getOpenTabSortIds()) phoneCloseHeldIds.add(id);
     restartSessionCardHold();
@@ -5244,7 +5244,7 @@
             Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, Date.now() - S.getRowLastWorkedMs(r)) / 3600000)))
         )
       : // Owner 2026-12-12 ("they arent on the bottom they still show next to the open tabs"): the phone list orders open
-        // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band running first); a
+        // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band by last work); a
         // card just closed keeps its place a moment (holdSessionCardOrder).
         [...rawFiltered].sort(S.makeOpenTabsFirstComparator(openSortIds));
     const linkedDraftParentVisible = Boolean(

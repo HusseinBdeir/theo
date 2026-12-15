@@ -3,9 +3,9 @@
 // Adversarial #115: on the phone Sessions list a closed tab's card shows closed and sits below the open ones (owner
 // 2026-12-12: "The tabs that are closed arent visually showing closed on the phone. They still show the grey dot and
 // they arent on the bottom they still show next to the open tabs"). The desktop sidebar has done both since #90.
-//   1. Order, as #90's desktop tree: pinned first, then every card lit as open (a tab in this window's strip, or open
-//      in VS Code and not closed here) above every closed card, each band by last worked; a linked child's open tab
-//      lifts its family; a custom group sorts the same way.
+//   1. Order, as #90's desktop tree: pinned first, then each open parent or standalone card (a tab in this window's strip, or open
+//      in VS Code and not closed here) above closed roots, each band by last worked. Children stay
+//      with their parent. A custom group sorts the same way.
 //   2. The dot: an open idle card keeps the gray dot; a closed card has none, and the dot's place is kept so the
 //      titles stay in line. A status dot (unread here) still shows on a closed card.
 //   3. Close Tab on a card takes its dot away at once and drops it among the closed ones by its age once the owner
@@ -167,8 +167,8 @@ module.exports = {
       assert.deepStrictEqual(lit115(boot115), [4, 5, 7, 8, 11], `#115 cards marked Open Tab: the four tabs and the VS Code one: ${JSON.stringify(boot115)}`);
       assert.deepStrictEqual(
         boot115.order,
-        [11, 10, 3, 4, 5, 6, 7, 8, 2, 1, 9],
-        `#115 group: open 11 above closed 10; Ungrouped: pinned 3, open 4, 5, family 6+7, VS Code 8, unread 2, then Closed (2) 1, 9: ${JSON.stringify(boot115)}`
+        [11, 10, 3, 4, 5, 8, 2, 6, 7, 1, 9],
+        `#115 group: open 11 above closed 10; Ungrouped: pinned 3, open 4, 5, VS Code 8, unread 2, closed 6 with open child 7, then Closed (2) 1, 9: ${JSON.stringify(boot115)}`
       );
 
       // 2. Dots: open idle cards gray, closed ones none (place kept), an unread closed card keeps its unread dot.
@@ -214,7 +214,7 @@ module.exports = {
       for (const n of [4, 5]) {
         assert.ok(noDot115(x115.cards[n]) && !x115.cards[n].openPill, `#115 card ${n} shows no dot and no Open Tab at once: ${JSON.stringify(x115.cards[n])}`);
       }
-      const wantMoved115 = [11, 10, 3, 6, 7, 8, 2, 1, 4, 5, 9];
+      const wantMoved115 = [11, 10, 3, 8, 2, 6, 7, 1, 4, 5, 9];
       let moved115 = null;
       for (const until = Date.now() + 5000; Date.now() < until; ) {
         await sleep(150);
@@ -237,10 +237,10 @@ module.exports = {
       const o9115 = await look115();
       assert.strictEqual(o9115.view, 'sessions', `#115 Back shows the Sessions list: ${JSON.stringify(o9115)}`);
       assert.ok(o9115.tabs.includes(9), `#115 tapping card 9 opened its tab: ${JSON.stringify(o9115)}`);
-      assert.deepStrictEqual(o9115.order, [11, 10, 3, 6, 7, 8, 9, 2, 1, 4, 5], `#115 an opened card moves up: ${JSON.stringify(o9115)}`);
+      assert.deepStrictEqual(o9115.order, [11, 10, 3, 8, 9, 2, 6, 7, 1, 4, 5], `#115 an opened card moves up: ${JSON.stringify(o9115)}`);
       assert.ok(grayDot115(o9115.cards[9], o9115), `#115 the card opened shows the gray dot: ${JSON.stringify(o9115.cards[9])}`);
 
-      console.log('[PASS] Adversarial #115: the phone Sessions list puts open tabs above closed ones as the desktop sidebar does (pinned first; strip tabs and VS Code-open sessions as open; an open child lifts its family; custom groups too); a closed card shows no dot with its place kept (a status dot still shows); Close Tab takes the dot away at once and drops the card by age once the owner stops closing (two quick Close Tabs keep the order); a tapped card rises with the gray dot');
+      console.log('[PASS] Adversarial #115: the phone Sessions list puts open tabs above closed ones as the desktop sidebar does (pinned first; strip tabs and VS Code-open sessions as open; an open child leaves its parent in place; custom groups too); a closed card shows no dot with its place kept (a status dot still shows); Close Tab takes the dot away at once and drops the card by age once the owner stops closing (two quick Close Tabs keep the order); a tapped card rises with the gray dot');
     } finally {
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = null;
