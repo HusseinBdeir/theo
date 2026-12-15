@@ -1,0 +1,111 @@
+"""Exercise the actual Windows installer against a local fixture, with no service or network."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+HUB = ROOT.parent / "theo-hub"
+if not (HUB / "bundle-updater.js").is_file():
+    HUB = Path.home() / "bhfirms" / "theo-hub"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def main():
+    source = (ROOT / "install.ps1").read_text(encoding="utf-8-sig")
+    assert "Stop-Process" not in source and ".vscode" not in source
+    assert source.count("__THEO_HUB_SHA256__") == 1
+    files = {
+        "package.json": b'{"version":"0.1.0"}',
+        "extension.js": b'',
+        "remote.js": b'',
+        "store.js": b'module.exports.AntigravityDataStore = class { async fetchCloudRelaySnapshotDirect() {} };',
+        "bundle-updater.js": (HUB / "bundle-updater.js").read_bytes(),
+        "device-identity.js": (HUB / "device-identity.js").read_bytes(),
+        "scripts/relay_keepalive.cjs": b'throw Error("Service must never run");',
+        "scripts/relay_keepalive_start.ps1": (
+            b"# THEO_STANDALONE_HUB_V1\n"
+            b"if ($HOME -ne $env:TEST_HUB_HOME -or $args.Count) { exit 1 }\n"
+            b"Set-Content -LiteralPath (Join-Path $HOME started.txt) -Value $PSScriptRoot\n"
+        ),
+    }
+    with tempfile.TemporaryDirectory(prefix="theo hub bootstrap ") as tmp:
+        root = Path(tmp)
+        archive = root / "fixture.zip"
+        manifest = {"formatVersion": 1, "version": "0.1.0", "builtAt": 1797296144565,
+                    "files": {k: sha(v) for k, v in files.items()}}
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+            for name, content in files.items():
+                out.writestr(name, content)
+            out.writestr(".theo-bundle-manifest.json", json.dumps(manifest))
+        home = root / "user"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("THEO_")}
+        env.update(HOME=str(home), USERPROFILE=str(home), TEST_HUB_HOME=str(home),
+                   APPDATA=str(home / "AppData/Roaming"), LOCALAPPDATA=str(home / "AppData/Local"),
+                   THEO_CRED_PATH=str(home / ".theo/credentials.json"),
+                   THEO_DEVICE_PATH=str(home / ".claude/theo-device.json"))
+        wrapper = root / "wrapper.ps1"
+        wrapper.write_text(r"""
+$ErrorActionPreference = 'Stop'
+if ($HOME -ne $env:TEST_HUB_HOME) { throw 'Wrong test profile' }
+function Get-CimInstance {
+    if ($env:TEST_ACTIVE) { [pscustomobject]@{CommandLine='node relay_keepalive.cjs'} }
+}
+function Invoke-WebRequest {
+    param([string]$Uri,[string]$OutFile)
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture.zip') -Destination $OutFile
+}
+function Invoke-RestMethod { throw 'No live pairing allowed' }
+if ($env:TEST_CHECK) { & "$PSScriptRoot\install.ps1" -Check; exit $LASTEXITCODE }
+& "$PSScriptRoot\install.ps1" -Headless
+""", encoding="utf-8-sig")
+        digest = sha(archive.read_bytes())
+
+        def run(code, pin=digest, **kwargs):
+            (root / "install.ps1").write_text(source.replace("__THEO_HUB_SHA256__", pin), encoding="utf-8-sig")
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                     "-File", str(wrapper)], capture_output=True, text=True,
+                                    cwd=root, env=dict(env, **kwargs), timeout=40)
+            output = result.stdout + result.stderr
+            assert result.returncode == code, output
+            return output
+
+        assert "[PENDING] theo-hub" in run(2, TEST_CHECK="1")
+        assert not (home / ".theo").exists()
+        legacy = home / "bhfirms/memory/Admin"
+        legacy.mkdir(parents=True)
+        (legacy / "Setup-THEO-PC.ps1").write_text("throw 'Unsafe delegation'")
+        (legacy / "theo-pc-setup.py").write_text("# Legacy")
+        assert "already running" in run(1, TEST_ACTIVE="1")
+        assert "SHA-256 mismatch" in run(1, pin="0" * 64)
+        assert not (home / ".theo/hub").exists()
+        assert "could not be decoded" in run(1, THEO_PAIR_TOKEN="invalid")
+        assert not (home / "started.txt").exists()
+        run(0, THEO_PAIR_TOKEN="ab" * 32)
+        credentials = json.loads((home / ".theo/credentials.json").read_text())
+        assert credentials["edgeAccessKey"] == "ab" * 32
+        target = home / ".theo/hub"
+        assert (target / ".active").read_text().strip() == digest
+        assert Path((home / "started.txt").read_text().strip()) == target / "scripts"
+        assert "[OK] theo-hub" in run(0, TEST_CHECK="1")
+        run(0, THEO_PAIR_TOKEN="cd" * 32)
+        assert json.loads((home / ".theo/credentials.json").read_text()) == credentials
+        assert not (home / ".vscode").exists()
+        assert not (home / "bhfirms/theo-hub").exists()
+        assert not list((home / ".theo").glob("hub-install-*"))
+        (target / "remote.js").write_text("modified")
+        assert "Modified Hub file" in run(1)
+        (home / ".claude/theo-relay-keepalive.vbs").write_text("legacy launcher")
+        assert "already registered" in run(1)
+        print("PASS standalone installation, pinned ZIP, interrupted pairing, existing service and tamper checks")
+
+
+if __name__ == "__main__":
+    main()

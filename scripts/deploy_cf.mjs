@@ -438,6 +438,16 @@ if (wantExperienceGate) {
     }
   }
 }
+// The HTTPS installer is a new PC's trust anchor until it has a pairing key.
+// Pin this release's ZIP after browser checks so cached inputs still include
+// the full installer source and remain independent of the Hub payload.
+const installerPath = path.join(DIST_DIR, 'install.ps1');
+const installerSource = fs.readFileSync(installerPath, 'utf8');
+const pin = '__THEO_HUB_SHA256__';
+if (installerSource.split(pin).length !== 2) throw new Error('Missing or ambiguous Hub installer digest placeholder');
+const hubHash = crypto.createHash('sha256').update(fs.readFileSync(path.join(DIST_DIR, 'theo-hub-bundle.zip'))).digest('hex');
+fs.writeFileSync(installerPath, installerSource.replace(pin, hubHash), 'utf8');
+
 console.log(
   `[deploy_cf:theo] Staged ${copied.length} allowlisted public files into ${path.relative(REPO_ROOT, DIST_DIR) || '.cf-dist'} (atomic parity PASS: v${parity.expectedVer}, ${parity.jsCount} JS modules):`
 );
