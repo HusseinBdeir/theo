@@ -8349,7 +8349,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.76.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.76.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

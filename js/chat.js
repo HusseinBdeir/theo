@@ -2100,19 +2100,40 @@
 
   // The Hub sends these as real turns. Keep their ordinals for editing later prompts,
   // but don't show them or learn their sentences as the owner's frequent prompts.
-  const limitResumeIntro = 'continue - Note: the previous request stopped on a usage limit.';
-  const limitResumeTail = 'Carry on from where you stopped; re-run or re-check anything that may have been cut off.';
-  const limitResumeReasons = [
+  function hasRecoveryIntro(text) {
+    const prefix = /^continue\s+[-–—]\s+Note:\s+/i.exec(text);
+    if (!prefix) return false;
+    const note = text.slice(prefix[0].length);
+    return (
+      /^the previous request (?:stopped on a usage limit|failed with a network error)\b/i.test(note) ||
+      /^the previous response stream was interrupted\b/i.test(note) ||
+      /^the (?:Claude Code process|Codex engine) stopped\b/i.test(note) ||
+      /^the (?:subagent|background task) .+ was interrupted when its Claude Code process restarted\b/i.test(note) ||
+      /^a background task notification arrived after a Claude Code restart\b/i.test(note) ||
+      /^a scheduled wakeup was missed while the Claude Code process was restarting\b/i.test(note)
+    );
+  }
+
+  // Earlier clients split these notes into separate sentences before saving them.
+  const recoverySentences = new Set([
     'The limit has reset.',
     'THEO switched to a standby account that has room for this model.',
-    'The owner asked to resume now; if the limit still holds, this request may stop on it again.'
-  ];
-  const limitResumeSentences = new Set([limitResumeIntro, ...limitResumeReasons, limitResumeTail]);
-  const limitResumePrompts = new Set(limitResumeReasons.map((reason) => `${limitResumeIntro} ${reason} ${limitResumeTail}`));
+    'The owner asked to resume now; if the limit still holds, this request may stop on it again.',
+    'Carry on from where you stopped; re-run or re-check anything that may have been cut off.',
+    'Carry on from where you stopped; re-run or re-check any command that may have been cut off.',
+    'Re-check anything that may have been cut off, then carry on.',
+    'Check whether it finished or changed anything, re-run it if it is still needed, then carry on.',
+    'Re-run it if it is still needed, then carry on.',
+    'Read it, re-run anything it says was cut off if it is still needed, then carry on.'
+  ].map(normalizePromptSentence));
 
-  function isLimitResumePrompt(text) {
+  function isRecoveryPrompt(text) {
     const body = text.replace(/^<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>$/i, '$1');
-    return limitResumePrompts.has(body);
+    return hasRecoveryIntro(body) && /(?:cut off|carry on|each step finishes quickly)\.$/i.test(body);
+  }
+
+  function isRecoverySuggestion(text, norm = normalizePromptSentence(text)) {
+    return hasRecoveryIntro(text) || recoverySentences.has(norm);
   }
 
   function isNonSubstantiveUserTurn(m) {
@@ -6382,7 +6403,7 @@
                 savedOpenMap
               )}</div>`
             : '';
-          if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup) || isLimitResumePrompt(humanText)) {
+          if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup) || isRecoveryPrompt(humanText)) {
             if (tnHtml) {
               streamSpecs.push({ key: allocStreamKey('tn', turnIdKey), sig: tnHtml, html: tnHtml, stepSpecs: null });
             }
@@ -12061,7 +12082,7 @@
       s = s.slice(1, -1).trim();
     }
     s = s.replace(/\s+/g, ' ').trim();
-    if (s.length < 2 || s.length > 110) return '';
+    if (s.length < 2 || s.length > 110 || isRecoverySuggestion(s)) return '';
     if (s.endsWith(':')) return '';
     if (/^[\s\u200E\u200F\u061C]*[/!]/.test(s) && /[^\S ]|[\u200E\u200F\u061C\p{Co}\p{Cn}]/u.test(s)) {
       return '';
@@ -12344,7 +12365,7 @@
       for (const [norm, ent] of Object.entries(c.v).slice(0, FREQ_MAX_VARIANTS)) {
         if (!norm || norm.length > 140) continue;
         const x = String(ent?.x || '').slice(0, 140);
-        if (!x || limitResumeSentences.has(x)) continue;
+        if (!x || isRecoverySuggestion(x)) continue;
         v[norm] = { x, n: finiteNonNeg(ent?.n, 1e6) };
       }
       if (!Object.keys(v).length) continue;
@@ -12413,7 +12434,7 @@
   }
 
   function isLearnablePromptSentence(raw, norm) {
-    if (raw.length < 8 || raw.length > 90) return false;
+    if (raw.length < 8 || raw.length > 90 || isRecoverySuggestion(raw, norm)) return false;
     // Numbers, commands, links, paths and file names belong to one task, not to a habit.
     if (/\d|^\/|https?:|[`@\\]|[\w-]\/[\w-]|\b[\w-]+\.[a-z]{1,5}\b/i.test(raw)) return false;
     return norm.split(' ').length >= 3;
@@ -12560,7 +12581,7 @@
       const wrapped = String(human || '').match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
       human = stripClaudeInternalTags(wrapped ? wrapped[1] : human).trim();
       // Long turns are specs or pasted material, not habits.
-      if (!human || human.length > 400 || isLimitResumePrompt(human)) continue;
+      if (!human || human.length > 400 || isRecoveryPrompt(human)) continue;
       const ctx = classifyReplyContext(lastAssistantText);
       for (const raw of splitPromptSentences(human)) {
         const norm = normalizePromptSentence(raw);

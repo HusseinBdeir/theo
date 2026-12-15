@@ -24575,6 +24575,8 @@ async function main() {
       const now57 = Date.now();
       const resumeTail57 = 'Carry on from where you stopped; re-run or re-check anything that may have been cut off.';
       const resume57 = 'continue - Note: the previous request stopped on a usage limit. The limit has reset. ' + resumeTail57;
+      const cutOffTail57 = 'Re-check anything that may have been cut off, then carry on.';
+      const cutOff57 = 'continue - Note: the Codex engine stopped before this turn finished. ' + cutOffTail57;
       const choicesReply57 = '### Suggested Next Improvements\n\n1. **Hit-rate telemetry:** count accepts.\n2. **Quick memory:** chips for frequent prompts.';
       const mkHabit57 = (id, ask, ageMs) => ({
         id,
@@ -24616,6 +24618,7 @@ async function main() {
           messages: [
             { id: 'n-u1', role: 'user', at: now57 - 30000, text: 'Ship the release' },
             { id: 'n-resume', role: 'user', at: now57 - 22000, text: resume57 },
+            { id: 'n-cut', role: 'user', at: now57 - 21000, text: '<USER_REQUEST>' + cutOff57 + '</USER_REQUEST>' },
             { id: 'n-a1', role: 'assistant', at: now57 - 15000, text: 'Released and verified.\n\n## Suggestions\n\n1. **Hit-rate telemetry:** count accepts.\n2. **Quick memory:** chips for frequent prompts.' }
           ]
         },
@@ -24689,12 +24692,14 @@ async function main() {
         // tab click pinned navigation for this browser tab, which would reopen that session at boot.
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
         await new Promise((r) => setTimeout(r, 300));
-        await evalJs(`((bridgeOrigin, snap, thrs, oldResume) => {
+        await evalJs(`((bridgeOrigin, snap, thrs, oldResumes) => {
           sessionStorage.removeItem('theo_pinned_nav_v1');
           localStorage.removeItem('theo_prompt_suggestions_v1');
           localStorage.setItem('theo_frequent_prompts_v1', JSON.stringify({
-            v: 1, clusters: [{ v: { [oldResume.toLowerCase().replace(/[^a-z]+/g, ' ').trim()]: { x: oldResume, n: 10 } },
-              ch: 10, ot: 0, t: Date.now() }], threads: {}
+            v: 1, clusters: oldResumes.map(x => ({
+              v: { [x.toLowerCase().replace(/[^a-z]+/g, ' ').trim()]: { x, n: 10 } },
+              ch: 10, ot: 0, t: Date.now()
+            })), threads: {}
           }));
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
             activeTab: 'chat',
@@ -24706,7 +24711,7 @@ async function main() {
             themeUserSet: true
           }));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: thrs, updatedAt: Date.now() }));
-        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)}, ${JSON.stringify(resumeTail57)})`);
+        })(${JSON.stringify(baseUrl)}, ${JSON.stringify(srv.mockStatePayload)}, ${JSON.stringify(thrMap57)}, ${JSON.stringify([resumeTail57, cutOffTail57])})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await waitCond57(`Boolean(document.getElementById('mobile-sync-btn'))`, 'page ready');
         await evalJs(`(() => { window.__THEO_ALLOW_PROBE_MOCK_FETCH = true; document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
@@ -24737,7 +24742,7 @@ async function main() {
         assert.ok(neu57.fills.includes('Work on #1') && neu57.fills.includes('Work on #2'), JSON.stringify(neu57));
         assert.strictEqual(neu57.primary, '', `neutral choices must not take Tab: ${JSON.stringify(neu57)}`);
         assert.strictEqual(neu57.frequent, 'Would any of these have a strong impact?', JSON.stringify(neu57));
-        assert.strictEqual(await evalJs(`document.body.innerText.includes('Ship the release') && !document.body.innerText.includes('previous request stopped on a usage limit')`), true, 'Only the owner prompt appears in chat');
+        assert.strictEqual(await evalJs(`document.body.innerText.includes('Ship the release') && !/previous request stopped on a usage limit|engine stopped before|may have been cut off/i.test(document.body.innerText)`), true, 'Only the owner prompt appears in chat');
         assert.strictEqual(neu57.titles, 0);
         if (process.env.THEO_PWA_SHOT_DIR) {
           // Opt-in visual check: the reply's numbered suggestions as chips + the dashed frequent-prompt chip.
@@ -24758,7 +24763,7 @@ async function main() {
           } catch { return -1; }
         })()`;
         await waitCond57(`${habitCount57} > 0`, 'frequent store saved (debounced)');
-        assert.strictEqual(await evalJs(`/previous request stopped|limit has reset|Carry on from where/i.test(localStorage.getItem('theo_frequent_prompts_v1'))`), false, 'Drop cached resume sentences and skip new ones');
+        assert.strictEqual(await evalJs(`/previous request stopped|limit has reset|engine stopped before|may have been cut off/i.test(localStorage.getItem('theo_frequent_prompts_v1'))`), false, 'Drop cached resume sentences and skip new ones');
         const countBefore57 = await evalJs(habitCount57);
         assert.ok(countBefore57 >= 2.9 && countBefore57 <= 3.01, `3 sends learned once each, got ${countBefore57}`);
 
