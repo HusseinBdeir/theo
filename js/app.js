@@ -257,6 +257,7 @@
     archive: uiIcon('<rect x="2.5" y="3" width="11" height="3" rx=".8"/><path d="M3.5 6v6a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6M6.5 9h3"/>'),
     plus: uiIcon('<path d="M8 3.5v9M3.5 8h9"/>'),
     branchPlus: uiIcon('<circle cx="4" cy="3.8" r="1.5"/><path d="M4 5.3v3.5a2 2 0 0 0 2 2h1.5M11.8 8.4v4.8M9.4 10.8h4.8"/>'),
+    branchMinus: uiIcon('<circle cx="4" cy="3.8" r="1.5"/><path d="M4 5.3v3.5a2 2 0 0 0 2 2h1.5M9.4 10.8h4.8"/>'),
     search: uiIcon('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/>'),
     terminal: uiIcon('<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M4.8 6.3L7 8l-2.2 1.7M8.3 10h2.8"/>'),
     subagent: uiIcon('<circle cx="8" cy="4.2" r="1.8"/><circle cx="4.2" cy="11.8" r="1.7"/><circle cx="11.8" cy="11.8" r="1.7"/><path d="M7 5.8L5 10.2M9 5.8l2 4.4"/>'),

@@ -5564,8 +5564,8 @@
     }
   }
 
-  // A hovered row shows Stop, New linked session, Pin and the menu only (user 2026-12-01: six buttons squeezed the
-  // session name to nothing; below 300 px rows without an account still hide New linked session). The is-extra buttons
+  // A hovered row shows Stop, New linked session or Unlink, Pin and the menu only. Below 300 px rows
+  // without an account still hide the link action. The is-extra buttons
   // (close tab, rename, archive) stay in the DOM, hidden by CSS, because the Delete key and the close-tab handlers
   // press them; every one of them is also in the session menu.
   function buildIdeTreeRowInnerHtml(
@@ -5674,9 +5674,11 @@
             : ''
         }
         ${
-          !isArc
-            ? `<button type="button" class="ide-row-act link-act" data-dp-key="act:new-linked" data-sess-act="new-linked" data-id="${S.esc(r.id)}" data-micro-tip="New linked session (Alt+L)" aria-label="New linked session">${S.UI_ICONS.branchPlus}</button>`
-            : ''
+          isArc
+            ? ''
+            : subMeta?.isSubRow || subMeta?.orphanParentTitle
+              ? `<button type="button" class="ide-row-act link-act" data-dp-key="act:unlink-parent" data-sess-act="unlink-parent" data-id="${S.esc(r.id)}" data-micro-tip="Unlink from parent" aria-label="Unlink from parent">${S.UI_ICONS.branchMinus}</button>`
+              : `<button type="button" class="ide-row-act link-act" data-dp-key="act:new-linked" data-sess-act="new-linked" data-id="${S.esc(r.id)}" data-micro-tip="New linked session (Alt+L)" aria-label="New linked session">${S.UI_ICONS.branchPlus}</button>`
         }
         ${
           !isArc

@@ -52,7 +52,7 @@ module.exports = {
       evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
     const groupIds = (gid) =>
       evalJs(`(() => { const g = document.querySelector('#ide-sidebar-tree [data-ide-group="${gid}"]'); return g ? Array.from(g.querySelectorAll('.ide-tree-row')).map((r) => (r.classList.contains('is-sub-row') ? '>' : '') + (r.dataset.ideOpenSession || '')) : null; })()`);
-    const startLinkedFromMenu = async (parentId) => {
+    const startLinkedFromMenu = async (parentId, expectedRoot = parentId) => {
       const rowPt = await pointAt(`.ide-tree-row[data-ide-open-session="${parentId}"]`);
       assert.ok(rowPt, `#123 parent row ${parentId} is drawn`);
       await mouse('mouseMoved', rowPt.x, rowPt.y);
@@ -64,7 +64,7 @@ module.exports = {
       await mouse('mousePressed', itemPt.x, itemPt.y, 'left');
       await mouse('mouseReleased', itemPt.x, itemPt.y, 'left');
       await waitCond(
-        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === '${parentId}'; })()`,
+        `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return p.selectedThreadId === '__new__' && p.newSessionParentId === '${expectedRoot}'; })()`,
         `linked draft opened for ${parentId}`
       );
     };
@@ -373,7 +373,7 @@ module.exports = {
         '#123 __new__ draft row itself has no link-act button'
       );
 
-      // 6b. Clicking inline link-act on child KID while Inbox is genuinely open deactivates Inbox and links under root PLAN.
+      // 6b. Choosing New Linked Session from the child menu while Inbox is genuinely open deactivates Inbox and links under root PLAN.
       const inboxBefore = await evalJs(`(() => {
         const inp = document.getElementById('composer-input');
         if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -383,13 +383,13 @@ module.exports = {
         const paneShown = document.getElementById('ide-inbox-pane')?.hidden === false;
         return { opened, active, paneShown };
       })()`);
-      assert.deepStrictEqual(inboxBefore, { opened: true, active: true, paneShown: true }, `#123 Inbox genuinely open before inline link-act: ${JSON.stringify(inboxBefore)}`);
-      await evalJs(`(() => { document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${KID}"] .ide-row-act.link-act')?.click(); return true; })()`);
+      assert.deepStrictEqual(inboxBefore, { opened: true, active: true, paneShown: true }, `#123 Inbox genuinely open before child menu action: ${JSON.stringify(inboxBefore)}`);
+      await startLinkedFromMenu(KID, PLAN);
       await waitCond(
         `(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return !window.__theoTestWs?.isInboxActive?.() && document.getElementById('ide-inbox-pane')?.hidden === true && !p.inboxActive && p.selectedThreadId === '__new__' && p.newSessionParentId === '${PLAN}'; })()`,
-        'inline link-act on child exits Inbox and branches under root PLAN'
+        'child menu action exits Inbox and branches under root PLAN'
       );
-      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__', `>${KID}`, OTHER], '#123 inline click on child nests draft under root PLAN');
+      assert.deepStrictEqual(await groupIds('g123-plan'), [PLAN, '>__new__', `>${KID}`, OTHER], '#123 child menu action nests draft under root PLAN');
 
       // 6c. Alt+L keyboard shortcut on focused row (plus macOS Option+L, Dvorak/AltGr/modal/archived/__new__ guards, context menu & ? sheet).
       await mouse('mouseMoved', 900, 650);
@@ -669,6 +669,24 @@ module.exports = {
       await evalJs(`document.querySelector('#link-parent-list [data-link-parent-pick="${SOLO_PLAN}"]')?.click()`);
       await waitCond(`!document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]')?.classList.contains('collapsed') && Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-row.is-sub-row[data-ide-open-session="${OTHER}"]'))`, 'setSessionParent expanded collapsed ungrouped and nested OTHER');
       assert.deepStrictEqual(await groupIds('ungrouped'), [SOLO_PLAN, `>${OTHER}`], '#123 setSessionParent expanded collapsed group and placed child under SOLO_PLAN');
+
+      // Unlink from the same row. The standalone row gets its create action back.
+      const otherRow = `#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${OTHER}"]`;
+      const childAction = await evalJs(`(() => {
+        const b = document.querySelector('${otherRow} .ide-row-act.link-act');
+        return [b?.dataset.sessAct, b?.dataset.microTip, b?.getAttribute('aria-label')];
+      })()`);
+      assert.deepStrictEqual(childAction, ['unlink-parent', 'Unlink from parent', 'Unlink from parent']);
+      const childPt = await pointAt(otherRow);
+      await mouse('mouseMoved', childPt.x, childPt.y);
+      await sleep(80);
+      const unlinkPt = await pointAt(otherRow + ' [data-sess-act="unlink-parent"]');
+      await mouse('mouseMoved', unlinkPt.x, unlinkPt.y);
+      await mouse('mousePressed', unlinkPt.x, unlinkPt.y, 'left');
+      await mouse('mouseReleased', unlinkPt.x, unlinkPt.y, 'left');
+      await waitCond(`Boolean(document.querySelector('${otherRow}:not(.is-sub-row) [data-sess-act="new-linked"]')) &&
+        window.__theoTestWs.getState().rows.find(r => r.id === '${OTHER}')?.parentId === ''`, 'inline unlink restores standalone session');
+      await mouse('mouseMoved', 900, 650);
 
       // 7f. Mobile Sessions view: search matching PLAN and Active filter show linked draft card below parent card.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
