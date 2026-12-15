@@ -145,11 +145,29 @@
     }
     // A new app needs an intentional destination, even on a single-repo host.
     if (/\b(?:create|build|make|start|launch|develop|design|scaffold|new)\b[^.!?\n]{0,90}\b(?:pwa|app|application|website|project|repo|repository|service)\b/i.test(prompt)) {
-      return {cwd:'', reason:'New project? Choose a Git folder or create one on the server first.'};
+      return {cwd:'', newProject:true, reason:'New project? Choose a Git folder or create one on the server first.'};
     }
     if (paths.includes(current)) return {cwd:current, reason:'Current session'};
     if (paths.length === 1) return {cwd:paths[0], reason:'Only project'};
     return {cwd:'', reason:'Name a project in the prompt or choose one.'};
+  }
+
+  const NEW_PROJECT = '@new';
+  const PROJECT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+  function projectProposal(prompt) {
+    // Offer creation only for a build request, never just an unknown name.
+    const match = prompt.trim().match(/^(?:(?:please|i want to|can you|could you)\s+)*(?:build|create|make|develop|scaffold|start|launch)\s+(?:(?:me|a|an|new|private|web|mobile)\s+)*([^.!?\n]{0,90}?)\b(pwa|app|application|website|project|repo|repository|service)\b/i);
+    if (!match) return null;
+    const name = match[1] || prompt.slice(match[0].length).match(/^\s+(?:called|named|for)\s+([^.!?,\n]+)/i)?.[1] || '';
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,48).replace(/^-|-$/g,'');
+    return {slug, parallel:/^(pwa|app|application)$/i.test(match[2]) &&
+      !/\b(?:simple|small|tiny|static|mockup|one-page|single page only|ui only|interface only)\b/i.test(prompt)};
+  }
+
+  function canReview(state, accountRef) {
+    return state?.reviewAvailable === true && (state.reviewEligible === undefined ||
+      (Array.isArray(state.reviewEligible) && state.reviewEligible.includes(accountRef)));
   }
 
   function inspectPreviewUrl(rawValue) {
@@ -273,7 +291,7 @@
           <ul class="theo-auto-fleet__disclosures-list">
             <li><strong>Folder permission:</strong> Auto requests read and edit access to the selected Git workspace. Runtime confinement is not verified.</li>
             <li><strong>Filtered source excerpts:</strong> Independent review requires verified isolation. Terra receives static screenshots only.</li>
-            <li><strong>No automatic correction:</strong> Use Steer to follow up on findings in chat.</li>
+            <li data-legacy-repair><strong>No automatic correction:</strong> Use Steer to follow up on findings in chat.</li>
             <li><strong>Stale account limits:</strong> Account active markers and quota limits can lag live usage and pause or stop a job when rate-limited.</li>
           </ul>
         </details>
@@ -293,6 +311,12 @@
     let hasLoadedSupported = false;
     let supported = false;
     let reviewAvailable = false;
+    let capabilities = {};
+    let outcomes = false;
+    let creating = false;
+    let outcome = null;
+    let planKey = '';
+    let blocked = false;
     let offlineLocked = false;
     let actionPending = false;
     let pollInFlight = false;
@@ -314,8 +338,10 @@
     let projects = [];
     let resolvedCwd = '';
     const controlsHandle = controlsApi.mount(controlsHost, {
-      resolveCwd: () => resolvedCwd,
-      blockStart: () => !!options.inlineStatus && !resolvedCwd,
+      // Controls require a path. Root is excluded from verified workspaces
+      // and is consumed here only, never sent to the host.
+      resolveCwd: () => creating && outcome ? '/' : resolvedCwd,
+      blockStart: () => blocked,
       onCommand: handleCommand,
       onInspect: handleInspect,
       onSteer: handleSteer,
@@ -333,7 +359,7 @@
       </div>
       <label class="theo-auto-fleet__field">
         <span class="theo-auto-fleet__label-row">
-          <span class="theo-auto-fleet__label">What should the worker deliver?</span>
+          <span class="theo-auto-fleet__label" data-scope-label>What should the worker deliver?</span>
           <span class="theo-auto-fleet__pill" data-fleet-prompt-badge data-pill-tone="required">Required</span>
         </span>
         <textarea name="prompt" placeholder="Describe the outcome, project and how to verify it." required></textarea>
@@ -350,14 +376,27 @@
               <option value="" selected>Select workspace</option>
             </select>
           </label>
+          <label class="theo-auto-fleet__field" data-new-project hidden>
+            <span class="theo-auto-fleet__label">New project name</span>
+            <input type="text" name="projectName" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="contract-analysis">
+          </label>
           <p class="theo-auto-fleet__meta" data-fleet-cwd-meta>Grants read and edit access to this folder.</p>
         </div>
 
       </div>
       <div data-server-slot></div>
+      <section class="theo-auto-fleet__plan" aria-label="Proposed plan" hidden>
+        <strong data-plan-title></strong>
+        <ol data-plan-steps></ol>
+        <p data-plan-note></p>
+      </section>
       <details class="theo-auto-settings">
-        <summary>Worker <span data-settings-summary></span></summary>
+        <summary><strong data-settings-label>Worker</strong> <span data-settings-summary></span></summary>
         <div class="theo-auto-settings-body">
+          <label class="theo-auto-fleet__check" data-parallel-option hidden>
+            <input type="checkbox" name="parallel">
+            <span>Build interface and logic in parallel when capacity allows</span>
+          </label>
         <div class="theo-auto-fleet__field-card" data-fleet-account-card data-field-state="pending">
           <label class="theo-auto-fleet__field">
             <span class="theo-auto-fleet__label-row">
@@ -406,7 +445,7 @@
         </div>
       </details>
       <details class="auto-checks">
-        <summary>After the work <span data-check-plan></span></summary>
+        <summary><strong data-check-label>After the work</strong> <span data-check-plan></span></summary>
         <div class="theo-auto-fleet__checks-stack">
           <div class="theo-auto-fleet__option-card" data-fleet-review-card data-lock-state="locked">
             <label class="theo-auto-fleet__check">
@@ -453,6 +492,11 @@
 
     const promptTextarea = form.querySelector('textarea[name="prompt"]');
     const cwdSelect = form.querySelector('select[name="cwd"]');
+    const projectInput = form.querySelector('input[name="projectName"]');
+    const parallelInput = form.querySelector('input[name="parallel"]');
+    const planSection = form.querySelector('.theo-auto-fleet__plan');
+    const submitButton = form.querySelector('button[type="submit"]');
+    const edits = options.draft || {};
     const accountSelect = form.querySelector('select[name="accountRef"]');
     const roleSelect = form.querySelector('select[name="role"]');
     const roleBuildCard = form.querySelector('[data-role-card="build"]');
@@ -645,15 +689,16 @@
       const prevValue = typeof cwdSelect.value === 'string' ? cwdSelect.value : '';
       workspaces = nextWorkspaces;
       workspaceSet = new Set(nextWorkspaces);
-      const retained = prevValue && workspaceSet.has(prevValue) ? prevValue : '';
+      const retained = workspaceSet.has(prevValue) || (outcomes && prevValue === NEW_PROJECT) ? prevValue : '';
       const placeholder = options.draft ? 'Automatic' : nextWorkspaces.length ? 'Select workspace' : 'No workspaces available';
-      const nextKey = `${placeholder}\u0000${nextWorkspaces.join('\u0001')}`;
+      const nextKey = `${placeholder}:${outcomes}\u0000${nextWorkspaces.join('\u0001')}`;
       if (workspacesRenderKey !== nextKey) {
         workspacesRenderKey = nextKey;
         setOptions(
           cwdSelect,
           placeholder,
-          nextWorkspaces.map((ws) => [ws, `${workspaceBasename(ws)} · ${ws}`]),
+          [...(outcomes ? [[NEW_PROJECT, 'Create new private project']] : []),
+            ...nextWorkspaces.map((ws) => [ws, `${workspaceBasename(ws)} · ${ws}`])],
           retained
         );
       }
@@ -679,7 +724,69 @@
       }
     }
 
+    function previewPlan(choice) {
+      const proposal = outcomes && projectProposal(promptTextarea.value || '');
+      creating = outcomes && (cwdSelect.value === NEW_PROJECT || !!(choice?.newProject && proposal));
+      form.querySelector('[data-new-project]').hidden = !creating;
+      form.querySelector('[data-parallel-option]').hidden = !creating;
+      fleetRoot.querySelector('[data-legacy-repair]').hidden = outcomes;
+      form.querySelector('.auto-purpose').hidden = outcomes;
+      form.querySelector('[data-scope-label]').textContent = outcomes ? 'What should THEO deliver?' : 'What should the worker deliver?';
+      form.querySelector('[data-settings-label]').textContent = outcomes ? 'Settings' : 'Worker';
+      form.querySelector('[data-check-label]').textContent = outcomes ? 'Checks' : 'After the work';
+      submitButton.textContent = creating ? 'Start project' : outcomes ? 'Start' : 'Run in background';
+      if (creating) {
+        const name = edits.projectName ?? proposal?.slug ?? '';
+        if (projectInput.value !== name) projectInput.value = name;
+        parallelInput.checked = edits.parallel ?? !!proposal?.parallel;
+      }
+      const projectName = creating ? projectInput.value : '';
+      const invalidName = creating && (projectName.length > 48 || !PROJECT_SLUG.test(projectName));
+      const prompt = (promptTextarea.value || '').trim();
+      const args = {prompt, projectName, parallel:creating && parallelInput.checked,
+        review:reviewCheckbox.checked, visual:visualCheckbox.checked, origin:options.origin || ''};
+      const key = outcomes && (creating || resolvedCwd) && !invalidName && prompt && prompt.length <= 16000
+        ? JSON.stringify(args) : '';
+      if (key !== planKey || (key && !outcome)) {
+        planKey = key;
+        outcome = null;
+        if (key) {
+          try {
+            const next = globalThis.TheoOutcome.plan(args);
+            if (next.projectName === projectName && next.origin === args.origin &&
+                Array.isArray(next.steps) && next.steps.length) outcome = next;
+          } catch {
+            // Keep the draft editable. A missing preview cannot become a legacy Start.
+          }
+        }
+      }
+      planSection.hidden = !outcome;
+      if (invalidName) return 'Use 1 to 48 lowercase letters or numbers, separated by single hyphens.';
+      if (key && !outcome) return 'Plan unavailable. Edit the request or refresh before starting.';
+      if (!outcome) return '';
+      const blockedReview = args.review && !reviewAvailable;
+      planSection.querySelector('[data-plan-title]').textContent = (blockedReview ? 'Blocked plan' : 'Proposed plan') +
+        ' · ' + (creating ? 'New private project ' + projectName : workspaceBasename(resolvedCwd));
+      const steps = planSection.querySelector('[data-plan-steps]');
+      const numbers = new Map(outcome.steps.map((step,i) => [step.id,i+1]));
+      const list = outcome.steps.map(step => {
+        const after = (step.dependsOn || []).map(id => numbers.get(id)).join(', ');
+        const paths = (step.paths || []).join(', ');
+        const detail = [after && 'After ' + after, paths].filter(Boolean).join(' · ');
+        return '<li>' + escapeHtml(step.title) + (detail ? ' <small>' + escapeHtml(detail) + '</small>' : '') + '</li>';
+      }).join('');
+      if (steps.innerHTML !== list) steps.innerHTML = list;
+      const notes = [outcome.parallel && 'Interface and logic can run together.',
+        args.review && outcome.repairLimit && 'Up to ' + outcome.repairLimit + (outcome.repairLimit === 1 ? ' repair round.' : ' repair rounds.'),
+        'Edit the request above to change scope.'];
+      planSection.querySelector('[data-plan-note]').textContent = notes.filter(Boolean).join(' ');
+      return '';
+    }
+
     function syncFormUi() {
+      reviewAvailable = !offlineLocked && supported && canReview(capabilities, accountSelect.value);
+      const reviewReason = nonempty(capabilities.reviewReason) ? capabilities.reviewReason :
+        capabilities.reviewEligible !== undefined ? 'Choose an eligible account or another server.' : '';
       const activeRole = roleSelect.value === 'design' ? 'design' : 'build';
       if (roleSelect.value !== activeRole) {
         roleSelect.value = activeRole;
@@ -702,14 +809,18 @@
       const choice = automatic ? chooseWorkspace(promptTextarea.value, workspaces, sessionCwd, projects) : null;
       const selectedCwd = choice ? choice.cwd : workspaceSet.has(rawCwd) ? rawCwd : '';
       resolvedCwd = selectedCwd;
-      if (options.inlineStatus && !actionPending) {
-        form.querySelector('button[type="submit"]').disabled = offlineLocked || !supported || !resolvedCwd;
-      }
+      const planError = previewPlan(choice);
       if (options.draft && cwdSelect.options?.length) {
-        const text = choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
+        const text = creating && choice ? 'Automatic - New private project' : choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
         if (cwdSelect.options[0].text !== text) cwdSelect.options[0].text = text;
       }
-      if (hasLoadedSupported && workspaces.length === 0) {
+      if (creating) {
+        cwdBadgeEl.textContent = 'New';
+        cwdBadgeEl.dataset.pillTone = planError ? 'warn' : 'ready';
+        cwdCardEl.dataset.fieldState = planError ? 'pending' : 'ready';
+        cwdMetaEl.textContent = 'Creates a private project on this server only when you start.';
+        cwdMetaEl.dataset.mono = 'false';
+      } else if (hasLoadedSupported && workspaces.length === 0 && !outcomes) {
         cwdBadgeEl.textContent = 'Locked · 0 folders';
         cwdBadgeEl.dataset.pillTone = 'locked';
         cwdCardEl.dataset.fieldState = 'locked';
@@ -725,7 +836,11 @@
         cwdBadgeEl.textContent = workspaces.length ? `Required · ${workspaces.length} ready` : 'Required';
         cwdBadgeEl.dataset.pillTone = 'required';
         cwdCardEl.dataset.fieldState = 'pending';
-        cwdMetaEl.textContent = choice?.reason || (options.draft?.cwd
+        cwdMetaEl.textContent = !outcomes && options.draft?.cwd === NEW_PROJECT
+          ? 'This server cannot create a project. Switch servers or select an existing project.'
+          : outcomes && choice?.newProject
+          ? 'Choose Create new private project or select an existing folder.'
+          : choice?.reason || (options.draft?.cwd
           ? 'Selected project unavailable. Choose a project or switch to Automatic.'
           : 'Grants read and edit access to this folder.');
         cwdMetaEl.dataset.mono = 'false';
@@ -737,10 +852,10 @@
       if (summary) summary.textContent = roleLabel + ' / ' + (selectedAcct?.label || 'Choose account');
       const plan = form.querySelector('[data-check-plan]');
       if (plan) {
-        const checks = [reviewCheckbox.checked && reviewerModel + ' code review',
+        const checks = [reviewCheckbox.checked && (reviewAvailable ? reviewerModel + ' code review' : 'Code review blocked'),
           visualCheckbox.checked && 'Terra visual review'].filter(Boolean);
         plan.textContent = checks.length ? checks.join(' + ') : reviewAvailable
-          ? 'Add code or visual review' : 'Add visual review';
+          ? 'Add code or visual review' : outcomes ? 'Code review unavailable / Add visual review' : 'Add visual review';
       }
       const hostActiveAcct = accounts.find((acct) => acct.active) || null;
       if (hasLoadedSupported && accounts.length === 0) {
@@ -808,6 +923,10 @@
         reviewNoteEl.textContent = '';
       }
 
+      if (!offlineLocked && !reviewAvailable && reviewReason) reviewCopyEl.textContent = reviewReason;
+      if (outcomes && reviewAvailable && reviewChecked) {
+        reviewNoteEl.textContent = reviewerModel + ' will independently review the changes.';
+      }
       reviewNoteEl.hidden = !reviewNoteEl.textContent;
       const visualChecked = Boolean(visualCheckbox.checked);
       const previewInfo = inspectPreviewUrl(previewInput.value);
@@ -840,7 +959,7 @@
       }
 
       const missingItems = [];
-      if (!selectedCwd) missingItems.push('workspace');
+      if (!selectedCwd && !creating) missingItems.push(outcomes ? 'project' : 'workspace');
       if (!selectedAcct) missingItems.push('Codex account');
       if (!hasPrompt) missingItems.push('prompt');
 
@@ -849,18 +968,21 @@
         setupPillEl.dataset.pillTone = 'locked';
         readinessEl.textContent = options.inlineStatus ? 'You can keep editing.' : 'Waiting for the server. Your draft is preserved.';
         readinessEl.dataset.readyState = 'blocked';
-      } else if (hasLoadedSupported && (workspaces.length === 0 || accounts.length === 0)) {
+      } else if (hasLoadedSupported && ((!outcomes && workspaces.length === 0) || accounts.length === 0)) {
         setupPillEl.textContent = 'Host setup needed';
         setupPillEl.dataset.pillTone = 'locked';
         const hostMissing = [];
-        if (workspaces.length === 0) hostMissing.push('a local git workspace');
+        if (!outcomes && workspaces.length === 0) hostMissing.push('a local git workspace');
         if (accounts.length === 0) hostMissing.push('a signed-in Codex account');
         readinessEl.textContent = `Host needs ${hostMissing.join(' and ')} before Auto can start.`;
         readinessEl.dataset.readyState = 'blocked';
       } else if (reviewChecked && !reviewAvailable) {
         setupPillEl.textContent = 'Action needed';
         setupPillEl.dataset.pillTone = 'warn';
-        readinessEl.textContent = 'Blocked: clear the unavailable Codex review checkbox before starting.';
+        readinessEl.textContent = reviewReason ? 'Review blocked. ' + reviewReason : 'Blocked: clear the unavailable Codex review checkbox before starting.';
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (planError) {
+        readinessEl.textContent = planError;
         readinessEl.dataset.readyState = 'blocked';
       } else if (tooLong) {
         setupPillEl.textContent = 'Shorten prompt';
@@ -884,11 +1006,19 @@
         if (reviewChecked) extraChecks.push(`${reviewerModel} review`);
         if (visualChecked) extraChecks.push('Terra capture');
         const extrasSuffix = extraChecks.length ? ` · + ${extraChecks.join(', ')}` : ' · no extra checks';
-        readinessEl.textContent = options.draft
+        readinessEl.textContent = outcome
+          ? (outcome.steps.length === 1 ? '1 step' : outcome.steps.length + ' steps') +
+            (extraChecks.length ? ' · ' + extraChecks.join(', ') : ' · No independent checks')
+          : options.draft
           ? (1 + extraChecks.length) + (extraChecks.length ? ' workers' : ' worker') + ' in ' +
             workspaceBasename(selectedCwd) + (extraChecks.length ? ' / Findings reported here' : ' / No independent checks')
           : `Ready: ${roleLabel} in ${workspaceBasename(selectedCwd)} (${selectedAcct.label})${extrasSuffix}.`;
         readinessEl.dataset.readyState = 'ready';
+      }
+      blocked = outcomes ? !outcome || readinessEl.dataset.readyState !== 'ready' :
+        !!options.inlineStatus && !resolvedCwd;
+      if ((options.inlineStatus || outcomes) && !actionPending) {
+        submitButton.disabled = offlineLocked || !supported || blocked;
       }
     }
 
@@ -917,7 +1047,8 @@
 
       offlineLocked = false;
       supported = raw.supported === true;
-      reviewAvailable = supported && raw.reviewAvailable === true;
+      capabilities = raw;
+      outcomes = supported && raw.outcomeVersion === 1;
       lastStateReason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
 
       if (!preserveCollections || Array.isArray(raw.workspaces)) {
@@ -932,10 +1063,10 @@
         sessionCwd = defaults.cwd;
         projects = defaults.projects || [];
         const manual = options.draft.cwd;
-        if (manual && !workspaceSet.has(manual)) {
+        if (manual && !(outcomes && manual === NEW_PROJECT) && !workspaceSet.has(manual)) {
           // Keep the explicit selection visible and blocked until changed.
           if (!cwdSelect.querySelector('option:disabled')) {
-            const option = new Option('Unavailable - ' + manual, manual);
+            const option = new Option(manual === NEW_PROJECT ? 'New project unavailable' : 'Unavailable - ' + manual, manual);
             option.disabled = true;
             cwdSelect.add(option);
           }
@@ -1043,8 +1174,9 @@
       let outbound;
       if (cmd.action === 'start') {
         if (cmd.review && !reviewAvailable) rejectValidation('Independent review unavailable. Clear the checkbox to continue without review.');
-        const cwd = typeof cmd.cwd === 'string' ? cmd.cwd.trim() : '';
-        if (!cwd || !workspaceSet.has(cwd)) {
+        if (outcomes && (!outcome || blocked)) rejectValidation(readinessEl.textContent);
+        const cwd = creating ? '' : typeof cmd.cwd === 'string' ? cmd.cwd.trim() : '';
+        if (!creating && (!cwd || !workspaceSet.has(cwd))) {
           rejectValidation('Select a workspace from this device before starting Auto.');
         }
         const accountRef = typeof accountSelect.value === 'string' ? accountSelect.value.trim() : '';
@@ -1062,6 +1194,7 @@
         }
         outbound = {
           action: 'start',
+          ...(outcomes && {outcome}),
           accountRef,
           role: cmd.role,
           prompt,
@@ -1183,6 +1316,12 @@
 
     function onUserInputClearError(event) {
       const tgt = event && event.target;
+      if (tgt === projectInput) {
+        // A renamed proposal is an explicit destination even if the scope changes.
+        edits.projectName = projectInput.value;
+        edits.cwd = cwdSelect.value = NEW_PROJECT;
+      }
+      if (tgt === parallelInput) edits.parallel = parallelInput.checked;
       if (options.draft && tgt === cwdSelect) {
         options.draft.cwd = cwdSelect.value;
         cwdSelect.querySelector('option:disabled')?.remove();
@@ -1260,10 +1399,12 @@
 
   function eligible(row, input) {
     const s = row.state;
-    return s?.supported && !row.busy && s.workspaces?.includes(input.cwd) &&
+    const creating = !!input.outcome?.projectName;
+    return s?.supported && !row.busy && (!input.outcome || s.outcomeVersion === 1) &&
+      (creating ? input.cwd === '' : s.workspaces?.includes(input.cwd)) &&
       s.accounts?.some(a => a.ref === input.accountRef) &&
       (!s.load || s.load.eligible?.includes(input.accountRef)) &&
-      (!input.review || s.reviewAvailable === true);
+      (!input.review || canReview(s, input.accountRef));
   }
 
   function matchServers(rows,original,project,input) {
@@ -1522,7 +1663,9 @@
         home = chosen.id;
         const sessionAccount = chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef;
         const automatic = s.accounts?.find(a => a.label?.includes('Most available quota'));
-        const accountRef = draft.account || (s.accounts?.some(a => a.ref === sessionAccount) && sessionAccount) || automatic?.ref;
+        const soleAccount = s.outcomeVersion === 1 && s.accounts?.length === 1 ? s.accounts[0]?.ref : '';
+        const accountRef = draft.account || (s.accounts?.some(a => a.ref === sessionAccount) && sessionAccount) ||
+          automatic?.ref || soleAccount;
         const cwd = chosen.id === ctx.deviceId ? ctx.cwd : '';
         hint(name(chosen) + (s.load?.unresolved ? ' / Waiting for the previous worker to stop' :
           chosen.busy ? ' / Busy' : ' / Connected'));
@@ -1593,17 +1736,24 @@
         hint('Checking project and worker availability...');
         try {
           const first = await probe(list().find(d=>d.id===original) || {id:original,online:false},{role:input.role,visual:input.visual});
-          const project = first.state?.load?.projects?.find(w => w.path === input.cwd);
-          const candidates = project && pin() === 'auto' && connected?.() && !input.previewUrl ? list() : [{id:original}];
+          const project = input.cwd && first.state?.load?.projects?.find(w => w.path === input.cwd);
+          // Relay only accepts the original simple task schema. Keep an existing
+          // single-worker edit queueable, never flatten a plan or a creation.
+          const simple = !input.outcome || (!input.outcome.projectName && !input.outcome.parallel &&
+            !input.review && !input.visual && input.outcome.steps.length === 1);
+          const candidates = simple && project && pin() === 'auto' && connected?.() && !input.previewUrl ? list() : [{id:original}];
           const rows = project ? await Promise.all(candidates.map(d => probe(d,{
             projectId:project.id, role:input.role, visual:input.visual
           }))) : [first];
           const anchor = rows.find(d => d.id === original);
-          const baseline = anchor?.state?.load?.baseline;
+          const baseline = project && anchor?.state?.load?.baseline;
+          if (input.outcome && anchor?.state && anchor.state.outcomeVersion !== 1) {
+            throw Error('This server no longer supports the proposed plan. Choose another server.');
+          }
           const choices = matchServers(rows,original,project,input);
           if (!current(n)) throw Error('Start cancelled before dispatch.');
           const winner = choices[0];
-          if (baseline && connected?.() && queue) {
+          if (simple && baseline && connected?.() && queue) {
             const available = matchServers(rows.map(d=>({...d,busy:false})),original,project,input)
               .filter(d=>!d.state.load.unresolved && d.state.load.version===1);
             if (available.length) {
@@ -1611,21 +1761,27 @@
               const candidates = available.map(d=>({id:d.id,cwd:d.id===original ? input.cwd :
                 d.state.load.projects.find(w=>w.id===project.id).path}));
               remember({queueId:id});
+              const task = {...input,baseline};
+              delete task.outcome;
               const status = await queue({action:'enqueue',id,pinned:pin()!=='auto',project:project.id,preferred:winner?.id,
-                candidates,task:{...input,baseline}});
+                candidates,task});
               if (!status.missing && !status.terminal) clearStartedDraft(input.prompt);
               return queueView(status);
             }
           }
-          if (!winner) {
-            const reason = anchor?.error || first.error;
+          // An outcome belongs to the host where it was previewed. Cross-host
+          // placement is only available to the simple relay task above.
+          const direct = input.outcome ? choices.find(row => row.id === original) : winner;
+          if (!direct) {
+            const reason = anchor?.error || first.error || (input.review && !canReview(anchor?.state,input.accountRef) &&
+              (anchor?.state?.reviewReason || 'Review unavailable. Choose another account or server.'));
             throw Error(reason || (anchor?.busy ? 'Server busy. Wait for capacity or choose another server.' :
               'No server can run this project with the selected worker and checks.'));
           }
-          const cwd = winner.id === original ? input.cwd : winner.state.load.projects.find(w => w.id === project.id).path;
+          const cwd = direct.id === original ? input.cwd : direct.state.load.projects.find(w => w.id === project.id).path;
           const requestId = crypto.randomUUID();
-          jobServer = target = winner.id;
-          const server = name(list().find(d => d.id === target) || winner);
+          jobServer = target = direct.id;
+          const server = name(list().find(d => d.id === target) || direct);
           remember({id:target,name:server,intentId:requestId,at:Date.now()});
           hint('Starting on '+server);
           const response = await request(target,{...input,cwd,requestId,...(baseline ? {baseline} : {})});
@@ -1644,7 +1800,7 @@
       }
       const handle = mount(controls,{request:send,openThread:id=>{
         if (current(n) && jobServer) openThread(jobServer,id);
-      },draft,inlineStatus:!!retry});
+      },draft,origin:ctx.threadId,inlineStatus:!!retry});
       const fields = selected();
       form().querySelector('[data-server-slot]').append(label);
       const changed = () => {
@@ -1656,13 +1812,16 @@
 
         handle.refresh();
       };
-      if (draft.prompt === undefined) fields.prompt.value = ctx.prompt || '';
+      if (draft.prompt === undefined) fields.prompt.value = draft.prompt = ctx.prompt || '';
       function clearStartedDraft(prompt) {
         if (draft.prompt?.trim() !== prompt) return;
         drafts.delete(key);
         try { localStorage.removeItem(draftKey); } catch {}
         if (current(n) && fields.prompt.value.trim() === prompt) {
           fields.prompt.value = '';
+          if (draft.cwd === NEW_PROJECT) fields.cwd.value = draft.cwd = '';
+          delete draft.projectName;
+          delete draft.parallel;
           if (saveStatus) saveStatus.textContent = '';
         }
       }

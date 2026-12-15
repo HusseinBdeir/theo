@@ -822,3 +822,36 @@
 .theo-auto-fleet .theo-auto-settings-body {
   padding-bottom: 12px;
 }
+
+.theo-auto-fleet__plan {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--brass);
+  border-radius: var(--r-md);
+  background: var(--bg-plate);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.theo-auto-fleet__plan ol {
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+
+.theo-auto-fleet__plan li + li {
+  margin-block-start: 4px;
+}
+
+.theo-auto-fleet__plan li::marker {
+  color: var(--brass);
+  font-weight: 600;
+}
+
+.theo-auto-fleet__plan small,
+.theo-auto-fleet__plan p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
