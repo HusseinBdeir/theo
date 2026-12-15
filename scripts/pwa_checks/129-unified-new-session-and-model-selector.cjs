@@ -235,12 +235,12 @@ module.exports = {
         await new Promise((r) => setTimeout(r, 60));
         const sentCmd = window.__theoLastQuarantinedCmd;
 
-        // Open existing session -> #model-picker-providers must be hidden
+        // Existing sessions expose the same provider tabs.
         document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="sess-129-existing"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         document.getElementById('composer-model-btn')?.click();
         await new Promise((r) => setTimeout(r, 35));
-        const provTabsHiddenOnExisting = document.getElementById('model-picker-providers')?.hidden === true;
+        const existingProvider = document.querySelector('#model-picker-providers [aria-selected="true"]')?.dataset.pickerProvider;
         document.getElementById('btn-close-model-picker')?.click();
 
         // Open Home -> zero launchpad pill rows
@@ -279,7 +279,7 @@ module.exports = {
           activeTabAfterReopen,
           activeTabAfterPin,
           sentCmd,
-          provTabsHiddenOnExisting,
+          existingProvider,
           lpPillRowsHome,
           homeLpSecHidden,
           titleCount: document.querySelectorAll('[title]').length,
@@ -328,11 +328,40 @@ module.exports = {
       assert.strictEqual(desk129.sentCmd?.accountId, 'claude:standby129@example.com');
       assert.strictEqual(desk129.sentCmd?.model, 'claude-sonnet-5-5');
       assert.strictEqual(desk129.sentCmd?.effort, 'medium');
-      assert.strictEqual(desk129.provTabsHiddenOnExisting, true, 'Existing session must hide provider switcher tabs');
+      assert.strictEqual(desk129.existingProvider, 'claude');
       assert.strictEqual(desk129.lpPillRowsHome, 0, 'Home must have zero launchpad pill rows');
       assert.strictEqual(desk129.homeLpSecHidden, true, 'Home empty launchpad section must be hidden');
       assert.strictEqual(desk129.titleCount, 0);
       assert.strictEqual(desk129.overflowX, 0);
+
+      for (const [width, target] of [[1440, 'antigravity'], [390, 'antigravity'], [320, 'antigravity'], [1440, 'codex']]) {
+        if (target === 'codex') {
+          snap129.devices[0].capabilities = snap129.device.capabilities = ['codex', 'antigravity', 'claude'];
+          snap129.codexModelCatalog = { updatedAt: now129, models: [
+            { id: 'gpt-test', model: 'gpt-test', label: 'GPT Test', isDefault: true, efforts: ['high'], defaultEffort: 'high' }
+          ] };
+        }
+        await boot129({ width, height: width === 1440 ? 900 : 680, mobile: width < 600,
+          selectedThreadId: 'sess-129-existing', composerMode: 'reply' });
+        const linked = await evalJs(`(async () => {
+          const byId = id => document.getElementById(id);
+          byId('composer-model-btn').click();
+          const tabs = () => Array.from(document.querySelectorAll('#model-picker-providers [data-picker-provider]'));
+          const visible = tabs().filter(t => t.offsetWidth && t.scrollWidth <= t.clientWidth).length;
+          const prefs = () => JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
+          tabs()[1].click();
+          if ('${target}' !== 'codex') tabs()[0].click(); // A PC without Codex leaves the chat untouched.
+          const before = prefs().selectedThreadId;
+          tabs().find(t => t.dataset.pickerProvider === '${target}').click();
+          await new Promise(r => setTimeout(r, 100));
+          return { visible, before, mode: prefs().composerMode, parent: prefs().newSessionParentId,
+            context: byId('composer-input').value.includes('conversation://sess-129-existing'),
+            open: !byId('model-picker-popover').hidden, sent: !!window.__theoLastQuarantinedCmd,
+            models: !!document.querySelector('#model-picker-body [data-model-prov="${target}"]') };
+        })()`);
+        assert.deepStrictEqual(linked, { visible: 3, before: 'sess-129-existing', mode: 'new-' + target,
+          parent: 'sess-129-existing', context: true, open: true, sent: false, models: true }, JSON.stringify({width, linked}));
+      }
 
       // 8. Phone (390x844): unified New Session in Sessions toolbar + responsive Model Selector + 0px overflow
       await boot129({

@@ -2798,11 +2798,8 @@
     const isDraft = isDraftOrHomeComposer();
     const viewProv = /*parity:provider_ui_label*/ isDraft && pickerPreviewProvider === 'codex' ? 'codex' : cleanProv;
     if (!provEl) return viewProv;
-    if (!isDraft) {
-      provEl.hidden = true;
-      setPickerHtml(provEl, '');
-      return cleanProv;
-    }
+    const note = S.$('model-picker-switch-note');
+    if (note) note.hidden = isDraft;
     provEl.hidden = false;
     setPickerHtml(
       provEl,
@@ -3728,6 +3725,22 @@
       S.closeComposerPlusMenu?.();
       S.haptic?.(8);
       const targetProv = String(provTabBtn.dataset.pickerProvider || '').trim();
+      const cleanTarget = S.sessionProviderOf(targetProv);
+      if (cleanTarget === S.REFUSED_PROVIDER) return true;
+      const fromChat = !isDraftOrHomeComposer();
+      if (fromChat) {
+        if (provTabBtn.getAttribute('aria-selected') === 'true') return true;
+        if (!S.canStartProviderSession?.(cleanTarget)) {
+          const name = PICKER_PROVIDER_TABS.find((tab) => tab.id === cleanTarget)?.label;
+          S.showToast?.(S.LIVE_PROVIDERS.includes(cleanTarget)
+            ? `Sign in to ${name} in Account & Usage to start a session.`
+            : S.codexStartBlockedNote?.());
+          return true;
+        }
+        if (S.getSavedNewDraftLinkMeta?.()?.hasContent &&
+            !window.confirm('You have an unsent new session draft. Keep its contents and link it to this chat with the new provider?')) return true;
+        if (!S.continueInProvider?.(S.prefs.selectedThreadId, cleanTarget)) return true;
+      }
       // ChatGPT (Codex plan Phase 5): the draft becomes a Codex one below, like the other two tabs, where a Codex
       // session can start now. Where it cannot, the draft stays as it is and the tab shows the accounts and why.
       if (/*parity:provider_ui_label*/ targetProv === 'codex' && !S.canStartProviderSession?.('codex')) {
@@ -3742,12 +3755,12 @@
         }
         return true;
       }
-      const cleanTarget = S.sessionProviderOf(targetProv);
-      if (cleanTarget === S.REFUSED_PROVIDER) return true;
       pickerPreviewProvider = '';
       const isInNewView = typeof S.isNewSessionMode === 'function' && S.isNewSessionMode();
       if (S.prefs) S.prefs.lastNewSessionProvider = cleanTarget;
-      if (!isInNewView) {
+      if (fromChat) {
+        S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+      } else if (!isInNewView) {
         S.enterNewSessionMode?.(cleanTarget, { parentId: '', groupId: '', clearParent: true, clearGroup: true });
       } else {
         const wasOpusRoute = Boolean(S.activeOpusRouteWorkload);

@@ -5492,7 +5492,12 @@
   // Returns true when the draft was opened.
   function continueReadOnlyInClaude(sessionId) {
     const id = String(sessionId || '').trim();
-    if (!id || S.isPinLocked?.() || !isReadOnlySession(id) || typeof S.enterNewSessionMode !== 'function') return false;
+    return Boolean(id && !S.isPinLocked?.() && isReadOnlySession(id) && continueInProvider(id, 'claude'));
+  }
+
+  // A provider owns its conversation. Start a draft under the same root and reference the exact chat.
+  function continueInProvider(id, provider) {
+    if (!id || S.isPinLocked?.() || typeof S.enterNewSessionMode !== 'function') return false;
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const row = rows.find((r) => r && r.id === id) || null;
     const detail = S.threadsCache?.[id] || S.historicalThreadWindowById?.get?.(id) || null;
@@ -5509,7 +5514,7 @@
     const rootRow = rootId ? rows.find((r) => r && r.id === rootId) || row : null;
     const prompt = `Continue "${headTitle}" from ${provName}.\n\nContext: [${linkTitle}](conversation://${id})`;
     clearSavedNewDraftModelOverride();
-    S.enterNewSessionMode('claude', {
+    S.enterNewSessionMode(provider, {
       parentId: rootId,
       // Not linked: the saved link of an earlier draft goes too.
       clearParent: !rootId,
@@ -5533,6 +5538,7 @@
     return true;
   }
   S.continueReadOnlyInClaude = continueReadOnlyInClaude;
+  S.continueInProvider = continueInProvider;
 
   function resolveStreamSessionMeta(targetToken, rows = [], fallbackNewMode = 'new-antigravity') {
     const clean = String(targetToken || '').trim();

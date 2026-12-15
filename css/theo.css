@@ -21768,6 +21768,12 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 /* Phase 3: Intuitive Model Picker (Provider Tabs, Account Strip, Grouped Roles, 1-Row Family + Inline Effort) */
+#model-picker-switch-note {
+  padding: 0 8px 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
 .vs-model-prov-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
