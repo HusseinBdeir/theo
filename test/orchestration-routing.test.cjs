@@ -1,0 +1,28 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {matchServers,rankServers} = require('../js/orchestration-fleet');
+const input = {cwd:'/a',accountRef:'one',review:true};
+const project = {id:'repo'};
+function server(id,running,baseline='abc'){
+  return {id,state:{supported:true,workspaces:['/'+id],accounts:[{ref:'one'}],reviewAvailable:true,
+    load:{version:1,running,eligible:['one'],baseline,projects:[{id:'repo',path:'/'+id}]}}};
+}
+test('rank by load, break ties locally and require verified project identity',()=>{
+  const a=server('a',4),b=server('b',0),c=server('c',0,'different');
+  assert.deepEqual(matchServers([a,b,c],'a',project,input),[b,a]);
+  assert.deepEqual(rankServers([c,b],'b'),[b,c]);
+  b.state.load.projects[0].id='other';
+  assert.deepEqual(matchServers([a,b,c],'a',project,input),[a]);
+});
+test('no guessing project from path and no silent review or account fallback',()=>{
+  const a=server('a',2),b=server('b',0);
+  a.busy=true;
+  for(const change of [x=>x.reviewAvailable=false,x=>x.load.eligible=[],x=>x.load.baseline=null]){
+    const copy=structuredClone(b);
+    change(copy.state);
+    assert.deepEqual(matchServers([a,copy],'a',project,input),[]);
+  }
+  assert.deepEqual(matchServers([{id:'a'},b],'a',project,input),[]);
+  assert.deepEqual(matchServers([a,b],'a',project,input),[b]);
+});

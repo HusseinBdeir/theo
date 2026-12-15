@@ -54,7 +54,7 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       <main>
         <details class="section-block theo-auto-fleet-picker" id="theo-auto">
           <summary id="theo-auto-summary">Orchestration</summary>
-          <label>Computer <select id="auto-host"></select></label>
+          <label>Server <select id="auto-host"></select></label>
           <div id="auto-controls"></div>
         </details>
       </main>
@@ -223,7 +223,7 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       await flush(win);
 
       check(autoDetails.open, 'Expected #theo-auto details to open');
-      check(doc.getElementById('auto-host').value === 'pc-synth', 'Expected single synthetic host auto-selected');
+      check(doc.getElementById('auto-host').value === 'auto', 'Expected automatic selection');
       check(requests.length === 1 && requests[0].input.action === 'state', 'Expected initial state load');
 
       const controls = doc.querySelector('.orchestration-controls');
@@ -274,7 +274,9 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
 
       // Start and verify duplicate submit lock while pending.
       submitBtn.click();
-      await Promise.resolve();
+      await flush(win);
+      check(requests[1]?.input.action === 'state', 'Start must recheck server capacity');
+      requests.splice(1,1);
       check(requests.length === 2 && requests[1].input.action === 'start', 'Expected start request');
       check(doc.querySelector('.theo-auto-fleet').getAttribute('aria-busy') === 'true', 'Expected fleet busy state');
       submitBtn.click();

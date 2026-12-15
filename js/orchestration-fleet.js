@@ -202,14 +202,7 @@
     const cleanDeviceId = typeof options.deviceId === 'string' ? options.deviceId.trim() : '';
 
     element.innerHTML = `<div class="theo-auto-fleet"${cleanDeviceId ? ` data-device-id="${escapeHtml(cleanDeviceId)}"` : ''}>
-      <header class="theo-auto-fleet__header">
-        <div class="theo-auto-fleet__heading">
-          <span class="theo-auto-fleet__badge">Opt-in Auto</span>
-          ${cleanDeviceId ? `<span class="theo-auto-fleet__device">${escapeHtml(cleanDeviceId)}</span>` : ''}
-          <p class="theo-auto-fleet__lead">Manual stays the default.</p>
-        </div>
-      </header>
-      <p class="theo-auto-fleet__status" role="status" aria-live="polite">Checking Auto support on host device...</p>
+      <p class="theo-auto-fleet__status" role="status" aria-live="polite">Checking servers?</p>
       <div class="theo-auto-fleet__controls-host"></div>
       <section class="theo-auto-fleet__inspect" aria-label="Task inspection" hidden>
         <div class="theo-auto-fleet__inspect-head">
@@ -284,14 +277,46 @@
     const panelTarget = controlsHost.querySelector('.orchestration-controls__panel');
 
     form.noValidate = true;
-    form.innerHTML = `<div class="theo-auto-fleet__form-head">
-        <div class="theo-auto-fleet__form-titles">
-          <h2>Start an Auto job</h2>
-          <p class="theo-auto-fleet__form-sub">Choose who will work on your task.</p>
-        </div>
-        <span class="theo-auto-fleet__pill" data-fleet-setup-pill data-pill-tone="required">0/3 complete</span>
-      </div>
+    form.innerHTML = `<span hidden data-fleet-setup-pill></span>
+      <label class="theo-auto-fleet__field">
+        <span class="theo-auto-fleet__label-row">
+          <span class="theo-auto-fleet__label">What should THEO do?</span>
+          <span class="theo-auto-fleet__pill" data-fleet-prompt-badge data-pill-tone="required">Required</span>
+        </span>
+        <textarea name="prompt" placeholder="What should THEO change and how should it be tested?" required></textarea>
+      </label>
 
+      <div class="theo-auto-project">
+        <div class="theo-auto-fleet__field-card" data-fleet-cwd-card data-field-state="pending">
+          <label class="theo-auto-fleet__field">
+            <span class="theo-auto-fleet__label-row">
+              <span class="theo-auto-fleet__label">Project</span>
+              <span class="theo-auto-fleet__pill" data-fleet-cwd-badge data-pill-tone="required">Required</span>
+            </span>
+            <select name="cwd" required>
+              <option value="" selected>Select workspace</option>
+            </select>
+          </label>
+          <p class="theo-auto-fleet__meta" data-fleet-cwd-meta>Grants read and edit access to this folder.</p>
+        </div>
+
+      </div>
+      <div data-server-slot></div>
+      <details class="theo-auto-settings">
+        <summary>Settings <span data-settings-summary></span></summary>
+        <div class="theo-auto-settings-body">
+        <div class="theo-auto-fleet__field-card" data-fleet-account-card data-field-state="pending">
+          <label class="theo-auto-fleet__field">
+            <span class="theo-auto-fleet__label-row">
+              <span class="theo-auto-fleet__label">Codex account</span>
+              <span class="theo-auto-fleet__pill" data-fleet-account-badge data-pill-tone="required">Required</span>
+            </span>
+            <select name="accountRef" required>
+              <option value="" selected>Select account</option>
+            </select>
+          </label>
+          <p class="theo-auto-fleet__meta" data-fleet-account-meta>Select an account for this job.</p>
+        </div>
       <fieldset class="theo-auto-fleet__group">
         <legend class="theo-auto-fleet__legend">
           <span class="theo-auto-fleet__legend-title">Model role</span>
@@ -324,42 +349,6 @@
           <option value="design">Design Astra High</option>
         </select>
       </fieldset>
-
-      <div class="theo-auto-fleet__row">
-        <div class="theo-auto-fleet__field-card" data-fleet-cwd-card data-field-state="pending">
-          <label class="theo-auto-fleet__field">
-            <span class="theo-auto-fleet__label-row">
-              <span class="theo-auto-fleet__label">Git workspace</span>
-              <span class="theo-auto-fleet__pill" data-fleet-cwd-badge data-pill-tone="required">Required</span>
-            </span>
-            <select name="cwd" required>
-              <option value="" selected>Select workspace</option>
-            </select>
-          </label>
-          <p class="theo-auto-fleet__meta" data-fleet-cwd-meta>Grants read and edit access to this folder.</p>
-        </div>
-
-        <div class="theo-auto-fleet__field-card" data-fleet-account-card data-field-state="pending">
-          <label class="theo-auto-fleet__field">
-            <span class="theo-auto-fleet__label-row">
-              <span class="theo-auto-fleet__label">Codex account</span>
-              <span class="theo-auto-fleet__pill" data-fleet-account-badge data-pill-tone="required">Required</span>
-            </span>
-            <select name="accountRef" required>
-              <option value="" selected>Select account</option>
-            </select>
-          </label>
-          <p class="theo-auto-fleet__meta" data-fleet-account-meta>Select an account for this job.</p>
-        </div>
-      </div>
-
-      <label class="theo-auto-fleet__field">
-        <span class="theo-auto-fleet__label-row">
-          <span class="theo-auto-fleet__label">Task prompt</span>
-          <span class="theo-auto-fleet__pill" data-fleet-prompt-badge data-pill-tone="required">Required</span>
-        </span>
-        <textarea name="prompt" placeholder="What should THEO change and how should it be tested?" required></textarea>
-      </label>
 
       <fieldset class="theo-auto-fleet__group">
         <legend class="theo-auto-fleet__legend">
@@ -407,9 +396,11 @@
         </div>
       </fieldset>
 
+        </div>
+      </details>
       <div class="theo-auto-fleet__submit-bar">
         <p class="theo-auto-fleet__readiness" data-fleet-readiness data-ready-state="pending">Required before start: workspace, Codex account, prompt.</p>
-        <button type="submit">Start Auto</button>
+        <button type="submit">Start</button>
       </div>`;
 
     const promptTextarea = form.querySelector('textarea[name="prompt"]');
@@ -682,6 +673,10 @@
 
       const rawAcct = typeof accountSelect.value === 'string' ? accountSelect.value : '';
       const selectedAcct = rawAcct && accountMap.has(rawAcct) ? accountMap.get(rawAcct) : null;
+      const summary = form.querySelector('[data-settings-summary]');
+      if (summary) summary.textContent = [activeRole === 'build' ? 'Build' : 'Design',
+        selectedAcct?.label || 'Choose account',reviewCheckbox.checked && 'Review',
+        visualCheckbox.checked && 'Visual'].filter(Boolean).join(' ? ');
       const hostActiveAcct = accounts.find((acct) => acct.active) || null;
       if (hasLoadedSupported && accounts.length === 0) {
         accountBadgeEl.textContent = 'Locked · 0 accounts';
@@ -700,7 +695,7 @@
         accountBadgeEl.dataset.pillTone = 'required';
         accountCardEl.dataset.fieldState = 'pending';
         accountMetaEl.textContent = hostActiveAcct
-          ? `Active on this computer · ${hostActiveAcct.label}`
+          ? `Active on this server · ${hostActiveAcct.label}`
           : 'Select an account for this job.';
       }
 
@@ -857,6 +852,12 @@
         syncAccountSelect(normalizeAccounts(raw.accounts));
       }
 
+      if (raw.defaults && options.draft) {
+        const defaults = raw.defaults;
+        if (!cwdSelect.value && !options.draft.edited && workspaceSet.has(defaults.cwd)) cwdSelect.value = defaults.cwd;
+        if (!accountSelect.value && !options.draft.edited && accountMap.has(defaults.accountRef)) accountSelect.value = defaults.accountRef;
+        if (!hasLoadedSupported && !accountSelect.value) form.querySelector('.theo-auto-settings').open = true;
+      }
       if (!supported) {
         hasLoadedSupported = false;
         currentJob = null;
@@ -908,9 +909,9 @@
         syncFormUi();
         setBanner(text, 'error');
         controlsHandle.update({
-          supported: false,
+          supported: !!options.draft,
           job: null,
-          reason: text,
+          reason: options.draft ? '' : text,
           busy: true,
         });
       }
@@ -1093,6 +1094,7 @@
 
     function onUserInputClearError(event) {
       const tgt = event && event.target;
+      if (options.draft && (tgt === cwdSelect || tgt === accountSelect)) options.draft.edited = true;
       if (tgt === roleBuildRadio || tgt === roleDesignRadio) {
         if (tgt.checked && (tgt.value === 'build' || tgt.value === 'design')) {
           roleSelect.value = tgt.value;
@@ -1115,6 +1117,15 @@
     form.addEventListener('input', onUserInputClearError);
     form.addEventListener('change', onUserInputClearError);
 
+    if (options.draft) {
+      const draft = options.draft;
+      promptTextarea.value = draft.prompt || '';
+      roleSelect.value = draft.role || 'build';
+      visualCheckbox.checked = !!draft.visual;
+      reviewCheckbox.checked = !!draft.review;
+      previewInput.value = draft.previewUrl || '';
+      controlsHandle.update({supported:true,job:null,busy:true});
+    }
     const pollTimer = setInterval(pollState, POLL_INTERVAL_MS);
     pollState();
 
@@ -1137,43 +1148,222 @@
     }
 
     mounts.set(element, dispose);
-    return { dispose };
+    return { dispose, refresh:pollState };
   }
 
-  function bind({ devices, request, locked, openThread }) {
-    const details = document.getElementById('theo-auto');
-    const hosts = document.getElementById('auto-host');
-    const controls = document.getElementById('auto-controls');
-    if (!details || !hosts || !controls) return;
-    let active;
-    function refresh() {
-      active?.dispose();
-      active = null;
-      controls.replaceChildren();
-      const deviceId = hosts.value;
-      if (!details.open || !deviceId || locked()) return;
-      active = mount(controls, {
-        deviceId,
-        request(input) {
-          if (!details.open || hosts.value !== deviceId || locked()) throw Error('Reopen Auto to continue.');
-          return request(deviceId, input);
-        },
-        openThread(id) {
-          if (!locked() && id && hosts.value === deviceId) openThread(deviceId, id);
-        }
-      });
-    }
-    hosts.addEventListener('change', refresh);
-    details.addEventListener('toggle', () => {
-      if (details.open) {
-        const rows = devices().filter(d => d?.id && d.id !== 'auto');
-        hosts.replaceChildren(new Option(rows.length ? 'Select a computer' : 'No paired computers', ''));
-        for (const d of rows) hosts.add(new Option(d.name || d.deviceName || d.id, d.id));
-        if (rows.length === 1) hosts.value = rows[0].id;
-      }
-      refresh();
+  function rankServers(rows, preferred) {
+    const cost = row => {
+      const load = row.state?.load;
+      return [row.state?.supported ? 0 : 1, row.busy ? 1 : 0, load?.version === 1 ? 0 : 1,
+        load?.running ?? row.running ?? 0, (load?.cpu ?? 50) + (100 - (load?.free ?? 50)),
+        row.id === preferred ? 0 : 1];
+    };
+    return rows.slice().sort((a,b) => {
+      const x = cost(a), y = cost(b);
+      for (let i=0; i<x.length; i++) if (x[i] !== y[i]) return x[i]-y[i];
+      return a.id.localeCompare(b.id);
     });
   }
 
-  return { mount, bind };
+  function eligible(row, input) {
+    const s = row.state;
+    return s?.supported && !row.busy && s.workspaces?.includes(input.cwd) &&
+      s.accounts?.some(a => a.ref === input.accountRef) &&
+      (!s.load || s.load.eligible?.includes(input.accountRef)) &&
+      (!input.review || s.reviewAvailable === true);
+  }
+
+  function matchServers(rows,original,project,input) {
+    const anchor = rows.find(d => d.id === original);
+    const baseline = anchor?.state?.load?.baseline;
+    return rankServers(rows,original).filter(row => {
+      if (row.id === original) return eligible(row,input);
+      const local = row.state?.load?.projects?.filter(w => w.id === project?.id);
+      return !!baseline && local?.length === 1 && row.state.load.baseline === baseline &&
+        eligible(row,{...input,cwd:local[0].path});
+    });
+  }
+
+  function bind({ devices, request, locked, openThread, context = () => ({}) }) {
+    const details = document.getElementById('theo-auto');
+    const hosts = document.getElementById('auto-host');
+    const controls = document.getElementById('auto-controls');
+    const note = document.getElementById('auto-route');
+    if (!details || !hosts || !controls) return;
+    const label = hosts.parentElement;
+    if (note) details.insertBefore(note,controls);
+    let active, serial = 0, pending = false;
+    const drafts = new Map();
+    const hint = text => { if (note && note.textContent !== text) note.textContent = text; };
+    const name = d => d?.name || d?.deviceName || d?.id || 'server';
+    const list = () => devices().filter(d => d?.id && d.id !== 'auto');
+    const current = n => n === serial && details.open && !locked();
+    function display(rows, pin) {
+      const options = [new Option('Automatic','auto')];
+      for (const d of rows) {
+        const status = false === d.online ? 'Offline' : d.error ? 'Unreachable' :
+          !d.state ? 'Checking' : !d.state.supported ? 'Update required' :
+          d.busy ? 'Busy' : 'Ready';
+        const count = d.state?.load?.running ?? d.running;
+        options.push(new Option(name(d)+' ? '+status+(count ? ' ? '+count+' running' : ''),d.id));
+      }
+      if (pin !== 'auto' && !rows.some(d => d.id === pin)) options.push(new Option(pin+' ? Offline',pin));
+      const key = JSON.stringify(options.map(o => [o.value,o.text]));
+      if (hosts.dataset.list !== key) {
+        hosts.replaceChildren(...options);
+        hosts.dataset.list = key;
+      }
+      hosts.value = pin;
+    }
+
+    function open() {
+      const n = ++serial;
+      active?.dispose();
+      active = null;
+      if (!current(n)) return;
+      const ctx = context();
+      const key = ctx.threadId || 'new';
+      const storageKey = 'theo.orchestration.owner.v1.'+key;
+      let owner;
+      try { owner = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+      function remember(next) {
+        owner = next;
+        try {
+          if (next) localStorage.setItem(storageKey,JSON.stringify(next));
+          else localStorage.removeItem(storageKey);
+        } catch {}
+      }
+      let home, target, jobServer, revision = 0;
+      const draft = drafts.get(key) || {};
+      const pin = () => hosts.value || 'auto';
+      display(list(),draft.pin || 'auto');
+      hosts.disabled = !!owner || pending;
+      hint('Checking paired servers?');
+      const form = () => controls.querySelector('form');
+      const selected = () => form()?.elements;
+      async function probe(d, query) {
+        if (false === d.online) return {...d,error:true};
+        try {
+          const state = await request(d.id,{action:'state',...query});
+          return {...d,state,busy:!!(state.job && !state.job.terminal) || state.load?.slots === 0};
+        } catch { return {...d,error:true}; }
+      }
+      async function read() {
+        if (!current(n)) throw Error('Reopen Orchestrate to continue.');
+        const stamp = revision;
+        const rows = await Promise.all(list().map(d => probe(d,{
+          ...(ctx.deviceId === d.id ? {threadId:ctx.threadId} : {}),
+          ...(owner?.id === d.id ? {intentId:owner.intentId} : {}),
+          role:selected()?.role.value, visual:selected()?.visual.checked
+        })));
+        if (!current(n) || stamp !== revision) throw Error('Updating server selection?');
+        display(rows,pin());
+        const ranked = rankServers(rows,ctx.deviceId);
+        const fixed = pin() !== 'auto';
+        const source = rows.find(d => d.id === ctx.deviceId);
+        const activeJob = ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
+        const chosen = owner ? rows.find(d => d.id === owner.id) : activeJob ||
+          (fixed ? rows.find(d => d.id === pin()) :
+            rows.find(d => d.id === home && selected()?.cwd.value) ||
+            (ctx.cwd && source?.state?.workspaces?.includes(ctx.cwd) ? source : ranked[0]));
+        if (!chosen?.state) {
+          const message = owner ? 'Waiting for '+(owner.name || owner.id)+' ? Checking the original job' :
+            fixed ? 'Waiting for pinned server ? '+name(chosen) : 'No server is available. Your draft will stay here.';
+          hint(message);
+          throw Error(message);
+        }
+        const s = chosen.state;
+        if (owner && !owner.jobId && !s.load?.receipt && (!s.job || s.job.terminal)) {
+          if (!s.load || Date.now()-owner.at < 140000) throw Error('Checking whether the original server accepted Start.');
+          remember(null);
+        }
+        if (owner && (owner.jobId || s.load?.receipt) && s.job?.jobId !== (owner.jobId || s.load.receipt)) {
+          remember(null);
+          throw Error('The earlier run ended. Updating server status?');
+        }
+        target = chosen.id;
+        jobServer = chosen.id;
+        if (s.job && !s.job.terminal) {
+          remember({id:chosen.id,name:name(chosen),jobId:s.job.jobId});
+          hosts.disabled = true;
+          hint('Running on '+name(chosen));
+          return s;
+        }
+        if (owner) remember(null);
+        hosts.disabled = pending;
+        home = chosen.id;
+        const accountRef = draft.account || (chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef);
+        const cwd = (draft.deviceId === chosen.id && draft.cwd) || (chosen.id === ctx.deviceId ? ctx.cwd : '');
+        hint((fixed ? 'Only ' : '')+name(chosen)+(chosen.busy ? ' ? Busy' : ' ? '+(s.load?.running ?? chosen.running ?? 0)+' running')+
+          (s.load?.unresolved ? ' ? Waiting for the previous writer to stop' : ''));
+        return {...s,defaults:{cwd,accountRef}};
+      }
+      async function send(input) {
+        if (input.action === 'state') return read();
+        if (!current(n) || pending || !target) throw Error('Wait for the server check.');
+        if (input.action !== 'start') {
+          const result = await request(jobServer,input);
+          if (result.job?.terminal) { remember(null); hosts.disabled = false; }
+          return result;
+        }
+        if (owner) throw Error('Waiting for the original job.');
+        pending = hosts.disabled = true;
+        const original = target;
+        try {
+          const first = await probe(list().find(d=>d.id===original) || {id:original,online:false},{role:input.role,visual:input.visual});
+          const project = first.state?.load?.projects?.find(w => w.path === input.cwd);
+          const candidates = project && pin() === 'auto' && !input.previewUrl ? list() : [{id:original}];
+          const rows = project ? await Promise.all(candidates.map(d => probe(d,{
+            projectId:project.id, role:input.role, visual:input.visual
+          }))) : [first];
+          const anchor = rows.find(d => d.id === original);
+          const baseline = anchor?.state?.load?.baseline;
+          const choices = matchServers(rows,original,project,input);
+          if (!current(n)) throw Error('Start cancelled before dispatch.');
+          const winner = choices[0];
+          if (!winner) throw Error('No available server matches this project, account and checks. Check Settings or wait for capacity.');
+          const cwd = winner.id === original ? input.cwd : winner.state.load.projects.find(w => w.id === project.id).path;
+          const requestId = crypto.randomUUID();
+          jobServer = target = winner.id;
+          const server = name(list().find(d => d.id === target) || winner);
+          remember({id:target,name:server,intentId:requestId,at:Date.now()});
+          hint('Starting on '+server);
+          const response = await request(target,{...input,cwd,requestId,...(baseline ? {baseline} : {})});
+          if (response.job) remember({id:target,name:server,jobId:response.job.jobId});
+          return response;
+        } finally {
+          pending = false;
+          hosts.disabled = !!owner;
+        }
+      }
+      const handle = mount(controls,{request:send,openThread:id=>{
+        if (current(n) && jobServer) openThread(jobServer,id);
+      },draft});
+      const fields = selected();
+      form().querySelector('[data-server-slot]').append(label);
+      const changed = () => {
+        revision++;
+        home = null;
+        target = null;
+        draft.pin = pin();
+        draft.edited = false;
+        draft.account = fields.accountRef.value;
+        draft.cwd = fields.cwd.value;
+        draft.deviceId = pin();
+        handle.refresh();
+      };
+      hosts.addEventListener('change',changed);
+      active = {dispose(){
+        hosts.removeEventListener('change',changed);
+        drafts.set(key,{deviceId:home,pin:pin(),prompt:fields.prompt.value,cwd:fields.cwd.value,account:fields.accountRef.value,
+          visual:fields.visual.checked,review:fields.review.checked,role:fields.role.value,previewUrl:fields.previewUrl.value});
+        details.insertBefore(label,controls);
+        handle.dispose();
+      }};
+      if (draft.prompt === undefined) fields.prompt.value = ctx.prompt || '';
+    }
+    details.addEventListener('toggle',open);
+  }
+
+  return { mount, bind, rankServers, eligible, matchServers };
 });

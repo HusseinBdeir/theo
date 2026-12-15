@@ -8338,7 +8338,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.86.8', { updateViaCache: 'none' })
+        .register('sw.js?v=155.87.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8926,7 +8926,16 @@
   };
 init();
   window.TheoAutoFleet?.bind({
-    devices: () => S.getUnifiedFleetDevices(), request: S.requestAutoJob, locked: isPinLocked,
+    devices: () => S.getUnifiedFleetDevices().map(d => ({
+      ...d, running: (S.appState?.rows || []).filter(r => (r.deviceId || S.appState.device?.id) === d.id &&
+        (r.status === 'working' || r.dot === 'running' || r.bgRunningCount > 0)).length
+    })), request: S.requestAutoJob, locked: isPinLocked,
+    context() {
+      const threadId = S.prefs.selectedThreadId;
+      const row = S.appState?.rows?.find(r => r.id === threadId);
+      return { threadId, deviceId: row?.deviceId || S.appState?.device?.id,
+        cwd: row?.cwd, prompt: $('composer-input')?.value || '' };
+    },
     openThread(deviceId, id) {
       const row = S.appState?.rows?.find(r => r.id === id && (r.deviceId || S.appState.device?.id) === deviceId && /*parity:opt_in_auto_jobs*/ r.provider === 'codex');
       if (!row) throw Error('Wait for the job to appear in Sessions and try again.');

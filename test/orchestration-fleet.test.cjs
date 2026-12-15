@@ -753,7 +753,7 @@ test('a poll cannot silently drop requested review when the host loses isolation
   handle.dispose();
 });
 
-test('renders model names, unchecked optional checks, Manual notice, and required disclosures', async () => {
+test('renders model names, unchecked optional checks, task-first prompt, and required disclosures', async () => {
   const { root } = createDomMount();
   const handle = TheoAutoFleet.mount(root, {
     deviceId: 'pc-studio',
@@ -763,7 +763,7 @@ test('renders model names, unchecked optional checks, Manual notice, and require
   await flushAsync();
 
   const text = root.textContent;
-  assert.match(text, /Manual stays the default/i);
+  assert.match(text, /What should THEO do/i);
   assert.match(text, /Build Sol High/);
   assert.match(text, /Design Astra High/);
   assert.match(text, /Codex review/i);

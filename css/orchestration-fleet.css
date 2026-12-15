@@ -794,3 +794,31 @@
 
 .theo-auto-fleet-picker > summary { cursor: pointer; padding-block: 10px; }
 .theo-auto-fleet-picker #auto-host { margin: 4px 0 10px; box-sizing: border-box; }
+
+.theo-auto-fleet .theo-auto-server,
+.theo-auto-fleet .theo-auto-settings-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.theo-auto-fleet .theo-auto-server small,
+.theo-auto-fleet .theo-auto-settings summary span {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.theo-auto-fleet .theo-auto-settings summary {
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.theo-auto-fleet .theo-auto-settings summary span {
+  margin-inline-start: 8px;
+}
+.theo-auto-fleet .theo-auto-settings {
+  min-width: 0;
+  border-block: 1px solid var(--border-subtle);
+}
+.theo-auto-fleet .theo-auto-settings-body {
+  padding-bottom: 12px;
+}

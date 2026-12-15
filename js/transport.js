@@ -3307,8 +3307,8 @@
   async function requestAutoJob(targetDeviceId, input) {
     if (!targetDeviceId || targetDeviceId === 'auto') throw Error('Choose a connected device.');
     const read = input.action === 'state';
-    const command = read ? {action:'state',targetDeviceId} :
-      {...input,targetDeviceId,requestId:crypto.randomUUID(),createdAt:Date.now()};
+    const command = read ? {...input,action:'state',targetDeviceId} :
+      {...input,targetDeviceId,requestId:input.requestId || crypto.randomUUID(),createdAt:Date.now()};
     const cmd = {version:1,type:read?'autoState':'autoCommand',targetDeviceId,command};
     let out;
     const local = isLocalWsAuthoritativeForDevice(targetDeviceId);
