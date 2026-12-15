@@ -20740,6 +20740,30 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   background: var(--brass);
 }
 
+/* A temporarily unavailable parent is a disclosure only, never an actionable session. */
+.missing-parent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.missing-parent-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
 .ide-orphan-parent-pill {
   display: inline-flex;
   align-items: center;

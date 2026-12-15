@@ -4510,6 +4510,7 @@
   }
 
   function renderSessionCardHtml(r, subMeta = null) {
+    if (subMeta?.missingParent) return S.missingParentHtml(r, subMeta);
     if (r.isLinkedDraft || r.id === '__new__') {
       const provKeyDraft = S.providerOfFeature(r.provider, 'provider_ui_label');
       const provLabel = S.providerLabel(provKeyDraft);

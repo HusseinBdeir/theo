@@ -3926,6 +3926,20 @@
     return list.filter((r) => r && r.id && r.id !== pid && !r.archived && resolveRowCanonicalParentId(r, rowById) === pid);
   }
 
+  // Remember labels only. A missing parent must never become a selectable session or a command target.
+  const linkedParentTitles = new Map();
+
+  function missingParentHtml(row, meta) {
+    const expanded = !meta.subCollapsed;
+    const label = row.title || 'Linked sessions';
+    const count = meta.subCount;
+    return `<button type="button" class="missing-parent" data-sub-toggle="${S.esc(row.id)}"
+      aria-expanded="${expanded}" title="${S.esc(label)} (parent unavailable)">
+      <span aria-hidden="true">${expanded ? '&#9662;' : '&#9656;'}</span>
+      <span class="missing-parent-title">${S.esc(label)}</span>
+      <span class="tabular">${count}</span></button>`;
+  }
+
   function organizeSectionRowsOneLevel(sectionRows, opts = {}) {
     const list = Array.isArray(sectionRows) ? sectionRows.filter((r) => r && r.id) : [];
     const allRows = Array.isArray(opts.allRows) ? opts.allRows : S.appState?.rows || list;
@@ -3933,10 +3947,21 @@
     const inSecIds = new Set(list.map((r) => r.id));
     const roots = [];
     const childrenByRoot = new Map();
-    const rootIdsInSec = new Set();
+    const missingParents = new Set();
 
     for (const r of list) {
       const pid = resolveRowCanonicalParentId(r, rowById);
+      const parent = pid && rowById.get(pid);
+      if (parent?.title && linkedParentTitles.get(pid) !== parent.title) {
+        S.setBoundedMap(linkedParentTitles, pid, parent.title, 256);
+      }
+      // Only bridge an actual snapshot gap. A parent outside this filter or group keeps its normal pill.
+      if (pid && !parent && !inSecIds.has(pid)) {
+        const title = linkedParentTitles.get(pid) || S.threadsCache?.[pid]?.title || '';
+        roots.push({ id: pid, title });
+        missingParents.add(pid);
+        inSecIds.add(pid);
+      }
       if (pid && pid !== r.id && inSecIds.has(pid)) {
         let bucket = childrenByRoot.get(pid);
         if (!bucket) {
@@ -3946,7 +3971,6 @@
         bucket.push(r);
       } else {
         roots.push(r);
-        rootIdsInSec.add(r.id);
       }
     }
 
@@ -4003,7 +4027,7 @@
     const metaById = new Map();
     for (const root of roots) {
       ordered.push(root);
-      fullOrderIds.push(root.id);
+      if (!missingParents.has(root.id)) fullOrderIds.push(root.id);
       const pid = resolveRowCanonicalParentId(root, rowById);
       const orphanParentRow = pid && pid !== root.id && !inSecIds.has(pid) ? rowById.get(pid) : null;
       const orphanParentTitle =
@@ -4090,6 +4114,7 @@
       }
       metaById.set(root.id, {
         isSubRow: false,
+        missingParent: missingParents.has(root.id),
         subCount: sortedKids.length,
         subCollapsed: collapsed,
         subWorking,
@@ -5818,14 +5843,23 @@
 
   function reconcileIdeRowsContainer(itemsEl, rows, curSelected, metaById = null) {
     S.domPatch.patchKeyed(itemsEl, rows, {
-      key: (r) => `row:${r.id}`,
+      key: (r) => metaById?.get(r.id)?.missingParent ? `missing:${r.id}` : `row:${r.id}`,
       alias: (r) => {
         const draftId = draftAliasByRealId.get(r.id);
         return draftId ? `row:${draftId}` : '';
       },
       create: () => document.createElement('div'),
       update: (rowEl, r) => {
-        patchIdeTreeRowNode(rowEl, r, curSelected, metaById?.get?.(r.id) || null);
+        const meta = metaById?.get(r.id);
+        if (meta?.missingParent) {
+          const html = missingParentHtml(r, meta);
+          if (rowEl._parentHtml !== html) {
+            rowEl.innerHTML = html;
+            rowEl._parentHtml = html;
+          }
+          return;
+        }
+        patchIdeTreeRowNode(rowEl, r, curSelected, meta || null);
       }
     });
   }
@@ -8250,7 +8284,16 @@
       return;
     }
 
-    const flatList = applyFrozenIdeOrder('__flat__', filtered.slice(0, 120), Boolean(q));
+    // A matching parent beyond the display limit belongs with its visible children.
+    // Only search the same filtered list so a user-hidden parent stays hidden.
+    const visibleRows = filtered.slice(0, 120);
+    if (filtered.length > visibleRows.length) {
+      const parentIds = new Set(visibleRows.map(r => r.parentId).filter(Boolean));
+      for (const r of filtered.slice(120)) {
+        if (!r.archived && parentIds.has(r.id)) visibleRows.push(r);
+      }
+    }
+    const flatList = applyFrozenIdeOrder('__flat__', visibleRows, Boolean(q));
     const orgFlat = organizeSectionRowsOneLevel(flatList, {
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
       freezeOrder: Boolean(isIdeTreeFrozen() && !q),
@@ -10154,6 +10197,7 @@
     openSessionContextMenu,
     shortSidebarAge,
     organizeSectionRowsOneLevel,
+    missingParentHtml,
     pendingRowOverrides,
     realIdBoundFromDraft,
     reconcilePendingNewSessionBind,
