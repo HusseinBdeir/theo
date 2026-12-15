@@ -7415,7 +7415,7 @@
         optionsBtn.textContent = quiet ? sideQuietBtn.textContent.trim() + ' ⋯' : '•••';
       }
       const selected = signedInCards.find(entry => entry.id === previewAccount);
-      const anyAgyExpanded = selected?.provKey === 'antigravity';
+      const anyAgyExpanded = /*parity:third_party_quota_toggle*/ selected?.provKey === 'antigravity';
       if (side3pPill) {
         side3pPill.hidden = !((has3pSide || hide3pSide) && !anyAgyExpanded);
         side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
