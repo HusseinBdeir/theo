@@ -66,6 +66,7 @@ const CORE_SHELL = [
   './js/views.js?v=155.97.1',
   './js/orchestration-panel.js?v=155.97.1',
   './js/orchestration-controls.js?v=155.97.1',
+  './js/orchestration-outcome.js?v=155.97.1',
   './js/orchestration-fleet.js?v=155.97.1',
   './js/app.js?v=155.97.1',
   './manifest.json?v=155.97.1'

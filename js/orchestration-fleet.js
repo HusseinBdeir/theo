@@ -227,6 +227,8 @@
       valid: true,
       job: {
         jobId: rawJob.jobId,
+        buildId: typeof rawJob.buildId==='string' ? rawJob.buildId : '',
+        cwd: typeof rawJob.cwd==='string' ? rawJob.cwd : '',
         status: rawJob.status.trim(),
         recovery: rawJob.recovery?.version===3 ? rawJob.recovery : undefined,
         waiting: rawJob.waiting===true,
@@ -497,6 +499,7 @@
     const planSection = form.querySelector('.theo-auto-fleet__plan');
     const submitButton = form.querySelector('button[type="submit"]');
     const edits = options.draft || {};
+    let explicitReview = edits.explicitReview ?? (edits.review === true);
     const accountSelect = form.querySelector('select[name="accountRef"]');
     const roleSelect = form.querySelector('select[name="role"]');
     const roleBuildCard = form.querySelector('[data-role-card="build"]');
@@ -740,11 +743,14 @@
         if (projectInput.value !== name) projectInput.value = name;
         parallelInput.checked = edits.parallel ?? !!proposal?.parallel;
       }
+      if (outcomes && !explicitReview) {
+        reviewCheckbox.checked = creating && parallelInput.checked;
+      }
       const projectName = creating ? projectInput.value : '';
       const invalidName = creating && (projectName.length > 48 || !PROJECT_SLUG.test(projectName));
       const prompt = (promptTextarea.value || '').trim();
       const args = {prompt, projectName, parallel:creating && parallelInput.checked,
-        review:reviewCheckbox.checked, visual:visualCheckbox.checked, origin:options.origin || ''};
+        review:reviewCheckbox.checked, visual:visualCheckbox.checked, origin:options.origin || 'new'};
       const key = outcomes && (creating || resolvedCwd) && !invalidName && prompt && prompt.length <= 16000
         ? JSON.stringify(args) : '';
       if (key !== planKey || (key && !outcome)) {
@@ -1321,6 +1327,7 @@
         edits.projectName = projectInput.value;
         edits.cwd = cwdSelect.value = NEW_PROJECT;
       }
+      if (tgt === reviewCheckbox) edits.explicitReview = explicitReview = true;
       if (tgt === parallelInput) edits.parallel = parallelInput.checked;
       if (options.draft && tgt === cwdSelect) {
         options.draft.cwd = cwdSelect.value;
@@ -1658,6 +1665,7 @@
           return s;
         }
         if (owner) resultId = owner.jobId || s.load?.receipt;
+        else if (s.job?.origin && ctx.threadId === s.job.origin) resultId = s.job.jobId;
         if (owner) remember(null);
         hosts.disabled = pending;
         home = chosen.id;
@@ -1737,7 +1745,7 @@
         try {
           const first = await probe(list().find(d=>d.id===original) || {id:original,online:false},{role:input.role,visual:input.visual});
           const project = input.cwd && first.state?.load?.projects?.find(w => w.path === input.cwd);
-          // Relay only accepts the original simple task schema. Keep an existing
+          // Preserve the accepted graph through the relay. Keep an existing
           // single-worker edit queueable, never flatten a plan or a creation.
           const simple = !input.outcome || (!input.outcome.projectName && !input.outcome.parallel &&
             !input.review && !input.visual && input.outcome.steps.length === 1);
@@ -1762,7 +1770,7 @@
                 d.state.load.projects.find(w=>w.id===project.id).path}));
               remember({queueId:id});
               const task = {...input,baseline};
-              delete task.outcome;
+
               const status = await queue({action:'enqueue',id,pinned:pin()!=='auto',project:project.id,preferred:winner?.id,
                 candidates,task});
               if (!status.missing && !status.terminal) clearStartedDraft(input.prompt);

@@ -414,3 +414,15 @@
     border: 1px solid CanvasText;
   }
 }
+
+#view-chat .outcome-receipts {
+  min-width: 0;
+  width: 100%;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.outcome-receipts summary { cursor: pointer; padding: 6px 0; }
+.outcome-receipts > div { max-height: 24dvh; overflow: auto; }
+.outcome-receipts article { padding: 8px; border-top: 1px solid var(--border-strong); }
+.outcome-receipts p { margin: 4px 0; white-space: pre-wrap; }

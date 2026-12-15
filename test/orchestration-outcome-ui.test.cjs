@@ -38,18 +38,9 @@ async function exercise() {
   const start = () => q('[type=submit]');
   const toggle = async open => { q('#theo-auto').open = open; await flush(); };
   const requests = [], queued = [];
-  let planned, count = 0;
-  window.TheoOutcome = {plan({prompt,origin,parallel,projectName,review,visual}) {
-    const steps = parallel ? [
-      {id:'interface',title:'Build interface',paths:['ui/']},
-      {id:'logic',title:'Build logic',paths:['logic/']},
-      {id:'integrate',title:'Integrate',dependsOn:['interface','logic']}
-    ] : [{id:'build',title:prompt}];
-    if (review) steps.push({id:'review',title:'Independent review'});
-    if (visual) steps.push({id:'visual',title:'Visual check'});
-    planned = {origin,parallel,projectName,steps,revision:++count,repairLimit:2};
-    return planned;
-  }};
+  let planned;
+  const real = window.TheoOutcome;
+  window.TheoOutcome = {plan:args => (planned = real.plan(args))};
   const state = {supported:true,outcomeVersion:1,workspaces:[],accounts:[{ref:'a'},{ref:'b'}],
     reviewAvailable:true,reviewEligible:['a'],reviewReason:'No isolated reviewer for this account',
     load:{eligible:['a','b'],slots:1,accountRef:'a',projects:[],baseline:'abc',version:1}};
@@ -67,6 +58,7 @@ async function exercise() {
     }
   });
   await toggle(true);
+  check(form().review.checked,'new multi-worker builds default to independent review');
   check(form().projectName.value === 'contract-analysis' && form().parallel.checked,'PWA proposal');
   check(q('[data-plan-steps]').textContent.includes('After 1, 2'),'step dependencies');
   check(start().textContent === 'Start project' && !start().disabled,'zero workspace creation');
@@ -139,7 +131,7 @@ async function exercise() {
   await toggle(true);
   start().click();
   await flush();
-  check(queued.length === 1 && queued[0].task.cwd === '/isabi' && !queued[0].task.outcome,'simple queue preserved');
+  check(queued.length === 1 && queued[0].task.cwd === '/isabi' && queued[0].task.outcome?.origin==='queue','simple queue preserved');
   await toggle(false);
   ctx.threadId = 'legacy';
   delete state.outcomeVersion;
@@ -170,6 +162,7 @@ test('inline outcome plan, draft, review and dispatch in offline Chrome', {
         <span id="auto-route"></span><button id="auto-retry">Retry</button>
         <div id="auto-controls"></div>
       </details><pre id="result">Pending</pre>
+      <script src="${asset('js/orchestration-outcome.js')}"></script>
       <script src="${asset('js/orchestration-panel.js')}"></script>
       <script src="${asset('js/orchestration-controls.js')}"></script>
       <script src="${asset('js/orchestration-fleet.js')}"></script>

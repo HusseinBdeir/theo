@@ -8957,11 +8957,18 @@
     }
   };
 init();
-  S.updateOrchestrationEntry = window.TheoAutoFleet?.bind({
+  const delivery = window.TheoOrchestrationPanel?.bindReceipts?.({S,$,isPinLocked,openChatSession});
+  const updateFleetEntry = window.TheoAutoFleet?.bind({
     devices: () => S.getUnifiedFleetDevices().map(d => ({
       ...d, running: (S.appState?.rows || []).filter(r => (r.deviceId || S.appState.device?.id) === d.id &&
         (r.status === 'working' || r.dot === 'running' || r.bgRunningCount > 0)).length
-    })), request: S.requestAutoJob, queue:S.requestAutoQueue, connected:S.autoQueueConnected, locked: isPinLocked,
+    })), async request(deviceId,input) {
+      const data=await S.requestAutoJob(deviceId,input);
+      if (data.job?.origin || data.results?.length) {
+        delivery?.renderReceipts(deviceId,data,S.prefs.selectedThreadId);
+      }
+      return data;
+    }, queue:S.requestAutoQueue, connected:S.autoQueueConnected, locked: isPinLocked,
     context() {
       const threadId = S.prefs.selectedThreadId;
       const row = S.appState?.rows?.find(r => r.id === threadId);
@@ -8974,5 +8981,6 @@ init();
       openChatSession(id, row.provider);
     }
   });
-  S.updateOrchestrationEntry?.();
+  S.updateOrchestrationEntry = () => { updateFleetEntry?.(); delivery?.refresh(); };
+  S.updateOrchestrationEntry();
 })();

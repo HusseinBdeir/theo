@@ -225,6 +225,8 @@
         </div>
       </div>
       ${lastStep ? '<p class="orchestration-panel__headline">Last confirmed step · '+lastStep+'</p>' : ''}
+      ${nonempty(job.cwd) ? '<p class="orchestration-panel__summary">'+escapeHtml(job.cwd)+'</p>' : ''}
+      ${nonempty(job.buildId) ? '<p class="orchestration-panel__summary">Build '+escapeHtml(job.buildId.slice(0,12))+'</p>' : ''}
       ${overview}
       ${attention}
       ${reviews}
@@ -244,6 +246,7 @@
     const source = supported === true ? props.job : null;
     const job = source && {
       jobId: source.jobId,
+      buildId: source.buildId, cwd: source.cwd,
       status: source.status,
       recovery: source.recovery,
       paused: source.paused === true,
@@ -281,5 +284,77 @@
     return cleanup;
   }
 
-  return { renderPanel, mountPanel, toneOf };
+  function bindReceipts({S,$,isPinLocked,openChatSession}) {
+    // The host retains results. Local storage holds only the server pointer,
+    // never a copy of a task transcript or its evidence.
+    const receipts = $('outcome-receipts');
+    const pointer = id => 'theo.orchestration.results.v1.' + id;
+    let receiptEpoch = 0, receiptTimer;
+    function renderReceipts(deviceId, data, origin) {
+      if (!receipts || !origin || origin !== S.prefs.selectedThreadId || isPinLocked()) return;
+      const active = data.job?.origin === origin && !data.job.terminal ? data.job : null;
+      const results = (Array.isArray(data.results) ? data.results : []).filter(r => r?.origin === origin);
+      const jobs = active ? [active,...results.filter(r=>r.jobId!==active.jobId)] : results;
+      if (!jobs.length) return;
+      try { localStorage.setItem(pointer(origin),deviceId); } catch {}
+      const label = job => [job.cwd?.split(/[\\/]/).pop(),job.status].filter(Boolean).join(' · ');
+      const summary = receipts.querySelector('summary');
+      summary.textContent = label(jobs[0]) + (jobs.length>1 ? ' · '+jobs.length+' jobs' : '');
+      const list = receipts.querySelector('div');
+      list.replaceChildren();
+      for (const job of jobs) {
+        const item = document.createElement('article');
+        const heading = document.createElement('strong');
+        heading.textContent = label(job);
+        item.append(heading);
+        for (const text of [job.reason,job.summary,job.cwd,job.buildId && 'Build '+job.buildId,
+          job.tasks?.map(t=>t.taskId+' · '+t.status).join(' / ')]) {
+          if (!text) continue;
+          const line = document.createElement('p');
+          line.textContent = text;
+          item.append(line);
+        }
+        if (job.threadId) {
+          const open = document.createElement('button');
+          open.type='button';
+          open.className='composer-orchestrate-btn';
+          open.textContent='Open worker session';
+          open.onclick=()=>{
+            const row=S.appState?.rows?.find(r=>r.id===job.threadId && (r.deviceId||S.appState.device?.id)===deviceId);
+            if(row) openChatSession(row.id,row.provider);
+            else open.textContent='Session unavailable';
+          };
+          item.append(open);
+        }
+        list.append(item);
+      }
+      receipts.hidden=false;
+      clearTimeout(receiptTimer);
+      if (active) receiptTimer=setTimeout(refreshReceipts,15000);
+    }
+    async function refreshReceipts() {
+      const epoch=++receiptEpoch, origin=S.prefs.selectedThreadId;
+      clearTimeout(receiptTimer);
+      if (!receipts || !origin || isPinLocked()) return;
+      try {
+        const deviceId=localStorage.getItem(pointer(origin)) ||
+          JSON.parse(localStorage.getItem('theo.orchestration.owner.v1.'+origin))?.id;
+        if (!deviceId) return;
+        const data=await S.requestAutoJob(deviceId,{action:'state',threadId:origin});
+        if (epoch===receiptEpoch) renderReceipts(deviceId,data,origin);
+      } catch {
+        if (epoch===receiptEpoch) receiptTimer=setTimeout(refreshReceipts,30000);
+      }
+    }
+    function refresh() {
+      if (receipts) {
+        receipts.hidden=true;
+        receipts.open=false;
+        receipts.querySelector('div').replaceChildren();
+        refreshReceipts();
+      }
+    };
+    return {renderReceipts,refresh};
+  }
+  return { renderPanel, mountPanel, toneOf, bindReceipts };
 });
