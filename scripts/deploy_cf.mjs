@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -266,14 +266,24 @@ function resolveProviderParityGuard() {
 
 const copied = buildDist();
 const parity = verifyAtomicShellParity(REPO_ROOT, DIST_DIR);
-// Design-token gate: no raw font sizes, radii or colours reach live (exits non-zero on a failure).
-execFileSync(process.execPath, [path.join(__dirname, 'verify_design_tokens.cjs'), '--root', REPO_ROOT], { stdio: 'inherit' });
-// Provider-parity gate: every provider branch in this app carries a /*parity:<key>*/ tag naming a row of theo-hub's
-// compat/provider-capabilities.cjs, and no gap or review date has passed (exits non-zero on a failure). The
-// theo-hub checkout must hold no uncommitted matrix edits, so an unshipped date change cannot pass the gate.
-execFileSync(process.execPath, [resolveProviderParityGuard(), '--pwa-root', REPO_ROOT, '--require-clean-hub'], {
-  stdio: 'inherit',
-});
+// Independent read-only checks. Wait for both before requesting a browser seat,
+// including on a redeploy of a Hub archive or an installer-only change.
+function runStaticGate(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { stdio: 'inherit', windowsHide: true });
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(path.basename(args[0]) + ' failed (' + (signal || code) + ')'));
+    });
+  });
+}
+const providerGuard = resolveProviderParityGuard();
+const staticResults = await Promise.allSettled([
+  runStaticGate([path.join(__dirname, 'verify_design_tokens.cjs'), '--root', REPO_ROOT]),
+  runStaticGate([providerGuard, '--pwa-root', REPO_ROOT, '--require-clean-hub'])
+]);
+for (const result of staticResults) if (result.status === 'rejected') throw result.reason;
 // The browser gate is the experience gate. The VS Code sidebar parity gate (verify_vscode_parity.cjs) was retired on
 // 2026-12-12, when the owner stopped using VS Code: the phone app is no longer compared with the sidebar, and nothing
 // here reads theo-hub's resources/ folder. An old --skip-vscode-parity flag is ignored.
