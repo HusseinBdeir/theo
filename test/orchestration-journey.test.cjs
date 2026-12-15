@@ -440,6 +440,55 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       check(grants.length===2,'Retry must not enqueue work');
       next.open=false;
       await flush(win);
+      // Reopen a dispatched run after a disconnect. Until the exact
+      // receipt arrives, neither another job nor a replacement may be used.
+      const restored=next.cloneNode(true);
+      next.replaceWith(restored);
+      let online=true, wrong=true, stop=false;
+      const calls=[];
+      win.TheoAutoFleet.bind({
+        devices:()=>[{id:'one',name:'First',online},{id:'two',name:'Second'}],
+        locked:()=>false,connected:()=>true,openThread(){},
+        context:()=>({threadId:'reopen',deviceId:'one',cwd:WS_MAIN,prompt:'Verify'}),
+        async request(id,input){
+          check(input.action==='state','Unexpected direct command during recovery');
+          const job=input.intentId ? {jobId:wrong?'other':'confirmed',status:'Checking',tasks:[],terminal:false}:null;
+          return {...hostState,job,workspaces:[WS_MAIN],load:{version:1,slots:1,running:0,
+            eligible:[ACCT_B],accountRef:ACCT_B,projects:[{id:'repo',path:WS_MAIN}],baseline:'a'.repeat(64),
+            receipt:job?.jobId}};
+        },
+        async queue(cmd){
+          calls.push(cmd);
+          if(cmd.action==='cancel')stop=true;
+          return {id:cmd.id,phase:'running',deviceId:'one',jobId:'confirmed',terminal:false,
+            recovery:{version:3,attempt:1,generation:1,stopRequested:stop,step:'review',
+              events:[{phase:'running',at:10000,deviceId:'one',step:'review',stopRequested:stop}]}};
+        }
+      });
+      restored.open=true;
+      await flush(win);
+      restored.querySelector('button[type=submit]').click();
+      await flush(win);
+      check(restored.textContent.includes('Waiting for First'),'Wrong receipt must wait');
+      check(restored.querySelector('form').hidden,'Start visible during unresolved dispatch');
+      check(restored.textContent.includes('Run history') && restored.textContent.includes('Last confirmed step'),'Missing history');
+      const reopen=async()=>{restored.open=false;await flush(win);restored.open=true;await flush(win)};
+      wrong=false;
+      await reopen();
+      check(restored.textContent.includes('Checking'),'Receipt did not restore the run');
+      online=false;
+      await reopen();
+      check(restored.textContent.includes('Waiting for First'),'Server loss missing');
+      checkNarrowLayout(doc,win,'offline history');
+      restored.querySelector('button[data-action=stop]').click();
+      await flush(win);
+      await reopen();
+      check(restored.textContent.includes('Stop requested'),'Unconfirmed Stop lost on reopen');
+      check(calls.filter(x=>x.action==='enqueue').length===1 && calls.filter(x=>x.action==='cancel').length===1 &&
+        calls.every(x=>x.id===calls[0].id),'Incorrect intent or duplicate dispatch');
+      restored.open=false;
+      await flush(win);
+
       const actions = requests.map(r => r.input.action).join(',');
       result.textContent = 'PASS 390px actions=' + actions + ' scrollWidth=' + doc.documentElement.scrollWidth;
     }
