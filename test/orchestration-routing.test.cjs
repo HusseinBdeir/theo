@@ -26,3 +26,23 @@ test('no guessing project from path and no silent review or account fallback',()
   assert.deepEqual(matchServers([{id:'a'},b],'a',project,input),[]);
   assert.deepEqual(matchServers([a,b],'a',project,input),[b]);
 });
+
+const {chooseWorkspace} = require('../js/orchestration-fleet');
+const projects = ['/code/theo', '/code/isabi', '/code/isabi-app', '/code/isabi-site'];
+test('automatic project follows prompt ahead of session and prefers whole, specific names', () => {
+  const pick = text => chooseWorkspace(text, projects, projects[0]).cwd;
+  assert.equal(pick('work on isabi'), projects[1]);
+  assert.equal(pick('Work for ISABI!'), projects[1]);
+  assert.equal(pick('work on ISABI app'), projects[2]);
+  assert.equal(pick('update isabi-site'), projects[3]);
+  assert.equal(pick('fix theoretical errors'), projects[0]);
+  assert.equal(pick('compare theo with isabi'), '');
+  assert.equal(chooseWorkspace('isabi', [...projects, '/other/isabi'], projects[0]).cwd, '');
+  assert.equal(chooseWorkspace('fix bug', projects, '/unverified').cwd, '');
+});
+
+test('known display names resolve only to verified folders', () => {
+  const names = [{id:'isabi-app',name:'ISABI Command Center',path:projects[2]}];
+  assert.equal(chooseWorkspace('work on ISABI Command Center', projects, projects[0], names).cwd, projects[2]);
+  assert.equal(chooseWorkspace('work on isabi-app', [projects[0]], projects[0], names).cwd, '');
+});

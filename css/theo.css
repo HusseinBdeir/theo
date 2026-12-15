@@ -3381,36 +3381,104 @@ html[data-theme="dark"] .tools-details {
   outline-offset: 2px;
 }
 
-.auto-back-to-chat-btn {
-  margin-block-end: 8px;
-  scroll-margin-block-start: 8px;
-}
-
-/* The composer opens a focused job view. Settings still shows its full contents. */
-#view-analytics:has(> #btn-auto-back-to-chat:not([hidden])) > :not(#theo-auto, #btn-auto-back-to-chat) {
-  display: none !important;
-}
-
-#view-analytics:has(> #btn-auto-back-to-chat:not([hidden])) > #theo-auto {
-  width: min(100%, 840px);
-  margin-inline: auto;
-  box-sizing: border-box;
-}
-
-#btn-auto-back-to-chat:not([hidden]) {
-  margin-inline-start: max(0px, calc(50% - 420px));
-  margin-block: 8px;
-}
-
-#btn-auto-back-to-chat:not([hidden]) + #theo-auto > summary {
-  font-size: var(--fs-2xl);
-  letter-spacing: -.02em;
-  font-weight: 650;
-  line-height: 1.25;
-}
-
-#btn-auto-back-to-chat:not([hidden]) + #theo-auto > .settings-appearance-sub {
+/* Keep the transcript mounted while the dock switches composer modes. */
+#composer-auto:not([hidden]) ~ #chat-composer-form,
+#composer-auto #theo-auto > summary,
+#composer-auto #theo-auto > .settings-appearance-sub {
   display: none;
+}
+
+#composer-auto {
+  container-type: inline-size;
+  flex: 0 0 auto;
+  width: min(100%, 892px);
+  margin-inline: auto;
+  min-height: 0;
+  max-height: 59dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 12px 8px;
+  background: var(--bg-obsidian);
+  border-top: 1px solid var(--border-subtle);
+}
+
+#composer-auto > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 6px;
+  background: var(--bg-obsidian);
+}
+
+#auto-save-status {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+}
+
+#composer-auto #theo-auto {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+#composer-auto .theo-auto-fleet .orchestration-controls__form {
+  gap: 8px;
+  padding: 10px;
+}
+
+#composer-auto .theo-auto-fleet .orchestration-controls__form textarea {
+  min-height: 58px;
+}
+
+#composer-auto .theo-auto-fleet .theo-auto-project .theo-auto-fleet__field-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+#composer-auto .theo-auto-fleet .theo-auto-server {
+  gap: 5px;
+  font-size: var(--fs-sm);
+}
+
+#composer-auto .theo-auto-fleet #auto-host {
+  margin: 0;
+}
+
+#composer-auto .theo-auto-fleet .theo-auto-fleet__submit-bar {
+  flex-wrap: nowrap;
+}
+
+#composer-auto .theo-auto-fleet .orchestration-controls__form button[type="submit"] {
+  width: auto;
+}
+
+#composer-auto .theo-auto-fleet .theo-auto-settings summary {
+  padding-block: 6px;
+}
+
+@container (min-width: 330px) {
+  #composer-auto .theo-auto-fleet .orchestration-controls__form {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  #composer-auto .theo-auto-fleet .orchestration-controls__form > :not(.theo-auto-project, [data-server-slot]) {
+    grid-column: 1 / -1;
+  }
+
+  #composer-auto .theo-auto-fleet .theo-auto-project,
+  #composer-auto .theo-auto-fleet [data-server-slot] {
+    min-width: 0;
+  }
+}
+
+#composer-auto .theo-auto-fleet__readiness[data-ready-state="ready"] + button[type="submit"] {
+  background: var(--brass);
+  border-color: var(--brass-deep);
+  color: var(--on-accent-ink);
 }
 
 #theo-auto > label {

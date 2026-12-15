@@ -759,6 +759,16 @@
                     </div>
                   </div>
 
+                  <section id="composer-auto" hidden aria-label="Orchestrate">
+                    <header>
+                      <button type="button" class="auto-back-to-chat-btn" id="btn-auto-back-to-chat" aria-controls="chat-composer-form">
+                        <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5 2.5 8 7 12.5M2.5 8h11"/></svg>
+                        <span>Back to chat</span>
+                      </button>
+                      <strong>Orchestrate</strong>
+                      <small id="auto-save-status" role="status"></small>
+                    </header>
+                  </section>
                   <!-- Floating VS Code Command Capsule Composer -->
                   <form class="chat-composer" id="chat-composer-form">
                 <div class="composer-readonly-note" id="composer-readonly-note" role="status" hidden></div>
@@ -990,16 +1000,14 @@
             </div>
           </div>
 
-          <button type="button" class="auto-back-to-chat-btn" id="btn-auto-back-to-chat" aria-controls="view-chat" hidden>
-            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5 2.5 8 7 12.5M2.5 8h11"/></svg>
-            <span>Back to chat</span>
-          </button>
-          <details class="section-block theo-auto-fleet-picker" id="theo-auto">
-            <summary class="settings-appearance-title" id="theo-auto-summary">Orchestration</summary>
-            <p class="settings-appearance-sub">Describe the work. THEO picks an available server for your project.</p>
-            <label class="theo-auto-server">Server <select id="auto-host"></select><small role="status" aria-live="polite" id="auto-route"></small></label>
-            <div id="auto-controls"></div>
-          </details>
+          <div id="auto-settings-slot">
+            <details class="section-block theo-auto-fleet-picker" id="theo-auto">
+              <summary class="settings-appearance-title" id="theo-auto-summary">Orchestration</summary>
+              <p class="settings-appearance-sub">Describe the work. THEO picks an available server for your project.</p>
+              <label class="theo-auto-server">Server <select id="auto-host"></select><small role="status" aria-live="polite" id="auto-route"></small></label>
+              <div id="auto-controls"></div>
+            </details>
+          </div>
 
           <!-- Appearance (desktop; Upgrade Plan Phase 2 moved Theme out of the sidebar footer). Also on Ctrl+K. -->
           <div class="section-block settings-appearance-block desktop-only-block" id="settings-appearance">

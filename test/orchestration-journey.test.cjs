@@ -395,7 +395,7 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       await flush(win);
       const taskForm=next.querySelector('form');
       check(taskForm.elements.prompt.value==='From my current chat','Missing draft');
-      check(taskForm.elements.cwd.value===WS_MAIN && taskForm.elements.accountRef.value===ACCT_B,'Missing chat constraints');
+      check(taskForm.elements.cwd.value==='' && taskForm.querySelector('[data-fleet-cwd-meta]').textContent===WS_MAIN && taskForm.elements.accountRef.value===ACCT_B,'Missing chat constraints');
       check(!taskForm.querySelector('.theo-auto-settings').open,'Expected compact settings');
       taskForm.querySelector('button[type=submit]').click();
       await flush(win);
@@ -404,6 +404,20 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       next.querySelector('button[data-action=stop]').click();
       await flush(win);
       check(grants[1].action==='cancel' && !taskForm.hidden,'Cancel must release the queue');
+      next.open=false;
+      await flush(win);
+
+      next.open=true;
+      await flush(win);
+      const draftForm = next.querySelector('form');
+      setControlValue(win,draftForm.elements.prompt,'work on alpha');
+      setControlValue(win,draftForm.elements.cwd,WS_MAIN);
+      next.open=false;
+      await flush(win);
+      next.open=true;
+      await flush(win);
+      check(next.querySelector('form').elements.prompt.value==='work on alpha','Lost task draft');
+      check(next.querySelector('form').elements.cwd.value===WS_MAIN,'Lost project override');
       next.open=false;
       await flush(win);
 

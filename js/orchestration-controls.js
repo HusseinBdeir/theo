@@ -66,7 +66,7 @@
     function submit(event) {
       event.preventDefault();
       if (state.supported !== true || state.job && !state.job.terminal || pending || state.busy) return;
-      const f = form.elements, cwd = f.cwd.value.trim(), prompt = f.prompt.value.trim();
+      const f = form.elements, cwd = (callbacks.resolveCwd?.() ?? f.cwd.value).trim(), prompt = f.prompt.value.trim();
       const visual = f.visual.checked, previewUrl = visual ? f.previewUrl.value.trim() : '';
       if (!prompt || !(/^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/.test(cwd))) { message.textContent = 'Enter a prompt and an absolute workspace path.'; return; }
       if (prompt.length > 16000) { message.textContent = 'Enter a task up to 16,000 characters.'; return; }

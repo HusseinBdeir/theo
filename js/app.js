@@ -4217,12 +4217,30 @@
   // Navigation switching
   const ORCHESTRATION_HISTORY_ENTRY = 'theo-auto';
 
-  function switchTab(tabName, { composerOrchestration = false } = {}) {
-    const autoSection = $('theo-auto');
-    const backToChat = $('btn-auto-back-to-chat');
-    const leavingOrchestration = backToChat?.hidden === false && !composerOrchestration;
-    if (tabName !== 'analytics' || leavingOrchestration) autoSection?.removeAttribute('open');
-    if (backToChat && (!composerOrchestration || tabName !== 'analytics')) backToChat.hidden = true;
+  function showComposerOrchestration(show, focus = true) {
+    const panel = $('composer-auto');
+    const details = $('theo-auto');
+    if (!panel || !details || panel.hidden === !show) return;
+    if (show) {
+      closeFloatingUiMenus();
+      S.prepareComposerForOrchestration();
+      panel.dataset.thread = prefs.selectedThreadId || '';
+      panel.append(details);
+      panel.hidden = false;
+      details.open = true;
+      panel.scrollTop = 0;
+      $('btn-auto-back-to-chat').focus({ preventScroll: true });
+    } else {
+      details.open = false;
+      panel.hidden = true;
+      $('auto-settings-slot').append(details);
+      if (focus) $('btn-composer-orchestrate')?.focus({ preventScroll: true });
+    }
+  }
+
+  function switchTab(tabName) {
+    showComposerOrchestration(false, false);
+    if (tabName !== 'analytics') $('theo-auto')?.removeAttribute('open');
     if (tabName === 'discipline') {
       window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
       return;
@@ -4237,12 +4255,10 @@
       S.setSessionSelectMode(false, { skipRender: true });
     }
     const prevTab = prefs.activeTab;
-    const showOrchestration = target === 'analytics' && composerOrchestration && autoSection;
-    if (showOrchestration && prevTab === 'chat') S.prepareComposerForOrchestration();
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
-    if (prevTab && (prevTab !== target || leavingOrchestration)) {
-      pushUiHistoryState(showOrchestration ? ORCHESTRATION_HISTORY_ENTRY : '');
+    if (prevTab && prevTab !== target) {
+      pushUiHistoryState();
     }
 
     $('view-container')?.classList.toggle('chat-active', target === 'chat');
@@ -4328,28 +4344,31 @@
     S.renderIdeSidebar();
     S.syncSessionSelectUi?.();
     updateAppBadgeCount(false);
-
-    if (showOrchestration) {
-      autoSection.open = true;
-      if (backToChat) backToChat.hidden = false;
-      $('theo-auto-summary')?.focus({ preventScroll: true });
-      (backToChat || autoSection).scrollIntoView({ block: 'start', behavior: 'instant' });
-    } else if (target === 'chat' && composerOrchestration) {
-      $('btn-composer-orchestrate')?.focus({ preventScroll: true });
-    }
   }
 
   function bindComposerOrchestrationNavigation() {
+    const panel = $('composer-auto');
+    S.syncOrchestrationThread = () => {
+      if (panel && !panel.hidden && panel.dataset.thread !== (prefs.selectedThreadId || '')) {
+        showComposerOrchestration(false, false);
+      }
+    };
     $('btn-composer-orchestrate')?.addEventListener('click', () => {
-      if (isPinLocked() || prefs.activeTab !== 'chat') return;
-      // Some deep links open chat without recording its tab in history.
+      if (isPinLocked() || prefs.activeTab !== 'chat' || !panel?.hidden) return;
       if (history.state?.theoTab !== 'chat' || history.state?.overlay) pushUiHistoryState();
-      switchTab('analytics', { composerOrchestration: true });
+      pushUiHistoryState(ORCHESTRATION_HISTORY_ENTRY);
+      showComposerOrchestration(true);
     });
     $('btn-auto-back-to-chat')?.addEventListener('click', () => {
-      if (isPinLocked() || prefs.activeTab !== 'analytics') return;
+      if (isPinLocked() || panel.hidden) return;
       if (history.state?.overlay === ORCHESTRATION_HISTORY_ENTRY) history.back();
-      else switchTab('chat', { composerOrchestration: true });
+      else showComposerOrchestration(false);
+    });
+    panel?.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      $('btn-auto-back-to-chat').click();
     });
   }
 
@@ -8030,26 +8049,29 @@
         return;
       }
       const targetTab = ev.state?.theoTab || (window.innerWidth >= 1025 ? 'chat' : 'pulse');
-      const showOrchestration = targetTab === 'analytics' && ev.state?.overlay === ORCHESTRATION_HISTORY_ENTRY;
-      const returnToComposer = targetTab === 'chat' && prefs.activeTab === 'analytics' &&
-        $('btn-auto-back-to-chat')?.hidden === false;
-      const composerOrchestration = showOrchestration || returnToComposer;
-      if (!composerOrchestration && window.innerWidth <= 1024 && prefs.inspectorOpen) {
+      const showOrchestration = targetTab === 'chat' && ev.state?.overlay === ORCHESTRATION_HISTORY_ENTRY;
+      if (targetTab === 'chat' && prefs.activeTab === 'chat' &&
+          (showOrchestration || $('composer-auto')?.hidden === false)) {
+        showComposerOrchestration(showOrchestration);
+        return;
+      }
+      if (!showOrchestration && window.innerWidth <= 1024 && prefs.inspectorOpen) {
         S.setInspectorOpen(false);
         return;
       }
-      if (!composerOrchestration && window.innerWidth <= 900 && prefs.splitWatchOpen) {
+      if (!showOrchestration && window.innerWidth <= 900 && prefs.splitWatchOpen) {
         prefs.splitWatchOpen = false;
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderSplitWatchPane();
         return;
       }
-      if (targetTab !== prefs.activeTab || showOrchestration || $('btn-auto-back-to-chat')?.hidden === false) {
+      if (targetTab !== prefs.activeTab) {
         // The phone's Back is the owner leaving the chat (no press in the page): js/sidebar.js syncLeftSessionRead.
         S.noteOwnerNavigation?.();
         suppressHistoryPush = true;
         try {
-          switchTab(targetTab, { composerOrchestration });
+          switchTab(targetTab);
+          if (showOrchestration) showComposerOrchestration(true);
         } finally {
           suppressHistoryPush = false;
         }
@@ -8936,7 +8958,7 @@ init();
       const threadId = S.prefs.selectedThreadId;
       const row = S.appState?.rows?.find(r => r.id === threadId);
       return { threadId, deviceId: row?.deviceId || S.appState?.device?.id,
-        cwd: row?.cwd, prompt: $('composer-input')?.value || '' };
+        cwd: row?.cwd, projects: S.appState?.workspaces, prompt: $('composer-input')?.value || '' };
     },
     openThread(deviceId, id) {
       const row = S.appState?.rows?.find(r => r.id === id && (r.deviceId || S.appState.device?.id) === deviceId && /*parity:opt_in_auto_jobs*/ r.provider === 'codex');

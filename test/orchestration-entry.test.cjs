@@ -50,6 +50,7 @@ function makeFixture({ width, startHistory = [{ theoTab: 'chat', overlay: '' }],
     const listeners = new Map();
     const element = {
       dataset,
+      append(child) { child.parentElement = this; },
       hidden: false,
       open: false,
       classList: {
@@ -83,7 +84,9 @@ function makeFixture({ width, startHistory = [{ theoTab: 'chat', overlay: '' }],
 
   const entry = makeElement('btn-composer-orchestrate');
   const back = makeElement('btn-auto-back-to-chat');
-  back.hidden = true;
+  const panel = makeElement('composer-auto');
+  panel.hidden = true;
+  makeElement('auto-settings-slot');
   const details = makeElement('theo-auto');
   const summary = makeElement('theo-auto-summary');
   const host = makeElement('auto-host');
@@ -155,6 +158,7 @@ function makeFixture({ width, startHistory = [{ theoTab: 'chat', overlay: '' }],
   vm.createContext(context);
   vm.runInContext([
     functionSource(app, 'pushUiHistoryState'),
+    functionSource(app, 'showComposerOrchestration'),
     functionSource(app, 'switchTab'),
     functionSource(app, 'bindComposerOrchestrationNavigation'),
     sourceBlock(app, '  const ORCHESTRATION_HISTORY_ENTRY', ';'),
@@ -168,15 +172,15 @@ function makeFixture({ width, startHistory = [{ theoTab: 'chat', overlay: '' }],
     'bindComposerOrchestrationNavigation();'
   ].join('\n'), context);
   return { context, prefs, calls, stored, draftKey, draftText, attachments, document, history, states,
-    panes, dock, sidebar, entry, back, details, summary, input, host };
+    panes, dock, sidebar, entry, back, panel, details, summary, input, host };
 }
 
 test('exposes a non-submit Orchestrate button in the composer and preserves the existing fleet targets', () => {
   const form = sourceBlock(html, '<form class="chat-composer"', '</form>');
   assert.match(form, /<button type="button"[^>]*id="btn-composer-orchestrate" aria-controls="theo-auto">\s*<svg[^>]*aria-hidden="true"[^>]*>.*<\/svg>\s*<span>Orchestrate<\/span>/s);
   const settings = sourceBlock(html, '<section class="view-pane" id="view-analytics"', '</details>');
-  assert.match(settings, /<button type="button"[^>]*id="btn-auto-back-to-chat"[^>]* hidden>/);
-  assert.match(settings, /<span>Back to chat<\/span>/);
+  assert.match(html, /<button type="button"[^>]*id="btn-auto-back-to-chat"[^>]*>/);
+  assert.match(html, /<span>Back to chat<\/span>/);
   assert.match(settings, /<details[^>]*id="theo-auto">\s*<summary[^>]*id="theo-auto-summary"/);
   assert.match(settings, /<select id="auto-host"><\/select>/);
   assert.match(settings, /<div id="auto-controls"><\/div>/);
@@ -188,48 +192,37 @@ test('exposes a non-submit Orchestrate button in the composer and preserves the 
 });
 
 for (const width of [390, 1280]) {
-  test(`at ${width}px the composer navigates to Auto and returns with focus, draft and session intact`, () => {
+  test(`at ${width}px the composer opens Auto inline and returns with focus, draft and session intact`, () => {
     const f = makeFixture({ width, draftSession: width === 390 });
     const before = { ...f.prefs };
     let pointerFocusPrevented = false;
     f.entry.dispatch('pointerdown', { preventDefault() { pointerFocusPrevented = true; } });
     assert.equal(pointerFocusPrevented, width === 390);
     f.entry.click();
-    assert.equal(f.prefs.activeTab, 'analytics');
-    for (const controls of [f.panes, f.dock, f.sidebar]) {
-      assert.equal(controls[0].classList.contains('active'), false);
-      assert.equal(controls[1].classList.contains('active'), true);
-    }
-    assert.equal(f.history.state.theoTab, 'analytics');
+    assert.deepEqual(f.prefs, before);
+    assert.equal(f.history.state.theoTab, 'chat');
     assert.equal(f.history.state.overlay, 'theo-auto');
     assert.equal(f.details.open, true);
-    assert.equal(f.back.hidden, false);
-    assert.equal(f.document.activeElement, f.summary);
-    assert.ok(f.calls.includes('scrolled to btn-auto-back-to-chat'));
+    assert.equal(f.details.parentElement, f.panel);
+    assert.equal(f.panel.hidden, false);
+    assert.equal(f.document.activeElement, f.back);
     assert.ok(f.calls.includes('released composer keyboard'));
     assert.deepEqual(f.stored.get(f.draftKey), { text: f.draftText, files: f.attachments });
     assert.equal(f.host.value, 'auto-device');
 
-    // The return button stays available if the native summary collapses Auto.
-    f.details.open = false;
     f.back.click();
     assert.deepEqual(f.prefs, before);
     assert.equal(f.details.open, false);
-    assert.equal(f.back.hidden, true);
+    assert.equal(f.panel.hidden, true);
     assert.equal(f.document.activeElement, f.entry);
     assert.equal(f.input.value, f.draftText);
     assert.equal(f.input.selectionStart, 3);
     assert.equal(f.input.selectionEnd, 7);
     assert.equal(f.states.length, 2);
-    for (const controls of [f.panes, f.dock, f.sidebar]) {
-      assert.equal(controls[0].classList.contains('active'), true);
-      assert.equal(controls[1].classList.contains('active'), false);
-    }
-
     f.history.forward();
-    assert.equal(f.prefs.activeTab, 'analytics');
+    assert.equal(f.prefs.activeTab, 'chat');
     assert.equal(f.details.open, true);
-    assert.equal(f.document.activeElement, f.summary);
+    assert.equal(f.document.activeElement, f.back);
     f.history.back();
     assert.deepEqual(f.prefs, before);
     assert.equal(f.document.activeElement, f.entry);
@@ -252,7 +245,7 @@ test('keeps normal Settings collapsed and guards composer navigation while locke
   assert.equal(f.stored.size, 0);
   f.context.switchTab('analytics');
   assert.equal(f.details.open, false);
-  assert.equal(f.back.hidden, true);
+  assert.equal(f.panel.hidden, true);
   assert.equal(f.history.state.overlay, '');
 });
 
@@ -261,11 +254,11 @@ test('Settings and the focused job remain distinct across Back and Forward', () 
   f.entry.click();
   f.context.switchTab('analytics');
   assert.equal(f.history.state.overlay, '');
-  assert.equal(f.back.hidden, true);
+  assert.equal(f.panel.hidden, true);
   f.history.back();
-  assert.equal(f.back.hidden, false);
+  assert.equal(f.panel.hidden, false);
   assert.equal(f.details.open, true);
   f.history.forward();
-  assert.equal(f.back.hidden, true);
+  assert.equal(f.panel.hidden, true);
   assert.equal(f.details.open, false);
 });

@@ -110,6 +110,43 @@
     return parts.length ? parts[parts.length - 1] : String(wsPath || '');
   }
 
+  // Match whole project names. A longer name like isabi-site takes precedence
+  // over isabi at the same position, but two separate mentions remain ambiguous.
+  function chooseWorkspace(prompt, paths, current, projects = []) {
+    const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    const tokens = words(prompt);
+    const aliases = paths.map(path => ({path, name:workspaceBasename(path)}));
+    for (const project of projects) {
+      if (!project?.path) continue;
+      for (const name of [project.id,project.name]) {
+        if (nonempty(name)) aliases.push({path:project.path,name});
+      }
+    }
+    const names = aliases.map(({path,name}) => ({path, parts:words(name)}))
+      .filter(item => item.parts.length).sort((a,b) => b.parts.length - a.parts.length);
+    const matches = new Set();
+    for (let i = 0; i < tokens.length; i++) {
+      let length = 0;
+      for (const {path,parts} of names) {
+        if (length && parts.length < length) break;
+        if (parts.every((part,j) => part === tokens[i+j])) {
+          matches.add(path);
+          length = parts.length;
+        }
+      }
+      if (length) i += length - 1;
+    }
+    if (matches.size > 1) return {cwd:'', reason:'Multiple projects match. Choose one.'};
+    if (matches.size) {
+      const [cwd] = matches;
+      return paths.includes(cwd) ? {cwd, reason:'From prompt'} :
+        {cwd:'', reason:'Named project unavailable on this server.'};
+    }
+    if (paths.includes(current)) return {cwd:current, reason:'Current session'};
+    if (paths.length === 1) return {cwd:paths[0], reason:'Only project'};
+    return {cwd:'', reason:'Name a project in the prompt or choose one.'};
+  }
+
   function inspectPreviewUrl(rawValue) {
     const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
     if (!trimmed) return { empty: true, valid: true, hostPath: '' };
@@ -266,7 +303,11 @@
     let accountsRenderKey = null;
     let workspacesRenderKey = null;
 
+    let sessionCwd = '';
+    let projects = [];
+    let resolvedCwd = '';
     const controlsHandle = controlsApi.mount(controlsHost, {
+      resolveCwd: () => resolvedCwd,
       onCommand: handleCommand,
       onInspect: handleInspect,
       onSteer: handleSteer,
@@ -598,7 +639,7 @@
       workspaces = nextWorkspaces;
       workspaceSet = new Set(nextWorkspaces);
       const retained = prevValue && workspaceSet.has(prevValue) ? prevValue : '';
-      const placeholder = nextWorkspaces.length ? 'Select workspace' : 'No workspaces available';
+      const placeholder = options.draft ? 'Automatic' : nextWorkspaces.length ? 'Select workspace' : 'No workspaces available';
       const nextKey = `${placeholder}\u0000${nextWorkspaces.join('\u0001')}`;
       if (workspacesRenderKey !== nextKey) {
         workspacesRenderKey = nextKey;
@@ -650,7 +691,14 @@
       roleDesignPair.textContent = `Review pair: Sol (${pairStateSuffix})`;
 
       const rawCwd = typeof cwdSelect.value === 'string' ? cwdSelect.value : '';
-      const selectedCwd = rawCwd && workspaceSet.has(rawCwd) ? rawCwd : '';
+      const automatic = options.draft && !options.draft.cwd;
+      const choice = automatic ? chooseWorkspace(promptTextarea.value, workspaces, sessionCwd, projects) : null;
+      const selectedCwd = choice ? choice.cwd : workspaceSet.has(rawCwd) ? rawCwd : '';
+      resolvedCwd = selectedCwd;
+      if (options.draft && cwdSelect.options?.length) {
+        const text = choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
+        if (cwdSelect.options[0].text !== text) cwdSelect.options[0].text = text;
+      }
       if (hasLoadedSupported && workspaces.length === 0) {
         cwdBadgeEl.textContent = 'Locked · 0 folders';
         cwdBadgeEl.dataset.pillTone = 'locked';
@@ -658,7 +706,7 @@
         cwdMetaEl.textContent = 'Locked: host reported no verified local git workspaces (root, UNC, and .. paths are excluded).';
         cwdMetaEl.dataset.mono = 'false';
       } else if (selectedCwd) {
-        cwdBadgeEl.textContent = 'Selected';
+        cwdBadgeEl.textContent = choice?.reason || 'Selected';
         cwdBadgeEl.dataset.pillTone = 'ready';
         cwdCardEl.dataset.fieldState = 'ready';
         cwdMetaEl.textContent = selectedCwd;
@@ -667,7 +715,9 @@
         cwdBadgeEl.textContent = workspaces.length ? `Required · ${workspaces.length} ready` : 'Required';
         cwdBadgeEl.dataset.pillTone = 'required';
         cwdCardEl.dataset.fieldState = 'pending';
-        cwdMetaEl.textContent = 'Grants read and edit access to this folder.';
+        cwdMetaEl.textContent = choice?.reason || (options.draft?.cwd
+          ? 'Selected project unavailable. Choose a project or switch to Automatic.'
+          : 'Grants read and edit access to this folder.');
         cwdMetaEl.dataset.mono = 'false';
       }
 
@@ -854,8 +904,19 @@
 
       if (raw.defaults && options.draft) {
         const defaults = raw.defaults;
-        if (!cwdSelect.value && !options.draft.edited && workspaceSet.has(defaults.cwd)) cwdSelect.value = defaults.cwd;
-        if (!accountSelect.value && !options.draft.edited && accountMap.has(defaults.accountRef)) accountSelect.value = defaults.accountRef;
+        sessionCwd = defaults.cwd;
+        projects = defaults.projects || [];
+        const manual = options.draft.cwd;
+        if (manual && !workspaceSet.has(manual)) {
+          // Keep the explicit selection visible and blocked until changed.
+          if (!cwdSelect.querySelector('option:disabled')) {
+            const option = new Option('Unavailable - ' + manual, manual);
+            option.disabled = true;
+            cwdSelect.add(option);
+          }
+        }
+        cwdSelect.value = manual || '';
+        if (!accountSelect.value && accountMap.has(defaults.accountRef)) accountSelect.value = defaults.accountRef;
         if (!hasLoadedSupported && !accountSelect.value) form.querySelector('.theo-auto-settings').open = true;
       }
       if (!supported) {
@@ -1096,7 +1157,11 @@
 
     function onUserInputClearError(event) {
       const tgt = event && event.target;
-      if (options.draft && (tgt === cwdSelect || tgt === accountSelect)) options.draft.edited = true;
+      if (options.draft && tgt === cwdSelect) {
+        options.draft.cwd = cwdSelect.value;
+        cwdSelect.querySelector('option:disabled')?.remove();
+      }
+      if (options.draft && tgt === accountSelect) options.draft.account = accountSelect.value;
       if (tgt === roleBuildRadio || tgt === roleDesignRadio) {
         if (tgt.checked && (tgt.value === 'build' || tgt.value === 'design')) {
           roleSelect.value = tgt.value;
@@ -1238,7 +1303,12 @@
         } catch {}
       }
       let home, target, jobServer, revision = 0;
-      const draft = drafts.get(key) || {};
+      const draftKey = 'theo.orchestration.draft.v1.' + key;
+      let draft = drafts.get(key);
+      try { draft ||= JSON.parse(localStorage.getItem(draftKey)); } catch {}
+      if (!draft || typeof draft !== 'object') draft = {};
+      const saveStatus = document.getElementById('auto-save-status');
+      if (saveStatus) saveStatus.textContent = draft.prompt !== undefined ? 'Draft restored' : '';
       const pin = () => hosts.value || 'auto';
       display(list(),draft.pin || 'auto');
       hosts.disabled = !!owner || pending;
@@ -1292,7 +1362,7 @@
         const activeJob = !home && ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
         const chosen = owner ? rows.find(d => d.id === owner.id) : activeJob ||
           (fixed ? rows.find(d => d.id === pin()) :
-            rows.find(d => d.id === home && selected()?.cwd.value) ||
+            rows.find(d => d.id === (home || draft.deviceId) && d.state?.workspaces?.includes(draft.cwd)) ||
             (ctx.cwd && source?.state?.workspaces?.includes(ctx.cwd) ? source : ranked[0]));
         if (!chosen?.state) {
           const message = owner ? 'Waiting for '+(owner.name || owner.id)+' · Checking the original job' :
@@ -1321,10 +1391,12 @@
         hosts.disabled = pending;
         home = chosen.id;
         const accountRef = draft.account || (chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef);
-        const cwd = (draft.deviceId === chosen.id && draft.cwd) || (chosen.id === ctx.deviceId ? ctx.cwd : '');
+        const cwd = chosen.id === ctx.deviceId ? ctx.cwd : '';
         hint((fixed ? 'Only ' : '')+name(chosen)+(chosen.busy ? ' · Busy' : ' · '+(s.load?.running ?? chosen.running ?? 0)+' running')+
           (s.load?.unresolved ? ' · Waiting for the previous writer to stop' : ''));
-        return {...s,job:s.job?.terminal?s.job:null,defaults:{cwd,accountRef}};
+        const projects = (Array.isArray(ctx.projects) ? ctx.projects : [])
+          .filter(p => !p?.deviceId || p.deviceId === chosen.id);
+        return {...s,job:s.job?.terminal?s.job:null,defaults:{cwd,accountRef,projects}};
       }
       async function send(input) {
         if (input.action === 'state') return read();
@@ -1368,6 +1440,7 @@
               remember({queueId:id});
               const status = await queue({action:'enqueue',id,project:project.id,preferred:winner?.id,
                 candidates,task:{...input,baseline}});
+              if (!status.missing && !status.terminal) clearStartedDraft(input.prompt);
               return queueView(status);
             }
           }
@@ -1379,7 +1452,10 @@
           remember({id:target,name:server,intentId:requestId,at:Date.now()});
           hint('Starting on '+server);
           const response = await request(target,{...input,cwd,requestId,...(baseline ? {baseline} : {})});
-          if (response.job) remember({id:target,name:server,jobId:response.job.jobId});
+          if (response.job) {
+            remember({id:target,name:server,jobId:response.job.jobId});
+            clearStartedDraft(input.prompt);
+          }
           return response;
         } finally {
           pending = false;
@@ -1396,24 +1472,44 @@
         home = null;
         target = null;
         draft.pin = pin();
-        draft.edited = false;
         draft.account = fields.accountRef.value;
-        draft.cwd = fields.cwd.value;
-        draft.deviceId = pin();
+
         handle.refresh();
       };
+      if (draft.prompt === undefined) fields.prompt.value = ctx.prompt || '';
+      function clearStartedDraft(prompt) {
+        if (draft.prompt?.trim() !== prompt) return;
+        drafts.delete(key);
+        try { localStorage.removeItem(draftKey); } catch {}
+        if (current(n) && fields.prompt.value.trim() === prompt) {
+          fields.prompt.value = '';
+          if (saveStatus) saveStatus.textContent = '';
+        }
+      }
+      function saveDraft() {
+        Object.assign(draft, {deviceId:home || draft.deviceId, pin:pin(), prompt:fields.prompt.value,
+          visual:fields.visual.checked, review:fields.review.checked, role:fields.role.value, previewUrl:fields.previewUrl.value});
+        drafts.set(key,draft);
+        try {
+          localStorage.setItem(draftKey,JSON.stringify(draft));
+          if (saveStatus) saveStatus.textContent = 'Draft saved';
+        } catch {
+          if (saveStatus) saveStatus.textContent = 'Saved in this tab only';
+        }
+      }
       hosts.addEventListener('change',changed);
+      form().addEventListener('input',saveDraft);
+      form().addEventListener('change',saveDraft);
       active = {dispose(){
         hosts.removeEventListener('change',changed);
-        drafts.set(key,{deviceId:home,pin:pin(),prompt:fields.prompt.value,cwd:fields.cwd.value,account:fields.accountRef.value,
-          visual:fields.visual.checked,review:fields.review.checked,role:fields.role.value,previewUrl:fields.previewUrl.value});
+        form().removeEventListener('input',saveDraft);
+        form().removeEventListener('change',saveDraft);
         details.insertBefore(label,controls);
         handle.dispose();
       }};
-      if (draft.prompt === undefined) fields.prompt.value = ctx.prompt || '';
     }
     details.addEventListener('toggle',open);
   }
 
-  return { mount, bind, rankServers, eligible, matchServers };
+  return { mount, bind, chooseWorkspace, rankServers, eligible, matchServers };
 });

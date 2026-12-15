@@ -9951,6 +9951,7 @@
   // put away, 'shown' when only the newly selected session's own draft appeared, and false when nothing visible
   // changed, so a send that raced a session change can stop instead of delivering text to the wrong session.
   function syncComposerDraftBinding() {
+    S.syncOrchestrationThread?.();
     const inp = S.$('composer-input');
     if (!inp) return false;
     const key = currentComposerDraftKey();
