@@ -264,14 +264,14 @@ module.exports = {
       })()`);
       assert.deepStrictEqual(narrowNo3pCheck, { labelClipped: false, rowOverflow: false }, '#132 240px narrow header without 3P pill must not clip label');
 
-      // 3. Click #ide-acct-sort-btn: per-provider headroom order applied; expired reset = 0% used (100% headroom),
+      // 3. Click #ide-acct-sort-btn: per-provider headroom order applied; a passed reset needs a new reading,
       //    3P bars ignored, ties keep manual order, unprobed before exhausted 100%.
       const expectedHeadroomOrder = [
-        AGY_EXPIRED,   // 0% used (reset expired) -> 100% headroom
         AGY_TIE_A,     // 35%/20% -> 65% headroom (tie-1)
         AGY_TIE_B,     // 35%/20% -> 65% headroom (tie-2, preserves manual order)
         AGY_ACTIVE,    // 82%/34% -> 18% headroom (98% 3P ignored)
         AGY_UNPROBED,  // known:false -> bucket 1
+        AGY_EXPIRED,   // also unknown, after unprobed in manual order
         AGY_EXHAUSTED, // 100%/40% -> 0% headroom -> bucket 2
         CLAUDE_STANDBY,// 12%/10% -> 88% headroom
         CLAUDE_ACTIVE, // 70%/20% -> 30% headroom
@@ -373,10 +373,10 @@ module.exports = {
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 120 }, sessionId);
       const expectedResortOrder = [
         AGY_ACTIVE,    // 5%/5% -> 95% headroom
-        AGY_EXPIRED,   // 0% (expired)/10% -> 90% headroom
         AGY_TIE_A,     // 35%/20% -> 65% headroom
         AGY_TIE_B,     // 75%/20% -> 25% headroom
         AGY_UNPROBED,  // known:false -> bucket 1
+        AGY_EXPIRED,   // also unknown, after unprobed in manual order
         AGY_EXHAUSTED, // 100%/40% -> bucket 2
         CLAUDE_STANDBY,
         CLAUDE_ACTIVE,
