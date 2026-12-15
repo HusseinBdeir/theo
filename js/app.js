@@ -234,6 +234,7 @@
     agyComposerMode: 'orchestrator',
     hideThirdPartyQuota: false,
     accountSortByHeadroom: false,
+    foldedAccountProviders: [],
     hideClaudeDesktop: false,
     smartFoldGroups: false,
     smartFoldGroupsUpdatedAt: 0,
@@ -834,6 +835,7 @@
       if (pk === 'mruEditorTabIds' && !Array.isArray(pv)) continue;
       if (pk === 'newDraftTabProv' && pv !== '' && !S.SESSION_PROVIDERS.includes(pv)) continue;
       if (pk === 'newDraftTabClosed' && typeof pv !== 'boolean') continue;
+      if (pk === 'foldedAccountProviders' && !Array.isArray(pv)) continue;
       if (pk === 'accountSortByHeadroom' && typeof pv !== 'boolean') continue;
       if (pk === 'installCardDismissed' && typeof pv !== 'boolean') continue;
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;

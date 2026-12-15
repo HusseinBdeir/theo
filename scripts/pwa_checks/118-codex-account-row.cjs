@@ -199,12 +199,9 @@ module.exports = {
           aProv: a ? a.getAttribute('data-account-prov') : '',
           aPlan: a?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
           aLabel: a?.querySelector('[data-side-acct-toggle]')?.getAttribute('aria-label') || '',
-          aMicroCodex: a ? a.querySelectorAll('.ide-acct-mfill.codex').length : -1,
-          aMicroOther: a ? a.querySelectorAll('.ide-acct-mfill.agy, .ide-acct-mfill.claude').length : -1,
-          aMicroBg: a?.querySelector('.ide-acct-mfill.codex') ? getComputedStyle(a.querySelector('.ide-acct-mfill.codex')).backgroundColor : '',
-          agyMicroBg: agy?.querySelector('.ide-acct-mfill') ? getComputedStyle(agy.querySelector('.ide-acct-mfill')).backgroundColor : '',
-          aGlyphMark: Boolean(a?.querySelector('.prov-glyph svg rect')),
-          aGlyphSameAsAgy: (a?.querySelector('.prov-glyph')?.innerHTML || 'a') === (agy?.querySelector('.prov-glyph')?.innerHTML || 'b'),
+          windows: Array.from(a.querySelectorAll('.acct-window'), w => w.textContent.trim()),
+          aGlyphMark: Boolean(document.querySelector('#ide-sidebar-accounts [data-acct-group="codex"] .prov-glyph svg rect')),
+          aGlyphSameAsAgy: document.querySelector('[data-acct-group="codex"] .prov-glyph').innerHTML === document.querySelector('[data-acct-group="antigravity"] .prov-glyph').innerHTML,
           bPlan: b?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
           bUseProv: b?.querySelector('[data-account-switch]')?.getAttribute('data-account-prov') || '',
           a2Plan: q(${JSON.stringify(CODEX_A2)})?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
@@ -229,11 +226,10 @@ module.exports = {
         `#118 a second workspace on the same email is its own row, keyed by its own id: ${JSON.stringify(side118)}`
       );
       assert.deepStrictEqual(
-        [side118.aMicroCodex, side118.aMicroOther, side118.aGlyphMark, side118.aGlyphSameAsAgy],
-        [1, 0, true, false],
-        `#118 a Codex row's summary meter wears the Codex tone and its own mark: ${JSON.stringify(side118)}`
+        [side118.windows, side118.aGlyphMark, side118.aGlyphSameAsAgy],
+        [['5h 41%', '7d 12%'], true, false],
+        `#118 the Codex group has its own mark and the row shows both windows: ${JSON.stringify(side118)}`
       );
-      assert.ok(side118.aMicroBg && side118.agyMicroBg && side118.aMicroBg !== side118.agyMicroBg, `#118 the Codex tone is not Antigravity's: ${side118.aMicroBg} vs ${side118.agyMicroBg}`);
       assert.ok(side118.menuProvs.every(([id, prov]) => prov === id.split(':')[0]), `#118 every row's menu button names its own provider: ${JSON.stringify(side118.menuProvs)}`);
       assert.deepStrictEqual(
         [side118.standbyExists, side118.standbyHidden],

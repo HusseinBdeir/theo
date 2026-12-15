@@ -193,7 +193,7 @@ module.exports = {
         themeUserSet: true,
         desktopWorkbenchBootV92: true,
         hideThirdPartyQuota: true,
-        sideAcctExpanded: { [AGY_3]: true },
+
         accountOrder: [AGY_1, AGY_2, AGY_3, CODEX_1, CLAUDE_1, CLAUDE_2],
         openEditorTabs: ['s126-1'],
         selectedThreadId: 's126-1',
@@ -266,20 +266,13 @@ module.exports = {
       // 1. Desktop 1440x900: expanded account omits .ide-acct-sub / .ide-acct-email and keeps email in hover tooltip.
       await boot(1440, 900, false, {});
       await moveMouse(900, 500);
-      let restLayout = await measureSidebarLayout();
+      const restLayout = await measureSidebarLayout();
       assert.strictEqual(restLayout.emailDomCount, 0, '#126 desktop sidebar must render zero .ide-acct-sub / .ide-acct-email rows');
       assert.strictEqual(restLayout.inlineArrowCount, 0, '#126 desktop sidebar must render zero inline hover-arrow/pencil buttons');
-      const expandedRest = restLayout.cards.find((c) => c.id === AGY_3);
-      assert.ok(expandedRest && expandedRest.qstack && expandedRest.row, '#126 AGY_3 must be expanded with quota stack');
-      assert.ok(
-        expandedRest.qstack.top - expandedRest.row.bottom <= 2,
-        `#126 quota stack must sit directly beneath the 26px account row without wasted vertical gap (row bottom=${expandedRest.row.bottom}, qstack top=${expandedRest.qstack.top})`
-      );
+      assert.ok(restLayout.cards.every(c => !c.qstack), '#126 details stay closed on load');
 
-      await evalJs(`document.querySelector('#ide-sidebar-accounts .is-expanded [data-side-acct-toggle]').click()`);
-      restLayout = await measureSidebarLayout();
       // 2. Hovering collapsed rows and identities:
-      //    0.0px vertical or horizontal layout shift on every card, quota bar, and SESSIONS below, while email shows in hover micro-tip!
+      //    0.0px vertical or horizontal layout shift on every card, quota bar, and SESSIONS below, while email shows in hover preview!
       const targetsToHover = [AGY_1, AGY_2, AGY_3];
       for (const targetId of targetsToHover) {
         await moveMouse(900, 500);
@@ -311,11 +304,7 @@ module.exports = {
               plan: hc.plan,
               role: hc.role,
               micro: hc.micro,
-              worst: hc.worst,
-              useBtn: hc.useBtn,
-              menuRect: hc.menuRect,
-              qstack: hc.qstack,
-              firstQrow: hc.firstQrow
+              worst: hc.worst
             },
             {
               card: rc.card,
@@ -323,27 +312,24 @@ module.exports = {
               plan: rc.plan,
               role: rc.role,
               micro: rc.micro,
-              worst: rc.worst,
-              useBtn: rc.useBtn,
-              menuRect: rc.menuRect,
-              qstack: rc.qstack,
-              firstQrow: rc.firstQrow
+              worst: rc.worst
             },
             `#126 hovering ${targetId} must cause 0px shift on card ${rc.id}`
           );
           if (rc.id === targetId) {
-            assert.deepStrictEqual(rc.menuRect, hc.menuRect, '#126 management actions stay in detail view');
+            assert.ok(hc.menuRect?.width && hc.qstack?.left >= hc.row.right && hc.firstQrow?.height,
+              '#126 floating panel beside the row exposes actions and quota details');
           }
         }
       }
 
-      // Verify hovering username pill on AGY_3 displays full email in #ide-micro-tip, and capture desktop preview screenshot.
+      // Verify hovering username pill on AGY_3 displays full email in .acct-preview, and capture desktop preview screenshot.
       const tipInfo = await evalJs(`(() => {
-        const tip = document.getElementById('ide-micro-tip');
-        return { hidden: Boolean(tip?.hidden), text: tip?.textContent || '' };
+        const tip = document.querySelector('#ide-sidebar-accounts .acct-preview:popover-open');
+        return { hidden: !tip, text: tip?.textContent || '' };
       })()`);
-      assert.strictEqual(tipInfo.hidden, false, '#126 hovering username pill must show #ide-micro-tip');
-      assert.ok(tipInfo.text.includes('acct126-c@example.com'), `#126 username hover micro-tip must reveal email: ${tipInfo.text}`);
+      assert.strictEqual(tipInfo.hidden, false, '#126 hovering username pill must show .acct-preview');
+      assert.ok(tipInfo.text.includes('acct126-c@example.com'), `#126 username hover preview must reveal email: ${tipInfo.text}`);
       await shot('compact-accounts-desktop-hover.png');
       await moveMouse(900, 500);
 

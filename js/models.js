@@ -4668,7 +4668,11 @@
         peerParts.some((p) => p.nickname && p.nickname.toLowerCase() === parts.nickname.toLowerCase())
     );
     const distinctEmail = sameShortDiffDomain ? parts.email : parts.shortEmail || parts.idBase;
-    const scopeTag = parts.workspaceName || (parts.opaqueSuffix ? `#${parts.opaqueSuffix.slice(0, 8)}` : '');
+    // Only use the opaque workspace id when two logins would otherwise look identical.
+    const showSuffix = parts.opaqueSuffix && !parts.workspaceName && (!distinctEmail || peerParts.some(p =>
+      !p.workspaceName && p.email.toLowerCase() === parts.email.toLowerCase() && p.nickname === parts.nickname
+    ));
+    const scopeTag = parts.workspaceName || (showSuffix ? `#${parts.opaqueSuffix.slice(0, 8)}` : '');
     let identityShort = '';
     if (parts.nickname) {
       if (sameNickCollision && (scopeTag || distinctEmail)) {
@@ -4690,7 +4694,7 @@
     if (parts.email) detailBits.push(parts.email);
     else if (parts.idBase) detailBits.push(parts.idBase);
     if (parts.workspaceName) detailBits.push(parts.workspaceName);
-    if (parts.opaqueSuffix) detailBits.push(`#${parts.opaqueSuffix}`);
+    if (showSuffix) detailBits.push(`#${parts.opaqueSuffix}`);
     const identityFull = detailBits.join(' · ') || identityShort || providerLabel(cleanProv);
 
     const plan = String(

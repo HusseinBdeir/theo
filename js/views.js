@@ -3418,7 +3418,9 @@
         }
         const sameProvEntries = ordered.filter((x) => x.provKey === provKey);
         const sameCnt = sameProvEntries.length;
-        return renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
+        const header = ordered[index - 1]?.provKey !== provKey ? accountGroupHeader(provKey, sameCnt) : '';
+        if (S.prefs.foldedAccountProviders.includes(provKey)) return header;
+        return header + renderQuotaCardHtml(acct, provKey, sameCnt || 1, {
           index,
           phone,
           totalCards: ordered.length,
@@ -3758,6 +3760,32 @@
     return hasBindings ? cards.map(a => ({ ...a, runningCount: counts.get(a.id) || 0 })) : cards;
   }
 
+  function accountGroupHeader(provider, count) {
+    const open = !S.prefs.foldedAccountProviders.includes(provider);
+    return `<button type="button" class="acct-group" data-acct-group="${S.esc(provider)}" aria-expanded="${open}">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span>${S.esc(S.providerLabel(provider))}
+      <span class="tabular">${count}</span><span>${open ? 'Used' : ''}</span>
+    </button>`;
+  }
+
+  function quotaWindowSummary(pool) {
+    if (!pool?.eligible || pool.stale) return '';
+    // A primary Codex window can be weekly. Never infer the duration from its position.
+    const windows = [];
+    for (const { raw, label, known, stale, pct } of pool.bars) {
+      const hint = [raw.key, raw.bucketId, raw.window, label].join(' ');
+      const name = /\b(?:5\s*h(?:r|rs|ours?)?|five[_ -]hours?)\b/i.test(hint) || raw.windowMinutes === 300 ? '5h'
+        : /\b(?:weekly|7\s*d(?:ays?)?|seven[_ -]days?)\b/i.test(hint) || raw.windowMinutes === 10080 ? '7d' : '';
+      if (name && known && !stale && Number.isFinite(pct)) windows.push({name, pct});
+    }
+    if (!windows.length || windows.length !== pool.bars.filter(b => b.known && !b.stale).length ||
+        new Set(windows.map(w => w.name)).size !== windows.length) return '';
+    return windows.sort((a, b) => a.name.localeCompare(b.name)).map(({name, pct}) =>
+      `<span class="acct-window"><span>${name}</span> <b class="ide-acct-worst${pct >= 90 ? ' crit' : pct >= 78 ? ' warn' : ''}">${pct}%</b></span>`
+    ).join('');
+  }
+
   // Every account card in the owner's order: Antigravity, Claude Code and, from a PC that sends providers.codex
   // (Codex plan Phase 3), Codex. A PC on an older build sends none, so no Codex card is drawn at all.
   function getOrderedPulseQuotaCards(opts = {}) {
@@ -3860,7 +3888,9 @@
       (totalSignedIn > 0 || combined.some((e) => S.hasConfiguredAccountIdentity?.(e.acct, e.provKey))) &&
       Object.values(sameProvCounts).some((n) => n > 1);
     const sortByHeadroom = opts?.ignoreSortMode ? false : Boolean(S.prefs?.accountSortByHeadroom);
-    let ordered = manualOrdered;
+    // Keep one section per provider, preserving first appearance and manual order within it.
+    const providers = [...new Set(manualOrdered.map(entry => entry.provKey))];
+    let ordered = providers.flatMap(provider => manualOrdered.filter(entry => entry.provKey === provider));
     if (!sortByHeadroom) {
       clearFrozenAccountOrder();
     } else if (totalSignedIn > 0) {
@@ -4229,6 +4259,8 @@
           .map((p, i) => {
             if (phone && allStale && i > 0) return '';
             if (phone && allStale) return '<span class="quota-pool-mini is-stale">Stale</span>';
+            const summary = phone && quotaWindowSummary(p);
+            if (summary) return `<span class="quota-pool-mini" data-pool-summary="${S.esc(p.key)}">${info.pools.length > 1 && p.key !== 'core' ? S.esc(p.shortLabel) : ''}${summary}</span>`;
             if (phone && !p.stale && Number.isFinite(p.usedPct)) {
               return `<span class="quota-pool-mini${p.exhausted ? ' is-crit' : ''}" data-pool-summary="${S.esc(p.key)}">${S.esc(p.shortLabel)} ${p.usedPct}% used</span>`;
             }
@@ -4265,7 +4297,7 @@
               <div class="quota-title-stack">
                 <div class="quota-title-line"><span class="quota-title-name">${S.esc(phone ? nickText || label : label)}</span>${phone ? '' : headerNickHtml}</div>
                 ${headBadgesHtml}
-                ${phone ? `<span class="phone-plan">${S.esc(label)}${isCollapsed ? ' · ' + S.esc(shortPlan) : ''}</span>` : ''}
+                ${phone ? `<span class="phone-plan">${S.esc(isCollapsed ? shortPlan : label)}</span>` : ''}
                 ${collapsedPoolsSummaryHtml}
               </div>
             </div>
@@ -7337,6 +7369,8 @@
     getBgTaskSilence,
     getLongestBgSilence,
     getOrderedPulseQuotaCards,
+    accountGroupHeader,
+    quotaWindowSummary,
     getSessionBackgroundTasks,
     refreshSilentTaskAges,
     silentAgeHtml,
