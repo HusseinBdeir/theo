@@ -1,5 +1,7 @@
 ﻿.orchestration-controls { display: grid; gap: .75rem; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .orchestration-controls[hidden], .orchestration-controls [hidden] { display: none !important; }
+.orchestration-controls__panel:empty,
+.orchestration-controls__actions:has(> [hidden]) { display: none; }
 .orchestration-controls__form { display: grid; gap: .75rem; min-width: 0; }
 .orchestration-controls__form h2, .orchestration-controls__message:empty { margin: 0; }
 .orchestration-controls__form label { display: block; min-width: 0; }

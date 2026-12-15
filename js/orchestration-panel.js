@@ -12,26 +12,34 @@
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const mounts = new WeakMap();
 
-  // Display order of status groups. Labels describe the group, while every task
-  // and the job keep showing the exact status text the host reported.
+  // Display order of status groups. Finishing a task alone is not a review verdict.
   const TONES = [
     ['done', 'finished'],
     ['active', 'running'],
     ['waiting', 'waiting'],
     ['paused', 'paused'],
-    ['blocked', 'blocked'],
+    ['blocked', 'requiring attention'],
     ['failed', 'failed'],
     ['stopped', 'stopped'],
     ['unknown', 'unrecognized'],
   ];
+  // Host code -> count group, display label, optional review tone.
+  const TASK_STATES = new Map([
+    ['correct', ['blocked', 'Changes needed']],
+    ['passed', ['done', 'Passed']],
+    ['completed', ['done', 'Task finished', 'finished']],
+    ['ready', ['waiting', 'Waiting']],
+    ['launching', ['active', 'Starting']],
+    ['retryable', ['blocked', 'Needs attention']],
+  ]);
   // Only unambiguous words are grouped. Anything else stays "unrecognized" rather
   // than being guessed into a group.
   const VOCABULARY = {
-    done: ['done', 'complete', 'completed', 'succeeded', 'success', 'successful', 'finished', 'passed'],
-    active: ['running', 'working', 'active', 'started', 'in progress', 'building', 'reviewing', 'executing', 'processing'],
+    done: ['done', 'complete', 'completed', 'succeeded', 'success', 'successful', 'finished', 'passed', 'checks passed'],
+    active: ['running', 'working', 'active', 'started', 'in progress', 'building', 'reviewing', 'executing', 'processing', 'lead working', 'checking'],
     waiting: ['queued', 'pending', 'waiting', 'scheduled', 'not started'],
     paused: ['paused', 'on hold', 'suspended'],
-    blocked: ['blocked', 'needs input', 'needs attention', 'awaiting input', 'awaiting approval', 'rate limited', 'stalled', 'stuck'],
+    blocked: ['blocked', 'needs input', 'needs attention', 'awaiting input', 'awaiting approval', 'rate limited', 'stalled', 'stuck', 'correction required'],
     failed: ['failed', 'failure', 'error', 'errored', 'crashed', 'timed out', 'timeout'],
     stopped: ['stopped', 'cancelled', 'canceled', 'aborted', 'skipped', 'killed', 'interrupted'],
   };
@@ -58,6 +66,7 @@
 
   function toneOf(status) {
     const normalized = status.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (TASK_STATES.has(normalized)) return TASK_STATES.get(normalized)[0];
     if (TONE_BY_WORD.has(normalized)) return TONE_BY_WORD.get(normalized);
     // "failed: tests" or "blocked (needs review)" lead with a known word.
     const lead = normalized.split(/[\s:;,.()[\]]/, 1)[0];
@@ -73,18 +82,42 @@
     return tone;
   }
 
-  function renderTask(task, tone) {
-    const id = escapeHtml(task.taskId);
-    const role = escapeHtml(task.role);
-    const summary = nonempty(task.summary)
+  function taskLabel(task) {
+    return escapeHtml(TASK_STATES.get(task.status.trim().toLowerCase())?.[1] ?? task.status);
+  }
+
+  function reviewLabel(task) {
+    const role = task.role.trim().toLowerCase();
+    if (role === 'visual') return 'Visual · Static screenshots only';
+    return role === 'review' ? 'Review' : '';
+  }
+
+  function renderSummary(task) {
+    return nonempty(task.summary)
       ? `<p class="orchestration-panel__summary">${escapeHtml(task.summary)}</p>`
       : '<p class="orchestration-panel__summary" data-empty>No summary reported yet.</p>';
+  }
+
+  function renderResult(task, label, tone) {
+    return `<li class="orchestration-panel__result" data-tone="${tone}">
+        <div class="orchestration-panel__task-head">
+          <strong>${label}</strong>
+          <span class="orchestration-panel__state">${taskLabel(task)}</span>
+          <span class="orchestration-panel__model">${escapeHtml(task.model)}</span>
+        </div>
+        ${nonempty(task.summary) ? renderSummary(task) : ''}
+      </li>`;
+  }
+
+  function renderTask(task, tone, summary) {
+    const id = escapeHtml(task.taskId);
+    const role = escapeHtml(task.role);
     return `<li class="orchestration-panel__task" data-tone="${tone}">
         <div class="orchestration-panel__task-main">
           <div class="orchestration-panel__task-head">
             <span class="orchestration-panel__dot" aria-hidden="true"></span>
             <strong class="orchestration-panel__role">${role}</strong>
-            <span class="orchestration-panel__state">${escapeHtml(task.status)}</span>
+            <span class="orchestration-panel__state">${taskLabel(task)}</span>
           </div>
           <p class="orchestration-panel__model"><span class="orchestration-panel__label">Model</span> ${escapeHtml(task.model)}</p>
           ${summary}
@@ -106,6 +139,7 @@
     const taskIds = new Set();
     const groups = new Map(TONES.map(([tone]) => [tone, []]));
     const items = [];
+    const results = [];
     for (const task of job.tasks) {
       if (!task || !validId(task.taskId) || taskIds.has(task.taskId) ||
           !nonempty(task.role) || !nonempty(task.model) || !nonempty(task.status) ||
@@ -115,7 +149,10 @@
       taskIds.add(task.taskId);
       const tone = toneOf(task.status);
       groups.get(tone).push(task);
-      items.push(renderTask(task, tone));
+      const review = reviewLabel(task);
+      const rowTone = review ? TASK_STATES.get(task.status.trim().toLowerCase())?.[2] ?? tone : tone;
+      if (review) results.push(renderResult(task, review, rowTone));
+      items.push(renderTask(task, rowTone, review ? '' : renderSummary(task)));
     }
 
     const total = items.length;
@@ -149,10 +186,19 @@
       <ul class="orchestration-panel__legend" aria-label="Task counts by state">${legend.join('')}</ul>`;
     }
 
-    const stuck = [...groups.get('failed'), ...groups.get('blocked')];
+    const stuck = [...groups.get('failed'), ...groups.get('blocked')].filter(task => !reviewLabel(task));
     const attention = stuck.length
-      ? `<p class="orchestration-panel__attention" data-tone="${groups.get('failed').length ? 'failed' : 'blocked'}"><strong>Needs attention:</strong> ${
-        stuck.map((task) => `${escapeHtml(task.role)} (${escapeHtml(task.status)})`).join(', ')}</p>`
+      ? `<p class="orchestration-panel__attention" data-tone="${toneOf(stuck[0].status)}"><strong>Needs attention:</strong> ${
+        stuck.map((task) => {
+          const label = taskLabel(task);
+          return escapeHtml(task.role) + (label === 'Needs attention' ? '' : ` (${label})`);
+        }).join(', ')}</p>`
+      : '';
+    const reviews = results.length
+      ? `<section class="orchestration-panel__reviews" aria-label="Review results">
+          <h3>Review results</h3>
+          <ul>${results.join('')}</ul>
+        </section>`
       : '';
 
     return `<section class="orchestration-panel" aria-label="Auto job" data-tone="${jobTone}">
@@ -169,6 +215,7 @@
       </div>
       ${overview}
       ${attention}
+      ${reviews}
       <details${expanded ? ' open' : ''}>
         <summary>Task details <span class="orchestration-panel__summary-count">${plural(total, 'task', 'tasks')}</span></summary>
         ${total ? `<ol class="orchestration-panel__tasks">${items.join('')}</ol>` : '<p class="orchestration-panel__empty">No tasks reported yet.</p>'}

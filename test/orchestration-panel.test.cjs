@@ -88,6 +88,59 @@ test('groups only unambiguous statuses and keeps the rest visibly unrecognized',
   assert.doesNotMatch(markup, /%|percent|style=/i);
 });
 
+test('V2 job states retain their wording and cannot create review results on their own', () => {
+  for (const [status, tone] of [
+    ['Lead working', 'active'], ['Checking', 'active'], ['Correction required', 'blocked'],
+    ['Checks passed', 'done'], ['Stopped (local only)', 'stopped'],
+  ]) {
+    const markup = renderPanel(jobWith([
+      task('a', 'completed', { role: 'build' }), task('b', 'ready', { role: 'design' }),
+      task('visual', 'reviewing', { role: 'review lead' }),
+    ], { status }));
+    assert.ok(markup.includes(`__job-status" data-tone="${tone}">${status}</strong>`));
+    assert.doesNotMatch(markup, /Review results|Static screenshots/);
+  }
+});
+
+test('review outcomes distinguish corrections, completion, and pending checks from a pass', () => {
+  for (const [status, label, tone, finished] of [
+    ['correct', 'Changes needed', 'blocked', 0],
+    ['completed', 'Task finished', 'finished', 1],
+    ['passed', 'Passed', 'done', 1],
+    ['ready', 'Waiting', 'waiting', 0],
+    ['launching', 'Starting', 'active', 0],
+    ['retryable', 'Needs attention', 'blocked', 0],
+    ['<pending?>', '&lt;pending?&gt;', 'unknown', 0],
+  ]) {
+    const markup = renderPanel(jobWith([task('r', status, { role: 'review', summary: '  ' })]));
+    const [overview, details] = markup.split('<details>');
+    assert.ok(text(overview).includes(`${finished} of 1 task finished`));
+    assert.ok(overview.includes(`__result" data-tone="${tone}"`));
+    assert.ok(text(overview).includes(`Review results Review ${label}`));
+    assert.ok(text(details).includes(`review ${label}`));
+    assert.doesNotMatch(markup, /__attention|__summary"|<pending|>correct</);
+    if (status !== 'passed') assert.doesNotMatch(markup, /passed|success/i);
+  }
+});
+
+test('reported findings appear once above task details with original inspect and steer targets', () => {
+  const markup = renderPanel({ ...jobWith([
+    task('b', 'completed', { role: 'build' }),
+    task('r', 'correct', { role: 'review', summary: 'Fix <input> & focus.' }),
+    task('v', 'passed', { role: 'visual', model: 'Model <img>', summary: 'Checked header.' }),
+  ], { status: 'Correction required' }), expanded: true });
+  const [overview, details] = markup.split('<details open>');
+  assert.match(text(overview), /2 of 3 tasks finished/);
+  assert.match(text(overview), /Review Changes needed Synthetic Model Fix &lt;input&gt; &amp; focus\./);
+  assert.match(text(overview), /Visual · Static screenshots only Passed Model &lt;img&gt; Checked header\./);
+  assert.doesNotMatch(markup, /<input|<img|__attention/);
+  assert.doesNotMatch(overview, /Summary b|data-task-id/);
+  assert.match(details, /Summary b/);
+  assert.doesNotMatch(details, /Fix |Checked header/);
+  assert.deepEqual(Array.from(details.matchAll(/data-action="(\w+)" data-task-id="(\w+)"/g), m => m.slice(1)),
+    ['b', 'r', 'v'].flatMap(id => [['inspect', id], ['steer', id]]));
+});
+
 test('shows blocked, failed, paused and ended states honestly', () => {
   const stuck = renderPanel(jobWith([
     task('a', 'blocked'), task('b', 'failed: lint', { role: 'Checker <b>' }), task('c', 'done'),

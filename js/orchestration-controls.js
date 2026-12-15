@@ -7,9 +7,10 @@
   function mount(element, callbacks) {
     if (!element || !callbacks || ['onCommand', 'onInspect', 'onSteer'].some(k => typeof callbacks[k] !== 'function') || !panel) throw new TypeError('Invalid controls dependencies');
     mounts.get(element)?.();
-    const doc = element.ownerDocument;
     element.innerHTML = `<section class="orchestration-controls" aria-label="Auto orchestration" hidden>
-      <form class="orchestration-controls__form">
+      <p class="orchestration-controls__message" role="status" aria-live="polite"></p>
+      <div class="orchestration-controls__panel"></div>
+      <form class="orchestration-controls__form" novalidate>
         <h2>Start an Auto job</h2>
         <label>Prompt<textarea name="prompt" required></textarea></label>
         <label>Absolute git workspace path<input name="cwd" required></label>
@@ -19,8 +20,6 @@
         <label>Preview URL (optional, loopback HTTP)<input name="previewUrl" type="url" placeholder="http://localhost:3000"></label>
         <button type="submit">Start Auto</button>
       </form>
-      <p class="orchestration-controls__message" role="status" aria-live="polite"></p>
-      <div class="orchestration-controls__panel"></div>
       <div class="orchestration-controls__actions"><button type="button" data-resume>Resume</button></div>
     </section>`;
     const root = element.firstElementChild, form = root.querySelector('form');
@@ -67,13 +66,14 @@
     function submit(event) {
       event.preventDefault();
       if (state.supported !== true || state.job && !state.job.terminal || pending || state.busy) return;
-      const f = form.elements, cwd = f.cwd.value.trim(), prompt = f.prompt.value.trim(), previewUrl = f.previewUrl.value.trim();
+      const f = form.elements, cwd = f.cwd.value.trim(), prompt = f.prompt.value.trim();
+      const visual = f.visual.checked, previewUrl = visual ? f.previewUrl.value.trim() : '';
       if (!prompt || !(/^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/.test(cwd))) { message.textContent = 'Enter a prompt and an absolute workspace path.'; return; }
       if (previewUrl) {
         try { const url = new URL(previewUrl); if (url.protocol !== 'http:' || url.username || url.password || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error(); }
         catch (_) { message.textContent = 'Preview URL must be a loopback HTTP URL.'; return; }
       }
-      run(() => callbacks.onCommand({ action: 'start', prompt, cwd, role: f.role.value, review: f.review.checked, visual: f.visual.checked, previewUrl }));
+      run(() => callbacks.onCommand({ action: 'start', prompt, cwd, role: f.role.value, review: f.review.checked, visual, previewUrl }));
     }
     function resumeJob() { if (state.supported === true && state.job && !state.job.terminal && state.job.paused) run(() => callbacks.onCommand({ action: 'resume', jobId: state.job.jobId })); }
     form.addEventListener('submit', submit); resume.addEventListener('click', resumeJob);

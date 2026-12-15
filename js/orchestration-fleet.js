@@ -104,6 +104,35 @@
     return list;
   }
 
+  function workspaceBasename(wsPath) {
+    const trimmed = String(wsPath || '').replace(/[\\/]+$/, '');
+    const parts = trimmed.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(wsPath || '');
+  }
+
+  function inspectPreviewUrl(rawValue) {
+    const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+    if (!trimmed) return { empty: true, valid: true, hostPath: '' };
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.protocol !== 'http:' ||
+        parsed.username ||
+        parsed.password ||
+        !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+      ) {
+        return { empty: false, valid: false, hostPath: '' };
+      }
+      return {
+        empty: false,
+        valid: true,
+        hostPath: `${parsed.host}${parsed.pathname || '/'}`,
+      };
+    } catch (_) {
+      return { empty: false, valid: false, hostPath: '' };
+    }
+  }
+
   function normalizeJob(rawJob) {
     if (rawJob === null || rawJob === undefined) return { valid: true, job: null };
     if (typeof rawJob !== 'object' || !validId(rawJob.jobId) || !nonempty(rawJob.status) || !Array.isArray(rawJob.tasks)) {
@@ -199,13 +228,18 @@
         </dl>
       </section>
       <aside class="theo-auto-fleet__disclosures" aria-label="Auto permissions and limits">
-        <h3 class="theo-auto-fleet__disclosures-title">Permissions and limits</h3>
-        <ul class="theo-auto-fleet__disclosures-list">
-          <li><strong>Folder permission:</strong> Auto reads and edits files inside the selected git workspace folder on that device.</li>
-          <li><strong>Filtered source excerpts:</strong> Independent review requires verified isolation. Terra receives static screenshots only.</li>
-          <li><strong>No automatic correction:</strong> Review and visual findings report back without automatic fix loops; steer manually in THEO to make changes.</li>
-          <li><strong>Stale account limits:</strong> Account active markers and quota limits can lag live usage and pause or stop a job when rate-limited.</li>
-        </ul>
+        <details class="theo-auto-fleet__disclosures-details">
+          <summary class="theo-auto-fleet__disclosures-summary">
+            <span class="theo-auto-fleet__disclosures-title">Permissions and limits</span>
+            <span class="theo-auto-fleet__disclosures-peek">Scoped git folder · isolated excerpts · manual steering</span>
+          </summary>
+          <ul class="theo-auto-fleet__disclosures-list">
+            <li><strong>Folder permission:</strong> Auto requests read and edit access to the selected Git workspace. Runtime confinement is not verified.</li>
+            <li><strong>Filtered source excerpts:</strong> Independent review requires verified isolation. Terra receives static screenshots only.</li>
+            <li><strong>No automatic correction:</strong> Use Steer to follow up on findings in chat.</li>
+            <li><strong>Stale account limits:</strong> Account active markers and quota limits can lag live usage and pause or stop a job when rate-limited.</li>
+          </ul>
+        </details>
       </aside>
     </div>`;
 
@@ -217,6 +251,7 @@
     const inspectThread = fleetRoot.querySelector('[data-fleet-inspect-thread]');
     const inspectSummary = fleetRoot.querySelector('[data-fleet-inspect-summary]');
     const closeInspectBtn = fleetRoot.querySelector('[data-fleet-close-inspect]');
+    const disclosuresDetails = fleetRoot.querySelector('.theo-auto-fleet__disclosures-details');
 
     let disposed = false;
     let hasLoadedSupported = false;
@@ -250,51 +285,166 @@
     const panelTarget = controlsHost.querySelector('.orchestration-controls__panel');
 
     form.noValidate = true;
-    form.innerHTML = `<h2>Start an Auto job</h2>
-      <label class="theo-auto-fleet__field">
-        <span class="theo-auto-fleet__label">Prompt</span>
-        <textarea name="prompt" required></textarea>
-      </label>
-      <div class="theo-auto-fleet__row">
-        <label class="theo-auto-fleet__field">
-          <span class="theo-auto-fleet__label">Git workspace</span>
-          <select name="cwd" required>
-            <option value="" selected>Select workspace</option>
-          </select>
-        </label>
-        <label class="theo-auto-fleet__field">
-          <span class="theo-auto-fleet__label">Codex account</span>
-          <select name="accountRef" required>
-            <option value="" selected>Select account</option>
-          </select>
-        </label>
+    form.innerHTML = `<div class="theo-auto-fleet__form-head">
+        <div class="theo-auto-fleet__form-titles">
+          <h2>Start an Auto job</h2>
+          <p class="theo-auto-fleet__form-sub">Choose who will work on your task.</p>
+        </div>
+        <span class="theo-auto-fleet__pill" data-fleet-setup-pill data-pill-tone="required">0/3 complete</span>
       </div>
-      <label class="theo-auto-fleet__field">
-        <span class="theo-auto-fleet__label">Model role</span>
-        <select name="role">
+
+      <fieldset class="theo-auto-fleet__group">
+        <legend class="theo-auto-fleet__legend">
+          <span class="theo-auto-fleet__legend-title">Model role</span>
+          <span class="theo-auto-fleet__group-hint" data-fleet-role-hint>Primary worker · Sol High</span>
+        </legend>
+        <div class="theo-auto-fleet__role-grid">
+          <label class="theo-auto-fleet__role-card" data-role-card="build" data-selected="true">
+            <span class="theo-auto-fleet__role-top">
+              <span class="theo-auto-fleet__role-title-wrap">
+                <input type="radio" name="roleCard" value="build" data-role-radio="build" checked>
+                <span class="theo-auto-fleet__role-name">Build Sol High</span>
+              </span>
+              <span class="theo-auto-fleet__role-tag">Code &amp; Tests</span>
+            </span>
+            <span class="theo-auto-fleet__role-pair" data-role-pair="build">Review pair: Astra (host locked)</span>
+          </label>
+          <label class="theo-auto-fleet__role-card" data-role-card="design" data-selected="false">
+            <span class="theo-auto-fleet__role-top">
+              <span class="theo-auto-fleet__role-title-wrap">
+                <input type="radio" name="roleCard" value="design" data-role-radio="design">
+                <span class="theo-auto-fleet__role-name">Design Astra High</span>
+              </span>
+              <span class="theo-auto-fleet__role-tag">UX &amp; Layout</span>
+            </span>
+            <span class="theo-auto-fleet__role-pair" data-role-pair="design">Review pair: Sol (host locked)</span>
+          </label>
+        </div>
+        <select name="role" hidden aria-label="Model role" tabindex="-1">
           <option value="build" selected>Build Sol High</option>
           <option value="design">Design Astra High</option>
         </select>
-      </label>
-      <label class="theo-auto-fleet__check">
-        <input type="checkbox" name="review" disabled>
-        <span class="theo-auto-fleet__review">Independent Codex review unavailable until this host verifies isolation.</span>
-      </label>
-      <label class="theo-auto-fleet__check">
-        <input type="checkbox" name="visual">
-        <span>Optional Terra static screenshots of index.html or local URL pathname (no scripts/server)</span>
-      </label>
-      <label class="theo-auto-fleet__field">
-        <span class="theo-auto-fleet__label">Local preview URL (optional loopback HTTP pathname; blank captures index.html)</span>
-        <input name="previewUrl" type="url" placeholder="http://localhost:3000">
-      </label>
-      <button type="submit">Start Auto</button>`;
+      </fieldset>
 
+      <div class="theo-auto-fleet__row">
+        <div class="theo-auto-fleet__field-card" data-fleet-cwd-card data-field-state="pending">
+          <label class="theo-auto-fleet__field">
+            <span class="theo-auto-fleet__label-row">
+              <span class="theo-auto-fleet__label">Git workspace</span>
+              <span class="theo-auto-fleet__pill" data-fleet-cwd-badge data-pill-tone="required">Required</span>
+            </span>
+            <select name="cwd" required>
+              <option value="" selected>Select workspace</option>
+            </select>
+          </label>
+          <p class="theo-auto-fleet__meta" data-fleet-cwd-meta>Grants read and edit access to this folder.</p>
+        </div>
+
+        <div class="theo-auto-fleet__field-card" data-fleet-account-card data-field-state="pending">
+          <label class="theo-auto-fleet__field">
+            <span class="theo-auto-fleet__label-row">
+              <span class="theo-auto-fleet__label">Codex account</span>
+              <span class="theo-auto-fleet__pill" data-fleet-account-badge data-pill-tone="required">Required</span>
+            </span>
+            <select name="accountRef" required>
+              <option value="" selected>Select account</option>
+            </select>
+          </label>
+          <p class="theo-auto-fleet__meta" data-fleet-account-meta>Select an account for this job.</p>
+        </div>
+      </div>
+
+      <label class="theo-auto-fleet__field">
+        <span class="theo-auto-fleet__label-row">
+          <span class="theo-auto-fleet__label">Task prompt</span>
+          <span class="theo-auto-fleet__pill" data-fleet-prompt-badge data-pill-tone="required">Required</span>
+        </span>
+        <textarea name="prompt" placeholder="What should THEO change and how should it be tested?" required></textarea>
+      </label>
+
+      <fieldset class="theo-auto-fleet__group">
+        <legend class="theo-auto-fleet__legend">
+          <span class="theo-auto-fleet__legend-title">Optional checks</span>
+          <span class="theo-auto-fleet__group-hint">Report only</span>
+        </legend>
+
+        <div class="theo-auto-fleet__checks-stack">
+          <div class="theo-auto-fleet__option-card" data-fleet-review-card data-lock-state="locked">
+            <label class="theo-auto-fleet__check">
+              <input type="checkbox" name="review" disabled>
+              <span class="theo-auto-fleet__check-body">
+                <span class="theo-auto-fleet__check-top">
+                  <span class="theo-auto-fleet__check-title">Codex review</span>
+                  <span class="theo-auto-fleet__pill" data-fleet-review-badge data-pill-tone="locked">Unavailable</span>
+                </span>
+                <span class="theo-auto-fleet__review">Independent Codex review unavailable until this host verifies isolation.</span>
+                <span class="theo-auto-fleet__check-note" data-fleet-review-note></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="theo-auto-fleet__option-card" data-fleet-visual-card data-lock-state="available">
+            <label class="theo-auto-fleet__check">
+              <input type="checkbox" name="visual">
+              <span class="theo-auto-fleet__check-body">
+                <span class="theo-auto-fleet__check-top">
+                  <span class="theo-auto-fleet__check-title">Terra visual capture</span>
+                  <span class="theo-auto-fleet__pill" data-fleet-visual-badge data-pill-tone="available">Optional</span>
+                </span>
+                <span class="theo-auto-fleet__visual-copy">Optional Terra static screenshots of index.html or local URL pathname (no scripts/server)</span>
+              </span>
+            </label>
+            <div class="theo-auto-fleet__contextual" data-fleet-preview-wrap hidden>
+              <label class="theo-auto-fleet__field">
+                <span class="theo-auto-fleet__label-row">
+                  <span class="theo-auto-fleet__label">Local preview URL</span>
+                  <span class="theo-auto-fleet__pill" data-fleet-preview-badge data-pill-tone="neutral">Default · index.html</span>
+                </span>
+                <input name="previewUrl" type="url" placeholder="http://localhost:3000/index.html">
+              </label>
+              <p class="theo-auto-fleet__meta" data-fleet-preview-hint data-hint-tone="neutral">Leave blank to capture workspace index.html. Loopback HTTP only (http://localhost, 127.0.0.1, or [::1]).</p>
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="theo-auto-fleet__submit-bar">
+        <p class="theo-auto-fleet__readiness" data-fleet-readiness data-ready-state="pending">Required before start: workspace, Codex account, prompt.</p>
+        <button type="submit">Start Auto</button>
+      </div>`;
+
+    const promptTextarea = form.querySelector('textarea[name="prompt"]');
     const cwdSelect = form.querySelector('select[name="cwd"]');
     const accountSelect = form.querySelector('select[name="accountRef"]');
     const roleSelect = form.querySelector('select[name="role"]');
+    const roleBuildCard = form.querySelector('[data-role-card="build"]');
+    const roleDesignCard = form.querySelector('[data-role-card="design"]');
+    const roleBuildRadio = form.querySelector('input[data-role-radio="build"]');
+    const roleDesignRadio = form.querySelector('input[data-role-radio="design"]');
+    const roleBuildPair = form.querySelector('[data-role-pair="build"]');
+    const roleDesignPair = form.querySelector('[data-role-pair="design"]');
+    const roleHintEl = form.querySelector('[data-fleet-role-hint]');
+    const setupPillEl = form.querySelector('[data-fleet-setup-pill]');
+    const cwdCardEl = form.querySelector('[data-fleet-cwd-card]');
+    const cwdBadgeEl = form.querySelector('[data-fleet-cwd-badge]');
+    const cwdMetaEl = form.querySelector('[data-fleet-cwd-meta]');
+    const accountCardEl = form.querySelector('[data-fleet-account-card]');
+    const accountBadgeEl = form.querySelector('[data-fleet-account-badge]');
+    const accountMetaEl = form.querySelector('[data-fleet-account-meta]');
+    const promptBadgeEl = form.querySelector('[data-fleet-prompt-badge]');
     const reviewCheckbox = form.querySelector('input[name="review"]');
+    const reviewCardEl = form.querySelector('[data-fleet-review-card]');
+    const reviewBadgeEl = form.querySelector('[data-fleet-review-badge]');
+    const reviewCopyEl = form.querySelector('.theo-auto-fleet__review');
+    const reviewNoteEl = form.querySelector('[data-fleet-review-note]');
     const visualCheckbox = form.querySelector('input[name="visual"]');
+    const visualCardEl = form.querySelector('[data-fleet-visual-card]');
+    const visualBadgeEl = form.querySelector('[data-fleet-visual-badge]');
+    const previewWrapEl = form.querySelector('[data-fleet-preview-wrap]');
+    const previewInput = form.querySelector('input[name="previewUrl"]');
+    const previewBadgeEl = form.querySelector('[data-fleet-preview-badge]');
+    const previewHintEl = form.querySelector('[data-fleet-preview-hint]');
+    const readinessEl = form.querySelector('[data-fleet-readiness]');
 
     roleSelect.value = 'build';
     reviewCheckbox.checked = false;
@@ -306,6 +456,9 @@
       }
       if (form.elements.accountRef !== accountSelect) {
         try { form.elements.accountRef = accountSelect; } catch (_) {}
+      }
+      if (form.elements.role !== roleSelect) {
+        try { form.elements.role = roleSelect; } catch (_) {}
       }
     }
 
@@ -459,7 +612,12 @@
       const nextKey = `${placeholder}\u0000${nextWorkspaces.join('\u0001')}`;
       if (workspacesRenderKey !== nextKey) {
         workspacesRenderKey = nextKey;
-        setOptions(cwdSelect, placeholder, nextWorkspaces.map(ws => [ws, ws]), retained);
+        setOptions(
+          cwdSelect,
+          placeholder,
+          nextWorkspaces.map((ws) => [ws, `${workspaceBasename(ws)} · ${ws}`]),
+          retained
+        );
       }
       if (cwdSelect.value !== retained) {
         cwdSelect.value = retained;
@@ -480,6 +638,176 @@
       }
       if (accountSelect.value !== retained) {
         accountSelect.value = retained;
+      }
+    }
+
+    function syncFormUi() {
+      const activeRole = roleSelect.value === 'design' ? 'design' : 'build';
+      if (roleSelect.value !== activeRole) {
+        roleSelect.value = activeRole;
+      }
+      roleBuildRadio.checked = activeRole === 'build';
+      roleDesignRadio.checked = activeRole === 'design';
+      roleBuildCard.dataset.selected = activeRole === 'build' ? 'true' : 'false';
+      roleDesignCard.dataset.selected = activeRole === 'design' ? 'true' : 'false';
+
+      const roleLabel = activeRole === 'design' ? 'Design Astra High' : 'Build Sol High';
+      const reviewerModel = activeRole === 'design' ? 'Sol' : 'Astra';
+      roleBuildPair.hidden = roleDesignPair.hidden = !reviewAvailable;
+      const pairStateSuffix = reviewAvailable ? 'available' : 'host locked';
+      roleHintEl.textContent = activeRole === 'design' ? 'Primary worker · Astra High' : 'Primary worker · Sol High';
+      roleBuildPair.textContent = `Review pair: Astra (${pairStateSuffix})`;
+      roleDesignPair.textContent = `Review pair: Sol (${pairStateSuffix})`;
+
+      const rawCwd = typeof cwdSelect.value === 'string' ? cwdSelect.value : '';
+      const selectedCwd = rawCwd && workspaceSet.has(rawCwd) ? rawCwd : '';
+      if (hasLoadedSupported && workspaces.length === 0) {
+        cwdBadgeEl.textContent = 'Locked · 0 folders';
+        cwdBadgeEl.dataset.pillTone = 'locked';
+        cwdCardEl.dataset.fieldState = 'locked';
+        cwdMetaEl.textContent = 'Locked: host reported no verified local git workspaces (root, UNC, and .. paths are excluded).';
+        cwdMetaEl.dataset.mono = 'false';
+      } else if (selectedCwd) {
+        cwdBadgeEl.textContent = 'Selected';
+        cwdBadgeEl.dataset.pillTone = 'ready';
+        cwdCardEl.dataset.fieldState = 'ready';
+        cwdMetaEl.textContent = selectedCwd;
+        cwdMetaEl.dataset.mono = 'true';
+      } else {
+        cwdBadgeEl.textContent = workspaces.length ? `Required · ${workspaces.length} ready` : 'Required';
+        cwdBadgeEl.dataset.pillTone = 'required';
+        cwdCardEl.dataset.fieldState = 'pending';
+        cwdMetaEl.textContent = 'Grants read and edit access to this folder.';
+        cwdMetaEl.dataset.mono = 'false';
+      }
+
+      const rawAcct = typeof accountSelect.value === 'string' ? accountSelect.value : '';
+      const selectedAcct = rawAcct && accountMap.has(rawAcct) ? accountMap.get(rawAcct) : null;
+      const hostActiveAcct = accounts.find((acct) => acct.active) || null;
+      if (hasLoadedSupported && accounts.length === 0) {
+        accountBadgeEl.textContent = 'Locked · 0 accounts';
+        accountBadgeEl.dataset.pillTone = 'locked';
+        accountCardEl.dataset.fieldState = 'locked';
+        accountMetaEl.textContent = 'Locked: no signed-in Codex accounts reported by this host device.';
+      } else if (selectedAcct) {
+        accountBadgeEl.textContent = selectedAcct.active ? 'Selected · Active' : 'Selected';
+        accountBadgeEl.dataset.pillTone = 'ready';
+        accountCardEl.dataset.fieldState = 'ready';
+        accountMetaEl.textContent = selectedAcct.active
+          ? `${selectedAcct.label} is marked active on host (live usage limits can lag).`
+          : `${selectedAcct.label} selected explicitly for this job (live usage limits can lag).`;
+      } else {
+        accountBadgeEl.textContent = accounts.length ? `Required · ${accounts.length} ready` : 'Required';
+        accountBadgeEl.dataset.pillTone = 'required';
+        accountCardEl.dataset.fieldState = 'pending';
+        accountMetaEl.textContent = hostActiveAcct
+          ? `Active on this computer · ${hostActiveAcct.label}`
+          : 'Select an account for this job.';
+      }
+
+      const hasPrompt = nonempty(promptTextarea.value);
+      promptBadgeEl.textContent = hasPrompt ? 'Ready' : 'Required';
+      promptBadgeEl.dataset.pillTone = hasPrompt ? 'ready' : 'required';
+
+      // Preserve a pending request if the capability disappears. The user can
+      // explicitly clear it, but a poll must never silently drop the check.
+      const reviewChecked = Boolean(reviewCheckbox.checked);
+      reviewCheckbox.disabled = !reviewAvailable && !reviewChecked;
+      if (reviewAvailable) {
+        reviewCardEl.dataset.lockState = reviewChecked ? 'enabled' : 'available';
+        reviewBadgeEl.textContent = reviewChecked ? `Enabled · ${reviewerModel}` : 'Available · Isolated';
+        reviewBadgeEl.dataset.pillTone = reviewChecked ? 'ready' : 'available';
+        reviewCopyEl.textContent = 'Independent Codex review (Astra for Build, Sol for Design)';
+        reviewNoteEl.textContent = reviewChecked
+          ? `Host isolation verified. ${reviewerModel} will review filtered ${activeRole === 'design' ? 'Design' : 'Build'} excerpts (report-only, no auto-fix).`
+          : `Host isolation verified. Check to add an isolated ${reviewerModel} review pass on filtered ${activeRole === 'design' ? 'Design' : 'Build'} excerpts.`;
+      } else if (reviewChecked) {
+        reviewCardEl.dataset.lockState = 'conflict';
+        reviewBadgeEl.textContent = 'Blocked · Clear check';
+        reviewBadgeEl.dataset.pillTone = 'warn';
+        reviewCopyEl.textContent = 'Independent Codex review unavailable until this host verifies isolation.';
+        reviewNoteEl.textContent = 'Clear the checkbox to continue without review.';
+      } else {
+        reviewCardEl.dataset.lockState = 'locked';
+        reviewBadgeEl.textContent = 'Unavailable';
+        reviewBadgeEl.dataset.pillTone = 'locked';
+        reviewCopyEl.textContent = 'Independent Codex review unavailable until this host verifies isolation.';
+        reviewNoteEl.textContent = '';
+      }
+
+      reviewNoteEl.hidden = !reviewNoteEl.textContent;
+      const visualChecked = Boolean(visualCheckbox.checked);
+      const previewInfo = inspectPreviewUrl(previewInput.value);
+      previewWrapEl.hidden = !visualChecked;
+      if (offlineLocked) {
+        visualCardEl.dataset.lockState = 'locked';
+        visualBadgeEl.textContent = 'Locked · Host offline';
+        visualBadgeEl.dataset.pillTone = 'locked';
+      } else {
+        visualCardEl.dataset.lockState = visualChecked ? 'enabled' : 'available';
+        visualBadgeEl.textContent = visualChecked ? 'Enabled · Static' : 'Optional';
+        visualBadgeEl.dataset.pillTone = visualChecked ? 'ready' : 'available';
+      }
+
+      if (previewInfo.empty) {
+        previewBadgeEl.textContent = 'Default · index.html';
+        previewBadgeEl.dataset.pillTone = 'neutral';
+        previewHintEl.textContent = 'Leave blank to capture workspace index.html. Loopback HTTP only (http://localhost, 127.0.0.1, or [::1]).';
+        previewHintEl.dataset.hintTone = 'neutral';
+      } else if (previewInfo.valid) {
+        previewBadgeEl.textContent = 'Local preview';
+        previewBadgeEl.dataset.pillTone = 'ready';
+        previewHintEl.textContent = previewInfo.hostPath;
+        previewHintEl.dataset.hintTone = 'ready';
+      } else {
+        previewBadgeEl.textContent = 'Invalid URL';
+        previewBadgeEl.dataset.pillTone = 'warn';
+        previewHintEl.textContent = 'Preview URL must be a loopback HTTP URL (http://localhost, 127.0.0.1, or [::1]) without credentials.';
+        previewHintEl.dataset.hintTone = 'warn';
+      }
+
+      const missingItems = [];
+      if (!selectedCwd) missingItems.push('workspace');
+      if (!selectedAcct) missingItems.push('Codex account');
+      if (!hasPrompt) missingItems.push('prompt');
+
+      if (offlineLocked) {
+        setupPillEl.textContent = 'Locked · Offline';
+        setupPillEl.dataset.pillTone = 'locked';
+        readinessEl.textContent = 'Host device is offline. Your form draft is preserved until connection recovers.';
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (hasLoadedSupported && (workspaces.length === 0 || accounts.length === 0)) {
+        setupPillEl.textContent = 'Host setup needed';
+        setupPillEl.dataset.pillTone = 'locked';
+        const hostMissing = [];
+        if (workspaces.length === 0) hostMissing.push('a local git workspace');
+        if (accounts.length === 0) hostMissing.push('a signed-in Codex account');
+        readinessEl.textContent = `Host needs ${hostMissing.join(' and ')} before Auto can start.`;
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (reviewChecked && !reviewAvailable) {
+        setupPillEl.textContent = 'Action needed';
+        setupPillEl.dataset.pillTone = 'warn';
+        readinessEl.textContent = 'Blocked: clear the unavailable Codex review checkbox before starting.';
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (visualChecked && !previewInfo.empty && !previewInfo.valid) {
+        setupPillEl.textContent = 'Check URL';
+        setupPillEl.dataset.pillTone = 'warn';
+        readinessEl.textContent = 'Blocked: enter a valid loopback HTTP preview URL or clear the field.';
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (missingItems.length > 0) {
+        setupPillEl.textContent = `${3 - missingItems.length}/3 complete`;
+        setupPillEl.dataset.pillTone = 'required';
+        readinessEl.textContent = `Required before start: ${missingItems.join(', ')}.`;
+        readinessEl.dataset.readyState = 'pending';
+      } else {
+        setupPillEl.textContent = 'Ready to start';
+        setupPillEl.dataset.pillTone = 'ready';
+        const extraChecks = [];
+        if (reviewChecked) extraChecks.push(`${reviewerModel} review`);
+        if (visualChecked) extraChecks.push('Terra capture');
+        const extrasSuffix = extraChecks.length ? ` · + ${extraChecks.join(', ')}` : ' · no extra checks';
+        readinessEl.textContent = `Ready: ${roleLabel} in ${workspaceBasename(selectedCwd)} (${selectedAcct.label})${extrasSuffix}.`;
+        readinessEl.dataset.readyState = 'ready';
       }
     }
 
@@ -509,12 +837,6 @@
       offlineLocked = false;
       supported = raw.supported === true;
       reviewAvailable = supported && raw.reviewAvailable === true;
-      // Preserve a pending request if the capability disappears. The user can
-      // explicitly clear it, but a poll must never silently drop the check.
-      reviewCheckbox.disabled = !reviewAvailable && !reviewCheckbox.checked;
-      form.querySelector('.theo-auto-fleet__review').textContent = !reviewAvailable
-        ? 'Independent Codex review unavailable until this host verifies isolation.'
-        : 'Independent Codex review (Astra for Build, Sol for Design)';
       lastStateReason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
 
       if (!preserveCollections || Array.isArray(raw.workspaces)) {
@@ -528,6 +850,7 @@
         hasLoadedSupported = false;
         currentJob = null;
         clearInspect();
+        syncFormUi();
         setBanner(lastStateReason || 'Auto orchestration is not supported on this device.', 'warning');
         controlsHandle.update({ supported: false, job: null, reason: lastStateReason, busy: false });
         restorePanelAndFocus(savedExpanded, savedFocus);
@@ -535,6 +858,7 @@
       }
 
       hasLoadedSupported = true;
+      syncFormUi();
       if (!normalizedJob.job || (currentJob && currentJob.jobId !== normalizedJob.job.jobId)) {
         detailsExpanded = false;
       }
@@ -556,6 +880,7 @@
       if (hasLoadedSupported) {
         offlineLocked = true;
         supported = true;
+        syncFormUi();
         setBanner(text, 'error');
         controlsHandle.update({
           supported: true,
@@ -568,6 +893,7 @@
         supported = false;
         currentJob = null;
         clearInspect();
+        syncFormUi();
         setBanner(text, 'error');
         controlsHandle.update({
           supported: false,
@@ -749,24 +1075,76 @@
       });
     }
 
-    function onPreInteractionCapture() {
+    function handleDisclosuresClick(event) {
+      if (disposed || !disclosuresDetails) return;
+      const summary = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.theo-auto-fleet__disclosures-summary')
+        : null;
+      if (!summary || !disclosuresDetails.contains(summary)) return;
+      const openBefore = isDetailsOpen(disclosuresDetails);
+      Promise.resolve().then(() => {
+        if (disposed || event.defaultPrevented) return;
+        const openAfter = isDetailsOpen(disclosuresDetails);
+        if (openAfter === openBefore) {
+          setDetailsOpen(disclosuresDetails, !openBefore);
+        }
+      });
+    }
+
+    function handleFormClick(event) {
+      if (disposed || event.defaultPrevented) return;
+      const card = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('[data-role-card]')
+        : null;
+      if (!card || !form.contains(card)) return;
+      const nextRole = card.dataset && card.dataset.roleCard;
+      if (nextRole === 'build' || nextRole === 'design') {
+        roleSelect.value = nextRole;
+        if (!actionPending) {
+          lastActionError = '';
+        }
+        syncFormUi();
+      }
+    }
+
+    function onPreInteractionCapture(event) {
       if (disposed || actionPending) return;
       syncExpandedFromDom();
       preInteractionFocus = captureFocus();
+      const tgt = event && event.target;
+      const isRoleTarget = Boolean(tgt && typeof tgt.closest === 'function' && tgt.closest('[data-role-card]'));
+      const isCheckTarget = tgt === reviewCheckbox || tgt === visualCheckbox ||
+        Boolean(tgt && typeof tgt.closest === 'function' && tgt.closest('.theo-auto-fleet__check'));
+      if (!isRoleTarget && !isCheckTarget) {
+        syncFormUi();
+      }
     }
 
-    function onUserInputClearError() {
+    function onUserInputClearError(event) {
+      const tgt = event && event.target;
+      if (tgt === roleBuildRadio || tgt === roleDesignRadio) {
+        if (tgt.checked && (tgt.value === 'build' || tgt.value === 'design')) {
+          roleSelect.value = tgt.value;
+        }
+      }
       if (!reviewAvailable && !reviewCheckbox.checked) reviewCheckbox.disabled = true;
       if (!actionPending) {
         lastActionError = '';
       }
+      syncFormUi();
     }
+
+    syncFormUi();
 
     fleetRoot.addEventListener('click', onPreInteractionCapture, true);
     fleetRoot.addEventListener('submit', onPreInteractionCapture, true);
     closeInspectBtn.addEventListener('click', onCloseInspect);
     panelTarget.addEventListener('toggle', onPanelToggle, true);
     panelTarget.addEventListener('click', onPanelClickCapture, true);
+    if (disclosuresDetails) {
+      disclosuresDetails.addEventListener('click', handleDisclosuresClick, true);
+    }
+    form.addEventListener('click', handleFormClick);
     form.addEventListener('input', onUserInputClearError);
     form.addEventListener('change', onUserInputClearError);
 
@@ -782,6 +1160,10 @@
       closeInspectBtn.removeEventListener('click', onCloseInspect);
       panelTarget.removeEventListener('toggle', onPanelToggle, true);
       panelTarget.removeEventListener('click', onPanelClickCapture, true);
+      if (disclosuresDetails) {
+        disclosuresDetails.removeEventListener('click', handleDisclosuresClick, true);
+      }
+      form.removeEventListener('click', handleFormClick);
       form.removeEventListener('input', onUserInputClearError);
       form.removeEventListener('change', onUserInputClearError);
       controlsHandle.dispose();

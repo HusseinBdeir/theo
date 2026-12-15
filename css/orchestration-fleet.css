@@ -23,6 +23,20 @@
   display: none !important;
 }
 
+.theo-auto-fleet__sr-only,
+.theo-auto-fleet .orchestration-controls__form select.theo-auto-fleet__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .theo-auto-fleet__header {
   display: flex;
   flex-wrap: wrap;
@@ -114,7 +128,7 @@
 
 .theo-auto-fleet .orchestration-controls__form {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   padding: 12px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -122,10 +136,199 @@
   min-width: 0;
 }
 
+.theo-auto-fleet__form-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+
+.theo-auto-fleet__form-titles {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
 .theo-auto-fleet .orchestration-controls__form h2 {
   margin: 0;
   color: var(--text-heading);
   font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.theo-auto-fleet__form-sub {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.theo-auto-fleet__pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--tint-1);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.theo-auto-fleet__pill[data-pill-tone="required"] {
+  background: var(--brass-glow);
+  border-color: var(--brass-line);
+  color: var(--brass);
+}
+
+.theo-auto-fleet__pill[data-pill-tone="available"] {
+  background: var(--steel-soft);
+  border-color: var(--steel-line);
+  color: var(--steel);
+}
+
+.theo-auto-fleet__pill[data-pill-tone="ready"] {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-line);
+  color: var(--emerald);
+}
+
+.theo-auto-fleet__pill[data-pill-tone="warn"] {
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+  color: var(--amber);
+}
+
+.theo-auto-fleet__pill[data-pill-tone="locked"] {
+  background: var(--tint-2);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.theo-auto-fleet__group {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.theo-auto-fleet__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 0;
+}
+
+.theo-auto-fleet__legend-title {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.theo-auto-fleet__group-hint {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.theo-auto-fleet__role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.theo-auto-fleet .theo-auto-fleet__role-card {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.theo-auto-fleet__role-card:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--brass-line);
+}
+
+.theo-auto-fleet__role-card[data-selected="true"] {
+  background: var(--brass-glow);
+  border-color: var(--brass-line);
+  box-shadow: var(--surface-bevel);
+}
+
+.theo-auto-fleet__role-card:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.theo-auto-fleet__role-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.theo-auto-fleet__role-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.theo-auto-fleet .theo-auto-fleet__role-card input[type="radio"] {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
+.theo-auto-fleet__role-name {
+  color: var(--text-heading);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.theo-auto-fleet__role-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--tint-1);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+
+
+.theo-auto-fleet__role-pair {
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
   font-weight: 600;
 }
 
@@ -136,9 +339,37 @@
   min-width: 0;
 }
 
-.theo-auto-fleet__field {
+.theo-auto-fleet__field-card {
   display: grid;
-  gap: 4px;
+  align-content: start;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-plate);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.theo-auto-fleet__field-card[data-field-state="ready"] {
+  border-color: var(--emerald-line);
+}
+
+.theo-auto-fleet__field-card[data-field-state="locked"] {
+  border-color: var(--amber-line);
+}
+
+.theo-auto-fleet .theo-auto-fleet__field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.theo-auto-fleet__label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -148,10 +379,32 @@
   font-weight: 600;
 }
 
+.theo-auto-fleet__meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.theo-auto-fleet__meta[data-mono="true"] {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.theo-auto-fleet__meta[data-hint-tone="ready"] {
+  color: var(--emerald);
+}
+
+.theo-auto-fleet__meta[data-hint-tone="warn"] {
+  color: var(--amber);
+}
+
 .theo-auto-fleet .orchestration-controls__form textarea,
 .theo-auto-fleet-picker #auto-host,
-.theo-auto-fleet .orchestration-controls__form select,
-.theo-auto-fleet .orchestration-controls__form input:not([type="checkbox"]) {
+.theo-auto-fleet .orchestration-controls__form select:not(.theo-auto-fleet__sr-only),
+.theo-auto-fleet .orchestration-controls__form input:not([type="checkbox"]):not([type="radio"]) {
   display: block;
   width: 100%;
   min-width: 0;
@@ -170,26 +423,133 @@
   resize: vertical;
 }
 
-.theo-auto-fleet__check {
-  display: flex;
-  align-items: flex-start;
+.theo-auto-fleet__checks-stack {
+  display: grid;
   gap: 8px;
-  padding: 8px 10px;
+  min-width: 0;
+}
+
+.theo-auto-fleet__option-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--bg-ink);
-  border: 1px solid var(--border-hairline);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.theo-auto-fleet__option-card[data-lock-state="enabled"] {
+  background: var(--bg-card-hover);
+  border-color: var(--brass-line);
+}
+
+.theo-auto-fleet__option-card[data-lock-state="locked"] {
+  background: var(--bg-plate);
+  border-color: var(--border-hairline);
+}
+
+.theo-auto-fleet__option-card[data-lock-state="conflict"] {
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.theo-auto-fleet .theo-auto-fleet__check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
   color: var(--text-primary);
   font-size: var(--fs-sm);
   cursor: pointer;
 }
 
+.theo-auto-fleet__option-card[data-lock-state="locked"] .theo-auto-fleet__check {
+  cursor: not-allowed;
+}
+
 .theo-auto-fleet__check input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  margin: 1px 0 0;
+  margin: 2px 0 0;
   flex-shrink: 0;
   accent-color: var(--brass);
   cursor: pointer;
+}
+
+.theo-auto-fleet__check-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.theo-auto-fleet__check-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.theo-auto-fleet__check-title {
+  color: var(--text-heading);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.theo-auto-fleet__review,
+.theo-auto-fleet__visual-copy {
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.theo-auto-fleet__check-note {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.theo-auto-fleet__contextual {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-plate);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.theo-auto-fleet__submit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+
+.theo-auto-fleet__readiness {
+  margin: 0;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.theo-auto-fleet__readiness[data-ready-state="ready"] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.theo-auto-fleet__readiness[data-ready-state="blocked"] {
+  color: var(--amber);
+  font-weight: 500;
 }
 
 .theo-auto-fleet .orchestration-controls__form button[type="submit"],
@@ -200,7 +560,7 @@
   align-items: center;
   justify-content: center;
   min-height: 40px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-ink);
@@ -334,13 +694,26 @@
 
 .theo-auto-fleet__disclosures {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   background: var(--bg-plate);
   border: 1px solid var(--border-hairline);
   border-radius: var(--r-lg);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
+}
+
+.theo-auto-fleet__disclosures-details {
+  min-width: 0;
+}
+
+.theo-auto-fleet__disclosures-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  cursor: pointer;
+  min-width: 0;
 }
 
 .theo-auto-fleet__disclosures-title {
@@ -350,11 +723,17 @@
   font-weight: 700;
 }
 
+.theo-auto-fleet__disclosures-peek {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 .theo-auto-fleet__disclosures-list {
   display: grid;
-  gap: 4px;
-  margin: 0;
-  padding-left: 16px;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 8px 0 0 16px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .theo-auto-fleet__disclosures-list strong {
@@ -366,6 +745,7 @@
     gap: 8px;
   }
 
+  .theo-auto-fleet__role-grid,
   .theo-auto-fleet__row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -378,10 +758,16 @@
     padding: 10px;
   }
 
+  .theo-auto-fleet__role-card,
+  .theo-auto-fleet__option-card,
+  .theo-auto-fleet__disclosures-summary {
+    min-height: 44px;
+  }
+
   .theo-auto-fleet .orchestration-controls__form textarea,
   .theo-auto-fleet-picker #auto-host,
-.theo-auto-fleet .orchestration-controls__form select,
-  .theo-auto-fleet .orchestration-controls__form input:not([type="checkbox"]) {
+  .theo-auto-fleet .orchestration-controls__form select:not(.theo-auto-fleet__sr-only),
+  .theo-auto-fleet .orchestration-controls__form input:not([type="checkbox"]):not([type="radio"]) {
     min-height: 44px;
     font-size: var(--fs-xl);
   }
@@ -391,6 +777,10 @@
   .theo-auto-fleet .orchestration-panel__actions button,
   .theo-auto-fleet__btn-ghost {
     min-height: 44px;
+  }
+
+  .theo-auto-fleet .orchestration-controls__form button[type="submit"] {
+    width: 100%;
   }
 }
 

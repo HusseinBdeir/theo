@@ -825,6 +825,7 @@ test('requires explicit workspace and explicit account selection with zero fallb
   // 3. Invalid non-loopback previewUrl rejected before request
   accountSelect.value = ACCT_B;
   const previewInput = root.querySelector('input[name="previewUrl"]');
+  root.querySelector('input[name="visual"]').checked = true;
   previewInput.value = 'https://example.com/index.html';
   submitBtn.click();
   await flushAsync();
@@ -1348,4 +1349,217 @@ test('enforces scoped .theo-auto-fleet CSS, THEO design tokens, and zero inline 
       }
     }
   }
+});
+
+test('interactive role cards sync two-way with role select, update reviewer pairing context, and dispatch selected role', async () => {
+  const { root } = createDomMount();
+  const sent = [];
+  const handle = TheoAutoFleet.mount(root, {
+    deviceId: 'pc-studio',
+    request: async (cmd) => {
+      sent.push(cmd);
+      return makeBaseState({ reviewAvailable: true });
+    },
+    openThread() {},
+  });
+  await flushAsync();
+
+  const roleSelect = root.querySelector('select[name="role"]');
+  const buildCard = root.querySelector('[data-role-card="build"]');
+  const designCard = root.querySelector('[data-role-card="design"]');
+  const buildRadio = root.querySelector('input[data-role-radio="build"]');
+  const designRadio = root.querySelector('input[data-role-radio="design"]');
+  const roleHint = root.querySelector('[data-fleet-role-hint]');
+  const reviewNote = root.querySelector('[data-fleet-review-note]');
+
+  assert.equal(roleSelect.value, 'build');
+  assert.equal(buildRadio.checked, true);
+  assert.equal(designRadio.checked, false);
+  assert.equal(buildCard.dataset.selected, 'true');
+  assert.equal(designCard.dataset.selected, 'false');
+  assert.match(reviewNote.textContent, /Astra/);
+
+  // Click Design card -> updates roleSelect, radio state, selected attribute, and Sol reviewer pairing
+  designCard.click();
+  assert.equal(roleSelect.value, 'design');
+  assert.equal(designRadio.checked, true);
+  assert.equal(buildRadio.checked, false);
+  assert.equal(designCard.dataset.selected, 'true');
+  assert.equal(buildCard.dataset.selected, 'false');
+  assert.match(roleHint.textContent, /Astra High/);
+  assert.match(reviewNote.textContent, /Sol/);
+
+  // Simulate keyboard arrow radio change back to Build
+  buildRadio.checked = true;
+  designRadio.checked = false;
+  buildRadio.dispatchEvent(createEvent('change', { bubbles: true, cancelable: false }));
+  assert.equal(roleSelect.value, 'build');
+  assert.equal(buildCard.dataset.selected, 'true');
+  assert.match(reviewNote.textContent, /Astra/);
+
+  // Switch back to Design via card click and start job
+  designCard.click();
+  root.querySelector('select[name="cwd"]').value = WS_THEO;
+  root.querySelector('select[name="accountRef"]').value = ACCT_A;
+  root.querySelector('textarea[name="prompt"]').value = 'Polish responsive setup cards';
+  root.querySelector('button[type="submit"]').click();
+  await flushAsync();
+
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].action, 'start');
+  assert.equal(sent[1].role, 'design');
+
+  handle.dispose();
+});
+
+test('contextual previewUrl follows Terra visual toggle and retains drafts and surfaces live loopback hints', async () => {
+  const { root } = createDomMount();
+  const handle = TheoAutoFleet.mount(root, {
+    deviceId: 'pc-studio',
+    request: async () => makeBaseState(),
+    openThread() {},
+  });
+  await flushAsync();
+
+  const visualCheckbox = root.querySelector('input[name="visual"]');
+  const previewWrap = root.querySelector('[data-fleet-preview-wrap]');
+  const previewInput = root.querySelector('input[name="previewUrl"]');
+  const previewBadge = root.querySelector('[data-fleet-preview-badge]');
+  const previewHint = root.querySelector('[data-fleet-preview-hint]');
+  const readiness = root.querySelector('[data-fleet-readiness]');
+
+  assert.equal(visualCheckbox.checked, false);
+  assert.equal(previewWrap.hidden, true, 'Preview URL field stays collapsed until visual capture is enabled');
+
+  // Checking Terra visual capture reveals contextual previewUrl field
+  visualCheckbox.click();
+  assert.equal(visualCheckbox.checked, true);
+  assert.equal(previewWrap.hidden, false);
+  assert.match(previewBadge.textContent, /index\.html/);
+
+  // Typing non-loopback URL warns immediately
+  previewInput.value = 'https://example.com/preview';
+  previewInput.dispatchEvent(createEvent('input', { bubbles: true, cancelable: false }));
+  assert.equal(previewBadge.dataset.pillTone, 'warn');
+  assert.match(previewHint.textContent, /loopback HTTP URL/i);
+  assert.match(readiness.textContent, /loopback HTTP preview URL/i);
+
+  // Unused drafts stay local and cannot block a job without a visual check.
+  visualCheckbox.click();
+  assert.equal(visualCheckbox.checked, false);
+  assert.equal(previewWrap.hidden, true);
+  assert.doesNotMatch(readiness.textContent, /loopback/i);
+  visualCheckbox.click();
+  assert.equal(previewWrap.hidden, false);
+  assert.equal(previewInput.value, 'https://example.com/preview');
+  assert.match(readiness.textContent, /loopback HTTP preview URL/i);
+  previewInput.value = 'http://127.0.0.1:4173/app/index.html';
+  previewInput.dispatchEvent(createEvent('input', { bubbles: true, cancelable: false }));
+  assert.equal(previewBadge.dataset.pillTone, 'ready');
+  assert.match(previewHint.textContent, /127\.0\.0\.1:4173\/app\/index\.html/);
+
+  // Clearing URL and unchecking visual collapses contextual field again
+  previewInput.value = '';
+  previewInput.dispatchEvent(createEvent('input', { bubbles: true, cancelable: false }));
+  visualCheckbox.click();
+  assert.equal(previewWrap.hidden, true);
+
+  handle.dispose();
+});
+
+test('explains available, locked, and conflict states honestly without inventing quota and recovers when clearing stale review', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { root } = createDomMount();
+  const sent = [];
+  let hostState = makeBaseState({
+    reviewAvailable: false,
+    workspaces: [],
+    accounts: [],
+  });
+
+  const handle = TheoAutoFleet.mount(root, {
+    deviceId: 'pc-studio',
+    request: async (cmd) => {
+      sent.push(cmd);
+      return hostState;
+    },
+    openThread() {},
+  });
+  await flushAsync();
+
+  const cwdSelect = root.querySelector('select[name="cwd"]');
+  const accountSelect = root.querySelector('select[name="accountRef"]');
+  const promptInput = root.querySelector('textarea[name="prompt"]');
+  const reviewCheckbox = root.querySelector('input[name="review"]');
+  const reviewCard = root.querySelector('[data-fleet-review-card]');
+  const reviewBadge = root.querySelector('[data-fleet-review-badge]');
+  const cwdBadge = root.querySelector('[data-fleet-cwd-badge]');
+  const accountBadge = root.querySelector('[data-fleet-account-badge]');
+  const readiness = root.querySelector('[data-fleet-readiness]');
+  const disclosuresDetails = root.querySelector('.theo-auto-fleet__disclosures-details');
+  const disclosuresSummary = root.querySelector('.theo-auto-fleet__disclosures-summary');
+
+  assert.equal(cwdBadge.dataset.pillTone, 'locked');
+  assert.equal(accountBadge.dataset.pillTone, 'locked');
+  assert.equal(reviewCard.dataset.lockState, 'locked');
+  assert.match(reviewBadge.textContent, /Unavailable/i);
+  assert.match(readiness.textContent, /local git workspace and a signed-in Codex account/);
+  assert.doesNotMatch(root.textContent, /\d+%\s*(remaining|left|used)|credits left|messages remaining/i);
+
+  // Expand disclosures and verify open state persists across polls
+  assert.equal(disclosuresDetails.open, false);
+  disclosuresSummary.click();
+  await flushAsync();
+  assert.equal(disclosuresDetails.open, true);
+
+  // Host reports workspaces, accounts, and isolated review support
+  hostState = makeBaseState({ reviewAvailable: true });
+  t.mock.timers.tick(8000);
+  await flushAsync();
+
+  assert.equal(disclosuresDetails.open, true, 'Disclosures open state must persist across polls');
+  assert.match(cwdSelect.querySelectorAll('option')[1].textContent, /^theo · /);
+  assert.equal(reviewCard.dataset.lockState, 'available');
+  assert.match(reviewBadge.textContent, /Available/i);
+  assert.match(root.querySelector('[data-fleet-account-meta]').textContent, /Personal Codex/);
+
+  // Complete setup with review enabled
+  cwdSelect.value = WS_THEO;
+  cwdSelect.dispatchEvent(createEvent('change', { bubbles: true, cancelable: false }));
+  accountSelect.value = ACCT_B;
+  accountSelect.dispatchEvent(createEvent('change', { bubbles: true, cancelable: false }));
+  promptInput.value = 'Verify readiness and lock recovery';
+  promptInput.dispatchEvent(createEvent('input', { bubbles: true, cancelable: false }));
+  reviewCheckbox.click();
+
+  assert.equal(reviewCard.dataset.lockState, 'enabled');
+  assert.equal(readiness.dataset.readyState, 'ready');
+  assert.match(readiness.textContent, /Ready: Build Sol High in theo \(Work Codex\) · \+ Astra review\./);
+
+  // Host loses reviewer isolation on poll -> conflict state explained, user clears check to recover
+  hostState = makeBaseState({ reviewAvailable: false });
+  t.mock.timers.tick(8000);
+  await flushAsync();
+
+  assert.equal(reviewCheckbox.checked, true);
+  assert.equal(reviewCheckbox.disabled, false);
+  assert.equal(reviewCard.dataset.lockState, 'conflict');
+  assert.match(reviewBadge.textContent, /Blocked/i);
+  assert.equal(readiness.dataset.readyState, 'blocked');
+
+  reviewCheckbox.click();
+  assert.equal(reviewCheckbox.checked, false);
+  assert.equal(reviewCheckbox.disabled, true);
+  assert.equal(reviewCard.dataset.lockState, 'locked');
+  assert.equal(readiness.dataset.readyState, 'ready');
+
+  root.querySelector('button[type="submit"]').click();
+  await flushAsync();
+  const startCalls = sent.filter((c) => c.action === 'start');
+  assert.equal(startCalls.length, 1);
+  assert.equal(startCalls[0].review, false);
+  assert.equal(startCalls[0].accountRef, ACCT_B);
+  assert.equal(startCalls[0].cwd, WS_THEO);
+
+  handle.dispose();
 });
