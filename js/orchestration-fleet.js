@@ -118,7 +118,7 @@
       if (
         parsed.protocol !== 'http:' ||
         parsed.username ||
-        parsed.password ||
+        parsed.password || parsed.search || parsed.hash ||
         !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
       ) {
         return { empty: false, valid: false, hostPath: '' };
@@ -206,7 +206,7 @@
         <div class="theo-auto-fleet__heading">
           <span class="theo-auto-fleet__badge">Opt-in Auto</span>
           ${cleanDeviceId ? `<span class="theo-auto-fleet__device">${escapeHtml(cleanDeviceId)}</span>` : ''}
-          <p class="theo-auto-fleet__lead">Manual stays the default in THEO. Auto runs one scoped job on the selected host device.</p>
+          <p class="theo-auto-fleet__lead">Manual stays the default.</p>
         </div>
       </header>
       <p class="theo-auto-fleet__status" role="status" aria-live="polite">Checking Auto support on host device...</p>
@@ -231,7 +231,7 @@
         <details class="theo-auto-fleet__disclosures-details">
           <summary class="theo-auto-fleet__disclosures-summary">
             <span class="theo-auto-fleet__disclosures-title">Permissions and limits</span>
-            <span class="theo-auto-fleet__disclosures-peek">Scoped git folder · isolated excerpts · manual steering</span>
+            <span class="theo-auto-fleet__disclosures-peek">Folder access and review limits</span>
           </summary>
           <ul class="theo-auto-fleet__disclosures-list">
             <li><strong>Folder permission:</strong> Auto requests read and edit access to the selected Git workspace. Runtime confinement is not verified.</li>
@@ -251,7 +251,6 @@
     const inspectThread = fleetRoot.querySelector('[data-fleet-inspect-thread]');
     const inspectSummary = fleetRoot.querySelector('[data-fleet-inspect-summary]');
     const closeInspectBtn = fleetRoot.querySelector('[data-fleet-close-inspect]');
-    const disclosuresDetails = fleetRoot.querySelector('.theo-auto-fleet__disclosures-details');
 
     let disposed = false;
     let hasLoadedSupported = false;
@@ -706,14 +705,21 @@
       }
 
       const hasPrompt = nonempty(promptTextarea.value);
-      promptBadgeEl.textContent = hasPrompt ? 'Ready' : 'Required';
-      promptBadgeEl.dataset.pillTone = hasPrompt ? 'ready' : 'required';
+      const tooLong = (promptTextarea.value || '').trim().length > 16000;
+      promptBadgeEl.textContent = tooLong ? '16,000 character limit' : hasPrompt ? 'Ready' : 'Required';
+      promptBadgeEl.dataset.pillTone = tooLong ? 'warn' : hasPrompt ? 'ready' : 'required';
 
       // Preserve a pending request if the capability disappears. The user can
       // explicitly clear it, but a poll must never silently drop the check.
       const reviewChecked = Boolean(reviewCheckbox.checked);
       reviewCheckbox.disabled = !reviewAvailable && !reviewChecked;
-      if (reviewAvailable) {
+      if (offlineLocked) {
+        reviewCardEl.dataset.lockState = 'locked';
+        reviewBadgeEl.textContent = 'Offline';
+        reviewBadgeEl.dataset.pillTone = 'locked';
+        reviewCopyEl.textContent = 'Reconnect to verify reviewer isolation.';
+        reviewNoteEl.textContent = '';
+      } else if (reviewAvailable) {
         reviewCardEl.dataset.lockState = reviewChecked ? 'enabled' : 'available';
         reviewBadgeEl.textContent = reviewChecked ? `Enabled · ${reviewerModel}` : 'Available · Isolated';
         reviewBadgeEl.dataset.pillTone = reviewChecked ? 'ready' : 'available';
@@ -762,7 +768,7 @@
       } else {
         previewBadgeEl.textContent = 'Invalid URL';
         previewBadgeEl.dataset.pillTone = 'warn';
-        previewHintEl.textContent = 'Preview URL must be a loopback HTTP URL (http://localhost, 127.0.0.1, or [::1]) without credentials.';
+        previewHintEl.textContent = 'Preview URL must be a loopback HTTP URL (http://localhost, 127.0.0.1, or [::1]) without credentials, a query or a fragment.';
         previewHintEl.dataset.hintTone = 'warn';
       }
 
@@ -788,6 +794,11 @@
         setupPillEl.textContent = 'Action needed';
         setupPillEl.dataset.pillTone = 'warn';
         readinessEl.textContent = 'Blocked: clear the unavailable Codex review checkbox before starting.';
+        readinessEl.dataset.readyState = 'blocked';
+      } else if (tooLong) {
+        setupPillEl.textContent = 'Shorten prompt';
+        setupPillEl.dataset.pillTone = 'warn';
+        readinessEl.textContent = 'Enter a task up to 16,000 characters.';
         readinessEl.dataset.readyState = 'blocked';
       } else if (visualChecked && !previewInfo.empty && !previewInfo.valid) {
         setupPillEl.textContent = 'Check URL';
@@ -877,6 +888,7 @@
     function handleOfflineOrInvalid(message) {
       if (disposed) return;
       const text = nonempty(message) ? message : 'Host device is offline or unreachable.';
+      reviewAvailable = false;
       if (hasLoadedSupported) {
         offlineLocked = true;
         supported = true;
@@ -1050,47 +1062,6 @@
       syncExpandedFromDom();
     }
 
-    function onPanelClickCapture(event) {
-      if (disposed) return;
-      const summary = event.target && typeof event.target.closest === 'function'
-        ? event.target.closest('summary')
-        : null;
-      if (!summary || !panelTarget.contains(summary)) return;
-      const details = panelTarget.querySelector('details');
-      if (!details || !details.contains(summary)) return;
-      const openBefore = isDetailsOpen(details);
-      Promise.resolve().then(() => {
-        if (disposed || !panelTarget.contains(details)) return;
-        if (event.defaultPrevented) {
-          detailsExpanded = isDetailsOpen(details);
-          return;
-        }
-        const openAfter = isDetailsOpen(details);
-        if (openAfter === openBefore) {
-          setDetailsOpen(details, !openBefore);
-          detailsExpanded = !openBefore;
-        } else {
-          detailsExpanded = openAfter;
-        }
-      });
-    }
-
-    function handleDisclosuresClick(event) {
-      if (disposed || !disclosuresDetails) return;
-      const summary = event.target && typeof event.target.closest === 'function'
-        ? event.target.closest('.theo-auto-fleet__disclosures-summary')
-        : null;
-      if (!summary || !disclosuresDetails.contains(summary)) return;
-      const openBefore = isDetailsOpen(disclosuresDetails);
-      Promise.resolve().then(() => {
-        if (disposed || event.defaultPrevented) return;
-        const openAfter = isDetailsOpen(disclosuresDetails);
-        if (openAfter === openBefore) {
-          setDetailsOpen(disclosuresDetails, !openBefore);
-        }
-      });
-    }
-
     function handleFormClick(event) {
       if (disposed || event.defaultPrevented) return;
       const card = event.target && typeof event.target.closest === 'function'
@@ -1140,10 +1111,6 @@
     fleetRoot.addEventListener('submit', onPreInteractionCapture, true);
     closeInspectBtn.addEventListener('click', onCloseInspect);
     panelTarget.addEventListener('toggle', onPanelToggle, true);
-    panelTarget.addEventListener('click', onPanelClickCapture, true);
-    if (disclosuresDetails) {
-      disclosuresDetails.addEventListener('click', handleDisclosuresClick, true);
-    }
     form.addEventListener('click', handleFormClick);
     form.addEventListener('input', onUserInputClearError);
     form.addEventListener('change', onUserInputClearError);
@@ -1159,10 +1126,6 @@
       fleetRoot.removeEventListener('submit', onPreInteractionCapture, true);
       closeInspectBtn.removeEventListener('click', onCloseInspect);
       panelTarget.removeEventListener('toggle', onPanelToggle, true);
-      panelTarget.removeEventListener('click', onPanelClickCapture, true);
-      if (disclosuresDetails) {
-        disclosuresDetails.removeEventListener('click', handleDisclosuresClick, true);
-      }
       form.removeEventListener('click', handleFormClick);
       form.removeEventListener('input', onUserInputClearError);
       form.removeEventListener('change', onUserInputClearError);

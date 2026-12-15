@@ -98,3 +98,27 @@ test('routes task and lifecycle actions and permits a new request after terminal
   ]);
   controls.dispose();
 });
+
+test('rejects overlong prompts and static preview query strings or fragments before dispatch', async () => {
+  const f = fixture(), calls = [];
+  const controls = mount(f.element, { onCommand: x => calls.push(x), onInspect() {}, onSteer() {} });
+  controls.update({ supported: true, job: null });
+  const fields = f.form.elements;
+  fields.visual.checked = true;
+  const submit = () => f.form.listeners.submit({ preventDefault() {} });
+  for (const suffix of ['?q=value', '#section']) {
+    fields.previewUrl.value = 'http://localhost:3000/' + suffix;
+    submit();
+    assert.match(f.message.textContent, /loopback/i);
+  }
+  fields.previewUrl.value = '';
+  fields.prompt.value = 'X'.repeat(16001);
+  submit();
+  assert.match(f.message.textContent, /16,000/);
+  assert.equal(calls.length, 0);
+  fields.prompt.value = 'X'.repeat(16000);
+  submit();
+  await tick();
+  assert.equal(calls.length, 1);
+  controls.dispose();
+});

@@ -87,7 +87,6 @@
 
 .theo-auto-fleet__lead {
   margin: 0;
-  width: 100%;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
@@ -571,13 +570,13 @@
   cursor: pointer;
 }
 
-.theo-auto-fleet .orchestration-controls__form button[type="submit"] {
+.theo-auto-fleet .orchestration-controls__form .theo-auto-fleet__readiness[data-ready-state="ready"] + button[type="submit"] {
   background: var(--brass);
   border-color: var(--brass-deep);
   color: var(--on-accent-ink);
 }
 
-.theo-auto-fleet .orchestration-controls__form button[type="submit"]:hover:not(:disabled) {
+.theo-auto-fleet .orchestration-controls__form .theo-auto-fleet__readiness[data-ready-state="ready"] + button[type="submit"]:hover:not(:disabled) {
   background: var(--brass-deep);
   color: var(--on-accent);
 }
@@ -706,6 +705,15 @@
   min-width: 0;
 }
 
+.theo-auto-fleet .orchestration-panel__job-actions button {
+  padding-inline: 10px;
+}
+
+.theo-auto-fleet__disclosures-summary::before {
+  content: '▸';
+  color: var(--text-primary);
+}
+.theo-auto-fleet__disclosures-details[open] > summary::before { content: '▾'; }
 .theo-auto-fleet__disclosures-summary {
   display: flex;
   flex-wrap: wrap;

@@ -74,7 +74,7 @@
   }
 
   function jobToneOf(job) {
-    if (job.paused === true) return 'paused';
+    if (job.terminal !== true && job.paused === true) return 'paused';
     const tone = toneOf(job.status);
     // An ended job that still reads as running or waiting is contradictory, so
     // claim neither.
@@ -159,7 +159,7 @@
     const present = TONES.filter(([tone]) => groups.get(tone).length > 0);
     const jobTone = jobToneOf(job);
     const flags = [];
-    if (job.paused === true && toneOf(job.status) !== 'paused') {
+    if (job.terminal !== true && job.paused === true && toneOf(job.status) !== 'paused') {
       flags.push('<span class="orchestration-panel__flag" data-tone="paused">Paused</span>');
     }
     if (job.terminal === true) {

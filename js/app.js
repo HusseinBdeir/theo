@@ -4191,7 +4191,8 @@
   function switchTab(tabName, { composerOrchestration = false } = {}) {
     const autoSection = $('theo-auto');
     const backToChat = $('btn-auto-back-to-chat');
-    if (tabName !== 'analytics') autoSection?.removeAttribute('open');
+    const leavingOrchestration = backToChat?.hidden === false && !composerOrchestration;
+    if (tabName !== 'analytics' || leavingOrchestration) autoSection?.removeAttribute('open');
     if (backToChat && (!composerOrchestration || tabName !== 'analytics')) backToChat.hidden = true;
     if (tabName === 'discipline') {
       window.open('https://planner.husseinbdeir.workers.dev/', '_blank', 'noopener');
@@ -4211,7 +4212,7 @@
     if (showOrchestration && prevTab === 'chat') S.prepareComposerForOrchestration();
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
-    if (prevTab && prevTab !== target) {
+    if (prevTab && (prevTab !== target || leavingOrchestration)) {
       pushUiHistoryState(showOrchestration ? ORCHESTRATION_HISTORY_ENTRY : '');
     }
 
@@ -5630,7 +5631,8 @@
         haptic(8);
         clearPinnedNav();
         const targetTab = String(sidebarNavBtn.dataset.sidebarNav || '').trim() || 'chat';
-        switchTab(prefs.activeTab === targetTab ? 'chat' : targetTab);
+        const focusedJob = targetTab === 'analytics' && $('btn-auto-back-to-chat')?.hidden === false;
+        switchTab(prefs.activeTab === targetTab && !focusedJob ? 'chat' : targetTab);
         return;
       }
 
@@ -8090,7 +8092,7 @@
         S.renderSplitWatchPane();
         return;
       }
-      if (targetTab !== prefs.activeTab || showOrchestration) {
+      if (targetTab !== prefs.activeTab || showOrchestration || $('btn-auto-back-to-chat')?.hidden === false) {
         // The phone's Back is the owner leaving the chat (no press in the page): js/sidebar.js syncLeftSessionRead.
         S.noteOwnerNavigation?.();
         suppressHistoryPush = true;

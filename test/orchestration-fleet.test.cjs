@@ -449,6 +449,12 @@ class SyntheticElement {
     const clickEvent = createEvent('click', { bubbles: true, cancelable: true });
     this.dispatchEvent(clickEvent);
     if (clickEvent.defaultPrevented) return;
+    // Native summary activation toggles details after the click dispatch.
+    if (this.tagName === 'SUMMARY' && this.parentElement?.tagName === 'DETAILS') {
+      this.parentElement.open = !this.parentElement.open;
+      this.parentElement.dispatchEvent(createEvent('toggle', { bubbles: false, cancelable: false }));
+      return;
+    }
     if (this.tagName === 'INPUT' && this.type === 'checkbox') {
       this.checked = !this.checked;
       this.dispatchEvent(createEvent('change', { bubbles: true, cancelable: false }));
@@ -1118,6 +1124,9 @@ test('handles unsupported hosts and device offline errors safely and recovers wh
 
   assert.equal(statusBanner.hidden, false);
   assert.match(statusBanner.textContent, /pc-remote is offline/);
+  assert.equal(root.querySelector('input[name="review"]').disabled, true);
+  assert.match(root.querySelector('[data-fleet-review-badge]').textContent, /Offline/);
+  assert.equal(root.querySelector('[data-role-pair="build"]').hidden, true);
   assert.equal(root.querySelector('button[type="submit"]').disabled, true, 'Actions locked while device offline');
   assert.equal(promptEl.value, 'Draft preserved during offline blip');
 

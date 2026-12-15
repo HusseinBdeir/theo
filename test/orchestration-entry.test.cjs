@@ -255,3 +255,17 @@ test('keeps normal Settings collapsed and guards composer navigation while locke
   assert.equal(f.back.hidden, true);
   assert.equal(f.history.state.overlay, '');
 });
+
+test('Settings and the focused job remain distinct across Back and Forward', () => {
+  const f = makeFixture({ width: 1280 });
+  f.entry.click();
+  f.context.switchTab('analytics');
+  assert.equal(f.history.state.overlay, '');
+  assert.equal(f.back.hidden, true);
+  f.history.back();
+  assert.equal(f.back.hidden, false);
+  assert.equal(f.details.open, true);
+  f.history.forward();
+  assert.equal(f.back.hidden, true);
+  assert.equal(f.details.open, false);
+});

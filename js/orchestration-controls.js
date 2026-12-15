@@ -69,9 +69,10 @@
       const f = form.elements, cwd = f.cwd.value.trim(), prompt = f.prompt.value.trim();
       const visual = f.visual.checked, previewUrl = visual ? f.previewUrl.value.trim() : '';
       if (!prompt || !(/^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/.test(cwd))) { message.textContent = 'Enter a prompt and an absolute workspace path.'; return; }
+      if (prompt.length > 16000) { message.textContent = 'Enter a task up to 16,000 characters.'; return; }
       if (previewUrl) {
-        try { const url = new URL(previewUrl); if (url.protocol !== 'http:' || url.username || url.password || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error(); }
-        catch (_) { message.textContent = 'Preview URL must be a loopback HTTP URL.'; return; }
+        try { const url = new URL(previewUrl); if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error(); }
+        catch (_) { message.textContent = 'Preview URL must be a loopback HTTP URL without credentials, a query or a fragment.'; return; }
       }
       run(() => callbacks.onCommand({ action: 'start', prompt, cwd, role: f.role.value, review: f.review.checked, visual, previewUrl }));
     }

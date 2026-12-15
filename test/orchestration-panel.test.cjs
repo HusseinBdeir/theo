@@ -322,8 +322,11 @@ test('offline Chrome renders and exercises synthetic panels at 390 and 1280 CSS 
         else check(taskActions.top >= main.bottom - 1, 'Phone task controls not below the task');
         const jobButtons = target.querySelectorAll('.orchestration-panel__job-actions button');
         if (width === 390) {
-          const total = Array.from(jobButtons).reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
-          check(total > section.clientWidth * 0.8, 'Phone job controls do not span the panel');
+          const [pause, stop] = Array.from(jobButtons, b => b.getBoundingClientRect());
+          const progress = target.querySelector('.orchestration-panel__progress').getBoundingClientRect();
+          check(pause.width >= 44 && stop.width >= 44 && pause.height >= 44 && stop.height >= 44, 'Phone touch targets too small');
+          check(pause.right < stop.left && Math.abs(pause.top - stop.top) < 1, 'Phone buttons overlap or wrap');
+          check(progress.right <= pause.left && progress.top < pause.bottom, 'Phone status and actions must share a row');
         }
         cleanup();
         buttons[0].click();
@@ -368,4 +371,10 @@ test('offline Chrome renders and exercises synthetic panels at 390 and 1280 CSS 
   } finally {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+});
+
+test('the host can retain the paused flag after a local Stop', () => {
+  const stopped = renderPanel(jobWith([], { status: 'Stopped', paused: true, terminal: true }));
+  assert.doesNotMatch(stopped, /Paused|data-tone="paused"/);
+  assert.match(stopped, /data-tone="stopped"/);
 });

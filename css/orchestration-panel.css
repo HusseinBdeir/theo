@@ -57,7 +57,7 @@
 
 .orchestration-panel__progress {
   display: flex;
-  flex: 1 1 220px;
+  flex: 1 1 130px;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
@@ -104,7 +104,7 @@
   border: 1px solid color-mix(in srgb, var(--op-tone) 45%, transparent);
   background: color-mix(in srgb, var(--op-tone) 12%, transparent);
   color: var(--op-text);
-  font-size: var(--fs-xs, 0.75em);
+  font-size: var(--fs-sm, 0.875em);
   font-weight: 600;
 }
 
@@ -203,7 +203,7 @@
   padding: 0;
   list-style: none;
   color: var(--op-muted);
-  font-size: var(--fs-xs, 0.75em);
+  font-size: var(--fs-sm, 0.875em);
 }
 
 .orchestration-panel__legend li {
@@ -285,7 +285,7 @@
 .orchestration-panel__summary-count {
   margin-inline-start: 4px;
   color: var(--op-faint);
-  font-size: var(--fs-xs, 0.75em);
+  font-size: var(--fs-sm, 0.875em);
   font-weight: 500;
 }
 
@@ -336,7 +336,7 @@
   border: 1px solid color-mix(in srgb, var(--op-tone) 45%, transparent);
   background: color-mix(in srgb, var(--op-tone) 12%, transparent);
   color: var(--op-text);
-  font-size: var(--fs-xs, 0.75em);
+  font-size: var(--fs-sm, 0.875em);
   font-weight: 600;
 }
 
@@ -347,7 +347,7 @@
 .orchestration-panel__model {
   margin: 3px 0 0;
   color: var(--op-muted);
-  font-size: var(--fs-xs, 0.75em);
+  font-size: var(--fs-sm, 0.875em);
 }
 
 .orchestration-panel__label {
@@ -371,15 +371,21 @@
   line-clamp: 3;
 }
 
+.orchestration-panel__result .orchestration-panel__summary {
+  display: block;
+  overflow: visible;
+  white-space: pre-wrap;
+}
+
 .orchestration-panel__summary[data-empty] {
   color: var(--op-faint);
   font-style: italic;
 }
 
-/* Phone width: full-width job controls and evenly split task controls. */
+/* Keep paired actions easy to tap at phone widths. */
 @container (max-width: 459px) {
   .orchestration-panel__job-actions {
-    flex: 1 1 100%;
+    flex: 1 1 132px;
   }
 
   .orchestration-panel__actions button {

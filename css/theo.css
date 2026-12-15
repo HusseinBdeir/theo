@@ -3347,7 +3347,7 @@ html[data-theme="dark"] .tools-details {
 }
 
 .composer-orchestrate-btn {
-  background: color-mix(in srgb, var(--brass) 13%, var(--bg-ink));
+  background: color-mix(in srgb, var(--brass) 14%, var(--bg-ink));
   border-color: var(--brass-line);
 }
 
@@ -3393,10 +3393,14 @@ html[data-theme="dark"] .tools-details {
 }
 
 #btn-auto-back-to-chat:not([hidden]) + #theo-auto > summary {
-  font-size: 21px;
+  font-size: var(--fs-2xl);
   letter-spacing: -.02em;
   font-weight: 650;
   line-height: 1.25;
+}
+
+#btn-auto-back-to-chat:not([hidden]) + #theo-auto > .settings-appearance-sub {
+  display: none;
 }
 
 #theo-auto > label {
