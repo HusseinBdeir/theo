@@ -27713,7 +27713,8 @@ async function main() {
       assert.strictEqual(legacyErrRes.error, 'Antigravity CLI (agy) binary not found on this device');
       assert.strictEqual(fetchCalls67.length, 0, 'Legacy non-noRetry deterministic rejection must make 0 Cloud Relay calls');
 
-      // Peer RPC timeout DOES still fall through to Cloud Relay
+      // The peer may have started the prompt and lost only its reply.
+      // Read the receipt with the same ID instead of attempting another send.
       rpcMockMode67 = 'timeout';
       const timeoutRes = await vmBox67.__dispatch67({
         type: 'send',
@@ -27721,9 +27722,12 @@ async function main() {
         provider: 'antigravity',
         prompt: 'Timeout fallback'
       });
-      assert.strictEqual(timeoutRes.ok, true);
-      assert.strictEqual(timeoutRes.mode, 'cloud');
-      assert.ok(fetchCalls67.length > 0, 'Peer device RPC timed out must still fall back to Cloud Relay');
+      assert.strictEqual(timeoutRes.ok, false);
+      assert.strictEqual(timeoutRes.blocked, 'delivery_unknown');
+      assert.strictEqual(timeoutRes.noRetry, true);
+      assert.strictEqual(timeoutRes.id, sent67.at(-1).cmdId);
+      assert.strictEqual(fetchCalls67.length, 0, 'A lost peer reply must not submit a second send');
+      assert.strictEqual(outboxSaved67.length, 0, 'An uncertain send must not auto-replay offline');
 
       // handleStreamDelta on draft-* must NEVER schedule fetchThreadDetail, and preserves slow failure message
       const hStart = tpText.indexOf('  function handleStreamDelta(rawDelta) {');
