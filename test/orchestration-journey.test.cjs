@@ -372,6 +372,41 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       await flush(win);
       check(doc.getElementById('auto-controls').children.length === 0, 'Closing #theo-auto did not dispose fleet');
 
+      const next = autoDetails.cloneNode(true);
+      autoDetails.replaceWith(next);
+      const grants = [];
+      win.TheoAutoFleet.bind({
+        devices:()=>[{id:'one'},{id:'two'},{id:'offline',online:false}],
+        locked:()=>false, connected:()=>true, openThread(){},
+        context:()=>({threadId:'chat',deviceId:'one',cwd:WS_MAIN,prompt:'From my current chat'}),
+        async request(id,input) {
+          check(input.action==='state' && id!=='offline' && !input.prompt,'Unexpected prompt or offline request');
+          const local = id==='one' ? WS_MAIN : WS_LONG;
+          return {...hostState,job:null,workspaces:[local],load:{version:1,slots:1,running:id==='one'?5:1,
+            eligible:[ACCT_B],accountRef:ACCT_B,projects:[{id:'repo',path:local}],baseline:'a'.repeat(64)}};
+        },
+        async queue(cmd){
+          grants.push(cmd);
+          return {id:cmd.id,phase:cmd.action==='cancel'?'cancelled':'waiting',
+            expires:Date.now()+1800000,terminal:cmd.action==='cancel'};
+        }
+      });
+      next.open=true;
+      await flush(win);
+      const taskForm=next.querySelector('form');
+      check(taskForm.elements.prompt.value==='From my current chat','Missing draft');
+      check(taskForm.elements.cwd.value===WS_MAIN && taskForm.elements.accountRef.value===ACCT_B,'Missing chat constraints');
+      check(!taskForm.querySelector('.theo-auto-settings').open,'Expected compact settings');
+      taskForm.querySelector('button[type=submit]').click();
+      await flush(win);
+      check(grants.length===1 && grants[0].preferred==='two' && grants[0].candidates[0].cwd===WS_LONG,'Incorrect placement');
+      check(taskForm.hidden,'Queued task should replace the form');
+      next.querySelector('button[data-action=stop]').click();
+      await flush(win);
+      check(grants[1].action==='cancel' && !taskForm.hidden,'Cancel must release the queue');
+      next.open=false;
+      await flush(win);
+
       const actions = requests.map(r => r.input.action).join(',');
       result.textContent = 'PASS 390px actions=' + actions + ' scrollWidth=' + doc.documentElement.scrollWidth;
     }

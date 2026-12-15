@@ -202,7 +202,7 @@
     const cleanDeviceId = typeof options.deviceId === 'string' ? options.deviceId.trim() : '';
 
     element.innerHTML = `<div class="theo-auto-fleet"${cleanDeviceId ? ` data-device-id="${escapeHtml(cleanDeviceId)}"` : ''}>
-      <p class="theo-auto-fleet__status" role="status" aria-live="polite">Checking servers?</p>
+      <p class="theo-auto-fleet__status" role="status" aria-live="polite">Checking servers…</p>
       <div class="theo-auto-fleet__controls-host"></div>
       <section class="theo-auto-fleet__inspect" aria-label="Task inspection" hidden>
         <div class="theo-auto-fleet__inspect-head">
@@ -676,7 +676,7 @@
       const summary = form.querySelector('[data-settings-summary]');
       if (summary) summary.textContent = [activeRole === 'build' ? 'Build' : 'Design',
         selectedAcct?.label || 'Choose account',reviewCheckbox.checked && 'Review',
-        visualCheckbox.checked && 'Visual'].filter(Boolean).join(' ? ');
+        visualCheckbox.checked && 'Visual'].filter(Boolean).join(' · ');
       const hostActiveAcct = accounts.find((acct) => acct.active) || null;
       if (hasLoadedSupported && accounts.length === 0) {
         accountBadgeEl.textContent = 'Locked · 0 accounts';
@@ -962,6 +962,8 @@
         }
         const accountRef = typeof accountSelect.value === 'string' ? accountSelect.value.trim() : '';
         if (!accountRef || !accountMap.has(accountRef)) {
+          const settings = form.querySelector('.theo-auto-settings');
+          if (settings) settings.open = true;
           rejectValidation('Select an explicit Codex account before starting Auto.');
         }
         if (cmd.role !== 'build' && cmd.role !== 'design') {
@@ -1184,7 +1186,7 @@
     });
   }
 
-  function bind({ devices, request, locked, openThread, context = () => ({}) }) {
+  function bind({ devices, request, queue, connected, locked, openThread, context = () => ({}) }) {
     const details = document.getElementById('theo-auto');
     const hosts = document.getElementById('auto-host');
     const controls = document.getElementById('auto-controls');
@@ -1194,6 +1196,7 @@
     if (note) details.insertBefore(note,controls);
     let active, serial = 0, pending = false;
     const drafts = new Map();
+    const owners = new Map();
     const hint = text => { if (note && note.textContent !== text) note.textContent = text; };
     const name = d => d?.name || d?.deviceName || d?.id || 'server';
     const list = () => devices().filter(d => d?.id && d.id !== 'auto');
@@ -1205,9 +1208,9 @@
           !d.state ? 'Checking' : !d.state.supported ? 'Update required' :
           d.busy ? 'Busy' : 'Ready';
         const count = d.state?.load?.running ?? d.running;
-        options.push(new Option(name(d)+' ? '+status+(count ? ' ? '+count+' running' : ''),d.id));
+        options.push(new Option(name(d)+' · '+status+(count ? ' · '+count+' running' : ''),d.id));
       }
-      if (pin !== 'auto' && !rows.some(d => d.id === pin)) options.push(new Option(pin+' ? Offline',pin));
+      if (pin !== 'auto' && !rows.some(d => d.id === pin)) options.push(new Option(pin+' · Offline',pin));
       const key = JSON.stringify(options.map(o => [o.value,o.text]));
       if (hosts.dataset.list !== key) {
         hosts.replaceChildren(...options);
@@ -1224,10 +1227,11 @@
       const ctx = context();
       const key = ctx.threadId || 'new';
       const storageKey = 'theo.orchestration.owner.v1.'+key;
-      let owner;
-      try { owner = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+      let owner = owners.get(key);
+      try { owner = JSON.parse(localStorage.getItem(storageKey)) || owner; } catch {}
       function remember(next) {
         owner = next;
+        if (next) owners.set(key,next); else owners.delete(key);
         try {
           if (next) localStorage.setItem(storageKey,JSON.stringify(next));
           else localStorage.removeItem(storageKey);
@@ -1238,7 +1242,7 @@
       const pin = () => hosts.value || 'auto';
       display(list(),draft.pin || 'auto');
       hosts.disabled = !!owner || pending;
-      hint('Checking paired servers?');
+      hint('Checking paired servers…');
       const form = () => controls.querySelector('form');
       const selected = () => form()?.elements;
       async function probe(d, query) {
@@ -1248,27 +1252,51 @@
           return {...d,state,busy:!!(state.job && !state.job.terminal) || state.load?.slots === 0};
         } catch { return {...d,error:true}; }
       }
+      function queueView(status) {
+        const phase = status.phase;
+        if (status.missing || status.terminal) {
+          remember(null);
+          hosts.disabled = false;
+          const reason = {cancelled:'Queue cancelled.',expired:'Queue expired after 30 minutes.',
+            blocked:'Could not confirm a start. Inspect the original server before retrying.',
+            finished:'The queued job ended.'}[phase] || 'No queued job found.';
+          hint(reason);
+          return {supported:true,job:null,reason};
+        }
+        if (status.jobId && status.deviceId) {
+          jobServer = target = status.deviceId;
+          remember({id:target,jobId:status.jobId,name:name(list().find(d=>d.id===target))});
+          return read();
+        }
+        const waiting = phase === 'waiting' || phase === 'paused';
+        const title = waiting ? 'Waiting for a server' : 'Confirming start on '+name(list().find(d=>d.id===status.deviceId));
+        const reason = waiting ? 'Will start automatically when a matching server is free. Expires at '+
+          new Date(status.expires).toLocaleTimeString()+'.' : 'Checking the original server before enabling job controls.';
+        hint(title);
+        return {supported:true,reason,job:{jobId:status.id,status:title,paused:phase==='paused',terminal:false,tasks:[]}};
+      }
       async function read() {
         if (!current(n)) throw Error('Reopen Orchestrate to continue.');
+        if (owner?.queueId) return queueView(await queue({action:'status',id:owner.queueId}));
         const stamp = revision;
         const rows = await Promise.all(list().map(d => probe(d,{
           ...(ctx.deviceId === d.id ? {threadId:ctx.threadId} : {}),
           ...(owner?.id === d.id ? {intentId:owner.intentId} : {}),
           role:selected()?.role.value, visual:selected()?.visual.checked
         })));
-        if (!current(n) || stamp !== revision) throw Error('Updating server selection?');
+        if (!current(n) || stamp !== revision) throw Error('Updating server selection…');
         display(rows,pin());
         const ranked = rankServers(rows,ctx.deviceId);
         const fixed = pin() !== 'auto';
         const source = rows.find(d => d.id === ctx.deviceId);
-        const activeJob = ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
+        const activeJob = !home && ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
         const chosen = owner ? rows.find(d => d.id === owner.id) : activeJob ||
           (fixed ? rows.find(d => d.id === pin()) :
             rows.find(d => d.id === home && selected()?.cwd.value) ||
             (ctx.cwd && source?.state?.workspaces?.includes(ctx.cwd) ? source : ranked[0]));
         if (!chosen?.state) {
-          const message = owner ? 'Waiting for '+(owner.name || owner.id)+' ? Checking the original job' :
-            fixed ? 'Waiting for pinned server ? '+name(chosen) : 'No server is available. Your draft will stay here.';
+          const message = owner ? 'Waiting for '+(owner.name || owner.id)+' · Checking the original job' :
+            fixed ? 'Waiting for pinned server · '+name(chosen) : 'No server is available. Your draft will stay here.';
           hint(message);
           throw Error(message);
         }
@@ -1279,11 +1307,11 @@
         }
         if (owner && (owner.jobId || s.load?.receipt) && s.job?.jobId !== (owner.jobId || s.load.receipt)) {
           remember(null);
-          throw Error('The earlier run ended. Updating server status?');
+          throw Error('The earlier run ended. Updating server status…');
         }
         target = chosen.id;
         jobServer = chosen.id;
-        if (s.job && !s.job.terminal) {
+        if (s.job && !s.job.terminal && (owner || !home)) {
           remember({id:chosen.id,name:name(chosen),jobId:s.job.jobId});
           hosts.disabled = true;
           hint('Running on '+name(chosen));
@@ -1294,13 +1322,22 @@
         home = chosen.id;
         const accountRef = draft.account || (chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef);
         const cwd = (draft.deviceId === chosen.id && draft.cwd) || (chosen.id === ctx.deviceId ? ctx.cwd : '');
-        hint((fixed ? 'Only ' : '')+name(chosen)+(chosen.busy ? ' ? Busy' : ' ? '+(s.load?.running ?? chosen.running ?? 0)+' running')+
-          (s.load?.unresolved ? ' ? Waiting for the previous writer to stop' : ''));
-        return {...s,defaults:{cwd,accountRef}};
+        hint((fixed ? 'Only ' : '')+name(chosen)+(chosen.busy ? ' · Busy' : ' · '+(s.load?.running ?? chosen.running ?? 0)+' running')+
+          (s.load?.unresolved ? ' · Waiting for the previous writer to stop' : ''));
+        return {...s,job:s.job?.terminal?s.job:null,defaults:{cwd,accountRef}};
       }
       async function send(input) {
         if (input.action === 'state') return read();
-        if (!current(n) || pending || !target) throw Error('Wait for the server check.');
+        if (!current(n) || pending) throw Error('Wait for the server check.');
+        if (owner?.queueId && input.jobId === owner.queueId) {
+          const status = await queue({action:input.action==='stop'?'cancel':input.action,id:owner.queueId});
+          const result = await queueView(status);
+          if (status.phase==='sent' || status.jobId) {
+            result.reason='Dispatch already began. Wait for confirmation and use the job controls.';
+          }
+          return result;
+        }
+        if (!target) throw Error('Wait for the server check.');
         if (input.action !== 'start') {
           const result = await request(jobServer,input);
           if (result.job?.terminal) { remember(null); hosts.disabled = false; }
@@ -1312,7 +1349,7 @@
         try {
           const first = await probe(list().find(d=>d.id===original) || {id:original,online:false},{role:input.role,visual:input.visual});
           const project = first.state?.load?.projects?.find(w => w.path === input.cwd);
-          const candidates = project && pin() === 'auto' && !input.previewUrl ? list() : [{id:original}];
+          const candidates = project && pin() === 'auto' && connected?.() && !input.previewUrl ? list() : [{id:original}];
           const rows = project ? await Promise.all(candidates.map(d => probe(d,{
             projectId:project.id, role:input.role, visual:input.visual
           }))) : [first];
@@ -1321,6 +1358,19 @@
           const choices = matchServers(rows,original,project,input);
           if (!current(n)) throw Error('Start cancelled before dispatch.');
           const winner = choices[0];
+          if (baseline && connected?.() && queue) {
+            const available = matchServers(rows.map(d=>({...d,busy:false})),original,project,input)
+              .filter(d=>!d.state.load.unresolved && d.state.load.version===1);
+            if (available.length) {
+              const id = crypto.randomUUID();
+              const candidates = available.map(d=>({id:d.id,cwd:d.id===original ? input.cwd :
+                d.state.load.projects.find(w=>w.id===project.id).path}));
+              remember({queueId:id});
+              const status = await queue({action:'enqueue',id,project:project.id,preferred:winner?.id,
+                candidates,task:{...input,baseline}});
+              return queueView(status);
+            }
+          }
           if (!winner) throw Error('No available server matches this project, account and checks. Check Settings or wait for capacity.');
           const cwd = winner.id === original ? input.cwd : winner.state.load.projects.find(w => w.id === project.id).path;
           const requestId = crypto.randomUUID();

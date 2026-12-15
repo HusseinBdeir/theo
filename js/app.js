@@ -8929,7 +8929,7 @@ init();
     devices: () => S.getUnifiedFleetDevices().map(d => ({
       ...d, running: (S.appState?.rows || []).filter(r => (r.deviceId || S.appState.device?.id) === d.id &&
         (r.status === 'working' || r.dot === 'running' || r.bgRunningCount > 0)).length
-    })), request: S.requestAutoJob, locked: isPinLocked,
+    })), request: S.requestAutoJob, queue:S.requestAutoQueue, connected:S.autoQueueConnected, locked: isPinLocked,
     context() {
       const threadId = S.prefs.selectedThreadId;
       const row = S.appState?.rows?.find(r => r.id === threadId);

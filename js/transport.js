@@ -3303,6 +3303,14 @@
     };
   }
 
+  async function requestAutoQueue(command) {
+    if (!edgeWsAuthed || edgeWs?.readyState !== 1) throw Error('Reconnect to the fleet to check the queue.');
+    const response = await sendWsRpc(edgeWs, {type:'rpc_cmd',targetDeviceId:'edge_cache',
+      cmd:{type:'autoQueue',command}},15000);
+    if (!response?.ok || !response.result) throw Error(response?.error || 'Check queue status before starting again.');
+    return response.result;
+  }
+
   // Deliberately live-only. A timeout is ambiguous, so never fail over after sending.
   async function requestAutoJob(targetDeviceId, input) {
     if (!targetDeviceId || targetDeviceId === 'auto') throw Error('Choose a connected device.');
@@ -9181,7 +9189,8 @@
     getLiveStreamForThread: (tid) =>
       liveStreamsByThreadId.get(cleanTargetThreadId(tid) || String(tid || '').trim()) || null,
     getUnifiedFleetDevices,
-    requestAutoJob,
+    requestAutoJob, requestAutoQueue,
+    autoQueueConnected: () => edgeWsAuthed && edgeWs?.readyState === 1,
     handleAccountSignInAct,
     hasAnyPairingCredentials,
     hasLiveAttachmentTransport,
