@@ -2928,6 +2928,11 @@
         const pending = S.pendingRowOverrides.get(realId) || null;
         const pendingSays = (key) => Boolean(pending) && Object.prototype.hasOwnProperty.call(pending, key);
         const known = listed && !listed.archived && !(pendingSays('archived') && pending.archived) ? listed : null;
+        // A worker can stream before its first list entry. Once listed, the owner's
+        // placement (including an unlink) takes precedence over launch metadata.
+        const launchParent = !listed && !pending?.archived && delta.parentId !== realId &&
+          Number(delta.parentUpdatedAt) > 0 && cleanTargetThreadId(delta.parentId || '') ? delta : null;
+        const placement = pendingSays('parentId') ? pending : known || launchParent;
         const keptTitle = (pendingSays('title') && pending.title) || known?.title || '';
         const keptPin = pendingSays('pinned')
           ? pending.pinned
@@ -2945,8 +2950,8 @@
           folder: delta.folder || delta.workspaceName || known?.folder || '',
           model: delta.model || known?.model || '',
           group: (pendingSays('group') ? pending.group : known?.group) || '',
-          parentId: (pendingSays('parentId') ? pending.parentId : known?.parentId) || '',
-          parentUpdatedAt: Number((pendingSays('parentId') ? pending.parentUpdatedAt : known?.parentUpdatedAt) || 0),
+          parentId: placement?.parentId || '',
+          parentUpdatedAt: Number(placement?.parentUpdatedAt || 0),
           ...(keptPin || {}),
           ...(known?.open ? { open: true } : {}),
           deviceId: delta.deviceId || known?.deviceId || '',

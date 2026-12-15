@@ -451,12 +451,17 @@ module.exports = {
       assert.strictEqual(peerMarkAfter && peerMarkAfter.text, 'Live 109', '#109 an older view of the release pills never replaces the one kept');
 
       // 9. The PC's own list drops the running session; its stream draws a stand-in.
-      const stream = (id, prompt) =>
-        evalJs(`((d) => { window.__theoHandleStreamDelta(d); return true; })(${JSON.stringify({ provider: 'claude', threadId: id, runKey: `rk109-${short(id)}`, status: 'working', prompt, deviceId: DEV, fullText: 'Working on it' })})`);
+      const stream = (id, prompt, placement = {}) =>
+        evalJs(`((d) => { window.__theoHandleStreamDelta(d); return true; })(${JSON.stringify({ provider: 'claude', threadId: id, runKey: `rk109-${short(id)}`, status: 'working', prompt, deviceId: DEV, fullText: 'Working on it', ...placement })})`);
+      const firstChild = 'b1090099-0000-4000-8000-000000000099';
+      const launchLink = { parentId: PLAN, parentUpdatedAt: t(61000) };
+      await stream(firstChild, 'New linked worker', launchLink);
+      const firstParent = await evalJs(`window.__theoTestWs.getState().rows.find(r => r.id === '${firstChild}')?.parentId`);
+      assert.strictEqual(firstParent, PLAN, '#109 the first stream frame already links a new worker');
       const dropAndStream = async (at, label) => {
         await liveList([planRow, otherRow], at);
         await waitCond(`!${rowDrawn(KID)}`, `the session leaves the list the PC sent (${label})`);
-        await stream(KID, 'typed words 109');
+        await stream(KID, 'typed words 109', launchLink);
         await waitCond(rowDrawn(KID), `stand-in row drawn (${label})`);
       };
       await dropAndStream(t(62000), 'linked');
