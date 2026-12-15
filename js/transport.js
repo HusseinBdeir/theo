@@ -6546,7 +6546,9 @@
     const cmd = {
       ...cmdObj,
       id:
-        cmdObj?.id && String(cmdObj.id).startsWith('cmd-')
+        cmdObj?.type === 'send' && /^cmd-[\w.-]{1,120}$/.test(cmdObj.cmdId || '')
+          ? cmdObj.cmdId
+          : cmdObj?.id && String(cmdObj.id).startsWith('cmd-')
           ? cmdObj.id
           : `cmd-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
       threadId: targetThreadId,

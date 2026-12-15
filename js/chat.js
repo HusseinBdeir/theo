@@ -17504,7 +17504,8 @@
     }
     const sendRequest = {
       type: 'send',
-      id: cmdId,
+      id: targetId,
+      cmdId,
       createdAt,
       threadId: targetId,
       draftThreadId: draftId || undefined,

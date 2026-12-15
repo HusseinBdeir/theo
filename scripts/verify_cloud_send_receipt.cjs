@@ -34,8 +34,9 @@ async function verifyUncertainSend() {
   };
   vm.runInNewContext(dispatch, api);
   const item = { type: 'send', id: 'cmd-test', threadId: 'thread', prompt: 'Start', createdAt: 12 };
-  const result = await api.dispatchRemoteCommand(item);
+  const result = await api.dispatchRemoteCommand({ ...item, id: item.threadId, cmdId: item.id });
   assert.equal(posts.length, 1);
+  assert.equal(posts[0].threadId, item.threadId);
   assert.equal(posts[0].id, item.id);
   assert.equal(result.blocked, 'delivery_unknown');
   assert.equal(S.outbox.length, 0);
