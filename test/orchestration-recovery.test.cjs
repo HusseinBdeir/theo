@@ -51,6 +51,8 @@ async function exercise(framePage, scenario) {
     } else if (cmd.action === 'cancel') {
       recovery.stopRequested = true;
       record('running');
+    } else if(cmd.action==='resolve'&&scenario==='refused'){
+      return {id:intent,phase:'blocked',terminal:true};
     } else if (cmd.action !== 'status') throw Error('Unexpected queue action');
     if (missing) return { missing: true };
     return structuredClone({ id: intent, deviceId, jobId, terminal, recovery,
@@ -61,6 +63,7 @@ async function exercise(framePage, scenario) {
     if (!online) throw Error('Synthetic host offline');
     if (input.action === 'pause') paused = true;
     else if (input.action === 'resume') paused = false;
+    else if (input.action==='stop'&&scenario==='directStop')terminal=true;
     else if (input.action !== 'state') throw Error('Unexpected host action');
     return {
       supported: true, workspaces: [cwd], accounts: [{ ref: account, label: 'Synthetic' }],
@@ -153,7 +156,12 @@ async function exercise(framePage, scenario) {
   await flush();
   oneStart();
   const initial = ['Waiting for a server', 'Start sent', 'Running'];
-  if (scenario === 'lost') {
+  if(scenario==='refused'){
+    connected=false;releaseStart();await flush();
+    connected=true;missing=true;await reopen();await poll();
+    check(!find('#auto-host').disabled,'Confirmed refusal retained the server lock');
+    check(!find('button[type=submit]').disabled,'Confirmed refusal retained the start lock');
+  } else if (scenario === 'lost') {
     connected = false;
     releaseStart();
     await flush();
@@ -190,10 +198,21 @@ async function exercise(framePage, scenario) {
     controls('Running', ['pause', 'stop']);
     history(initial);
     check(hostCalls.at(-1).intentId === intent, 'Live probe did not carry the queue intent');
-    if (scenario === 'disconnect') {
+    if(scenario==='directStop'){
+      connected=false;
+      await poll();controls('Running',['stop']);
+      button('stop').click();await flush();
+      const stops=hostCalls.filter(c=>c.action==='stop');
+      check(stops.length===1&&stops[0].id===deviceId&&stops[0].jobId===jobId,'Wrong direct Stop');
+      controls('Stopped',[]);
+    } else if(scenario==='pruned'){
+      missing=true;await poll();controls('Running',['stop']);
+      terminal=true;await poll();controls('Stopped',[]);
+      check(!find('#auto-host').disabled,'Pruned job retained the server lock');
+    } else if (scenario === 'disconnect') {
       connected = false;
       await poll();
-      check(button('pause').disabled && button('stop').disabled, 'Disconnected controls still enabled');
+      controls('Running',['stop']);
       check(find('form').hidden, 'Disconnected live job exposed Start');
       history(initial);
       connected = true;
@@ -249,7 +268,7 @@ async function exercise(framePage, scenario) {
     }
   }
   oneStart();
-  check(queueCalls.every(c => ['enqueue', 'status', 'cancel'].includes(c.action)), 'Unexpected queue command');
+  check(queueCalls.every(c => ['enqueue', 'status', 'cancel', 'resolve'].includes(c.action)), 'Unexpected queue command');
 }
 
 function browserTest(name, scenario) {
@@ -285,3 +304,7 @@ browserTest('v3 confirmed job survives queue disconnect, offline host and reopen
 browserTest('v3 lost Start reply survives repeated Start, reopen, offline Stop and reconnect', 'lost');
 browserTest('v3 mismatched host receipt or job hides unrelated tasks and keeps durable Stop', 'mismatch');
 browserTest('v3 confirmed history survives live Pause and Resume', 'history');
+
+browserTest('v3 original host permits receipt-bound Stop during a relay outage', 'directStop');
+browserTest('v3 pruned queue job reconciles original terminal receipt', 'pruned');
+browserTest('v3 missing enqueue needs durable resolution before unlocking Start', 'refused');

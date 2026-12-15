@@ -207,7 +207,7 @@
     const steps={build:'Build',design:'Design',review:'Review',visual:'Visual check'};
     const history=rec?.version===3 && Array.isArray(rec.events) ? rec.events.slice(-32)
       .filter(e=>e && Object.hasOwn(phases,e.phase)).map(e=>{
-        const label=e.stopRequested && e.phase!=='finished'?'Stop requested':phases[e.phase];
+        const label=e.stopRequested && ['running','sent','waiting','paused'].includes(e.phase)?'Stop requested':phases[e.phase];
         const time=Number.isSafeInteger(e.at) && e.at>0?new Date(e.at).toLocaleTimeString():'';
         return '<li>'+escapeHtml([time,label,Object.hasOwn(steps,e.step)?steps[e.step]:''].filter(Boolean).join(' · '))+'</li>';
       }).join('') : '';

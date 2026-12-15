@@ -1369,11 +1369,44 @@
         }
       }
       let confirmedHistory;
+      async function originalHost(input) {
+        const {queueId,id,jobId}=owner;
+        if(!id||!jobId)throw Error('Waiting for the original queue receipt.');
+        const live=await request(id,{action:'state',intentId:queueId});
+        if(!current(n)||queueId!==owner?.queueId||live.load?.receipt!==jobId)
+          throw Error('Checking the original job.');
+        if(live.job?.jobId!==jobId){
+          if(live.load.completedReceipt!==jobId)throw Error('Waiting for the original server to confirm completion.');
+          remember(null);hosts.disabled=false;
+          return {supported:true,job:null,reason:'The original run ended.'};
+        }
+        jobServer=target=id;
+        if(live.job.terminal&&!live.load.unresolved){
+          remember(null);hosts.disabled=false;
+          return live;
+        }
+        const recovery=confirmedHistory?.queueId===queueId?confirmedHistory.recovery:live.job.recovery;
+        if(input){
+          if(input.action!=='stop'||input.jobId!==jobId)throw Error('Stale job control.');
+          const result=await request(id,{action:'stop',jobId});
+          if(!current(n)||owner?.queueId!==queueId||result.job?.jobId!==jobId)
+            throw Error('Checking Stop on the original server.');
+          return result;
+        }
+        hint('Checking the original server directly.');
+        return {...live,job:{...live.job,terminal:false,waiting:true,recovery}};
+      }
       async function queueView(status) {
         if (!current(n) || !owner?.queueId || (!status.missing && status.id !== owner.queueId))
           throw Error('Checking the current run.');
+        if(status.missing){
+          if(owner.jobId)return originalHost();
+          const id=owner.queueId;
+          status=await queue({action:'resolve',id});
+          if(!current(n)||owner?.queueId!==id||status.id!==id||status.missing)
+            throw Error('Waiting for the original queue receipt.');
+        }
         const recovery=status.recovery?.version===3 ? status.recovery : undefined;
-        if (status.missing) throw Error('Waiting for the original queue receipt. Check the server before retrying.');
         if (recovery && status.jobId && status.deviceId) {
           const queueId=owner.queueId;
           const server=list().find(d=>d.id===status.deviceId);
@@ -1392,7 +1425,7 @@
             hint('Last run on '+label);
             if (matched && live.job.terminal) return {...live,job:{...live.job,recovery}};
             return {supported:true,reason:'The original run ended. Reconnect to inspect its result.',
-              job:{jobId:status.jobId,status:'Run ended',terminal:true,tasks:[],recovery}};
+              job:{jobId:status.jobId,status:({cancelled:'Stopped',blocked:'Blocked'})[status.phase]||'Run ended',terminal:true,tasks:[],recovery}};
           }
           const stopping=recovery.stopRequested || live?.job?.status==='Stop requested' && matched;
           if (matched && !live.job.terminal) {
@@ -1429,7 +1462,17 @@
       }
       async function read() {
         if (!current(n)) throw Error('Reopen Orchestrate to continue.');
-        if (owner?.queueId) return queueView(await queue({action:'status',id:owner.queueId}));
+        if (owner?.queueId) {
+          const id=owner.queueId;
+          let status;
+          try {status=await queue({action:'status',id});}
+          catch(err){
+            if(current(n)&&owner?.queueId===id&&owner.jobId)return originalHost();
+            throw err;
+          }
+          if(owner?.queueId!==id)throw Error('Updating the current run.');
+          return queueView(status);
+        }
         const stamp = revision;
         const rows = await Promise.all(list().map(d => probe(d,{
           ...(ctx.deviceId === d.id ? {threadId:ctx.threadId} : {}),
@@ -1516,7 +1559,15 @@
         if (!current(n) || pending) throw Error('Wait for the server check.');
         if (owner?.queueId && (input.jobId === owner.queueId ||
             (input.jobId===owner.jobId && input.action==='stop'))) {
-          const status = await queue({action:input.action==='stop'?'cancel':input.action,id:owner.queueId});
+          const id=owner.queueId;
+          let status;
+          try {status=await queue({action:input.action==='stop'?'cancel':input.action,id});}
+          catch(err){
+            if(current(n)&&owner?.queueId===id&&owner.jobId&&input.action==='stop')return originalHost(input);
+            throw err;
+          }
+          if(owner?.queueId!==id)throw Error('Updating the current run.');
+          if(status.missing&&owner.jobId&&input.action==='stop')return originalHost(input);
           const result = await queueView(status);
           if (!status.recovery && (status.phase==='sent' || status.jobId)) {
             result.reason='Dispatch already began. Wait for confirmation and use the job controls.';
