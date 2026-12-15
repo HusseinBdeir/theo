@@ -5654,6 +5654,7 @@
           ? renderReleasePillHtml(relMark)
           : ''
       }
+      ${S.waitWatchHtml?.(r) || ''}
       ${bgInfo ? renderBgRowPillHtml(r.id, bgInfo) : ''}
       ${account ? '<span class="ide-account-end" data-dp-key="account-end">' : ''}
       ${renderAccountPillHtml(account, true)}
@@ -5722,7 +5723,7 @@
     const dotCls = isLinkedDraft ? 'open' : ideRowDotClass(r, qCnt, isOpenTab);
     const age = isLinkedDraft ? 'draft' : shortSidebarAge(getRowLastWorkedMs(r));
     const bgInfo = isLinkedDraft ? null : getSessionRunningBgInfo(r);
-    const bgSig = isLinkedDraft ? '' : bgInfoSig(bgInfo);
+    const bgSig = isLinkedDraft ? '' : bgInfoSig(bgInfo) + JSON.stringify([r.waitWatch, r.waitReviews]);
     const isArc = Boolean(r.archived);
     const isSubRow = Boolean(subMeta?.isSubRow);
     const neon = Boolean(!isLinkedDraft && !isArc && S.shouldShowSessionNeonPill(r, provKey));

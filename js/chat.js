@@ -2427,10 +2427,11 @@
       .replace(/^(?:Read|Viewed|Analyzed|Updated|Wrote|Pattern)\s+/i, '')
       .trim()
       .slice(0, 96);
-    const startIso = m?.startedAt || m?.createdAt || srv?.startedAt || '';
-    const parsedStart = startIso ? Date.parse(startIso) : 0;
+    const startIso = m?.startedAt || srv?.startedAt || m?.createdAt || '';
+    const run = threadDetail?.id && S.appState?.activeDirectRuns?.find(r => r.threadId === threadDetail.id);
+    const parsedStart = Number(run?.startedAt) || (typeof startIso === 'number' ? startIso : Date.parse(startIso));
     const startMs =
-      Number.isFinite(parsedStart) && parsedStart > 0 && Date.now() - parsedStart < 3600000
+      Number.isFinite(parsedStart) && parsedStart > 0 && parsedStart <= Date.now()
         ? parsedStart
         : Date.now() - Math.max(1, Number(m?.turnDurationSec || m?.thinkingDurationSec || 2)) * 1000;
     const elapsedSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
@@ -2477,7 +2478,7 @@
           ${targetBadgeHtml}
           ${subPreview}
           <span class="vs-live-meta tabular">
-            <span class="vs-live-elapsed" data-live-elapsed-start="${Number(liveAct.startMs || Date.now())}">${S.esc(liveAct.elapsedLabel)}</span>
+            <span class="vs-live-elapsed" data-micro-tip="Elapsed turn time" data-live-elapsed-start="${Number(liveAct.startMs || Date.now())}">${S.esc(liveAct.elapsedLabel)}</span>
             ${
               countsHtml
                 ? `<span class="vs-live-sep" aria-hidden="true">·</span><span class="vs-live-counts">${countsHtml}</span>`

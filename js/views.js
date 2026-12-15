@@ -2530,6 +2530,13 @@
         ...(keepPrevSettled ? { state: prev.state, completedAt: prev.completedAt } : {})
       });
     }
+    const progressTasks = row?.waitWatch?.progressTasks;
+    if (Array.isArray(progressTasks) && now - row.waitWatch.lastChange < 600000) {
+      for (const id of progressTasks) {
+        const task = byId.get(String(id));
+        if (task) delete task.silentSince;
+      }
+    }
     const hasLiveRowSummary = Boolean(
       row && (Array.isArray(row.bgTasks) || Array.isArray(row.backgroundTasks) || typeof row.bgRunningCount === 'number')
     );
@@ -2995,7 +3002,56 @@
       .join('');
   }
 
+  // A separate cue preserves the session's unread state and the background task inspector.
+  function waitWatchHtml(row, expanded = false) {
+    if (!row || row.archived || S.isRowHostOffline?.(row)) return '';
+    const reviews = Array.isArray(row.waitReviews) ? row.waitReviews : [];
+    const watch = row.waitWatch;
+    if (!watch && !reviews.length) return '';
+    const labels = { waiting: 'Waiting', prolonged: 'Prolonged wait', loop: 'Possible loop', budget: 'Budget review', escalated: 'Escalated' };
+    const clock = '<circle cx="8" cy="8" r="6.25"/><path d="M8 4v4l3 2"/>';
+    const repeat = '<path d="M2 7V5a2 2 0 0 1 2-2h9l-2-2m2 2-2 2M14 9v2a2 2 0 0 1-2 2H3l2-2m-2 2 2 2"/>';
+    const badge = (level, text, tip) => {
+      const icon = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        (level === 'loop' ? repeat : level === 'escalated' ? '<path d="m3 8 5-5 5 5M8 3v11"/>' : clock) + '</svg>';
+      return '<span class="wait-watch ww-' + level + '" aria-label="' + S.esc(tip) + '" data-micro-tip="' + S.esc(tip) + '">' + icon + '<span>' + S.esc(text) + '</span></span>';
+    };
+    const parts = [];
+    if (watch && Object.hasOwn(labels, watch.level)) {
+      const line = [labels[watch.level], Number(watch.minutes) + 'm waiting', Number(watch.count) + ' polls'];
+      if (watch.commandAt) line.push('Command ' + Math.max(0, Math.floor((Date.now() - watch.commandAt) / 60000)) + 'm');
+      if (watch.lastCheck) line.push('Latest check ' + watch.lastCheck);
+      if (watch.lastChange) line.push('Progress observed ' + (formatSilentAge(watch.lastChange) || '<1m') + ' ago');
+      if (watch.budgetMinutes) line.push('Worker review due');
+      if (watch.escalated) line.push('Escalated to parent');
+      const tip = line.join(' \u00b7 ');
+      parts.push(badge(watch.level, expanded ? tip : labels[watch.level], tip));
+    }
+    if (reviews.length) {
+      const details = reviews.map(w => {
+        const child = S.appState?.rows?.find(r => r.id === w.id);
+        const tip = 'Escalated for review \u00b7 ' + String(child?.title || w.id).slice(0, 72) +
+          ' \u00b7 ' + Number(w.minutes) + 'm waiting \u00b7 ' + Number(w.completedSteps) + ' steps done' +
+          (w.lastCheck ? ' \u00b7 ' + w.lastCheck : '') + (w.budgetMinutes ? ' \u00b7 Worker review due' : '');
+        if (!expanded) return tip;
+        const pill = badge('escalated', tip, tip);
+        return child ? '<button type="button" data-open-chat="' + S.esc(child.id) + '">' + pill + '</button>' : pill;
+      });
+      parts.unshift(expanded ? details.join('') : badge('escalated', 'Escalated ' + reviews.length, details.join(' / ')));
+    }
+    return parts.join('');
+  }
+
   function renderChatBgTasks(activeRow, threadDetail, provKey, isNewDraft) {
+    const strip = S.$('chat-wait-watch');
+    if (strip) {
+      const content = isNewDraft ? '' : waitWatchHtml(activeRow, true);
+      if (strip._waitHtml !== content) {
+        strip.innerHTML = content;
+        strip._waitHtml = content;
+      }
+      strip.hidden = !content;
+    }
     const pillBtn = S.$('btn-bg-tasks');
     const pillDot = S.$('bg-pill-dot');
     const pillLbl = S.$('bg-tasks-pill-label');
@@ -4804,6 +4860,7 @@
         : '';
     })();
     const exceptionPillsHtml = [
+      waitWatchHtml(r),
       devBadgeHtml,
       grpObj ? `<span class="tag-pill sess-group-pill">${S.esc(grpObj.name)}</span>` : '',
       !r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : '',
@@ -7474,6 +7531,7 @@
     quotaWindowSummary,
     getSessionBackgroundTasks,
     refreshSilentTaskAges,
+    waitWatchHtml,
     silentAgeHtml,
     handleMfgTopupAction,
     handleSessionsBulkClick,

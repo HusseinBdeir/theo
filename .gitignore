@@ -4,6 +4,7 @@ scripts/*
 scripts/efficiency/*
 !scripts/efficiency/*.py
 !scripts/verify_theo_pwa.cjs
+!scripts/verify_wait_watch.cjs
 !scripts/_pwa_checks.cjs
 !scripts/pwa_checks/
 !scripts/verify_pwa_checks.cjs
