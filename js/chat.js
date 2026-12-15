@@ -2098,6 +2098,23 @@
     return { notifications, humanText: stripped };
   }
 
+  // The Hub sends these as real turns. Keep their ordinals for editing later prompts,
+  // but don't show them or learn their sentences as the owner's frequent prompts.
+  const limitResumeIntro = 'continue - Note: the previous request stopped on a usage limit.';
+  const limitResumeTail = 'Carry on from where you stopped; re-run or re-check anything that may have been cut off.';
+  const limitResumeReasons = [
+    'The limit has reset.',
+    'THEO switched to a standby account that has room for this model.',
+    'The owner asked to resume now; if the limit still holds, this request may stop on it again.'
+  ];
+  const limitResumeSentences = new Set([limitResumeIntro, ...limitResumeReasons, limitResumeTail]);
+  const limitResumePrompts = new Set(limitResumeReasons.map((reason) => `${limitResumeIntro} ${reason} ${limitResumeTail}`));
+
+  function isLimitResumePrompt(text) {
+    const body = text.replace(/^<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>$/i, '$1');
+    return limitResumePrompts.has(body);
+  }
+
   function isNonSubstantiveUserTurn(m) {
     if (!m) return true;
     if (m.role === 'checkpoint' || m.kind === 'task-notification') return true;
@@ -6365,7 +6382,7 @@
                 savedOpenMap
               )}</div>`
             : '';
-          if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup)) {
+          if (m.kind === 'task-notification' || (!humanText && !hasSpecialUserMarkup) || isLimitResumePrompt(humanText)) {
             if (tnHtml) {
               streamSpecs.push({ key: allocStreamKey('tn', turnIdKey), sig: tnHtml, html: tnHtml, stepSpecs: null });
             }
@@ -12327,7 +12344,7 @@
       for (const [norm, ent] of Object.entries(c.v).slice(0, FREQ_MAX_VARIANTS)) {
         if (!norm || norm.length > 140) continue;
         const x = String(ent?.x || '').slice(0, 140);
-        if (!x) continue;
+        if (!x || limitResumeSentences.has(x)) continue;
         v[norm] = { x, n: finiteNonNeg(ent?.n, 1e6) };
       }
       if (!Object.keys(v).length) continue;
@@ -12543,7 +12560,7 @@
       const wrapped = String(human || '').match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
       human = stripClaudeInternalTags(wrapped ? wrapped[1] : human).trim();
       // Long turns are specs or pasted material, not habits.
-      if (!human || human.length > 400) continue;
+      if (!human || human.length > 400 || isLimitResumePrompt(human)) continue;
       const ctx = classifyReplyContext(lastAssistantText);
       for (const raw of splitPromptSentences(human)) {
         const norm = normalizePromptSentence(raw);
