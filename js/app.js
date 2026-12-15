@@ -4834,6 +4834,7 @@
           S.renderChatView(false);
           modPop.hidden = !nextOpen;
           if (nextOpen) {
+            modPop.querySelector('.vs-model-scroll').scrollTop = 0;
             S.positionModelPickerPopover(modTriggerBtn);
           }
           $('composer-model-btn')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
@@ -8294,7 +8295,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.85.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.85.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

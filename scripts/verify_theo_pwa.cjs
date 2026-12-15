@@ -19709,7 +19709,7 @@ async function main() {
           ];
           const recStepDown = api.recommendAccountAndModel({ promptText: '/plan deep schema audit for accounting ledgers', isNewDraft: true });
 
-          // 5. Decision #1 (a) Exception-only composer hint: quick_lookup quiet on healthy model, active on Neon
+          // 5. Decision #1 (a) Exception-only composer hint: quick_lookup quiet on healthy Carbon and Neon
           st.providers.antigravity.accounts = [
             {
               id: 'antigravity:healthy@example.com',
@@ -20046,8 +20046,8 @@ async function main() {
         assert.strictEqual(res49.recQuickQuiet.kind, 'quick_lookup');
         assert.strictEqual(res49.recQuickQuiet.shouldHint, false, '#49: Decision #1(a) quick_lookup must stay quiet on healthy Carbon');
         assert.strictEqual(res49.recQuickQuiet.elapsedMs < 50, true, `#49: scoring must run fast (<50ms, got ${res49.recQuickQuiet.elapsedMs}ms)`);
-        assert.strictEqual(res49.recQuickNeon.shouldHint, true, '#49: Decision #1(a) Neon active must trigger composer hint');
-        assert.strictEqual(res49.recQuickNeon.reason, 'avoid_neon');
+        assert.strictEqual(res49.recQuickNeon.shouldHint, false, '#49: healthy Neon should stay quiet');
+        assert.notStrictEqual(res49.recQuickNeon.reason, 'avoid_neon');
 
         assert.strictEqual(res49.recLargeInPlace.contextLimit > 620000, true, '#49: >512k session must never recommend <=620k model');
         assert.strictEqual(res49.recMidFailover.suggestNewSession, true, '#49: exhausted active mid-session must set suggestNewSession');
@@ -28538,6 +28538,7 @@ async function main() {
             { modelId: 'MODEL_PLACEHOLDER_M318', slugId: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 8, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
             { modelId: 'MODEL_PLACEHOLDER_M319', slugId: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'medium', inClientPicker: true, sortOrder: 9, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
             { modelId: 'MODEL_PLACEHOLDER_M320', slugId: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)', baseLabel: 'Gemini 3.8 Flash', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'low', inClientPicker: true, sortOrder: 10, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
+            { modelId: 'orch-neon-test', label: 'Orchestrator (Neon)', baseLabel: 'Orchestrator (Neon)', isOrchestrator: true, isNeon: true, supportsThinking: false, inClientPicker: true, sortOrder: 11 },
             { modelId: 'MODEL_PLACEHOLDER_M532', slugId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', baseLabel: 'Gemini 4 Neon', isFirstPartyGemini: true, isNeon: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 11, maxContextTokens: 512000 },
             { modelId: 'MODEL_PLACEHOLDER_M399', slugId: 'gemini-3.5-old-high', label: 'Gemini 3.5 Legacy (High)', baseLabel: 'Gemini 3.5 Legacy', isFirstPartyGemini: true, supportsThinking: true, effortTier: 'high', tagTitle: 'Leaving Soon', inClientPicker: true, sortOrder: 12, maxContextTokens: 512000, quotaRemainingFraction: 0.86 },
             { modelId: 'MODEL_PLACEHOLDER_M402', slugId: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', baseLabel: 'Claude Opus 5.5', isClaudeLike: true, supportsThinking: true, effortTier: 'high', inClientPicker: true, sortOrder: 13, maxContextTokens: 840000, quotaRemainingFraction: 0.78 }
@@ -28672,7 +28673,13 @@ async function main() {
           const hydrogenEffChips = Array.from(document.querySelectorAll('#model-picker-body [data-select-model-combo^="gemini-4-hydrogen:"]')).map((b) => b.textContent.trim());
           const orchHasEffChips = document.querySelectorAll('#model-picker-body [data-select-model-combo="orchestrator-carbon:"]').length === 1 && !document.querySelector('[data-select-model-combo="orchestrator-carbon:"]')?.closest('.vs-model-inline-efforts');
           const leavingTagInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model .vs-model-item-tag.tag-leaving'));
-          const neonInsideLegacy = Boolean(document.querySelector('#model-picker-body .is-secondary-model[data-select-ai-model="gemini-4-neon"], #model-picker-body .is-secondary-model [data-select-ai-model="gemini-4-neon"]'));
+          const neonGroups = {};
+          let group = '';
+          for (const item of document.querySelectorAll('#model-picker-body .vs-model-group-hdr, #model-picker-body [data-select-ai-model]')) {
+            if (item.matches('.vs-model-group-hdr')) group = item.textContent.trim();
+            else if (item.dataset.selectAiModel.includes('neon')) neonGroups[item.dataset.selectAiModel] = group;
+          }
+          const catalogStatus = document.querySelector('#model-picker-body .vs-model-info')?.textContent;
 
           // Switch to Claude tab in Model Selector, then click standby Claude pill (hb22 · Claude 92%) -> switches active Claude account, switches composer to new-claude, preserves draft + newSessionParentId, keeps picker open, renders 92% Claude quota bars (and 0 on Fable)
           document.querySelector('#model-picker-providers [data-picker-provider="claude"]')?.click();
@@ -28740,7 +28747,7 @@ async function main() {
             hydrogenEffChips,
             orchHasEffChips,
             leavingTagInsideLegacy,
-            neonInsideLegacy,
+            neonGroups, catalogStatus,
             switchClaudeCmd,
             popStillOpenAfterAcctSwitch,
             launchpadProvAfterClaude,
@@ -28768,12 +28775,17 @@ async function main() {
           'Orchestrator (Auto Plan + Execute)',
           'Frontier Reasoning',
           'Fast & Sweeps',
-          'Legacy & Experimental'
+          'Legacy & retiring'
         ]);
         assert.strictEqual(p69NewSession.carbonRowsCount, 1, 'Gemini 4 Carbon must render 1 family row instead of stacked effort rows');
-        assert.deepStrictEqual(p69NewSession.hydrogenEffChips, ['L', 'M', 'H', 'XH']);
+        assert.deepStrictEqual(p69NewSession.hydrogenEffChips, ['Low', 'Medium', 'High', 'XHigh']);
         assert.strictEqual(p69NewSession.orchHasEffChips, true);
-        assert.strictEqual(p69NewSession.leavingTagInsideLegacy && p69NewSession.neonInsideLegacy, true);
+        assert.strictEqual(p69NewSession.leavingTagInsideLegacy, true);
+        assert.deepStrictEqual(p69NewSession.neonGroups, {
+          'orchestrator-neon': 'Orchestrator (Auto Plan + Execute)',
+          'gemini-4-neon': 'Frontier Reasoning'
+        });
+        assert.match(p69NewSession.catalogStatus, /^Catalog /);
         assert.strictEqual(p69NewSession.switchClaudeCmd, null, 'The pill only pins the draft');
         assert.strictEqual(p69NewSession.popStillOpenAfterAcctSwitch, true, 'Switching account pill must keep model picker open');
         assert.strictEqual(p69NewSession.launchpadProvAfterClaude, 'claude');
@@ -28943,7 +28955,7 @@ async function main() {
         assert.strictEqual(p69Narrow.clamped320, true, '320x568 redesigned #model-picker-popover must clamp cleanly');
         assert.strictEqual(p69Narrow.overflow320, 0, '320x568 redesigned #model-picker-popover must have 0px overflow');
         assert.strictEqual(p69Narrow.titleCount, 0, 'Zero native [title] attributes allowed');
-        console.log('[PASS] Adversarial #69: Model Picker Plan Phase 3 (cross-provider account switcher, 1-row family + inline L|M|H|XH chips, role groups, Claude & AGY quota bars, existing-session + New chat, optimistic AGY guard, Launchpad icons/tie-break, PIN/busy/unprobed/limit/320px guards) verified');
+        console.log('[PASS] Adversarial #69: Model Picker Plan Phase 3 (cross-provider account switcher, 1-row family + inline thinking levels, role groups, Claude & AGY quota bars, existing-session + New chat, optimistic AGY guard, Launchpad icons/tie-break, PIN/busy/unprobed/limit/320px guards) verified');
       } finally {
         srv.mockStatePayload = prevState69;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});

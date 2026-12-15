@@ -786,8 +786,6 @@
     { id: 'xhigh', label: 'XHigh', desc: 'Maximum extended reasoning budget' }
   ];
 
-  const THINKING_EFFORT_SHORT = { low: 'L', medium: 'M', high: 'H', xhigh: 'XH' };
-
   // Used only for scoped draft/per-session pre-selection (persistProviderDefault: false) before the
   // host's live catalog has hydrated; static MODEL_CATALOG stays untouched so invalid stored prefs
   // still sanitize cleanly to each provider's default model.
@@ -1119,6 +1117,7 @@
     }
     liveClaudeCatalog = {
       updatedAt: nextAt || Date.now(),
+      serverUpdatedAt: nextAt || 0,
       sourceKind: String(catObj.sourceKind || ''),
       sourceVersion: String(catObj.sourceVersion || ''),
       activeDefaultModelId: String(catObj.activeDefaultModelId || '').trim(),
@@ -1164,7 +1163,7 @@
     // A list read from the engine earlier than the one held (a slower path, another PC's older copy) is not taken.
     const readAt = Number(catObj.updatedAt || 0) || 0;
     if (readAt && liveCodexCatalog.models.length && readAt < Number(liveCodexCatalog.updatedAt || 0)) return;
-    liveCodexCatalog = { updatedAt: readAt || Date.now(), models, accessLevels };
+    liveCodexCatalog = { updatedAt: readAt || Date.now(), serverUpdatedAt: readAt, models, accessLevels };
   }
   // The ask levels a new Codex session can be started with ([] when the PC that lists Codex's models takes none).
   S.codexAccessLevelsOffered = () => liveCodexCatalog.accessLevels.slice();
@@ -2528,7 +2527,7 @@
     const rect = trigger.getBoundingClientRect();
     const vw = Math.max(280, window.innerWidth || 1280);
     const vh = Math.max(320, window.innerHeight || 800);
-    const menuW = Math.min(340, vw - 16);
+    const menuW = Math.min(480, vw - 16);
     const clampedLeft = Math.max(8, Math.min(Math.round(rect.left), vw - menuW - 8));
     modPop.style.width = `${menuW}px`;
     modPop.style.left = `${clampedLeft}px`;
@@ -2555,13 +2554,7 @@
   function classifyPickerModelGroup(provKey, modelEntry) {
     const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
     const tagMeta = `${modelEntry?.tagTitle || ''} ${modelEntry?.badge || ''}`.toLowerCase();
-    // Fable is a frontier model with its own limit (owner 2026-12-12: "it is showing fable 5.2 as a legacy model").
-    if (
-      Boolean(modelEntry?.isNeon) ||
-      /\bneon\b/.test(idLbl) ||
-      /\bneon\b/.test(tagMeta) ||
-      /leaving\s+soon|deprecated|retiring/.test(tagMeta)
-    ) {
+    if (/\b(leaving\s+soon|deprecated|retiring|legacy)\b/.test(tagMeta)) {
       return 'secondary';
     }
     if (Boolean(modelEntry?.isOrchestrator || /orchestrator/.test(idLbl))) {
@@ -2669,9 +2662,9 @@
   }
 
   const PICKER_PROVIDER_TABS = [
-    { id: 'antigravity', label: 'Gemini' },
+    { id: 'codex', label: 'ChatGPT' },
     { id: 'claude', label: 'Claude' },
-    { id: 'codex', label: 'ChatGPT' }
+    { id: 'antigravity', label: 'Gemini' }
   ];
 
   function getSignedInCodexPreviewAccounts(opts = {}) {
@@ -3073,6 +3066,16 @@
     setPickerHtml(acctEl, parts.join(''));
   }
 
+  function pickerCatalogStatus(provider) {
+    const source = { codex: liveCodexCatalog, claude: liveClaudeCatalog, antigravity: liveAntigravityCatalog }[provider];
+    if (!source?.models.length) return 'Built-in defaults';
+    const stamp = new Date(source.serverUpdatedAt || 0);
+    if (!(stamp.getTime() > 0)) return 'Hub catalog';
+    const stale = Date.now() - stamp.getTime() > 86400000;
+    const when = stamp.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return S.esc((stale ? 'Older catalog' : 'Catalog') + ' \u00b7 ' + when);
+  }
+
   function renderModelPickerPopover(provKey, modelCfg) {
     const bodyEl = S.$('model-picker-body');
     const titleEl = S.$('model-popover-title');
@@ -3081,6 +3084,11 @@
     const cleanProv = S.providerOfFeature(provKey, 'model_picker_catalog');
     const isCodexPicker = /*parity:model_picker_catalog*/ cleanProv === 'codex';
     const viewProv = renderModelPickerProviders(cleanProv);
+    const scroll = bodyEl.closest('.vs-model-scroll');
+    if (scroll && scroll.dataset.provider !== viewProv) {
+      scroll.scrollTop = 0;
+      scroll.dataset.provider = viewProv;
+    }
     // The ChatGPT tab looked at from a draft of another provider, where no Codex session can start now: the
     // accounts, and why (a draft that can start one is a Codex draft, and gets Codex's own list below).
     if (/*parity:provider_ui_label*/ viewProv === 'codex' && !isCodexPicker) {
@@ -3126,7 +3134,7 @@
           (/*parity:model_picker_catalog*/ /*codex:as-claude*/ cleanProv === 'antigravity'
             ? m.id.includes('flash')
               ? 'Fast'
-              : m.badge === 'Live' || m.badge === 'Recommended'
+              : m.badge === 'Recommended'
                 ? m.badge
                 : ''
             : m.badge) ||
@@ -3156,8 +3164,7 @@
           const effObj =
             THINKING_EFFORT_LEVELS.find((e) => e.id === effId) || THINKING_EFFORT_LEVELS[2];
           const isChipSel = isFamSel && effObj.id === modelCfg.effort;
-          const shortLbl = THINKING_EFFORT_SHORT[effObj.id] || effObj.label;
-          return `<button type="button" role="menuitemradio" aria-checked="${isChipSel ? 'true' : 'false'}" aria-label="${S.esc(`${m.label} (${effObj.label})`)}" class="vs-model-menu-item vs-model-eff-chip${isChipSel ? ' active' : ''}" data-select-model-combo="${S.esc(`${m.id}:${effObj.id}`)}" data-model-prov="${cleanProv}" data-micro-tip="${S.esc(`${m.label} (${effObj.label})`)}">${S.esc(shortLbl)}</button>`;
+          return `<button type="button" role="menuitemradio" aria-checked="${isChipSel ? 'true' : 'false'}" aria-label="${S.esc(`${m.label} (${effObj.label})`)}" class="vs-model-menu-item vs-model-eff-chip${isChipSel ? ' active' : ''}" data-select-model-combo="${S.esc(`${m.id}:${effObj.id}`)}" data-model-prov="${cleanProv}" data-micro-tip="${S.esc(`${m.label} (${effObj.label})`)}">${S.esc(effObj.label)}</button>`;
         })
         .join('');
 
@@ -3180,7 +3187,7 @@
     let familyGroupsHtml = groupBlocks.join('<div class="vs-model-menu-sep" role="separator"></div>');
     if (secondaryItems.length) {
       const secRows = secondaryItems.map((m) => renderModelRowHtml(m, true)).join('');
-      familyGroupsHtml += `${familyGroupsHtml ? '<div class="vs-model-menu-sep vs-model-secondary-sep" role="separator"></div>' : ''}<div class="vs-model-group-hdr is-secondary">Legacy &amp; Experimental</div>${secRows}`;
+      familyGroupsHtml += `${familyGroupsHtml ? '<div class="vs-model-menu-sep vs-model-secondary-sep" role="separator"></div>' : ''}<div class="vs-model-group-hdr is-secondary">Legacy &amp; retiring</div>${secRows}`;
     }
 
     const showEffortBar = modelCfg?.supportsEffort !== false;
@@ -3211,6 +3218,7 @@
     setPickerHtml(
       bodyEl,
       `
+      <div class="vs-model-info"><span>${pickerCatalogStatus(cleanProv)}</span>${catalog.some(m => m.supportsEffort) ? '<span>Thinking level</span>' : ''}</div>
       <div class="vs-model-menu-list">${familyGroupsHtml}</div>
       ${effortFooterHtml}
     `
@@ -3378,8 +3386,6 @@
     } else if (intent.kind === 'quick_lookup') {
       intentBadge = 'Quick';
       fitPhrase = 'quick lookup conserves frontier weekly quota';
-    } else if (rec.hintReason === 'avoid_neon') {
-      fitPhrase = 'avoids experimental Neon tier';
     } else if (rec.hintReason === 'avoid_fable') {
       fitPhrase = 'avoids capped Fable pool';
     } else if (rec.hintReason === 'avoid_leaving_soon') {
@@ -3493,9 +3499,7 @@
     const actionLabel = isAlreadySelected ? 'Selected' : needsNewSession ? 'New Chat' : 'Use';
 
     let compactHintText = `Try ${targetSummary}`;
-    if (rec.hintReason === 'avoid_neon') {
-      compactHintText = `Switch off Neon: use ${targetSummary}`;
-    } else if (rec.hintReason === 'avoid_fable') {
+    if (rec.hintReason === 'avoid_fable') {
       compactHintText = `Switch off Fable: use ${targetSummary}`;
     } else if (rec.hintReason === 'avoid_leaving_soon') {
       compactHintText = `Model retiring soon: switch to ${targetSummary}`;
@@ -5916,6 +5920,7 @@
     if (!m || !m.id) return true;
     const idLbl = `${m.id} ${m.label || ''}`.toLowerCase();
     const tag = String(m.tagTitle || m.badge || '').toLowerCase();
+    // Automatic account routing still requires an explicit opt-in for Neon.
     return (
       Boolean(m.isNeon) ||
       /\bneon\b/.test(idLbl) ||
@@ -5932,6 +5937,8 @@
       return /opus/i.test(clIdLbl) ? 'claudeOpus' : 'claudeSonnet';
     }
     const idLbl = `${modelEntry?.id || ''} ${modelEntry?.label || ''}`.toLowerCase();
+    // Neon has no shared Carbon/Hydrogen limit. Keep unknown quota unknown.
+    if (modelEntry?.isNeon || /\bneon\b/.test(idLbl)) return 'neon';
     if (/argon/.test(idLbl)) return 'argon';
     if (/flash|fast[- ]lite/.test(idLbl)) return 'flash';
     if (/claude|opus|sonnet|gpt[-_\s]*oss/.test(idLbl)) return 'thirdParty';
@@ -6435,10 +6442,7 @@
         /opus/i.test(currentSelection.modelId) && currentSelection.effort === 'xhigh';
       const scoreDiff = effectiveWinner.score - currentSelection.score;
 
-      if (currentSelection.isNeon) {
-        shouldHintInComposer = true;
-        hintReason = 'avoid_neon';
-      } else if (currentSelection.isFable && !hasExplicitPhasePlanModel) {
+      if (currentSelection.isFable && !hasExplicitPhasePlanModel) {
         shouldHintInComposer = true;
         hintReason = 'avoid_fable';
       } else if (currentSelection.isLeavingSoon) {
@@ -6486,6 +6490,8 @@
         hintReason = 'overpowered_quick_lookup';
       } else if (
         !hasExplicitPhasePlanModel &&
+        // The automatic scorer has neither a Neon candidate nor a comparable quota score.
+        !currentSelection.isNeon &&
         intent.promptLength >= 24 &&
         scoreDiff >= 14 &&
         !sameTarget

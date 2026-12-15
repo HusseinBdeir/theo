@@ -268,7 +268,7 @@ module.exports = {
           return { prov: b.dataset.pickerProvider, text: (b.textContent || '').trim(), inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5 };
         });
       })()`);
-      assert.deepStrictEqual(tabs.map((t) => [t.prov, t.text, t.inside]), [['antigravity', 'Gemini', true], ['claude', 'Claude', true], ['codex', 'ChatGPT', true]], `#124 the Model Selector's three provider tabs: ${JSON.stringify(tabs)}`);
+      assert.deepStrictEqual(tabs.map((t) => [t.prov, t.text, t.inside]), [['codex', 'ChatGPT', true], ['claude', 'Claude', true], ['antigravity', 'Gemini', true]], `#124 the Model Selector's three provider tabs: ${JSON.stringify(tabs)}`);
       await closeSelector();
 
       // A PC that does not run Codex (an older build signs in to Codex but starts nothing), or no Codex account:
@@ -1019,7 +1019,7 @@ module.exports = {
         };
       })()`);
       assert.strictEqual(phone.rec, false, `#124 a Codex draft gets no recommendation of another provider's model, right after the tab is tapped: ${JSON.stringify(phone)}`);
-      assert.deepStrictEqual([phone.tabs.map((t) => [t.prov, t.on, t.inside]), phone.popInside, phone.models, phone.overflow], [[['antigravity', false, true], ['claude', false, true], ['codex', true, true]], true, ['gpt-test-large', 'gpt-test-small'], false], `#124 the phone's selector holds the three tabs and Codex's models inside 390 px: ${JSON.stringify(phone)}`);
+      assert.deepStrictEqual([phone.tabs.map((t) => [t.prov, t.on, t.inside]), phone.popInside, phone.models, phone.overflow], [[['codex', true, true], ['claude', false, true], ['antigravity', false, true]], true, ['gpt-test-large', 'gpt-test-small'], false], `#124 the phone's selector holds the three tabs and Codex's models inside 390 px: ${JSON.stringify(phone)}`);
       await shot('codex-model-selector-phone.png');
       await closeSelector();
 

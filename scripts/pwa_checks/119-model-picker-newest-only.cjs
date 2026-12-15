@@ -220,7 +220,7 @@ module.exports = {
       const claudePick = await evalJs(readPickerJs);
       assert.strictEqual(claudePick.open, true, 'the picker opened');
       assert.deepStrictEqual(sorted(claudePick.ids), sorted(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2']), JSON.stringify(claudePick.names));
-      assert.deepStrictEqual(claudePick.chips['Claude Opus 5.5'], ['L', 'M', 'H', 'XH'], JSON.stringify(claudePick.chips));
+      assert.deepStrictEqual(claudePick.chips['Claude Opus 5.5'], ['Low', 'Medium', 'High', 'XHigh'], JSON.stringify(claudePick.chips));
       assert.deepStrictEqual(claudePick.checked, ['Claude Opus 5.5'], JSON.stringify(claudePick.checked));
 
       // 3. Antigravity picker on a new chat.
@@ -242,7 +242,7 @@ module.exports = {
         ]),
         JSON.stringify(agyPick.names)
       );
-      assert.deepStrictEqual(agyPick.chips['Gemini 4 Carbon'], ['L', 'H'], 'Carbon keeps its own thinking chips');
+      assert.deepStrictEqual(agyPick.chips['Gemini 4 Carbon'], ['Low', 'High'], 'Carbon keeps its own thinking chips');
 
       // 4. The Compare / Recommend candidates name only models the picker shows.
       const recNames = await evalJs(`(() => {

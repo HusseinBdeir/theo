@@ -1,7 +1,7 @@
 'use strict';
 
 // Adversarial #129: unified + New Session launcher, launchpad pill-row removal, and 3-provider Model Selector
-// (Gemini | Claude | ChatGPT -> Account pills -> Models + thinking levels) (owner 2026-12-13).
+// (ChatGPT | Claude | Gemini -> Account pills -> Models + thinking levels) (owner 2026-12-13).
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
     const prevState129 = srv.mockStatePayload;
@@ -170,7 +170,7 @@ module.exports = {
         inp.value = 'Draft across provider tabs 129';
         inp.dispatchEvent(new Event('input', { bubbles: true }));
 
-        // Open Model Selector -> check Gemini | Claude | ChatGPT tabs + Gemini-only account pills
+        // Open Model Selector -> check ChatGPT | Claude | Gemini tabs + Gemini-only account pills
         document.getElementById('composer-model-btn')?.click();
         await new Promise((r) => setTimeout(r, 35));
         const provTabs = Array.from(document.querySelectorAll('#model-picker-providers [data-picker-provider]')).map((b) => ({
@@ -295,9 +295,9 @@ module.exports = {
       assert.deepStrictEqual(
         desk129.provTabs,
         [
-          { prov: 'antigravity', label: 'Gemini', selected: true },
+          { prov: 'codex', label: 'ChatGPT', selected: false },
           { prov: 'claude', label: 'Claude', selected: false },
-          { prov: 'codex', label: 'ChatGPT', selected: false }
+          { prov: 'antigravity', label: 'Gemini', selected: true }
         ],
         `Unexpected provider tabs: ${JSON.stringify(desk129.provTabs)}`
       );
@@ -374,7 +374,7 @@ module.exports = {
       assert.strictEqual(phone129.popClamped, true, 'Phone Model Selector popover must fit inside 390px viewport');
       assert.strictEqual(phone129.titleCount, 0);
 
-      console.log('[PASS] Adversarial #129: unified + New Session launcher, launchpad pill-row removal, and 3-provider Model Selector (Gemini | Claude | ChatGPT -> Account pills -> Models + thinking) verified across desktop and phone');
+      console.log('[PASS] Adversarial #129: unified + New Session launcher, launchpad pill-row removal, and 3-provider Model Selector (ChatGPT | Claude | Gemini -> Account pills -> Models + thinking) verified across desktop and phone');
     } finally {
       srv.mockStatePayload = prevState129;
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
