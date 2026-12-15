@@ -51,10 +51,11 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       <link rel="stylesheet" href="${toDataUrl('text/css', readRepoFile('css/orchestration-fleet.css'))}">
     </head>
     <body>
-      <main>
+      <main><button id="btn-composer-orchestrate"><span>Orchestrate</span></button>
         <details class="section-block theo-auto-fleet-picker" id="theo-auto">
           <summary id="theo-auto-summary">Orchestration</summary>
-          <label>Server <select id="auto-host"></select></label>
+          <label>Server <select id="auto-host"></select><small id="auto-route"></small></label>
+          <div><button id="auto-retry" hidden>Retry now</button></div>
           <div id="auto-controls"></div>
         </details>
       </main>
@@ -375,12 +376,14 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       const next = autoDetails.cloneNode(true);
       autoDetails.replaceWith(next);
       const grants = [];
+      let timeout = false;
       win.TheoAutoFleet.bind({
         devices:()=>[{id:'one'},{id:'two'},{id:'offline',online:false}],
         locked:()=>false, connected:()=>true, openThread(){},
         context:()=>({threadId:'chat',deviceId:'one',cwd:WS_MAIN,prompt:'From my current chat'}),
         async request(id,input) {
           check(input.action==='state' && id!=='offline' && !input.prompt,'Unexpected prompt or offline request');
+          if (timeout) throw Error('ws_rpc_timeout');
           const local = id==='one' ? WS_MAIN : WS_LONG;
           return {...hostState,job:null,workspaces:[local],load:{version:1,slots:1,running:id==='one'?5:1,
             eligible:[ACCT_B],accountRef:ACCT_B,projects:[{id:'repo',path:local}],baseline:'a'.repeat(64)}};
@@ -401,6 +404,7 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       await flush(win);
       check(grants.length===1 && grants[0].preferred==='two' && grants[0].candidates[0].cwd===WS_LONG,'Incorrect placement');
       check(taskForm.hidden,'Queued task should replace the form');
+      check(doc.querySelector('#btn-composer-orchestrate span').textContent==='View job','Missing job shortcut');
       next.querySelector('button[data-action=stop]').click();
       await flush(win);
       check(grants[1].action==='cancel' && !taskForm.hidden,'Cancel must release the queue');
@@ -421,6 +425,21 @@ test('offline Chrome exercises integrated phone journey for fleet, controls and 
       next.open=false;
       await flush(win);
 
+      timeout=true;
+      next.open=true;
+      await flush(win);
+      const retry=next.querySelector('#auto-retry');
+      check(!retry.hidden && next.querySelector('#auto-route').textContent.includes('timed out'),'Missing timeout reason');
+      check(next.querySelector('.theo-auto-fleet__status').hidden,'Duplicate offline banner');
+      check(next.querySelector('[type="submit"]').disabled,'Failed probe must block submission');
+      timeout=false;
+      retry.click();
+      await flush(win);
+      check(retry.hidden && !next.querySelector('[type="submit"]').disabled,'Retry failed to restore worker');
+      check(next.querySelector('form').elements.prompt.value==='work on alpha','Retry dropped draft');
+      check(grants.length===2,'Retry must not enqueue work');
+      next.open=false;
+      await flush(win);
       const actions = requests.map(r => r.input.action).join(',');
       result.textContent = 'PASS 390px actions=' + actions + ' scrollWidth=' + doc.documentElement.scrollWidth;
     }

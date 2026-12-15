@@ -3319,15 +3319,36 @@
       {...input,targetDeviceId,requestId:input.requestId || crypto.randomUUID(),createdAt:Date.now()};
     const cmd = {version:1,type:read?'autoState':'autoCommand',targetDeviceId,command};
     let out;
-    const local = isLocalWsAuthoritativeForDevice(targetDeviceId);
-    if (local || (edgeWsAuthed && edgeWs?.readyState===1)) {
-      const response=await sendWsRpc(local?localWs:edgeWs,{type:'rpc_cmd',targetDeviceId,cmd},read?15000:65000);
-      out=response?.result;
-    } else if (connMode==='local' && localBridgeBase && localWsDevice?.id===targetDeviceId) {
+    // A local socket may hold a mirrored snapshot of another server. Auto
+    // requests must reach the owner, which rejects commands for a peer.
+    const localOwner = localWsDevice?.id === targetDeviceId;
+    const local = localOwner && isLocalWsAuthoritativeForDevice(targetDeviceId);
+    const edge = edgeWsAuthed && edgeWs?.readyState === 1;
+    const canUseHttp = connMode === 'local' && localBridgeBase && localOwner;
+    const viaSocket = async ws => {
+      const response = await sendWsRpc(ws,{type:'rpc_cmd',targetDeviceId,cmd},read ? 30000 : 65000);
+      if (read && response?.result?.error === 'Waiting for fresh THEO state') {
+        requestWsStateResync(ws,targetDeviceId,ws === localWs ? 'local' : 'edge');
+      }
+      if (!response?.result && response?.error) throw Error(response.error);
+      return response?.result;
+    };
+    const viaHttp = async () => {
       const res=await authFetchLocal(localBridgeBase+'/api/rpc',{method:'POST',
-        headers:{'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(65000)});
-      out=await res.json();
-    } else throw Error('Connect to the selected host to use Auto.');
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(read ? 30000 : 65000)});
+      return res.json();
+    };
+    if (local || edge) {
+      try {
+        out = await viaSocket(local ? localWs : edgeWs);
+      } catch (err) {
+        if (!read) throw err;
+        if (local && edge) out = await viaSocket(edgeWs);
+        else if (canUseHttp) out = await viaHttp();
+        else throw err;
+      }
+    } else if (canUseHttp) out = await viaHttp();
+    else throw Error('Reconnect to THEO to check this server.');
     if(!out?.ok || out.version!==1 || out.deviceId!==targetDeviceId || out.supported!==true)
       throw Error(out?.error || (read?'Update the selected host to use Auto.':'No confirmation. Check the host before starting another job.'));
     return out;

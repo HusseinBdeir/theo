@@ -4348,7 +4348,12 @@
 
   function bindComposerOrchestrationNavigation() {
     const panel = $('composer-auto');
+    let lastThread;
     S.syncOrchestrationThread = () => {
+      if (lastThread !== prefs.selectedThreadId) {
+        lastThread = prefs.selectedThreadId;
+        S.updateOrchestrationEntry?.();
+      }
       if (panel && !panel.hidden && panel.dataset.thread !== (prefs.selectedThreadId || '')) {
         showComposerOrchestration(false, false);
       }
@@ -8951,7 +8956,7 @@
     }
   };
 init();
-  window.TheoAutoFleet?.bind({
+  S.updateOrchestrationEntry = window.TheoAutoFleet?.bind({
     devices: () => S.getUnifiedFleetDevices().map(d => ({
       ...d, running: (S.appState?.rows || []).filter(r => (r.deviceId || S.appState.device?.id) === d.id &&
         (r.status === 'working' || r.dot === 'running' || r.bgRunningCount > 0)).length
@@ -8968,4 +8973,5 @@ init();
       openChatSession(id, row.provider);
     }
   });
+  S.updateOrchestrationEntry?.();
 })();

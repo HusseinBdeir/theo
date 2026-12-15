@@ -763,12 +763,12 @@ test('renders model names, unchecked optional checks, task-first prompt, and req
   await flushAsync();
 
   const text = root.textContent;
-  assert.match(text, /What should THEO do/i);
+  assert.match(text, /What should the worker deliver/i);
   assert.match(text, /Build Sol High/);
   assert.match(text, /Design Astra High/);
   assert.match(text, /Codex review/i);
   assert.match(text, /Astra for Build, Sol for Design/);
-  assert.match(text, /Terra static screenshots of index\.html or local URL pathname \(no scripts\/server\)/);
+  assert.match(text, /Checks static screenshots of index\.html or a local page\. Scripts do not run/);
   assert.match(text, /Folder permission/i);
   assert.match(text, /Filtered source excerpts/i);
   assert.match(text, /No automatic correction/i);

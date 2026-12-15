@@ -142,6 +142,10 @@
       return paths.includes(cwd) ? {cwd, reason:'From prompt'} :
         {cwd:'', reason:'Named project unavailable on this server.'};
     }
+    // A new app needs an intentional destination, even on a single-repo host.
+    if (/\b(?:create|build|make|start|launch|develop|design|scaffold|new)\b[^.!?\n]{0,90}\b(?:pwa|app|application|website|project|repo|repository|service)\b/i.test(prompt)) {
+      return {cwd:'', reason:'New project? Choose a Git folder or create one on the server first.'};
+    }
     if (paths.includes(current)) return {cwd:current, reason:'Current session'};
     if (paths.length === 1) return {cwd:paths[0], reason:'Only project'};
     return {cwd:'', reason:'Name a project in the prompt or choose one.'};
@@ -308,6 +312,7 @@
     let resolvedCwd = '';
     const controlsHandle = controlsApi.mount(controlsHost, {
       resolveCwd: () => resolvedCwd,
+      blockStart: () => !!options.inlineStatus && !resolvedCwd,
       onCommand: handleCommand,
       onInspect: handleInspect,
       onSteer: handleSteer,
@@ -319,12 +324,16 @@
 
     form.noValidate = true;
     form.innerHTML = `<span hidden data-fleet-setup-pill></span>
+      <div class="auto-purpose">
+        <strong>Delegate a background job</strong>
+        <span>Keep chatting while a separate worker edits the project. Return here to track progress, pause or stop.</span>
+      </div>
       <label class="theo-auto-fleet__field">
         <span class="theo-auto-fleet__label-row">
-          <span class="theo-auto-fleet__label">What should THEO do?</span>
+          <span class="theo-auto-fleet__label">What should the worker deliver?</span>
           <span class="theo-auto-fleet__pill" data-fleet-prompt-badge data-pill-tone="required">Required</span>
         </span>
-        <textarea name="prompt" placeholder="What should THEO change and how should it be tested?" required></textarea>
+        <textarea name="prompt" placeholder="Describe the outcome, project and how to verify it." required></textarea>
       </label>
 
       <div class="theo-auto-project">
@@ -344,7 +353,7 @@
       </div>
       <div data-server-slot></div>
       <details class="theo-auto-settings">
-        <summary>Settings <span data-settings-summary></span></summary>
+        <summary>Worker <span data-settings-summary></span></summary>
         <div class="theo-auto-settings-body">
         <div class="theo-auto-fleet__field-card" data-fleet-account-card data-field-state="pending">
           <label class="theo-auto-fleet__field">
@@ -391,12 +400,10 @@
         </select>
       </fieldset>
 
-      <fieldset class="theo-auto-fleet__group">
-        <legend class="theo-auto-fleet__legend">
-          <span class="theo-auto-fleet__legend-title">Optional checks</span>
-          <span class="theo-auto-fleet__group-hint">Report only</span>
-        </legend>
-
+        </div>
+      </details>
+      <details class="auto-checks">
+        <summary>After the work <span data-check-plan></span></summary>
         <div class="theo-auto-fleet__checks-stack">
           <div class="theo-auto-fleet__option-card" data-fleet-review-card data-lock-state="locked">
             <label class="theo-auto-fleet__check">
@@ -417,10 +424,10 @@
               <input type="checkbox" name="visual">
               <span class="theo-auto-fleet__check-body">
                 <span class="theo-auto-fleet__check-top">
-                  <span class="theo-auto-fleet__check-title">Terra visual capture</span>
+                  <span class="theo-auto-fleet__check-title">Visual review by Terra</span>
                   <span class="theo-auto-fleet__pill" data-fleet-visual-badge data-pill-tone="available">Optional</span>
                 </span>
-                <span class="theo-auto-fleet__visual-copy">Optional Terra static screenshots of index.html or local URL pathname (no scripts/server)</span>
+                <span class="theo-auto-fleet__visual-copy">Checks static screenshots of index.html or a local page. Scripts do not run. Findings are reported for follow-up.</span>
               </span>
             </label>
             <div class="theo-auto-fleet__contextual" data-fleet-preview-wrap hidden>
@@ -435,13 +442,10 @@
             </div>
           </div>
         </div>
-      </fieldset>
-
-        </div>
       </details>
       <div class="theo-auto-fleet__submit-bar">
         <p class="theo-auto-fleet__readiness" data-fleet-readiness data-ready-state="pending">Required before start: workspace, Codex account, prompt.</p>
-        <button type="submit">Start</button>
+        <button type="submit">Run in background</button>
       </div>`;
 
     const promptTextarea = form.querySelector('textarea[name="prompt"]');
@@ -695,6 +699,9 @@
       const choice = automatic ? chooseWorkspace(promptTextarea.value, workspaces, sessionCwd, projects) : null;
       const selectedCwd = choice ? choice.cwd : workspaceSet.has(rawCwd) ? rawCwd : '';
       resolvedCwd = selectedCwd;
+      if (options.inlineStatus && !actionPending) {
+        form.querySelector('button[type="submit"]').disabled = offlineLocked || !supported || !resolvedCwd;
+      }
       if (options.draft && cwdSelect.options?.length) {
         const text = choice?.cwd ? 'Automatic - ' + workspaceBasename(choice.cwd) : 'Automatic';
         if (cwdSelect.options[0].text !== text) cwdSelect.options[0].text = text;
@@ -724,9 +731,14 @@
       const rawAcct = typeof accountSelect.value === 'string' ? accountSelect.value : '';
       const selectedAcct = rawAcct && accountMap.has(rawAcct) ? accountMap.get(rawAcct) : null;
       const summary = form.querySelector('[data-settings-summary]');
-      if (summary) summary.textContent = [activeRole === 'build' ? 'Build' : 'Design',
-        selectedAcct?.label || 'Choose account',reviewCheckbox.checked && 'Review',
-        visualCheckbox.checked && 'Visual'].filter(Boolean).join(' · ');
+      if (summary) summary.textContent = roleLabel + ' / ' + (selectedAcct?.label || 'Choose account');
+      const plan = form.querySelector('[data-check-plan]');
+      if (plan) {
+        const checks = [reviewCheckbox.checked && reviewerModel + ' code review',
+          visualCheckbox.checked && 'Terra visual review'].filter(Boolean);
+        plan.textContent = checks.length ? checks.join(' + ') : reviewAvailable
+          ? 'Add code or visual review' : 'Add visual review';
+      }
       const hostActiveAcct = accounts.find((acct) => acct.active) || null;
       if (hasLoadedSupported && accounts.length === 0) {
         accountBadgeEl.textContent = 'Locked · 0 accounts';
@@ -751,7 +763,7 @@
 
       const hasPrompt = nonempty(promptTextarea.value);
       const tooLong = (promptTextarea.value || '').trim().length > 16000;
-      promptBadgeEl.textContent = tooLong ? '16,000 character limit' : hasPrompt ? 'Ready' : 'Required';
+      promptBadgeEl.textContent = tooLong ? '16,000 character limit' : hasPrompt ? 'Task entered' : 'Required';
       promptBadgeEl.dataset.pillTone = tooLong ? 'warn' : hasPrompt ? 'ready' : 'required';
 
       // Preserve a pending request if the capability disappears. The user can
@@ -825,7 +837,7 @@
       if (offlineLocked) {
         setupPillEl.textContent = 'Locked · Offline';
         setupPillEl.dataset.pillTone = 'locked';
-        readinessEl.textContent = 'Host device is offline. Your form draft is preserved until connection recovers.';
+        readinessEl.textContent = options.inlineStatus ? 'You can keep editing.' : 'Waiting for the server. Your draft is preserved.';
         readinessEl.dataset.readyState = 'blocked';
       } else if (hasLoadedSupported && (workspaces.length === 0 || accounts.length === 0)) {
         setupPillEl.textContent = 'Host setup needed';
@@ -853,7 +865,7 @@
       } else if (missingItems.length > 0) {
         setupPillEl.textContent = `${3 - missingItems.length}/3 complete`;
         setupPillEl.dataset.pillTone = 'required';
-        readinessEl.textContent = `Required before start: ${missingItems.join(', ')}.`;
+        readinessEl.textContent = 'Add ' + missingItems.join(', ') + ' to start.';
         readinessEl.dataset.readyState = 'pending';
       } else {
         setupPillEl.textContent = 'Ready to start';
@@ -862,7 +874,10 @@
         if (reviewChecked) extraChecks.push(`${reviewerModel} review`);
         if (visualChecked) extraChecks.push('Terra capture');
         const extrasSuffix = extraChecks.length ? ` · + ${extraChecks.join(', ')}` : ' · no extra checks';
-        readinessEl.textContent = `Ready: ${roleLabel} in ${workspaceBasename(selectedCwd)} (${selectedAcct.label})${extrasSuffix}.`;
+        readinessEl.textContent = options.draft
+          ? (1 + extraChecks.length) + (extraChecks.length ? ' workers' : ' worker') + ' in ' +
+            workspaceBasename(selectedCwd) + (extraChecks.length ? ' / Findings reported here' : ' / No independent checks')
+          : `Ready: ${roleLabel} in ${workspaceBasename(selectedCwd)} (${selectedAcct.label})${extrasSuffix}.`;
         readinessEl.dataset.readyState = 'ready';
       }
     }
@@ -951,15 +966,16 @@
       if (disposed) return;
       const text = nonempty(message) ? message : 'Host device is offline or unreachable.';
       reviewAvailable = false;
+      const showError = () => setBanner(options.inlineStatus ? '' : text, 'error');
       if (hasLoadedSupported) {
         offlineLocked = true;
         supported = true;
         syncFormUi();
-        setBanner(text, 'error');
+        showError();
         controlsHandle.update({
           supported: true,
           job: currentJob,
-          reason: lastStateReason,
+          reason: options.inlineStatus ? '' : lastStateReason,
           busy: true,
         });
       } else {
@@ -968,7 +984,7 @@
         currentJob = null;
         clearInspect();
         syncFormUi();
-        setBanner(text, 'error');
+        showError();
         controlsHandle.update({
           supported: !!options.draft,
           job: null,
@@ -1258,10 +1274,22 @@
     const note = document.getElementById('auto-route');
     if (!details || !hosts || !controls) return;
     const label = hosts.parentElement;
-    if (note) details.insertBefore(note,controls);
+    const retry = document.getElementById('auto-retry');
+    if (note && retry) retry.before(note);
+    else if (note) details.insertBefore(note,controls);
+    retry?.addEventListener('click', () => active?.refresh());
     let active, serial = 0, pending = false;
     const drafts = new Map();
     const owners = new Map();
+    const entry = document.getElementById('btn-composer-orchestrate')?.querySelector('span');
+    const ownerKey = key => 'theo.orchestration.owner.v1.' + key;
+    function updateEntry() {
+      if (!entry) return;
+      const key = context().threadId || 'new';
+      let hasJob = owners.has(key);
+      try { hasJob ||= !!localStorage.getItem(ownerKey(key)); } catch {}
+      entry.textContent = hasJob ? 'View job' : 'Orchestrate';
+    }
     const hint = text => { if (note && note.textContent !== text) note.textContent = text; };
     const name = d => d?.name || d?.deviceName || d?.id || 'server';
     const list = () => devices().filter(d => d?.id && d.id !== 'auto');
@@ -1291,7 +1319,7 @@
       if (!current(n)) return;
       const ctx = context();
       const key = ctx.threadId || 'new';
-      const storageKey = 'theo.orchestration.owner.v1.'+key;
+      const storageKey = ownerKey(key);
       let owner = owners.get(key);
       try { owner = JSON.parse(localStorage.getItem(storageKey)) || owner; } catch {}
       function remember(next) {
@@ -1301,8 +1329,9 @@
           if (next) localStorage.setItem(storageKey,JSON.stringify(next));
           else localStorage.removeItem(storageKey);
         } catch {}
+        updateEntry();
       }
-      let home, target, jobServer, revision = 0;
+      let home, target, jobServer, resultId, revision = 0;
       const draftKey = 'theo.orchestration.draft.v1.' + key;
       let draft = drafts.get(key);
       try { draft ||= JSON.parse(localStorage.getItem(draftKey)); } catch {}
@@ -1312,6 +1341,7 @@
       const pin = () => hosts.value || 'auto';
       display(list(),draft.pin || 'auto');
       hosts.disabled = !!owner || pending;
+      if (retry) retry.hidden = true;
       hint('Checking paired servers…');
       const form = () => controls.querySelector('form');
       const selected = () => form()?.elements;
@@ -1320,7 +1350,13 @@
         try {
           const state = await request(d.id,{action:'state',...query});
           return {...d,state,busy:!!(state.job && !state.job.terminal) || state.load?.slots === 0};
-        } catch { return {...d,error:true}; }
+        } catch (err) {
+          const cause = errorText(err,'Status check failed.');
+          const error = /timeout|timed out/i.test(cause) ? 'Status check timed out.' :
+            /ws_closed|ws_not_open|fetch|network/i.test(cause) ? 'Connection interrupted.' :
+            cause === 'Waiting for fresh THEO state' ? 'Refreshing server status.' : cause.slice(0,180);
+          return {...d,error};
+        }
       }
       function queueView(status) {
         const phase = status.phase;
@@ -1331,7 +1367,7 @@
             blocked:'Could not confirm a start. Inspect the original server before retrying.',
             finished:'The queued job ended.'}[phase] || 'No queued job found.';
           hint(reason);
-          return {supported:true,job:null,reason};
+          return {supported:true,job:null};
         }
         if (status.jobId && status.deviceId) {
           jobServer = target = status.deviceId;
@@ -1359,16 +1395,20 @@
         const ranked = rankServers(rows,ctx.deviceId);
         const fixed = pin() !== 'auto';
         const source = rows.find(d => d.id === ctx.deviceId);
-        const activeJob = !home && ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
-        const chosen = owner ? rows.find(d => d.id === owner.id) : activeJob ||
+
+        // Only Settings monitors an unclaimed server job. Opening this
+        // composer must never attach someone else's run to the current chat.
+        const monitor = details.parentElement?.id === 'auto-settings-slot' && !home &&
+          ranked.find(d => (!fixed || d.id === pin()) && d.state?.job && !d.state.job.terminal);
+        const chosen = owner ? rows.find(d => d.id === owner.id) : monitor ||
           (fixed ? rows.find(d => d.id === pin()) :
             rows.find(d => d.id === (home || draft.deviceId) && d.state?.workspaces?.includes(draft.cwd)) ||
             (ctx.cwd && source?.state?.workspaces?.includes(ctx.cwd) ? source : ranked[0]));
         if (!chosen?.state) {
-          const message = owner ? 'Waiting for '+(owner.name || owner.id)+' · Checking the original job' :
-            fixed ? 'Waiting for pinned server · '+name(chosen) : 'No server is available. Your draft will stay here.';
-          hint(message);
-          throw Error(message);
+          const failed = chosen || (!fixed && !owner && (rows.find(d => d.error && d.online !== false) || rows[0]));
+          const server = failed ? name(failed) : owner?.name || owner?.id || (fixed ? pin() : '');
+          const reason = false === failed?.online ? 'Offline.' : failed?.error || 'No connection to this server.';
+          throw Error(server ? server + ' - ' + reason : 'Connect a paired server to run this task.');
         }
         const s = chosen.state;
         if (owner && !owner.jobId && !s.load?.receipt && (!s.job || s.job.terminal)) {
@@ -1381,25 +1421,52 @@
         }
         target = chosen.id;
         jobServer = chosen.id;
-        if (s.job && !s.job.terminal && (owner || !home)) {
-          remember({id:chosen.id,name:name(chosen),jobId:s.job.jobId});
+        if (s.job && !s.job.terminal && (owner || monitor)) {
+          if (owner) remember({id:chosen.id,name:name(chosen),jobId:s.job.jobId});
           hosts.disabled = true;
           hint('Running on '+name(chosen));
           return s;
         }
+        if (owner) resultId = owner.jobId || s.load?.receipt;
         if (owner) remember(null);
         hosts.disabled = pending;
         home = chosen.id;
-        const accountRef = draft.account || (chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef);
+        const sessionAccount = chosen.id === ctx.deviceId ? s.load?.accountRef : source?.state?.load?.accountRef;
+        const automatic = s.accounts?.find(a => a.label?.includes('Most available quota'));
+        const accountRef = draft.account || (s.accounts?.some(a => a.ref === sessionAccount) && sessionAccount) || automatic?.ref;
         const cwd = chosen.id === ctx.deviceId ? ctx.cwd : '';
-        hint((fixed ? 'Only ' : '')+name(chosen)+(chosen.busy ? ' · Busy' : ' · '+(s.load?.running ?? chosen.running ?? 0)+' running')+
-          (s.load?.unresolved ? ' · Waiting for the previous writer to stop' : ''));
+        hint(name(chosen) + (s.load?.unresolved ? ' / Waiting for the previous worker to stop' :
+          chosen.busy ? ' / Busy' : ' / Connected'));
         const projects = (Array.isArray(ctx.projects) ? ctx.projects : [])
           .filter(p => !p?.deviceId || p.deviceId === chosen.id);
-        return {...s,job:s.job?.terminal?s.job:null,defaults:{cwd,accountRef,projects}};
+        const showResult = (resultId && s.job?.jobId === resultId) || details.parentElement?.id === 'auto-settings-slot';
+        return {...s,job:showResult && s.job?.terminal ? s.job : null,
+          reason:showResult ? s.reason : '',defaults:{cwd,accountRef,projects}};
       }
       async function send(input) {
-        if (input.action === 'state') return read();
+        if (input.action === 'state') {
+          if (retry) {
+            retry.disabled = true;
+            if (!retry.hidden) hint('Rechecking the server...');
+          }
+          const slow = setTimeout(() => {
+            if (current(n)) hint('Waiting for a server response...');
+          }, 4000);
+          try {
+            const response = await read();
+            if (current(n) && retry) retry.hidden = true;
+            return response;
+          } catch (err) {
+            if (current(n) && retry) {
+              retry.hidden = false;
+              hint(errorText(err,'Server check failed.') + ' Retrying automatically.');
+            }
+            throw err;
+          } finally {
+            clearTimeout(slow);
+            if (current(n) && retry) retry.disabled = false;
+          }
+        }
         if (!current(n) || pending) throw Error('Wait for the server check.');
         if (owner?.queueId && input.jobId === owner.queueId) {
           const status = await queue({action:input.action==='stop'?'cancel':input.action,id:owner.queueId});
@@ -1412,12 +1479,13 @@
         if (!target) throw Error('Wait for the server check.');
         if (input.action !== 'start') {
           const result = await request(jobServer,input);
-          if (result.job?.terminal) { remember(null); hosts.disabled = false; }
+          if (result.job?.terminal) { resultId = result.job.jobId; remember(null); hosts.disabled = false; }
           return result;
         }
         if (owner) throw Error('Waiting for the original job.');
         pending = hosts.disabled = true;
         const original = target;
+        hint('Checking project and worker availability...');
         try {
           const first = await probe(list().find(d=>d.id===original) || {id:original,online:false},{role:input.role,visual:input.visual});
           const project = first.state?.load?.projects?.find(w => w.path === input.cwd);
@@ -1444,7 +1512,11 @@
               return queueView(status);
             }
           }
-          if (!winner) throw Error('No available server matches this project, account and checks. Check Settings or wait for capacity.');
+          if (!winner) {
+            const reason = anchor?.error || first.error;
+            throw Error(reason || (anchor?.busy ? 'Server busy. Wait for capacity or choose another server.' :
+              'No server can run this project with the selected worker and checks.'));
+          }
           const cwd = winner.id === original ? input.cwd : winner.state.load.projects.find(w => w.id === project.id).path;
           const requestId = crypto.randomUUID();
           jobServer = target = winner.id;
@@ -1457,6 +1529,9 @@
             clearStartedDraft(input.prompt);
           }
           return response;
+        } catch (err) {
+          if (current(n)) hint(owner ? 'Checking whether the job started...' : 'Job not started');
+          throw err;
         } finally {
           pending = false;
           hosts.disabled = !!owner;
@@ -1464,7 +1539,7 @@
       }
       const handle = mount(controls,{request:send,openThread:id=>{
         if (current(n) && jobServer) openThread(jobServer,id);
-      },draft});
+      },draft,inlineStatus:!!retry});
       const fields = selected();
       form().querySelector('[data-server-slot]').append(label);
       const changed = () => {
@@ -1500,7 +1575,7 @@
       hosts.addEventListener('change',changed);
       form().addEventListener('input',saveDraft);
       form().addEventListener('change',saveDraft);
-      active = {dispose(){
+      active = {refresh:handle.refresh,dispose(){
         hosts.removeEventListener('change',changed);
         form().removeEventListener('input',saveDraft);
         form().removeEventListener('change',saveDraft);
@@ -1509,6 +1584,7 @@
       }};
     }
     details.addEventListener('toggle',open);
+    return updateEntry;
   }
 
   return { mount, bind, chooseWorkspace, rankServers, eligible, matchServers };

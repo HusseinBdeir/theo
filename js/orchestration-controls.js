@@ -32,7 +32,7 @@
       root.hidden = state.supported !== true;
       const job = state.job, active = !!job && !job.terminal;
       form.hidden = active;
-      form.querySelector('button').disabled = pending || !!state.busy;
+      form.querySelector('button').disabled = pending || !!state.busy || !!callbacks.blockStart?.();
       resume.hidden = !active || !job.paused;
       resume.disabled = pending || !!state.busy;
       message.textContent = state.reason || '';

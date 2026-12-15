@@ -46,3 +46,8 @@ test('known display names resolve only to verified folders', () => {
   assert.equal(chooseWorkspace('work on ISABI Command Center', projects, projects[0], names).cwd, projects[2]);
   assert.equal(chooseWorkspace('work on isabi-app', [projects[0]], projects[0], names).cwd, '');
 });
+
+test('a new app does not inherit the current project even when there is just one folder', () => {
+  assert.equal(chooseWorkspace('I want to create a contract analysis pwa', [projects[0]], projects[0]).cwd, '');
+  assert.equal(chooseWorkspace('Build a new app in isabi', projects, projects[0]).cwd, projects[1]);
+});

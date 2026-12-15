@@ -3481,6 +3481,73 @@ html[data-theme="dark"] .tools-details {
   color: var(--on-accent-ink);
 }
 
+.auto-connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.auto-connection:has(#auto-retry:not([hidden])) {
+  color: var(--brass);
+}
+
+#auto-retry {
+  flex: none;
+}
+
+.auto-purpose {
+  display: grid;
+  gap: 3px;
+  border-inline-start: 2px solid var(--brass);
+  padding-inline-start: 10px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.auto-purpose strong {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.auto-checks {
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.auto-checks summary {
+  font-weight: 600;
+  padding-block: 6px;
+  cursor: pointer;
+}
+
+.auto-checks summary span {
+  margin-inline-start: 8px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+#composer-auto .theo-auto-fleet__submit-bar button {
+  flex-shrink: 0;
+}
+
+@container (min-width: 580px) {
+  #composer-auto .theo-auto-fleet .orchestration-controls__form > .theo-auto-settings {
+    grid-column: 1;
+    border: none;
+  }
+
+  #composer-auto .theo-auto-fleet .orchestration-controls__form > .auto-checks {
+    grid-column: 2;
+  }
+
+  #composer-auto .theo-auto-fleet .orchestration-controls__form > details[open] {
+    grid-column: 1 / -1;
+  }
+}
+
 #theo-auto > label {
   display: grid;
   font-size: var(--fs-md);
