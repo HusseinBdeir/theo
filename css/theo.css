@@ -7856,8 +7856,15 @@ html[data-theme="light"] .code-diff-stat .diff-add {
   display: none;
 }
 
-.ide-side-summary.static {
-  cursor: default;
+/* Keep the session tree in the sidebar flex column so only the list scrolls. */
+#ide-sec-sessions[open]::details-content {
+  display: contents;
+}
+
+#ide-sec-sessions:not([open]) {
+  flex: none;
+  min-height: 0;
+  margin-bottom: auto;
 }
 
 .ide-side-summary-left,
@@ -7873,7 +7880,8 @@ html[data-theme="light"] .code-diff-stat .diff-add {
   transition: transform 0.14s ease;
 }
 
-details.ide-side-section:not([open]) .ide-chevron {
+details.ide-side-section:not([open]) .ide-chevron,
+#ide-sec-sessions:not([open]) .ide-chevron {
   transform: rotate(-90deg);
 }
 
@@ -25766,7 +25774,7 @@ summary,
    chip, a provider, a PC or a search; js/sidebar.js), that list is the place for recent sessions, so the new tab
    drops its own recent row. A narrowed list, a collapsed sidebar, tablet or phone keeps the row. */
 @media (min-width: 1025px) {
-  html:not(.sidebar-collapsed):not(.sidebar-list-narrowed) #view-chat .lp-recent-row {
+  html:not(.sidebar-collapsed):not(.sidebar-list-narrowed):has(#ide-sec-sessions[open]) #view-chat .lp-recent-row {
     display: none;
   }
 }

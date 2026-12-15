@@ -625,7 +625,7 @@
       const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
       const isActive = sessionTabActive(id) && !inboxActive;
       const isSplitPeer = isSplitPeerTab(id);
-      const isRunningNow = S.isSessionActivelyRunning(id);
+      const isRunningNow = isRunningSession(r);
       const qCnt = getSessionPendingQuestionCount(r);
       const stCls = isRunningNow
         ? 'working'
@@ -4096,7 +4096,7 @@
       let subInput = 0;
       let subUnread = 0;
       for (const k of sortedKids) {
-        if (S.isSessionActivelyRunning(k.id)) subWorking++;
+        if (isRunningSession(k)) subWorking++;
         else if (k.status === 'waiting' || getSessionPendingQuestionCount(k) > 0) subInput++;
         if (k.unread) subUnread++;
       }
@@ -5126,6 +5126,13 @@
     return true;
   }
 
+  // A completed chat can still own a live side task. Keep its task badge and
+  // protection from bulk actions, but count only live turns as running sessions.
+  function isRunningSession(r) {
+    return Boolean(r?.id && !r.archived && !r.draft && !S.isRowHostOffline?.(r) &&
+      S.isSessionActivelyRunning(r.id, { foregroundOnly: true }));
+  }
+
   function isRowActivelyWorkedOn(r) {
     if (!r || !r.id || r.archived || r.draft) return false;
     if (S.isRowHostOffline?.(r)) return false;
@@ -5157,7 +5164,7 @@
     if (!isCollapsed || secKey === 'archived' || !Array.isArray(items) || items.length === 0) return 0;
     let cnt = 0;
     for (const r of items) {
-      if (isRowActivelyWorkedOn(r)) cnt += 1;
+      if (isRunningSession(r)) cnt += 1;
     }
     return cnt;
   }
@@ -5654,7 +5661,7 @@
   // A sidebar row's light: working, waiting, unread, open in a tab, or closed (no light). Session rows and the
   // "Mentioned in conversation" hits both read it here, so a hit shows the same light as its session's row.
   function ideRowDotClass(r, qCnt = getSessionPendingQuestionCount(r), isOpenTab = isSessionOpenTab(r)) {
-    return S.isSessionActivelyRunning(r.id)
+    return isRunningSession(r)
       ? 'working'
       : r.status === 'waiting' || qCnt > 0
         ? 'waiting'
@@ -6951,13 +6958,7 @@
     return (S.appState?.rows || [])
       .filter(
         (r) =>
-          r &&
-          r.id &&
-          !r.archived &&
-          !r.draft &&
-          !(hideDesktop && S.isClaudeDesktopRow?.(r)) &&
-          !S.isRowHostOffline?.(r) &&
-          (r.status === 'working' || S.isSessionActivelyRunning?.(r.id))
+          isRunningSession(r) && !(hideDesktop && S.isClaudeDesktopRow?.(r))
       )
       .sort((a, b) => getRowLastWorkedMs(b) - getRowLastWorkedMs(a));
   }
@@ -7934,8 +7935,6 @@
     renderIdeReleaseLine();
 
     const provActiveRows = allRows.filter((r) => S.rowInProviderScope(r, provScope));
-    const isRowWorking = (r) =>
-      !S.isRowHostOffline?.(r) && (r.status === 'working' || S.isSessionActivelyRunning(r.id));
     const isRowNeedsInput = (r) => r.status === 'waiting' || getSessionPendingQuestionCount(r) > 0;
     // Drafts filter (v149): the filter ends by itself once no chat in the whole list holds a draft (the last one was
     // sent), counted across providers, hosts and hidden Desktop chats so a narrower view never switches it off for
@@ -7966,7 +7965,7 @@
     // The desktop sidebar has no separate Active toggle: the chips below are its status filters. Input keeps its
     // filter but carries no count, because the Needs you row above is the one place that counts waiting requests.
     const filterChipCounts = {
-      working: provActiveRows.filter(isRowWorking).length,
+      working: provActiveRows.filter(isRunningSession).length,
       unread: provActiveRows.filter((r) => Boolean(r.unread)).length
     };
     const FILTER_CHIP_LABELS = {
@@ -8034,7 +8033,7 @@
 
     const rawFiltered = filterSourceRows.filter((r) => {
       if (!S.rowInProviderScope(r, provScope)) return false;
-      if (S.prefs.sidebarFilter === 'working' && !isRowWorking(r)) return false;
+      if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
       if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
@@ -10210,6 +10209,7 @@
     handleSidebarGroupMoveKeydown,
     handleSidebarTreeKeydown,
     isNewSessionMode,
+    isRunningSession,
     isRowActivelyWorkedOn,
     isRowNeedsInputInGroup,
     isRowUnreadInGroup,

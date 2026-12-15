@@ -11828,9 +11828,8 @@ async function main() {
           assert.strictEqual(ready, true, `Page must redraw after a reload with sideSectionsClosed = ${seedJson}`);
           return evalJs(`(() => {
             const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
-            // Upgrade Plan Phase 2: Account & Usage is the one collapsible sidebar section left (tasks and the release
-            // line are status-bar popovers, questions live in the Inbox)
             return {
+              sessions: document.getElementById('ide-sec-sessions').open,
               accounts: document.getElementById('ide-sec-accounts').open,
               tasksPopoverHidden: document.getElementById('ide-sec-bgtasks').hidden,
               questionsSection: Boolean(document.getElementById('ide-sec-questions')),
@@ -11839,6 +11838,20 @@ async function main() {
             };
           })()`);
         };
+        const folded32 = await reload32('{"ide-sec-sessions":true}');
+        assert.deepStrictEqual([folded32.sessions, folded32.accounts], [false, true]);
+        const sessionToggle32 = await evalJs(`(async () => {
+          const section = document.getElementById('ide-sec-sessions');
+          const arrow = section.querySelector('.ide-chevron');
+          const folded = section.offsetHeight;
+          arrow.click();
+          await new Promise((r) => setTimeout(r, 120));
+          const expanded = section.open && section.offsetHeight > folded + 100;
+          const saved = JSON.parse(localStorage.theo_remote_prefs_v1).sideSectionsClosed;
+          arrow.click();
+          return [expanded, !saved['ide-sec-sessions'], !section.open && section.offsetHeight === folded];
+        })()`);
+        assert.deepStrictEqual(sessionToggle32, [true, true, true], 'The Sessions arrow restores and collapses the list independently');
         const kept32 = await reload32('{"ide-sec-accounts":true}');
         assert.deepStrictEqual([kept32.accounts, kept32.tasksPopoverHidden, kept32.questionsSection], [false, true, false], `A saved collapse must restore Account & Usage closed (got ${JSON.stringify(kept32)})`);
         for (const seed of ['"x"', '[true]', 'null', '{"ide-sec-accounts":"true"}', '{"__proto__":{"ide-sec-accounts":true}}', '{"ide-sec-bgtasks":true}']) {
@@ -15490,6 +15503,17 @@ async function main() {
           at: now38 - 1000
         },
         {
+          id: 'w38-ug-codex-run',
+          key: 'codex:w38-ug-codex-run',
+          deviceId: 'w38-dev-local',
+          provider: 'codex',
+          title: 'Codex Working Ungrouped',
+          status: 'working',
+          dot: 'running',
+          open: true,
+          at: now38 - 1500
+        },
+        {
           id: 'w38-ug-bg-run',
           key: 'antigravity:w38-ug-bg-run',
           deviceId: 'w38-dev-local',
@@ -15673,6 +15697,14 @@ async function main() {
         })`);
         assert.strictEqual(expandedCheck.ideBadges, 0, 'Expanded groups and collapsed Archived must render 0 .ide-group-work-badge');
         assert.strictEqual(expandedCheck.arcBadges, 0);
+
+        const running38 = await evalJs(`(() => {
+          const tree = document.getElementById('ide-sidebar-tree');
+          const chip = document.querySelector('[data-side-filter="working"] .ide-fchip-cnt');
+          return [chip?.textContent, tree.querySelectorAll('.ide-tree-row .ide-dot.working').length,
+            Boolean(tree.querySelector('[data-ide-open-session="w38-ug-bg-run"] .ide-dot.working'))];
+        })()`);
+        assert.deepStrictEqual(running38, ['3', 3, false], 'Running counts foreground sessions once, excluding side tasks and offline peers');
 
         // 2. Collapse grp-w38-a (1 active, 1 waiting, 1 offline peer) & ungrouped (2 active) -> badges 1 & 2, slot order work before pin
         await evalJs(`(() => {

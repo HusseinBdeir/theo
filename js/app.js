@@ -8461,15 +8461,13 @@
     });
   }
 
-  // The sidebar's Account section stays collapsed or open the way the viewer left it, as it does in the VS Code
-  // sidebar. Since Upgrade Plan Phase 2 tasks and the release line are status-bar popovers and questions live in
-  // the Inbox, so Account & Usage is the one collapsible section left.
+  // Remember each sidebar section independently on this device.
   function restoreSidebarSections() {
     const readMap = () =>
       prefs.sideSectionsClosed && typeof prefs.sideSectionsClosed === 'object' && !Array.isArray(prefs.sideSectionsClosed)
         ? prefs.sideSectionsClosed
         : {};
-    for (const id of ['ide-sec-accounts']) {
+    for (const id of ['ide-sec-accounts', 'ide-sec-sessions']) {
       const el = $(id);
       if (!el || el.tagName !== 'DETAILS') continue;
       if (readMap()[id] === true) el.open = false;

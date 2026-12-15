@@ -6025,7 +6025,7 @@
       }
 
       const runningRows = allRows
-        .filter((r) => !isRowHostOffline(r) && (r.status === 'working' || S.isSessionActivelyRunning?.(r.id)))
+        .filter(S.isRunningSession)
         .sort((a, b) => rowWorkedMs(b) - rowWorkedMs(a));
       const runSec = homeEl.querySelector('#home-running-sec');
       const runList = homeEl.querySelector('#home-running-list');

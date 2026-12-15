@@ -236,8 +236,8 @@
         </button>
 
         <!-- Session Manager Tree (VS Code Hub Parity) -->
-        <div class="ide-side-sessions">
-          <div class="ide-side-summary static">
+        <details class="ide-side-sessions" id="ide-sec-sessions" open>
+          <summary class="ide-side-summary">
             <span class="ide-side-summary-left">
               <span class="ide-chevron" aria-hidden="true"><svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6L8 9.5L11.5 6"/></svg></span>
               <span>SESSIONS</span>
@@ -249,7 +249,7 @@
               <button type="button" class="ide-link-pill ide-smart-fold-chip" id="ide-smart-fold-btn" data-toggle-smart-fold="1" aria-pressed="false" data-micro-tip="Smart Fold: hide chats not open in a tab" aria-label="Smart Fold Open Tab Chats Only"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M4.5 8h7M6 11.5h4"/></svg><span class="ide-smart-fold-label">Smart Fold</span></button>
               <button type="button" class="ide-link-pill icon-only" data-group-act="create" data-micro-tip="New session group" aria-label="New Session Group"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.4h4.7A1.5 1.5 0 0 1 14 5.9v5.6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v3.4M6.3 8.7h3.4"/></svg></button>
             </span>
-          </div>
+          </summary>
 
           <div class="rail-launchers">
             <button type="button" class="launch-btn new-session" id="rail-new-session" data-quick-new="auto">
@@ -298,7 +298,7 @@
           </div>
 
           <div class="ide-session-tree" id="ide-sidebar-tree"></div>
-        </div>
+        </details>
 
         <!-- 26 px status bar (Upgrade Plan Phase 2): background tasks and the release line as counts (a click opens the
              list), then icon buttons with the custom hover card. Theme lives in Settings and Ctrl+K. -->
