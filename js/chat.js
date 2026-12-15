@@ -6796,6 +6796,11 @@
         });
       });
 
+      const delivery = S.threadsCache[paneTid]?.cloudSend;
+      if (delivery) {
+        const html = `<div class="turn-bubble" role="status" data-cloud-send="${S.esc(delivery.state)}">${S.esc(delivery.text)}</div>`;
+        streamSpecs.push({ key: 'cloud-send:' + paneTid, sig: html, html, stepSpecs: null });
+      }
       streamSpecs.push(...buildSessionApprovalItems(questionRenderedInTurn));
       // A turn cut off mid-command (theo-hub row.cutOff): a notice under the last turn names the command and offers
       // Resume, so the session never reads as finished. Same mark and press as the sidebar pill (sidebar.js).
@@ -11454,6 +11459,7 @@
     if (!cleanId) return false;
     const row = (S.appState?.rows || []).find((r) => r && r.id === cleanId);
     const detail = S.threadsCache[cleanId] || null;
+    if (detail?.cloudSend?.state === 'failed') return false;
     const msgs = coalesceThreadMessages(detail?.messages || []);
     const nonOptMsgs = msgs.filter((m) => !m.optimistic);
     const findLastSubstantive = (arr) => {
@@ -16158,6 +16164,7 @@
     }
     const row = (S.appState?.rows || []).find((r) => r.id === tid);
     const detail = S.threadsCache[tid] || null;
+    if (isDraftNew && detail) delete detail.cloudSend;
     if (detail && Array.isArray(detail.messages)) {
       detail.messages = detail.messages.filter((m) => !m.optimistic);
     }
@@ -16482,6 +16489,50 @@
     updateComposerActionButton();
     S.showToast?.('Queued follow-up sent');
     if (res?.mode === 'cloud') setTimeout(() => S.syncData(), 1800);
+  }
+
+  function watchCloudDraft(draftId, cmdId, resumeAt = 0) {
+    const draft = S.threadsCache[draftId];
+    if (!draft || !cmdId || (!resumeAt && draft.cloudSend?.cmdId === cmdId)) return;
+    const started = resumeAt || Date.now();
+    const current = () => S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId;
+    const show = (state, text) => {
+      S.threadsCache[draftId].cloudSend = { cmdId, state, text, started };
+      S.persistCache();
+      renderChatView();
+    };
+    if (!resumeAt) show('waiting', 'Queued. Waiting for the computer to confirm this session.');
+    const check = async () => {
+      if (!current()) return;
+      const receipt = await S.readCloudSendResult(cmdId);
+      if (!current()) return;
+      const run = S.appState?.activeDirectRuns?.find(r => r?.draftId === draftId && r.provider === draft.provider);
+      const failed = receipt?.ok === false || receipt?.started === false || receipt?.status === 'error' ||
+        receipt?.result?.ok === false || receipt?.result?.started === false;
+      const real = S.cleanTargetThreadId(run?.threadId || (!failed && (receipt?.id || receipt?.result?.id ||
+        receipt?.result?.sessionId || receipt?.result?.opened?.id)) || '');
+      if (real) {
+        if (receipt && !failed) S.showRenewalDecision?.(receipt);
+        S.bindDraftThreadToRealSession(draftId, real, draft.provider, { certain: true });
+        return;
+      }
+      if (failed) {
+        if (S.pendingNewSessionBind?.draftThreadId === draftId) S.pendingNewSessionBind = null;
+        forgetGroupingDraftStart(draftId);
+        const reason = receipt.blocked === 'missing_provider'
+          ? 'The computer could not load the available accounts. Check Account & Usage and try again.'
+          : receipt.error || receipt.result?.error || 'The computer declined the request.';
+        const uncertain = receipt.blocked === 'delivery_unknown' || receipt.blocked === 'start_uncertain';
+        show('failed', uncertain ? 'Delivery unconfirmed. ' + reason : 'Session could not start. ' + reason);
+        return;
+      }
+      const age = Date.now() - started;
+      if (age >= 90000 && S.threadsCache[draftId].cloudSend.state === 'waiting') {
+        show('delayed', 'Still waiting for confirmation. Check recent sessions before sending again.');
+      }
+      if (age < 15 * 60000) setTimeout(check, age < 30000 ? 5000 : age < 90000 ? 15000 : 60000);
+    };
+    setTimeout(check, 3000);
   }
 
   async function submitComposerPrompt(submitOpts = {}) {
@@ -17226,7 +17277,7 @@
       delete existingModelCfg.accountPickedAt;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
-    const res = await S.dispatchRemoteCommand({
+    const sendRequest = {
       type: 'send',
       id: targetId,
       threadId: targetId,
@@ -17248,7 +17299,8 @@
       parentId: targetParentId || undefined,
       attachments: preparedFileAttachments,
       newSession: isNew
-    });
+    };
+    const res = await S.dispatchRemoteCommand(sendRequest);
 
     const sendFailed = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
     if (sendFailed) {
@@ -17355,7 +17407,7 @@
     S.recentResumeUntil = 0;
     if (isNew) {
       S.clearStandbyPrestageUndo?.(provider);
-      if (S.pendingNewSessionBind && res?.id) {
+      if (S.pendingNewSessionBind?.draftThreadId === draftId && res?.id) {
         S.pendingNewSessionBind.cmdId = res.id;
       }
       noteGroupingSendDispatched(draftId, res?.id || '', res?.mode || '');
@@ -17374,36 +17426,17 @@
       setTimeout(() => S.syncData(), 4000);
       setTimeout(() => S.syncData(), 7500);
       setTimeout(() => S.syncData(), 12000);
-      if (res.id) {
+      if (isNew && res.id) {
+        watchCloudDraft(draftId, res.id);
+      } else if (res.id && res.createdAt) {
         setTimeout(() => {
           const q = S.lastCloudQueue || {};
           const hasResult = Boolean(q.results && q.results[res.id]);
           const inQueue =
             Array.isArray(q.commands) && q.commands.some((c) => c && c.id === res.id);
-          const stillUnbound =
-            !isNew || (S.pendingNewSessionBind && S.pendingNewSessionBind.cmdId === res.id);
-          if (!hasResult && !inQueue && stillUnbound) {
-            S.dispatchRemoteCommand({
-              type: 'send',
-              id: res.id,
-              threadId: targetId,
-              draftThreadId: draftId || undefined,
-              provider,
-              ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
-              ...(/*parity:composer_mode_pill*/ /*codex:own*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
-              model: modelCfg.cliModel,
-              effort: modelCfg.effort,
-              displayModel: modelCfg.displayLabel,
-              ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
-              ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
-              ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
-              prompt: text,
-              group: targetGroupId || undefined,
-              groupName: targetGroupName || undefined,
-              parentId: targetParentId || undefined,
-              attachments: preparedFileAttachments,
-              newSession: isNew
-            }).catch(() => {});
+          if (!hasResult && !inQueue) {
+            // The Hub deduplicates by both fields, including when a live socket comes back.
+            S.dispatchRemoteCommand({ ...sendRequest, id: res.id, createdAt: res.createdAt }).catch(() => {});
           }
         }, 4500);
       }
@@ -18748,6 +18781,12 @@
   function bindComposerControls() {
     if (typeof document === 'undefined' || window.__theoComposerControlsBound) return;
     window.__theoComposerControlsBound = true;
+    // Reopen the receipt check after a refresh, without resending the prompt.
+    for (const [id, thread] of Object.entries(S.threadsCache)) {
+      const saved = thread?.cloudSend;
+      if (id.startsWith('draft-new-') && saved?.started && saved.state !== 'failed' &&
+          Date.now() - saved.started < 15 * 60000) watchCloudDraft(id, saved.cmdId, saved.started);
+    }
     bindComposerKeyboard();
 
     const insertComposerTriggerChar = (ch) => {
@@ -19512,6 +19551,7 @@
     forgetGroupingDraftStart,
     resolveGroupingHeldStarts,
     noteGroupingSendFlushed,
+    watchCloudDraft,
     tierYesStartKey,
     noteTierYesPending,
     tierYesStartFor,

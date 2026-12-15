@@ -2869,8 +2869,8 @@
       const namesDraft = Boolean(draftId && S.pendingNewSessionBind.draftThreadId === draftId);
       const matchesDraft =
         namesDraft ||
-        (devMatches &&
-          S.pendingNewSessionBind.provider === prov &&
+        (!draftId && !S.threadsCache[S.pendingNewSessionBind.draftThreadId]?.cloudSend &&
+          devMatches && S.pendingNewSessionBind.provider === prov &&
           Date.now() - Number(S.pendingNewSessionBind.createdAt || 0) < 35000 &&
           !(S.pendingNewSessionBind.knownIds && S.pendingNewSessionBind.knownIds.has(realId)));
       if (matchesDraft) {
@@ -2879,8 +2879,12 @@
       }
     }
     // A stream that names a held grouping draft settles its start even when this page stopped waiting for that draft
-    // (after 90 s, a reload, or a second send). It records only; the draft itself is left as it is.
+    // (after 90 s, a reload, or a second send). A queued draft can still open its exact session.
     if (realId && draftId.startsWith('draft-new-')) {
+      const draft = S.threadsCache[draftId];
+      if (draft?.cloudSend && draft.provider === prov) {
+        S.bindDraftThreadToRealSession(draftId, realId, prov, { certain: true });
+      }
       S.noteGroupingDraftBound?.(draftId, realId, prov, { certain: true });
     }
 
@@ -6458,6 +6462,30 @@
     return out;
   }
 
+  // Live sockets can take over sync before a queued send has a receipt. Read only
+  // the control document in that case. Never submit another send to check delivery.
+  async function readCloudSendResult(id) {
+    if (lastCloudQueue?.results?.[id]) return lastCloudQueue.results[id];
+    if (!cloudCfg.url || !cloudCfg.key || S.isHeadlessBrowser) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(cloudCfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ key: cloudCfg.key, op: 'get_control' }),
+        signal: controller.signal
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      return (data?.docs || data)?.queue?.results?.[id] || null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function dispatchRemoteCommand(cmdObj) {
     // The command door (js/models.js commandProviderRefusal): a command that names a provider this app does not run
     // is answered "do not retry" here; it is neither sent, queued nor put in the outbox.
@@ -6799,7 +6827,7 @@
         cloudCmdChain = p.catch(() => false);
         const ok = await p;
         if (ok) {
-          return { ok: true, mode: 'cloud', id: cmd.id };
+          return { ok: true, mode: 'cloud', id: cmd.id, createdAt: cmd.createdAt };
         }
       } catch {}
     }
@@ -6856,6 +6884,7 @@
       // when the answer names one (v155.19.0).
       if (item && item.type === 'send' && item.newSession && item.draftThreadId) {
         S.noteGroupingSendFlushed?.(item.draftThreadId, flushRes, item.provider);
+        if (flushRes?.mode === 'cloud') S.watchCloudDraft?.(item.draftThreadId, flushRes.id);
       }
     }
     renderOutboxBadge();
@@ -9178,6 +9207,7 @@
     connectEdgeWs,
     connectLocalWs,
     dispatchRemoteCommand,
+    readCloudSendResult,
     downloadPcSetupLauncher,
     emitPrewarmHint,
     encodePairTokenString,

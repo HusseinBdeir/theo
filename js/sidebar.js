@@ -8966,7 +8966,8 @@
           resEntry?.result?.opened?.id ||
           ''
       );
-      if (resolvedId) {
+      if (resolvedId && resEntry.ok !== false && resEntry.started !== false && resEntry.status !== 'error' &&
+          resEntry.result?.ok !== false && resEntry.result?.started !== false) {
         S.showRenewalDecision?.(resEntry);
         applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId));
         bindDraftThreadToRealSession(
@@ -9004,6 +9005,9 @@
       bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: false });
       return;
     }
+
+    // A delayed queue receipt can outlive several unrelated sessions from the same provider.
+    if (S.threadsCache[draftKey]?.cloudSend) return;
 
     // 3. Fallback: match a genuinely brand-new row whose timestamp is recent (never bind to older sessions missing from a stale cache)
     const known = pendingNewSessionBind.knownIds || new Set();
