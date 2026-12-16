@@ -2810,8 +2810,7 @@ html[data-theme="dark"] .md-chip-ico.json { color: var(--amber); }
 }
 
 /* Center the hotspot inside the four full-screen corners. */
-.md-inline-img-btn,
-.composer-attach-view {
+.md-inline-img-btn {
   cursor: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%2010V5Q4%204%205%204H10M18%204H23Q24%204%2024%205V10M24%2018V23Q24%2024%2023%2024H18M10%2024H5Q4%2024%204%2023V18%22%20fill%3D%22none%22%20stroke%3D%22%2311151d%22%20stroke-opacity%3D%22.93%22%20stroke-width%3D%224.3%22%2F%3E%3Cpath%20d%3D%22M4%2010V5Q4%204%205%204H10M18%204H23Q24%204%2024%205V10M24%2018V23Q24%2024%2023%2024H18M10%2024H5Q4%2024%204%2023V18%22%20stroke%3D%22white%22%20stroke-width%3D%222.1%22%2F%3E%3C%2Fsvg%3E") 14 14, pointer;
 }
 
@@ -3688,6 +3687,7 @@ html[data-theme="dark"] .tools-details {
 /* A composer picture's thumbnail and name: one button that opens it full screen */
 .composer-attach-view {
   appearance: none;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
