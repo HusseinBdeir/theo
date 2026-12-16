@@ -305,11 +305,30 @@
     }
     const optionList = (items, chosen, empty) => `<option value=""${Object.hasOwn(items,chosen)?'':' selected'}>` + esc(empty) + '</option>' +
       Object.entries(items).map(([k,name]) => `<option value="${esc(k)}"${k===chosen?' selected':''}>${esc(name)}</option>`).join('');
+    const evidenceLabels = {firstCheck:'First observed test after an edit',testHint:'Latest observed checks',
+      taskTest:'Task acceptance test',retrospective:'Independent retrospective review',quality:'Verified outcomes'};
+    function earlyComparison(view) {
+      const [first,second] = view.scores;
+      const tied = first.blended === second.blended;
+      const title = tied ? 'Tied scores' : modelLabel(first.model) + ' leads';
+      const context = view.complexity === 'unknown' ? 'Difficulty unknown' : view.complexity+' difficulty';
+      return `<details><summary>${esc(title)}
+        <small>${esc(view.project)} &middot; ${label(view.task)} &middot; ${esc(context)}</small>
+        <small>${pct(1-view.personalWeight)} benchmarks &middot; ${pct(view.personalWeight)} session results</small></summary>
+        <p>${esc(evidenceLabels[view.source])} &middot; ${pct(view.discount)} confidence weight</p>
+        ${view.source==='firstCheck'?'<p>Early tests can fail by design. Final acceptance is scored separately.</p>':''}
+        ${view.scores.map(r=>`<p><strong>${esc(modelLabel(r.model))} &middot; ${esc(r.effort)}</strong><br>
+          ${esc(r.blended)}/100 combined &middot; ${esc(r.benchmark)} benchmark &middot; ${esc(r.personal)} personal<br>
+          ${esc(r.roots)} independent ${r.roots===1?'assignment':'assignments'}</p>`).join('')}
+        </details>`;
+    }
     function assignment(row) {
       const value = row.excluded ? 'exclude' : row.feedback;
       const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
       return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(row.effort)}
         <small>${esc(row.project)} · ${label(row.task)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
+        ${['firstCheck','testHint','taskTest','retrospective'].filter(k=>typeof row[k]==='boolean')
+          .map(k=>`<p>${evidenceLabels[k]} &middot; ${row[k]?'Passed':'Failed'}</p>`).join('')}
         <div class="eval-fields">
           <label>Task<select data-field="task">${optionList(roles,row.task,'Unclassified')}</select></label>
           <label>Complexity<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
@@ -366,18 +385,21 @@
           ${Number.isFinite(receipt.gap)?` · ${receipt.gap.toFixed(1)} pt gap`:''}
           ${Number.isFinite(receipt.personalWeight)?` · ${pct(receipt.personalWeight)} personal`:''}</p>`:''}
         ${current?assignment(current):''}
+        ${settings.ranking && data.previews?.length ? `<h3>Early recommendations</h3>
+          <p>For comparison only. This preview does not change automatic selection. The smaller sample sets the weight for both models.</p>
+          ${data.previews.map(earlyComparison).join('')}` : ''}
         <h3>Model results <small>Last 90 days</small></h3>
-        <p>Scores estimate performance from verified work. Usage alone earns no score. Personal weight is an estimate until a comparison qualifies.</p>
+        <p>Scores estimate performance from verified work. Usage alone earns no score. The weight shown here is based on the verified sample for each model. Comparisons use evidence shared by the models.</p>
         ${summaries.length ? summaries.slice(0,limit).map(summary).join('') : '<p>No comparable results for these filters.</p>'}
         ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}
-        <h3>Session feedback <small>Page ${index+1}</small></h3>
+        <h3 id="eval-sessions">Session feedback <small>Page ${index+1}</small></h3>
         <p>Open a session to rate the result, correct a rating or exclude an unrelated failure.</p>
         ${recent.map(assignment).join('') || '<p>No other sessions in this view.</p>'}
         <div class="eval-actions">
           ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
           ${data.more?'<button type="button" data-control="next">Next sessions</button>':''}</div>
         <details><summary>History coverage · All projects</summary>
-        ${Object.entries(coverage).map(([key,c])=>`<p>${esc(key)} · ${esc(c.found)} found · ${esc(c.imported)} imported · ${esc(c.verified)} verified · ${esc(c.usageOnly)} usage only · ${esc(c.excluded)} excluded</p>`).join('')}</details>`);
+        ${Object.entries(coverage).map(([key,c])=>`<p>${esc(key)} · ${esc(c.found)} found · ${esc(c.imported)} imported · ${esc(c.verified)} verified · ${esc(c.hints || 0)} with test or review signals &middot; ${esc(c.usageOnly)} usage only · ${esc(c.excluded)} excluded</p>`).join('')}</details>`);
     }
     function reset() {
       version++;
@@ -414,7 +436,7 @@
           privacy.open = true;
           privacy.querySelector('summary').focus();
         } else if (focus === 'sessions') {
-          const heading = report.querySelectorAll('h3')[1];
+          const heading = report.querySelector('#eval-sessions');
           heading.tabIndex = -1;
           heading.focus();
         } else if (focus) focus.focus();
@@ -527,6 +549,7 @@
       'account_add_flow',
       'account_signin_from_phone',
       'answer_names_its_request',
+      'evaluation_checks',
       'auto_quota_account_failover',
       'auto_resume_after_limit',
       'auto_resume_transient_error',

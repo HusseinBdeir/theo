@@ -32,8 +32,11 @@ test('Model performance is host-bound, private and responsive', async () => {
       const poor='<img src=x onerror=alert(1)>';
       const desk={id:'desk', name:'Desktop',online:true};
       const settings={collection:true,ranking:false,excludedProjects:[]};
-      const row={id:'session-hash',current:true,project:'theo',task:'code',complexity:'medium',model:'gpt-example',effort:'high',at:Date.now()};
+      const row={firstCheck:false,id:'session-hash',current:true,project:'theo',task:'code',complexity:'medium',model:'gpt-example',effort:'high',at:Date.now()};
       const payload={ok:true,projects:['theo',poor],settings,coverage:{provider:{found:5,imported:4,verified:1,usageOnly:3,excluded:1}},
+        previews:[{project:'theo',task:'code',complexity:'unknown',personalWeight:.02,discount:.2,source:'firstCheck',
+          scores:[{model:'gpt-example',effort:'high',roots:3,blended:50.3,benchmark:50,personal:65},
+            {model:poor,effort:'high',roots:7,blended:49,benchmark:50,personal:0}]}],
         receipt:{reason:poor,project:'theo',task:'code',winner:'gpt-example',gap:1,personalWeight:0.2},
         rows:[row],summaries:[{...row,score:83,total:12,verified:9,roots:6,personalWeight:.2,trend:3,signals:{accepted:{n:9,score:80}},missing:['review']}]};
       function reply(q) {
@@ -63,11 +66,16 @@ test('Model performance is host-bound, private and responsive', async () => {
     assert.equal(await evaluate("calls[0].sessionId"), 'active');
     assert.equal(await evaluate("$('eval-content').hidden"),false);
     assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
+    assert.equal(await evaluate("$('eval-report').textContent.includes('Early recommendations')"),false);
+    await evaluate("act('[data-control=ranking]')");
+    assert.match(await evaluate("$('eval-report').textContent"),/98% benchmarks .* 2% session results/);
+    assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
     for (const width of [320,390,1080]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:720,deviceScaleFactor:1,mobile:width<600});
       assert.equal(await evaluate(`document.querySelectorAll('details').forEach(d=>d.open=true);
         $('guide-private').scrollWidth <= $('guide-private').clientWidth+1`),true,'overflow at '+width);
     }
+    await evaluate(`act('[data-control=ranking]')`);
     await evaluate(`pick('eval-project','theo')`);
     await evaluate(`pick('eval-task','code')`);
     assert.deepEqual(await evaluate(`[calls.at(-1).project,calls.at(-1).task]`),['theo','code']);
