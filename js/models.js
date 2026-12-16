@@ -248,6 +248,242 @@
     status.classList.add('guide-warning');
     status.textContent = 'No report available. Connect to the PC running the hourly model comparison, then reload.';
   }
+  // Keep private outcomes in this dialog only, bound to one authenticated host.
+  function initPerformance() {
+    const publicPage = S.$('guide-public'), page = S.$('guide-private');
+    const report = S.$('eval-report'), status = S.$('eval-status'), content = S.$('eval-content');
+    const project = S.$('eval-project'), task = S.$('eval-task');
+    const benchmarks = S.$('guide-benchmarks'), performance = S.$('guide-performance');
+    const ratings = {accepted:'Accepted', fixes:'Needed fixes', unusable:'Unusable', exclude:'Exclude'};
+    const roles = Object.fromEntries(Object.entries(guideTasks).map(([k,v]) => [k, v[0]]));
+    const reasons = {quality:'Quality', outage:'Outage', scope:'Changed scope', quota:'Quota', other:'Other'};
+    const levels = {low:'Low', medium:'Medium', high:'High'};
+    const esc = S.esc;
+    let host, version = 0, index = 0, limit = 5;
+    const label = key => esc(Object.hasOwn(roles,key) ? roles[key] : 'Unclassified');
+    const compact = n => Number.isFinite(n) ? n.toLocaleString(undefined,{notation:'compact'}) : '—';
+    const pct = n => Number.isFinite(n) ? Math.round(n*100)+'%' : '—';
+    function target() {
+      const tid = S.prefs?.selectedThreadId;
+      const row = S.appState?.rows?.find(r => r.id === tid);
+      const hosts = S.getUnifiedFleetDevices?.() || [];
+      const local = S.localWsDevice;
+      const filter = S.prefs?.selectedDeviceFilter;
+      const id = (filter && filter !== 'all' && filter) || row?.deviceId ||
+        (S.connMode === 'local' && local?.id) || S.appState?.device?.id ||
+        (hosts.length === 1 && hosts[0].id);
+      if (!id || id === 'auto') return null;
+      const device = hosts.find(h => h.id === id) || (local?.id === id ? local : S.appState?.device);
+      const scope = S.connMode === 'local' && local?.id === id && S.localBridgeBase || S.edgeWs;
+      return {id, name:device?.name || 'Connected host', scope,
+        sessionId:row && (!row.deviceId || row.deviceId === id) ? tid : undefined};
+    }
+    function checkHost(bound) {
+      const live = target();
+      if (!live?.scope || live.id !== bound?.id || live.scope !== bound.scope) throw Error();
+    }
+    async function request(bound, params) {
+      checkHost(bound);
+      const targetDeviceId = bound.id;
+      let result;
+      if (typeof bound.scope === 'string') {
+        const response = await S.authFetchLocal(bound.scope + '/api/model-evaluation', {
+          method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...params,targetDeviceId}), signal:AbortSignal.timeout(45000)
+        });
+        if (!response.ok) throw Error();
+        result = await response.json();
+      } else {
+        if (!S.edgeWsAuthed || bound.scope.readyState !== 1) throw Error();
+        const cmd = {type:'model_evaluation',targetDeviceId,...params};
+        const rpc = await S.sendWsRpc(bound.scope,{type:'rpc_cmd',targetDeviceId,cmd},45000);
+        result = rpc?.result || rpc;
+      }
+      checkHost(bound);
+      if (!result?.ok || (result.deviceId && result.deviceId !== targetDeviceId)) throw Error();
+      return result;
+    }
+    const optionList = (items, chosen, empty) => `<option value=""${Object.hasOwn(items,chosen)?'':' selected'}>` + esc(empty) + '</option>' +
+      Object.entries(items).map(([k,name]) => `<option value="${esc(k)}"${k===chosen?' selected':''}>${esc(name)}</option>`).join('');
+    function assignment(row) {
+      const value = row.excluded ? 'exclude' : row.feedback;
+      const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
+      return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(row.effort)}
+        <small>${esc(row.project)} · ${label(row.task)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
+        <div class="eval-fields">
+          <label>Task<select data-field="task">${optionList(roles,row.task,'Unclassified')}</select></label>
+          <label>Complexity<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
+          <label>Reason<select data-field="reason">${optionList(reasons,row.reason,'Optional')}</select></label>
+        </div>
+        <p>Outages, changed scope and quota issues are excluded from scoring.</p>
+        <div class="eval-actions">${Object.entries(ratings).map(([k,title]) =>
+          `<button type="button" data-feedback="${k}" aria-pressed="${k===value}">${title}</button>`).join('')}
+          ${value ? '<button type="button" data-feedback="undo">Undo rating</button>' : ''}
+        </div></details>`;
+    }
+    function summary(row) {
+      const evidenceNames = {accepted:'acceptance',firstPass:'first pass',review:'review',feedback:'owner feedback',regression:'regressions',tokens:'tokens',ms:'time'};
+      const rate = key => pct(Number.isFinite(row.signals?.[key]?.score) ? row.signals[key].score/100 : null);
+      const metric = (name,value) => `<div><small>${name}</small>${esc(value)}</div>`;
+      const score = Number.isFinite(row.score) ? Math.round(row.score)+'/100' : 'Unscored';
+      const trend = Number.isFinite(row.trend) ? (row.trend>0?'+':'')+Math.round(row.trend)+' pts' : '—';
+      return `<details><summary><span class="eval-score">${score}</span>${esc(modelLabel(row.model))} · ${esc(row.effort)}
+        <small>${esc(row.project)} · ${label(row.task)} · ${esc(row.complexity)} complexity</small>
+        <small>${esc(row.roots)} independent · ${esc(row.verified)} verified of ${esc(row.total)} · ${pct(row.personalWeight)} personal weight</small></summary>
+        <div class="eval-metrics">
+          ${metric('Accepted',compact(row.accepted))}${metric('First pass',rate('firstPass'))}${metric('Defects',row.signals?.regression?.n ? row.defects : '—')}
+          ${metric('Tokens',compact(row.tokens || null))}${metric('Active time',row.ms ? Math.round(row.ms/1000).toLocaleString()+' s' : '—')}${metric('Recent trend',trend)}
+        </div>
+        ${row.missing?.length ? `<p>Missing evidence · ${esc(row.missing.map(k=>evidenceNames[k]||k).join(', '))}</p>` : ''}</details>`;
+    }
+    function render(data) {
+      const {settings,coverage,summaries,rows,receipt} = data;
+      const selected = project.value;
+      const projects = [...new Set([...(data.projects || []), ...settings.excludedProjects,
+        ...summaries.map(s=>s.project), ...rows.map(r=>r.project), selected].filter(Boolean))].sort();
+      project.replaceChildren(new Option('All projects',''),...projects.map(p=>new Option(p,p)));
+      project.value = selected;
+      const excluded = settings.excludedProjects.includes(selected);
+      const toggle = (id,name,state) => `<button type="button" data-control="${id}" aria-pressed="${state}">${name} ${state?'on':'off'}</button>`;
+      const pilot = settings.pilot;
+      const eligible = selected && !excluded && task.value && task.value !== 'unknown';
+      const current = rows.find(r=>r.current);
+      const recent = rows.filter(r=>!r.current);
+      const projectsLabel = selected ? esc(selected) : 'Select a project to exclude it or erase its history.';
+      setPickerHtml(report,`<details class="eval-options" id="eval-privacy">
+        <summary>Privacy and routing<small>Collection ${settings.collection?'on':'off'} · Personal ranking ${settings.ranking?'on':'off'}${excluded?' · Project excluded':''}</small></summary>
+        <div class="eval-actions">${toggle('collection','Collection',settings.collection)}${toggle('ranking','Personal ranking',settings.ranking)}</div>
+        <p>Only for low-risk work. ${pilot?`Pilot · ${esc(pilot.project)} · ${label(pilot.task)}`:'No pilot selected.'} Select a project and task to run a pilot when the evidence qualifies.</p>
+        <div class="eval-actions">
+          ${eligible && !(pilot?.project === selected && pilot.task === task.value) ? '<button data-control="pilot" type="button">Use selected group</button>':''}
+          ${pilot ? '<button data-control="clear" type="button">Clear pilot</button>':''}</div>
+        <p>${projectsLabel}</p>
+        ${selected ? `<div class="eval-actions"><button type="button" data-control="exclude" aria-pressed="${excluded}">${excluded?'Include':'Exclude'} project</button>
+          <button type="button" data-control="erase">Erase project history</button></div>` : ''}</details>
+        ${receipt ? `<p>Latest decision · ${esc(receipt.project)} · ${label(receipt.task)}<br>
+          ${receipt.winner ? esc(modelLabel(receipt.winner)) : 'Existing guide'} · ${esc(String(receipt.reason).replaceAll('_',' '))}
+          ${receipt.baseline && receipt.baseline!==receipt.winner ? ` · Baseline ${esc(modelLabel(receipt.baseline))}`:''}
+          ${Number.isFinite(receipt.gap)?` · ${receipt.gap.toFixed(1)} pt gap`:''}
+          ${Number.isFinite(receipt.personalWeight)?` · ${pct(receipt.personalWeight)} personal`:''}</p>`:''}
+        ${current?assignment(current):''}
+        <h3>Model results <small>Last 90 days</small></h3>
+        <p>Scores estimate performance from verified work. Usage alone earns no score. Personal weight is an estimate until a comparison qualifies.</p>
+        ${summaries.length ? summaries.slice(0,limit).map(summary).join('') : '<p>No comparable results for these filters.</p>'}
+        ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}
+        <h3>Session feedback <small>Page ${index+1}</small></h3>
+        <p>Open a session to rate the result, correct a rating or exclude an unrelated failure.</p>
+        ${recent.map(assignment).join('') || '<p>No other sessions in this view.</p>'}
+        <div class="eval-actions">
+          ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
+          ${data.more?'<button type="button" data-control="next">Next sessions</button>':''}</div>
+        <details><summary>History coverage · All projects</summary>
+        ${Object.entries(coverage).map(([key,c])=>`<p>${esc(key)} · ${esc(c.found)} found · ${esc(c.imported)} imported · ${esc(c.verified)} verified · ${esc(c.usageOnly)} usage only · ${esc(c.excluded)} excluded</p>`).join('')}</details>`);
+    }
+    function reset() {
+      version++;
+      index = 0;
+      limit = 5;
+      host = null;
+      content.hidden = true;
+      content.inert = false;
+      status.textContent = '';
+      setPickerHtml(report,'');
+      project.replaceChildren();
+      task.value = '';
+      page.hidden = true;
+      publicPage.hidden = false;
+      benchmarks.setAttribute('aria-pressed','true');
+      performance.setAttribute('aria-pressed','false');
+    }
+    async function update(change,focus) {
+      const seq = ++version, bound = host;
+      content.inert = true;
+      status.textContent = change ? 'Saving…' : 'Reading private history…';
+      try {
+        if (change) await request(bound, change);
+        if (seq !== version) return;
+        const data = await request(bound,{op:'read',page:index,sessionId:bound.sessionId,
+          project:project.value || undefined,task:task.value || undefined});
+        if (seq !== version) return;
+        render(data);
+        status.textContent = [change && 'Saved',bound.name,'Private to this host'].filter(Boolean).join(' · ');
+        content.hidden = false;
+        content.inert = false;
+        if (focus === 'privacy') {
+          const privacy = S.$('eval-privacy');
+          privacy.open = true;
+          privacy.querySelector('summary').focus();
+        } else if (focus === 'sessions') {
+          const heading = report.querySelectorAll('h3')[1];
+          heading.tabIndex = -1;
+          heading.focus();
+        } else if (focus) focus.focus();
+      } catch {
+        if (seq !== version) return;
+        content.hidden = true;
+        status.textContent = (change ? 'Unable to confirm the update. ' : '') +
+          'Connect to the selected host with an updated Hub, then reload.';
+      }
+    }
+    function open() {
+      reset();
+      host = target();
+      page.hidden = false;
+      publicPage.hidden = true;
+      benchmarks.setAttribute('aria-pressed','false');
+      performance.setAttribute('aria-pressed','true');
+      page.scrollTop = 0;
+      update();
+    }
+    task.replaceChildren(new Option('All tasks',''),...Object.entries(roles).map(([key,name])=>new Option(name,key)),new Option('Unclassified','unknown'));
+    project.onchange = task.onchange = e => {
+      index = 0;
+      limit = 5;
+      update(null,e.target);
+    };
+    report.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button || content.inert) return;
+      const {feedback,control} = button.dataset;
+      const selected = project.value;
+      const pressed = button.getAttribute('aria-pressed') === 'true';
+      if (feedback) {
+        const row = button.closest('[data-row]');
+        const change = {op:'feedback',id:row.dataset.row,feedback};
+        if (feedback !== 'undo') {
+          for (const field of row.querySelectorAll('[data-field]')) {
+            if (field.value) change[field.dataset.field] = field.value;
+          }
+        }
+        return update(change,'sessions');
+      }
+      if (control === 'next' || control === 'prev') {
+        index = Math.max(0,index+(control==='next'?1:-1));
+        return update(null,'sessions');
+      }
+      if (control === 'more') {
+        limit += 10;
+        return update();
+      }
+      if (control === 'collection' || control === 'ranking') {
+        return update({op:'settings',[control]:!pressed},'privacy');
+      }
+      if (control === 'clear') return update({op:'settings',pilot:null},'privacy');
+      if (!selected) return;
+      if (control === 'pilot' && task.value && confirm(`Use personalized routing for low-risk ${roles[task.value]} work in ${selected} when eligible? This replaces the previous pilot.`)) {
+        return update({op:'settings',pilot:{project:selected,task:task.value}},'privacy');
+      }
+      if (control === 'exclude') return update({op:'exclude',project:selected,excluded:!pressed},'privacy');
+      if (control === 'erase' && confirm(`Permanently erase the evaluation history for every task in ${selected} on ${host.name}? This cannot be undone.`)) {
+        index = 0;
+        return update({op:'erase',project:selected},'privacy');
+      }
+    });
+    performance.onclick = open;
+    benchmarks.onclick = reset;
+    guide.addEventListener('close',reset);
+    S.$('guide-refresh').onclick = () => page.hidden ? readGuide() : open();
+  }
   if (guide) {
     document.querySelectorAll('[data-model-guide]').forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
@@ -263,7 +499,7 @@
       S.$('guide-log').open = false;
     });
     document.getElementById('guide-close').onclick = () => guide.close();
-    document.getElementById('guide-refresh').onclick = () => readGuide();
+    initPerformance();
     if (S.isHeadlessBrowser) S.testModelGuide = readGuide;
     guideTask.onchange = () => guideSelect();
     guidePeer.onchange = guideCompare;

@@ -1185,7 +1185,11 @@
       <button type="button" id="guide-refresh" data-micro-tip="Read the latest report from the connected host">Reload</button>
       <button type="button" id="guide-close" aria-label="Close model guide" autofocus>✕</button>
     </header>
-    <div class="guide-scroll">
+    <div class="guide-switch" role="group" aria-label="Model guide views">
+      <button id="guide-benchmarks" type="button" aria-pressed="true" aria-controls="guide-public">Benchmarks</button>
+      <button id="guide-performance" type="button" aria-pressed="false" aria-controls="guide-private">Model performance</button>
+    </div>
+    <div class="guide-scroll" id="guide-public">
       <div id="guide-status" role="status"></div>
       <div id="guide-content" hidden>
         <div class="guide-selectors">
@@ -1196,6 +1200,16 @@
         <details id="guide-log"><summary>Catalog changes and sources</summary><div></div></details>
       </div>
     </div>
+    <section class="guide-scroll" id="guide-private" hidden aria-label="Model performance">
+      <div id="eval-status" role="status"></div>
+      <div id="eval-content" hidden>
+        <div class="guide-selectors">
+          <label>Project<select id="eval-project"></select></label>
+          <label>Task<select id="eval-task"></select></label>
+        </div>
+        <div id="eval-report"></div>
+      </div>
+    </section>
   </dialog>
   <!-- Accounts & Host Diagnostics Modal (VS Code Details Parity) -->
   <div class="cmd-modal" id="acct-details-modal" role="dialog" aria-modal="true" aria-labelledby="acct-details-title" hidden>

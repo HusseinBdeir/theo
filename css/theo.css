@@ -4653,6 +4653,25 @@ html[data-theme="light"] .mobile-bottom-dock {
 #model-guide select { display:block; width:100%; margin-top:5px; color:var(--text-heading); font-size:var(--fs-md); }
 #model-guide option { background:var(--bg-card); color:var(--text-primary); }
 #model-guide .guide-scroll { padding:14px 18px 18px; overflow:auto; overscroll-behavior:contain; }
+#model-guide .guide-switch { display:flex; gap:4px; padding:10px 12px 0; }
+#model-guide .guide-switch button { flex:1; min-width:0; font-weight:600; font-size:var(--fs-sm); }
+#model-guide button[aria-pressed=true] { background:var(--agy-soft); border-color:var(--agy); color:var(--agy); }
+#model-guide :is(summary,button,select):focus-visible { outline:2px solid var(--steel); outline-offset:2px; }
+#guide-private { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#eval-status { color:var(--text-secondary); font-size:var(--fs-sm); }
+#eval-report details { border-top:1px solid var(--border-subtle); }
+#eval-report summary { cursor:pointer; padding:11px 0; font-weight:600; }
+#eval-report summary small { display:block; margin-top:3px; }
+#eval-report .eval-score { color:var(--agy); float:right; margin-inline-start:6px; font-size:var(--fs-sm); }
+#eval-report .eval-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(134px,100%),1fr)); gap:8px; }
+#eval-report .eval-fields label { min-width:0; }
+#eval-report .eval-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0; }
+#eval-report .eval-metrics small { display:block; }
+#eval-report .eval-actions { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 14px; }
+#eval-report button { font-size:var(--fs-sm); }
+#eval-report .eval-options { margin:12px 0; border:1px solid var(--border-subtle); border-radius:var(--r-md); padding:0 12px; }
+#eval-report .eval-privacy { margin-top:16px; }
+#eval-report .eval-options p { margin-top:0; }
 #guide-status, #model-guide small, #model-guide p, #model-guide label {
   color:var(--text-secondary); font-size:var(--fs-sm); font-weight:400;
 }
