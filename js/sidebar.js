@@ -3749,7 +3749,9 @@
           isSessionOpenTab(r) && command('close-tab', 'Close Tab', 'close')
         )}
         ${section(
-          !r.archived && command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L'),
+          !r.archived && (effParentId
+            ? action('unlink-parent', 'Unlink', 'branchMinus')
+            : command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L')),
           command('inspect-outline', 'Outline &amp; Files', 'search', `${S.MOD_KEY}I`),
           !isPhoneSheet && command('rename', 'Rename Session', 'pencil', 'F2'),
           next('organize', 'Organize', 'folder')

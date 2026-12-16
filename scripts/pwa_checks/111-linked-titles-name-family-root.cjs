@@ -9,7 +9,7 @@
 //   2. A grouping button under a reply in a linked session that was itself started from a grouping: the draft's first
 //      line (the new session's name) quotes the family root's short title; the Context line still names and links
 //      the session the reply is in, without nested links.
-//   3. New Linked Session from the row menu of a linked row whose root has a piled title: the draft's Context line
+//   3. New Linked Session from the row menu of a root with a piled title: the draft's Context line
 //      names the root's short title.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
@@ -179,10 +179,10 @@ module.exports = {
       assert.strictEqual((fill111.val.match(/conversation:\/\//g) || []).length, 1, 'one link, to the source session');
       assert.deepStrictEqual({ parent: fill111.parent, cmd: fill111.cmd }, { parent: ROOT, cmd: null }, JSON.stringify(fill111));
 
-      // 3. New Linked Session from the row menu of the linked row: the Context line names the root's short title.
+      // 3. New Linked Session from the root row menu: the Context line names the root's short title.
       await evalJs(`(() => { const i = document.getElementById('composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-      const rowPt = await pointAt111(`.ide-tree-row[data-ide-open-session="${KID}"]`);
-      assert.ok(rowPt, '#111 the linked row is drawn');
+      const rowPt = await pointAt111(`.ide-tree-row[data-ide-open-session="${ROOT}"]`);
+      assert.ok(rowPt, '#111 the root row is drawn');
       await mouse111('mouseMoved', rowPt.x, rowPt.y);
       await mouse111('mousePressed', rowPt.x, rowPt.y, 'right');
       await mouse111('mouseReleased', rowPt.x, rowPt.y, 'right');
