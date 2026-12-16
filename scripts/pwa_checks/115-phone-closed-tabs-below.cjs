@@ -142,33 +142,13 @@ module.exports = {
       const grayDot115 = (c, s) => Boolean(c && c.dot === 'open' && c.seen && c.bg === s.muted);
       const noDot115 = (c) => Boolean(c && c.dot === 'closed' && !c.seen && c.boxW > 0);
 
-      // 1. Order at boot: "Closed (2)" (1 and 9) starts collapsed at bottom of Ungrouped; unread 2 stays above it.
-      const bootFold115 = await evalJs(`(() => {
-        const btn = document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]');
-        const fold = btn?.closest('[data-ungrouped-closed-fold]');
-        return {
-          exists: Boolean(btn),
-          expanded: btn?.getAttribute('aria-expanded') || '',
-          label: btn?.textContent?.replace(/\\s+/g, ' ').trim() || '',
-          collapsed: Boolean(fold?.classList.contains('collapsed')),
-          closedCardH: Math.round(document.querySelector(${JSON.stringify(cardSel115(1))})?.getBoundingClientRect().height || 0)
-        };
-      })()`);
-      assert.deepStrictEqual(
-        bootFold115,
-        { exists: true, expanded: 'false', label: 'Closed (2)', collapsed: true, closedCardH: 0 },
-        `#115 Closed (2) fold starts collapsed at boot: ${JSON.stringify(bootFold115)}`
-      );
-      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
-      await sleep(60);
-
       const boot115 = await look115();
       assert.strictEqual(boot115.view, 'sessions', `#115 the phone opens on the Sessions list: ${JSON.stringify(boot115)}`);
       assert.deepStrictEqual(lit115(boot115), [4, 5, 7, 8, 11], `#115 cards marked Open Tab: the four tabs and the VS Code one: ${JSON.stringify(boot115)}`);
       assert.deepStrictEqual(
         boot115.order,
-        [11, 10, 3, 4, 5, 8, 2, 6, 7, 1, 9],
-        `#115 group: open 11 above closed 10; Ungrouped: pinned 3, open 4, 5, VS Code 8, unread 2, closed 6 with open child 7, then Closed (2) 1, 9: ${JSON.stringify(boot115)}`
+        [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9],
+        `#115 Pinned, project, then last family activity: ${JSON.stringify(boot115)}`
       );
 
       // 2. Dots: open idle cards gray, closed ones none (place kept), an unread closed card keeps its unread dot.
@@ -214,14 +194,14 @@ module.exports = {
       for (const n of [4, 5]) {
         assert.ok(noDot115(x115.cards[n]) && !x115.cards[n].openPill, `#115 card ${n} shows no dot and no Open Tab at once: ${JSON.stringify(x115.cards[n])}`);
       }
-      const wantMoved115 = [11, 10, 3, 8, 2, 6, 7, 1, 4, 5, 9];
+      const wantMoved115 = [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9];
       let moved115 = null;
       for (const until = Date.now() + 5000; Date.now() < until; ) {
         await sleep(150);
         moved115 = await look115();
         if (JSON.stringify(moved115.order) === JSON.stringify(wantMoved115)) break;
       }
-      assert.deepStrictEqual(moved115.order, wantMoved115, `#115 the closed cards move down into Closed (4) once the owner stops closing: ${JSON.stringify(moved115)}`);
+      assert.deepStrictEqual(moved115.order, wantMoved115, `#115 closing tabs preserves chronology: ${JSON.stringify(moved115)}`);
 
       // 4. Tapping closed card 9 opens it; Back to the list finds it in the open band (after 8, by age), gray.
       const tap9 = await evalJs(`(() => {
@@ -237,10 +217,10 @@ module.exports = {
       const o9115 = await look115();
       assert.strictEqual(o9115.view, 'sessions', `#115 Back shows the Sessions list: ${JSON.stringify(o9115)}`);
       assert.ok(o9115.tabs.includes(9), `#115 tapping card 9 opened its tab: ${JSON.stringify(o9115)}`);
-      assert.deepStrictEqual(o9115.order, [11, 10, 3, 8, 9, 2, 6, 7, 1, 4, 5], `#115 an opened card moves up: ${JSON.stringify(o9115)}`);
+      assert.deepStrictEqual(o9115.order, [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9], `#115 opening a card preserves chronology: ${JSON.stringify(o9115)}`);
       assert.ok(grayDot115(o9115.cards[9], o9115), `#115 the card opened shows the gray dot: ${JSON.stringify(o9115.cards[9])}`);
 
-      console.log('[PASS] Adversarial #115: the phone Sessions list puts open tabs above closed ones as the desktop sidebar does (pinned first; strip tabs and VS Code-open sessions as open; an open child leaves its parent in place; custom groups too); a closed card shows no dot with its place kept (a status dot still shows); Close Tab takes the dot away at once and drops the card by age once the owner stops closing (two quick Close Tabs keep the order); a tapped card rises with the gray dot');
+      console.log('[PASS] Adversarial #115: pins and projects precede recent families, tab state changes leave dates stable');
     } finally {
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = null;

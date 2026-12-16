@@ -487,7 +487,7 @@ module.exports = {
       );
 
       // Archived row guard: switch to Archived filter, verify arc-123 has no .link-act and ignores Alt+L, then return to All.
-      await evalJs(`document.querySelector('#ide-sidebar-filters [data-side-filter="archived"]')?.click()`);
+      await evalJs(`document.querySelector('#history-desktop [data-history-toggle]')?.click()`);
       await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="arc-123"]'))`, 'archived row arc-123 drawn');
       const arcCheck = await evalJs(`(async () => {
         const arcRow = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="arc-123"]');

@@ -37223,8 +37223,8 @@ async function main() {
         assert.deepStrictEqual(boot90.lit, [4, 5, 7, 8, 11], `#90 rows lit as open: the four tabs and the VS Code one: ${JSON.stringify(boot90)}`);
         assert.deepStrictEqual(
           boot90.order,
-          [11, 10, 3, 4, 5, 8, 1, 2, 6, 7, 9],
-          `#90 group: open 11 above closed 10; Ungrouped: pinned 3, open 4 and 5 before older running 8, then closed 1, 2, 6 with open child 7, 9: ${JSON.stringify(boot90)}`
+          [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9],
+          `#90 Pinned, project, then last family activity: ${JSON.stringify(boot90)}`
         );
 
         // Closing 5's tab drops its row among the closed ones by its age (after 2, before 9).
@@ -37232,7 +37232,7 @@ async function main() {
         await settle90();
         const x590 = await look90();
         assert.ok(!x590.tabs.includes(5), `#90 tab 5 closed: ${JSON.stringify(x590)}`);
-        assert.deepStrictEqual(x590.order, [11, 10, 3, 4, 8, 1, 2, 5, 6, 7, 9], `#90 a closed tab's row moves down: ${JSON.stringify(x590)}`);
+        assert.deepStrictEqual(x590.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 closing a tab preserves chronology: ${JSON.stringify(x590)}`);
 
         // Opening 9 from its sidebar row lifts it into the open band (after 8, by age).
         const open990 = await evalJs(`(() => {
@@ -37245,7 +37245,7 @@ async function main() {
         await settle90();
         const o990 = await look90();
         assert.ok(o990.tabs.includes(9), `#90 row 9 opened a tab: ${JSON.stringify(o990)}`);
-        assert.deepStrictEqual(o990.order, [11, 10, 3, 4, 8, 9, 1, 2, 5, 6, 7], `#90 an opened row moves up: ${JSON.stringify(o990)}`);
+        assert.deepStrictEqual(o990.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 opening a tab preserves chronology: ${JSON.stringify(o990)}`);
 
         // With the pointer in the tree the order holds when a tab closes; it moves once the pointer leaves.
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))`);
@@ -37257,8 +37257,8 @@ async function main() {
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
         await settle90();
         const left90 = await look90(false);
-        assert.deepStrictEqual(left90.order, [11, 10, 3, 8, 9, 1, 2, 4, 5, 6, 7], `#90 the held move lands when the pointer leaves: ${JSON.stringify(left90)}`);
-        console.log('[PASS] Adversarial #90: desktop sidebar puts open tabs above closed ones (pinned first; strip tabs and VS Code-open rows as lit; an open child leaves its parent in place; custom groups too), a closed tab drops by age, an opened row rises, and the order holds while the pointer is in the tree');
+        assert.deepStrictEqual(left90.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 the held move lands when the pointer leaves: ${JSON.stringify(left90)}`);
+        console.log('[PASS] Adversarial #90: pins and projects precede recent families, tab state changes leave dates stable');
       } finally {
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;

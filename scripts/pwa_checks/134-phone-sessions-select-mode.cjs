@@ -399,7 +399,7 @@ module.exports = {
       );
 
       assert.strictEqual(await evalJs(`document.getElementById('btn-sess-bulk-archive').textContent.trim()`), 'Move to history');
-      assert.strictEqual(await evalJs(`document.querySelector('#sess-status-chips [data-status-filter="archived"]').textContent.trim()`), 'History');
+      assert.strictEqual(await evalJs(`document.querySelector('#history-phone [data-history-toggle]').textContent.trim()`), 'History');
       // 7. Multi-PC Bulk Archive (1 on pc134-theo + 8 on pc134-desk), then switch to Archived and bulk Restore!
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
@@ -433,7 +433,7 @@ module.exports = {
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
         document.getElementById('btn-sess-filter')?.click();
-        document.querySelector('#sess-status-chips [data-status-filter="archived"]')?.click();
+        document.querySelector('#history-phone [data-history-toggle]')?.click();
         return true;
       })()`);
       await sleep(100);
