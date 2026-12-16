@@ -2,6 +2,7 @@
     [switch]$Gui,
     [switch]$Check,
     [switch]$Headless,
+    [switch]$SetupChild,
     [string]$Only = "",
     [string]$PairCode = "",
     [string]$PairToken = "",
@@ -62,6 +63,26 @@ function Invoke-StandaloneTheoCheck {
     if ($allOk) { exit 0 } else { exit 2 }
 }
 
+# Only the hidden child uses these exit codes. Keep native errors, credentials
+# and remote response bodies out of the GUI. Headless callers retain exceptions.
+$script:setupFailure = 10
+$setupMessages = @{
+    10 = 'Could not prepare this Windows profile. Check access to your home folder and close other setup windows.'
+    11 = 'THEO startup is already registered. Open THEO from the Start menu to check the existing installation.'
+    12 = 'THEO Hub is already running. Open THEO on this PC to check the connection.'
+    13 = 'Could not install Node.js 22. Check the connection to nodejs.org and available disk space, then retry.'
+    14 = 'Hub download failed. Check your connection to THEO and retry.'
+    15 = 'The Hub download does not match this installer. Close setup and download PC Setup again.'
+    16 = 'Could not unpack the Hub. Check available disk space and access to your home folder.'
+    17 = 'Hub verification or staging failed. An existing installation may need inspection.'
+    18 = 'Could not reach the pairing service. Check the connection and retry with a fresh code.'
+    19 = 'Pairing code expired or invalid. Enter a fresh 6-digit code from THEO and click Retry.'
+    20 = 'Too many pairing attempts. Wait before generating a new code and retrying.'
+    21 = 'Could not save or protect pairing credentials. Check permissions on your .theo folder.'
+    22 = 'Could not initialize THEO memory. Check the local Hub installation.'
+    23 = 'Could not start THEO Hub. Check Windows startup permissions and the Node.js installation.'
+}
+
 function Claim-StandaloneTheoPairCode {
     param([string]$RawCode)
     $digits = ($RawCode -replace '\D+', '')
@@ -74,7 +95,16 @@ function Claim-StandaloneTheoPairCode {
     }
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
     $claimBody = @{ code = $digits } | ConvertTo-Json -Compress
-    $resp = Invoke-RestMethod -Method Post -Uri "$edgeBase/pair/claim" -ContentType 'application/json' -Body $claimBody -TimeoutSec 15
+    $script:setupFailure = 18
+    try {
+        $resp = Invoke-RestMethod -Method Post -Uri "$edgeBase/pair/claim" -ContentType 'application/json' -Body $claimBody -TimeoutSec 15
+    } catch {
+        switch ([int]$_.Exception.Response.StatusCode) {
+            401 { $script:setupFailure = 19 }
+            429 { $script:setupFailure = 20 }
+        }
+        throw
+    }
     if (-not $resp -or -not $resp.ok -or [string]::IsNullOrWhiteSpace([string]$resp.bundle)) {
         $errMsg = if ($resp -and $resp.error) { [string]$resp.error } else { 'Invalid or expired 6-digit pairing code.' }
         throw $errMsg
@@ -212,18 +242,9 @@ function Show-StandaloneBootstrapGui {
     }
 
     $script:runProc = $null
-    $script:outQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-    $script:lastOutLine = ""
     $pollTimer = New-Object System.Windows.Forms.Timer
     $pollTimer.Interval = 220
     $pollTimer.Add_Tick({
-        $line = $null
-        while ($script:outQueue.TryDequeue([ref]$line)) {
-            if (-not [string]::IsNullOrWhiteSpace($line)) {
-                $script:lastOutLine = $line.Trim()
-                $lblStatus.Text = $script:lastOutLine
-            }
-        }
         if ($script:runProc -and $script:runProc.HasExited) {
             $pollTimer.Stop()
             $exitCode = $script:runProc.ExitCode
@@ -244,8 +265,12 @@ function Show-StandaloneBootstrapGui {
                 $btnClose.Text = "Done"
             } else {
                 $lblStatus.ForeColor = $errRed
-                $errTail = if ($script:lastOutLine) { $script:lastOutLine } else { "Install exited with code $exitCode." }
-                $lblStatus.Text = $errTail
+                $lblStatus.Text = if ($setupMessages.ContainsKey($exitCode)) {
+                    $setupMessages[$exitCode]
+                } else {
+                    "Windows setup stopped unexpectedly (code $exitCode). Close setup and download PC Setup again."
+                }
+                if ($exitCode -in 19,20) { $txtPair.Clear() }
                 $btnInstall.Text = "Retry"
                 $btnInstall.Enabled = $true
             }
@@ -269,20 +294,14 @@ function Show-StandaloneBootstrapGui {
         $txtPair.Enabled = $false
         $lblStatus.ForeColor = $fgMain
         $lblStatus.Text = "Installing THEO Hub & multi-device agent..."
-        $script:lastOutLine = ""
-        $drain = $null
-        while ($script:outQueue.TryDequeue([ref]$drain)) {}
-
         if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = 'powershell.exe'
-            $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Headless"
+            $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Headless -SetupChild"
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            # PowerShell callbacks cannot run on Process reader threads. The
+            # child reports a safe stage code without any redirected pipes.
             $psi.EnvironmentVariables['THEO_SETUP_GUI'] = '0'
             if ($cleanDigits) {
                 $psi.EnvironmentVariables['THEO_PAIR_CODE'] = $cleanDigits
@@ -291,16 +310,16 @@ function Show-StandaloneBootstrapGui {
             }
             $p = New-Object System.Diagnostics.Process
             $p.StartInfo = $psi
-            $q = $script:outQueue
-            $handler = [System.Diagnostics.DataReceivedEventHandler]{
-                param($sender, $e)
-                if ($e.Data) { $q.Enqueue($e.Data) }
+            try {
+                [void]$p.Start()
+            } catch {
+                $p.Dispose()
+                $lblStatus.ForeColor = $errRed
+                $lblStatus.Text = 'Could not launch Windows PowerShell. Check local application restrictions.'
+                $txtPair.Enabled = $true
+                $btnInstall.Enabled = $true
+                return
             }
-            $p.add_OutputDataReceived($handler)
-            $p.add_ErrorDataReceived($handler)
-            [void]$p.Start()
-            $p.BeginOutputReadLine()
-            $p.BeginErrorReadLine()
             $script:runProc = $p
             $pollTimer.Start()
         } else {
@@ -361,15 +380,16 @@ function Assert-FreshHubInstall {
         (Join-Path $HOME '.claude\theo-relay-keepalive.vbs'),
         (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\THEO-Relay-Keepalive.vbs')
     )) {
-        if (Test-Path -LiteralPath $file) { throw 'THEO startup is already registered. Use the existing Hub update or migration.' }
+        if (Test-Path -LiteralPath $file) { $script:setupFailure = 11; throw 'THEO startup is already registered. Use the existing Hub update or migration.' }
     }
     $active = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='Code.exe'" -ErrorAction Stop |
         Where-Object { $_.CommandLine -match 'relay_keepalive\.cjs' }
-    if ($active) { throw 'THEO Hub is already running. Use the existing Hub update or migration.' }
+    if ($active) { $script:setupFailure = 12; throw 'THEO Hub is already running. Use the existing Hub update or migration.' }
 }
 
 function Install-FreshHubFiles {
     param([string]$Stage, [string]$Node)
+    $script:setupFailure = 14
     $zip = Join-Path $Stage 'theo-hub-bundle.zip'
     $payload = Join-Path $Stage 'payload'
     $expected = '__THEO_HUB_SHA256__'
@@ -396,9 +416,11 @@ function Install-FreshHubFiles {
             }
         }
     }
+    $script:setupFailure = 15
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
         throw 'THEO bundle SHA-256 mismatch. Refresh the installer before retrying.'
     }
+    $script:setupFailure = 16
     Expand-Archive -LiteralPath $zip -DestinationPath $payload
     $starter = Join-Path $payload 'scripts\relay_keepalive_start.ps1'
     if (-not (Select-String -LiteralPath $starter -SimpleMatch 'THEO_STANDALONE_HUB_V1' -Quiet)) {
@@ -423,6 +445,7 @@ for (const [name, bytes] of files) {
   if (!fs.readFileSync(path.join(target, name)).equals(bytes)) throw new Error('Modified Hub file ' + name);
 }
 '@
+    $script:setupFailure = 17
     $verify | & $Node - $payload $zip $expected $HOME
     if ($LASTEXITCODE -ne 0) { throw 'Standalone THEO Hub verification or staging failed.' }
 }
@@ -448,6 +471,7 @@ function Invoke-StandaloneTheoBootstrap {
 
 function Invoke-StandaloneTheoInstall {
     param([string]$Stage, [string]$TargetDir)
+    $script:setupFailure = 13
     $nodeExe = Get-StandaloneNode
     $portableNodeDir = Join-Path $HOME ".local\node"
     $portableNode = Join-Path $portableNodeDir "node.exe"
@@ -507,6 +531,7 @@ if ((Test-StandaloneHasLocalPairing) -or (-not $onlyAllowsHub)) {
 }
 
 if ($env:THEO_PAIR_TOKEN) {
+    $script:setupFailure = 21
     $pairScript = @'
 const path = require('path');
 const { parsePairTokenBase64Url, saveTheoCredentials, loadTheoCredentials } = require(path.join(process.argv[2], 'device-identity.js'));
@@ -542,6 +567,7 @@ process.exit(0);
 }
 
 # Restore the snapshot and bootstrap memory from the installed Hub.
+$script:setupFailure = 22
 $jsScript = @'
 const fs = require('fs');
 const path = require('path');
@@ -586,6 +612,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to bootstrap THEO memory.' }
 
 # The starter registers both Windows launchers and the desktop shortcut.
 Assert-FreshHubInstall
+$script:setupFailure = 23
 $agentStarter = Join-Path $targetDir "scripts\relay_keepalive_start.ps1"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $agentStarter
 if ($LASTEXITCODE -ne 0) { throw "Could not start standalone THEO Hub." }
@@ -653,5 +680,10 @@ if ($Check) {
 if ($wantGui) {
     Show-StandaloneBootstrapGui -SelftestOnly:$SelftestGui
 } else {
-    Invoke-StandaloneTheoBootstrap
+    try {
+        Invoke-StandaloneTheoBootstrap
+    } catch {
+        if ($SetupChild) { exit $script:setupFailure }
+        throw
+    }
 }

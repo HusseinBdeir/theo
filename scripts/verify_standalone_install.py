@@ -68,6 +68,53 @@ if ($env:TEST_CHECK) { & "$PSScriptRoot\install.ps1" -Check; exit $LASTEXITCODE 
 """, encoding="utf-8-sig")
         digest = sha(archive.read_bytes())
 
+        # Drive the real WinForms click handler and hidden PowerShell child.
+        # Replace only bootstrap work, with no network, service or visible window.
+        gui = source.replace("    [void]$form.ShowDialog()", r"""
+    $form.Opacity = 0
+    $form.Add_Shown({ [Console]::WriteLine('Shown') })
+    $form.ShowInTaskbar = $false
+    $form.Add_Shown({ $btnInstall.PerformClick() })
+    $probe = New-Object System.Windows.Forms.Timer
+    $probe.Interval = 100
+    $probe.Add_Tick({
+        if ($btnInstall.Enabled -and $btnInstall.Text -eq 'Retry') {
+            [Console]::WriteLine("Retry: " + $lblStatus.Text)
+            if ($txtPair.Text -or $env:PROBE_RETRIED) { $probe.Stop(); $form.Close(); return }
+            $env:PROBE_RETRIED = '1'
+            $txtPair.Text = '555555'
+            $btnInstall.PerformClick()
+        } elseif ($btnClose.Text -eq 'Done') {
+            [Console]::WriteLine("Done: " + $lblStatus.Text)
+            $probe.Stop()
+            $form.Close()
+        }
+    })
+    $probe.Start()
+    [void]$form.ShowDialog()""")
+        start = gui.index("function Invoke-StandaloneTheoBootstrap {")
+        end = gui.index("if ($Check) {", start)
+        gui = gui[:start] + r"""
+function Invoke-RestMethod {
+    $ex = New-Object System.Exception('sensitive test detail')
+    $ex | Add-Member -Name Response -MemberType NoteProperty -Value ([pscustomobject]@{StatusCode=401})
+    throw $ex
+}
+function Invoke-StandaloneTheoBootstrap {
+    Write-Host 'Starting mock installation'
+    if ($env:THEO_PAIR_CODE -eq '555555') { return }
+    Claim-StandaloneTheoPairCode -RawCode $env:THEO_PAIR_CODE
+}
+""" + gui[end:]
+        (root / "gui.ps1").write_text(gui, encoding="utf-8-sig")
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                 "-STA", "-File", str(root / "gui.ps1"), "-Gui"],
+                                env=dict(env, THEO_PAIR_CODE="444444"), cwd=root,
+                                capture_output=True, text=True, timeout=20)
+        assert "Retry: Pairing code expired or invalid" in result.stdout, result.stdout + result.stderr
+        assert "Done: Setup complete" in result.stdout, result.stdout + result.stderr
+        assert "444444" not in result.stdout and "sensitive test detail" not in result.stdout
+
         def run(code, pin=digest, **kwargs):
             (root / "install.ps1").write_text(source.replace("__THEO_HUB_SHA256__", pin), encoding="utf-8-sig")
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
