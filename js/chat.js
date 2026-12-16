@@ -18625,7 +18625,8 @@
       S.stoppedSessionsById?.delete?.(tid);
       S.liveStreamsByThreadId?.delete?.(tid);
       const workedNowMs = Date.now();
-      S.noteRowOverride?.(tid, { lastWorkedAt: workedNowMs });
+      const fromHistory = activeRow?.archived || S.prefs.historyTabs?.includes(tid);
+      if (!fromHistory) S.noteRowOverride?.(tid, { lastWorkedAt: workedNowMs });
       if (activeRow) {
         activeRow.pendingQuestion = null;
         delete activeRow.promptSuggestion;
@@ -18721,6 +18722,9 @@
         return false;
       }
 
+      if (fromHistory && res.out?.edited === true && res.out.started === true) {
+        restoreHistoryAfterSend(tid, res.out.sendResult || res.out);
+      }
       S.persistCache?.();
       setTimeout(() => S.syncData?.(), 500);
       setTimeout(() => S.syncData?.(), 2000);
