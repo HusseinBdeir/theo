@@ -27190,3 +27190,17 @@ html[data-theme="light"] .sess-bulk-link {
 @media (pointer: fine) {
   .acct-entry:not(.is-multi) .acct-disclosure { min-height: 30px; padding-block: 1px; line-height: 1.2; }
 }
+
+.history-bar {
+  display:flex; align-items:center; flex:none; gap:4px; padding:3px 6px;
+  border-top:1px solid var(--border-subtle); font-size:12px; color:var(--text-secondary);
+}
+.history-bar button {
+  background:transparent; color:inherit; border:0; border-radius:5px; padding:6px 8px;
+  cursor:pointer; font:inherit; white-space:nowrap;
+}
+.history-bar button:hover, .history-bar button:focus-visible { background:var(--bg-card-hover); color:var(--text-primary); }
+.history-bar span { flex:1; font-size:11px; }
+.history-bar button[hidden] { display:none; }
+#history-phone { position:sticky; bottom:0; background:var(--bg-obsidian); z-index:2; }
+#history-phone button { min-height:44px; font-size:14px; }

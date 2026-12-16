@@ -147,8 +147,8 @@ module.exports = {
       })()`);
       assert.deepStrictEqual(
         closedFold128,
-        { exists: true, expanded: 'false', label: 'Closed (5)' },
-        `#128 Ungrouped Closed (5) fold starts collapsed at boot: ${JSON.stringify(closedFold128)}`
+        { exists: false, expanded: '', label: '' },
+        `#128 date sections replace Closed fold: ${JSON.stringify(closedFold128)}`
       );
       await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
       await sleep(80);

@@ -284,7 +284,7 @@
           <div class="ide-search-row">
             <div class="ide-search-wrap">
               <svg class="ide-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>
-              <input type="search" id="ide-sidebar-search" placeholder="Search sessions" autocomplete="off" aria-label="Filter sidebar sessions">
+              <input type="search" id="ide-sidebar-search" placeholder="Search all sessions" autocomplete="off" aria-label="Filter sidebar sessions">
               <button type="button" class="ide-search-clear" id="ide-sidebar-search-clear" aria-label="Clear session search"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
             </div>
           </div>
@@ -295,10 +295,13 @@
             <button type="button" class="ide-fchip" data-side-filter="needs_input">Input</button>
             <button type="button" class="ide-fchip" data-side-filter="unread">Unread</button>
             <button type="button" class="ide-fchip" data-side-filter="open">Open</button>
-            <button type="button" class="ide-fchip" data-side-filter="archived">History</button>
           </div>
 
           <div class="ide-session-tree" id="ide-sidebar-tree"></div>
+          <div class="history-bar" id="history-desktop">
+            <button type="button" data-history-toggle>History</button>
+            <span role="status"></span><button type="button" data-history-more hidden>Load more</button>
+          </div>
         </details>
 
         <!-- 26 px status bar (Upgrade Plan Phase 2): background tasks and the release line as counts (a click opens the
@@ -503,7 +506,7 @@
             <div class="sess-search-row">
               <div class="search-input-wrap sess-search-wrap">
                 <svg class="search-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                <input type="search" id="sess-search-input" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off">
+                <input type="search" id="sess-search-input" placeholder="Search all sessions" aria-label="Search sessions" autocomplete="off">
                 <button type="button" class="sess-search-clear" id="sess-search-clear" aria-label="Clear search" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
               </div>
               <div class="sess-search-actions">
@@ -545,7 +548,6 @@
                 <button type="button" class="chip" data-status-filter="working">Running Now</button>
                 <button type="button" class="chip" data-status-filter="unread">Unread</button>
                 <button type="button" class="chip" data-status-filter="open">Open Tabs</button>
-                <button type="button" class="chip" data-status-filter="archived">History</button>
               </div>
               <div class="sess-filter-sec-lbl" id="sess-device-sec-lbl" hidden>Host</div>
               <div class="status-chips-row fleet-chips-row" id="sess-device-chips" hidden></div>
@@ -553,6 +555,10 @@
           </div>
 
           <div id="sessions-full-list" class="sessions-grouped-container"></div>
+          <div class="history-bar" id="history-phone">
+            <button type="button" data-history-toggle>History</button>
+            <span role="status"></span><button type="button" data-history-more hidden>Load more</button>
+          </div>
         </section>
 
         <!-- VIEW 3: LIVE CHAT WORKBENCH (VS Code Editor Pane) -->
@@ -1228,7 +1234,7 @@
     <div class="cmd-dialog">
       <div class="cmd-input-row">
         <svg class="cmd-search-icon" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input type="text" id="cmd-input" placeholder="Search sessions, what was said, repos, or commands…" autocomplete="off">
+        <input type="text" id="cmd-input" placeholder="Search all sessions, what was said, repos, or commands…" autocomplete="off">
         <button type="button" class="cmd-esc" id="cmd-close">ESC</button>
       </div>
       <div class="brass-rule-single"></div>

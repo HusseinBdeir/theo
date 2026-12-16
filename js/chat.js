@@ -4379,7 +4379,7 @@
           <div class="lp-title">
             <span class="lp-group-chip">
               <span class="lp-group-chip-lbl">${S.esc(grpObj.name)}</span>
-              <button type="button" class="lp-group-clear-btn" data-clear-new-session-group="1" data-micro-tip="Open in Ungrouped instead" aria-label="Open in Ungrouped instead of ${S.esc(grpObj.name)}">× Ungrouped</button>
+              <button type="button" class="lp-group-clear-btn" data-clear-new-session-group="1" data-micro-tip="Open without a group" aria-label="Open without a group of ${S.esc(grpObj.name)}">× No group</button>
             </span>
           </div>
         </div>
@@ -16601,6 +16601,17 @@
     if (!failed && (logged || (!isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
         (receipt?.ok === true || receipt?.started === true)))) {
       clearDelivery(tid, cmdId);
+      const resumed = S.appState?.rows?.find(r => r.id === tid);
+      if (resumed && (resumed.archived || S.prefs.historyTabs?.includes(tid))) {
+        resumed.archived = false;
+        resumed.lastWorkedAt = Date.now();
+        S.noteRowOverride(tid, { archived:false, lastWorkedAt:resumed.lastWorkedAt });
+        S.prefs.historyTabs = (S.prefs.historyTabs || []).filter(id => id !== tid);
+        if (S.prefs.sidebarFilter === 'archived') S.prefs.sidebarFilter = 'all';
+        if (S.prefs.sessStatus === 'archived') S.prefs.sessStatus = 'all';
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.renderIdeSidebar();
+      }
       renderChatView();
       return true;
     }

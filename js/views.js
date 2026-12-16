@@ -5180,9 +5180,13 @@
     const container = S.$('sessions-full-list');
     if (!container) return;
     const hideDesktop = S.isClaudeDesktopHidden();
-    const rows = (S.appState?.rows || []).filter(
-      (r) => r.id && (!hideDesktop || !S.isClaudeDesktopRow(r))
-    );
+    const historyQuery = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
+    const available = S.historySource(true, historyQuery).filter(r => r.id && (!hideDesktop || !S.isClaudeDesktopRow(r)));
+    const dates = S.recentSections(available);
+    const historyMode = S.prefs.sessStatus === 'archived';
+    const recentOnly = !historyQuery && S.prefs.sessStatus === 'all' && !S.prefs.sessDraftsOnly && !S.prefs.sessActiveOnly;
+    const rows = historyMode ? available.filter(r => dates.get(r.id) === 'archived').map(r => r.archived ? r : {...r, archived:true})
+      : recentOnly ? available.filter(r => dates.get(r.id) !== 'archived') : available;
     const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
     const groupIds = new Set(groups.map((g) => g.id));
     const q = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
@@ -5232,7 +5236,7 @@
 
     // Sync active state & live counts on provider segmented buttons
     // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
-    const provCounts = S.countRowsByProvider(rows.filter((r) => !r.archived));
+    const provCounts = S.countRowsByProvider(historyMode || historyQuery ? rows : rows.filter((r) => !r.archived));
     const keptProv = S.providerScopeFor(S.prefs.sessProvider, provCounts);
     if (keptProv !== (S.prefs.sessProvider || 'all')) {
       S.prefs.sessProvider = keptProv;
@@ -5362,7 +5366,7 @@
       }
     });
 
-    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sessStatus !== 'archived';
+    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && recentOnly;
     const linkedDraftAllowOrphan = Boolean(
       !q &&
         linkedDraftInProv &&
@@ -5376,14 +5380,14 @@
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
       } else {
-        if (r.archived) return false;
+        if (r.archived && !(q && S.prefs.sessStatus === 'all')) return false;
         if (S.prefs.sessStatus === 'needs_input' && r.status !== 'waiting') return false;
         if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
-        if (smartFoldActive && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
+        if (smartFoldActive && !r.pinned && !S.needsAttention(r) && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
@@ -5405,6 +5409,7 @@
         // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band by last work); a
         // card just closed keeps its place a moment (holdSessionCardOrder).
         [...rawFiltered].sort(S.makeOpenTabsFirstComparator(openSortIds));
+    if (historyMode && !q) filtered.sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a));
     const linkedDraftParentVisible = Boolean(
       linkedDraftBase &&
         linkedDraftInProv &&
@@ -5478,7 +5483,7 @@
       (sessFilterActive || smartFoldActive || groups.length === 0)
     ) {
       const hasActiveFilters = Boolean(S.prefs.sessProvider !== 'all' || sessFilterActive);
-      const emptyLabel =
+      const emptyLabel = historyMode && !q ? 'No sessions in history.' :
         rows.length === 0
           ? 'Syncing live sessions from your PC…'
           : showContentSearch
@@ -5550,7 +5555,7 @@
     );
 
     // Render collapsible Group sections at top when not searching and not in Archived-only mode
-    if (!q && groups.length > 0 && S.prefs.sessStatus !== 'archived') {
+    if (!q && S.prefs.sessStatus !== 'archived') {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
       let sectionsHtml = unpairedBannerHtml;
       const linkedDraftGroupKey = linkedDraftRow
@@ -5602,49 +5607,18 @@
         });
       });
 
-      const ungroupedItems = filtered.filter((r) => !r.group || !groupIds.has(r.group));
-      if (ungroupedItems.length > 0 || linkedDraftGroupKey === 'ungrouped') {
-        // Matches the archive-closed handler in js/app.js, drafted chats and active families left out.
-        const archivableIds = typeof S.filterArchivableUngroupedRows === 'function'
-          ? S.filterArchivableUngroupedRows(ungroupedItems)
-          : ungroupedItems
-              .filter(
-                (r) =>
-                  r.id &&
-                  !S.isRowPinned(r) &&
-                  !S.isSessionOpenTab(r) &&
-                  r.status !== 'working' &&
-                  r.status !== 'waiting' &&
-                  !r.unread &&
-                  !isDraftSessRow(r)
-              )
-              .map((r) => r.id);
-        const manualUgCollapsed = sessFilterActive ? false : isSessionGroupCollapsed('ungrouped', false);
-        const isUngroupedCollapsed = sessFilterActive
-          ? false
-          : S.resolveSmartFoldCollapsed
-            ? S.resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungroupedItems, {
-                groupId: '',
-                smartFoldScope: mobileSmartFoldScope,
-                allowHoverFreeze: false
-              })
-            : manualUgCollapsed;
-        sectionsHtml += renderSessionGroupSectionHtml({
-          id: 'ungrouped',
-          name: 'Ungrouped',
-          color: 'brass',
-          items: ungroupedItems,
-          isCollapsed: isUngroupedCollapsed,
-          isCustomGroup: false,
-          archivableIds,
-          forceExpandSubs: sessFilterActive || smartFoldActive,
-          linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === 'ungrouped'),
-          foldClosedIdle: shouldFoldUngroupedClosed,
-          openSortIds
+      const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
+      for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive)) {
+        const { key, name, items, linked, collapsed } = section;
+        const html = renderSessionGroupSectionHtml({
+          id: key, name, items, color:'brass', isCollapsed:collapsed,
+          archivableIds:S.filterArchivableUngroupedRows(items),
+          forceExpandSubs:sessFilterActive || smartFoldActive, linkedDraftRow:linked,
+          includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan), openSortIds
         });
+        if (key === 'recent:pinned') sectionsHtml = html + sectionsHtml;
+        else sectionsHtml += html;
       }
-
       container.innerHTML = sectionsHtml;
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();

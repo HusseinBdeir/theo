@@ -9234,6 +9234,28 @@
     MAX_LIVE_WS_ATTACHMENT_BYTES,
     UNSAVED_WORK_OLD_AFTER_MS,
     applyPcSetupOnDevice,
+    async loadHistoryPage(query, provider, deviceId, cursor) {
+      const hideClaudeDesktop = Boolean(S.isClaudeDesktopHidden());
+      if (connMode === 'local' && localBridgeBase) {
+        const params = new URLSearchParams({ historyPage: '1', scope: 'fleet', q: query, provider, deviceId,
+          cursor: cursor.local || '', hideClaudeDesktop: hideClaudeDesktop ? '1' : '0' });
+        const res = await authFetchLocal(localBridgeBase + '/api/search-sessions?' + params);
+        if (!res.ok) throw Error('History unavailable');
+        return [['local', await res.json()]];
+      }
+      if (!edgeWsAuthed || edgeWs?.readyState !== 1) throw Error('Offline');
+      const devices = getUnifiedFleetDevices().filter(d => d.id && (deviceId === 'all' || deviceId === d.id));
+      if (!devices.length) throw Error('No connected PCs');
+      return Promise.all(devices.map(async d => {
+        if (cursor[d.id] === '') return [d.id, { historyPage: 1, results: [] }];
+        try {
+          const rpc = await sendWsRpc(edgeWs, { type: 'rpc_cmd', targetDeviceId: d.id, cmd: {
+            type: 'searchSessions', historyPage: true, query, provider, hideClaudeDesktop, cursor: cursor[d.id] || ''
+          } }, 6000);
+          return [d.id, rpc?.result || rpc];
+        } catch { return [d.id, null]; }
+      }));
+    },
     authFetchLocal,
     buildTheoMigrationUrl,
     cancelQueuedFollowUpPrompt,

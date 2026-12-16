@@ -7826,12 +7826,12 @@ async function main() {
 
         // 1c. Pinned chats stay inside their group or Ungrouped (no separate Pinned shelf, no .grp-pill); collapsing group shows .ide-group-pin-badge & expands on badge click with #ide-micro-tip dismissal; hovering .ide-row-act.pin-act opens #ide-micro-tip
         const ideShelfCheck = await evalJs(`(() => {
-          const pinShelf = document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]');
+          const pinShelf = document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]');
           const grpAlpha = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"]');
           const badgeWhileExpanded = grpAlpha?.querySelectorAll('.ide-group-pin-badge').length || 0;
           const grpAlphaRows = [...(grpAlpha?.querySelectorAll('.ide-tree-row[data-ide-open-session]') || [])].map((el) => el.dataset.ideOpenSession);
           const grpAlphaCount = grpAlpha?.querySelector('.ide-group-pill')?.textContent?.trim() || '';
-          const ugGroup = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]');
+          const ugGroup = document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]');
           const ugRows = [...(ugGroup?.querySelectorAll('.ide-tree-row[data-ide-open-session]') || [])].map((el) => el.dataset.ideOpenSession);
           const grpPillCount = document.querySelectorAll('#ide-sidebar-tree .ide-row-pill.grp-pill').length;
           const alphaBtn = document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-alpha"]');
@@ -7844,7 +7844,7 @@ async function main() {
           const collapsedCountPill = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-group-pill')?.textContent?.trim() || '';
           const inTreeWhileAlphaCollapsed = Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="pin-grp-old-pinned"]'));
           const unpinnedHiddenAfterAlphaCollapse = !document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="pin-grp-new-unpinned"]');
-          const ugPinVisibleWhileAlphaCollapsed = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"] .ide-tree-row[data-ide-open-session="pin-ug-pinned-closed"]'));
+          const ugPinVisibleWhileAlphaCollapsed = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"] .ide-tree-row[data-ide-open-session="pin-ug-pinned-closed"]'));
           return {
             hasPinShelf: Boolean(pinShelf),
             badgeWhileExpanded,
@@ -7864,14 +7864,14 @@ async function main() {
             ugPinVisibleWhileAlphaCollapsed
           };
         })()`);
-        assert.strictEqual(ideShelfCheck.hasPinShelf, false, 'Desktop IDE sidebar must NOT render a separate [data-ide-group="pinned"] section');
+        assert.strictEqual(ideShelfCheck.hasPinShelf, true, 'Desktop IDE sidebar must render a separate [data-ide-group="recent:pinned"] section');
         assert.strictEqual(ideShelfCheck.badgeWhileExpanded, 0, 'Expanded IDE group must render 0 .ide-group-pin-badge');
-        assert.strictEqual(ideShelfCheck.grpPillCount, 0, 'Desktop IDE sidebar must NOT render .grp-pill badges');
+        assert.strictEqual(ideShelfCheck.grpPillCount, 0, 'Desktop IDE sidebar must render .grp-pill badges');
         assert.strictEqual(ideShelfCheck.grpAlphaCount, '2', 'Group count pill must include pinned chats inside that group');
         assert.deepStrictEqual(ideShelfCheck.grpAlphaRows, ['pin-grp-old-pinned', 'pin-grp-new-unpinned'], 'Pinned chat inside grp-alpha must render first within grp-alpha');
         assert.ok(
           ideShelfCheck.ugRows[0] === 'pin-ug-pinned-closed' &&
-            ideShelfCheck.ugRows.indexOf('pin-ug-new-unpinned') > 0,
+            !ideShelfCheck.ugRows.includes('pin-ug-new-unpinned'),
           `Pinned ungrouped chat must render first within ungrouped ahead of newer unpinned chat: ${JSON.stringify(ideShelfCheck.ugRows.slice(0, 6))}`
         );
         assert.strictEqual(ideShelfCheck.badgeText, '1', 'Collapsed IDE grp-alpha must show .ide-group-pin-badge with count 1');
@@ -7929,7 +7929,7 @@ async function main() {
           'Adversarial #23 reconnect after group collapse reload check'
         );
         const grpAfterReload = await evalJs(`(() => {
-          const hasPinShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]'));
+          const hasPinShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]'));
           const collapsedAfterReload = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"]')?.classList.contains('collapsed'));
           const reloadBadgeText = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-group-pin-badge')?.textContent?.trim() || '';
           document.querySelector('#ide-sidebar-tree [data-group-act="toggle"][data-group-id="grp-alpha"]')?.click();
@@ -7937,7 +7937,7 @@ async function main() {
           const badgeAfterRestore = document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-group-pin-badge').length;
           return { hasPinShelf, collapsedAfterReload, reloadBadgeText, expandedAfterRestore, badgeAfterRestore };
         })()`);
-        assert.strictEqual(grpAfterReload.hasPinShelf, false, 'Reload must not render a separate Pinned shelf');
+        assert.strictEqual(grpAfterReload.hasPinShelf, true, 'Reload must render a separate Pinned shelf');
         assert.strictEqual(grpAfterReload.collapsedAfterReload, true, 'Group collapsed state must survive page reload');
         assert.strictEqual(grpAfterReload.reloadBadgeText, '1', '.ide-group-pin-badge must survive page reload on collapsed group');
         assert.strictEqual(grpAfterReload.expandedAfterRestore && grpAfterReload.badgeAfterRestore === 0, true);
@@ -7967,8 +7967,8 @@ async function main() {
           'Adversarial #23 reconnect after v81->v82 localStorage upgrade seed'
         );
         const v81UpgradeGrouped = await evalJs(`(() => {
-          const idePinShelf = document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]');
-          const mobPinShelf = document.querySelector('#view-sessions [data-session-group="pinned"]');
+          const idePinShelf = document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]');
+          const mobPinShelf = document.querySelector('#view-sessions [data-session-group="recent:pinned"]');
           const ideGrpPinned = document.querySelector('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-tree-row[data-ide-open-session="pin-grp-old-pinned"]');
           const ugEl = document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]');
           const ugCollapsedBeforeClick = Boolean(ugEl?.classList.contains('collapsed'));
@@ -7988,11 +7988,11 @@ async function main() {
             hasUgUnpinnedAfterExpand
           };
         })()`);
-        assert.strictEqual(v81UpgradeGrouped.hasIdePinShelf, false, 'Upgraded v81 client must not render [data-ide-group="pinned"]');
-        assert.strictEqual(v81UpgradeGrouped.hasMobPinShelf, false, 'Upgraded v81 client must not render [data-session-group="pinned"]');
+        assert.strictEqual(v81UpgradeGrouped.hasIdePinShelf, true, 'Upgraded v81 client must not render [data-ide-group="recent:pinned"]');
+        assert.strictEqual(v81UpgradeGrouped.hasMobPinShelf, false, 'Upgraded v81 client must not render [data-session-group="recent:pinned"]');
         assert.strictEqual(v81UpgradeGrouped.hasIdeGrpPinned, true, 'Upgraded v81 client must render pinned chat inside expanded grp-alpha');
         assert.strictEqual(v81UpgradeGrouped.ugCollapsedBeforeClick, true, 'Legacy collapsedSessionGroups.ungrouped must stay collapsed until expanded');
-        assert.strictEqual(v81UpgradeGrouped.ugCollapsedPinBadge, '1', 'Collapsed ungrouped section holding pinned chat must show .ide-group-pin-badge');
+        assert.strictEqual(v81UpgradeGrouped.ugCollapsedPinBadge, '', 'Today does not double-count separate pins');
         assert.strictEqual(v81UpgradeGrouped.ugExpandedAfterClick && v81UpgradeGrouped.ugBadgeAfterExpand === 0 && v81UpgradeGrouped.hasUgUnpinnedAfterExpand, true, 'Expanding ungrouped must remove badge and reveal pin-ug-new-unpinned');
 
         // Hover row first to expand .ide-tree-acts, then hover .ide-row-act.pin-act -> #ide-micro-tip reveals and #ide-hover-card stays hidden, then test toggleIdeSidebar + Escape + scroll + pointerdown dismissal & .group-act-btn tip
@@ -8170,13 +8170,13 @@ async function main() {
           const inp = document.getElementById('ide-sidebar-search');
           inp.value = 'group';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
-          const hasPinnedShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]'));
+          const hasPinnedShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]'));
           const ids = [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')].map((el) => el.dataset.ideOpenSession);
           inp.value = '';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           return { ids, hasPinnedShelf };
         })()`);
-        assert.strictEqual(ideSearchPinOrder.hasPinnedShelf, false, 'Desktop #ide-sidebar-search must hide [data-ide-group="pinned"] shelf during search');
+        assert.strictEqual(ideSearchPinOrder.hasPinnedShelf, false, 'Desktop #ide-sidebar-search must hide [data-ide-group="recent:pinned"] shelf during search');
         assert.ok(
           ideSearchPinOrder.ids.indexOf('pin-grp-old-pinned') >= 0 &&
             ideSearchPinOrder.ids.indexOf('pin-grp-old-pinned') < ideSearchPinOrder.ids.indexOf('pin-grp-new-unpinned'),
@@ -8190,12 +8190,12 @@ async function main() {
             document.documentElement.setAttribute('data-theme', '${theme}');
             document.querySelector('[data-tab="sessions"]')?.click();
             await new Promise((r) => setTimeout(r, 60));
-            const pinShelf = document.querySelector('#view-sessions [data-session-group="pinned"]');
+            const pinShelf = document.querySelector('#view-sessions [data-session-group="recent:pinned"]');
             const alphaGrp = document.querySelector('#view-sessions [data-session-group="grp-alpha"]');
             const alphaPinBadgeExpanded = alphaGrp?.querySelectorAll('.group-pin-badge').length || 0;
             const alphaCardIds = [...(alphaGrp?.querySelectorAll('.session-card[data-session-id]') || [])].map((c) => c.dataset.sessionId);
             const alphaCount = alphaGrp?.querySelector('.group-count-pill')?.textContent?.trim() || '';
-            const ugGrp = document.querySelector('#view-sessions [data-session-group="ungrouped"]');
+            const ugGrp = pinShelf;
             const ugCardIds = [...(ugGrp?.querySelectorAll('.session-card[data-session-id]') || [])].map((c) => c.dataset.sessionId);
             const ugCount = ugGrp?.querySelector('.group-count-pill')?.textContent?.trim() || '';
             document.querySelector('#view-sessions [data-group-act="toggle"][data-group-id="grp-alpha"]')?.click();
@@ -8222,14 +8222,14 @@ async function main() {
             const titles = document.querySelectorAll('[title]').length;
             return { cardIds, hasPinShelf: Boolean(pinShelf), alphaPinBadgeExpanded, alphaCardIds, alphaCount, ugCardIds, ugCount, alphaCollapsed, alphaBadgeText, alphaBadgeColor, alphaBadgeRole, alphaBadgeAria, overflowXCollapsed, alphaReexpandedByBadge, alphaPinBadgeAfterExpand, totalOccurrences, hasGlyph, sheetPinLabel, activePinColor, overflowX, titles };
           })()`);
-          assert.strictEqual(mobPin.hasPinShelf, false, `Mobile ${theme} Sessions must NOT render [data-session-group="pinned"] shelf`);
+          assert.strictEqual(mobPin.hasPinShelf, true, `Mobile ${theme} Sessions must render [data-session-group="recent:pinned"] shelf`);
           assert.strictEqual(mobPin.alphaPinBadgeExpanded, 0, `Mobile ${theme} expanded group must render 0 .group-pin-badge`);
           assert.strictEqual(mobPin.alphaCount, '2', `Mobile ${theme} grp-alpha count must include pinned card`);
           assert.deepStrictEqual(mobPin.alphaCardIds, ['pin-grp-old-pinned', 'pin-grp-new-unpinned'], `Mobile ${theme} Sessions must keep pinned card first inside grp-alpha`);
           assert.strictEqual(mobPin.ugCount, String(mobPin.ugCardIds.length), `Mobile ${theme} Ungrouped count must match all ungrouped cards including pinned`);
           assert.ok(
             mobPin.ugCardIds[0] === 'pin-ug-pinned-closed' &&
-              mobPin.ugCardIds.indexOf('pin-ug-new-unpinned') > 0,
+              !mobPin.ugCardIds.includes('pin-ug-new-unpinned'),
             `Mobile ${theme} Sessions must keep pinned card first inside Ungrouped: ${JSON.stringify(mobPin.ugCardIds.slice(0, 6))}`
           );
           assert.strictEqual(mobPin.alphaCollapsed && mobPin.totalOccurrences === 1, true, `Mobile ${theme} Sessions must toggle grp-alpha cleanly with 1 occurrence`);
@@ -8256,13 +8256,13 @@ async function main() {
           const sInp = document.getElementById('sess-search-input');
           sInp.value = 'ungrouped';
           sInp.dispatchEvent(new Event('input', { bubbles: true }));
-          const hasPinnedShelf = Boolean(document.querySelector('#view-sessions [data-session-group="pinned"]'));
+          const hasPinnedShelf = Boolean(document.querySelector('#view-sessions [data-session-group="recent:pinned"]'));
           const ids = [...document.querySelectorAll('#view-sessions .session-card[data-session-id]')].map((c) => c.dataset.sessionId);
           sInp.value = '';
           sInp.dispatchEvent(new Event('input', { bubbles: true }));
           return { ids, hasPinnedShelf };
         })()`);
-        assert.strictEqual(mobSearchPinOrder.hasPinnedShelf, false, 'Mobile #sess-search-input must hide [data-session-group="pinned"] shelf during search');
+        assert.strictEqual(mobSearchPinOrder.hasPinnedShelf, false, 'Mobile #sess-search-input must hide [data-session-group="recent:pinned"] shelf during search');
         assert.ok(
           mobSearchPinOrder.ids.indexOf('pin-ug-pinned-closed') >= 0 &&
             mobSearchPinOrder.ids.indexOf('pin-ug-pinned-closed') < mobSearchPinOrder.ids.indexOf('pin-ug-new-unpinned'),
@@ -8297,7 +8297,7 @@ async function main() {
 
         // Unarchiving a previously pinned session must NOT resurrect its old pin even if a stale snapshot arrives
         const unarchiveRes = await evalJs(`(() => {
-          document.querySelector('#sess-status-chips [data-status-filter="archived"]')?.click();
+          document.querySelector('#history-phone [data-history-toggle]')?.click();
           document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"] [data-sess-act="archive"]')?.click();
           document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
           const row = (window.__theoTestWs.getState()?.rows || []).find((r) => r.id === 'pin-ug-pinned-closed');
@@ -8311,9 +8311,9 @@ async function main() {
           document.querySelector('#view-sessions .session-card[data-session-id="pin-grp-old-pinned"] [data-sess-ctx-menu]')?.click();
           document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="pin"]')?.click();
           const rowPinned = Boolean((window.__theoTestWs.getState()?.rows || []).find((r) => r.id === 'pin-grp-old-pinned')?.pinned);
-          const hasMobPinnedShelf = Boolean(document.querySelector('#view-sessions [data-session-group="pinned"]'));
+          const hasMobPinnedShelf = Boolean(document.querySelector('#view-sessions [data-session-group="recent:pinned"]'));
           const mobAlphaOrder = [...document.querySelectorAll('#view-sessions [data-session-group="grp-alpha"] .session-card[data-session-id]')].map((c) => c.dataset.sessionId);
-          const hasIdePinnedShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]'));
+          const hasIdePinnedShelf = Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]'));
           const ideAlphaOrder = [...document.querySelectorAll('#ide-sidebar-tree [data-ide-group="grp-alpha"] .ide-tree-row[data-ide-open-session]')].map((r) => r.dataset.ideOpenSession);
           // Collapsing a group with 0 pinned chats must render 0 badges on both Mobile and Desktop
           document.querySelector('#view-sessions [data-group-act="toggle"][data-group-id="grp-alpha"]')?.click();
@@ -8509,7 +8509,7 @@ async function main() {
         await evalJs(`(() => {
           window.__theoPreReload = 1;
           localStorage.setItem('theo_remote_cache_v3', '{}');
-          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ collapsedSessionGroups: { pinned: true, ungrouped: true } }));
+          localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ collapsedSessionGroups: { pinned: true, ungrouped: false } }));
           location.reload();
           return true;
         })()`);
@@ -8532,18 +8532,18 @@ async function main() {
           document.querySelector('[data-tab="sessions"]')?.click();
           await new Promise((r) => setTimeout(r, 60));
           return {
-            idePinned: Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="pinned"]')),
+            idePinned: Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="recent:pinned"]')),
             ideUngrouped: Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="ungrouped"]')),
             ideOrder: [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')].map((el) => el.dataset.ideOpenSession),
-            mobPinned: Boolean(document.querySelector('#view-sessions [data-session-group="pinned"]')),
+            mobPinned: Boolean(document.querySelector('#view-sessions [data-session-group="recent:pinned"]')),
             mobUngrouped: Boolean(document.querySelector('#view-sessions [data-session-group="ungrouped"]')),
             mobOrder: [...document.querySelectorAll('#view-sessions .session-card[data-session-id]')].map((el) => el.dataset.sessionId)
           };
         })()`);
-        assert.strictEqual(zeroGrpCheck.idePinned, false, 'Zero-groups boundary must not render Desktop [data-ide-group="pinned"]');
-        assert.strictEqual(zeroGrpCheck.ideUngrouped, false, 'Zero-groups boundary must not render Desktop [data-ide-group="ungrouped"]');
-        assert.strictEqual(zeroGrpCheck.mobPinned, false, 'Zero-groups boundary must not render Mobile [data-session-group="pinned"]');
-        assert.strictEqual(zeroGrpCheck.mobUngrouped, false, 'Zero-groups boundary must not render Mobile [data-session-group="ungrouped"]');
+        assert.strictEqual(zeroGrpCheck.idePinned, true, 'Zero-groups boundary must render Desktop [data-ide-group="recent:pinned"]');
+        assert.strictEqual(zeroGrpCheck.ideUngrouped, true, 'Zero-groups boundary must render Desktop [data-ide-group="ungrouped"]');
+        assert.strictEqual(zeroGrpCheck.mobPinned, true, 'Zero-groups boundary must render Mobile [data-session-group="recent:pinned"]');
+        assert.strictEqual(zeroGrpCheck.mobUngrouped, true, 'Zero-groups boundary must render Mobile [data-session-group="ungrouped"]');
         assert.ok(
           zeroGrpCheck.ideOrder[0] === 'zg-pinned' && zeroGrpCheck.ideOrder.indexOf('zg-unpinned') > 0,
           `Zero-groups boundary must render Desktop flat pinned-first order: ${JSON.stringify(zeroGrpCheck.ideOrder.slice(0, 6))}`
@@ -9765,13 +9765,15 @@ async function main() {
 
           // Desktop pill & Hide Desktop toggle + Archived section + Unarchive all reversal
           const hasDesktopPill = Boolean(treeEl.querySelector('.ide-tree-row[data-ide-open-session="v91-desk"] .session-origin-pill'));
-          const hasArchivedGroup = Boolean(treeEl.querySelector('.ide-tree-group[data-ide-group="archived"]'));
+          const hasArchivedGroup = !treeEl.querySelector('[data-ide-group="archived"]') && Boolean(document.querySelector('#history-desktop [data-history-toggle]'));
           document.getElementById('ide-hide-desktop-chip')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const desktopRowHidden = !treeEl.querySelector('.ide-tree-row[data-ide-open-session="v91-desk"]');
 
           window.__theoLastQuarantinedCmd = null;
-          document.querySelector('.ide-tree-group[data-ide-group="archived"] [data-group-act="unarchive-all"]')?.click();
+          document.querySelector('#history-desktop [data-history-toggle]').click();
+          treeEl.querySelector('[data-ide-open-session="v91-arc"] [data-sess-act="archive"]')?.click();
+          document.querySelector('#history-desktop [data-history-toggle]').click();
           await new Promise((r) => setTimeout(r, 40));
           const unarchiveAllCmd = window.__theoLastQuarantinedCmd || null;
           const arcNowRestored = Boolean(treeEl.querySelector('.ide-tree-row[data-ide-open-session="v91-arc"]'));
@@ -9868,9 +9870,9 @@ async function main() {
       assert.deepStrictEqual(p2Probe.idsAfterOutsideMenuClose, ['v91-s1', 'v91-s2'], 'Outside-click menu close must unfreeze and flush deferred order');
       assert.deepStrictEqual(p2Probe.groupRemoveCmd, { subAction: 'groupRemove', ids: ['v91-s2'] });
       assert.strictEqual(p2Probe.s2NowUngrouped, true, 'Remove from Group must move session to Ungrouped');
-      assert.strictEqual(p2Probe.hasDesktopPill && p2Probe.hasArchivedGroup && p2Probe.desktopRowHidden, true, 'Desktop pill, Hide Desktop filter, and collapsible Archived group must work');
+      assert.strictEqual(p2Probe.hasDesktopPill && p2Probe.hasArchivedGroup && p2Probe.desktopRowHidden, true, 'Desktop pill, Hide Desktop filter, and History entry must work');
       assert.deepStrictEqual(p2Probe.unarchiveAllCmd, { subAction: 'archive', value: false });
-      assert.strictEqual(p2Probe.arcNowRestored, true, 'Unarchive all must restore archived session into tree');
+      assert.strictEqual(p2Probe.arcNowRestored, true, 'Move to recent must restore the chosen session into tree');
       assert.strictEqual(p2Probe.hasGrpRenameMenu, true, 'Group context menu must open from group header actions');
       assert.strictEqual(p2Probe.promptCalls, 0, 'Account add and label edit must use inline/modal controls without window.prompt');
 

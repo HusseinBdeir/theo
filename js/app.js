@@ -3698,6 +3698,14 @@
       }
       dismiss();
     };
+    if (opts?.undo) {
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'btn';
+      undo.textContent = 'Undo';
+      undo.onclick = () => { dismiss(); opts.undo(); };
+      el.appendChild(undo);
+    }
     if (hasNav) {
       if (!sessionLink) {
         const openBtn = document.createElement('button');
@@ -6276,7 +6284,7 @@
           return;
         }
         if (act === 'delete' && gId) {
-          if (!confirm(`Delete group "${gName || 'Group'}"? (Sessions will move to Ungrouped)`)) return;
+          if (!confirm(`Delete group "${gName || 'Group'}"? (Sessions will appear by date)`)) return;
           const victimName =
             gName || (appState?.groups || []).find((g) => g.id === gId)?.name || '';
           S.noteGroupOverride(gId, { op: 'delete', name: victimName });
@@ -6406,6 +6414,7 @@
         }
         const action = sessAct.dataset.sessAct;
         const id = sessAct.dataset.id;
+        S.useHistoryRow(id);
         const val = sessAct.dataset.val === 'true';
         if (action === 'stop' && id) {
           await S.stopActiveSession(id);
@@ -6516,6 +6525,7 @@
               markNotificationsCheckedForSession(id);
               S.removeEditorTabIds([id], true);
             } else {
+              targetRow.restoredAt = Date.now();
               const unarcTs = Math.max(Number(targetRow.pinUpdatedAt || 0), Date.now());
               targetRow.pinned = false;
               targetRow.pinnedAt = 0;
@@ -6548,7 +6558,15 @@
           provider: targetRow?.provider || 'antigravity',
           value: val
         });
-        showToast(action === 'archive' ? (val ? 'Moved session to history' : 'Moved session to recent') : 'Updated session state');
+        if (action === 'archive') {
+          showToast(val ? 'Moved to history' : 'Moved to recent', null, { undo: () => {
+            const button = document.createElement('button');
+            Object.assign(button.dataset, { sessAct:'archive', id, val:String(!val) });
+            document.body.appendChild(button);
+            button.click();
+            button.remove();
+          } });
+        } else showToast('Updated session state');
         return;
       }
 
@@ -6559,6 +6577,7 @@
         !e.target.closest('[data-sub-toggle], [data-sess-ctx-menu], [data-close-editor-tab], [data-sess-act]')
       ) {
         const sidCard = sessCard.dataset.sessionId;
+        S.useHistoryRow(sidCard);
         if (S.isSessionSelectMode?.() && sessCard.closest('#sessions-full-list')) {
           if (sidCard && sidCard !== '__new__' && !sidCard.startsWith('draft-')) {
             haptic(8);
@@ -7370,7 +7389,7 @@
         const grpHdr = e.target.closest?.('.ide-tree-group-hdr');
         const grpEl = grpHdr?.closest?.('.ide-tree-group[data-ide-group]');
         const gid = grpEl?.dataset?.ideGroup || '';
-        if (gid && gid !== 'ungrouped' && gid !== 'archived') {
+        if (gid && !S.isRecentSection(gid) && gid !== 'archived') {
           e.preventDefault();
           S.openGroupContextMenu(gid, e.clientX, e.clientY);
         }

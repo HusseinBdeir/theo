@@ -89,6 +89,9 @@
   // used to trim itself to 12 tabs on every redraw, so with more than 12 open, a session that had finished and been read
   // lost its tab as soon as another tab was selected. Many tabs scroll, and #btn-editor-tabs-overflow lists them all.
   function ensureEditorTabOpen(tid) {
+    useHistoryRow(tid);
+    const row = S.appState?.rows?.find(r => r.id === tid);
+    if (row?.archived) S.prefs.historyTabs = [...new Set([...(S.prefs.historyTabs || []), tid])].slice(-100);
     const clean = String(tid || '').trim();
     if (!clean || clean === '__new__' || clean === '__home__') return;
     syncClosedEditorTabIds();
@@ -542,7 +545,7 @@
       list = list.filter((id) => {
         if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
         const r = rowById.get(id);
-        if (r) return !r.archived;
+        if (r) return !r.archived || S.prefs.historyTabs?.includes(id);
         // Keep the slot until the row returns. A close removes the id from
         // prefs, and an explicit archive takes precedence above.
         if (savedTabIds.has(id) || isRowlessTabLive(id)) return true;
@@ -603,7 +606,7 @@
     const renderList = list.filter((id) => {
       if (String(id).startsWith('draft-new-')) return Boolean(S.threadsCache[id]);
       const r = rowById.get(id);
-      if (r) return !r.archived;
+      if (r) return !r.archived || S.prefs.historyTabs?.includes(id);
       return isRealCachedThread(S.threadsCache[id]);
     });
 
@@ -1375,6 +1378,141 @@
       return true;
     }
     return Boolean(r?.open && !closedEditorTabIds.has(sid));
+  }
+
+  const historyViews = new Map();
+  const historyWeek = 7 * 86400000;
+  const isRecentSection = id => id === 'ungrouped' || String(id).startsWith('recent:');
+  function needsAttention(r) {
+    return r.unread || r.status === 'working' || r.status === 'waiting' || r.pendingQuestion ||
+      r.cutOff || r.limitWait || r.bgRunningCount || r.scheduledWorkUntil > Date.now() / 1000 ||
+      r.draft || hasSessionDraft(r.id) || S.getSessionReleaseMark?.(r);
+  }
+
+  // Assign whole families before filtering. Never change the real group or activity label.
+  function recentSections(rows, now = Date.now()) {
+    const today = new Date(now);
+    today.setHours(0,0,0,0);
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const map = buildAllRowsMap(rows);
+    const families = new Map();
+    const result = new Map();
+    for (const r of rows) {
+      if (r.archived) { result.set(r.id, 'archived'); continue; }
+      if (r.group && S.appState?.groups?.some(g => g.id === r.group)) continue;
+      const root = resolveRowCanonicalParentId(r, map) || r.id;
+      if (!families.has(root)) families.set(root, []);
+      families.get(root).push(r);
+    }
+    for (const family of families.values()) {
+      const at = Math.max(...family.map(r => Math.max(getRowLastWorkedMs(r), Number(r.restoredAt || 0))));
+      const important = family.some(needsAttention);
+      const key = family.some(S.isRowPinned) ? 'recent:pinned' :
+        at >= today ? 'ungrouped' : at >= yesterday ? 'recent:yesterday' :
+        important ? 'recent:attention' : !at || at > now - historyWeek ? 'recent:week' : 'archived';
+      for (const r of family) result.set(r.id, key);
+    }
+    return result;
+  }
+
+  function dateGroups(rows, dates, draft, filtered) {
+    const groups = [];
+    for (const [key,name] of [['recent:pinned','Pinned'],['recent:attention','Needs attention'],
+        ['ungrouped','Today'],['recent:yesterday','Yesterday'],['recent:week','Previous 7 days'],['recent:matches','Matches']]) {
+      const items = rows.filter(r => filtered ? key === 'recent:matches' : dates.get(r.id) === key);
+      const linked = draft && (items.some(r => r.id === draft.parentId) ||
+        (!rows.some(r => r.id === draft.parentId) && key === (filtered ? 'recent:matches' : 'ungrouped'))) ? draft : null;
+      if (!items.length && !linked) continue;
+      const newest = new Map();
+      const root = r => r.parentId || r.id;
+      for (const r of items) newest.set(root(r), Math.max(newest.get(root(r)) || 0, getRowLastWorkedMs(r), r.restoredAt || 0));
+      if (!filtered && !isIdeTreeFrozen()) items.sort((a,b) => newest.get(root(b)) - newest.get(root(a)));
+      const collapsed = !linked && !filtered && S.isSessionGroupCollapsed(key, key === 'recent:week');
+      groups.push({key,name,items,linked,collapsed});
+    }
+    return groups;
+  }
+
+  function historySource(phone, query) {
+    const mode = phone ? S.prefs.sessStatus : S.prefs.sidebarFilter;
+    const history = mode === 'archived';
+    const provider = (phone ? S.prefs.sessProvider : S.prefs.sidebarProvider) || 'all';
+    const device = S.prefs.selectedDeviceFilter || 'all';
+    const bar = S.$(phone ? 'history-phone' : 'history-desktop');
+    const list = S.$(phone ? 'sessions-full-list' : 'ide-sidebar-tree');
+    const source = S.appState?.rows || [];
+    if (!bar) return source;
+    const toggle = bar.querySelector('[data-history-toggle]');
+    const more = bar.querySelector('[data-history-more]');
+    const status = bar.querySelector('span');
+    const input = S.$(phone ? 'sess-search-input' : 'ide-sidebar-search');
+    const key = JSON.stringify([mode,query,provider,device,S.isClaudeDesktopHidden()]);
+    let view = historyViews.get(phone);
+    const refresh = () => phone ? S.renderSessionsView() : S.renderIdeSidebar();
+    if (view?.key !== key) {
+      clearTimeout(view?.timer);
+      view = { key, rows: new Map(), cursor: Object.create(null), back:view?.back };
+      historyViews.set(phone,view);
+      if (history || query) {
+        view.busy = true;
+        view.timer = setTimeout(load, query ? 260 : 0);
+      }
+    }
+    async function load() {
+      view.busy = true;
+      more.disabled = true;
+      status.textContent = 'Loading?';
+      try {
+        const pages = await S.loadHistoryPage(query, provider, device, view.cursor);
+        if (view !== historyViews.get(phone)) return;
+        for (const [host,page] of pages) {
+          if (page?.historyPage !== 1 || page.cached || !Array.isArray(page.results)) { view.partial = true; continue; }
+          if (page.offlineHosts?.length) view.partial = true;
+          for (const r of page.results) if (r?.id) view.rows.set(r.id, r);
+          view.cursor[host] = page.next || '';
+        }
+      } catch { view.partial = true; }
+      if (view !== historyViews.get(phone)) return;
+      view.busy = false;
+      refresh();
+    }
+    toggle.textContent = history ? '? Back' : 'History';
+    toggle.setAttribute('aria-label', history ? 'Back from History' : 'History');
+    if (input) input.placeholder = history ? 'Search history' : 'Search all sessions';
+    toggle.onclick = () => {
+      const prop = phone ? 'sessStatus' : 'sidebarFilter';
+      if (!history) view.back = { mode, query: input?.value || '', scroll:list?.scrollTop || 0 };
+      S.prefs[prop] = history ? view.back?.mode || 'all' : 'archived';
+      if (input) input.value = history ? view.back?.query || '' : '';
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      refresh();
+      if (list) list.scrollTop = history ? view.back?.scroll || 0 : 0;
+      input?.focus();
+    };
+    const hasNext = Object.values(view.cursor).some(Boolean);
+    more.hidden = !hasNext && !view.partial;
+    more.disabled = Boolean(view.busy);
+    more.textContent = hasNext ? 'Load more' : 'Retry';
+    more.onclick = () => {
+      if (view.busy) return;
+      if (!hasNext) { view.key = ''; refresh(); }
+      else load();
+    };
+    status.textContent = view.busy ? 'Loading?' : view.partial ? 'Partial results' : history ? 'History' : '';
+    if (!view.rows.size) return source;
+    const known = new Set(source.map(r => r.id));
+    return source.concat([...view.rows.values()].filter(r => !known.has(r.id)));
+  }
+
+  // Only bring an off-page row into the working set when the user acts on it.
+  function useHistoryRow(id) {
+    const rows = S.appState?.rows;
+    if (!rows || !id || rows.some(r => r.id === id)) return;
+    for (const view of historyViews.values()) {
+      const row = view.rows.get(id);
+      if (row) { rows.push(row); return; }
+    }
   }
 
   function getRowLastWorkedMs(r) {
@@ -2469,7 +2607,7 @@
     const activeStatusFilter = inMobileSess ? S.prefs.sessStatus : S.prefs.sidebarFilter;
     const smartFoldApplies =
       isSmartFoldEnabled() &&
-      gId !== 'archived' &&
+      !isRecentSection(gId) && gId !== 'archived' &&
       !activeQuery &&
       activeStatusFilter !== 'archived';
     const attrExpanded = groupAct.getAttribute('aria-expanded');
@@ -2494,7 +2632,7 @@
     S.persistCache();
     S.renderSessionsView();
     renderIdeSidebar();
-    if (gId !== 'ungrouped' && gId !== 'archived') {
+    if (!isRecentSection(gId) && gId !== 'archived') {
       S.dispatchRemoteCommand({
         type: 'sessionAction',
         action: 'groupToggle',
@@ -3338,7 +3476,7 @@
       document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')
     )
       .map((el) => el.dataset.ideGroup)
-      .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+      .filter((id) => id && !isRecentSection(id) && id !== 'archived');
     const allCustomIds = (S.appState?.groups || []).map((g) => g?.id).filter(Boolean);
     const rankList = visibleIds.length ? visibleIds : allCustomIds;
     const gIdx = rankList.indexOf(groupId);
@@ -7825,7 +7963,8 @@
 
     // 3. Session Manager Tree + Interactive QUESTIONS & SIDE AGENTS Sections
     const hideDesktop = S.isClaudeDesktopHidden();
-    const rawHostRows = (S.appState?.rows || []).filter(
+    const query = (S.$('ide-sidebar-search')?.value || '').trim().toLowerCase();
+    const rawHostRows = historySource(false, query).filter(
       (r) => r && r.id && (!devFilter || !r.deviceId || r.deviceId === devFilter)
     );
     const hasDesktopRows = rawHostRows.some(S.isClaudeDesktopRow);
@@ -7849,10 +7988,10 @@
         : 'Smart Fold: hide chats not open in a tab';
     }
     const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
-    const allRows = visibleHostRows.filter((r) => !r.archived);
-    const archivedRows = visibleHostRows.filter((r) => r.archived);
-
-    const filterSourceRows = S.prefs.sidebarFilter === 'archived' ? archivedRows : allRows;
+    const dates = recentSections(visibleHostRows);
+    const allRows = visibleHostRows.filter(r => !r.archived && (S.prefs.sidebarFilter !== 'all' || dates.get(r.id) !== 'archived'));
+    const archivedRows = visibleHostRows.filter(r => dates.get(r.id) === 'archived').map(r => r.archived ? r : { ...r, archived: true });
+    const filterSourceRows = S.prefs.sidebarFilter === 'archived' ? archivedRows : query && S.prefs.sidebarFilter === 'all' ? visibleHostRows : allRows;
     // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
     const provCounts = S.countRowsByProvider(filterSourceRows);
     const provScope = S.providerScopeFor(S.prefs.sidebarProvider, provCounts);
@@ -8089,7 +8228,7 @@
     const q = (searchEl?.value || '').trim().toLowerCase();
     searchEl?.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
-    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter !== 'archived';
+    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && !q && S.prefs.sidebarFilter === 'all';
     const linkedDraftAllowOrphan = Boolean(
       !q &&
         linkedDraftInProv &&
@@ -8137,7 +8276,7 @@
         }
       }
       if (smartFoldActive) {
-        if (!isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
+        if (!r.pinned && !needsAttention(r) && !isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
       }
       if (q) {
@@ -8210,8 +8349,7 @@
       !linkedDraftRow &&
       !hasVisibleSmartFoldEmptyGroup &&
       !contentHits.length &&
-      !searchIsLoading &&
-      !(S.prefs.sidebarFilter === 'all' && !q && !smartFoldActive && archivedRows.length > 0)
+      !searchIsLoading
     ) {
       const emptyTxt =
         S.prefs.sidebarFilter === 'archived'
@@ -8269,7 +8407,7 @@
       return;
     }
 
-    if (!q && S.prefs.sidebarFilter !== 'archived' && groups.length > 0) {
+    if (!q && S.prefs.sidebarFilter !== 'archived') {
       const smartFoldScope = S.prefs.sidebarFilter !== 'archived';
       const linkedDraftGroupKey = linkedDraftRow
         ? linkedDraftRow.group && groupIds.has(linkedDraftRow.group)
@@ -8342,55 +8480,24 @@
           `
         });
       }
-      const ungrouped = applyFrozenIdeOrder(
-        'ungrouped',
-        filtered.filter((r) => !r.group || !groupIds.has(r.group)),
-        false
-      );
-      if (ungrouped.length > 0 || linkedDraftGroupKey === 'ungrouped') {
-        const manualUgCollapsed =
-          S.prefs.sidebarFilter !== 'all' ? false : S.isSessionGroupCollapsed('ungrouped', false);
-        const ugCollapsed = resolveSmartFoldCollapsed('ungrouped', manualUgCollapsed, ungrouped, {
-          smartFoldScope,
-          excluded: draftsFilterOn,
-          allowHoverFreeze: true,
-          qActive: false
+      const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
+      const activeFilter = S.prefs.sidebarFilter !== 'all';
+      for (const section of dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, activeFilter)) {
+        const { key, name, linked, collapsed } = section;
+        const items = applyFrozenIdeOrder(key, section.items, false);
+        const org = organizeSectionRowsOneLevel(items, {
+          forceExpand: activeFilter || smartFoldActive, freezeOrder: isIdeTreeFrozen(),
+          linkedDraftRow: linked, includeOrphanLinkedDraft: Boolean(linked && linkedDraftAllowOrphan)
         });
-        // Matches the archive-closed handler in js/app.js, drafted chats and active families left out.
-        const archivableIds = filterArchivableUngroupedRows(ungrouped);
-        const archivableCount = archivableIds.length;
-        const orgUg = organizeSectionRowsOneLevel(ungrouped, {
-          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
-          freezeOrder: isIdeTreeFrozen(),
-          linkedDraftRow: linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null,
-          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === 'ungrouped')
-        });
-        if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set('ungrouped', orgUg.fullOrderIds);
-        groupSpecs.push({
-          key: 'ungrouped',
-          name: 'Ungrouped',
-          collapsed: ugCollapsed,
-          items: ungrouped,
-          displayItems: orgUg.rows,
-          metaById: orgUg.metaById,
-          alwaysShowActions: false,
-          actionsHtml:
-            archivableCount > 0
-              ? `<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Move ${archivableCount} closed idle sessions to history" aria-label="Move closed sessions to history">${S.UI_ICONS.history}</button>`
-              : ''
-        });
-      }
-      if (S.prefs.sidebarFilter === 'all' && !smartFoldActive && archivedRows.length > 0) {
-        const arcSorted = applyFrozenIdeOrder('archived', sortRowsChrono(archivedRows), false);
-        const arcCollapsed = S.isSessionGroupCollapsed('archived', true);
-        groupSpecs.push({
-          key: 'archived',
-          name: 'History',
-          collapsed: arcCollapsed,
-          items: arcSorted,
-          alwaysShowActions: false,
-          actionsHtml: `<button type="button" class="ide-group-act-btn" data-group-act="unarchive-all" data-micro-tip="Move all listed sessions to recent" aria-label="Move all listed sessions to recent">${S.UI_ICONS.arrowUp}</button>`
-        });
+        if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(key, org.fullOrderIds);
+        const ids = filterArchivableUngroupedRows(items);
+        const spec = { key, name, collapsed, items, displayItems: org.rows, metaById: org.metaById,
+          alwaysShowActions: false, actionsHtml: ids.length ?
+            '<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="' +
+            S.esc(ids.join(',')) + '" data-micro-tip="Move closed sessions to history" aria-label="Move closed sessions to history">' +
+            S.UI_ICONS.archive + '</button>' : '' };
+        if (key === 'recent:pinned') groupSpecs.unshift(spec);
+        else groupSpecs.push(spec);
       }
       reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected);
       S.reconcileIdeMicroTip();
@@ -8398,16 +8505,8 @@
       return;
     }
 
-    // A matching parent beyond the display limit belongs with its visible children.
-    // Only search the same filtered list so a user-hidden parent stays hidden.
-    const visibleRows = filtered.slice(0, 120);
-    if (filtered.length > visibleRows.length) {
-      const parentIds = new Set(visibleRows.map(r => r.parentId).filter(Boolean));
-      for (const r of filtered.slice(120)) {
-        if (!r.archived && parentIds.has(r.id)) visibleRows.push(r);
-      }
-    }
-    const flatList = applyFrozenIdeOrder('__flat__', visibleRows, Boolean(q));
+    if (!q && S.prefs.sidebarFilter === 'archived') filtered.sort((a,b) => getRowLastWorkedMs(b) - getRowLastWorkedMs(a));
+    const flatList = filtered;
     const orgFlat = organizeSectionRowsOneLevel(flatList, {
       forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
       freezeOrder: Boolean(isIdeTreeFrozen() && !q),
@@ -9101,6 +9200,7 @@
     const hadSelection = Boolean(String(S.prefs.selectedThreadId || '').trim());
     // The kept new-session tab shows only beside a selected session, so it is read before the selection is cleared.
     let parkedProv = null;
+    if (curRowObj?.archived && S.prefs.historyTabs?.includes(curRowObj.id)) return;
     if (curRowObj?.archived) {
       parkedProv = getParkedNewDraftProv();
       S.prefs.selectedThreadId = '';
@@ -9641,13 +9741,13 @@
         document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')
       )
         .map((el) => el.dataset.ideGroup)
-        .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+        .filter((id) => id && !isRecentSection(id) && id !== 'archived');
     } else if (groupActEl?.closest?.('#view-sessions')) {
       visibleGroupIds = Array.from(
         document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')
       )
         .map((el) => el.dataset.sessionGroup)
-        .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+        .filter((id) => id && !isRecentSection(id) && id !== 'archived');
     }
     return reorderSessionGroup(gId, {
       direction: act === 'move-up' ? 'up' : 'down',
@@ -9663,7 +9763,7 @@
       e.metaKey ||
       (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') ||
       !grpBtn?.dataset?.groupId ||
-      grpBtn.dataset.groupId === 'ungrouped' ||
+      isRecentSection(grpBtn.dataset.groupId) ||
       grpBtn.dataset.groupId === 'archived'
     ) {
       return false;
@@ -9672,7 +9772,7 @@
     const gid = grpBtn.dataset.groupId;
     const visibleGroupIds = Array.from(sideTree.querySelectorAll('.ide-tree-group[data-ide-group]'))
       .map((el) => el.dataset.ideGroup)
-      .filter((id) => id && id !== 'ungrouped' && id !== 'archived');
+      .filter((id) => id && !isRecentSection(id) && id !== 'archived');
     await reorderSessionGroup(gid, {
       direction: e.key === 'ArrowUp' ? 'up' : 'down',
       visibleGroupIds,
@@ -9946,7 +10046,7 @@
       !e.metaKey &&
       (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
       grpBtn.dataset.groupId &&
-      grpBtn.dataset.groupId !== 'ungrouped' &&
+      !isRecentSection(grpBtn.dataset.groupId) &&
       grpBtn.dataset.groupId !== 'archived'
     ) {
       handleSidebarGroupMoveKeydown(e, sideTree, grpBtn).catch(() => {});
@@ -9959,7 +10059,7 @@
       } else if (
         grpBtn &&
         grpBtn.dataset.groupId &&
-        grpBtn.dataset.groupId !== 'ungrouped' &&
+        !isRecentSection(grpBtn.dataset.groupId) &&
         grpBtn.dataset.groupId !== 'archived'
       ) {
         beginIdeInlineRename('group', grpBtn.dataset.groupId);
@@ -10062,7 +10162,7 @@
         }
         const grp = hdr.closest?.('.ide-tree-group[data-ide-group]');
         const gid = grp?.dataset?.ideGroup || '';
-        if (!gid || gid === 'ungrouped' || gid === 'archived') return;
+        if (!gid || isRecentSection(gid) || gid === 'archived') return;
         draggedGroupId = gid;
         draggedSessionId = '';
         hdr.classList.add('is-dragging');
@@ -10128,7 +10228,7 @@
       const hdr = e.target.closest?.('.ide-tree-group-hdr');
       const grp = hdr?.closest?.('.ide-tree-group[data-ide-group]');
       const targetId = grp?.dataset?.ideGroup || '';
-      if (!hdr || !targetId || targetId === 'ungrouped' || targetId === 'archived' || targetId === draggedGroupId) return;
+      if (!hdr || !targetId || isRecentSection(targetId) || targetId === 'archived' || targetId === draggedGroupId) return;
       e.preventDefault();
       const rect = hdr.getBoundingClientRect();
       const before = e.clientY < rect.top + rect.height / 2;
@@ -10178,7 +10278,7 @@
       const srcId = draggedGroupId;
       draggedGroupId = '';
       clearDragState();
-      if (!hdr || !targetId || targetId === 'ungrouped' || targetId === 'archived' || targetId === srcId) return;
+      if (!hdr || !targetId || isRecentSection(targetId) || targetId === 'archived' || targetId === srcId) return;
       e.preventDefault();
       const rect = hdr.getBoundingClientRect();
       const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
@@ -10327,7 +10427,7 @@
     getLinkedNewDraftRow,
     openLinkedNewDraftRow,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
-    getRowLastWorkedMs,
+    getRowLastWorkedMs, recentSections, dateGroups, needsAttention, historySource, useHistoryRow, isRecentSection,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
     getSessionLimitMark,
