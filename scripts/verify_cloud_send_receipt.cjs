@@ -74,7 +74,7 @@ function fixture(storage = {}, existing = false) {
       setItem: { value(k, v) { storage[k] = v; }, configurable: true },
       removeItem: { value(k) { delete storage[k]; }, configurable: true }
     }),
-    S, Date: { now: () => now }, renderChatView() {}, forgetGroupingDraftStart() {},
+    S, Date: { now: () => now, parse: Date.parse }, renderChatView() {}, forgetGroupingDraftStart() {},
     setTimeout: fn => { next = fn; }, clearTimeout() {}, AbortController,
     lastCloudQueue: null, cloudCfg: { url: 'local', key: 'test' },
     fetch: async (_, options) => {
@@ -145,9 +145,53 @@ function fixture(storage = {}, existing = false) {
   recovered.context.noteSendFlushed({ id: 'other', threadId: 'reply' }, { ok: true });
   assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'failed');
   recovered.context.noteSendFlushed({ id: 'cmd', threadId: 'reply' }, { ok: false, blocked: 'dispatch_uncertain' });
+  assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'checking');
+  await recovered.tick(31000);
   assert.equal(recovered.S.threadsCache.reply.cloudSend.state, 'uncertain');
   recovered.context.noteSendFlushed({ id: 'cmd', threadId: 'reply' }, { ok: true, out: { ok: true, via: 'direct' } });
   assert.equal(recovered.S.threadsCache.reply.cloudSend, undefined);
   assert.equal(Object.keys(storage).length, 0);
+  // A socket deadline at 45s can precede successful direct completion at 60s.
+  const unknown = { ok: false, blocked: 'delivery_unknown' };
+  function slowReply() {
+    const f = fixture({}, true);
+    f.S.threadsCache.reply = { provider: 'codex', messages: [] };
+    f.S.fetchThreadDetail = async tid => { assert.equal(tid, 'reply'); };
+    f.context.saveDelivery('reply', { started: 1, state: 'sending', cmdId: 'cmd',
+      rawText: 'Review it', reattach: ['photo.png'], message: { text: 'Review it', optimistic: true } });
+    f.context.watchCloudDraft('reply', 'cmd', 1);
+    return f;
+  }
+  const slow = slowReply();
+  await slow.tick(45000, unknown);
+  assert.equal(slow.S.threadsCache.reply.cloudSend.state, 'checking');
+  await slow.tick(52000);
+  assert.equal(slow.S.threadsCache.reply.cloudSend.state, 'checking');
+  await slow.tick(60000, { ok: true, via: 'direct' });
+  assert.equal(slow.S.threadsCache.reply.cloudSend, undefined);
+  const lost = slowReply(), reply = lost.S.threadsCache.reply;
+  const logged = { role: 'user', createdAt: new Date(61000).toISOString(),
+    text: 'Review it\n\n[Attached Files saved on workstation]:\n- photo.png: `C:\\uploads\\photo.png`' };
+  reply.messages.push({ ...logged, optimistic: true }, { ...logged, createdAt: new Date(0).toISOString() },
+    { ...logged, text: 'Review it' }, { ...logged, text: logged.text.replace('photo.png', 'other.png') },
+    { ...logged, text: 'Do not ' + logged.text });
+  await lost.tick(45000, unknown);
+  assert.equal(reply.cloudSend.state, 'checking');
+  reply.messages.push(logged);
+  await lost.tick(62000, unknown);
+  assert.equal(reply.cloudSend, undefined, 'a saved attachment resolves an ambiguous failure');
+  const refused = slowReply();
+  await refused.tick(45000, unknown);
+  refused.S.threadsCache.reply.messages.push(logged);
+  await refused.tick(62000, { ok: false, blocked: 'missing_provider' });
+  assert.equal(refused.S.threadsCache.reply.cloudSend.state, 'failed');
+  const filesOnly = slowReply();
+  Object.assign(filesOnly.S.threadsCache.reply.cloudSend, {
+    rawText: '', sentPrompt: 'Please inspect the attached file(s): photo.png', sentFileNames: ['photo.png']
+  });
+  filesOnly.S.threadsCache.reply.messages.push({ ...logged,
+    text: logged.text.replace('Review it', 'Please inspect the attached file(s): photo.png') });
+  await filesOnly.tick(65000);
+  assert.equal(filesOnly.S.threadsCache.reply.cloudSend, undefined);
   console.log('PASS cloud sends: delay, rejection, concurrent draft, exact run, stopped draft, reply reload and recovery');
 })().catch(err => { console.error(err); process.exitCode = 1; });

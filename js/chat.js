@@ -16069,7 +16069,7 @@
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
     const sending = S.threadsCache[S.prefs.selectedThreadId]?.cloudSend;
-    const shouldShowStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting'].includes(sending?.state));
+    const shouldShowStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting', 'checking'].includes(sending?.state));
     const curSelId = String(S.prefs.selectedThreadId || '').trim();
     const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && curSelId !== '__home__' && !curSelId.startsWith('draft-'));
     const shouldShowQueue = isReplyMode && canQueueSession && hasDraft && running;
@@ -16594,6 +16594,27 @@
     S.renderSessionsView?.();
   }
 
+  // A file send is stored with a workstation path after the original prompt.
+  // Compare the prompt and the complete list of file names, never a substring
+  // of the prompt or a matching name in arbitrary text.
+  function matchesSentPrompt(saved, message) {
+    if (message?.role !== 'user' || message.optimistic ||
+        !(Date.parse(message.createdAt) >= saved.started)) return false;
+    const prompt = saved.sentPrompt ?? saved.rawText;
+    if (!prompt) return false;
+    const text = String(message.text || '').trim().replace(/\r\n/g, '\n');
+    const expected = prompt.replace(/\r\n/g, '\n');
+    const names = saved.sentFileNames ?? [
+      ...(saved.refs || []).filter(f => f.stagedFile).map(f => f.name),
+      ...(saved.reattach || [])
+    ];
+    if (!names.length) return text === expected;
+    const prefix = expected + '\n\n[Attached Files saved on workstation]:\n';
+    if (!text.startsWith(prefix)) return false;
+    const files = Array.from(text.slice(prefix.length).matchAll(/^- (.+?): `[^`\n]+`$/gm), m => m[1]);
+    return files.length === names.length && files.every((name, i) => name === names[i]);
+  }
+
   function settleDelivery(tid, cmdId, receipt) {
     const thread = S.threadsCache[tid];
     const saved = thread?.cloudSend;
@@ -16615,32 +16636,42 @@
     }
     // The host can write the turn before the socket carrying its reply drops.
     // Only a new, non-optimistic prompt in this exact thread counts.
-    const logged = !isNew && saved.rawText && thread.messages?.some(m => m.role === 'user' &&
-      !m.optimistic && Date.parse(m.createdAt) >= saved.started &&
-      String(m.text || '').trim() === saved.rawText);
-    if (!failed && (logged || (!isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
-        (receipt?.ok === true || receipt?.started === true)))) {
+    const logged = !isNew && (!failed || uncertain) && !S.outbox?.some(c => c.id === cmdId) &&
+      thread.messages?.some(m => matchesSentPrompt(saved, m));
+    if (logged || (!failed && !isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
+        (receipt?.ok === true || receipt?.started === true))) {
       clearDelivery(tid, cmdId);
       restoreHistoryAfterSend(tid, receipt);
       renderChatView();
       return true;
     }
-    if (failed || uncertain) {
-      if ((isNew || saved.originalDraftId) && !uncertain) {
+    // The socket can time out before the host posts its receipt. Give that
+    // receipt and the transcript time to arrive before offering a resend.
+    if (uncertain && !['checking', 'uncertain'].includes(saved.state)) {
+      saveDelivery(tid, { ...saved, state: 'checking', checkUntil: Date.now() + 30000,
+        text: 'Checking whether the computer received your prompt...' });
+      renderChatView();
+      if (!isNew) S.fetchThreadDetail?.(tid, thread.provider, { backgroundRefresh: true })?.catch(() => {});
+      return false;
+    }
+    const unconfirmed = uncertain || (saved.state === 'checking' && !failed);
+    if (unconfirmed && Date.now() < saved.checkUntil) return false;
+    if (failed || unconfirmed) {
+      if ((isNew || saved.originalDraftId) && !unconfirmed) {
         if (S.pendingNewSessionBind?.draftThreadId === tid) S.pendingNewSessionBind = null;
         forgetGroupingDraftStart(saved.originalDraftId || tid);
       }
       const reason = receipt?.blocked === 'missing_provider'
         ? 'The computer could not load the available accounts. Check Account & Usage and try again.'
         : receipt?.error || receipt?.result?.error || 'The computer declined the request.';
-      const text = uncertain ? 'Delivery unconfirmed. Check the session before resending.' :
+      const text = unconfirmed ? 'Delivery unconfirmed. Check the session before resending.' :
         (isNew ? 'Session could not start. ' : 'Message did not start. ') + reason;
-      if (saved.state !== 'uncertain' || !uncertain) {
-        saveDelivery(tid, { ...saved, state: uncertain ? 'uncertain' : 'failed', text });
+      if (saved.state !== 'uncertain' || !unconfirmed) {
+        saveDelivery(tid, { ...saved, state: unconfirmed ? 'uncertain' : 'failed', text });
         renderChatView();
         S.showToast?.(text);
       }
-      return !uncertain;
+      return !unconfirmed;
     }
     return false;
   }
@@ -16662,14 +16693,14 @@
       if (settleDelivery(tid, cmdId, receipt)) return;
       const age = Date.now() - started;
       const saved = S.threadsCache[tid].cloudSend;
-      if (age >= 30000 && !['failed', 'delayed', 'uncertain'].includes(saved.state)) {
+      if (age >= 30000 && !['failed', 'delayed', 'uncertain', 'checking'].includes(saved.state)) {
         const offline = S.outbox?.some(c => c.id === cmdId);
         const text = offline ? 'Offline. This prompt is queued on this device.' :
           'Still waiting for confirmation. Check the session before resending.';
         saveDelivery(tid, { ...saved, state: 'delayed', text });
         renderChatView();
       }
-      if (age < 15 * 60000) deliveryTimers.set(cmdId, setTimeout(check, age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
+      if (age < 15 * 60000) deliveryTimers.set(cmdId, setTimeout(check, saved.state === 'checking' || age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
     };
     deliveryTimers.set(cmdId, setTimeout(check, 3000));
   }
@@ -17225,7 +17256,8 @@
     const cmdId = 'cmd-' + createdAt + '-' + Math.random().toString(16).slice(2, 10);
     const recovery = {
       cmdId, started: createdAt, state: 'sending', text: 'Sending. Waiting for confirmation.',
-      rawText, parentId: targetParentId, groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
+      rawText, ...(text !== rawText ? { sentPrompt: text } : {}), sentFileNames: fileRefs.map(f => f.name),
+      parentId: targetParentId, groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
       pickedExistingAccountId, accountPickedAt: Number(existingModelCfg?.accountPickedAt || 0),
       modelOverride: sanitizeSavedDraftModelOverride(prevNewDraftModelOverride), refs: [...lightComposerAttachmentRefs(sentAttachments),
         ...fileRefs.filter(f => f.stagedFile).map(({ id, name, mime, size, kind, stagedFile }) =>
