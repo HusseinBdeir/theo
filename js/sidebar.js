@@ -1447,6 +1447,90 @@
     return groups;
   }
 
+  function showSessionStorage() {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'session-storage';
+    dialog.setAttribute('aria-label','Conversation storage');
+    const devices = S.getUnifiedFleetDevices().filter(d => d.id);
+    const names = { antigravity:'Antigravity', claude:'Claude Code', codex:'Codex' };
+    const size = n => {
+      const unit = Math.min(3, Math.max(0, Math.floor(Math.log10(n || 1)/3)));
+      return (n / 1000 ** unit).toLocaleString(undefined,{ maximumFractionDigits:2 }) + ' ' + ['B','KB','MB','GB'][unit];
+    };
+    S.domPatch.setHtml(dialog, `<header><strong>Conversation storage</strong><button type="button" data-close>Close</button></header>
+      <div class="storage-tools"><select aria-label="Computer">${devices.map(d =>
+        `<option value="${S.esc(d.id)}">${S.esc(d.name || d.id)}</option>`).join('') || '<option value="all">This PC</option>'}</select>
+        <button type="button" data-refresh>Refresh</button></div>
+      <section></section>
+      <div class="storage-tools"><input type="search" placeholder="Find a conversation" aria-label="Find a conversation" maxlength="200">
+        <select aria-label="Provider"><option value="all">All providers</option>${Object.entries(names).map(([id,label]) =>
+          `<option value="${id}">${label}</option>`).join('')}</select></div>
+      <small role="status"></small><div class="storage-files"></div>
+      <footer><button type="button" data-prev>Previous</button><button type="button" data-next>Next</button></footer>`);
+    const [host, filter] = dialog.querySelectorAll('select');
+    const get = selector => dialog.querySelector(selector);
+    const search = get('input'), info = get('section'), status = get('[role="status"]'), files = get('.storage-files');
+    const prev = get('[data-prev]'), next = get('[data-next]');
+    let serial = 0, timer, offset = 0;
+    const preferred = [S.prefs.selectedDeviceFilter,S.appState?.device?.id].find(id => devices.some(d => d.id === id));
+    if (preferred) host.value = preferred;
+    function summary(p) {
+      const first = p.days[0], last = p.days[p.days.length-1];
+      const delta = last.bytes - last.saved - (first.bytes - first.saved);
+      const growth = p.days.length < 2 ? 'Growth appears after the next daily reading.' :
+        `${delta > 0 ? '+' : delta < 0 ? '-' : ''}${size(Math.abs(delta))} since ${first.day}`;
+      return `<div class="storage-total"><b>${size(last.bytes-last.saved)}</b> estimated usage
+        <small>${size(last.bytes)} in files &middot; ${size(last.saved)} saved by compression</small></div>
+        ${p.providers.map(r => `<div class="storage-provider"><span>${S.esc(names[r.provider] || r.provider)}</span>
+          <progress value="${r.bytes-r.saved}" max="${last.bytes-last.saved || 1}"></progress><b>${size(r.bytes-r.saved)}</b></div>`).join('')}
+        <details><summary>${S.esc(growth)}</summary>${p.days.slice().reverse().map(d =>
+          `<div class="storage-provider">${S.esc(d.day)}<b>${size(d.bytes-d.saved)}</b></div>`).join('')}</details>
+        <small>Local transcripts, databases and artifacts &middot; ${new Date(p.at).toLocaleString()}</small>
+        <small>${p.supported ? 'Eligible archived files compress after 30 idle days and open normally.' : 'Automatic compression requires Windows NTFS.'}
+        ${p.pending ? 'More files are queued.' : ''} ${p.errors ? 'Some folders could not be measured.' : ''}
+        ${p.skipped ? S.esc(String(p.skipped)) + ' files skipped.' : ''}
+        ${p.failed ? 'Last scan failed.' : p.busy ? 'Updating...' : ''}</small>`;
+    }
+    async function load(start=0) {
+      clearTimeout(timer);
+      const ticket = ++serial;
+      offset = start;
+      status.textContent = 'Loading...';
+      files.replaceChildren();
+      prev.disabled = next.disabled = true;
+      try {
+        const page = await S.loadSessionStorage(host.value,search.value,filter.value,start);
+        if (!dialog.open || serial !== ticket) return;
+        if (page?.storagePage !== 1) throw Error();
+        if (!page.at) {
+          status.textContent = page.failed ? 'Storage scan failed. The Hub will retry.' : 'Measuring files on this PC...';
+          if (!page.failed) timer = setTimeout(() => load(),5000);
+          return;
+        }
+        S.domPatch.setHtml(info, summary(page));
+        status.textContent = page.count ? `${start+1}-${start+page.results.length} of ${page.count} - Largest original size first` : 'No matching conversations';
+        S.domPatch.setHtml(files, page.results.map(r => `<div><span>${S.esc(r.title)}
+          <small>${S.esc(names[r.provider] || r.provider)}${r.compressed ? ' &middot; ' + size(r.saved) + ' saved' : ''}</small></span>
+          <b>${size(r.bytes-r.saved)}</b></div>`).join(''));
+        files.scrollTop = 0;
+        prev.disabled = start === 0;
+        next.disabled = start + page.results.length >= page.count;
+      } catch {
+        if (ticket === serial) status.textContent = 'Storage unavailable. Check that the selected Hub is online and updated.';
+      }
+    }
+    host.onchange = () => { info.replaceChildren(); load(); };
+    filter.onchange = get('[data-refresh]').onclick = () => load();
+    search.oninput = () => { clearTimeout(timer); serial++; timer = setTimeout(() => load(),250); };
+    prev.onclick = () => load(Math.max(0,offset-40));
+    next.onclick = () => load(offset+40);
+    get('[data-close]').onclick = () => dialog.close();
+    dialog.onclose = () => { clearTimeout(timer); serial++; dialog.remove(); };
+    document.body.append(dialog);
+    dialog.showModal();
+    load();
+  }
+
   function historySource(phone, query) {
     const mode = phone ? S.prefs.sessStatus : S.prefs.sidebarFilter;
     const history = mode === 'archived';
@@ -1457,6 +1541,7 @@
     const source = S.appState?.rows || [];
     if (!bar) return source;
     const toggle = bar.querySelector('[data-history-toggle]');
+    bar.querySelector('[data-session-storage]').onclick = showSessionStorage;
     const more = bar.querySelector('[data-history-more]');
     const status = bar.querySelector('span');
     const input = S.$(phone ? 'sess-search-input' : 'ide-sidebar-search');

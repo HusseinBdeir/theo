@@ -9243,6 +9243,21 @@
     MAX_LIVE_WS_ATTACHMENT_BYTES,
     UNSAVED_WORK_OLD_AFTER_MS,
     applyPcSetupOnDevice,
+    async loadSessionStorage(deviceId, query, provider, offset) {
+      const hideClaudeDesktop = Boolean(S.isClaudeDesktopHidden());
+      if (connMode === 'local' && localBridgeBase) {
+        const params = new URLSearchParams({ storagePage:'1', deviceId, q:query, provider, offset,
+          hideClaudeDesktop:hideClaudeDesktop ? '1' : '0' });
+        const res = await authFetchLocal(localBridgeBase + '/api/search-sessions?' + params);
+        if (!res.ok) throw Error('Storage unavailable');
+        return res.json();
+      }
+      if (!deviceId || !edgeWsAuthed || edgeWs?.readyState !== 1) throw Error('Offline');
+      const rpc = await sendWsRpc(edgeWs, { type:'rpc_cmd', targetDeviceId:deviceId, cmd:{
+        type:'searchSessions', storagePage:true, query, provider, offset, hideClaudeDesktop
+      } }, 8000);
+      return rpc?.result || rpc;
+    },
     async loadHistoryPage(query, provider, deviceId, cursor) {
       const hideClaudeDesktop = Boolean(S.isClaudeDesktopHidden());
       const historyBase = connMode === 'local' && localBridgeBase ||
