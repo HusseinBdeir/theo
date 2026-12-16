@@ -2,7 +2,7 @@
 
 // Adversarial #134: Phone Select mode toolbar toggle + sticky bottom bulk-action bar supports bulk Mark Read,
 // Close Tab, Group (bottom sheet picker + Ungrouped + New Group), Archive / Restore, Select all / Clear (skipping
-// collapsed Closed fold), tab-switch and Escape exit, with zero overflow across 390x844 and 844x390 (owner 2026-12-13).
+// collapsed date section), tab-switch and Escape exit, with zero overflow across 390x844 and 844x390 (owner 2026-12-13).
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
     const fs = require('fs');
@@ -25,7 +25,7 @@ module.exports = {
       limitTokens: 1000000,
       open: false,
       updatedAt: Math.floor(now / 1000) - 60 * n,
-      lastWorkedAt: now - 60000 * n,
+      lastWorkedAt: now - 60000 * n - ([6,7].includes(n) ? 4*86400000 : 0),
       deviceId: 'pc134-theo',
       deviceName: 'Theo',
       ...extra
@@ -174,7 +174,7 @@ module.exports = {
       await evalJs(`(() => { document.documentElement.setAttribute('data-theme', 'light'); return true; })()`);
       await sleep(60);
 
-      // 3. Tapping a card selects it without opening chat; Select all skips collapsed Closed (2) rows.
+      // 3. Tapping a card selects it without opening chat; Select all skips collapsed Previous 7 days rows.
       await evalJs(`(() => { document.querySelector(${JSON.stringify(`${cardSel(1)} .sess-title`)})?.click(); return true; })()`);
       await sleep(60);
       const tapOne = await evalJs(`({
@@ -199,7 +199,7 @@ module.exports = {
       assert.deepStrictEqual(
         selAll,
         { countTxt: '6 selected', allBtnTxt: 'Clear', c6Selected: false, c7Selected: false },
-        `#134 Select all picks only the 6 visible rows and skips collapsed Closed (2): ${JSON.stringify(selAll)}`
+        `#134 Select all picks only the 6 visible rows and skips collapsed Previous 7 days: ${JSON.stringify(selAll)}`
       );
 
       if (process.env.THEO_PWA_SHOT_DIR) {
@@ -210,7 +210,7 @@ module.exports = {
         fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'phone-sessions-select-mode.png'), Buffer.from(shot.data, 'base64'));
       }
 
-      // Clear resets selection; expanding Closed (2) lets us select closed card 6, and collapsing clears hidden selection.
+      // Clear resets selection; expanding Previous 7 days lets us select closed card 6, and collapsing clears hidden selection.
       await evalJs(`(() => { document.getElementById('btn-sess-bulk-all')?.click(); return true; })()`);
       await sleep(60);
       const cleared = await evalJs(`({
@@ -218,16 +218,16 @@ module.exports = {
         allBtnTxt: document.getElementById('btn-sess-bulk-all')?.textContent?.trim() || ''
       })`);
       assert.deepStrictEqual(cleared, { countTxt: 'Select sessions', allBtnTxt: 'Select all' }, '#134 Clear resets selection');
-      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
+      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-session-group="recent:week"] .session-group-toggle')?.click(); return true; })()`);
       await sleep(60);
       await evalJs(`(() => { document.querySelector(${JSON.stringify(cardSel(6))})?.click(); return true; })()`);
       await sleep(50);
       const c6Picked = await evalJs(`Boolean(document.querySelector(${JSON.stringify(cardSel(6))})?.classList.contains('is-selected'))`);
       assert.strictEqual(c6Picked, true, '#134 expanded closed row 6 can be selected');
-      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
+      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-session-group="recent:week"] .session-group-toggle')?.click(); return true; })()`);
       await sleep(60);
       const afterCollapsePrune = await evalJs(`document.getElementById('sess-bulk-count')?.textContent?.trim() || ''`);
-      assert.strictEqual(afterCollapsePrune, 'Select sessions', '#134 collapsing Closed (N) clears hidden selection from bulk count');
+      assert.strictEqual(afterCollapsePrune, 'Select sessions', '#134 collapsing Previous 7 days clears hidden selection from bulk count');
 
       // Tapping inline limit-resume pill in Select mode selects the card without emitting limitResumeNow.
       await evalJs(`(() => {

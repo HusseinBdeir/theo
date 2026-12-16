@@ -5333,6 +5333,8 @@ html[data-theme="dark"] .toast-cta {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .sessions-grouped-container { gap: 4px; }
+  .session-group-header { padding-block: 4px; }
   .session-group-body {
     padding: 4px;
     gap: 4px;
@@ -26176,68 +26178,6 @@ summary,
   border-style: dashed;
 }
 
-/* #1 Collapsible Closed (N) fold at bottom of Ungrouped */
-.sess-closed-fold {
-  margin-top: 2px;
-}
-
-.sess-closed-fold-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 32px;
-  padding: 6px 10px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-ink);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.sess-closed-fold-toggle:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.sess-closed-fold-chev {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-  transition: transform 0.15s ease;
-  flex-shrink: 0;
-}
-
-.sess-closed-fold:not(.collapsed) .sess-closed-fold-chev {
-  transform: rotate(90deg);
-}
-
-.sess-closed-fold-label {
-  min-width: 0;
-}
-
-.sess-closed-fold-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.sess-closed-fold.collapsed .sess-closed-fold-body {
-  display: none !important;
-}
-
-@media (max-width: 640px) {
-  .sess-closed-fold-body {
-    gap: 5px;
-    margin-top: 5px;
-  }
-}
-
 /* #2 Phone Select mode & bottom bulk-action bar */
 .sess-select-toggle-btn.active {
   background: color-mix(in srgb, var(--brass) 14%, transparent);
@@ -27202,5 +27142,6 @@ html[data-theme="light"] .sess-bulk-link {
 .history-bar button:hover, .history-bar button:focus-visible { background:var(--bg-card-hover); color:var(--text-primary); }
 .history-bar span { flex:1; font-size:var(--fs-xs); }
 .history-bar button[hidden] { display:none; }
+#view-sessions.active { overflow:visible; }
 #history-phone { position:sticky; bottom:0; background:var(--bg-obsidian); z-index:2; }
 #history-phone button { min-height:44px; font-size:var(--fs-lg); }

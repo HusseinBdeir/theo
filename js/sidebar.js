@@ -91,7 +91,7 @@
   function ensureEditorTabOpen(tid) {
     useHistoryRow(tid);
     const row = S.appState?.rows?.find(r => r.id === tid);
-    if (row?.archived) S.prefs.historyTabs = [...new Set([...(S.prefs.historyTabs || []), tid])].slice(-100);
+    if (row && (row.archived || (!row.group && !row.pinned && getRowLastWorkedMs(row) <= Date.now() - historyWeek))) S.prefs.historyTabs = [...new Set([...(S.prefs.historyTabs || []), tid])].slice(-100);
     const clean = String(tid || '').trim();
     if (!clean || clean === '__new__' || clean === '__home__') return;
     syncClosedEditorTabIds();
@@ -126,6 +126,7 @@
         .filter(Boolean)
     );
     if (!rmSet.size) return;
+    if (Array.isArray(S.prefs.historyTabs)) S.prefs.historyTabs = S.prefs.historyTabs.filter(id => !rmSet.has(id));
     syncClosedEditorTabIds();
     const curList = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     for (const id of rmSet) {
@@ -1390,6 +1391,18 @@
   }
 
   // Assign whole families before filtering. Never change the real group or activity label.
+  let calendarDay = '';
+  function refreshCalendar() {
+    const now = new Date();
+    const key = now.toDateString() + '/' + now.getTimezoneOffset();
+    if (document.hidden || !S.appState || key === calendarDay) return;
+    calendarDay = key;
+    S.renderIdeSidebar();
+    S.renderSessionsView();
+  }
+  document.addEventListener('visibilitychange', refreshCalendar);
+  setInterval(refreshCalendar, 30000);
+
   function recentSections(rows, now = Date.now()) {
     const today = new Date(now);
     today.setHours(0,0,0,0);
@@ -1427,7 +1440,7 @@
       const newest = new Map();
       const root = r => r.parentId || r.id;
       for (const r of items) newest.set(root(r), Math.max(newest.get(root(r)) || 0, getRowLastWorkedMs(r), r.restoredAt || 0));
-      if (!filtered && !isIdeTreeFrozen()) items.sort((a,b) => newest.get(root(b)) - newest.get(root(a)));
+      if (!filtered && !isIdeTreeFrozen()) items.sort((a,b) => newest.get(root(b)) - newest.get(root(a)) || String(root(a)).localeCompare(String(root(b))));
       const collapsed = !linked && !filtered && S.isSessionGroupCollapsed(key, key === 'recent:week');
       groups.push({key,name,items,linked,collapsed});
     }
@@ -1440,18 +1453,19 @@
     const provider = (phone ? S.prefs.sessProvider : S.prefs.sidebarProvider) || 'all';
     const device = S.prefs.selectedDeviceFilter || 'all';
     const bar = S.$(phone ? 'history-phone' : 'history-desktop');
-    const list = S.$(phone ? 'sessions-full-list' : 'ide-sidebar-tree');
+    const list = S.$(phone ? 'view-container' : 'ide-sidebar-tree');
     const source = S.appState?.rows || [];
     if (!bar) return source;
     const toggle = bar.querySelector('[data-history-toggle]');
     const more = bar.querySelector('[data-history-more]');
     const status = bar.querySelector('span');
     const input = S.$(phone ? 'sess-search-input' : 'ide-sidebar-search');
-    const key = JSON.stringify([mode,query,provider,device,S.isClaudeDesktopHidden()]);
+    const key = JSON.stringify([mode,query,provider,device,S.isClaudeDesktopHidden(),S.appState?.device?.id]);
     let view = historyViews.get(phone);
     const refresh = () => phone ? S.renderSessionsView() : S.renderIdeSidebar();
     if (view?.key !== key) {
       clearTimeout(view?.timer);
+      if (list && view?.scrollHandler) list.removeEventListener('scroll', view.scrollHandler);
       view = { key, rows: new Map(), cursor: Object.create(null), back:view?.back };
       historyViews.set(phone,view);
       if (history || query) {
@@ -1462,14 +1476,14 @@
     async function load() {
       view.busy = true;
       more.disabled = true;
-      status.textContent = 'Loading?';
+      status.textContent = 'Loading...';
       try {
         const pages = await S.loadHistoryPage(query, provider, device, view.cursor);
         if (view !== historyViews.get(phone)) return;
         for (const [host,page] of pages) {
           if (page?.historyPage !== 1 || page.cached || !Array.isArray(page.results)) { view.partial = true; continue; }
           if (page.offlineHosts?.length) view.partial = true;
-          for (const r of page.results) if (r?.id) view.rows.set(r.id, r);
+          for (const r of page.results) if (r?.id) view.rows.set(JSON.stringify([r.deviceId,r.id]), r);
           view.cursor[host] = page.next || '';
         }
       } catch { view.partial = true; }
@@ -1477,20 +1491,31 @@
       view.busy = false;
       refresh();
     }
-    toggle.textContent = history ? '? Back' : 'History';
+    toggle.textContent = history ? 'Back' : 'History';
     toggle.setAttribute('aria-label', history ? 'Back from History' : 'History');
     if (input) input.placeholder = history ? 'Search history' : 'Search all sessions';
     toggle.onclick = () => {
       const prop = phone ? 'sessStatus' : 'sidebarFilter';
-      if (!history) view.back = { mode, query: input?.value || '', scroll:list?.scrollTop || 0 };
+      if (!history) view.back = { mode, query: input?.value || '', scroll:list?.scrollTop || 0,
+        active:S.prefs.sessActiveOnly, drafts:S.prefs.sessDraftsOnly };
+      if (phone) {
+        S.prefs.sessActiveOnly = Boolean(history && view.back?.active);
+        S.prefs.sessDraftsOnly = Boolean(history && view.back?.drafts);
+      }
       S.prefs[prop] = history ? view.back?.mode || 'all' : 'archived';
       if (input) input.value = history ? view.back?.query || '' : '';
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       refresh();
       if (list) list.scrollTop = history ? view.back?.scroll || 0 : 0;
-      input?.focus();
+      if (!phone) input?.focus({ preventScroll:true });
     };
     const hasNext = Object.values(view.cursor).some(Boolean);
+    if (list && view.scrollHandler) list.removeEventListener('scroll', view.scrollHandler);
+    view.scrollHandler = () => {
+      if (view === historyViews.get(phone) && hasNext && !view.busy &&
+          list.scrollHeight - list.clientHeight - list.scrollTop < 120) load();
+    };
+    if (hasNext) list?.addEventListener('scroll', view.scrollHandler, { passive:true });
     more.hidden = !hasNext && !view.partial;
     more.disabled = Boolean(view.busy);
     more.textContent = hasNext ? 'Load more' : 'Retry';
@@ -1499,10 +1524,10 @@
       if (!hasNext) { view.key = ''; refresh(); }
       else load();
     };
-    status.textContent = view.busy ? 'Loading?' : view.partial ? 'Partial results' : history ? 'History' : '';
+    status.textContent = view.busy ? 'Loading...' : view.partial ? 'Partial results' : history ? 'History' : '';
     if (!view.rows.size) return source;
-    const known = new Set(source.map(r => r.id));
-    return source.concat([...view.rows.values()].filter(r => !known.has(r.id)));
+    const known = new Set(source.map(r => JSON.stringify([r.deviceId || S.appState?.device?.id,r.id])));
+    return source.concat([...view.rows].filter(([key]) => !known.has(key)).map(([,r]) => r));
   }
 
   // Only bring an off-page row into the working set when the user acts on it.
@@ -1510,7 +1535,7 @@
     const rows = S.appState?.rows;
     if (!rows || !id || rows.some(r => r.id === id)) return;
     for (const view of historyViews.values()) {
-      const row = view.rows.get(id);
+      const row = [...view.rows.values()].find(r => r.id === id);
       if (row) { rows.push(row); return; }
     }
   }
@@ -1519,7 +1544,9 @@
     if (!r) return 0;
     const sid = String(r.id || '').trim();
     const overrideWorkMs = sid ? Number(pendingRowOverrides.get(sid)?.lastWorkedAt || 0) : 0;
-    return Math.max(Number(r.at || 0), Number(r.lastWorkedAt || 0), overrideWorkMs);
+    const raw = Number(r.lastWorkedAt || r.at || r.createdAt || 0);
+    const at = Number.isFinite(raw) && raw > 0 ? (raw < 1e11 ? raw * 1000 : raw) : 0;
+    return Math.max(at, overrideWorkMs);
   }
 
   // "Weekly Ledger" -> "Weekly": an end check and trimEnd, never a backtracking \s* scan of a host-supplied label.
@@ -3640,6 +3667,7 @@
 
   function openSessionContextMenu(sessionId, clientX, clientY) {
     if (S.isPinLocked() || !sessionId) return;
+    useHistoryRow(sessionId);
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return;
     S.hideIdeMicroTip();
@@ -4357,8 +4385,7 @@
             m.status === 'working' ||
             m.status === 'waiting' ||
             S.isSessionActivelyRunning(m.id) ||
-            m.unread ||
-            hasSessionDraft(m.id))
+            needsAttention(m))
       );
     const protectedFamilies = new Set();
     const linkedDraft = getLinkedNewDraftRow(rows);
@@ -8494,7 +8521,7 @@
         const spec = { key, name, collapsed, items, displayItems: org.rows, metaById: org.metaById,
           alwaysShowActions: false, actionsHtml: ids.length ?
             '<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="' +
-            S.esc(ids.join(',')) + '" data-micro-tip="Move closed sessions to history" aria-label="Move closed sessions to history">' +
+            S.esc(ids.join(',')) + '" data-micro-tip="Move ' + ids.length + ' closed sessions to history" aria-label="Move ' + ids.length + ' closed sessions to history">' +
             S.UI_ICONS.archive + '</button>' : '' };
         if (key === 'recent:pinned') groupSpecs.unshift(spec);
         else groupSpecs.push(spec);
@@ -9573,6 +9600,10 @@
           r.title = rec.title;
           settled = false;
         }
+      }
+      if (rec.restoredAt && rec.archived === false && !r.restoredAt) {
+        r.restoredAt = rec.restoredAt;
+        settled = false;
       }
       if ('archived' in rec) {
         if (Boolean(r.archived) !== rec.archived) {

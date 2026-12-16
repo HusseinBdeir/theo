@@ -4608,7 +4608,7 @@
     for (const card of cards) {
       const id = String(card.dataset.sessionId || '').trim();
       if (!id || id === '__new__' || id.startsWith('draft-')) continue;
-      if (card.closest('.session-group-block.collapsed, .sess-closed-fold.collapsed')) continue;
+      if (card.closest('.session-group-block.collapsed')) continue;
       ids.push(id);
     }
     return ids;
@@ -4727,7 +4727,10 @@
     const allSelected = visibleIds.length > 0 && visibleIds.every((id) => sessSelectedIds.has(id));
     sessSelectedIds.clear();
     if (!allSelected) {
-      for (const id of visibleIds) sessSelectedIds.add(id);
+      for (const id of visibleIds) {
+        S.useHistoryRow(id);
+        sessSelectedIds.add(id);
+      }
     }
     const cards = document.querySelectorAll('#sessions-full-list .session-card[data-session-id]');
     for (const card of cards) {
@@ -4942,82 +4945,6 @@
     return Boolean(defaultCollapsed);
   }
 
-  function isProtectedFromUngroupedClosedFold(r, openSortIds = null) {
-    if (!r || !r.id || r.isLinkedDraft || r.id === '__new__') return true;
-    if (S.isRowPinned(r) || S.isSessionOpenTab(r)) return true;
-    if (openSortIds && openSortIds.has(r.id)) return true;
-    if (r.status === 'working' || r.status === 'waiting' || r.dot === 'running') return true;
-    if (S.isSessionActivelyRunning?.(r.id)) return true;
-    if (typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)) return true;
-    if (Boolean(r.cutOff && !r.archived)) return true;
-    const td = S.threadsCache?.[r.id];
-    const { runningCount } = getSessionBackgroundTasks(r, td);
-    if (
-      runningCount > 0 ||
-      (r.bgTask?.state === 'running' &&
-        !isExpiredOneShotBgTimer(r.bgTask) &&
-        (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0))
-    ) {
-      return true;
-    }
-    if (r.unread || S.sessionHasComposerDraft?.(r.id)) return true;
-    return false;
-  }
-
-  function partitionUngroupedClosedRows(org, openSortIds = null, allSectionItems = null) {
-    const rows = Array.isArray(org?.rows) ? org.rows : [];
-    const metaById = org?.metaById || null;
-    const childrenByParentId = new Map();
-    for (const item of Array.isArray(allSectionItems) ? allSectionItems : []) {
-      if (!item || !item.id) continue;
-      const pid = S.getEffectiveParentId?.(item) || item.parentId || '';
-      if (!pid) continue;
-      if (!childrenByParentId.has(pid)) childrenByParentId.set(pid, []);
-      childrenByParentId.get(pid).push(item);
-    }
-    const families = [];
-    for (const r of rows) {
-      const isSub = Boolean(metaById?.get?.(r.id)?.isSubRow);
-      if (!isSub || families.length === 0) {
-        families.push([r]);
-      } else {
-        families[families.length - 1].push(r);
-      }
-    }
-    const primaryRows = [];
-    const closedRows = [];
-    for (const fam of families) {
-      const hasProtectedMember = fam.some((m) => {
-        if (isProtectedFromUngroupedClosedFold(m, openSortIds)) return true;
-        const kids = childrenByParentId.get(m.id);
-        return Boolean(kids && kids.some((c) => isProtectedFromUngroupedClosedFold(c, openSortIds)));
-      });
-      if (hasProtectedMember) {
-        primaryRows.push(...fam);
-      } else {
-        closedRows.push(...fam);
-      }
-    }
-    return { primaryRows, closedRows };
-  }
-
-  function renderUngroupedClosedFoldHtml(closedRows, metaById = null) {
-    if (!Array.isArray(closedRows) || closedRows.length === 0) return '';
-    const isClosedCollapsed = isSessionGroupCollapsed('ungrouped:closed', true);
-    const cardsHtml = closedRows.map((r) => renderSessionCardHtml(r, metaById?.get(r.id) || null)).join('');
-    return `
-      <div class="sess-closed-fold${isClosedCollapsed ? ' collapsed' : ''}" data-ungrouped-closed-fold="1">
-        <button type="button" class="sess-closed-fold-toggle" data-ungrouped-closed-toggle="1" aria-expanded="${!isClosedCollapsed}">
-          <svg class="sess-closed-fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
-          <span class="sess-closed-fold-label tabular">Closed (${closedRows.length})</span>
-        </button>
-        <div class="sess-closed-fold-body">
-          ${cardsHtml}
-        </div>
-      </div>
-    `;
-  }
-
   function renderSessionGroupSectionHtml({
     id,
     name,
@@ -5030,23 +4957,14 @@
     archivableIds = [],
     forceExpandSubs = false,
     linkedDraftRow = null,
-    includeOrphanLinkedDraft = false,
-    foldClosedIdle = false,
-    openSortIds = null
+    includeOrphanLinkedDraft = false
   }) {
     const org = typeof S.organizeSectionRowsOneLevel === 'function'
       ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs, linkedDraftRow, includeOrphanLinkedDraft })
       : { rows: items, metaById: null };
     let bodyHtml = '';
     if (org.rows.length) {
-      if (foldClosedIdle && !isCustomGroup) {
-        const { primaryRows, closedRows } = partitionUngroupedClosedRows(org, openSortIds, items);
-        bodyHtml =
-          primaryRows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('') +
-          renderUngroupedClosedFoldHtml(closedRows, org.metaById);
-      } else {
-        bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('');
-      }
+      bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('');
     } else {
       bodyHtml = `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
     }
@@ -5546,18 +5464,10 @@
       return;
     }
 
-    const shouldFoldUngroupedClosed = Boolean(
-      !q &&
-      S.prefs.sessStatus === 'all' &&
-      !S.prefs.sessActiveOnly &&
-      !S.prefs.sessDraftsOnly &&
-      !smartFoldActive
-    );
-
     // Render collapsible Group sections at top when not searching and not in Archived-only mode
     if (!q && S.prefs.sessStatus !== 'archived') {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
-      let sectionsHtml = unpairedBannerHtml;
+      let sectionsHtml = '';
       const linkedDraftGroupKey = linkedDraftRow
         ? linkedDraftRow.group && groupIds.has(linkedDraftRow.group)
           ? linkedDraftRow.group
@@ -5614,12 +5524,12 @@
           id: key, name, items, color:'brass', isCollapsed:collapsed,
           archivableIds:S.filterArchivableUngroupedRows(items),
           forceExpandSubs:sessFilterActive || smartFoldActive, linkedDraftRow:linked,
-          includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan), openSortIds
+          includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan)
         });
         if (key === 'recent:pinned') sectionsHtml = html + sectionsHtml;
         else sectionsHtml += html;
       }
-      container.innerHTML = sectionsHtml;
+      container.innerHTML = unpairedBannerHtml + sectionsHtml;
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();
       return;
@@ -5635,15 +5545,7 @@
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
         })
       : { rows: filtered, metaById: null };
-    const flatBodyHtml = shouldFoldUngroupedClosed
-      ? (() => {
-          const { primaryRows, closedRows } = partitionUngroupedClosedRows(orgFlat, openSortIds, filtered);
-          return (
-            primaryRows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('') +
-            renderUngroupedClosedFoldHtml(closedRows, orgFlat.metaById)
-          );
-        })()
-      : orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('');
+    const flatBodyHtml = orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('');
     container.innerHTML =
       unpairedBannerHtml +
       flatBodyHtml +
@@ -7270,21 +7172,9 @@
   }
 
   async function handleSessionsBulkClick(e, targetEl = null) {
-    const el = targetEl || e.target.closest('[data-ungrouped-closed-toggle], [data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
+    const el = targetEl || e.target.closest('[data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
     if (!el) return false;
     e.stopPropagation();
-
-    if (el.hasAttribute('data-ungrouped-closed-toggle')) {
-      S.haptic?.(8);
-      if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
-        S.prefs.collapsedSessionGroups = {};
-      }
-      const wasCollapsed = isSessionGroupCollapsed('ungrouped:closed', true);
-      S.prefs.collapsedSessionGroups['ungrouped:closed'] = !wasCollapsed;
-      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-      renderSessionsView();
-      return true;
-    }
 
     if (el.hasAttribute('data-toggle-sess-select')) {
       S.haptic?.(8);
@@ -7347,7 +7237,8 @@
     }
     if (bulkAct === 'archive') {
       const archiveVal = el.dataset.bulkArchiveVal !== 'false';
-      const targetRows = selectedRows.filter((r) => Boolean(r.archived) !== archiveVal);
+      const targetRows = selectedRows.filter((r) => Boolean(r.archived) !== archiveVal ||
+        (!archiveVal && S.prefs.sessStatus === 'archived'));
       const ids = targetRows.map((r) => r.id);
       if (!ids.length) return true;
       if (archiveVal) {
@@ -7373,6 +7264,8 @@
         for (const r of targetRows) {
           const unarcTs = Math.max(Number(r.pinUpdatedAt || 0), unarcBase);
           r.archived = false;
+          r.restoredAt = unarcBase;
+          S.noteRowOverride(r.id, { restoredAt:unarcBase });
           r.pinned = false;
           r.pinnedAt = 0;
           r.pinUpdatedAt = unarcTs;

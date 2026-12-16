@@ -16574,6 +16574,26 @@
       .map(id => S.cleanTargetThreadId(id || '')).find(Boolean) || '';
   }
 
+  function restoreHistoryAfterSend(tid, receipt) {
+    if ([receipt, receipt?.result].some(r => r?.skipped || r?.queued || r?.accepted === false || r?.duplicate)) return;
+    if (receipt?.historyRestoreFailed) {
+      S.showToast('Message sent. Use Move to recent to bring the session back.');
+      return;
+    }
+    const resumed = S.appState?.rows?.find(r => r.id === tid);
+    if (!resumed || !(resumed.archived || S.prefs.historyTabs?.includes(tid))) return;
+    resumed.archived = false;
+    resumed.lastWorkedAt = Date.now();
+    S.noteRowOverride(tid, { archived:false, lastWorkedAt:resumed.lastWorkedAt });
+    S.prefs.historyTabs = (S.prefs.historyTabs || []).filter(id => id !== tid);
+    if (S.prefs.sidebarFilter === 'archived') S.prefs.sidebarFilter = 'all';
+    if (S.prefs.sessStatus === 'archived') S.prefs.sessStatus = 'all';
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    S.persistCache();
+    S.renderIdeSidebar();
+    S.renderSessionsView?.();
+  }
+
   function settleDelivery(tid, cmdId, receipt) {
     const thread = S.threadsCache[tid];
     const saved = thread?.cloudSend;
@@ -16601,17 +16621,7 @@
     if (!failed && (logged || (!isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
         (receipt?.ok === true || receipt?.started === true)))) {
       clearDelivery(tid, cmdId);
-      const resumed = S.appState?.rows?.find(r => r.id === tid);
-      if (resumed && (resumed.archived || S.prefs.historyTabs?.includes(tid))) {
-        resumed.archived = false;
-        resumed.lastWorkedAt = Date.now();
-        S.noteRowOverride(tid, { archived:false, lastWorkedAt:resumed.lastWorkedAt });
-        S.prefs.historyTabs = (S.prefs.historyTabs || []).filter(id => id !== tid);
-        if (S.prefs.sidebarFilter === 'archived') S.prefs.sidebarFilter = 'all';
-        if (S.prefs.sessStatus === 'archived') S.prefs.sessStatus = 'all';
-        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-        S.renderIdeSidebar();
-      }
+      restoreHistoryAfterSend(tid, receipt);
       renderChatView();
       return true;
     }
@@ -17444,8 +17454,9 @@
           !isReplyOrchLaunch &&
           /neon/i.test(modelCfg.displayLabel || '')
       );
+      const fromHistory = activeRow?.archived || S.prefs.historyTabs?.includes(targetId);
       S.noteRowOverride(targetId, {
-        lastWorkedAt: workedNowMs,
+        ...(!fromHistory ? { lastWorkedAt: workedNowMs } : {}),
         model: modelCfg.displayLabel,
         effort: modelCfg.effort,
         ...(/*parity:neon_default_model_guard*/ provider === 'antigravity'
@@ -17457,8 +17468,10 @@
       if (activeRow) {
         if (sessionLevelPq) activeRow.pendingQuestion = null;
         delete activeRow.promptSuggestion;
-        activeRow.at = workedNowMs;
-        activeRow.lastWorkedAt = workedNowMs;
+        if (!fromHistory) {
+          activeRow.at = workedNowMs;
+          activeRow.lastWorkedAt = workedNowMs;
+        }
         // The PC's word stays for the card until its list names the model this message runs on (models.js rowRanModel).
         if (!activeRow.hostModel) activeRow.hostModel = activeRow.model;
         activeRow.model = modelCfg.displayLabel;
@@ -17667,6 +17680,7 @@
       watchCloudDraft(deliveryId, cmdId, createdAt);
     } else {
       clearDelivery(deliveryId, cmdId);
+      if (!isNew && res.ok && !res.queued && res.accepted !== false) restoreHistoryAfterSend(targetId, res.out || res);
       if (!isNew && activeRow && !S.stoppedSessionsById.has(targetId)) {
         activeRow.status = 'working';
         activeRow.statusLabel = 'Running';
@@ -18618,8 +18632,10 @@
         activeRow.status = 'working';
         activeRow.statusLabel = 'Running';
         activeRow.dot = 'running';
-        activeRow.at = workedNowMs;
-        activeRow.lastWorkedAt = workedNowMs;
+        if (!fromHistory) {
+          activeRow.at = workedNowMs;
+          activeRow.lastWorkedAt = workedNowMs;
+        }
       }
       if (threadObj) delete threadObj.promptSuggestion;
 

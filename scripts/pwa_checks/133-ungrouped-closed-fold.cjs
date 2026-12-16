@@ -1,12 +1,8 @@
 'use strict';
 
-// Adversarial #133: Collapsible "Closed (N)" fold at bottom of Ungrouped keeps open/active/pinned/unread/drafted/
-// open-family sessions front-and-center even with Smart Fold OFF, persists expand/collapse locally without remote
-// groupToggle, and is bypassed cleanly by search, status filters, Active · N, and Smart Fold (owner 2026-12-13).
+// Adversarial #133: folded date sections keep families together, independent of tab state.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
-    const fs = require('fs');
-    const path = require('path');
     const prevState = srv.mockStatePayload;
     const prevThreadHandler = srv.mockThreadHandler;
     const now = Date.now();
@@ -25,7 +21,7 @@ module.exports = {
       limitTokens: 1000000,
       open: false,
       updatedAt: Math.floor(now / 1000) - 60 * n,
-      lastWorkedAt: now - 60000 * n,
+      lastWorkedAt: now - ([11,12,13,14].includes(n) ? 4 * 86400000 : 0) - 60000 * n,
       deviceId: 'pc133-theo',
       deviceName: 'Theo',
       ...extra
@@ -42,7 +38,7 @@ module.exports = {
     //  8: closed parent + 9: open strip tab child -> whole family stays above fold!
     // 10: drafted (closed)
     // 11, 12: closed idle standalone
-    // 13: closed idle parent + 14: closed idle child -> whole family folds into Closed (4)!
+    // 13: closed idle parent + 14: closed idle child -> whole family folds into Previous 7 days.
     // 15: custom group row
     const rows = [
       mkRow(1, { title: 'Open strip tab session' }),
@@ -136,93 +132,30 @@ module.exports = {
         return true;
       })()`);
 
-      const inspectFold = () =>
-        evalJs(`(() => {
-          const fold = document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]');
-          const toggle = fold?.querySelector('[data-ungrouped-closed-toggle]');
-          const bodyCards = fold ? [...fold.querySelectorAll('.sess-closed-fold-body .session-card')] : [];
-          const ugBody = document.querySelector('#sessions-full-list [data-session-group="ungrouped"] .session-group-body');
-          const primaryIds = ugBody
-            ? [...ugBody.children].filter((el) => el.classList.contains('session-card')).map((c) => Number(c.dataset.sessionId.slice(-2)))
-            : [];
-          const foldedIds = bodyCards.map((c) => Number(c.dataset.sessionId.slice(-2)));
-          const visibleH = (n) => Math.round(document.querySelector('#sessions-full-list .session-card[data-session-id="13300000-0000-4000-8000-0000000000' + String(n).padStart(2, '0') + '"]')?.getBoundingClientRect().height || 0);
-          return {
-            exists: Boolean(fold),
-            collapsed: Boolean(fold?.classList.contains('collapsed')),
-            expandedAttr: toggle?.getAttribute('aria-expanded') || '',
-            label: toggle?.textContent?.replace(/\\s+/g, ' ').trim() || '',
-            primaryIds,
-            foldedIds,
-            h1: visibleH(1),
-            h8: visibleH(8),
-            h10: visibleH(10),
-            h11: visibleH(11),
-            h13: visibleH(13),
-            h14: visibleH(14),
-            scrollW: document.documentElement.scrollWidth
-          };
-        })()`);
-
-      // 1. Collapsed by default with protected rows above and closed idle + closed family inside Closed (4).
-      const boot = await inspectFold();
-      assert.strictEqual(boot.exists, true, `#133 Closed fold exists: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.collapsed, true, `#133 Closed fold defaults to collapsed: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.expandedAttr, 'false', `#133 aria-expanded=false at boot: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.label, 'Closed (4)', `#133 label counts closed idle + closed family (11,12,13,14): ${JSON.stringify(boot)}`);
-      assert.deepStrictEqual(boot.foldedIds, [11, 12, 13, 14], `#133 closed idle rows and closed family inside fold: ${JSON.stringify(boot)}`);
-      for (const keepId of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16]) {
-        assert.ok(boot.primaryIds.includes(keepId), `#133 protected row ${keepId} (incl. closed parent 16 of collapsed unread child 17) stays above Closed fold: ${JSON.stringify(boot.primaryIds)}`);
-      }
-      assert.ok(boot.h1 > 0 && boot.h8 > 0 && boot.h10 > 0, `#133 open/open-family/drafted rows are visible: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.h11, 0, `#133 closed idle row 11 is tucked away (height=0): ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.h13, 0, `#133 closed idle family root 13 is tucked away: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.h14, 0, `#133 closed idle family child 14 is tucked away: ${JSON.stringify(boot)}`);
-      assert.strictEqual(boot.scrollW, 390, `#133 0px horizontal overflow: ${boot.scrollW}`);
-
-      if (process.env.THEO_PWA_SHOT_DIR) {
-        fs.mkdirSync(process.env.THEO_PWA_SHOT_DIR, { recursive: true });
-        await evalJs(`(() => {
-          document.documentElement.setAttribute('data-theme', 'light');
-          const el = document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]');
-          if (el) el.scrollIntoView({ block: 'center' });
-          return true;
-        })()`);
-        await sleep(120);
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-        fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'ungrouped-closed-fold.png'), Buffer.from(shot.data, 'base64'));
-      }
-
-      // 2. Tap to expand reveals cards in 12..378px, zero groupToggle remote command, persists across reload.
-      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
-      await sleep(100);
-      const expanded = await inspectFold();
-      assert.strictEqual(expanded.collapsed, false, `#133 tapping Closed (4) expands it: ${JSON.stringify(expanded)}`);
-      assert.strictEqual(expanded.expandedAttr, 'true', `#133 aria-expanded=true after tap: ${JSON.stringify(expanded)}`);
-      assert.ok(expanded.h11 > 0 && expanded.h13 > 0 && expanded.h14 > 0, `#133 closed rows visible when expanded: ${JSON.stringify(expanded)}`);
-      const boundsOk = await evalJs(`(() => {
-        const bad = [];
-        for (const el of document.querySelectorAll('#sessions-full-list [data-ungrouped-closed-fold] .session-card, #sessions-full-list [data-ungrouped-closed-toggle]')) {
-          const r = el.getBoundingClientRect();
-          if (r.left < 12 || r.right > 378) bad.push({ cls: el.className, left: r.left, right: r.right });
-        }
-        return bad;
+      const inspectFold = () => evalJs(`(() => {
+        const fold = document.querySelector('#sessions-full-list [data-session-group="recent:week"]');
+        return {
+          label: fold?.querySelector('.group-title')?.textContent,
+          expanded: fold?.querySelector('.session-group-toggle')?.getAttribute('aria-expanded'),
+          ids: [...fold.querySelectorAll('.session-card')].map(el => Number(el.dataset.sessionId.slice(-2))),
+          visible: fold.querySelector('.session-card').getBoundingClientRect().height > 0,
+          editable: !!fold.querySelector('[data-group-act="rename"], [data-group-act="delete"]')
+        };
       })()`);
-      assert.deepStrictEqual(boundsOk, [], `#133 toggle and folded cards fit inside 12..378px: ${JSON.stringify(boundsOk)}`);
-      const sentToggle = await evalJs(`(window.__theoSentCmds133 || []).filter((c) => c && c.action === 'groupToggle').length`);
-      assert.strictEqual(sentToggle, 0, `#133 expanding Closed (N) must not emit groupToggle remote command`);
-
-      // Reload persists expanded state, then collapse back.
-      await evalJs(`(() => { sessionStorage.setItem('__theo_test_keep_drafts', '1'); return true; })()`);
+      const toggle = async () => {
+        await evalJs(`document.querySelector('#sessions-full-list [data-session-group="recent:week"] .session-group-toggle').click()`);
+        await sleep(100);
+      };
+      const folded = {label:'Previous 7 days',expanded:'false',ids:[11,12,13,14],visible:false,editable:false};
+      assert.deepEqual(await inspectFold(),folded);
+      await toggle();
+      assert.deepEqual(await inspectFold(),{...folded,expanded:'true',visible:true});
+      assert.equal(await evalJs(`window.__theoSentCmds133.some(c => c.action === 'groupToggle')`),false);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
-      await sleep(300);
-      await evalJs(`(() => { sessionStorage.removeItem('__theo_test_keep_drafts'); return true; })()`);
-      const afterReload = await inspectFold();
-      assert.strictEqual(afterReload.collapsed, false, `#133 expanded Closed (N) state persists across reload: ${JSON.stringify(afterReload)}`);
-      await evalJs(`(() => { document.querySelector('#sessions-full-list [data-ungrouped-closed-toggle]')?.click(); return true; })()`);
-      await sleep(80);
-      const recollapsed = await inspectFold();
-      assert.strictEqual(recollapsed.collapsed, true, `#133 tapping again collapses Closed (N): ${JSON.stringify(recollapsed)}`);
+      await sleep(500);
+      assert.equal((await inspectFold()).visible,true);
+      await toggle();
+      assert.deepEqual(await inspectFold(),folded);
 
       // 3. Search, status filter, Active · N, and Smart Fold bypass the fold.
       await evalJs(`(() => {
@@ -233,10 +166,10 @@ module.exports = {
       })()`);
       await sleep(120);
       const searchFold = await evalJs(`({
-        hasFold: Boolean(document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]')),
+        hasFold: Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]')),
         alphaH: Math.round(document.querySelector(${JSON.stringify(cardSel(11))})?.getBoundingClientRect().height || 0)
       })`);
-      assert.deepStrictEqual(searchFold, { hasFold: false, alphaH: searchFold.alphaH }, '#133 search bypasses Closed fold');
+      assert.deepStrictEqual(searchFold, { hasFold: false, alphaH: searchFold.alphaH }, '#133 search bypasses date fold');
       assert.ok(searchFold.alphaH > 0, `#133 search match 11 is visible directly: ${JSON.stringify(searchFold)}`);
       await evalJs(`(() => { document.getElementById('sess-search-clear')?.click(); return true; })()`);
       await sleep(100);
@@ -244,20 +177,20 @@ module.exports = {
       // Active · N bypasses fold.
       await evalJs(`(() => { document.getElementById('btn-sess-active-toggle')?.click(); return true; })()`);
       await sleep(80);
-      const activeHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]'))`);
-      assert.strictEqual(activeHasFold, false, '#133 Active filter bypasses Closed fold');
+      const activeHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]'))`);
+      assert.strictEqual(activeHasFold, false, '#133 Active filter bypasses date fold');
       await evalJs(`(() => { document.getElementById('btn-sess-active-toggle')?.click(); return true; })()`);
       await sleep(80);
 
-      // Smart Fold ON bypasses Closed fold.
+      // Smart Fold ON bypasses date fold.
       await evalJs(`(() => { document.getElementById('btn-sess-smart-fold')?.click(); return true; })()`);
       await sleep(100);
-      const smartFoldHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]'))`);
-      assert.strictEqual(smartFoldHasFold, false, '#133 Smart Fold ON bypasses Closed fold');
+      const smartFoldHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]'))`);
+      assert.strictEqual(smartFoldHasFold, false, '#133 Smart Fold ON bypasses date fold');
       await evalJs(`(() => { document.getElementById('btn-sess-smart-fold')?.click(); return true; })()`);
       await sleep(100);
 
-      // 4. Flat mode (groups: []) also renders Closed (N) fold at the bottom.
+      // 4. Flat mode (groups: []) also renders date fold at the bottom.
       srv.mockStatePayload = { ...snap, generatedAt: now + 2000, groups: [], rows: rows.filter((r) => !r.group) };
       await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
       const flatDeadline = Date.now() + 5000;
@@ -267,22 +200,8 @@ module.exports = {
         await sleep(100);
       }
       await sleep(100);
-      const flatFold = await evalJs(`(() => {
-        const fold = document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]');
-        const toggle = fold?.querySelector('[data-ungrouped-closed-toggle]');
-        return {
-          exists: Boolean(fold),
-          collapsed: Boolean(fold?.classList.contains('collapsed')),
-          label: toggle?.textContent?.replace(/\\s+/g, ' ').trim() || '',
-          scrollW: document.documentElement.scrollWidth
-        };
-      })()`);
-      assert.deepStrictEqual(
-        flatFold,
-        { exists: true, collapsed: true, label: 'Closed (4)', scrollW: 390 },
-        `#133 flat mode with zero groups also folds Closed (4): ${JSON.stringify(flatFold)}`
-      );
-
+      assert.deepEqual(await inspectFold(),folded);
+      assert.equal(await evalJs('document.documentElement.scrollWidth'),390);
       // 5. Boundary: when all Ungrouped rows are protected (closedRows.length === 0), fold is omitted.
       srv.mockStatePayload = {
         ...snap,
@@ -306,10 +225,10 @@ module.exports = {
       await sleep(80);
       assert.strictEqual(await evalJs(`document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="13300000"]').length`),
         4, '#133 all four protected rows must be visible');
-      const zeroClosedHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-ungrouped-closed-fold]'))`);
-      assert.strictEqual(zeroClosedHasFold, false, '#133 omits Closed fold when zero closed idle rows exist');
+      const zeroClosedHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]'))`);
+      assert.strictEqual(zeroClosedHasFold, false, '#133 omits date fold when zero closed idle rows exist');
 
-      console.log('[PASS] Adversarial #133: Ungrouped Closed (N) fold starts collapsed behind one tap while open/active/pinned/unread/drafted/open-family/collapsed-active-child sessions stay visible, omits when 0 closed rows exist, persists locally without groupToggle, bypasses on search/filters/Smart Fold, and works in flat mode');
+      console.log('[PASS] Adversarial #133: date sections, family placement, local folds and filter bypass');
     } finally {
       srv.mockStatePayload = prevState;
       srv.mockThreadHandler = prevThreadHandler;

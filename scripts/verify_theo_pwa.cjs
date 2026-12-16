@@ -11591,7 +11591,7 @@ async function main() {
         assert.strictEqual(p32.cards[0].role, 'A deliberately long account label', 'First card must carry the long label');
 
         // (d) Filter chips all sit inside the sidebar (nothing clipped)
-        assert.ok(p32.chips.length >= 6, `Expected 6 filter chips (got ${p32.chips.length})`);
+        assert.ok(p32.chips.length === 5, `Expected 5 filter chips plus separate History control (got ${p32.chips.length})`);
         for (const chip of p32.chips) {
           assert.ok(chip.left >= 0 && chip.right <= p32.stripRight, `Filter chip "${chip.text}" must be fully visible (${chip.left}..${chip.right} of ${p32.stripRight})`);
         }
@@ -11968,7 +11968,7 @@ async function main() {
 
           const chips = [...document.querySelectorAll('#ide-sidebar-filters .ide-fchip')].filter((c) => getComputedStyle(c).display !== 'none');
           const chipTops = chips.map((c) => Math.round(c.getBoundingClientRect().top));
-          const oneRowFilters = chipTops.length === 6 && Math.max(...chipTops) - Math.min(...chipTops) <= 2;
+          const oneRowFilters = chipTops.length === 5 && Math.max(...chipTops) - Math.min(...chipTops) <= 2;
           const hideDeskBtn = document.querySelector('.ide-side-sessions > .ide-side-summary #ide-hide-desktop-chip');
           const hideDeskInHeader = Boolean(hideDeskBtn && !hideDeskBtn.hidden && getComputedStyle(hideDeskBtn).display !== 'none');
           const hideDeskIdleBg = hideDeskBtn ? getComputedStyle(hideDeskBtn).backgroundColor : '';
@@ -12023,7 +12023,7 @@ async function main() {
 
         assert.strictEqual(r33.idleCollapsedInit, true, 'Sidebar account rows must default to collapsed on fresh prefs');
         assert.strictEqual(r33.idleAfter1Click, false, 'One click on a collapsed account row must open its card in place');
-        assert.strictEqual(r33.oneRowFilters, true, 'All 6 filter chips must stay on a single row');
+        assert.strictEqual(r33.oneRowFilters, true, 'All 5 filter chips must stay on a single row');
         assert.strictEqual(r33.hideDeskInHeader, true, '#ide-hide-desktop-chip must be visible inside SESSIONS header');
         assert.strictEqual(r33.hideDeskHasActive, true, 'Clicking #ide-hide-desktop-chip must set .active class');
         assert.notStrictEqual(r33.hideDeskActiveBg, r33.hideDeskIdleBg, 'Active #ide-hide-desktop-chip must render distinct active background');
@@ -12490,7 +12490,7 @@ async function main() {
         assert.strictEqual(r34.badgeInsideFooter, true, '#rail-push-badge must stay strictly inside #ide-sidebar-footer');
         assert.strictEqual(r34.railDotDisplay, 'none', '#rail-push-dot must hide when #rail-push-badge is shown');
         const tops34 = r34.chipRects.map((c) => c.top);
-        assert.ok(tops34.length === 6 && Math.max(...tops34) - Math.min(...tops34) <= 2, `Filter chips with live counts must remain on 1 row: ${JSON.stringify(r34.chipRects)}`);
+        assert.ok(tops34.length === 5 && Math.max(...tops34) - Math.min(...tops34) <= 2, `Filter chips with live counts must remain on 1 row: ${JSON.stringify(r34.chipRects)}`);
         assert.strictEqual(r34.stripScrollX, false, 'Filter strip with live counts must not overflow horizontally');
         assert.strictEqual(r34.runningChipCnt, '1', 'Running chip must display live online count');
         assert.strictEqual(r34.inputChipCnt, '', 'Input chip carries no count: the Needs you row is the one place that counts waiting requests');
@@ -17039,7 +17039,7 @@ async function main() {
             hdrH
           };
         })()`);
-        assert.deepStrictEqual(init40.grps, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(init40.grps, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped']);
         assert.strictEqual(init40.aUp, false);
         assert.strictEqual(init40.aDown, true);
         assert.strictEqual(init40.cUp, true);
@@ -17061,7 +17061,7 @@ async function main() {
           prefOrder: JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').groupOrder,
           cmd: window.__theoLastQuarantinedCmd
         }))()`);
-        assert.deepStrictEqual(afterBtn40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(afterBtn40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped']);
         assert.deepStrictEqual(afterBtn40.prefOrder, ['grp-40-b', 'grp-40-a', 'grp-40-c']);
         assert.strictEqual(afterBtn40.cmd.group, 'grp-40-a');
         assert.strictEqual(afterBtn40.cmd.direction, 'down');
@@ -17084,7 +17084,7 @@ async function main() {
         assert.strictEqual(ctx40.hasUp, true);
         assert.strictEqual(ctx40.hasDown, true);
         const afterCtx40 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)`);
-        assert.deepStrictEqual(afterCtx40, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(afterCtx40, ['grp-40-a', 'grp-40-b', 'grp-40-c', 'ungrouped']);
 
         // 4. Keyboard Alt+ArrowDown on Alpha keeps focus on moved group button
         const kbdRes40 = await evalJs(`(async () => {
@@ -17097,7 +17097,7 @@ async function main() {
             focusedId: document.activeElement?.dataset?.groupId || ''
           };
         })()`);
-        assert.deepStrictEqual(kbdRes40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(kbdRes40.grps, ['grp-40-b', 'grp-40-a', 'grp-40-c', 'ungrouped']);
         assert.strictEqual(kbdRes40.focusedId, 'grp-40-a', 'Alt+ArrowDown must keep focus on moved group header button');
 
         // 5. HTML5 Drag-and-Drop Gamma before Beta -> Gamma, Beta, Alpha
@@ -17117,7 +17117,7 @@ async function main() {
             cmd: window.__theoLastQuarantinedCmd
           };
         })()`);
-        assert.deepStrictEqual(dnd40.grps, ['grp-40-c', 'grp-40-b', 'grp-40-a', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(dnd40.grps, ['grp-40-c', 'grp-40-b', 'grp-40-a', 'ungrouped']);
         assert.strictEqual(dnd40.cmd?.targetGroup, 'grp-40-b');
         assert.strictEqual(dnd40.cmd?.position, 'before');
 
@@ -17139,7 +17139,7 @@ async function main() {
         assert.deepStrictEqual(filteredRes40.visBefore, ['grp-40-c', 'grp-40-a']);
         assert.deepStrictEqual(filteredRes40.visAfter, ['grp-40-a', 'grp-40-c']);
         assert.deepStrictEqual(filteredRes40.visCmd?.visibleGroupIds, ['grp-40-c', 'grp-40-a']);
-        assert.deepStrictEqual(filteredRes40.allAfter, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(filteredRes40.allAfter, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped']);
 
         // 7. LWW snapshot sync: stale timestamp ignored, newer timestamp adopted
         for (const s of wsSockets40) {
@@ -17158,7 +17158,7 @@ async function main() {
         }
         await new Promise((r) => setTimeout(r, 80));
         const afterStale40 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-group[data-ide-group]')).map(el => el.dataset.ideGroup)`);
-        assert.deepStrictEqual(afterStale40, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped', 'archived'], 'Stale remote groupOrderUpdatedAt must not clobber local move');
+        assert.deepStrictEqual(afterStale40, ['grp-40-a', 'grp-40-c', 'grp-40-b', 'ungrouped'], 'Stale remote groupOrderUpdatedAt must not clobber local move');
 
         const newerTs40 = Date.now() + 120000;
         for (const s of wsSockets40) {
@@ -17261,9 +17261,9 @@ async function main() {
           const nextP = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           return { grps, prefOrder: nextP.groupOrder, hadZeroStart: (curP.groupOrder || []).length === 0 };
         })()`);
-        assert.strictEqual(createRes40.grps.length, 6, 'Must render 4 custom groups + ungrouped + archived');
+        assert.strictEqual(createRes40.grps.length, 5, 'Must render 4 custom groups + Today');
         assert.deepStrictEqual(createRes40.grps.slice(0, 3), ['grp-40-a', 'grp-40-b', 'grp-40-c'], 'New group must NOT teleport to top when prefs.groupOrder started empty');
-        assert.deepStrictEqual(createRes40.grps.slice(4), ['ungrouped', 'archived']);
+        assert.deepStrictEqual(createRes40.grps.slice(4), ['ungrouped']);
         assert.strictEqual(createRes40.prefOrder.length, 4);
         assert.strictEqual(createRes40.prefOrder[3], createRes40.grps[3]);
 
@@ -17337,7 +17337,7 @@ async function main() {
           };
         })()`);
         assert.deepStrictEqual(cloudRes40.prefOrder, ['grp-40-c', 'grp-40-a', 'grp-40-b']);
-        assert.deepStrictEqual(cloudRes40.domOrder, ['grp-40-c', 'grp-40-a', 'grp-40-b', 'ungrouped', 'archived']);
+        assert.deepStrictEqual(cloudRes40.domOrder, ['grp-40-c', 'grp-40-a', 'grp-40-b', 'ungrouped']);
 
         console.log('[PASS] Adversarial #41: Group reordering (desktop buttons, context menu, Alt+Arrows, HTML5 DnD, filtered visibleGroupIds, LWW sync, groupCreate bottom placement, get_theo LWW, mobile 390px dark/light) verified');
       } finally {
@@ -17701,7 +17701,7 @@ async function main() {
           const mixCnt = (document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-mix"] .ide-group-pill')?.textContent || '').trim();
           return {
             quietGrpExists: hasGrp('grp-sf-quiet'),
-            quietShown: hasRow('sf-quiet-1') || hasRow('sf-quiet-unread'),
+            quietShown: !hasRow('sf-quiet-1') && hasRow('sf-quiet-unread'),
             runOpen: isExp('grp-sf-run'),
             runShown: hasRow('sf-run-1'),
             mixOpen: isExp('grp-sf-mix'),
@@ -17716,14 +17716,14 @@ async function main() {
             arcExists: hasGrp('archived')
           };
         })()`);
-        assert.strictEqual(onCheck42.quietGrpExists, false, 'Smart Fold ON must hide 0-open-tab group Quiet');
-        assert.strictEqual(onCheck42.quietShown, false, 'Smart Fold ON must hide all closed chats (including unread closed)');
+        assert.strictEqual(onCheck42.quietGrpExists, true, 'Smart Fold keeps groups with unread work');
+        assert.strictEqual(onCheck42.quietShown, true, 'Only unread work remains in Quiet');
         assert.strictEqual(onCheck42.runOpen, true, 'Smart Fold ON must expand running open-tab group');
         assert.strictEqual(onCheck42.runShown, true, 'Smart Fold ON must show open running row');
         assert.strictEqual(onCheck42.mixOpen, true, 'Smart Fold ON must expand mixed open-tab group');
         assert.strictEqual(onCheck42.mixOpenShown, true, 'Smart Fold ON must show open row inside mixed group');
-        assert.strictEqual(onCheck42.mixClosedShown, false, 'Smart Fold ON must hide closed row inside mixed group');
-        assert.strictEqual(onCheck42.mixCnt, '1', 'Smart Fold group count must reflect open-tab count');
+        assert.strictEqual(onCheck42.mixClosedShown, true, 'Keep waiting rows reachable without tabs');
+        assert.strictEqual(onCheck42.mixCnt, '2', 'Smart Fold counts visible sessions');
         assert.strictEqual(onCheck42.selOpen, true, 'Smart Fold ON must expand active selected-row group');
         assert.strictEqual(onCheck42.selShown, true, 'Smart Fold ON must show active open tab row');
         assert.strictEqual(onCheck42.ugOpen, true, 'Smart Fold ON must show Ungrouped when it has open tabs');
@@ -17778,8 +17778,8 @@ async function main() {
         // Clicking Close Tab explicitly removes sf-mix-open IMMEDIATELY even while hovered
         await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"] [data-close-editor-tab]')?.click()`);
         await waitCond42(
-          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"]') && !document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-mix"]')`),
-          'Explicit Close Tab hides closed row and empty group immediately even while hovered'
+          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"]') && !!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-closed"]')`),
+          'Close hides the quiet row and keeps the waiting row'
         );
         // Leave pointer so background-closed sf-run-1 clears cleanly
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
@@ -17789,7 +17789,7 @@ async function main() {
         );
 
         // 4b. Boundary exclusions: Archived filter and flat search bypass Smart Fold; inline group rename works
-        await evalJs(`document.querySelector('.ide-filter-strip [data-side-filter="archived"]')?.click()`);
+        await evalJs(`document.querySelector('#history-desktop [data-history-toggle]')?.click()`);
         await waitCond42(
           () => evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-arc-1"]'))`),
           'Archived filter bypasses Smart Fold'
@@ -17921,7 +17921,7 @@ async function main() {
         })()`);
         assert.strictEqual(mob42.btnVisible, true, 'Mobile #btn-sess-smart-fold must be visible');
         assert.strictEqual(mob42.pressedOn, true, 'Mobile #btn-sess-smart-fold must reflect Smart Fold ON');
-        assert.strictEqual(mob42.quietHiddenMob, true, 'Mobile Sessions Smart Fold must hide empty closed group');
+        assert.strictEqual(mob42.quietHiddenMob, false, 'Mobile Sessions keeps groups with unread work');
         assert.strictEqual(mob42.closedHiddenMob, true, 'Mobile Sessions Smart Fold must hide closed chats');
         assert.strictEqual(mob42.openShownMob, true, 'Mobile Sessions Smart Fold must show open-tab chats');
         assert.strictEqual(mob42.closeBtnShownMob, true, 'Mobile Sessions open cards must render Close Tab button');
@@ -17942,8 +17942,8 @@ async function main() {
           return true;
         })()`);
         await waitCond42(
-          () => evalJs(`Boolean(document.querySelector('#sessions-full-list .sess-empty-panel [data-toggle-smart-fold]'))`),
-          'Mobile empty state shows Turn Off Smart Fold button when 0 tabs remain'
+          () => evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-id="sf-mix-closed"]'))`),
+          'Mobile waiting session stays reachable with zero open tabs'
         );
         const noFabCheck42 = await evalJs(`(() => {
           const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -24576,7 +24576,7 @@ async function main() {
           await sleep(200);
           const btn = document.querySelector('#ide-sidebar-tree .ide-tree-group[data-ide-group="ungrouped"] [data-group-act="archive-closed"]');
           const shown = String(btn?.dataset.archiveIds || '').split(',').filter(Boolean);
-          const tipCount = Number((String(btn?.dataset.microTip || '').match(/Archive (\\d+)/) || [])[1] || 0);
+          const tipCount = Number((String(btn?.dataset.microTip || '').match(/Move (\\d+)/) || [])[1] || 0);
           window.__theoLastQuarantinedCmd = null;
           btn?.click();
           const cmd = window.__theoLastQuarantinedCmd || {};
@@ -30838,6 +30838,7 @@ async function main() {
 
         // 1. The pill keeps its place when the row turns to its hover look, and the age stays in the column of rows
         // without a pill.
+        await evalJs('window.__THEO_ALLOW_PROBE_MOCK_FETCH = true');
         const rest74 = await evalJs(`(() => {
           const pill = document.querySelector(${JSON.stringify(rowPill74)});
           const row = pill.closest('.ide-tree-row');
@@ -37523,7 +37524,7 @@ async function main() {
         assert.deepStrictEqual(fit90.past, [], `#91 nothing runs past the 240 px sidebar: ${JSON.stringify(fit90)}`);
         assert.deepStrictEqual(fit90.clipped, [], `#91 no provider tab, account row or filter chip is cut at 240 px: ${JSON.stringify(fit90)}`);
         assert.strictEqual(fit90.sideOverflowX, false, '#91 no horizontal scroll in the sidebar');
-        assert.ok(fit90.chipCount >= 6 && fit90.chipsInside, `#91 every filter chip is inside the sidebar (they wrap): ${JSON.stringify(fit90)}`);
+        assert.ok(fit90.chipCount === 5 && fit90.chipsInside, `#91 every filter chip is inside the sidebar (they wrap): ${JSON.stringify(fit90)}`);
         assert.deepStrictEqual(fit90.provNames.map((p) => p.text), ['Antigravity', 'Claude'], '#91 the provider names stay in the page for screen readers');
         assert.ok(fit90.provNames.every((p) => p.w <= 1), `#91 the provider names are hidden from view when narrow: ${JSON.stringify(fit90.provNames)}`);
         assert.strictEqual(fit90.useBtns.length, 2, `#91 both standby accounts open details: ${JSON.stringify(fit90)}`);

@@ -2590,6 +2590,15 @@
       }
     }
 
+    // Compact pushes omit all but a handful of archived rows. Retain metadata for
+    // open History tabs until an authoritative row replaces it or the tab closes.
+    if (Array.isArray(nextState.rows) && S.prefs.historyTabs?.length) {
+      const known = new Set(nextState.rows.map(r => r.id));
+      for (const r of S.appState?.rows || []) {
+        if (r.archived && S.prefs.historyTabs.includes(r.id) && S.prefs.openEditorTabs?.includes(r.id) &&
+            !known.has(r.id) && !(nextState.hideClaudeDesktop && S.isClaudeDesktopRow(r))) nextState.rows.push(r);
+      }
+    }
     S.applyStoppedSessionOverrides(nextState);
     S.applyAnsweredQuestionOverrides(nextState);
     S.applyPendingLocalOverrides(nextState);
@@ -9236,10 +9245,12 @@
     applyPcSetupOnDevice,
     async loadHistoryPage(query, provider, deviceId, cursor) {
       const hideClaudeDesktop = Boolean(S.isClaudeDesktopHidden());
-      if (connMode === 'local' && localBridgeBase) {
+      const historyBase = connMode === 'local' && localBridgeBase ||
+        (S.isHeadlessBrowser && window.__THEO_ALLOW_PROBE_MOCK_FETCH && S.prefs.customBridgeUrl);
+      if (historyBase) {
         const params = new URLSearchParams({ historyPage: '1', scope: 'fleet', q: query, provider, deviceId,
           cursor: cursor.local || '', hideClaudeDesktop: hideClaudeDesktop ? '1' : '0' });
-        const res = await authFetchLocal(localBridgeBase + '/api/search-sessions?' + params);
+        const res = await authFetchLocal(historyBase + '/api/search-sessions?' + params);
         if (!res.ok) throw Error('History unavailable');
         return [['local', await res.json()]];
       }

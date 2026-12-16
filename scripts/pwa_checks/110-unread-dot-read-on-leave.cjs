@@ -219,6 +219,7 @@ module.exports = {
 
       // 5. Mark as Unread on the session shown (3), then the owner leaves it: it stays unread.
       await press110(rowSel110(3), 'right');
+      await press110('#ide-context-menu:not([hidden]) [data-menu-page="organize"]');
       await press110('#ide-context-menu:not([hidden]) [data-sess-act="unread"]');
       await sleep(DWELL110);
       const markUnread110 = await look110();

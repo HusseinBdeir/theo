@@ -6212,7 +6212,7 @@
       const openChat = e.target.closest('[data-open-chat]');
       if (openChat?.dataset.openChat) return openChatSession(openChat.dataset.openChat);
 
-      const bulkTarget = e.target.closest('[data-ungrouped-closed-toggle], [data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
+      const bulkTarget = e.target.closest('[data-toggle-sess-select], [data-bulk-group-pick], [data-sess-bulk-act]');
       if (bulkTarget) {
         await S.handleSessionsBulkClick?.(e, bulkTarget);
         return;
@@ -6526,6 +6526,7 @@
               S.removeEditorTabIds([id], true);
             } else {
               targetRow.restoredAt = Date.now();
+              S.noteRowOverride(id, { restoredAt:targetRow.restoredAt });
               const unarcTs = Math.max(Number(targetRow.pinUpdatedAt || 0), Date.now());
               targetRow.pinned = false;
               targetRow.pinnedAt = 0;
