@@ -62,7 +62,12 @@ function Invoke-WebRequest {
     param([string]$Uri,[string]$OutFile)
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture.zip') -Destination $OutFile
 }
-function Invoke-RestMethod { throw 'No live pairing allowed' }
+function Invoke-RestMethod {
+    if (-not $env:TEST_REGISTERED) { throw 'No live pairing allowed' }
+    if ($env:TEST_RACE) { [IO.File]::WriteAllText($env:TEST_DEST, 'keep me') }
+    return @{ok=$true;bundle=('ab' * 32)}
+}
+if ($env:TEST_REGISTERED) { & "$PSScriptRoot\install.ps1" -Headless -PairExisting; exit $LASTEXITCODE }
 if ($env:TEST_CHECK) { & "$PSScriptRoot\install.ps1" -Check; exit $LASTEXITCODE }
 & "$PSScriptRoot\install.ps1" -Headless
 """, encoding="utf-8-sig")
@@ -92,6 +97,7 @@ if ($env:TEST_CHECK) { & "$PSScriptRoot\install.ps1" -Check; exit $LASTEXITCODE 
     })
     $probe.Start()
     [void]$form.ShowDialog()""")
+        real_gui = gui
         start = gui.index("function Invoke-StandaloneTheoBootstrap {")
         end = gui.index("if ($Check) {", start)
         gui = gui[:start] + r"""
@@ -151,6 +157,40 @@ function Invoke-StandaloneTheoBootstrap {
         assert "Modified Hub file" in run(1)
         (home / ".claude/theo-relay-keepalive.vbs").write_text("legacy launcher")
         assert "already registered" in run(1)
+        # A startup registration blocks a new install, but a user can pair
+        # separately. No existing Hub or startup file may change.
+        cred = home / ".theo/credentials.json"
+        existing = dict(TEST_REGISTERED="1", THEO_PAIR_CODE="555555", TEST_DEST=str(cred))
+        assert "without saved credentials" in run(1, **existing)
+        assert json.loads(cred.read_text()) == credentials
+        cred.unlink()
+        assert "SHA-256 mismatch" in run(1, pin="0" * 64, **existing)
+        assert not cred.exists()
+        run(1, TEST_RACE="1", **existing)
+        assert cred.read_text() == "keep me"
+        cred.unlink()
+        (home / "started.txt").unlink()
+        # Run the actual Pair this PC button and child with local transport fixtures.
+        hooks = wrapper.read_text(encoding="utf-8-sig").split("if ($env:TEST_REGISTERED)")[0]
+        hooks = hooks[hooks.index("function Get-CimInstance"):]
+        real_gui = real_gui.replace("if ($Check) {", hooks + "\nif ($Check) {")
+        real_gui = real_gui.replace("[Console]::WriteLine('Shown')", """
+        [Console]::WriteLine($btnInstall.Text)
+        [Console]::WriteLine('fits=' + ($txtPair.Visible -and $txtPair.UseSystemPasswordChar -and
+            $txtPair.Right -le $pairPanel.ClientSize.Width -and $lblPair.Right -lt $txtPair.Left -and
+            $lblStatus.Bottom -le $statusPanel.ClientSize.Height))""")
+        (root / "gui.ps1").write_text(real_gui.replace("__THEO_HUB_SHA256__", digest), encoding="utf-8-sig")
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                 "-STA", "-File", str(root / "gui.ps1"), "-Gui"],
+                                env=dict(env, **existing), cwd=root, capture_output=True, text=True, timeout=40)
+        assert "Pair this PC" in result.stdout and "fits=True" in result.stdout, result.stdout + result.stderr
+        assert "Done: Pairing saved" in result.stdout, result.stdout + result.stderr
+        assert json.loads(cred.read_text())["edgeAccessKey"] == credentials["edgeAccessKey"]
+        assert not (home / "started.txt").exists()
+        assert (home / ".claude/theo-relay-keepalive.vbs").read_text() == "legacy launcher"
+        assert (target / "remote.js").read_text() == "modified"
+        assert not list((home / ".theo").glob("hub-install-*"))
+        print("PASS existing Hub pairing, GUI, no overwrite on race, no startup changes")
         print("PASS standalone installation, pinned ZIP, interrupted pairing, existing service and tamper checks")
 
 

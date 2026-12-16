@@ -3,6 +3,7 @@
     [switch]$Check,
     [switch]$Headless,
     [switch]$SetupChild,
+    [switch]$PairExisting,
     [string]$Only = "",
     [string]$PairCode = "",
     [string]$PairToken = "",
@@ -80,6 +81,8 @@ $setupMessages = @{
     20 = 'Too many pairing attempts. Wait before generating a new code and retrying.'
     21 = 'Could not save or protect pairing credentials. Check permissions on your .theo folder.'
     22 = 'Could not initialize THEO memory. Check the local Hub installation.'
+    24 = 'Pairing stopped. This PC already has local settings or its startup registration changed. No settings were replaced.'
+    25 = 'Enter a fresh six-digit code from Fleet and pairing, then click Retry.'
     23 = 'Could not start THEO Hub. Check Windows startup permissions and the Node.js installation.'
 }
 
@@ -142,6 +145,9 @@ function Show-StandaloneBootstrapGui {
     $errRed  = [System.Drawing.Color]::FromArgb(224, 98, 98)
 
     $form = New-Object System.Windows.Forms.Form
+    $form.SuspendLayout()
+    $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $form.Text = "THEO PC Setup"
     $form.ClientSize = New-Object System.Drawing.Size(540, 296)
     $form.FormBorderStyle = 'FixedDialog'
@@ -151,7 +157,7 @@ function Show-StandaloneBootstrapGui {
     $form.ForeColor = $fgMain
 
     $lblTitle = New-Object System.Windows.Forms.Label
-    $lblTitle.Text = "THEO  ·  First-Time PC Setup ($env:COMPUTERNAME)"
+    $lblTitle.Text = "THEO  ·  PC Setup"
     $lblTitle.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 13.0)
     $lblTitle.ForeColor = $fgMain
     $lblTitle.Location = New-Object System.Drawing.Point(20, 18)
@@ -173,7 +179,7 @@ function Show-StandaloneBootstrapGui {
     $form.Controls.Add($pairPanel)
 
     $lblPair = New-Object System.Windows.Forms.Label
-    $lblPair.Text = "6-Digit Fleet Pair Code (optional, from phone / other PC):"
+    $lblPair.Text = "6-digit fleet code (optional)"
     $lblPair.Font = New-Object System.Drawing.Font('Segoe UI', 8.8)
     $lblPair.ForeColor = $fgMuted
     $lblPair.Location = New-Object System.Drawing.Point(14, 15)
@@ -188,7 +194,9 @@ function Show-StandaloneBootstrapGui {
     $txtPair.MaxLength = 12
     $txtPair.Location = New-Object System.Drawing.Point(356, 12)
     $txtPair.Size = New-Object System.Drawing.Size(128, 24)
+    $txtPair.UseSystemPasswordChar = $true
     $alreadyPaired = Test-StandaloneHasLocalPairing
+    $pairOnly = (-not $alreadyPaired) -and (Test-HubRegistration)
     if ((-not $alreadyPaired) -and $env:THEO_PAIR_CODE) { $txtPair.Text = $env:THEO_PAIR_CODE }
     $pairPanel.Visible = (-not $alreadyPaired)
     $pairPanel.Controls.Add($txtPair)
@@ -229,6 +237,16 @@ function Show-StandaloneBootstrapGui {
     $btnInstall.Size = New-Object System.Drawing.Size(104, 36)
     $form.Controls.Add($btnInstall)
 
+    $successText = "Setup complete. Open THEO in your browser to check this PC."
+    if ($pairOnly) {
+        $lblSub.Text = 'Pair the existing Hub. Startup files stay unchanged.'
+        $lblPair.Text = '6-digit fleet code'
+        $lblStatus.Text = 'Check the code field. If blank, get a 6-Digit Pair Code from Fleet and pairing on your paired PC.'
+        $btnInstall.Text = 'Pair this PC'
+        $successText = 'Pairing saved. Save your work, then sign out of Windows and back in to start THEO with this pairing.'
+    }
+    $form.ResumeLayout($true)
+
     if ($SelftestOnly) {
         $out = @{
             guiReady   = $true
@@ -259,7 +277,7 @@ function Show-StandaloneBootstrapGui {
             if ($exitCode -eq 0) {
                 $txtPair.Text = ''
                 $lblStatus.ForeColor = $okGreen
-                $lblStatus.Text = "Setup complete. Open THEO in your browser to check this PC."
+                $lblStatus.Text = $successText
                 $btnInstall.Text = "Done"
                 $btnInstall.Enabled = $false
                 $btnClose.Text = "Done"
@@ -290,14 +308,20 @@ function Show-StandaloneBootstrapGui {
                 return
             }
         }
+        if ($pairOnly -and -not $cleanDigits) {
+            $lblStatus.ForeColor = $errRed
+            $lblStatus.Text = $setupMessages[25]
+            return
+        }
         $btnInstall.Enabled = $false
         $txtPair.Enabled = $false
         $lblStatus.ForeColor = $fgMain
-        $lblStatus.Text = "Installing THEO Hub & multi-device agent..."
+        $lblStatus.Text = if ($pairOnly) { 'Pairing this PC...' } else { 'Installing THEO Hub...' }
         if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = 'powershell.exe'
             $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Headless -SetupChild"
+            if ($pairOnly) { $psi.Arguments += ' -PairExisting' }
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
             # PowerShell callbacks cannot run on Process reader threads. The
@@ -326,11 +350,11 @@ function Show-StandaloneBootstrapGui {
             $form.Update()
             try {
                 if ($cleanDigits) { $env:THEO_PAIR_CODE = $cleanDigits } else { Remove-Item Env:\THEO_PAIR_CODE -ErrorAction SilentlyContinue }
-                Invoke-StandaloneTheoBootstrap
+                Invoke-StandaloneTheoBootstrap -Existing:$pairOnly
                 $txtPair.Text = ''
                 $pairPanel.Visible = $false
                 $lblStatus.ForeColor = $okGreen
-                $lblStatus.Text = "Setup complete. Open THEO in your browser to check this PC."
+                $lblStatus.Text = $successText
                 $btnInstall.Text = "Done"
                 $btnClose.Text = "Done"
             } catch {
@@ -374,21 +398,26 @@ function Show-StandaloneBootstrapGui {
 }
 
 # Leave running and previously registered services to controlled migration.
-function Assert-FreshHubInstall {
+function Test-HubRegistration {
     foreach ($file in @(
         (Join-Path $HOME '.claude\.theo-hub-bundle-stamp.json'),
         (Join-Path $HOME '.claude\theo-relay-keepalive.vbs'),
         (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\THEO-Relay-Keepalive.vbs')
     )) {
-        if (Test-Path -LiteralPath $file) { $script:setupFailure = 11; throw 'THEO startup is already registered. Use the existing Hub update or migration.' }
+        if (Test-Path -LiteralPath $file) { return $true }
     }
+    return $false
+}
+
+function Assert-FreshHubInstall {
+    if (Test-HubRegistration) { $script:setupFailure = 11; throw 'THEO startup is already registered. Use the existing Hub update or migration.' }
     $active = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='Code.exe'" -ErrorAction Stop |
         Where-Object { $_.CommandLine -match 'relay_keepalive\.cjs' }
     if ($active) { $script:setupFailure = 12; throw 'THEO Hub is already running. Use the existing Hub update or migration.' }
 }
 
 function Install-FreshHubFiles {
-    param([string]$Stage, [string]$Node)
+    param([string]$Stage, [string]$Node, [switch]$ParserOnly)
     $script:setupFailure = 14
     $zip = Join-Path $Stage 'theo-hub-bundle.zip'
     $payload = Join-Path $Stage 'payload'
@@ -426,6 +455,9 @@ function Install-FreshHubFiles {
     if (-not (Select-String -LiteralPath $starter -SimpleMatch 'THEO_STANDALONE_HUB_V1' -Quiet)) {
         throw 'This release predates the standalone Hub. Refresh the installer once the new Hub is available.'
     }
+    # Existing installations need only the parser from the pinned archive.
+    # Do not execute the old installation or stage a new service over it.
+    if ($ParserOnly) { return }
     Assert-FreshHubInstall
     # Before pairing, the digest is anchored to the HTTPS installer. Use an
     # ephemeral release descriptor, leaving the signed updater's stamp alone.
@@ -450,9 +482,21 @@ for (const [name, bytes] of files) {
     if ($LASTEXITCODE -ne 0) { throw 'Standalone THEO Hub verification or staging failed.' }
 }
 
+function Assert-ExistingPairTarget {
+    $script:setupFailure = 24
+    $dest = if ($env:THEO_CRED_PATH) { $env:THEO_CRED_PATH } else { Join-Path $HOME '.theo\credentials.json' }
+    if (-not (Test-HubRegistration) -or (Test-Path -LiteralPath $dest) -or $env:THEO_EDGE_KEY -or $env:THEO_CLOUD_KEY) {
+        throw 'Pairing requires a registered PC without saved credentials.'
+    }
+    if ($env:THEO_PAIR_TOKEN -or $env:THEO_PAIR_CODE -notmatch '^[0-9]{6}$') {
+        $script:setupFailure = 25
+        throw 'Use a fresh six-digit code.'
+    }
+}
+
 function Invoke-StandaloneTheoBootstrap {
-    Write-Host "=== Installing standalone THEO Hub ===" -ForegroundColor Cyan
-    Assert-FreshHubInstall
+    param([switch]$Existing)
+    if ($Existing) { Assert-ExistingPairTarget } else { Assert-FreshHubInstall }
     $root = Join-Path $HOME '.theo'
     $targetDir = Join-Path $root 'hub'
     [IO.Directory]::CreateDirectory($root) | Out-Null
@@ -460,7 +504,12 @@ function Invoke-StandaloneTheoBootstrap {
     $stage = Join-Path $root ('hub-install-' + [guid]::NewGuid().ToString('N'))
     try {
         [IO.Directory]::CreateDirectory($stage) | Out-Null
-        Invoke-StandaloneTheoInstall -Stage $stage -TargetDir $targetDir
+        $priorCredPath = $env:THEO_CRED_PATH
+        try {
+            Invoke-StandaloneTheoInstall -Stage $stage -TargetDir $targetDir -Existing:$Existing
+        } finally {
+            if ($Existing) { $env:THEO_CRED_PATH = $priorCredPath }
+        }
     } finally {
         $lock.Dispose()
         if ((Split-Path -Parent $stage) -eq $root -and (Split-Path -Leaf $stage) -match '^hub-install-[a-f0-9]{32}$') {
@@ -470,7 +519,7 @@ function Invoke-StandaloneTheoBootstrap {
 }
 
 function Invoke-StandaloneTheoInstall {
-    param([string]$Stage, [string]$TargetDir)
+    param([string]$Stage, [string]$TargetDir, [switch]$Existing)
     $script:setupFailure = 13
     $nodeExe = Get-StandaloneNode
     $portableNodeDir = Join-Path $HOME ".local\node"
@@ -517,12 +566,21 @@ if (-not $nodeExe) {
     throw "Could not locate or install standalone Node.js 22 or later."
 }
 
-Install-FreshHubFiles -Stage $Stage -Node $nodeExe
+Install-FreshHubFiles -Stage $Stage -Node $nodeExe -ParserOnly:$Existing
+if ($Existing) {
+    Assert-ExistingPairTarget
+    $targetDir = Join-Path $Stage 'payload'
+    $destination = if ($env:THEO_CRED_PATH) { $env:THEO_CRED_PATH } else { Join-Path $HOME '.theo\credentials.json' }
+    # Save privately, then publish with a no-overwrite rename, even on a concurrent pairing.
+    $env:THEO_CRED_PATH = Join-Path $Stage 'pair.json'
+}
 
 # Optional 1-line pairing token / 6-digit code provisioning -> ~/.theo/credentials.json (mode 0600 / user ACL, #16).
 # Claimed ONLY after bundle + Node are ready, and skipped when local pairing credentials already exist.
 $onlyAllowsHub = [string]::IsNullOrWhiteSpace($Only) -or ((($Only -split ',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) -contains 'theo-hub')
-if ((Test-StandaloneHasLocalPairing) -or (-not $onlyAllowsHub)) {
+if ($Existing) {
+    Claim-StandaloneTheoPairCode -RawCode $env:THEO_PAIR_CODE
+} elseif ((Test-StandaloneHasLocalPairing) -or (-not $onlyAllowsHub)) {
     Remove-Item Env:\THEO_PAIR_CODE,Env:\THEO_PAIR_TOKEN -ErrorAction SilentlyContinue
 } elseif ((-not $env:THEO_PAIR_TOKEN) -and $env:THEO_PAIR_CODE) {
     Write-Host "Claiming 6-digit THEO fleet pairing code ..." -ForegroundColor Yellow
@@ -541,7 +599,7 @@ if (!parsed) {
   process.exit(2);
 }
 const existing = loadTheoCredentials();
-saveTheoCredentials({
+const saved = saveTheoCredentials({
   ...existing,
   cloudUrl: parsed.cloudKey && parsed.cloudUrl ? parsed.cloudUrl : existing.cloudUrl,
   cloudKey: parsed.cloudKey || existing.cloudKey,
@@ -549,6 +607,7 @@ saveTheoCredentials({
   edgeRelayUrl: (parsed.edgeAccessKey || parsed.cloudKey) && parsed.edgeRelayUrl ? parsed.edgeRelayUrl : existing.edgeRelayUrl,
   port: parsed.port || existing.port || 4318
 });
+if (!saved.effectiveEdgeSecret || saved.effectiveEdgeSecret !== (parsed.edgeAccessKey || parsed.cloudKey)) process.exit(3);
 console.log('[OK] Provisioned ~/.theo/credentials.json from THEO_PAIR_TOKEN');
 process.exit(0);
 '@
@@ -564,6 +623,13 @@ process.exit(0);
         & icacls.exe $credFile /inheritance:r /grant:r "*$($sid):(F)" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not protect the local pairing credentials.' }
     }
+}
+
+if ($Existing) {
+    $script:setupFailure = 24
+    if (-not (Test-HubRegistration)) { throw 'Startup registration changed.' }
+    [IO.File]::Move($credFile, $destination)
+    return
 }
 
 # Restore the snapshot and bootstrap memory from the installed Hub.
@@ -681,7 +747,7 @@ if ($wantGui) {
     Show-StandaloneBootstrapGui -SelftestOnly:$SelftestGui
 } else {
     try {
-        Invoke-StandaloneTheoBootstrap
+        Invoke-StandaloneTheoBootstrap -Existing:$PairExisting
     } catch {
         if ($SetupChild) { exit $script:setupFailure }
         throw
