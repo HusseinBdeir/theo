@@ -56,7 +56,7 @@ module.exports = {
         mobileBell: r(document.getElementById('mobile-push-btn')),
         more: r(document.getElementById('btn-chat-more')),
         side: r(document.getElementById('ide-explorer-sidebar')),
-        dock: r(document.getElementById('mobile-bottom-dock')),
+        dock: r(document.getElementById('mobile-bottom-dock')) || r(document.querySelector('.phone-home #phone-toolbar')),
         expanded: Array.from(document.querySelectorAll('[data-push-act="header-bell"]')).map((b) => b.getAttribute('aria-expanded')),
         focusIn: Boolean(p && p.contains(document.activeElement)),
         focusId: document.activeElement?.id || '',
@@ -432,7 +432,7 @@ module.exports = {
       await step108(`document.getElementById('notif-modal-close').click()`);
 
       stage108 = '8';
-      // 8. Phone, Pulse: under the top bar's bell, one column (8 px margins), above the bottom tabs; a toast while it
+      // 8. Phone, Sessions: under the top bar's bell, one column (8 px margins), above Search and New; a toast while it
       //    is open never covers it
       await load108(390, 844, true, { activeTab: 'pulse', theme: 'dark', themeUserSet: true });
       const p8 = await step108(`document.getElementById('mobile-push-btn').click()`);
@@ -470,7 +470,7 @@ module.exports = {
       stage108 = '8a';
       // 8a. Going somewhere from the panel keeps Back in the app: an alert's row (the chat is set before the tab
       //     switch, so no entry of its own is pushed), a kept pop-up's Open, All push settings; each time Back returns
-      //     to Pulse, never out of the app (the page before it is manifest.json)
+      //     to Sessions, never out of the app (the page before it is manifest.json)
       const nav8 = await evalJs(`(async () => {
         const settle = () => new Promise((r) => setTimeout(r, 300));
         const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
@@ -508,7 +508,7 @@ module.exports = {
         await settle();
         out.settingsBack = where();
         // A push opened while the panel is up (the app opens its chat without an entry of its own), then a plain close:
-        // the panel's entry becomes the chat's, so Back still returns to Pulse inside the app
+        // the panel's entry becomes the chat's, so Back still returns to Sessions inside the app
         document.getElementById('mobile-push-btn').click();
         await settle();
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
@@ -535,13 +535,13 @@ module.exports = {
         },
         {
           alertOpened: 'chat',
-          alertBack: ['pulse', '/'],
+          alertBack: ['sessions', '/'],
           popupOpened: 'chat',
-          popupBack: ['pulse', '/'],
+          popupBack: ['sessions', '/'],
           settingsOpened: 'analytics',
-          settingsBack: ['pulse', '/'],
+          settingsBack: ['sessions', '/'],
           pushClosed: ['chat', 'chat'],
-          pushBack: ['pulse', '/'],
+          pushBack: ['sessions', '/'],
           noPanelEntryLeft: ['', '', '', '', '', '', '', '']
         },
         `#108 going somewhere from the panel keeps Back in the app: ${JSON.stringify(nav8)}`
@@ -549,7 +549,7 @@ module.exports = {
 
       stage108 = '8b';
       // 8b. Tablet (820 px) and a phone in landscape (844 x 390): under the top bar's bell, 380 px wide, right edge on
-      //     the bell's, inside the screen and above the bottom tabs; three toasts beside a short panel never reach it
+      //     the bell's, inside the screen and above Search and New; three toasts beside a short panel never reach it
       const toastsBeside108 = `(async () => {
         const stack = document.getElementById('toast-stack');
         stack.textContent = '';
@@ -646,7 +646,7 @@ module.exports = {
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
         await new Promise((r) => setTimeout(r, 300))`);
       assert.ok(moved10.open && moved10.more && !moved10.mobileBell && moved10.panel.top >= moved10.more.bottom && moved10.panel.top - moved10.more.bottom <= 14, `#108 the panel follows a layout change while open: ${JSON.stringify(moved10)}`);
-      //     Back then closes the panel and the chat keeps an entry of its own: a second Back returns to Pulse, inside
+      //     Back then closes the panel and the chat keeps an entry of its own: a second Back returns to Sessions, inside
       //     the app (it went below Pulse's entry, out of the app, before)
       const back10 = await evalJs(`(async () => {
         const settle = () => new Promise((r) => setTimeout(r, 300));
@@ -658,18 +658,18 @@ module.exports = {
         await settle();
         return { first, second: { view: view(), path: location.pathname } };
       })()`);
-      assert.deepStrictEqual(back10, { first: { open: false, view: 'chat', tab: 'chat' }, second: { view: 'pulse', path: '/' } }, `#108 Back after a push opened a chat behind the panel: ${JSON.stringify(back10)}`);
+      assert.deepStrictEqual(back10, { first: { open: false, view: 'chat', tab: 'chat' }, second: { view: 'sessions', path: '/' } }, `#108 Back after a push opened a chat behind the panel: ${JSON.stringify(back10)}`);
       // (c) Back on Pulse, a tap on a bottom tab while the panel is open: the press closes the panel and the same tap
       //     switches the tab before the panel's step back has landed; the tab still gets its own entry, and Back
-      //     returns to Pulse inside the app
+      //     returns to Sessions inside the app
       const tab10 = await evalJs(`(async () => {
         const settle = () => new Promise((r) => setTimeout(r, 300));
         const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
-        if (view() !== 'pulse') { history.back(); await settle(); }
+        if (view() !== 'sessions') { history.back(); await settle(); }
         const start = { view: view(), tab: history.state?.theoTab || '' };
         document.getElementById('mobile-push-btn').click();
         await settle();
-        const dockBtn = document.querySelector('.mobile-bottom-dock [data-tab="sessions"]');
+        const dockBtn = document.querySelector('[data-phone-go="workspaces"]');
         dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
         dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
         dockBtn.click();
@@ -682,12 +682,12 @@ module.exports = {
       })()`);
       assert.deepStrictEqual(
         { start: tab10.start.view, switched: tab10.switched, back: tab10.back },
-        { start: 'pulse', switched: { view: 'sessions', tab: 'sessions', overlay: '', open: false }, back: { view: 'pulse', path: '/', overlay: '' } },
+        { start: 'sessions', switched: { view: 'workspaces', tab: 'workspaces', overlay: '', open: false }, back: { view: 'sessions', path: '/', overlay: '' } },
         `#108 a tab tapped through the open panel keeps Back in the app: ${JSON.stringify(tab10)}`
       );
       // (d) The press that closes the panel opens another overlay (the search palette): its entry is made once the
       //     panel's step has landed, and Back closes the palette with the view where it was. (e) A session opened in
-      //     the same task as a plain close gets its own entry, and Back returns to Pulse.
+      //     the same task as a plain close gets its own entry, and Back returns to Sessions.
       const more10 = await evalJs(`(async () => {
         const settle = () => new Promise((r) => setTimeout(r, 300));
         const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
@@ -718,9 +718,9 @@ module.exports = {
         more10,
         {
           palette: { open: true, overlay: 'cmd-modal', panel: false },
-          paletteBack: { open: false, view: 'pulse', path: '/', overlay: '' },
+          paletteBack: { open: false, view: 'sessions', path: '/', overlay: '' },
           sameTask: { view: 'chat', tab: 'chat', overlay: '' },
-          sameTaskBack: { view: 'pulse', path: '/' }
+          sameTaskBack: { view: 'sessions', path: '/' }
         },
         `#108 an overlay or a session opened as the panel closes keeps Back right: ${JSON.stringify(more10)}`
       );
@@ -744,7 +744,7 @@ module.exports = {
         const realBack = History.prototype.back;
         history.back = function () {};
         try {
-          const dockBtn = document.querySelector('.mobile-bottom-dock [data-tab="sessions"]');
+          const dockBtn = document.querySelector('[data-phone-go="workspaces"]');
           dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
           dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
           dockBtn.click();
@@ -758,7 +758,7 @@ module.exports = {
       })()`);
       assert.deepStrictEqual(
         giveUp10,
-        { held: { view: 'sessions', tab: 'pulse', open: false }, after: { view: 'sessions', tab: 'sessions', overlay: '' } },
+        { held: { view: 'workspaces', tab: 'sessions', open: false }, after: { view: 'workspaces', tab: 'workspaces', overlay: '' } },
         `#108 a step that never lands is given up and its held push made: ${JSON.stringify(giveUp10)}`
       );
 

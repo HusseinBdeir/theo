@@ -126,8 +126,8 @@ module.exports = {
       const rest106 = await evalJs(`(async () => { const s = document.getElementById('chat-stream'); s.scrollTop = s.scrollHeight; await ${frames106}; return window.__k106Probe(); })()`);
       assert.ok(rest106.overflow > 300, `#106 fixture: the chat scrolls: ${JSON.stringify(rest106)}`);
       assert.deepStrictEqual(
-        { open: rest106.open, dock: rest106.dock.shown, model: rest106.model.shown, more: rest106.more.shown, twoRows: rest106.model.top > rest106.input.bottom - 2, dockUnderBox: rest106.dock.top >= rest106.box.bottom },
-        { open: false, dock: true, model: true, more: false, twoRows: true, dockUnderBox: true },
+        { open: rest106.open, dock: rest106.dock.shown, model: rest106.model.shown, more: rest106.more.shown, twoRows: rest106.model.top > rest106.input.bottom - 2, boxFits: rest106.box.bottom <= 844 },
+        { open: false, dock: false, model: true, more: false, twoRows: true, boxFits: true },
         `#106 at rest: ${JSON.stringify(rest106)}`
       );
       const focus106 = await evalJs(`(async () => { document.getElementById('composer-input').focus(); await ${frames106}; return window.__k106Probe(); })()`);
@@ -223,7 +223,7 @@ module.exports = {
       const zoom106 = await kb106(422, 100, 2);
       assert.deepStrictEqual([zoom106.open, zoom106.props], [false, []], `#106 a pinch zoom fits nothing: ${JSON.stringify(zoom106)}`);
       const bar106 = await kb106(844 - 90, 0);
-      assert.deepStrictEqual([bar106.open, bar106.dock.shown], [false, true], `#106 a 90 px bar fits nothing: ${JSON.stringify(bar106)}`);
+      assert.deepStrictEqual([bar106.open, bar106.dock.shown], [false, false], `#106 a 90 px bar fits nothing: ${JSON.stringify(bar106)}`);
 
       // 7. Keyboard down: every number and class cleared, the tabs and both rows back where they were
       await kb106(844 - 386, 300);
@@ -231,14 +231,14 @@ module.exports = {
       const down106 = await kb106(844, 0);
       assert.deepStrictEqual(
         { open: down106.open, extras: down106.extras, props: down106.props, dock: down106.dock.shown, model: down106.model.shown, box: [down106.box.top, down106.box.bottom], shell: [down106.shell.top, down106.shell.bottom], expanded: down106.moreExpanded },
-        { open: false, extras: false, props: [], dock: true, model: true, box: [rest106.box.top, rest106.box.bottom], shell: [0, 844], expanded: 'false' },
+        { open: false, extras: false, props: [], dock: false, model: true, box: [rest106.box.top, rest106.box.bottom], shell: [0, 844], expanded: 'false' },
         `#106 keyboard down: ${JSON.stringify({ rest: rest106, down: down106 })}`
       );
 
       // 8. Focus leaving the box with the keyboard still reported up (iOS's Done) lets go at once
       await kb106(844 - 386, 300);
       const blur106 = await evalJs(`(async () => { document.getElementById('composer-input').blur(); await ${frames106}; return window.__k106Probe(); })()`);
-      assert.deepStrictEqual([blur106.open, blur106.props, blur106.dock.shown], [false, [], true], `#106 blur: ${JSON.stringify(blur106)}`);
+      assert.deepStrictEqual([blur106.open, blur106.props, blur106.dock.shown], [false, [], false], `#106 blur: ${JSON.stringify(blur106)}`);
       await kb106(844, 0);
 
       // 9. Landscape 844x390 with a 200 px keyboard: one row on the keyboard in the 190 px left, top bar at the top

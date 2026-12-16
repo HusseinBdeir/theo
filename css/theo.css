@@ -27197,3 +27197,107 @@ html[data-theme="light"] .sess-bulk-link {
 .session-storage b { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .storage-provider span { width:7em; }
 .storage-provider b { min-width:6em; text-align:right; }
+
+/* Sessions is the phone root. The existing dock and tab strip remain available on tablets. */
+html:not(.phone-home) .phone-only,
+.phone-home #mobile-bottom-dock,
+.phone-home .mobile-wordmark-stack,
+.phone-home .mobile-badge,
+.phone-home .mobile-actions > :not(#mobile-push-btn,.phone-menu-trigger),
+.phone-home:has(#view-sessions.active) .mobile-topbar .phone-back,
+.phone-home #ide-editor-tabs-bar,
+.phone-home #view-chat :is(#btn-toggle-inspector,#btn-bg-tasks,#btn-split-editor,.chat-more-mobile-only:not(#chat-more-alert-dot)),
+.phone-home #view-pulse > :is(.ledger-hero,#approvals-section,.section-block:has(#pulse-recent-sessions),.section-block:has(#pulse-repo-launchers)),
+.phone-home #btn-sess-filter,
+.phone-home #sess-status-chips :is([data-status-filter="all"],[data-status-filter="working"],[data-status-filter="needs_input"]),
+.phone-home #phone-toolbar,
+.phone-home #phone-clear[hidden] { display:none !important; }
+.phone-home .view-pane.active { animation:none; }
+.phone-home .mobile-topbar { gap:4px; padding-inline:10px; }
+.phone-home .mobile-brand { flex:1; min-width:0; }
+.phone-home .mobile-actions { gap:4px; }
+.phone-home #mobile-push-btn { width:44px; height:44px; }
+.phone-home #phone-heading { font-size:var(--fs-2xl); letter-spacing:-.4px; padding-left:4px; }
+.phone-home :is(.phone-back,.phone-menu-trigger,#phone-scope button,#phone-clear,.phone-sheet > button,.phone-sheet header button) {
+  background:transparent; color:var(--text-primary); font:inherit; font-size:var(--fs-lg); font-weight:550;
+  min-height:44px; min-width:44px; border:0; border-radius:var(--r-lg); padding:0 8px; cursor:pointer;
+}
+.phone-home button.phone-back { font-size:var(--fs-2xl); line-height:1; }
+.phone-home :is(.phone-menu-trigger,#phone-waiting,.phone-sheet header button,#phone-clear) { color:var(--brass); }
+.phone-home #phone-scope { display:flex; gap:2px; justify-content:space-between; margin-bottom:8px; }
+.phone-home #phone-scope button { flex:auto; padding-inline:4px; font-size:var(--fs-md); }
+.phone-home #phone-scope button[aria-pressed=true] { background:var(--bg-elevated); box-shadow:inset 0 0 0 1px var(--border-subtle); }
+.phone-home #phone-clear { text-align:left; font-size:var(--fs-md); }
+.phone-home .view-container:has(#view-sessions.active) { padding-bottom:12px; }
+.phone-home:has(#view-sessions.active:not(.is-select-mode)) #phone-toolbar {
+  display:flex !important; flex:0 0 auto; flex-flow:row-reverse nowrap; gap:8px;
+  padding:8px max(12px, env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background:var(--bg-plate); border-top:1px solid var(--border-subtle); margin:0; position:relative;
+}
+.phone-home #phone-toolbar .sess-top-split { width:auto; flex:none; }
+.phone-home #phone-toolbar .sess-search-row { flex:1; min-width:0; display:flex; }
+.phone-home #phone-toolbar .sess-search-wrap { flex:1; min-width:0; width:auto; }
+.phone-home #sess-search-input { height:44px; min-width:0; font-size:var(--fs-xl); border-radius:var(--r-lg); }
+.phone-home #btn-sess-new-session { height:44px; padding:0 18px; border-radius:var(--r-lg); background:var(--brass); color:var(--bg-obsidian); font-size:var(--fs-xl); }
+.phone-home #sess-bulk-bar { padding-bottom:max(8px,env(safe-area-inset-bottom)); }
+.phone-home #sessions-full-list .session-card { border-radius:0; border:0; border-bottom:1px solid var(--border-subtle); background:transparent; padding:8px 4px; }
+.phone-home #sessions-full-list .sess-title { font-size:var(--fs-lg); }
+.phone-home #sessions-full-list .sess-meta-text { font-size:var(--fs-sm); color:var(--text-secondary); }
+.phone-home #sessions-full-list .phone-state { font-weight:600; }
+.phone-home #sessions-full-list .sess-right { gap:0; }
+.phone-home #sessions-full-list .sess-right .sess-icon-btn { min-width:44px; height:28px; position:relative; }
+.phone-home #sessions-full-list .sess-right .sess-icon-btn:before { content:""; position:absolute; inset:-8px 0; }
+.phone-home #ide-workbench-topbar { min-height:52px; height:auto; align-items:center; padding-right:6px; }
+.phone-home #view-chat #ide-workbench-topbar .chat-header { padding:0; min-height:44px; }
+.phone-home #phone-thread { min-width:0; flex:1; }
+.phone-home #phone-thread > * { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.phone-home #view-chat #phone-thread #chat-session-title { display:block; font-size:var(--fs-lg); font-weight:600; max-width:100%; }
+.phone-home #phone-thread small { color:var(--text-secondary); font-size:var(--fs-sm); }
+.phone-home #view-chat #btn-chat-more { height:44px; width:44px; }
+.phone-home #chat-more-menu .ctx-menu-item { min-height:44px; }
+.phone-home #chat-more-menu { max-height:calc(100dvh - 80px); overflow:auto; }
+.phone-home #ide-workbench-topbar:not(:has(#btn-bg-tasks:not([hidden]))) #phone-tasks { display:none; }
+.phone-sheet {
+  margin:auto auto 0; width:min(100%,540px); max-width:100%; max-height:88dvh; overflow:auto;
+  padding:10px 16px max(18px,env(safe-area-inset-bottom)); border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg) var(--r-lg) 0 0; color:var(--text-primary); background:var(--bg-plate);
+}
+.phone-sheet::backdrop { background:var(--scrim-soft); }
+.phone-sheet[open] { display:flex; flex-direction:column; gap:6px; }
+.phone-sheet > * { flex:none; }
+.phone-sheet header { display:flex; justify-content:space-between; align-items:center; }
+.phone-sheet h2 { font-size:var(--fs-xl); }
+.phone-sheet > button { text-align:left; }
+.phone-sheet button:hover { background:var(--bg-card-hover); }
+.phone-sheet #phone-project { background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:var(--r-lg); color:inherit; padding:10px; font-size:var(--fs-xl); }
+.phone-sheet :is(.sess-search-actions,.status-chips-row,.sess-provider-bar) { flex-wrap:wrap; gap:6px; width:auto; height:auto; }
+.phone-sheet :is(.sess-search-actions,.status-chips-row,.sess-provider-bar) button { min-height:44px; min-width:44px; }
+.phone-sheet #history-phone { position:static; background:transparent; flex-wrap:wrap; }
+
+.phone-home #view-analytics > .section-head:first-child,
+.phone-home #view-chat .composer-orchestration-actions { display:none; }
+.phone-home #settings-appearance { display:flex !important; }
+.phone-home #phone-route:not([hidden]) {
+  background:var(--bg-plate); color:var(--text-secondary); border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg); min-height:44px; padding:6px 12px; text-align:left; overflow-wrap:anywhere;
+}
+.phone-home #view-chat .phone-back, .phone-home .mobile-topbar .phone-back { font-size:var(--fs-2xl); }
+.phone-home #view-pulse #telemetry-prov-seg { width:100%; flex-wrap:wrap; }
+.phone-home #view-pulse #telemetry-prov-seg button { min-height:44px; }
+
+.phone-home #phone-jobs summary { padding:12px 6px; font-weight:600; min-height:44px; cursor:pointer; }
+.phone-home #phone-job-count { color:var(--brass); padding-left:6px; }
+.phone-home #phone-jobs .section-head > div:first-child,
+.phone-home #phone-jobs #pulse-bgtasks-count-pill { display:none; }
+.phone-home #phone-jobs #pulse-bgtasks-section { margin:0 0 12px; }
+.phone-home #view-chat #composer-routing-row:not([hidden]) select { min-height:44px; font-size:var(--fs-xl); }
+.phone-home #view-chat #composer-routing-row:not([hidden]) label { height:auto; }
+.phone-home #view-chat:has(#phone-route:not([hidden])) #btn-toggle-composer-route { display:none; }
+
+.phone-home:not(.composer-kb-open) #view-chat #chat-composer-form { padding-bottom:max(6px,env(safe-area-inset-bottom)); }
+.phone-home.composer-kb-open:not(.composer-kb-extras) #view-chat #phone-route { display:none; }
+.phone-home #ide-workbench-topbar { padding-left:env(safe-area-inset-left); padding-right:max(6px,env(safe-area-inset-right)); }
+.phone-home .mobile-topbar { padding-left:max(10px,env(safe-area-inset-left)); padding-right:max(10px,env(safe-area-inset-right)); }
+
+.phone-home #phone-filters :is(.sess-drafts-toggle-label,.sess-active-toggle-label,.sess-select-toggle-label) { display:inline !important; }
+.phone-home #phone-filters .sess-select-toggle-btn { width:auto; padding-inline:10px; }

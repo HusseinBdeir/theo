@@ -5236,7 +5236,7 @@ async function main() {
         fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, `unsaved-work-390-${theme}.png`), Buffer.from(shot.data, 'base64'));
       }
     }
-    assert.strictEqual(uwBeforeTap, 'pulse', 'Unsaved-work check starts on Pulse');
+    assert.strictEqual(uwBeforeTap, 'sessions', 'Legacy Pulse opens Sessions on phones');
     assert.strictEqual(uwTap.activeTab, 'workspaces', 'The unsaved-work notification tap must open the Workspaces tab');
     assert.strictEqual(uwTap.hidden, false, '#unsaved-work-panel must be shown when a PC reports unsaved work');
     assert.strictEqual(uwTap.panelVisible, true, `#unsaved-work-panel must be on screen after the tap (top ${uwTap.panelTop})`);
@@ -10265,46 +10265,50 @@ async function main() {
       assert.strictEqual(shellAndRename.titleAttrCount, 0, 'Zero native [title] attributes allowed');
       assert.strictEqual(shellAndRename.overflowDesktop, 0, '0px horizontal overflow on desktop');
 
-      // 3. Mobile (390x844) cold boot lands on Pulse + 5th dock tab labeled Settings + 0px overflow + unified Phase 1 Workbench topbar on Chat
+      // 3. Mobile (390x844) cold boot lands on Sessions + Settings in Menu + 0px overflow + unified Phase 1 Workbench topbar on Chat
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
       await evalJs(`localStorage.removeItem('theo_remote_prefs_v1')`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
       await new Promise((r) => setTimeout(r, 600));
       const mobileColdBoot = await evalJs(`(async () => {
-        const dockAnalyticsLbl = document.querySelector('#mobile-bottom-dock [data-tab="analytics"]')?.textContent?.trim() || '';
-        const pulseActive = Boolean(document.getElementById('view-pulse')?.classList.contains('active'));
-        const mobBarPulse = document.querySelector('.mobile-topbar');
-        const mobBarPulseVisible = Boolean(mobBarPulse && getComputedStyle(mobBarPulse).display !== 'none' && mobBarPulse.getBoundingClientRect().height > 0);
-        const overflowPulse = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
-        document.querySelector('#mobile-bottom-dock [data-tab="chat"]')?.click();
+        const settingsLabel = document.querySelector('#phone-menu [data-phone-go="analytics"]')?.textContent?.trim() || '';
+        const sessionsActive = Boolean(document.getElementById('view-sessions')?.classList.contains('active'));
+        const homeHeader = document.querySelector('.mobile-topbar');
+        const homeHeaderVisible = Boolean(homeHeader && getComputedStyle(homeHeader).display !== 'none' && homeHeader.getBoundingClientRect().height > 0);
+        const overflowHome = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+        if (document.getElementById('mobile-bottom-dock').offsetHeight || !document.getElementById('phone-toolbar').offsetHeight) throw Error('Wrong phone navigation');
+        document.querySelector('.mobile-topbar .phone-menu-trigger').click();
+        if (!document.querySelector('#phone-menu[open] [data-phone-go="analytics"]').offsetHeight) throw Error('Settings not reachable');
+        document.querySelector('#phone-menu [data-phone-close]').click();
+        document.querySelector('#sessions-full-list .session-card').click();
         await new Promise((r) => setTimeout(r, 60));
         const hdrShown = (id) => {
           const el = document.getElementById(id);
           return Boolean(el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none');
         };
-        const mobBarChatHidden = Boolean(mobBarPulse && (getComputedStyle(mobBarPulse).display === 'none' || mobBarPulse.getBoundingClientRect().height === 0));
+        const mobBarChatHidden = Boolean(homeHeader && (getComputedStyle(homeHeader).display === 'none' || homeHeader.getBoundingClientRect().height === 0));
         const topbarRect = document.getElementById('ide-workbench-topbar')?.getBoundingClientRect();
-        const unifiedTopbarOk = Boolean(topbarRect && topbarRect.height > 0 && topbarRect.height <= 36);
-        const dupHeaderHidden = !hdrShown('chat-session-title') && !hdrShown('btn-chat-quick-switch');
+        const unifiedTopbarOk = Boolean(topbarRect && topbarRect.height >= 44 && topbarRect.height <= 56 && hdrShown("phone-thread"));
+        const dupHeaderHidden = hdrShown('chat-session-title') && !hdrShown('btn-chat-quick-switch') && !hdrShown('ide-editor-tabs-bar');
         const moreBtnVisible = hdrShown('btn-chat-more');
-        const overflowMobile = Math.max(overflowPulse, Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        const overflowMobile = Math.max(overflowHome, Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
         return {
-          pulseActive,
-          mobBarPulseVisible,
+          sessionsActive,
+          homeHeaderVisible,
           mobBarChatHidden,
           unifiedTopbarOk,
-          dockAnalyticsLbl,
+          settingsLabel,
           dupHeaderHidden,
           moreBtnVisible,
           overflowMobile
         };
       })()`);
-      assert.strictEqual(mobileColdBoot.pulseActive, true, 'Mobile (390x844) cold boot must open #view-pulse.active');
-      assert.strictEqual(mobileColdBoot.mobBarPulseVisible, true, 'Mobile Pulse must display slim .mobile-topbar');
+      assert.strictEqual(mobileColdBoot.sessionsActive, true, 'Mobile (390x844) cold boot must open #view-sessions.active');
+      assert.strictEqual(mobileColdBoot.homeHeaderVisible, true, 'Mobile Sessions must display slim .mobile-topbar');
       assert.strictEqual(mobileColdBoot.mobBarChatHidden, true, 'Mobile Workbench must collapse .mobile-topbar');
-      assert.strictEqual(mobileColdBoot.unifiedTopbarOk, true, 'Mobile Workbench must use single 34px #ide-workbench-topbar');
-      assert.ok(mobileColdBoot.dockAnalyticsLbl.includes('Settings'), `5th mobile dock tab must read Settings, got "${mobileColdBoot.dockAnalyticsLbl}"`);
-      assert.strictEqual(mobileColdBoot.dupHeaderHidden, true, 'Mobile Chat must hide duplicate #chat-session-title and #btn-chat-quick-switch');
+      assert.strictEqual(mobileColdBoot.unifiedTopbarOk, true, 'Mobile Workbench must use single touch-sized #ide-workbench-topbar');
+      assert.ok(mobileColdBoot.settingsLabel.includes('Settings'), `Settings menu item must read Settings, got "${mobileColdBoot.settingsLabel}"`);
+      assert.strictEqual(mobileColdBoot.dupHeaderHidden, true, 'Mobile Chat shows one title and hides the tab strip');
       assert.strictEqual(mobileColdBoot.moreBtnVisible, true, 'Mobile Chat must show unified #btn-chat-more trigger');
       assert.strictEqual(mobileColdBoot.overflowMobile, 0, '0px horizontal overflow on mobile cold boot');
       console.log('[PASS] Adversarial #28: Phase 3 (v92) Desktop Workbench Default, 1-Sidebar Shell, Single-Control Rule, Header Inline Rename & Copy Scrub verified');
@@ -19156,8 +19160,8 @@ async function main() {
     }
 
     // -------------------------------------------------------------------------
-    // Adversarial #48: v138 Phase 1 UI Redesign (Unified 34px Workbench Topbar,
-    // Slim 40px Mobile Topbar + Auto-Collapse, Exception-Only Conn Pills,
+    // Adversarial #48: v138 Phase 1 UI Redesign (Responsive Workbench Topbar,
+    // Compact Mobile Topbar + Auto-Collapse, Exception-Only Conn Pills,
     // Touch Long-Press Rename & More Menu, Open VS Code Canvas, Compact Sessions Toolbar)
     // -------------------------------------------------------------------------
     {
@@ -19259,8 +19263,8 @@ async function main() {
             document.querySelector('#mobile-bottom-dock [data-tab="sessions"]')?.click();
             await new Promise((r) => setTimeout(r, 60));
             const mobBarSessRect = mobBar?.getBoundingClientRect();
-            const mobBarSessVis = Boolean(mobBar && getComputedStyle(mobBar).display !== 'none' && mobBarSessRect.height > 0 && mobBarSessRect.height <= 46);
-            const sessTbRect = document.querySelector('#view-sessions .sessions-toolbar')?.getBoundingClientRect();
+            const mobBarSessVis = Boolean(mobBar && getComputedStyle(mobBar).display !== 'none' && mobBarSessRect.height > 0 && mobBarSessRect.height <= 56);
+            const sessTbRect = document.querySelector('#phone-toolbar')?.getBoundingClientRect();
             const sessOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
             const activeCount = document.getElementById('sess-active-count')?.textContent?.trim();
 
@@ -19285,15 +19289,15 @@ async function main() {
           })()`);
           assert.strictEqual(vpProbe.chatTabBootOk, true, `${vp.name}: preboot must set chat-tab-active`);
           assert.strictEqual(vpProbe.mobBarCollapsedInChat, true, `${vp.name}: .mobile-topbar must auto-collapse in Workbench`);
-          assert.ok(vpProbe.topbarH > 0 && vpProbe.topbarH <= 36, `${vp.name}: unified topbar height must be <=36px (got ${vpProbe.topbarH})`);
+          assert.ok((vp.name === 'tablet-768' ? vpProbe.topbarH > 0 && vpProbe.topbarH <= 36 : vpProbe.topbarH >= 44 && vpProbe.topbarH <= 56), `${vp.name}: unified topbar height must fit the touch header (got ${vpProbe.topbarH})`);
           assert.strictEqual(vpProbe.dupMainHidden, true, `${vp.name}: duplicate .chat-header-main must stay hidden`);
           assert.strictEqual(vpProbe.connPillShown, true, `${vp.name}: exception-only #chat-conn-pill must show when offline/unpaired`);
           assert.strictEqual(vpProbe.asstBg, 'rgba(0, 0, 0, 0)', `${vp.name}: assistant turn canvas must be transparent`);
           assert.strictEqual(vpProbe.asstBorder, '0px', `${vp.name}: assistant turn canvas must have 0px border`);
           assert.strictEqual(vpProbe.asstShadow, 'none', `${vp.name}: assistant turn canvas must have no box-shadow`);
           assert.strictEqual(vpProbe.chatOverflow, 0, `${vp.name}: Workbench overflow must be 0px`);
-          assert.strictEqual(vpProbe.mobBarSessVis, true, `${vp.name}: Sessions must show slim 40px .mobile-topbar (h=${vpProbe.mobBarSessH})`);
-          const maxSessTbH = vp.width < 360 ? 160 : 145;
+          assert.strictEqual(vpProbe.mobBarSessVis, true, `${vp.name}: Sessions must show compact .mobile-topbar (h=${vpProbe.mobBarSessH})`);
+          const maxSessTbH = vp.name === 'tablet-768' ? 145 : 70;
           assert.ok(vpProbe.sessTbH > 0 && vpProbe.sessTbH <= maxSessTbH, `${vp.name}: compact Sessions toolbar must be <=${maxSessTbH}px (got ${vpProbe.sessTbH})`);
           assert.strictEqual(vpProbe.sessOverflow, 0, `${vp.name}: Sessions overflow must be 0px`);
           assert.strictEqual(vpProbe.activeCount, '2', `${vp.name}: Active count must include working + waiting and exclude pending Live stopwatch (got ${vpProbe.activeCount})`);
@@ -19337,11 +19341,11 @@ async function main() {
           document.getElementById('cmd-close')?.click();
 
           // Touch long-press on active tab (>500ms) starts inline rename on .ide-tab-title; movement cancels
-          const actTab = document.querySelector('#ide-editor-tabs .ide-editor-tab.active');
+          const actTab = document.querySelector('#phone-thread');
           actTab?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 60, clientY: 18 }));
           actTab?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 78, clientY: 18 }));
           await new Promise((r) => setTimeout(r, 540));
-          const movedDidNotEdit = actTab?.querySelector('.ide-tab-title')?.getAttribute('contenteditable') !== 'true';
+          const movedDidNotEdit = actTab?.querySelector('#chat-session-title')?.getAttribute('contenteditable') !== 'true';
           actTab?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
 
           actTab?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 60, clientY: 18 }));
@@ -19350,13 +19354,13 @@ async function main() {
           actTab?.focus();
           actTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
           await new Promise((r) => setTimeout(r, 30));
-          const tabTitle = actTab?.querySelector('.ide-tab-title');
+          const tabTitle = actTab?.querySelector('#chat-session-title');
           const touchRenameStarted = tabTitle?.getAttribute('contenteditable') === 'true';
           if (touchRenameStarted) {
             tabTitle.textContent = 'Mobile Renamed Stream';
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
           }
-          const touchRenamedTxt = document.querySelector('#ide-editor-tabs .ide-editor-tab.active .ide-tab-title')?.textContent?.trim();
+          const touchRenamedTxt = document.querySelector('#phone-thread #chat-session-title')?.textContent?.trim();
 
           // Switch to Sessions: test Active · N filter, Filter popover, and search clear
           document.querySelector('#mobile-bottom-dock [data-tab="sessions"]')?.click();
@@ -19366,14 +19370,14 @@ async function main() {
           const activeFilteredIds = Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((n) => n.dataset.sessionId);
           document.getElementById('btn-sess-active-toggle')?.click();
 
-          document.getElementById('btn-sess-filter')?.click();
+          document.getElementById('phone-more').click();
           await new Promise((r) => setTimeout(r, 30));
-          const filterPop = document.getElementById('sess-filter-popover');
+          const filterPop = document.querySelector('#phone-filters[open]');
           const fRect = filterPop?.getBoundingClientRect();
           const filterPopOk = Boolean(filterPop && !filterPop.hidden && fRect.right <= 390 && fRect.left >= 0);
           document.querySelector('#sess-status-chips [data-status-filter="unread"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
-          const filterDotOn = document.getElementById('btn-sess-filter')?.classList.contains('is-active');
+          const filterDotOn = !document.getElementById('phone-clear').hidden;
           const unreadIds = Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((n) => n.dataset.sessionId);
           document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
 
@@ -19421,7 +19425,7 @@ async function main() {
         assert.strictEqual(interProbe.touchRenamedTxt, 'Mobile Renamed Stream', 'Touch inline rename Enter must update active tab title');
         assert.deepStrictEqual(interProbe.activeFilteredIds.sort(), ['p48-run-1', 'p48-wait-2'], `Active · N filter mismatch: ${JSON.stringify(interProbe.activeFilteredIds)}`);
         assert.strictEqual(interProbe.filterPopOk, true, '#sess-filter-popover must open inside 390x844 bounds');
-        assert.strictEqual(interProbe.filterDotOn, true, 'Non-all status filter must activate #btn-sess-filter indicator dot');
+        assert.strictEqual(interProbe.filterDotOn, true, 'Unread must show the clear-filter control');
         assert.deepStrictEqual(interProbe.unreadIds, ['p48-idle-2'], `Unread filter mismatch: ${JSON.stringify(interProbe.unreadIds)}`);
         assert.strictEqual(interProbe.clearVisible, true, 'Search input must reveal #sess-search-clear');
         assert.strictEqual(interProbe.clearedVal, '', '#sess-search-clear must clear search query');
@@ -19527,7 +19531,7 @@ async function main() {
         assert.strictEqual(desk48.mobileOnlyMenuCount, 0, 'Desktop #chat-more-menu must hide mobile-only duplicate actions');
         assert.strictEqual(desk48.overflow, 0, 'Desktop overflow must remain 0px');
 
-        console.log('[PASS] Adversarial #48: v138 Phase 1 Unified 34px Workbench Chrome, Auto-Collapse Topbar, Touch Long-Press Rename, Open Canvas & Compact Sessions Header verified');
+        console.log('[PASS] Adversarial #48: v138 Phase 1 Responsive Workbench Chrome, Auto-Collapse Topbar, Touch Long-Press Rename, Open Canvas & Compact Sessions Header verified');
       } finally {
         srv.mockStatePayload = null;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
@@ -24280,14 +24284,15 @@ async function main() {
           const btn = () => document.getElementById('btn-sess-drafts-toggle');
           const card = (id) => document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
           const blk = () => document.querySelector('#view-sessions .session-group-block[data-session-group="g57"]');
-          await waitFor(() => btn() && !btn().hidden && blk());
+          await waitFor(() => document.getElementById('phone-more').offsetHeight && btn() && !btn().hidden && blk());
           // Fold the group on the phone (the desktop folding above is the same preference)
           if (!blk()?.classList.contains('collapsed')) {
             blk()?.querySelector('.session-group-toggle')?.click();
             await waitFor(() => blk()?.classList.contains('collapsed'));
           }
           const badge = blk()?.querySelector('.group-draft-badge');
-          const search = document.querySelector('#view-sessions .sess-search-wrap');
+          document.querySelector('#phone-more').click();
+          const search = document.querySelector('#phone-toolbar .sess-search-wrap');
           const lbl = btn()?.querySelector('.sess-drafts-toggle-label');
           const out = {
             shown: Boolean(btn() && !btn().hidden && btn().getBoundingClientRect().width > 0),
@@ -24318,7 +24323,7 @@ async function main() {
           {
             shown: true,
             count: '2',
-            labelHidden: true,
+            labelHidden: false,
             grpBadge: '1',
             grpTip: '1 unsent draft',
             searchW: true,
@@ -24337,7 +24342,7 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'drafts-phone.png'), Buffer.from(shotM57.data, 'base64'));
         }
 
-        // 9b. Wider phones: below 480 px the pencil carries the button alone; from 480 px the word is back. The search
+        // 9b. Wider phones: the filter sheet always has room for the Drafts label. The search
         //     field keeps its room and nothing spills over either way.
         const widths57 = {};
         for (const w of [420, 480]) {
@@ -24346,19 +24351,22 @@ async function main() {
             await new Promise((r) => setTimeout(r, 150));
             const btn = document.getElementById('btn-sess-drafts-toggle');
             const lbl = btn?.querySelector('.sess-drafts-toggle-label');
-            const search = document.querySelector('#view-sessions .sess-search-wrap');
-            return {
+            document.querySelector('#phone-more').click();
+            const search = document.querySelector('#phone-toolbar .sess-search-wrap');
+            const out = {
               shown: Boolean(btn && !btn.hidden && btn.getBoundingClientRect().width > 0),
               word: lbl ? getComputedStyle(lbl).display !== 'none' : false,
               searchOk: Math.round(search?.getBoundingClientRect().width || 0) >= 110,
               overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
             };
+            document.querySelector('#phone-filters').close();
+            return out;
           })()`);
         }
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         assert.deepStrictEqual(
           widths57,
-          { 420: { shown: true, word: false, searchOk: true, overflowX: 0 }, 480: { shown: true, word: true, searchOk: true, overflowX: 0 } },
+          { 420: { shown: true, word: true, searchOk: true, overflowX: 0 }, 480: { shown: true, word: true, searchOk: true, overflowX: 0 } },
           `#57 phone toolbar at 420 and 480 px: ${JSON.stringify(widths57)}`
         );
 
@@ -31204,6 +31212,12 @@ async function main() {
         })(${JSON.stringify(JSON.stringify(stQuiet))})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
         for (let i = 0; i < 40; i++) {
+          await evalJs(`(() => {
+            if (document.readyState === 'complete' && document.querySelector('#view-sessions.active')) {
+              document.querySelector('.mobile-topbar .phone-menu-trigger').click();
+              document.querySelector('[data-phone-go="pulse"]').click();
+            }
+          })()`).catch(() => {});
           const ready = await evalJs(`Boolean(document.getElementById('pulse-stopwatch-status-line'))`).catch(() => false);
           if (ready) break;
           await new Promise((r) => setTimeout(r, 100));
@@ -33662,7 +33676,7 @@ async function main() {
           `Editor tab mechanics + shortcut sheet failed: ${JSON.stringify(tabsAndShortcuts77)}`
         );
 
-        // 6. Mobile < 1025px fallback: approval push opens session chat (not desktop Inbox); Inbox shortcut falls back to Pulse queue; desktop-only-btn hidden
+        // 6. Mobile < 1025px fallback: approval push opens session chat (not desktop Inbox); Inbox shortcut opens Needs you; desktop-only-btn hidden
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
         await sleep77(80);
         const mobFallback77 = await evalJs(`(() => {
@@ -33691,12 +33705,12 @@ async function main() {
             appTab: pAfterApp.activeTab,
             appThread: pAfterApp.selectedThreadId,
             inboxStyleHidden,
-            shortcutTab: pAfterShortcut.activeTab
+            shortcutTab: pAfterShortcut.activeTab, filter: pAfterShortcut.sessStatus
           };
         })()`);
         assert.deepStrictEqual(
           mobFallback77,
-          { desktopBtnHiddenMob: true, appTab: 'chat', appThread: 's77-wait', inboxStyleHidden: true, shortcutTab: 'pulse' },
+          { desktopBtnHiddenMob: true, appTab: 'chat', appThread: 's77-wait', inboxStyleHidden: true, shortcutTab: 'sessions', filter: 'needs_input' },
           `Phone < 1025px Inbox deep-link fallback failed: ${JSON.stringify(mobFallback77)}`
         );
 
@@ -35064,6 +35078,10 @@ async function main() {
           width: 390,
           height: 844
         });
+        await evalJs(`(() => {
+          document.querySelector('.mobile-topbar .phone-menu-trigger').click();
+          document.querySelector('[data-phone-go="pulse"]').click();
+        })()`);
         const resMobile12 = await evalJs(`(() => ({
           standbyHidden: document.getElementById('pulse-standby-note')?.hidden,
           standbyText: document.getElementById('pulse-standby-note')?.textContent?.trim() || '',
@@ -41122,7 +41140,7 @@ async function main() {
             const ready = await evalJs(
               activeTab === 'chat'
                 ? `Boolean(window.__theoTestWs?.showToast && document.getElementById('composer-box')?.getBoundingClientRect().width > 0 && document.getElementById('toast-stack'))`
-                : `Boolean(window.__theoTestWs?.showToast && document.getElementById('mobile-bottom-dock')?.getBoundingClientRect().height > 0 && document.getElementById('toast-stack'))`
+                : `Boolean(window.__theoTestWs?.showToast && document.getElementById('phone-toolbar')?.getBoundingClientRect().height > 0 && document.getElementById('toast-stack'))`
             ).catch(() => false);
             if (ready) break;
           }
@@ -41500,11 +41518,11 @@ async function main() {
           toast('Copied');
           await sleep(240);
           const tr = rect(stack.lastElementChild);
-          const dock = rect(document.getElementById('mobile-bottom-dock'));
+          const dock = rect(document.getElementById('phone-toolbar'));
           const out = { aboveDock: tr.bottom <= dock.top - 8 + 0.5, compact: tr.width < innerWidth / 2 && Math.round(tr.right) === 378 };
           // Shown on Pulse, then the Chat tab opens: the message box takes the strip the toast sat in, and the toast
           // moves above it while it shows.
-          document.querySelector('#mobile-bottom-dock .dock-btn[data-tab="chat"]')?.click();
+          document.querySelector('#sessions-full-list .session-card')?.click();
           const deadline = Date.now() + 2000;
           while (Date.now() < deadline && !visibleRect(document.getElementById('composer-box'))) await sleep(40);
           await frames(3);
@@ -41591,7 +41609,7 @@ async function main() {
           `#102 landscape phone: no room for one line holds the toast (time stopped) until the panel goes: ${JSON.stringify(landHeld102)}`
         );
 
-        console.log('[PASS] Adversarial #102: toasts bottom-right (short one in the corner beside the message box at 1707 px, long one above the box on the right edge at 1440 px, off a pane-wide strip, hover pauses and leaving resumes, newest four shown, Dismiss vs open, no toast on a live send, direct-host send still toasts; re-placed while shown: split focus moving the message box, a Jump pill appearing, a phone switch from Pulse to Chat; phone column off the tasks strip, the Context Window drawer and a tall question panel, below the top bar, landscape too)');
+        console.log('[PASS] Adversarial #102: toasts bottom-right (short one in the corner beside the message box at 1707 px, long one above the box on the right edge at 1440 px, off a pane-wide strip, hover pauses and leaving resumes, newest four shown, Dismiss vs open, no toast on a live send, direct-host send still toasts; re-placed while shown: split focus moving the message box, a Jump pill appearing, a phone switch from Sessions to Chat; phone column off the tasks strip, the Context Window drawer and a tall question panel, below the top bar, landscape too)');
       } finally {
         srv.mockStatePayload = prevMock102;
         srv.mockThreadHandler = prevThread102;

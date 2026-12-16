@@ -3877,6 +3877,13 @@
       repoSel.innerHTML = repoOpts.join('');
     }
 
+    const phoneRoute = S.$('phone-route');
+    phoneRoute.hidden = !isNewDraft;
+    if (isNewDraft) {
+      const host = devSel?.selectedOptions[0]?.textContent || 'Choose host';
+      const workspace = repoSel?.selectedOptions[0]?.textContent || 'Choose workspace';
+      phoneRoute.textContent = host + ' \u00b7 ' + workspace + ' \u2304';
+    }
     const routeLblEl = S.$('composer-route-pill-label');
     const routeToggleBtn = S.$('btn-toggle-composer-route');
     if (routeLblEl) {
@@ -5756,6 +5763,9 @@
     if (folderEl) {
       folderEl.textContent = folderLabel;
     }
+    const phoneTitle = S.$('phone-thread');
+    phoneTitle.dataset.thread = activeRow?.id || '';
+    phoneTitle.lastElementChild.textContent = [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
@@ -11013,6 +11023,7 @@
     const draft = getQuestionDraft(cardKey);
     const questions = Array.isArray(meta.questions) ? meta.questions : [];
     const sessId = String(meta.sessionId || S.prefs.selectedThreadId || '').trim();
+    if (meta.fromRequest && S.stalePhoneRequest(sessId)) return;
     const provider = S.providerOfFeature(meta.provider, 'headless_approvals');
     // A Claude Code dialog takes one of its own choices; it is never skipped or answered in words from here.
     const isDialogCard = isDialogQuestionList(questions);
@@ -16083,6 +16094,7 @@
       compBox.classList.toggle('is-reply-compact', isReplyMode && !S.isNewSessionMode());
       compBox.classList.toggle('is-route-open', routeExpanded);
     }
+    S.$('phone-route').setAttribute('aria-expanded', String(routeExpanded));
     if (routingRow) {
       routingRow.hidden = !routeExpanded;
     }
@@ -18393,9 +18405,10 @@
       if (S.isPinLocked?.() || e.pointerType !== 'touch') return;
       if (e.target.closest('[data-close-editor-tab]')) return;
       const anyTab = e.target.closest('.ide-editor-tab:not(.is-draft)[data-editor-tab-id]');
-      const tid = anyTab?.dataset.editorTabId || '';
-      if (!tid || tid === '__new__') return;
-      const isActiveTab = anyTab.classList.contains('active');
+      const phone = tabsEl.id === 'phone-thread';
+      const tid = phone ? tabsEl.dataset.thread : anyTab?.dataset.editorTabId;
+      if (!tid || tid === '__new__' || tid === '__home__') return;
+      const isActiveTab = phone || anyTab.classList.contains('active');
       tabHoldStartX = e.clientX;
       tabHoldStartY = e.clientY;
       tabHoldTimer = setTimeout(() => {

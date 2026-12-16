@@ -117,6 +117,7 @@ module.exports = {
 
       // 1. Toolbar Select toggle fits inside 390px with 0px horizontal overflow; bulk bar starts hidden.
       const bootProbe = await evalJs(`(() => {
+        document.getElementById('phone-more').click();
         const btn = document.getElementById('btn-sess-select-toggle');
         const r = btn ? btn.getBoundingClientRect() : null;
         const bar = document.getElementById('sess-bulk-bar');
@@ -131,7 +132,7 @@ module.exports = {
       })()`);
       assert.strictEqual(bootProbe.exists, true, `#134 Select button exists: ${JSON.stringify(bootProbe)}`);
       assert.strictEqual(bootProbe.label, 'Select', `#134 Select button label: ${JSON.stringify(bootProbe)}`);
-      assert.ok(bootProbe.right <= 378, `#134 Select button fits inside 390px toolbar: ${JSON.stringify(bootProbe)}`);
+      assert.ok(bootProbe.right > 0 && bootProbe.right <= 378, `#134 Select button fits inside 390px toolbar: ${JSON.stringify(bootProbe)}`);
       assert.strictEqual(bootProbe.barHidden, true, `#134 bulk bar hidden initially: ${JSON.stringify(bootProbe)}`);
       assert.strictEqual(bootProbe.scrollW, 390, `#134 0px horizontal overflow at boot`);
       assert.strictEqual(bootProbe.titlesAttr, 0, `#134 zero [title] attributes`);
@@ -157,7 +158,7 @@ module.exports = {
             btnLabel: btn?.textContent?.replace(/\\s+/g, ' ').trim() || '',
             barHidden: Boolean(bar?.hidden),
             barBottom: br ? Math.round(br.bottom) : -1,
-            dockTop: dr ? Math.round(dr.top) : -1,
+            dockTop: dr && !dr.height ? innerHeight : -1,
             rightDisp,
             chkW: chkRect ? Math.round(chkRect.width) : 0,
             scrollW: document.documentElement.scrollWidth
@@ -166,7 +167,7 @@ module.exports = {
         assert.strictEqual(modeProbe.isSelectMode, true, `#134 ${theme}: .is-select-mode active`);
         assert.strictEqual(modeProbe.btnLabel, 'Done', `#134 ${theme}: toggle label flips to Done`);
         assert.strictEqual(modeProbe.barHidden, false, `#134 ${theme}: bulk bar visible`);
-        assert.ok(Math.abs(modeProbe.barBottom - modeProbe.dockTop) <= 2, `#134 ${theme}: bulk bar sits flush above dock: ${JSON.stringify(modeProbe)}`);
+        assert.ok(Math.abs(modeProbe.barBottom - modeProbe.dockTop) <= 2, `#134 ${theme}: bulk bar replaces the search toolbar at the bottom edge: ${JSON.stringify(modeProbe)}`);
         assert.strictEqual(modeProbe.rightDisp, 'none', `#134 ${theme}: card action buttons hidden in Select mode`);
         assert.ok(modeProbe.chkW >= 16, `#134 ${theme}: selection checkbox visible`);
         assert.strictEqual(modeProbe.scrollW, 390, `#134 ${theme}: 0px horizontal overflow in Select mode`);

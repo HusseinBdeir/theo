@@ -85,7 +85,7 @@
       const r = shown(el);
       if (r && r.top < vh * 0.3) topLimit = Math.max(topLimit, r.bottom);
     }
-    const dock = shown(S.$('mobile-bottom-dock'));
+    const dock = shown(S.$(S.isPhoneHome() ? 'phone-toolbar' : 'mobile-bottom-dock'));
     const footLimit = dock && dock.top > vh * 0.5 ? dock.top : vh;
     const sideEl = anchor?.closest?.('#ide-explorer-sidebar');
     const side = sideEl ? sideEl.getBoundingClientRect() : null;
@@ -112,7 +112,7 @@
       set('bottom', `${Math.round(bottom)}px`);
       maxH = vh - bottom - (topLimit + 8);
     } else {
-      const top = Math.max(ar ? ar.bottom : 0, topLimit) + 6;
+      const top = Math.max(ar ? ar.bottom : 0, topLimit) + (S.isPhoneHome() ? 4 : 6);
       set('bottom', 'auto');
       set('top', `${Math.round(top)}px`);
       maxH = footLimit - margin - top;
@@ -311,7 +311,7 @@
   // one line the stack waits out of sight (is-held) with its toasts' time stopped. The outline rail
   // pushes the column left when it reaches the stack. Re-placed every frame while a toast shows, since what lies
   // under it can change at any time (a pill appears, split focus moves the message box, a tab switch).
-  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock'];
+  const TOAST_FOOT_IDS = ['chat-question-dock', 'chat-live-bgtasks', 'ctx-popover', 'btn-chat-jump-bottom', 'btn-split-jump-bottom', 'mobile-bottom-dock', 'phone-toolbar'];
   const TOAST_TOP_SEL = '#wco-titlebar, #ide-workbench-topbar, .mobile-topbar';
   const TOAST_GAP = 6;
   let toastLastVw = 0;
@@ -473,7 +473,7 @@
       if (st.theoTab === tab) {
         startNotifHistoryStep();
       } else {
-        history.replaceState({ theoTab: tab, overlay: '' }, '');
+        history.replaceState({ theoTab: tab, overlay: '', ...(S.isPhoneHome() ? {phoneFrom: st.theoTab} : {}) }, '');
       }
     } catch {}
   }
@@ -3513,6 +3513,7 @@
       }
     }
 
+    if (S.isPhoneHome()) renderTelemetry();
     // Repo Quick Launchers
     const repoGrid = S.$('pulse-repo-launchers');
     if (repoGrid) {
@@ -4741,6 +4742,206 @@
     return !allSelected;
   }
 
+  // Keep one set of controls and handlers across phone rotation and desktop resizing.
+  const phoneMedia = matchMedia('(max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape)');
+  S.isPhoneHome = () => phoneMedia.matches;
+  let phoneAnchor;
+  function bindPhoneHome() {
+    const filters = S.$('phone-filters');
+    const menu = S.$('phone-menu');
+    const closeOnLock = new MutationObserver(() => {
+      if (S.isShellNavigationBlocked()) {
+        filters.close();
+        menu.close();
+      }
+    });
+    for (const gate of [S.$('pin-overlay'), S.$('auth-first-gate')]) {
+      if (gate) closeOnLock.observe(gate, {attributes:true, attributeFilter:['hidden']});
+    }
+    const toolbar = S.$('phone-toolbar');
+    S.bindEditorTabTouchRename(S.$('phone-thread'));
+    const moves = [
+      [S.$('chat-session-title'), S.$('phone-thread').querySelector('small')],
+      [toolbar, S.$('sess-bulk-bar')],
+      [S.$('sess-provider-seg'), null],
+      [document.querySelector('.sess-search-actions'), null],
+      [S.$('sess-status-chips'), null],
+      [S.$('sess-device-sec-lbl'), null],
+      [S.$('sess-device-chips'), null],
+      [S.$('history-phone'), null],
+      [S.$('telemetry-prov-seg'), S.$('phone-usage-end')],
+      [S.$('telemetry-kpi-grid'), S.$('phone-usage-end')],
+      [S.$('telemetry-chart-stage').closest('.section-block'), S.$('phone-usage-end')],
+      [S.$('telemetry-top-table').closest('.section-block'), S.$('phone-usage-end')],
+      [S.$('pulse-bgtasks-section'), S.$('phone-job-end')]
+    ].map(([node, before]) => {
+      const slot = document.createComment(node.id || node.className);
+      node.before(slot);
+      return { node, before, slot };
+    });
+    function layout() {
+      const phone = phoneMedia.matches;
+      document.documentElement.classList.toggle('phone-home', phone);
+      menu.close();
+      filters.close();
+      for (const {node, before, slot} of moves) {
+        if (!phone) slot.after(node);
+        else if (before) before.before(node);
+        else filters.append(node);
+      }
+      S.$('btn-sess-new-session').querySelector('span').textContent = phone ? 'New' : 'New Session';
+    }
+    layout();
+    phoneMedia.addEventListener('change', () => {
+      layout();
+      if (phoneMedia.matches) phoneNavigate(S.prefs.activeTab, S.prefs.activeTab);
+      S.renderAll();
+    });
+    S.$('phone-project').onchange = () => {
+      S.$('view-container').scrollTop = 0;
+      S.renderSessionsView();
+    };
+    for (const sheet of [menu, filters]) {
+      sheet.addEventListener('click', e => {
+        if (e.target === sheet) {
+          const r = sheet.getBoundingClientRect();
+          if (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right || e.clientY > r.bottom) sheet.close();
+        }
+      });
+    }
+    document.addEventListener('click', e => {
+      if (!phoneMedia.matches || S.isShellNavigationBlocked()) return;
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const sheet = btn.closest('.phone-sheet');
+      if (btn.matches('[data-approve-act]') && stalePhoneRequest(btn.dataset.sessId)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (btn.matches('.phone-menu-trigger')) {
+        menu.querySelector('[data-phone-go="sessions"]').hidden = S.prefs.activeTab === 'sessions';
+        menu.querySelector('[data-phone-action="mobile-push-btn"]').hidden = S.prefs.activeTab !== 'chat';
+        S.closeFloatingUiMenus();
+        menu.showModal();
+      } else if (btn.id === 'phone-more') {
+        filters.showModal();
+      } else if (btn.hasAttribute('data-phone-close')) {
+        sheet.close();
+      } else if (btn.dataset.phoneAction) {
+        sheet?.close();
+        S.closeFloatingUiMenus();
+        S.$(btn.dataset.phoneAction)?.click();
+      } else if (btn.hasAttribute('data-phone-back')) {
+        if (S.prefs.inspectorOpen) { S.setInspectorOpen(false); return; }
+        if (!S.$('chat-more-menu').hidden) { S.closeFloatingUiMenus(); return; }
+        S.noteOwnerNavigation?.();
+        if (history.state?.phoneFrom && !history.state.overlay) history.back();
+        else S.switchTab('sessions');
+      } else if (btn.dataset.phoneGo) {
+        sheet.close();
+        S.switchTab(btn.dataset.phoneGo);
+      } else if (btn.id === 'phone-git') {
+        S.closeFloatingUiMenus();
+      } else if (btn.dataset.phoneStatus || btn.id === 'phone-clear') {
+        const status = btn.dataset.phoneStatus || 'all';
+        if (btn.id === 'phone-clear' || status !== 'working') {
+          S.prefs.sessProvider = 'all';
+          S.prefs.selectedDeviceFilter = 'all';
+          S.$('phone-project').value = '';
+        }
+        S.prefs.sessStatus = status;
+        S.prefs.sessActiveOnly = S.prefs.sessDraftsOnly = false;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        S.$('view-container').scrollTop = 0;
+        S.renderSessionsView();
+        const query = S.$('sess-search-input').value;
+        if (query.trim().length >= 3) S.scheduleTranscriptSearch(query, { immediate: true, provider: S.prefs.sessProvider });
+      } else if (sheet && btn.matches('[data-toggle-sess-select],[data-group-act],[data-session-storage],[data-history-toggle],[data-status-filter],#btn-sess-drafts-toggle,#btn-sess-active-toggle')) {
+        sheet.close();
+      }
+    }, true);
+  }
+
+  function phoneNavigate(from, to) {
+    if (!phoneMedia.matches) return;
+    const list = S.$('view-container');
+    if (from === 'sessions' && to !== from && S.$('view-sessions').classList.contains('active')) {
+      const top = list.getBoundingClientRect().top;
+      const card = Array.from(S.$('sessions-full-list').querySelectorAll('.session-card[data-session-id]'))
+        .find(el => el.getBoundingClientRect().bottom > top);
+      phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
+        focus: document.activeElement };
+    }
+    S.$('phone-menu').close();
+    S.$('phone-filters').close();
+    S.$('phone-heading').textContent = ({sessions:'Sessions', pulse:'Accounts', analytics:'Settings', workspaces:'Git'})[to] || '';
+    if (from === 'chat' && to !== from) S.flushComposerDraftSave?.();
+    if (to !== from) list.scrollTop = 0;
+    if (to === 'sessions' && from === 'chat') S.clearPinnedNav?.();
+    if (to === 'sessions' && from !== to && phoneAnchor) {
+      const anchor = phoneAnchor;
+      requestAnimationFrame(() => {
+        if (S.prefs.activeTab !== 'sessions') return;
+        const card = anchor.id && S.$('sessions-full-list').querySelector('[data-session-id="' + CSS.escape(anchor.id) + '"]');
+        list.scrollTop = card ? list.scrollTop + card.getBoundingClientRect().top - anchor.y : anchor.scroll;
+        if (anchor.focus?.isConnected && anchor.focus.tagName === 'BUTTON') anchor.focus.focus({preventScroll:true});
+      });
+    }
+  }
+  function closePhoneSheet() {
+    const sheet = document.querySelector('.phone-sheet[open]');
+    if (!sheet) return false;
+    sheet.close();
+    if (history.state?.theoTab !== S.prefs.activeTab) S.pushUiHistoryState('', history.state?.theoTab);
+    return true;
+  }
+
+  function routePhoneInbox(isInboxNav, threadId) {
+    if (!phoneMedia.matches || !isInboxNav || threadId) return false;
+    S.$('phone-project').value = '';
+    S.$('sess-search-input').value = '';
+    Object.assign(S.prefs, {sessStatus:'needs_input', sessProvider:'all', selectedDeviceFilter:'all', sessDraftsOnly:false, sessActiveOnly:false});
+    S.switchTab('sessions');
+    S.syncData({ force:true }).catch(() => {});
+    return true;
+  }
+
+  function phoneStartTab(tab) {
+    if (!phoneMedia.matches) return tab;
+    const id = S.prefs.selectedThreadId;
+    const empty = tab === 'chat' && !S.isNewSessionMode() &&
+      (!id || id === '__home__' || id === '__inbox__' ||
+        (S.appState?.rows?.length && !S.appState.rows.some(r => r.id === id) &&
+          !S.threadsCache?.[id] && !String(id).startsWith('draft-new-')));
+    if (tab !== 'pulse' && !empty) return tab;
+    Object.assign(S.prefs, {
+      activeTab:'sessions', sessStatus:tab === 'chat' && id === '__inbox__' ? 'needs_input' : 'all',
+      sessProvider:'all', selectedDeviceFilter:'all', sessDraftsOnly:false, sessActiveOnly:false
+    });
+    return 'sessions';
+  }
+
+  function stalePhoneRequest(id) {
+    if (!phoneMedia.matches) return false;
+    const row = S.appState?.rows?.find(r => r.id === id);
+    if (!S.isSurfaceOffline() && !isRowHostOffline(row)) return false;
+    S.showToast('Reconnect and refresh this request before answering.');
+    S.syncData({ force:true }).catch(() => {});
+    return true;
+  }
+
+  const phoneRequests = new Map();
+  function phoneState(r) {
+    const n = phoneRequests.get(r.id);
+    if (n) return n > 1 ? n + ' requests' : 'Needs you';
+    if (isRowHostOffline(r)) return 'Offline';
+    if (r.status === 'working') return 'Running';
+    if (r.unread) return 'Unread';
+    if (r.status === 'completed') return 'Done';
+    return r.statusLabel || r.status || '';
+  }
+
   function renderSessionCardHtml(r, subMeta = null) {
     if (subMeta?.missingParent) return S.missingParentHtml(r, subMeta);
     if (r.isLinkedDraft || r.id === '__new__') {
@@ -4844,6 +5045,7 @@
         ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
         : S.timeAgo(S.getRowLastWorkedMs(r));
     const metaItems = [
+      S.isPhoneHome() && phoneState(r) ? `<span class="sess-meta-item phone-state">${S.esc(phoneState(r))}</span>` : '',
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',
       displayModel ? `<span class="sess-meta-item">${S.esc(displayModel)}</span>` : '',
@@ -5099,7 +5301,32 @@
     if (!container) return;
     const hideDesktop = S.isClaudeDesktopHidden();
     const historyQuery = (S.$('sess-search-input')?.value || '').trim().toLowerCase();
+    const phone = S.isPhoneHome();
+    const project = phone ? S.$('phone-project') : null;
+    phoneRequests.clear();
+    if (phone) {
+      for (const item of S.collectInboxItems()) {
+        phoneRequests.set(item.sessionId, (phoneRequests.get(item.sessionId) || 0) + 1);
+      }
+      S.$('phone-waiting').textContent = phoneRequests.size || '';
+      document.querySelectorAll('[data-phone-status]').forEach(btn =>
+        btn.setAttribute('aria-pressed', String(btn.dataset.phoneStatus === S.prefs.sessStatus)));
+      if (S.prefs.sessStatus === 'working') renderPulseBgTasksSection();
+      const jobs = S.$('phone-jobs');
+      jobs.hidden = S.prefs.sessStatus !== 'working' || S.$('pulse-bgtasks-section').hidden;
+      if (!jobs.hidden) S.$('phone-job-count').textContent = S.$('pulse-bgtasks-count-pill').textContent;
+    }
     const available = S.historySource(true, historyQuery).filter(r => r.id && (!hideDesktop || !S.isClaudeDesktopRow(r)));
+    if (phone) {
+      const folders = Array.from(new Set(available.map(r => r.folder).filter(Boolean))).sort();
+      const selected = project.value;
+      if (selected && !folders.includes(selected)) folders.unshift(selected);
+      if (project.dataset.folders !== JSON.stringify(folders)) {
+        project.dataset.folders = JSON.stringify(folders);
+        project.replaceChildren(new Option('All projects',''), ...folders.map(name => new Option(name,name)));
+        project.value = selected;
+      }
+    }
     const dates = S.recentSections(available);
     const historyMode = S.prefs.sessStatus === 'archived';
     const recentOnly = !historyQuery && S.prefs.sessStatus === 'all' && !S.prefs.sessDraftsOnly && !S.prefs.sessActiveOnly;
@@ -5113,7 +5340,9 @@
     qClearBtn?.closest('.sess-search-wrap')?.classList.toggle('has-query', Boolean(q));
 
     const activeTotalAll = rows.filter((r) => !r.archived).length;
-    const isWorkingRow = (r) => !r.archived && !isRowHostOffline(r) && r.status === 'working';
+    const isWorkingRow = (r) => !r.archived && !isRowHostOffline(r) &&
+      (r.status === 'working' || (phone && (S.isSessionActivelyRunning?.(r.id) ||
+        getSessionBackgroundTasks(r, S.threadsCache?.[r.id]).runningCount > 0)));
     const isLiveReleaseHold = (r) => {
       const mark = S.getRawSessionReleaseMark?.(r);
       if (!mark) return false;
@@ -5178,7 +5407,7 @@
       }
     });
 
-    const provOnlyRows = rows.filter((r) => S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
+    const provOnlyRows = rows.filter((r) => (!project?.value || r.folder === project.value) && S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
     const fleetDevices = S.getUnifiedFleetDevices();
     const devSecLbl = S.$('sess-device-sec-lbl');
     if (devSecLbl) devSecLbl.hidden = fleetDevices.length <= 1;
@@ -5260,6 +5489,17 @@
         Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
       filterBtnEl.classList.toggle('is-active', hasStatusOrHost);
     }
+    if (phone) {
+      const filters = [
+        project.value, S.prefs.sessProvider !== 'all' && S.providerLabel(S.prefs.sessProvider),
+        devFilterVal && (fleetDevices.find(d => d.id === devFilterVal)?.name || 'Host'),
+        S.prefs.sessActiveOnly && 'Active', S.prefs.sessDraftsOnly && 'Drafts',
+        ({open:'Open tabs', unread:'Unread', archived:'History'})[S.prefs.sessStatus]
+      ].filter(Boolean);
+      const clear = S.$('phone-clear');
+      clear.hidden = !filters.length;
+      clear.textContent = filters.join(' / ') + '  \u00b7  Clear filters \u00d7';
+    }
     const chipCounts = {
       all: provRows.filter((r) => !r.archived).length,
       needs_input: provRows.filter((r) => !r.archived && r.status === 'waiting').length,
@@ -5294,12 +5534,15 @@
     );
     const linkedDraftParentId =
       S.prefs.sessStatus !== 'archived' && linkedDraftInProv ? linkedDraftBase?.parentId || '' : '';
+    // Keep transcript matches inside the same explicit phone filters as title matches.
+    const searchScope = phone && q && (project.value || S.prefs.sessStatus !== 'all' ||
+      S.prefs.sessActiveOnly || S.prefs.sessDraftsOnly) ? new Set() : null;
     const rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
       } else {
         if (r.archived && !(q && S.prefs.sessStatus === 'all')) return false;
-        if (S.prefs.sessStatus === 'needs_input' && r.status !== 'waiting') return false;
+        if (S.prefs.sessStatus === 'needs_input' && (phone ? !phoneRequests.has(r.id) : r.status !== 'waiting')) return false;
         if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
         if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
@@ -5307,6 +5550,7 @@
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
         if (smartFoldActive && !r.pinned && !S.needsAttention(r) && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
       }
+      searchScope?.add(r.id);
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
         const hay = `${r.title} ${r.folder} ${r.branch} ${r.model} ${r.provider} ${r.deviceName || ''} ${grpName}`.toLowerCase();
@@ -5370,7 +5614,7 @@
           providerFilter: S.prefs.sessProvider || 'all',
           deviceFilter: S.prefs.selectedDeviceFilter || 'all',
           excludeIds: nameMatchIds
-        })
+        }).filter(hit => !searchScope || searchScope.has(hit.sessionId))
       : [];
     const tsState = S.transcriptSearchState || {};
     const searchIsLoading = Boolean(
@@ -5380,7 +5624,7 @@
     );
 
     const sessFilterActive = Boolean(
-      q ||
+      q || project?.value ||
         S.prefs.sessStatus !== 'all' ||
         Boolean(S.prefs.sessActiveOnly) ||
         Boolean(S.prefs.sessDraftsOnly) ||
@@ -5401,7 +5645,8 @@
       (sessFilterActive || smartFoldActive || groups.length === 0)
     ) {
       const hasActiveFilters = Boolean(S.prefs.sessProvider !== 'all' || sessFilterActive);
-      const emptyLabel = historyMode && !q ? 'No sessions in history.' :
+      const emptyLabel = phone && !q && S.prefs.sessStatus === 'needs_input' && !phoneRequests.size ? 'You are caught up.' :
+        historyMode && !q ? 'No sessions in history.' :
         rows.length === 0
           ? 'Syncing live sessions from your PC…'
           : showContentSearch
@@ -5936,6 +6181,10 @@
       if (S.prefs.activeTab === 'analytics') renderAnalyticsView();
       return true;
     }
+    if (S.isPhoneHome()) {
+      S.showToast('Open Share or your browser menu and choose Add to Home Screen.');
+      return false;
+    }
     S.showToast?.('Use your browser menu (Apps > Install THEO) to open in its own window, then click the chevron beside the window buttons.');
     return false;
   }
@@ -5952,6 +6201,13 @@
     const titleEl = S.$('settings-install-title');
     const subEl = S.$('settings-install-sub');
     const btnEl = S.$('btn-settings-install');
+    if (S.isPhoneHome()) {
+      block.hidden = isInstalledAppWindow();
+      titleEl.textContent = 'Install THEO';
+      subEl.textContent = 'Add THEO to your home screen for quick access.';
+      btnEl.hidden = false;
+      return;
+    }
     if (isWcoActive()) {
       block.hidden = true;
       return;
@@ -6381,9 +6637,7 @@
     else closeShortcutsModal();
   }
 
-  function renderAnalyticsView() {
-    return S.runViewBoundary('analytics', 'Analytics & Settings', { elId: 'view-analytics', mode: 'prepend' }, () => {
-    syncSettingsInstallBlock();
+  function renderTelemetry() {
     const prov = S.prefs.telemetryProv || 'all';
     const summaryObj = S.appState?.summaryByProvider?.[prov] || S.appState?.summary || {
       today: { tokens: 0, turns: 0, sessions: 0, input: 0, cached: 0, output: 0 },
@@ -6475,6 +6729,12 @@
       `;
     }
 
+  }
+
+  function renderAnalyticsView() {
+    return S.runViewBoundary('analytics', 'Analytics & Settings', { elId: 'view-analytics', mode: 'prepend' }, () => {
+    syncSettingsInstallBlock();
+    if (!S.isPhoneHome()) renderTelemetry();
     // Web Push Notifications Settings Card
     const pushPanel = S.$('push-settings-panel');
     if (pushPanel) {
@@ -6787,7 +7047,7 @@
       { title: 'Opus 5.5: Cross-Check Diff / Spec (Free Pool)', sub: 'Opus Pool Route', act: 'opus-audit' },
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
       { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
-      { title: 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
+      { title: S.isPhoneHome() ? 'Accounts & usage' : 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
       { title: 'Open All Sessions (Filter, Search & History)', sub: 'View', act: 'tab-sessions' },
       { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },
       { title: 'Open Settings & Fleet Pairing', sub: 'View', act: 'tab-analytics' },
@@ -7025,6 +7285,7 @@
       return true;
     }
     if (e.target.closest('#btn-reset-sess-filters')) {
+      S.$('phone-project').value = '';
       S.prefs.sessProvider = 'all';
       S.prefs.sessStatus = 'all';
       S.prefs.sessActiveOnly = false;
@@ -7333,9 +7594,11 @@
     if (inboxParam || threadParam || remParam || tabParam || newParam) {
       try {
         const cleanUrl = location.pathname + (location.hash || '');
+        const coldThread = S.isPhoneHome() && !fromLaunchQueue && Boolean(threadParam);
+        if (coldThread) S.prefs.activeTab = 'sessions';
         const defaultTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
         history.replaceState(
-          { theoTab: tabParam || (newParam || inboxParam ? 'chat' : S.prefs.activeTab || defaultTab), overlay: '' },
+          { theoTab: coldThread ? 'sessions' : tabParam || (newParam || inboxParam ? 'chat' : S.prefs.activeTab || defaultTab), overlay: '' },
           '',
           cleanUrl
         );
@@ -7375,6 +7638,7 @@
   }
 
   Object.assign(S, {
+    stalePhoneRequest, bindPhoneHome, phoneNavigate, phoneStartTab, routePhoneInbox, closePhoneSheet,
     sessionCardDotClass,
     holdSessionCardOrder,
     cancelAllSessionBgTasks,
@@ -7432,7 +7696,7 @@
     placeToastStack,
     runToastPlacement,
     positionSessFilterPopover,
-    renderAnalyticsView,
+    renderAnalyticsView, renderTelemetry,
     buildReleaseTiersView,
     buildTierYesPrompt,
     startTierYesSession,

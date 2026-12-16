@@ -4028,13 +4028,13 @@
     });
   }
 
-  function pushUiHistoryState(overlay = '') {
+  function pushUiHistoryState(overlay = '', phoneFrom = '') {
     if (suppressHistoryPush) return;
     // Held while the notifications panel's step back off its own entry is on its way, made once it lands (views.js).
     if (S.deferNotifHistoryPush?.(overlay)) return;
     try {
       const fallbackTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
-      history.pushState({ theoTab: prefs.activeTab || fallbackTab, overlay }, '');
+      history.pushState({ theoTab: prefs.activeTab || fallbackTab, overlay, ...(phoneFrom ? {phoneFrom} : {}) }, '');
     } catch {}
   }
 
@@ -4269,10 +4269,11 @@
       S.setSessionSelectMode(false, { skipRender: true });
     }
     const prevTab = prefs.activeTab;
+    S.phoneNavigate(prevTab, target);
     prefs.activeTab = target;
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (prevTab && prevTab !== target) {
-      pushUiHistoryState();
+      pushUiHistoryState('', S.isPhoneHome() ? prevTab : '');
     }
 
     $('view-container')?.classList.toggle('chat-active', target === 'chat');
@@ -6749,7 +6750,7 @@
         document.querySelectorAll('#telemetry-prov-seg .seg-btn').forEach((b) =>
           b.classList.toggle('active', b === telSeg)
         );
-        S.renderAnalyticsView();
+        S.renderTelemetry();
         return;
       }
 
@@ -8002,6 +8003,7 @@
     window.addEventListener('popstate', (ev) => {
       // The notifications panel stepping back off its own entry after a close that was not Back (views.js).
       if (S.consumeNotifHistoryStep?.()) return;
+      if (S.closePhoneSheet()) return;
       if (isPinLocked()) return;
       const palPop = $('theme-palette-popover');
       const ctxMenu = $('ide-context-menu');
@@ -8209,7 +8211,8 @@
     // A tap on a release tier's ready push is its Say yes: the switch request filled in, never sent (views.js).
     if (!isInboxNav && !threadId && S.handleTierReadyPushNav?.(nav)) return true;
 
-    if (isInboxNav && S.inboxFitsWidth?.()) {
+    if (S.routePhoneInbox(isInboxNav, threadId)) return true;
+    if (isInboxNav && S.inboxFitsWidth?.() && !S.isPhoneHome()) {
       S.openInbox({
         selectKey: String(nav.inboxKey || ''),
         approvalId: derivedAppId,
@@ -8238,8 +8241,7 @@
       prefs.lastReplyThreadId = threadId;
       prefs.composerMode = 'reply';
       S.noteSplitActiveThreadSelected?.(threadId);
-      prefs.activeTab = 'chat';
-      saveJson(STORAGE_KEYS.PREFS, prefs);
+      if (!S.isPhoneHome() || history.state?.overlay === 'notif-modal') prefs.activeTab = 'chat';
       switchTab('chat');
       renderAll();
       S.fetchThreadDetail(threadId, nav.provider || pinnedNavProvider || '').catch(() => {});
@@ -8261,8 +8263,7 @@
           }
         }
       }
-      prefs.activeTab = targetTab;
-      saveJson(STORAGE_KEYS.PREFS, prefs);
+      if (!S.isPhoneHome() || history.state?.overlay === 'notif-modal') prefs.activeTab = targetTab;
       switchTab(targetTab);
       renderAll();
       if (String(notifTag || '').startsWith('theo-quota-')) {
@@ -8377,7 +8378,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.105.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.106.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8554,6 +8555,7 @@
       S.claimSixDigitPairCode(bootAuthLaunchCode).catch(() => {});
     }
     loadPersonalLedgerFromLocal();
+    S.bindPhoneHome();
     bindEvents();
     if (bootTheoMigrateErrorReason) {
       showToast(
@@ -8705,6 +8707,7 @@
         const safeTabParam = navBlocked || tabParam === 'discipline' ? '' : tabParam;
         const rawStartTab = safeTabParam || (prefs.activeTab === 'discipline' ? 'pulse' : prefs.activeTab) || 'pulse';
         let startTab = ['pulse', 'sessions', 'chat', 'workspaces', 'analytics'].includes(rawStartTab) ? rawStartTab : 'pulse';
+        startTab = S.phoneStartTab(startTab);
         if (!navBlocked && isDesktopBoot && !prefs.desktopWorkbenchBootV92) {
           prefs.desktopWorkbenchBootV92 = true;
           if (
@@ -8814,7 +8817,7 @@
     }
   }
 
-  Object.assign(S, { isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
+  Object.assign(S, { isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {

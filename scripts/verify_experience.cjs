@@ -3687,7 +3687,35 @@ async function runExperienceGate(opts = {}) {
         sessionId
       );
       const mh = mobHomeEval.result.value;
-      assert.ok(mh.hasHomeTab, `${mob.label} must render Home tab`);
+      assert.ok(mh.hasHomeTab, `${mob.label} must retain Home in the internal tab model`);
+      const navigation = await cdp.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const shown = selector => Boolean(document.querySelector(selector)?.offsetHeight);
+          const click = selector => document.querySelector(selector).click();
+          const list = '#sessions-full-list';
+          const home = shown('#view-sessions') && shown('#phone-toolbar') && !shown('#mobile-bottom-dock');
+          click('#phone-more');
+          const filters = shown('#phone-filters #btn-sess-select-toggle') && shown('#phone-filters #phone-project');
+          click('#phone-filters [data-phone-close]');
+          click('[data-phone-status="needs_input"]');
+          const count = Number(document.getElementById('phone-waiting').textContent);
+          const waiting = count > 0 && document.querySelectorAll(list + ' .session-card').length === count;
+          click(list + ' [data-session-id="wb-sess-input"]');
+          const thread = shown('#view-chat') && shown('#phone-thread') && !shown('#phone-toolbar') && !shown('#ide-editor-tabs-bar');
+          click('#view-chat [data-phone-back]');
+          for (let i = 0; i < 30 && !shown('#view-sessions'); i++) await new Promise(r => setTimeout(r, 50));
+          const back = shown('#view-sessions') && shown('[data-phone-status="needs_input"][aria-pressed="true"]');
+          click('[data-phone-status="working"]');
+          const tasks = shown('#phone-jobs');
+          click('.mobile-topbar .phone-menu-trigger');
+          click('[data-phone-go="pulse"]');
+          const accounts = shown('#view-pulse') && shown('#telemetry-kpi-grid') && !shown('#approvals-section');
+          return {home, filters, waiting, thread, back, tasks, accounts};
+        })()`, awaitPromise:true, returnByValue:true
+      }, sessionId);
+      assert.deepStrictEqual(navigation.result.value,
+        {home:true, filters:true, waiting:true, thread:true, back:true, tasks:true, accounts:true},
+        `${mob.label} phone navigation: ${JSON.stringify(navigation.exceptionDetails || navigation.result.value)}`);
       assert.strictEqual(mh.closeHidden, true, `${mob.label} Home tab close button must stay hidden`);
       assert.ok(mh.scrollW <= mh.winW, `${mob.label} Home view horizontal overflow: ${mh.scrollW} > ${mh.winW}`);
 
@@ -3737,6 +3765,13 @@ async function runExperienceGate(opts = {}) {
     }
 
     // Planted regression self-check: ensure our B5 / B6 / B10 checks catch planted regressions
+    // Tab truncation must be measured on a visible desktop tab strip.
+    await cdp.send('Emulation.setDeviceMetricsOverride',
+      {width:1440, height:900, deviceScaleFactor:1, mobile:false}, sessionId);
+    await cdp.send('Runtime.evaluate', {
+      expression:'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
+      awaitPromise:true
+    }, sessionId);
     const plantedSelf = await cdp.send(
       'Runtime.evaluate',
       {

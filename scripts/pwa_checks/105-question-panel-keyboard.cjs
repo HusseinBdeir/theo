@@ -236,7 +236,10 @@ module.exports = {
       assert.ok(toast105.offCard && (toast105.held || toast105.shown >= 1), `#105 a toast stays off the lifted card: ${JSON.stringify(toast105)}`);
 
       // 4. A keyboard that covers less than the space under the card leaves it on its own place (no jump on the way down)
-      const low105 = await kb105(844 - 110, 0);
+      // With no dock underneath, a 110px keyboard still overlaps the panel until the viewport pans.
+      const short105 = await kb105(844 - 110, 0);
+      assert.ok(short105.lifted && short105.card.bottom <= 734, '#105 short keyboard clears the card');
+      const low105 = await kb105(844 - 110, 60);
       assert.ok(low105.lifted && Math.abs(low105.card.bottom - rest105.card.bottom) <= 1 && Math.abs(low105.card.top - rest105.card.top) <= 1, `#105 never below its own place: ${JSON.stringify({ rest: rest105.card, low: low105.card })}`);
 
       // 5. Keyboard down: back in the column, every number cleared
