@@ -27131,6 +27131,11 @@ html[data-theme="light"] .sess-bulk-link {
   .acct-entry:not(.is-multi) .acct-disclosure { min-height: 30px; padding-block: 1px; line-height: 1.2; }
 }
 
+/* Reserve room for History while retaining the desktop session list density. */
+#ide-sidebar-tree .ide-tree-group-body { gap:0; }
+#ide-sidebar-tree .ide-tree-row { min-height:25px; padding-block:1px; }
+#history-desktop { padding-block:0; }
+#history-desktop button { padding-block:4px; }
 .history-bar {
   display:flex; align-items:center; flex:none; gap:4px; padding:3px 6px;
   border-top:1px solid var(--border-subtle); font-size:var(--fs-sm); color:var(--text-secondary);
