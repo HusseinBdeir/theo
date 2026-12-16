@@ -12426,11 +12426,26 @@ html[data-theme="light"] .q-dock-btn.primary {
   outline-offset: -2px;
 }
 
-.session-actions [data-menu-page="main"] {
+.session-actions [data-menu-back] {
   font-weight: 600;
 }
 
-.session-actions [data-menu-page]:not([data-menu-page="main"])::after {
+.session-menu-note {
+  padding: 4px 9px 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.session-actions .ctx-menu-label {
+  overflow-wrap: anywhere;
+}
+
+.session-actions [aria-current="true"] {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.session-actions [data-menu-page]:not([data-menu-back])::after {
   content: "";
   width: 6px;
   height: 6px;

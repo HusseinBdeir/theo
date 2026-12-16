@@ -307,11 +307,15 @@ module.exports = {
         const pin = '[data-sess-act="pin"]';
         const initial = visible(pin);
         menu.querySelector('[data-menu-page="organize"]').click();
-        const inside = visible(pin) && visible('[data-sess-act="group"]') && !visible('[data-sess-act="stop"]');
+        const inside = visible(pin) && visible('[data-menu-page="groups"]') && !visible('[data-sess-act="stop"]');
+        menu.querySelector('[data-menu-page="groups"]').click();
+        const picker = visible('[data-sess-act="group"]') && !visible(pin);
+        menu.querySelector('#session-groups [data-menu-back]').click();
+        const returned = visible(pin) && !visible('[data-sess-act="group"]');
         menu.querySelector('#session-organize [data-menu-page="main"]').click();
-        return [initial, inside, visible('[data-sess-act="stop"]') && !visible(pin)];
+        return [initial, inside, picker, returned, visible('[data-sess-act="stop"]') && !visible(pin)];
       })()`);
-      assert.deepStrictEqual(organizeProbe, [false, true, true], '#128 Organize and Back switch actions in place');
+      assert.deepStrictEqual(organizeProbe, [false, true, true, true, true], '#128 Organize, group picker and Back switch actions in place');
 
       // Tapping backdrop dismisses sheet without opening the session underneath.
       await evalJs(`(() => { document.getElementById('ide-context-sheet-backdrop')?.click(); return true; })()`);

@@ -6440,36 +6440,18 @@
         }
         if (action === 'group' && targetRow) {
           const groups = Array.isArray(appState?.groups) ? appState.groups : [];
-          const curGrp = groups.find((g) => g.id === targetRow.group);
-          const groupNames = groups.map((g, i) => `${i + 1}. ${g.name}`).join('\n');
-          const promptTxt = groups.length
-            ? `Move "${targetRow.title}" to group:\n${groupNames}\n0. Ungrouped (remove from group)\n\nEnter group number or type a new group name:`
-            : `Enter a group name for "${targetRow.title}" (e.g., Later, Work on later):`;
-          const rawChoice = prompt(promptTxt, curGrp ? curGrp.name : '');
-          if (rawChoice === null) return;
-          const clean = rawChoice.trim();
-          if (!clean || clean === '0' || clean.toLowerCase() === 'ungrouped' || clean.toLowerCase() === 'none') {
-            targetRow.group = '';
-            S.noteRowOverride(id, { group: '' });
-            S.alignLinkedChildrenGroup?.(id, '');
-            S.persistCache();
-            renderAll();
-            await S.dispatchRemoteCommand({
-              type: 'sessionAction',
-              action: 'groupRemove',
-              subAction: 'groupRemove',
-              id,
-              ids: [id]
-            });
-            showToast('Moved session to Ungrouped');
+          if (targetRow.archived) return;
+          const groupId = sessAct.dataset.targetGroup;
+          const clean = groupId ? '' : prompt('New group name')?.trim();
+          if (!groupId && !clean) return;
+          const matchedGrp = groupId
+            ? groups.find((g) => g?.id === groupId)
+            : groups.find((g) => String(g?.name || '').toLowerCase() === clean.toLowerCase());
+          if (groupId && !matchedGrp) {
+            showToast('That group is no longer available');
             return;
           }
-          const idxNum = Number(clean);
-          const matchedGrp =
-            (!Number.isNaN(idxNum) && idxNum >= 1 && idxNum <= groups.length
-              ? groups[idxNum - 1]
-              : null) ||
-            groups.find((g) => String(g.name || '').toLowerCase() === clean.toLowerCase());
+          if (matchedGrp && matchedGrp.id === targetRow.group) return;
           if (matchedGrp) {
             targetRow.group = matchedGrp.id;
             S.noteRowOverride(id, { group: matchedGrp.id });
@@ -8374,7 +8356,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.100.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.101.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

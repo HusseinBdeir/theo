@@ -3515,9 +3515,9 @@
     const provKey = summary?.provKey || S.providerOfFeature(r.provider, 'provider_ui_label');
     const isRunning = S.isSessionActivelyRunning(r.id);
     const isPinnedBg = S.prefs.pinnedBgSessionId === r.id;
-    const hasCustomGroup = Boolean(
-      r.group && (S.appState?.groups || []).some((g) => g && g.id === r.group)
-    );
+    // Only persisted groups are destinations. Date sections and pins are views.
+    const groups = sortGroupsByOrder(S.appState?.groups, S.prefs.groupOrder).filter((g) => g?.id);
+    const currentGroup = groups.find((g) => g.id === r.group);
     const effParentId = getEffectiveParentId(r);
     const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
     let sheetHeadHtml = '';
@@ -3570,7 +3570,8 @@
     const action = (act, label, icon, val, danger = false) =>
       item(`data-sess-act="${act}" data-id="${id}"${val == null ? '' : ` data-val="${val}"`}`, label, icon, '', danger);
     const next = (page, label, icon) => item(`data-menu-page="${page}" aria-controls="session-${page}"`, label, icon);
-    const back = (label) => item(`data-menu-page="main" aria-label="Back to session actions from ${label}"`, label, 'back');
+    const back = (label, parent = 'main') =>
+      item(`data-menu-page="${parent}" data-menu-back aria-label="Back to ${parent === 'main' ? 'session actions' : 'Organize'}"`, label, 'back');
     const section = (...items) => items.some(Boolean) ? `<div class="session-actions">${items.filter(Boolean).join('')}</div>` : '';
     const stopLabel = isRunning ? 'Stop Running Session' : isLimitPausedRow(r) ? 'Stop Automatic Resume' : '';
     menuEl.innerHTML = `
@@ -3584,7 +3585,7 @@
         ${section(
           !r.archived && command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L'),
           command('inspect-outline', 'Outline &amp; Files', 'search', `${S.MOD_KEY}I`),
-          !isPhoneSheet && command('rename', 'Rename', 'pencil', 'F2'),
+          !isPhoneSheet && command('rename', 'Rename Session', 'pencil', 'F2'),
           next('organize', 'Organize', 'folder')
         )}
         ${section(
@@ -3597,18 +3598,28 @@
       <div id="session-organize" hidden>
         ${section(back('Organize'))}
         ${section(
-          action('pin', pinned ? 'Unpin Chat' : 'Pin Chat', 'pin', !pinned),
+          !r.archived && action('pin', pinned ? 'Unpin Chat' : 'Pin Chat', 'pin', !pinned),
           !isPhoneSheet && command('pin-bg', isPinnedBg ? 'Unpin Side Agents' : 'Pin Side Agents in Sidebar', 'subagent'),
           action('unread', r.unread ? 'Mark as Read' : 'Mark as Unread', 'inbox', !r.unread)
         )}
         ${section(
-          action('group', 'Move to Group…', 'folder'),
-          hasCustomGroup && !r.archived && action('group-remove', 'Remove from Group', 'close'),
+          !r.archived && next('groups', 'Move to Group', 'folder'),
           !r.archived && action('link-parent', effParentId ? 'Change or Unlink Plan…' : 'Link under Plan…', 'route')
         )}
       </div>
+      ${!r.archived ? `<div id="session-groups" hidden>
+        ${section(back('Move to Group', 'organize'))}
+        ${section(...groups.map((g) => g === currentGroup
+          ? item('disabled aria-current="true"', S.esc(g.name), 'check')
+          : item(`data-sess-act="group" data-id="${id}" data-target-group="${S.esc(g.id)}"`, S.esc(g.name), 'folder')))}
+        ${section(
+          action('group', 'New Group…', 'plus'),
+          currentGroup && action('group-remove', 'Remove from group', 'close')
+        )}
+      </div>` : ''}
       ${linkedKids.length ? `<div id="session-archive" hidden>
         ${section(back('Archive'))}
+        <div class="session-menu-note">Find these chats under Archived. Archiving closes their tabs and removes pins and group membership.</div>
         ${section(
           action('archive', 'This Plan Only', 'archive', true),
           action('archive-family', `Plan &amp; ${linkedKids.length} Linked Session${linkedKids.length === 1 ? '' : 's'}`, 'subagent', null, true)
@@ -3634,8 +3645,10 @@
       page.hidden = false;
       menuEl.scrollTop = 0;
       position(anchorY);
-      const focus = name === 'main' ? page.querySelector(`[data-menu-page="${from}"]`) : page.querySelector('button');
+      const returningTo = page.querySelector(`[data-menu-page="${from}"]:not([data-menu-back])`);
+      const focus = returningTo || page.querySelector('button');
       focus.focus({ preventScroll: true });
+      if (returningTo) focus.scrollIntoView({ block: 'nearest' });
     };
     menuEl.onclick = (e) => {
       const nav = e.target.closest('[data-menu-page]');
@@ -3644,16 +3657,17 @@
       showPage(nav.dataset.menuPage);
     };
     menuEl.onkeydown = (e) => {
-      const buttons = [...page.querySelectorAll('button')];
+      const buttons = [...page.querySelectorAll('button:not(:disabled)')];
       const index = buttons.indexOf(e.target);
       const dest = e.target.dataset.menuPage;
       if (e.key === 'Tab') {
         const controls = [...menuEl.querySelectorAll('.ctx-sheet-close'), ...buttons];
         const step = e.shiftKey ? -1 : 1;
         controls[(controls.indexOf(e.target) + step + controls.length) % controls.length].focus();
-      } else if (e.key === 'ArrowRight' && dest && dest !== 'main') showPage(dest);
-      else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && page.id !== 'session-main') showPage('main');
-      else if (e.key === 'Escape') {
+      } else if (e.key === 'ArrowRight' && dest && !e.target.hasAttribute('data-menu-back')) showPage(dest);
+      else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && page.id !== 'session-main') {
+        showPage(page.querySelector('[data-menu-back]').dataset.menuPage);
+      } else if (e.key === 'Escape') {
         closeIdeContextMenu();
         previousFocus?.focus?.({ preventScroll: true });
       } else if (e.key === 'ArrowDown') buttons[(index + 1) % buttons.length].focus();
@@ -4749,7 +4763,17 @@
     }
     if (action === 'archive-family') {
       const kids = getLinkedChildrenForParent(id);
-      if (!kids.length || confirm(`Archive "${targetRow.title || 'Plan'}" and its ${kids.length} linked session${kids.length === 1 ? '' : 's'}?`)) {
+      // The family can change while the menu is open. Confirm against the current rows.
+      if (!kids.length || targetRow.archived) {
+        S.showToast('Linked sessions changed. Reopen the menu to review them.');
+        return true;
+      }
+      const active = kids.filter((kid) => isRowNeedsInputInGroup(kid) || S.isSessionActivelyRunning(kid.id) ||
+        isLimitPausedRow(kid) || hasSessionDraft(kid.id));
+      const warning = active.length
+        ? `\n\n${active.length} linked session${active.length === 1 ? ' has' : 's have'} active work or a draft. Choose “This Plan Only” to keep linked sessions visible.`
+        : '';
+      if (confirm(`Archive "${targetRow.title || 'Plan'}" and ${kids.length} linked session${kids.length === 1 ? '' : 's'}?\n\nThis closes their tabs and removes pins and group membership.${warning}`)) {
         await archivePlanWithChildren(id);
       }
       return true;
