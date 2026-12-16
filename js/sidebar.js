@@ -3590,9 +3590,9 @@
         )}
         ${section(
           stopLabel && action('stop', stopLabel, 'stop', null, true),
-          r.archived ? action('archive', 'Restore Session', 'restore', false)
-            : linkedKids.length ? next('archive', 'Archive', 'archive')
-            : action('archive', 'Archive Session', 'archive', true)
+          r.archived ? action('archive', 'Move to recent', 'arrowUp', false)
+            : linkedKids.length ? next('archive', 'Move to history', 'history')
+            : action('archive', 'Move to history', 'history', true)
         )}
       </div>
       <div id="session-organize" hidden>
@@ -3618,11 +3618,11 @@
         )}
       </div>` : ''}
       ${linkedKids.length ? `<div id="session-archive" hidden>
-        ${section(back('Archive'))}
-        <div class="session-menu-note">Find these chats under Archived. Archiving closes their tabs and removes pins and group membership.</div>
+        ${section(back('Move to history'))}
+        <div class="session-menu-note">Moving chats to History closes their tabs and removes pins and group membership.</div>
         ${section(
-          action('archive', 'This Plan Only', 'archive', true),
-          action('archive-family', `Plan &amp; ${linkedKids.length} Linked Session${linkedKids.length === 1 ? '' : 's'}`, 'subagent', null, true)
+          action('archive', 'This plan only', 'history', true),
+          action('archive-family', `Plan and ${linkedKids.length} linked session${linkedKids.length === 1 ? '' : 's'}`, 'subagent', null, true)
         )}
       </div>` : ''}
     `;
@@ -3774,7 +3774,7 @@
       unBtn.className = 'ctx-menu-item';
       unBtn.setAttribute('data-bulk-group-pick', '__ungrouped__');
       const txt = document.createElement('span');
-      txt.textContent = 'Ungrouped (remove from group)';
+      txt.textContent = 'Remove from group';
       unBtn.appendChild(txt);
       nodes.push(unBtn);
     }
@@ -4256,7 +4256,7 @@
       if (rawPid === sid) return false;
       const cand = rowById.get(rawPid);
       if (cand && cand.archived) {
-        S.showToast?.('Cannot link under an archived session');
+        S.showToast?.('Move the parent session to recent before linking');
         return false;
       }
       canonicalParent = cand ? resolveRowCanonicalParentId(cand, rowById) || cand.id : rawPid;
@@ -4377,8 +4377,8 @@
     });
     S.showToast?.(
       kids.length > 0
-        ? `Archived plan & ${kids.length} linked session${kids.length === 1 ? '' : 's'}`
-        : 'Archived session'
+        ? `Moved plan and ${kids.length} linked session${kids.length === 1 ? '' : 's'} to history`
+        : 'Moved session to history'
     );
     return true;
   }
@@ -4708,7 +4708,7 @@
         const rootId = getEffectiveParentIdOrSelf(pid, rows) || pid;
         const rootRow = rows.find((r) => r && r.id === rootId && !r.archived) || null;
         if (!rootRow) {
-          S.showToast?.('Cannot link under an archived session');
+          S.showToast?.('Move the parent session to recent before linking');
           return true;
         }
         const nextGroup = String(rootRow.group || '').trim();
@@ -4771,9 +4771,9 @@
       const active = kids.filter((kid) => isRowNeedsInputInGroup(kid) || S.isSessionActivelyRunning(kid.id) ||
         isLimitPausedRow(kid) || hasSessionDraft(kid.id));
       const warning = active.length
-        ? `\n\n${active.length} linked session${active.length === 1 ? ' has' : 's have'} active work or a draft. Choose “This Plan Only” to keep linked sessions visible.`
+        ? `\n\n${active.length} linked session${active.length === 1 ? ' has' : 's have'} active work or a draft. Choose “This plan only” to keep linked sessions visible.`
         : '';
-      if (confirm(`Archive "${targetRow.title || 'Plan'}" and ${kids.length} linked session${kids.length === 1 ? '' : 's'}?\n\nThis closes their tabs and removes pins and group membership.${warning}`)) {
+      if (confirm(`Move "${targetRow.title || 'Plan'}" and ${kids.length} linked session${kids.length === 1 ? '' : 's'} to history?\n\nThis closes their tabs and removes pins and group membership.${warning}`)) {
         await archivePlanWithChildren(id);
       }
       return true;
@@ -5490,7 +5490,7 @@
           if (st !== 'closed') dotHtml = `<span class="ide-dot ${st}"></span>`;
         }
         const arcHtml = isArc
-          ? `<span class="search-hit-arch" role="img" aria-label="Archived" data-micro-tip="Archived">${S.UI_ICONS.archive}</span>`
+          ? `<span class="search-hit-arch" role="img" aria-label="In history" data-micro-tip="In history">${S.UI_ICONS.history}</span>`
           : '';
         const leadCls = `${dotHtml ? ' lead-dot' : ''}${isArc ? ' lead-arch' : ''}`;
         const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
@@ -5728,7 +5728,7 @@
         }
         <button type="button" class="ide-row-act is-extra" data-dp-key="act:rename" data-sess-inline-rename="1" data-id="${S.esc(r.id)}" data-micro-tip="Rename session (F2)" aria-label="Rename session">${S.UI_ICONS.pencil}</button>
         <button type="button" class="ide-row-act" data-dp-key="act:menu" data-sess-ctx-menu="${S.esc(r.id)}" data-micro-tip="Session actions" aria-label="Session actions">${S.UI_ICONS.more}</button>
-        <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-dp-key="act:archive" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Restore session' : 'Archive session'}" aria-label="${isArc ? 'Restore session' : 'Archive session'}">${isArc ? S.UI_ICONS.restore : S.UI_ICONS.archive}</button>
+        <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-dp-key="act:archive" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Move to recent' : 'Move to history'}" aria-label="${isArc ? 'Move to recent' : 'Move to history'}">${isArc ? S.UI_ICONS.arrowUp : S.UI_ICONS.history}</button>
       </span>
       ${account ? '</span>' : ''}
     `;
@@ -6071,7 +6071,9 @@
       );
     }
     const pillEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-group-pill');
-    const countTxt = String(spec.items.length);
+    // A compact snapshot contains only part of History.
+    const countTxt = spec.key === 'archived' ? '' : String(spec.items.length);
+    if (pillEl && pillEl.hidden !== !countTxt) pillEl.hidden = !countTxt;
     if (pillEl && pillEl.textContent !== countTxt) pillEl.textContent = countTxt;
 
     const actsEl = grpEl.querySelector(':scope > .ide-tree-group-hdr > .ide-tree-group-acts');
@@ -8059,7 +8061,7 @@
       needs_input: 'Input',
       unread: 'Unread',
       open: 'Open',
-      archived: 'Archived'
+      archived: 'History'
     };
     document.querySelectorAll('#ide-sidebar-filters .ide-fchip[data-side-filter]').forEach((btn) => {
       const key = btn.dataset.sideFilter || '';
@@ -8213,7 +8215,7 @@
     ) {
       const emptyTxt =
         S.prefs.sidebarFilter === 'archived'
-          ? 'No archived sessions.'
+          ? 'No sessions in history.'
           : allRows.length === 0
             ? 'No sessions synced yet.'
             : showContentSearch
@@ -8374,7 +8376,7 @@
           alwaysShowActions: false,
           actionsHtml:
             archivableCount > 0
-              ? `<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Archive ${archivableCount} closed idle sessions" aria-label="Archive closed sessions">${S.UI_ICONS.archive}</button>`
+              ? `<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Move ${archivableCount} closed idle sessions to history" aria-label="Move closed sessions to history">${S.UI_ICONS.history}</button>`
               : ''
         });
       }
@@ -8383,11 +8385,11 @@
         const arcCollapsed = S.isSessionGroupCollapsed('archived', true);
         groupSpecs.push({
           key: 'archived',
-          name: 'Archived sessions',
+          name: 'History',
           collapsed: arcCollapsed,
           items: arcSorted,
           alwaysShowActions: false,
-          actionsHtml: `<button type="button" class="ide-group-act-btn" data-group-act="unarchive-all" data-micro-tip="Restore all archived sessions" aria-label="Unarchive all sessions">${S.UI_ICONS.restore}</button>`
+          actionsHtml: `<button type="button" class="ide-group-act-btn" data-group-act="unarchive-all" data-micro-tip="Move all listed sessions to recent" aria-label="Move all listed sessions to recent">${S.UI_ICONS.arrowUp}</button>`
         });
       }
       reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected);

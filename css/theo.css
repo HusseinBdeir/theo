@@ -26390,6 +26390,11 @@ html[data-theme="light"] .sess-bulk-link {
   cursor: pointer;
 }
 
+#btn-sess-bulk-archive {
+  white-space: normal;
+  text-wrap: balance;
+}
+
 .sess-bulk-btn.is-danger {
   background: var(--crimson-soft);
   border-color: var(--crimson-line);

@@ -265,6 +265,7 @@
     search: uiIcon('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/>'),
     terminal: uiIcon('<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M4.8 6.3L7 8l-2.2 1.7M8.3 10h2.8"/>'),
     subagent: uiIcon('<circle cx="8" cy="4.2" r="1.8"/><circle cx="4.2" cy="11.8" r="1.7"/><circle cx="11.8" cy="11.8" r="1.7"/><path d="M7 5.8L5 10.2M9 5.8l2 4.4"/>'),
+    history: uiIcon('<path d="M2 3v4h4M2.2 7a6 6 0 1 1 1.3 5M8 4.8V8l2.4 1.5"/>'),
     timer: uiIcon('<circle cx="8" cy="8.5" r="5.2"/><path d="M8 5.8v2.9l2 1.3M6.3 2h3.4"/>'),
     question: uiIcon('<circle cx="8" cy="8" r="6"/><path d="M6.4 6.3a1.7 1.7 0 1 1 2.4 1.5c-.6.3-.8.6-.8 1.2M8 11.4h.01"/>'),
     route: uiIcon('<circle cx="4" cy="4.5" r="1.5"/><circle cx="12" cy="11.5" r="1.5"/><path d="M5.5 4.5h3a2 2 0 0 1 2 2v3.5"/>'),
@@ -6368,7 +6369,7 @@
             ids: closedIds,
             value: true
           });
-          showToast(`Archived ${closedIds.length} closed sessions`);
+          showToast(`Moved ${closedIds.length} closed session${closedIds.length === 1 ? '' : 's'} to history`);
           return;
         }
         if (act === 'unarchive-all') {
@@ -6391,7 +6392,7 @@
             ids: archivedIds,
             value: false
           });
-          showToast(`Restored ${archivedIds.length} archived sessions`);
+          showToast(`Moved ${archivedIds.length} session${archivedIds.length === 1 ? '' : 's'} to recent`);
           return;
         }
         return;
@@ -6547,7 +6548,7 @@
           provider: targetRow?.provider || 'antigravity',
           value: val
         });
-        showToast(action === 'archive' ? (val ? 'Session archived' : 'Session restored') : 'Updated session state');
+        showToast(action === 'archive' ? (val ? 'Moved session to history' : 'Moved session to recent') : 'Updated session state');
         return;
       }
 
@@ -8356,7 +8357,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.101.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.101.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

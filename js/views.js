@@ -4683,7 +4683,7 @@
       const restoreMode =
         S.prefs.sessStatus === 'archived' ||
         (selectedRows.length > 0 && selectedRows.every((r) => r.archived));
-      archiveBtn.textContent = restoreMode ? 'Restore' : 'Archive';
+      archiveBtn.textContent = restoreMode ? 'Move to recent' : 'Move to history';
       archiveBtn.classList.toggle('is-danger', !restoreMode);
       archiveBtn.dataset.bulkArchiveVal = restoreMode ? 'false' : 'true';
       archiveBtn.disabled = selectedRows.length === 0;
@@ -4913,7 +4913,7 @@
             }
             ${
               r.archived && r.id
-                ? `<button type="button" class="sess-act-btn sess-restore-btn" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="false" aria-label="Restore session">Restore</button>`
+                ? `<button type="button" class="sess-act-btn sess-restore-btn" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="false">Move to recent</button>`
                 : ''
             }
             ${
@@ -5066,7 +5066,7 @@
         <button type="button" class="group-act-btn" data-group-act="delete" data-group-id="${S.esc(id)}" data-group-name="${S.esc(name)}" data-micro-tip="Delete group" aria-label="Delete group">✕</button>
       `
       : archivableIds.length > 0
-        ? `<button type="button" class="group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Archive ${archivableIds.length} closed idle sessions" aria-label="Archive ${archivableIds.length} closed idle sessions">Archive closed (${archivableIds.length})</button>`
+        ? `<button type="button" class="group-act-btn" data-group-act="archive-closed" data-archive-ids="${S.esc(archivableIds.join(','))}" data-micro-tip="Move ${archivableIds.length} closed idle sessions to history" aria-label="Move ${archivableIds.length} closed idle sessions to history">Move to history (${archivableIds.length})</button>`
         : '';
 
     const workBadgeHtml = S.renderCollapsedGroupWorkingBadgeHtml(
@@ -5343,8 +5343,7 @@
       needs_input: provRows.filter((r) => !r.archived && r.status === 'waiting').length,
       working: provRows.filter(isWorkingRow).length,
       unread: provRows.filter((r) => !r.archived && r.unread).length,
-      open: provRows.filter((r) => !r.archived && S.isSessionOpenTab(r)).length,
-      archived: provRows.filter((r) => r.archived).length
+      open: provRows.filter((r) => !r.archived && S.isSessionOpenTab(r)).length
     };
     const chipLabels = {
       all: 'All Sessions',
@@ -5352,13 +5351,14 @@
       working: 'Running Now',
       unread: 'Unread',
       open: 'Open Tabs',
-      archived: 'Archived'
+      archived: 'History'
     };
     document.querySelectorAll('#sess-status-chips .chip').forEach((c) => {
       const k = c.dataset.statusFilter;
       c.classList.toggle('active', k === S.prefs.sessStatus);
       if (chipLabels[k] !== undefined) {
-        c.innerHTML = `<span class="chip-label">${S.esc(chipLabels[k])}</span><span class="chip-count tabular">${chipCounts[k] ?? 0}</span>`;
+        const count = k === 'archived' ? '' : `<span class="chip-count tabular">${chipCounts[k] ?? 0}</span>`;
+        c.innerHTML = `<span class="chip-label">${S.esc(chipLabels[k])}</span>${count}`;
       }
     });
 
@@ -6912,7 +6912,7 @@
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
       { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
       { title: 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
-      { title: 'Open All Sessions (Filter, Search & Bulk Archive)', sub: 'View', act: 'tab-sessions' },
+      { title: 'Open All Sessions (Filter, Search & History)', sub: 'View', act: 'tab-sessions' },
       { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },
       { title: 'Open Settings & Fleet Pairing', sub: 'View', act: 'tab-analytics' },
       ...(() => {
@@ -7228,7 +7228,7 @@
           ...(b.pc ? { targetDeviceId: b.pc } : {})
         });
       }
-      S.showToast(`Moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} to Ungrouped`);
+      S.showToast(`Removed ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} from group`);
       return;
     }
 
@@ -7426,7 +7426,7 @@
           value: archiveVal
         });
       }
-      S.showToast(`${archiveVal ? 'Archived' : 'Restored'} ${ids.length} ${ids.length === 1 ? 'session' : 'sessions'}`);
+      S.showToast(`Moved ${ids.length} ${ids.length === 1 ? 'session' : 'sessions'} to ${archiveVal ? 'history' : 'recent'}`);
       return true;
     }
     return true;

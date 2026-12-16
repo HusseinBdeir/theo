@@ -398,6 +398,8 @@ module.exports = {
         `#134 multi-PC bulk groupAdd dispatches per host: ${JSON.stringify(multiPcGrpCmds)}`
       );
 
+      assert.strictEqual(await evalJs(`document.getElementById('btn-sess-bulk-archive').textContent.trim()`), 'Move to history');
+      assert.strictEqual(await evalJs(`document.querySelector('#sess-status-chips [data-status-filter="archived"]').textContent.trim()`), 'History');
       // 7. Multi-PC Bulk Archive (1 on pc134-theo + 8 on pc134-desk), then switch to Archived and bulk Restore!
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
@@ -443,7 +445,7 @@ module.exports = {
       })()`);
       await sleep(80);
       const restoreLabel = await evalJs(`document.getElementById('btn-sess-bulk-archive')?.textContent?.trim() || ''`);
-      assert.strictEqual(restoreLabel, 'Restore', `#134 Archived view flips bulk Archive button to Restore`);
+      assert.strictEqual(restoreLabel, 'Move to recent', `#134 History offers Move to recent`);
       await evalJs(`(() => { document.getElementById('btn-sess-bulk-archive')?.click(); return true; })()`);
       await sleep(120);
       const restoreCmd = await evalJs(`window.__theoSentCmds134.map((c) => ({ action: c.action, value: c.value, targetDeviceId: c.targetDeviceId, ids: c.ids }))`);

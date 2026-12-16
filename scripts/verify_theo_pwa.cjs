@@ -13442,8 +13442,8 @@ async function main() {
           return labels;
         })()`);
         assert.ok(
-          menu114.some((l) => /^Rename Session/.test(l)) && menu114.some((l) => /^Archive Session/.test(l)),
-          `v114: the session menu carries Rename and Archive (got ${JSON.stringify(menu114)})`
+          menu114.some((l) => /^Rename Session/.test(l)) && menu114.some((l) => /^Move to history/.test(l)),
+          `v114: the session menu carries Rename and Move to history (got ${JSON.stringify(menu114)})`
         );
         if (process.env.THEO_PWA_SHOT_DIR) {
           // Opt-in visual check of the release stages in the desktop sidebar (same switch as the iPhone shots above).
@@ -15265,7 +15265,7 @@ async function main() {
         const leads37 = JSON.stringify({ o: desktopDiag.leadOpen, c: desktopDiag.leadClosed, a: desktopDiag.leadArchived });
         assert.ok(desktopDiag.leadOpen && /\bopen\b/.test(desktopDiag.leadOpen.dot) && desktopDiag.leadOpen.dotShown && !desktopDiag.leadOpen.box, `Open-tab hit must show the open light: ${leads37}`);
         assert.ok(desktopDiag.leadClosed && !desktopDiag.leadClosed.dotShown && !desktopDiag.leadClosed.box, `Closed hit must show no light: ${leads37}`);
-        assert.ok(desktopDiag.leadArchived && desktopDiag.leadArchived.box && desktopDiag.leadArchived.boxTip === 'Archived' && !desktopDiag.leadArchived.dotShown, `Archived hit must show the archive box: ${leads37}`);
+        assert.ok(desktopDiag.leadArchived && desktopDiag.leadArchived.box && desktopDiag.leadArchived.boxTip === 'In history' && !desktopDiag.leadArchived.dotShown, `Historical hit must show the history icon: ${leads37}`);
         for (const l of [desktopDiag.leadOpen, desktopDiag.leadClosed, desktopDiag.leadArchived]) {
           assert.ok(Math.abs(l.snipOffset) <= 2, `Hit snippet must start under its title: ${leads37}`);
         }
