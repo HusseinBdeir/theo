@@ -19443,7 +19443,7 @@ async function main() {
         assert.strictEqual(interProbe.clearedVal, '', '#sess-search-clear must clear search query');
         assert.strictEqual(interProbe.hasSurfaceNode, true, 'PWA.md §3.1 .pwa-status-bar-surface must remain in DOM');
 
-        // Verify grouped Sessions Active · N: collapsed active group expands, idle group hides
+        // Verify grouped Sessions Active · N: active rows from collapsed groups appear in the flat phone filter, idle rows hide
         await evalJs(`(() => {
           const rawC = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
           if (rawC.state && Array.isArray(rawC.state.rows)) {
@@ -19472,7 +19472,8 @@ async function main() {
           await new Promise((r) => setTimeout(r, 50));
           const idleHiddenWhenActive = !document.querySelector('#sessions-full-list [data-session-group="grp-idle-only"]');
           const actSec = document.querySelector('#sessions-full-list [data-session-group="grp-col-act"]');
-          const actExpanded = Boolean(actSec && !actSec.classList.contains('collapsed') && actSec.querySelector('[data-session-id="p48-run-1"]'));
+          const actExpanded = !actSec && Boolean(document.querySelector('#sessions-full-list [data-session-id="p48-run-1"]')) &&
+            !document.querySelector('#sessions-full-list [data-session-id="p48-idle-2"]');
           document.getElementById('btn-sess-active-toggle')?.click();
           await new Promise((r) => setTimeout(r, 50));
           const restoredIdle = Boolean(document.querySelector('#sessions-full-list [data-session-group="grp-idle-only"]'));
@@ -19481,7 +19482,7 @@ async function main() {
         assert.strictEqual(grpActiveProbe.preIdleShown, true, 'Idle group visible before Active toggle');
         assert.strictEqual(grpActiveProbe.preActCollapsed, true, 'Collapsed active group starts collapsed');
         assert.strictEqual(grpActiveProbe.idleHiddenWhenActive, true, 'Active · N must hide idle-only groups');
-        assert.strictEqual(grpActiveProbe.actExpanded, true, 'Active · N must expand collapsed groups with active rows');
+        assert.strictEqual(grpActiveProbe.actExpanded, true, 'Active · N must show active rows from collapsed groups in the flat phone list, without idle rows');
         assert.strictEqual(grpActiveProbe.restoredIdle, true, 'Toggling Active · N off must restore idle groups');
 
         // Verify live paired state hides both #chat-conn-pill and #mobile-conn-pill, hides #chat-more-alert-dot on desktop & desktop open canvas stays flat
