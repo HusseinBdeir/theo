@@ -2890,6 +2890,10 @@
   function handleStreamDelta(rawDelta) {
     const delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
     if (!delta || typeof delta !== 'object') return;
+    if (delta.deliveryVersion === 1 && delta.deliveryId) {
+      wakeDeliveryLookup(delta);
+      return;
+    }
     // The stream door: a frame of a provider this app does not run (a newer PC's run, passed on by the relay or by
     // this PC) adds no row and opens no chat.
     // A Codex run's frames pass since Codex Phase 5 (the live stream of a session THEO started).
@@ -6591,6 +6595,26 @@
     return deliveryReceiptOf(await deliveryRpc('deliveryCancel', target, cmdId, 9000), target, cmdId);
   }
 
+  // A stream hint can shorten a poll. Only an authenticated lookup on
+  // the original PC may advance a receipt or bind a session.
+  const deliveryWaiters = new Map();
+  function wakeDeliveryLookup(delta) {
+    const waiter = deliveryWaiters.get(delta.deliveryId);
+    if (waiter && waiter.deviceId === delta.deviceId && Number.isSafeInteger(delta.revision) &&
+        delta.revision > waiter.revision) waiter.wake();
+  }
+  function waitForDeliveryHint(cmdId, deviceId, revision, delay) {
+    return new Promise((resolve) => {
+      const wake = () => {
+        if (deliveryWaiters.get(cmdId)?.wake === wake) deliveryWaiters.delete(cmdId);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(wake, delay);
+      deliveryWaiters.set(cmdId, { deviceId, revision, wake });
+    });
+  }
+
   // Follow one delivery from its first receipt to a final state, looking it up at growing intervals. Returns
   // the final receipt, or null when the first reply is no receipt, the PC has no record, the link is gone or
   // the wait ran out: the caller then reports the delivery as unconfirmed and the chat's own watch resumes.
@@ -6607,7 +6631,7 @@
     while (!DELIVERY_FINAL_STATES.includes(receipt.state)) {
       const left = waitMs - (Date.now() - startedAt) - delay;
       if (left <= 0) return null;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await waitForDeliveryHint(cmdId, deviceId, receipt.revision, delay);
       delay = Math.min(Math.round(delay * 1.5), DELIVERY_POLL_MAX_MS);
       const raw = await deliveryRpc('deliveryStatus', deviceId, cmdId, Math.max(1000, Math.min(6000, left)));
       const next = deliveryReceiptOf(raw, deviceId, cmdId);

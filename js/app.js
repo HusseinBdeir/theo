@@ -7699,15 +7699,8 @@
       }
     });
     chatTitleEl?.addEventListener('focusout', (e) => {
-      // A touch release can focus the phone switcher before its synthetic
-      // click. Keep editing when focus stays inside this same control.
-      const phone = chatTitleEl.closest('#phone-thread');
-      if (phone && e.relatedTarget === phone && S.activeIdeRename?.el === chatTitleEl) {
-        requestAnimationFrame(() => {
-          if (document.activeElement === phone && S.activeIdeRename?.el === chatTitleEl) chatTitleEl.focus();
-        });
-        return;
-      }
+      // Touch release focuses the phone switcher just before the click handler restores title focus.
+      if (e.relatedTarget?.id === 'phone-thread' && e.relatedTarget.contains(chatTitleEl)) return;
       if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
         S.finishIdeInlineRename(true);
       }
