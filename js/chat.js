@@ -13597,6 +13597,21 @@
   function syncComposerPlanStrip() {
     const strip = S.$('composer-plan-strip');
     if (!strip) return;
+    // Review is independent of the progress parser (including link-only plans).
+    const review = !S.isPinLocked?.() && S.prefs.selectedThreadId
+      ? S.appState?.rows?.find?.(r => r.id === S.prefs.selectedThreadId && !r.archived)?.planReview : '';
+    let notice = S.$('composer-plan-review');
+    if (review && !notice) {
+      notice = document.createElement('div');
+      notice.id = 'composer-plan-review';
+      notice.className = 'composer-plan-strip';
+      notice.setAttribute('role','status');
+      strip.before(notice);
+    }
+    if (notice) {
+      notice.hidden = !review;
+      if (notice.textContent !== (review || '')) notice.textContent = review || '';
+    }
     if (!strip.dataset.planPointerBound) {
       strip.dataset.planPointerBound = '1';
       // A rebuild under a held pointer loses the click (v147): wait for the release.

@@ -16,7 +16,6 @@
   }
   const factories = Object.fromEntries(registeredModules);
 
-
   const STORAGE_KEYS = {
     CACHE: 'theo_remote_cache_v3',
     PREFS: 'theo_remote_prefs_v1',
@@ -41,16 +40,9 @@
   const UNREAD_NOTIFS_CACHE_URL = './__theo_unread_notifs.json';
 
   const DEFAULT_NOTIF = {
-    enabled: false,
-    approvals: true,
-    completed: true,
-    quota: true,
-    paymentHolds: true,
-    dailyScorecard: true,
-    morning: true,
-    morningHour: 8,
-    evening: true,
-    eveningHour: 21
+    enabled: false, approvals: true, completed: true, quota: true,
+    paymentHolds: true, dailyScorecard: true,
+    morning: true, morningHour: 8, evening: true, eveningHour: 21
   };
 
   const _VAPID = {
@@ -4227,7 +4219,6 @@
   factories.chat(S);
   factories.views(S);
 
-
   // Navigation switching
   const ORCHESTRATION_HISTORY_ENTRY = 'theo-auto';
 
@@ -8386,7 +8377,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.117.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.118.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8573,7 +8564,6 @@
       );
       bootTheoMigrateErrorReason = '';
     }
-
 
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();

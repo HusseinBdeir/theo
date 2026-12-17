@@ -20838,6 +20838,13 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   max-width: 100%;
 }
 
+#composer-plan-review {
+  padding: 5px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .composer-plan-strip[hidden] {
   display: none !important;
 }

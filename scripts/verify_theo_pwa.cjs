@@ -25516,6 +25516,7 @@ async function main() {
           status: thrMap61[id].status,
           open: true,
           at: now61 - 1000 * (i + 1),
+          ...(id === 'p61-plan' ? {planReview:'Draft \u00b7 missing planning checks <img>'} : {}),
           ...(rowPlans61[id] ? { phasePlan: rowPlans61[id] } : {})
         }))
       });
@@ -25602,6 +25603,7 @@ async function main() {
         assert.strictEqual(b61.start, NEXT61);
         assert.strictEqual(b61.primary, NEXT61, 'the next phase is the Tab suggestion when the reply offered none');
         assert.strictEqual(b61.titles, 0);
+        assert.strictEqual(await evalJs("document.getElementById('composer-plan-review')?.textContent"), 'Draft \u00b7 missing planning checks <img>');
 
         // 2. The plan list: four phases, done ones marked, the next one marked, titles escaped as text
         await evalJs(`(() => { document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click(); return true; })()`);
