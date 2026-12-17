@@ -103,11 +103,23 @@ async function fetchVault(signal, accessToken, digest) {
   const headers = {};
   if (accessToken) headers.Authorization = "Bearer " + accessToken;
   if (digest) headers["X-Theo-Part"] = digest;
-  const response = await fetch(accessToken ? "/api/recovery" : "/recovery/demo.theovault", {
-    headers, signal, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store"
-  });
-  if (!response.ok || Number(response.headers.get("content-length")) > limit) throw Error();
-  return response.arrayBuffer();
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      const response = await fetch(accessToken ? "/api/recovery" : "/recovery/demo.theovault", {
+        headers, signal, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store"
+      });
+      if (response.status === 429 || response.status >= 500) {
+        await response.body?.cancel();
+        throw new TypeError("Temporary transfer failure");
+      }
+      if (!response.ok || Number(response.headers.get("content-length")) > limit) throw Error();
+      return await response.arrayBuffer();
+    } catch (error) {
+      if (signal.aborted || !(error instanceof TypeError) || attempt >= 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, 300 * (2 ** attempt)));
+    }
+  }
 }
 
 async function unlock(demo) {

@@ -1,6 +1,6 @@
 # THEO recovery guide
 
-Open Settings & Usage â†’ Recovery or visit /recovery/ on a clean browser. Try the synthetic example. The optional hourly publisher runs only when explicitly started. The normal relay, archive and deletion behavior are unchanged.
+Open Settings & Usage → Recovery or visit /recovery/ on a clean browser. Try the synthetic example. The optional hourly publisher runs only when explicitly started. The normal relay, archive and deletion behavior are unchanged.
 
 ## Before selecting data
 

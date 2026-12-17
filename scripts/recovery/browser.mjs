@@ -29,10 +29,17 @@ try {
     const resp=await page.goto(base+'/recovery/');
     assert.match(resp.headers()['cache-control'],/no-store/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    let demoRequests=0;
+    await page.route('**/recovery/demo.theovault',route=>{
+      demoRequests++;
+      return demoRequests===1 ? route.abort('connectionreset') : route.continue();
+    });
     await page.click('#demo');
     await page.waitForSelector('#query');
+    assert(demoRequests>=2);
     await page.selectOption('#scope','archived');
     await page.fill('#query','cedar');
+    await page.waitForSelector('.session');
     assert.equal(await page.locator('.session').count(),1);
     await page.click('.session');
     await page.waitForSelector('#content .relation');

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
-import {packLibrary,publish,verifyLibrary,download,sync,pair} from './library.mjs';
+import {packLibrary,publish,verifyLibrary,download,sync,pair,remote} from './library.mjs';
 import {openVault} from '../../recovery/vault.mjs';
 import worker from '../../cloudflare/worker.js';
 
@@ -96,4 +96,19 @@ test('independent versions, interrupted transfer, device isolation, sparse reads
   await assert.rejects(sync(selection,key(),publisher,store));
   await writeFile(join(restored,current.sessions[0].digest+'.theovault'),'bad');
   await assert.rejects(verifyLibrary(restored,secret));
+});
+
+test('a closed connection retries its volume, a denied grant fails immediately',async()=>{
+  let attempts=0;
+  const data=await remote(key(),key(),async()=>{
+    if(!attempts++) throw new TypeError('terminated');
+    return new Response('complete');
+  });
+  assert.equal(Buffer.from(data).toString(),'complete');
+  assert.equal(attempts,2);
+  await assert.rejects(remote(key(),key(),async()=>{
+    attempts++;
+    return new Response(null,{status:404});
+  }),/Grant unavailable/);
+  assert.equal(attempts,3);
 });

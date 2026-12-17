@@ -219,12 +219,25 @@ export async function sync(selection,key,dir,store=transferAsync) {
   } finally { await rm(lock,{recursive:true,force:true}); }
 }
 
-async function remote(token,digest) {
-  const headers={Authorization:'Bearer '+token};
+export async function remote(token,digest,request=fetch) {
+  const headers={Authorization:'Bearer '+token,Connection:'close'};
   if(digest) headers['X-Theo-Part']=digest;
-  const res=await fetch('https://theo.husseinbdeir.workers.dev/api/recovery',{headers,redirect:'error'});
-  check(res.ok && Number(res.headers.get('content-length'))<=limit,'Grant unavailable or invalid response');
-  return new Uint8Array(await res.arrayBuffer());
+  for (let attempt=0; ; attempt++) {
+    try {
+      const res=await request('https://theo.husseinbdeir.workers.dev/api/recovery',{
+        headers,redirect:'error',signal:AbortSignal.timeout(120000)
+      });
+      if (res.status===429 || res.status>=500) {
+        await res.body?.cancel();
+        throw new TypeError('Temporary transfer failure');
+      }
+      check(res.ok && Number(res.headers.get('content-length'))<=limit,'Grant unavailable or invalid response');
+      return new Uint8Array(await res.arrayBuffer());
+    } catch(e) {
+      if (attempt>=5 || !(e instanceof TypeError || e.name==='TimeoutError')) throw e;
+      await delay(250*2**attempt);
+    }
+  }
 }
 
 export async function download(dir,key,get) {
