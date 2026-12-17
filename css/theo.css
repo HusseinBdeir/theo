@@ -15504,6 +15504,18 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   color: var(--text-secondary);
 }
 
+.acct-capacity {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.acct-capacity summary {
+  cursor: pointer;
+  padding-block: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 .acct-details-foot {
   display: flex;
   align-items: center;

@@ -3139,6 +3139,35 @@
     if (modal) modal.hidden = true;
   }
 
+  function renderCapacityEvidence(acct, now, expanded) {
+    const report = acct.capacityReport;
+    if (!report || report.at !== acct.usage?.at || acct.usageStale ||
+        !Number.isSafeInteger(report.at) || report.at > now || now - report.at > 300000 ||
+        !Array.isArray(report.windows) || !report.windows.length) return '';
+    const lines = report.windows.slice(0, 12).map(w => {
+      if (!Number.isFinite(w?.remainingPct) || w.remainingPct < 0 || w.remainingPct > 100 ||
+          !Number.isSafeInteger(w.samples) || w.samples < 0 || !Number.isSafeInteger(w.resetMs) ||
+          w.resetMs <= now || w.resetMs > 8640000000000000) return '';
+      const name = w.kind === 'weekly' ? 'Weekly' : w.kind === 'short' ? 'Short window' : 'Model limit';
+      const time = new Date(w.resetMs).toLocaleString();
+      const cost = Number.isFinite(w.upper) && w.upper > 0 && Number.isFinite(w.typical) && w.typical > 0
+        ? ' ? ' + w.typical.toPrecision(2) + ' to ' + w.upper.toPrecision(2) + ' points per similar turn' : '';
+      const left = w.remainingPct > 0 && w.remainingPct < 1 ? '<1' : Math.floor(w.remainingPct);
+      return '<div>' + S.esc(name + ' ? ' + left + '% left ? resets ' + time +
+        ' ? ' + w.samples + ' samples' + cost) + '</div>';
+    });
+    if (lines.some(line => !line)) return '';
+    const ready = report.ready === true && Number.isSafeInteger(report.turns) && report.turns >= 0 &&
+      Number.isSafeInteger(report.typical) && report.typical >= report.turns;
+    const estimate = ready ? 'About ' + report.turns + '?' + report.typical + ' similar turns' : 'Learning';
+    return '<details class="acct-capacity acct-details-meta"' + (expanded ? ' open' : '') + '>' +
+      '<summary>Auto ? ' + estimate + '</summary>' +
+      '<div>Last request checked at ' + S.esc(new Date(report.at).toLocaleTimeString()) +
+      (report.mode === 'adaptive' ? ' ? Forecast enabled' : ' ? Observation only') + '</div>' +
+      lines.join('') + (ready ? '<div>Estimates include recorded commitments. Actual usage varies.</div>' :
+        '<div>Auto uses current balances and reset times while it learns.</div>') + '</details>';
+  }
+
   function renderAccountDetailsModal() {
     const bodyEl = S.$('acct-details-body');
     if (!bodyEl) return;
@@ -3164,6 +3193,8 @@
       : '<div class="acct-details-meta">No paired host connected yet.</div>';
 
     const nowMs = Date.now();
+    const expanded = new Set(Array.from(bodyEl.querySelectorAll('.acct-capacity[open]'),
+      el => el.closest('[data-details-account-id]')?.dataset.detailsAccountId));
     const acctsHtml = visibleRows.length
       ? visibleRows
           .map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }) => {
@@ -3194,6 +3225,7 @@
                 </div>
                 <div class="acct-details-meta">${S.esc(info.identityFull)} · ${S.esc(info.shortPlan)}${info.freshnessLabel ? ` · ${S.esc(info.freshnessLabel)}` : ''}</div>
                 <div class="acct-details-meta">${S.esc(poolSummary)}</div>
+                ${info.signedIn && !snapshotStale ? renderCapacityEvidence(acct, nowMs, expanded.has(info.id)) : ''}
               </div>
             `;
           })
@@ -9248,10 +9280,28 @@
   }
 
   // The new session's group and parent go on its row as soon as the row is known to be the draft's.
+  const shownRenewals = new Set();
   S.showRenewalDecision = function(resEntry) {
     // Only trusted local wording, even when a remote receipt is malformed.
-    const decision = resEntry?.quotaDecision || resEntry?.result?.quotaDecision;
+    const entry = resEntry?.outcome || resEntry?.result || resEntry;
+    const decision = resEntry?.quotaDecision || entry?.quotaDecision || (entry?.renewalReason && {
+      policy:'renewal', reason:entry.renewalReason,
+      warning:{kind:entry.lowWindow,remainingPct:entry.lowRemainingPct,resetMs:entry.lowResetMs}
+    });
     if (decision?.policy === 'renewal') {
+      const key = entry.sessionId || entry.threadId || entry.id || resEntry.id;
+      if (key && shownRenewals.has(key)) return;
+      if (key) shownRenewals.add(key);
+      if (shownRenewals.size > 256) shownRenewals.delete(shownRenewals.values().next().value);
+      const w = decision.warning;
+      if (Number.isFinite(w?.remainingPct) && w.remainingPct > 0 && w.remainingPct < 10) {
+        const kind = w.kind === 'weekly' ? 'weekly' : w.kind === 'short' ? 'short-window' : 'available';
+        const reset = Number.isSafeInteger(w.resetMs) && w.resetMs > Date.now() && w.resetMs < 8640000000000000
+          ? ' Resets ' + new Date(w.resetMs).toLocaleString() + '.' : '';
+        const pct = w.remainingPct < 1 ? '<1' : Math.floor(w.remainingPct);
+        S.showToast?.('Auto started with ' + pct + '% of ' + kind + ' quota left. This task may reach the limit.' + reset);
+        return;
+      }
       const why = decision.reason === 'weekly_priority' ? 'weekly balance and time to reset'
         : decision.reason === 'short_priority' ? 'short-window balance and time to reset'
         : decision.reason === 'load' ? 'fewer active starts' : 'available quota';
