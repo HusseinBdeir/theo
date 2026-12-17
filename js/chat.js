@@ -4011,6 +4011,27 @@
       }
     }
 
+    if (S.isPhoneHome()) {
+      const access = S.$('phone-setup-access');
+      const control = [modeBtn, agyModeBtn, codexAccessBtn].find(b => b && !b.hidden);
+      access.hidden = !control;
+      if (control) {
+        const current = (control.querySelector('.agy-mode-long') || control).textContent.trim();
+        const next = control === modeBtn ? ({Bypass:'Auto', Auto:'Plan', Plan:'Bypass'})[current] || 'Bypass'
+          : control === agyModeBtn ? (current === 'Plan' ? 'Orchestrator' : 'Plan') : '';
+        const scope = control === modeBtn ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
+        access.textContent = scope + ' · ' + current + (next ? '  →  Switch to ' + next : '  ›');
+        access.onclick = () => {
+          if (control.hidden || control.disabled || S.isShellNavigationBlocked()) return;
+          S.closeFloatingUiMenus();
+          control.click();
+        };
+      }
+      const route = S.$('phone-setup-route');
+      route.hidden = !isNewDraft;
+      route.textContent = 'Workspace · ' + S.$('phone-route').textContent;
+    }
+
     const gitStripEl = S.$('composer-git-strip');
     if (!gitStripEl) return;
     if (isNewDraft || !activeRow?.id || activeRow.id === '__new__') {

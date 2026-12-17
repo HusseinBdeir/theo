@@ -4751,6 +4751,42 @@
     const menu = S.$('phone-menu');
     const switcher = S.$('phone-switcher');
     const index = S.$('phone-index');
+    const review = S.$('phone-review');
+    const body = S.$('phone-review-body');
+    let reviewing;
+    const signature = it => JSON.stringify([it.sessionId, it.key, it.provider, it.deviceId, it.meta, it.approval]);
+    review.addEventListener('close', () => {
+      if (review.open) return;
+      body.replaceChildren();
+      reviewing = null;
+    });
+    review.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches('[data-q-writein-input]')) e.stopPropagation();
+    });
+    review.addEventListener('click', e => {
+      const submit = e.target.closest('[data-q-submit],[data-approve-act],[data-q-skip]');
+      if (!submit) return;
+      const live = reviewing && S.collectInboxItems().find(it => it.key === reviewing.key && it.sessionId === reviewing.sessionId);
+      if (!review.open || !live || signature(live) !== reviewing.signature || S.isShellNavigationBlocked() ||
+          stalePhoneRequest(live.sessionId)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        review.close();
+        S.showToast('Request changed or disconnected. Refresh before answering.');
+        return;
+      }
+      if (submit.hasAttribute('data-q-submit')) {
+        const draft = S.getQuestionDraft(live.meta.cardKey);
+        if (!draft.selectedByQ[0]?.size && !draft.writeInByQ[0]?.trim()) {
+          e.stopImmediatePropagation();
+          S.showToast('Choose an answer first.');
+          return;
+        }
+      }
+      // Let the existing document handler send once, using the original request id.
+      reviewing = null;
+      review.close();
+    }, true);
     S.$('phone-index-open').onclick = () => {
       switcher.close();
       S.outlineRail.openPhoneIndex(index);
@@ -4768,6 +4804,7 @@
         menu.close();
         switcher.close();
         index.close();
+        review.close();
       }
     });
     for (const gate of [S.$('pin-overlay'), S.$('auth-first-gate')]) {
@@ -4803,6 +4840,7 @@
       filters.close();
       switcher.close();
       index.close();
+      review.close();
       for (const {node, before, slot} of moves) {
         if (!phone) slot.after(node);
         else if (before) before.before(node);
@@ -4821,7 +4859,7 @@
       S.$('view-container').scrollTop = 0;
       S.renderSessionsView();
     };
-    for (const sheet of [menu, filters, switcher, index]) {
+    for (const sheet of [menu, filters, switcher, index, review]) {
       sheet.addEventListener('click', e => {
         if (e.target === sheet) {
           const r = sheet.getBoundingClientRect();
@@ -4840,6 +4878,22 @@
       if (!btn) return;
       const sheet = btn.closest('.phone-sheet');
       if (sheet === filters && !btn.hasAttribute('data-phone-close')) S.$('view-container').scrollTop = 0;
+      if (btn.dataset.reviewRequest) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const it = S.collectInboxItems().find(item => item.key === btn.dataset.reviewRequest &&
+          item.sessionId === btn.closest('[data-session-id]')?.dataset.sessionId);
+        if (!it || !canReviewOnPhone(it)) { S.renderSessionsView(); return; }
+        if (stalePhoneRequest(it.sessionId)) return;
+        reviewing = {key:it.key, sessionId:it.sessionId, signature:signature(it)};
+        S.$('phone-review-title').textContent = it.title;
+        const html = it.kind === 'approval' ? S.inboxApprovalCardHtml(it) :
+          S.renderInteractiveQuestionCardHtml({...it.meta, sessionTitle:'', isLastTurn:true});
+        body.replaceChildren(S.domPatch.elementFromHtml(html.trim()));
+        review.showModal();
+        body.scrollTop = 0;
+        return;
+      }
       if (btn.dataset.switchSession && sheet === switcher) {
         switcher.close();
         if (btn.dataset.switchSession === '__new__') {
@@ -4915,6 +4969,7 @@
       phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
         focus: document.activeElement };
     }
+    S.$('phone-review').close();
     S.$('phone-index').close();
     S.$('phone-switcher').close();
     S.$('phone-menu').close();
@@ -5019,12 +5074,19 @@
     list.scrollTop = 0;
   }
 
+  function canReviewOnPhone(it) {
+    if (it.kind === 'approval') return Boolean(it.approval?.approvalId && it.approval.detail);
+    const q = it.meta?.questions?.[0];
+    return it.kind === 'question' && it.meta.fromRequest && it.meta.questions.length === 1 &&
+      q?.options?.length > 0 && !q.previewImagePath && !S.isColdGateTotpQuestion(q);
+  }
+
   function collectPhoneRequests() {
     const requests = new Map();
     for (const item of S.collectInboxItems()) {
       const current = requests.get(item.sessionId);
       if (current) current.count++;
-      else requests.set(item.sessionId, {count:1, kind:item.kind, prompt:item.prompt});
+      else requests.set(item.sessionId, {count:1, kind:item.kind, prompt:item.prompt, review:canReviewOnPhone(item) ? item.key : null});
     }
     return requests;
   }
@@ -5239,6 +5301,8 @@
           ${metaTextHtml}
           ${exceptionPillsHtml}
         </div>
+        ${request?.review && request.count === 1 && S.prefs.sessStatus === 'needs_input' && !sessSelectMode
+          ? `<button type="button" class="phone-review-btn" data-review-request="${S.esc(request.review)}">${request.kind === 'approval' ? 'Review approval' : 'Answer question'} ›</button>` : ''}
         ${activity ? `<div class="phone-live">${S.esc(activity)}</div>` : ''}
         ${request?.prompt && request.kind !== 'waiting' ? `<div class="phone-prompt">${S.esc(request.prompt.slice(0, 300))}</div>` : ''}
       </div>

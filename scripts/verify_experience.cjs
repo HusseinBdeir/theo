@@ -3701,6 +3701,9 @@ async function runExperienceGate(opts = {}) {
           const count = Number(document.getElementById('phone-waiting').textContent);
           const waiting = count > 0 && document.querySelectorAll(list + ' .session-card').length === count &&
             shown(list + ' .phone-prompt') && document.querySelector(list + ' .phone-prompt').textContent.includes('reconciliation');
+          click(list + ' .phone-review-btn');
+          const review = shown('#phone-review [data-q-opt-toggle]') && shown('#phone-review [data-q-submit]');
+          click('#phone-review [data-phone-close]');
           click(list + ' [data-session-id="wb-sess-input"]');
           const thread = shown('#view-chat') && shown('#phone-thread') && !shown('#phone-toolbar') && !shown('#ide-editor-tabs-bar');
           click('#phone-thread');
@@ -3720,11 +3723,11 @@ async function runExperienceGate(opts = {}) {
           click('.mobile-topbar .phone-menu-trigger');
           click('[data-phone-go="pulse"]');
           const accounts = shown('#view-pulse') && shown('#telemetry-kpi-grid') && !shown('#approvals-section');
-          return {home, filters, waiting, thread, switcher, switched, jump, back, tasks, accounts};
+          return {home, filters, waiting, review, thread, switcher, switched, jump, back, tasks, accounts};
         })()`, awaitPromise:true, returnByValue:true
       }, sessionId);
       assert.deepStrictEqual(navigation.result.value,
-        {home:true, filters:true, waiting:true, thread:true, switcher:true, switched:true, jump:true, back:true, tasks:true, accounts:true},
+        {home:true, filters:true, waiting:true, review:true, thread:true, switcher:true, switched:true, jump:true, back:true, tasks:true, accounts:true},
         `${mob.label} phone navigation: ${JSON.stringify(navigation.exceptionDetails || navigation.result.value)}`);
       assert.strictEqual(mh.closeHidden, true, `${mob.label} Home tab close button must stay hidden`);
       assert.ok(mh.scrollW <= mh.winW, `${mob.label} Home view horizontal overflow: ${mh.scrollW} > ${mh.winW}`);

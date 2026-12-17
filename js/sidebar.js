@@ -10687,6 +10687,7 @@
     getLinkParentModalSessionId: () => linkParentModalSessionId,
     // Upgrade Plan Phase 2 & 3: Inbox, Needs-you row, status-bar popovers, editor tab controls & title-bar status
     collectInboxItems,
+    inboxApprovalCardHtml,
     inboxFitsWidth,
     openInbox,
     closeInbox,

@@ -27376,3 +27376,20 @@ html:not(.phone-home) .phone-only,
 }
 .phone-index-list small { display:block; color:var(--brass); margin-bottom:4px; font-size:var(--fs-sm); }
 .phone-index-list span { display:block; font-size:var(--fs-lg); overflow-wrap:anywhere; }
+
+.phone-home #phone-setup { display:flex; flex-direction:column; gap:4px; }
+.phone-home #phone-setup button, .phone-home .phone-review-btn {
+  min-height:44px; text-align:left; padding:8px 12px; border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg); background:var(--bg-elevated); font:inherit; font-size:var(--fs-md);
+  color:var(--text-primary); overflow-wrap:anywhere;
+}
+.phone-home .phone-review-btn { margin:6px 4px 0 27px; order:1; color:var(--brass); font-weight:600; }
+.phone-home #phone-review-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.phone-home #phone-review-body { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.phone-home #phone-review .vs-question-card { max-width:100%; margin:0; overflow-wrap:anywhere; }
+.phone-home #phone-review :is(button,textarea,input) { min-height:44px; }
+.phone-home #phone-review :is(textarea,input) { font-size:var(--fs-xl); }
+.phone-home #phone-review .vs-q-actions { flex-wrap:wrap; }
+.phone-home #phone-review .approval-detail {
+  white-space:pre-wrap; overflow-wrap:anywhere; max-height:none; font-size:var(--fs-md);
+}
