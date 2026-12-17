@@ -3699,22 +3699,28 @@ async function runExperienceGate(opts = {}) {
           click('#phone-filters [data-phone-close]');
           click('[data-phone-status="needs_input"]');
           const count = Number(document.getElementById('phone-waiting').textContent);
-          const waiting = count > 0 && document.querySelectorAll(list + ' .session-card').length === count;
+          const waiting = count > 0 && document.querySelectorAll(list + ' .session-card').length === count &&
+            shown(list + ' .phone-prompt') && document.querySelector(list + ' .phone-prompt').textContent.includes('reconciliation');
           click(list + ' [data-session-id="wb-sess-input"]');
           const thread = shown('#view-chat') && shown('#phone-thread') && !shown('#phone-toolbar') && !shown('#ide-editor-tabs-bar');
+          click('#phone-thread');
+          const switcher = shown('#phone-switcher') && !document.querySelector('[data-switch-session="wb-sess-input"]');
+          click('[data-switch-session="wb-sess-run-1"]');
+          const switched = !shown('#phone-switcher') && document.querySelector('#phone-thread').dataset.thread === 'wb-sess-run-1';
           click('#view-chat [data-phone-back]');
           for (let i = 0; i < 30 && !shown('#view-sessions'); i++) await new Promise(r => setTimeout(r, 50));
           const back = shown('#view-sessions') && shown('[data-phone-status="needs_input"][aria-pressed="true"]');
           click('[data-phone-status="working"]');
-          const tasks = shown('#phone-jobs');
+          const tasks = shown('#phone-jobs') && Number(document.getElementById('phone-running').textContent) ===
+            document.querySelectorAll(list + ' .session-card').length;
           click('.mobile-topbar .phone-menu-trigger');
           click('[data-phone-go="pulse"]');
           const accounts = shown('#view-pulse') && shown('#telemetry-kpi-grid') && !shown('#approvals-section');
-          return {home, filters, waiting, thread, back, tasks, accounts};
+          return {home, filters, waiting, thread, switcher, switched, back, tasks, accounts};
         })()`, awaitPromise:true, returnByValue:true
       }, sessionId);
       assert.deepStrictEqual(navigation.result.value,
-        {home:true, filters:true, waiting:true, thread:true, back:true, tasks:true, accounts:true},
+        {home:true, filters:true, waiting:true, thread:true, switcher:true, switched:true, back:true, tasks:true, accounts:true},
         `${mob.label} phone navigation: ${JSON.stringify(navigation.exceptionDetails || navigation.result.value)}`);
       assert.strictEqual(mh.closeHidden, true, `${mob.label} Home tab close button must stay hidden`);
       assert.ok(mh.scrollW <= mh.winW, `${mob.label} Home view horizontal overflow: ${mh.scrollW} > ${mh.winW}`);
