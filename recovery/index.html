@@ -62,14 +62,14 @@
           <button type="button" id="remote" aria-pressed="false"><svg aria-hidden="true"><use href="#cloud"/></svg>Remote</button>
         </div>
         <label id="picker">
-          <input type="file" id="vault" accept=".theovault" aria-label="Choose .theovault file">
+          <input type="file" id="vault" accept=".theovault" multiple aria-label="Choose .theovault files" aria-describedby="picker-help">
           <svg aria-hidden="true"><use href="#file"/></svg>
           <strong id="filename">Choose a .theovault file</strong>
-          <small>Open from this device</small>
+          <small id="picker-help">For a library, select index.theovault and the other .theovault files in the same folder together.</small>
         </label>
         <label id="access" hidden>Access token
           <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
-          <small>Only the token is sent to this server to fetch your vault.</small>
+          <small>This server receives your token and the part ID for each session you open. Your key stays here.</small>
         </label>
         <label>Recovery key
           <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
@@ -91,6 +91,7 @@
           <select id="scope" aria-label="Archive filter">
             <option value="all">All sessions</option>
             <option value="active">Active</option>
+            <option value="pinned">Pinned</option>
             <option value="archived">Archived</option>
           </select>
         </div>
@@ -101,7 +102,11 @@
         <small id="count" role="status"></small>
       </div>
       <nav id="list" aria-label="Sessions"></nav>
-      <div class="extras"><button id="drafts">Drafts</button><button id="preferences">Preferences</button></div>
+      <div class="extras">
+        <button id="files" hidden>Files</button>
+        <button id="drafts">Drafts</button>
+        <button id="preferences">Preferences</button>
+      </div>
     </aside>
     <section id="detail" aria-label="Vault contents">
       <button id="back" class="text-button"><svg aria-hidden="true"><use href="#arrow"/></svg>Sessions</button>

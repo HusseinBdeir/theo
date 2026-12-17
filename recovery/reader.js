@@ -1,4 +1,4 @@
-import { openVault } from "./vault.mjs";
+import { limit, openVault } from "./vault.mjs";
 
 const byId = id => document.getElementById(id);
 const reader = byId("reader");
@@ -11,10 +11,13 @@ const key = byId("key");
 const token = byId("token");
 const idleStatus = byId("status").textContent;
 const filePrompt = byId("filename").textContent;
+const searchPrompt = query.placeholder;
 const hex = /^[0-9a-f]{64}$/i;
 const downloads = new Set();
 let pending = null;
+let partLoad = null;
 let vault = null;
+let librarySource = null;
 let current = null;
 let remote = false;
 
@@ -46,7 +49,8 @@ function source(useRemote) {
 byId("local").onclick = () => source(false);
 byId("remote").onclick = () => source(true);
 file.onchange = () => {
-  byId("filename").textContent = file.files[0]?.name || filePrompt;
+  byId("filename").textContent = file.files.length > 1
+    ? file.files.length + " files selected" : file.files[0]?.name || filePrompt;
   byId("error").textContent = "";
 };
 
@@ -54,7 +58,7 @@ function busy(active) {
   byId("controls").disabled = active;
   byId("demo").disabled = active;
   byId("close").hidden = !active && !vault;
-  byId("status").textContent = active ? "Opening vaultâ€¦" : idleStatus;
+  byId("status").textContent = active ? "Opening vault…" : idleStatus;
 }
 
 function clearInputs() {
@@ -68,15 +72,21 @@ function revoke(url) {
 
 function lock() {
   pending?.abort();
-  pending = vault = current = null;
+  partLoad?.abort();
+  pending = partLoad = vault = current = librarySource = null;
   downloads.forEach(revoke);
   clearInputs();
   source(false);
   busy(false);
   query.value = "";
+  query.placeholder = searchPrompt;
+  query.setAttribute("aria-label", searchPrompt);
   scope.value = "all";
   for (const node of [list, content, byId("created"), byId("count")]) node.replaceChildren();
   byId("drafts").textContent = "Drafts";
+  byId("files").hidden = true;
+  byId("files").textContent = "Files";
+  for (const node of reader.querySelectorAll("[aria-current]")) node.removeAttribute("aria-current");
   byId("mode").textContent = "Read only";
   reader.hidden = true;
   reader.classList.remove("reading");
@@ -89,12 +99,29 @@ byId("close").onclick = () => {
 };
 window.addEventListener("pagehide", lock);
 
+async function fetchVault(signal, accessToken, digest) {
+  const headers = {};
+  if (accessToken) headers.Authorization = "Bearer " + accessToken;
+  if (digest) headers["X-Theo-Part"] = digest;
+  const response = await fetch(accessToken ? "/api/recovery" : "/recovery/demo.theovault", {
+    headers, signal, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store"
+  });
+  if (!response.ok || Number(response.headers.get("content-length")) > limit) throw Error();
+  return response.arrayBuffer();
+}
+
 async function unlock(demo) {
   if (pending || vault) return;
   const error = byId("error");
   error.textContent = "";
-  const selected = file.files[0];
+  const local = !demo && !remote ? Array.from(file.files) : [];
+  const indexes = local.filter(item => item.name.toLowerCase() === "index.theovault");
+  const selected = local.length === 1 ? local[0] : indexes[0];
   if (!demo) {
+    if (local.length > 1 && indexes.length !== 1) {
+      error.textContent = "Select one index.theovault together with its library files.";
+      return file.focus();
+    }
     if (!remote && !selected) {
       error.textContent = "Choose a .theovault file first.";
       return file.focus();
@@ -113,7 +140,7 @@ async function unlock(demo) {
   const { signal } = controller;
   pending = controller;
   const recoveryKey = demo ? "0".repeat(64) : key.value.trim();
-  const headers = !demo && remote ? { Authorization: "Bearer " + token.value.trim() } : {};
+  const accessToken = !demo && remote ? token.value.trim() : "";
   key.value = token.value = "";
   busy(true);
   let failure = "Could not read this file. Choose the file again.";
@@ -121,17 +148,9 @@ async function unlock(demo) {
     let buffer;
     if (demo || remote) {
       failure = demo ? "The demo vault is unavailable." : "Could not fetch this vault. Check your connection and access token.";
-      const response = await fetch(demo ? "/recovery/demo.theovault" : "/api/recovery", {
-        headers, signal, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store"
-      });
-      if (signal.aborted) return;
-      if (!response.ok) {
-        error.textContent = failure;
-        return;
-      }
-      buffer = await response.arrayBuffer();
+      buffer = await fetchVault(signal, accessToken);
     } else {
-      if (selected.size > 64 * 1024 * 1024) {
+      if (selected.size > limit) {
         error.textContent = "Select a recovery file up to 64 MiB.";
         return;
       }
@@ -143,9 +162,16 @@ async function unlock(demo) {
     // Decryption can finish after Lock or after a new attempt has started.
     if (signal.aborted) return;
     vault = result;
+    if (vault.library) {
+      librarySource = { recoveryKey, accessToken, parts: new Map(local.map(part => [part.name.toLowerCase(), part])) };
+      query.placeholder = "Search session titles";
+      query.setAttribute("aria-label", query.placeholder);
+      byId("files").hidden = false;
+      byId("files").textContent = "Files (" + vault.library.files.length + ")";
+    }
     clearInputs();
     byId("mode").textContent = demo ? "Synthetic demo" : "Read only";
-    byId("created").textContent = "Backup Â· " + new Date(vault.createdAt).toLocaleString();
+    byId("created").textContent = (vault.library ? "Library · " : "Backup · ") + new Date(vault.createdAt).toLocaleString();
     byId("drafts").textContent = "Drafts (" + vault.drafts.length + ")";
     byId("welcome").hidden = true;
     reader.hidden = false;
@@ -171,9 +197,10 @@ byId("demo").onclick = () => unlock(true);
 source(false);
 
 const title = session => session.title || "Untitled session";
+const catalog = () => vault.library ? vault.library.sessions : vault.sessions;
 const metadata = session => [
   session.pinned && "Pinned", session.archived && "Archived", session.provider, session.group
-].filter(Boolean).join(" Â· ");
+].filter(Boolean).join(" · ");
 
 function highlight(node, text, term) {
   const index = term ? text.toLowerCase().indexOf(term) : -1;
@@ -189,9 +216,11 @@ function filter() {
   if (!vault) return;
   const term = query.value.trim().toLowerCase();
   const matches = [];
-  for (const session of vault.sessions) {
-    if (scope.value !== "all" && session.archived !== (scope.value === "archived")) continue;
-    const message = term && session.messages.find(item => item.text.toLowerCase().includes(term));
+  for (const session of catalog()) {
+    if (scope.value === "pinned" && !session.pinned) continue;
+    if (scope.value === "active" && session.archived) continue;
+    if (scope.value === "archived" && !session.archived) continue;
+    const message = term && !vault.library && session.messages.find(item => item.text.toLowerCase().includes(term));
     if (term && !message && !title(session).toLowerCase().includes(term)) continue;
     matches.push({ session, message });
   }
@@ -207,12 +236,21 @@ function filter() {
     if (message) {
       const start = Math.max(0, message.text.toLowerCase().indexOf(term) - 22);
       const preview = element("span");
-      highlight(preview, (start ? "â€¦" : "") + message.text.slice(start, start + 140), term);
+      highlight(preview, (start ? "…" : "") + message.text.slice(start, start + 140), term);
       item.append(preview);
     }
     list.append(item);
   }
-  if (!matches.length) list.append(element("p", vault.sessions.length ? "No matching sessions." : "No sessions in this backup."));
+  if (!matches.length) list.append(element("p", catalog().length ? "No matching sessions." : "No sessions in this backup."));
+  // Filtering the index must never request a part.
+  if (vault.library) {
+    if (current && matches.some(row => row.session === current)) {
+      markSelection();
+    } else {
+      show(null, false);
+    }
+    return;
+  }
   const selected = matches.find(row => row.session === current) || matches[0];
   show(selected?.session, false);
 }
@@ -235,20 +273,23 @@ function download(attachment, status) {
   }
 }
 
-function conversation(session) {
-  const term = query.value.trim().toLowerCase();
-  content.append(element("small", metadata(session)), element("h2", title(session)));
-  const parent = session.parentId && vault.sessions.find(item => item.id === session.parentId);
-  if (parent) content.append(button("â†‘ Parent Â· " + title(parent), () => show(parent), "relation"));
-  for (const child of vault.sessions.filter(item => item.parentId === session.id)) {
-    content.append(button("â†³ " + title(child), () => show(child), "relation"));
+function sessionHeading(item) {
+  content.append(element("small", metadata(item)), element("h2", title(item)));
+  const parent = item.parentId && catalog().find(entry => entry.id === item.parentId);
+  if (parent) content.append(button("↑ Parent · " + title(parent), () => show(parent), "relation"));
+  for (const child of catalog().filter(entry => entry.parentId === item.id)) {
+    content.append(button("↳ " + title(child), () => show(child), "relation"));
   }
+}
+
+function conversation(session) {
+  const term = vault.library ? "" : query.value.trim().toLowerCase();
   if (session.files.length) {
     const files = element("div", null, "files");
     const status = element("small");
     status.setAttribute("role", "status");
     for (const attachment of session.files) {
-      files.append(button("â†“ Download " + attachment.name, () => download(attachment, status)));
+      files.append(button("↓ Download " + attachment.name, () => download(attachment, status)));
     }
     content.append(files, status);
   }
@@ -262,16 +303,80 @@ function conversation(session) {
   }
 }
 
-function show(item, navigate = true) {
-  current = item;
+async function loadSession(item) {
+  const controller = new AbortController();
+  partLoad = controller;
+  const { signal } = controller;
+  const status = element("p", "Opening session…", "session-status");
+  status.setAttribute("role", "status");
+  content.append(status);
+  let failure = "Invalid session part ID.";
+  try {
+    if (typeof item.digest !== "string" || !hex.test(item.digest)) throw Error();
+    const digest = item.digest.toLowerCase();
+    let buffer;
+    if (librarySource.accessToken) {
+      failure = "Could not fetch this session. Check your connection and access token.";
+      buffer = await fetchVault(signal, librarySource.accessToken, digest);
+    } else {
+      const part = librarySource.parts.get(digest + ".theovault");
+      failure = "Missing session file. Lock and select index.theovault together with " + digest + ".theovault.";
+      if (!part) throw Error();
+      failure = "Could not read this session file. Check that it is available and at most 64 MiB.";
+      if (part.size > limit) throw Error();
+      buffer = await part.arrayBuffer();
+    }
+    if (signal.aborted) return;
+    failure = "Session integrity check failed. Check your backup.";
+    if (buffer.byteLength > limit) throw Error();
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+    if (signal.aborted) return;
+    if (Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("") !== digest) throw Error();
+    failure = "Could not open this session. Check your backup.";
+    const doc = await openVault(new Uint8Array(buffer), librarySource.recoveryKey);
+    if (signal.aborted) return;
+    const session = doc.sessions[0];
+    if (session?.id !== item.id) throw Error();
+    status.remove();
+    conversation(session);
+  } catch {
+    if (!signal.aborted) status.textContent = failure;
+  } finally {
+    if (partLoad === controller) partLoad = null;
+  }
+}
+
+function libraryFiles() {
+  content.append(element("h2", "Library files"));
+  if (!vault.library.files.length) return content.append(element("p", "No files in this library."));
+  content.append(element("p", "Use the THEO CLI to restore these files. The reader shows metadata only."));
+  for (const { name, size, sha256, parts } of vault.library.files) {
+    const entry = element("section", null, "library-file");
+    entry.append(element("h3", name),
+      element("p", size.toLocaleString() + " bytes · " + parts.length + (parts.length === 1 ? " part" : " parts")),
+      element("code", "SHA-256 " + sha256));
+    content.append(entry);
+  }
+}
+
+function markSelection() {
   for (const row of list.children) {
-    row.setAttribute("aria-current", String(!!item && row.dataset.id === item.id));
+    row.setAttribute("aria-current", String(!!current && row.dataset.id === current.id));
   }
-  for (const id of ["drafts", "preferences"]) {
-    byId(id).setAttribute("aria-current", String(item === id));
+  for (const id of ["files", "drafts", "preferences"]) {
+    byId(id).setAttribute("aria-current", String(current === id));
   }
+}
+
+function show(item, navigate = true) {
+  partLoad?.abort();
+  partLoad = null;
+  current = item;
+  markSelection();
   content.replaceChildren();
-  if (item === "drafts") {
+  if (item === "files") {
+    libraryFiles();
+  } else if (item === "drafts") {
     content.append(element("h2", "Drafts"));
     if (!vault.drafts.length) content.append(element("p", "No saved drafts."));
     vault.drafts.forEach(({ text }, i) => {
@@ -282,9 +387,15 @@ function show(item, navigate = true) {
   } else if (item === "preferences") {
     content.append(element("h2", "Preferences"), element("pre", JSON.stringify(vault.preferences, null, 2)));
   } else if (item) {
-    conversation(item);
+    sessionHeading(item);
+    if (vault.library) loadSession(item);
+    else conversation(item);
+  } else if (vault.library && list.querySelector(".session")) {
+    content.append(element("h2", "Session library"),
+      element("p", "Select a session to verify and decrypt its messages. Search covers titles only."));
   } else {
-    content.append(element("p", vault.sessions.length ? "Try another search or archive filter." : "Browse drafts or preferences."));
+    content.append(element("p", catalog().length ? "Try another search or filter." :
+      vault.library ? "Browse files, drafts or preferences." : "Browse drafts or preferences."));
   }
   if (navigate) {
     reader.classList.add("reading");
@@ -294,9 +405,12 @@ function show(item, navigate = true) {
   content.querySelector("mark")?.scrollIntoView({ block: "center" });
 }
 
+byId("files").onclick = () => show("files");
 byId("drafts").onclick = () => show("drafts");
 byId("preferences").onclick = () => show("preferences");
 byId("back").onclick = () => {
   reader.classList.remove("reading");
-  (reader.querySelector('[aria-current="true"]') || query).focus();
+  const target = reader.querySelector('[aria-current="true"]') || query;
+  if (partLoad) show(null, false);
+  target.focus();
 };

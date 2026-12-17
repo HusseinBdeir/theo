@@ -154,6 +154,7 @@ input {
 #picker svg { width: 24px; height: 24px; margin-bottom: 8px; color: var(--blue); }
 #picker input { position: absolute; inset: 0; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
 #picker strong { max-width: 100%; }
+#picker-help { max-width: 32ch; margin-top: 4px; }
 #access small { display: block; margin-top: 6px; }
 .primary {
   background: var(--ink);
@@ -207,8 +208,8 @@ select { padding: 8px; font-size: .84rem; }
 .session strong { font-size: .98rem; }
 .session span { font-weight: 400; margin-top: 5px; }
 [aria-current="true"] { background: #e8eef5; border-color: #d0dce8; }
-.extras { padding: 14px; border-top: 1px solid var(--line); }
-.extras button { flex: 1; padding-inline: 4px; }
+.extras { padding: 14px; border-top: 1px solid var(--line); flex-wrap: wrap; gap: 8px; }
+.extras button { flex: 1 0 auto; padding-inline: 6px; }
 #content {
   padding: clamp(28px, 4vw, 60px) max(5%, (100% - 780px) / 2) 12vh;
   outline: none;
@@ -217,6 +218,11 @@ select { padding: 8px; font-size: .84rem; }
 .relation { display: block; text-align: left; padding: 6px 0; }
 .files { flex-wrap: wrap; margin: 18px 0 6px; }
 .files button { max-width: 100%; color: var(--blue); }
+.session-status, .library-file { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 20px; }
+.session-status, .library-file p, .library-file code { color: var(--slate); }
+.library-file h3 { font-size: 1rem; }
+.library-file p { margin: 4px 0; font-size: .9rem; }
+.library-file code { font-size: .8rem; }
 .message { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 24px; }
 .message h3 { color: var(--blue); font-size: .81rem; text-transform: uppercase; letter-spacing: .09em; margin-bottom: 10px; }
 .message p, pre { white-space: pre-wrap; line-height: 1.7; }
