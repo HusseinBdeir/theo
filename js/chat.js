@@ -4020,7 +4020,7 @@
         const next = control === modeBtn ? ({Bypass:'Auto', Auto:'Plan', Plan:'Bypass'})[current] || 'Bypass'
           : control === agyModeBtn ? (current === 'Plan' ? 'Orchestrator' : 'Plan') : '';
         const scope = control === modeBtn ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
-        access.textContent = scope + ' · ' + current + (next ? '  →  Switch to ' + next : '  ›');
+        access.textContent = scope + ' · ' + current + (next ? '  ·  Switch to ' + next : '  ›');
         access.onclick = () => {
           if (control.hidden || control.disabled || S.isShellNavigationBlocked()) return;
           S.closeFloatingUiMenus();
