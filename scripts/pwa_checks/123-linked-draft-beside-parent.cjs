@@ -719,8 +719,12 @@ module.exports = {
       })()`);
       await waitCond(`Boolean(document.querySelector('#sessions-full-list [data-session-group="g123-plan"] .session-card[data-session-id="__new__"]'))`, 'mobile search cleared');
       await evalJs(`document.getElementById('btn-sess-active-toggle')?.click()`);
-      await waitCond(`Boolean(document.querySelector('#sessions-full-list [data-session-group="g123-plan"] .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile Active toggle keeps linked draft under active parent');
-      const mobActiveIds = await evalJs(`Array.from(document.querySelectorAll('#sessions-full-list [data-session-group="g123-plan"] .session-card')).map((c) => (c.classList.contains('is-sub-card') ? '>' : '') + c.dataset.sessionId)`);
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile Active toggle keeps linked draft under active parent');
+      // The phone's Active results are flat across groups. Verify actual
+      // adjacency before checking the membership of the original group.
+      const phoneActiveIds = await evalJs(`Array.from(document.querySelectorAll('#sessions-full-list .session-card')).map((c) => (c.classList.contains('is-sub-card') ? '>' : '') + c.dataset.sessionId)`);
+      assert.strictEqual(phoneActiveIds.indexOf('>__new__'), phoneActiveIds.indexOf(PLAN) + 1, '#123 draft immediately follows active parent');
+      const mobActiveIds = phoneActiveIds.filter(id => [PLAN, '>__new__', KID, '>'+KID, OTHER, 'fence-123'].includes(id));
       assert.deepStrictEqual(mobActiveIds, [PLAN, '>__new__'], '#123 mobile Active toggle nests linked draft below active parent');
 
       // 8. Red-team round 1 coverage: Smart Fold, Drafts filter (empty __new__), modal candidate scoping, and parked upgrade seam (empty newDraftTabProv).
