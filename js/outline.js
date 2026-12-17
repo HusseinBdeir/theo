@@ -663,7 +663,68 @@
       );
     }
 
+    // Build only on demand. Use visible text so folded tools and hidden content stay private.
+    function openPhoneIndex(sheet) {
+      if (!S.isPhoneHome() || S.isShellNavigationBlocked()) return;
+      const stream = $('chat-stream');
+      const thread = $('phone-thread').dataset.thread;
+      const list = sheet.querySelector('.phone-index-list');
+      const input = sheet.querySelector('input');
+      const entries = [];
+      const selectors = {
+        Prompt: '.user-turn-row .turn-bubble.user > .turn-text',
+        Reply: '.turn-bubble.assistant > [data-dp-key="turn-body"]',
+        Decision: '.vs-question-card, .vs-q-docked-line',
+        Files: '.turn-changeset-strip'
+      };
+      for (const el of stream.querySelectorAll(Object.values(selectors).join(', '))) {
+        if (!el.getClientRects().length) continue;
+        const kind = Object.keys(selectors).find(k => el.matches(selectors[k]));
+        const text = kind === 'Files'
+          ? Array.from(el.querySelectorAll('.turn-cs-chip'), chip => chip.innerText).join(', ')
+          : el.innerText.trim();
+        if (!text) continue;
+        const button = document.createElement('button');
+        const label = document.createElement('small');
+        label.textContent = kind;
+        const snippet = document.createElement('span');
+        snippet.textContent = plainLabel(text);
+        button.append(label, snippet);
+        entries.push({button, text:(kind + ' ' + text).toLowerCase()});
+        button.onclick = () => {
+          sheet.close();
+          if (S.isShellNavigationBlocked()) return;
+          if (thread !== $('phone-thread').dataset.thread || !stream.contains(el) || !el.getClientRects().length) {
+            S.showToast('Conversation changed. Open Jump to again.');
+            return;
+          }
+          alignStreamTo(stream, el);
+          flashTarget(el);
+          S.syncChatJumpToBottomUi?.('left');
+        };
+      }
+      const empty = document.createElement('p');
+      list.replaceChildren(...entries.map(e => e.button), empty);
+      input.value = '';
+      input.oninput = () => {
+        const q = input.value.trim().toLowerCase();
+        let count = 0;
+        for (const entry of entries) {
+          entry.button.hidden = !entry.text.includes(q);
+          if (!entry.button.hidden) count++;
+        }
+        empty.hidden = count > 0;
+        empty.textContent = q ? 'No matches in loaded messages.' : 'No messages to jump to yet.';
+        list.scrollTop = 0;
+      };
+      input.oninput();
+      sheet.onclose = () => { list.replaceChildren(); input.oninput = null; input.value = ''; };
+      sheet.showModal();
+      list.scrollTop = list.scrollHeight;
+    }
+
     S.outlineRail = {
+      openPhoneIndex,
       noteDirty,
       syncNow: (pane) => syncNow(sideOf(pane)),
       jumpToKey,

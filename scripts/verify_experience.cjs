@@ -3707,6 +3707,10 @@ async function runExperienceGate(opts = {}) {
           const switcher = shown('#phone-switcher') && !document.querySelector('[data-switch-session="wb-sess-input"]');
           click('[data-switch-session="wb-sess-run-1"]');
           const switched = !shown('#phone-switcher') && document.querySelector('#phone-thread').dataset.thread === 'wb-sess-run-1';
+          click('#phone-thread');
+          click('#phone-index-open');
+          const jump = shown('#phone-index') && shown('.phone-index-list button');
+          click('.phone-index-list button');
           click('#view-chat [data-phone-back]');
           for (let i = 0; i < 30 && !shown('#view-sessions'); i++) await new Promise(r => setTimeout(r, 50));
           const back = shown('#view-sessions') && shown('[data-phone-status="needs_input"][aria-pressed="true"]');
@@ -3716,11 +3720,11 @@ async function runExperienceGate(opts = {}) {
           click('.mobile-topbar .phone-menu-trigger');
           click('[data-phone-go="pulse"]');
           const accounts = shown('#view-pulse') && shown('#telemetry-kpi-grid') && !shown('#approvals-section');
-          return {home, filters, waiting, thread, switcher, switched, back, tasks, accounts};
+          return {home, filters, waiting, thread, switcher, switched, jump, back, tasks, accounts};
         })()`, awaitPromise:true, returnByValue:true
       }, sessionId);
       assert.deepStrictEqual(navigation.result.value,
-        {home:true, filters:true, waiting:true, thread:true, switcher:true, switched:true, back:true, tasks:true, accounts:true},
+        {home:true, filters:true, waiting:true, thread:true, switcher:true, switched:true, jump:true, back:true, tasks:true, accounts:true},
         `${mob.label} phone navigation: ${JSON.stringify(navigation.exceptionDetails || navigation.result.value)}`);
       assert.strictEqual(mh.closeHidden, true, `${mob.label} Home tab close button must stay hidden`);
       assert.ok(mh.scrollW <= mh.winW, `${mob.label} Home view horizontal overflow: ${mh.scrollW} > ${mh.winW}`);

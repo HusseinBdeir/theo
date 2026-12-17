@@ -27359,3 +27359,20 @@ html:not(.phone-home) .phone-only,
 #phone-filters .sess-action-icon-only { width:auto; padding-inline:9px; font-size:var(--fs-md); }
 #phone-filters #btn-sess-smart-fold::after { content:"Smart Fold"; }
 #phone-filters #btn-sess-new-group::after { content:"New group"; }
+
+.phone-home .phone-live {
+  padding-left:27px; color:var(--text-secondary); font-size:var(--fs-md);
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.phone-home #phone-index-open { background:var(--bg-elevated); }
+.phone-home #phone-index input {
+  width:100%; padding:10px; min-height:44px; font-size:var(--fs-xl); color:inherit;
+  background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:var(--r-lg);
+}
+.phone-home .phone-index-list { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.phone-index-list button {
+  width:100%; min-height:48px; text-align:left; background:transparent; border:0;
+  padding:10px 4px; border-bottom:1px solid var(--border-subtle); font:inherit; color:inherit;
+}
+.phone-index-list small { display:block; color:var(--brass); margin-bottom:4px; font-size:var(--fs-sm); }
+.phone-index-list span { display:block; font-size:var(--fs-lg); overflow-wrap:anywhere; }

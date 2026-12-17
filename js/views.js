@@ -4750,6 +4750,11 @@
     const filters = S.$('phone-filters');
     const menu = S.$('phone-menu');
     const switcher = S.$('phone-switcher');
+    const index = S.$('phone-index');
+    S.$('phone-index-open').onclick = () => {
+      switcher.close();
+      S.outlineRail.openPhoneIndex(index);
+    };
     const thread = S.$('phone-thread');
     thread.addEventListener('keydown', e => {
       if (e.target === thread && (e.key === 'Enter' || e.key === ' ')) {
@@ -4762,6 +4767,7 @@
         filters.close();
         menu.close();
         switcher.close();
+        index.close();
       }
     });
     for (const gate of [S.$('pin-overlay'), S.$('auth-first-gate')]) {
@@ -4796,6 +4802,7 @@
       menu.close();
       filters.close();
       switcher.close();
+      index.close();
       for (const {node, before, slot} of moves) {
         if (!phone) slot.after(node);
         else if (before) before.before(node);
@@ -4814,7 +4821,7 @@
       S.$('view-container').scrollTop = 0;
       S.renderSessionsView();
     };
-    for (const sheet of [menu, filters, switcher]) {
+    for (const sheet of [menu, filters, switcher, index]) {
       sheet.addEventListener('click', e => {
         if (e.target === sheet) {
           const r = sheet.getBoundingClientRect();
@@ -4908,6 +4915,7 @@
       phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
         focus: document.activeElement };
     }
+    S.$('phone-index').close();
     S.$('phone-switcher').close();
     S.$('phone-menu').close();
     S.$('phone-filters').close();
@@ -4977,6 +4985,7 @@
   // Snapshot order while the sheet is open so a live update can't move a target under a finger.
   function showPhoneSwitcher(sheet) {
     const list = S.$('phone-switch-list');
+    S.$('phone-index-open').hidden = S.isNewSessionMode();
     const requests = collectPhoneRequests();
     const groups = new Map(['Needs you', 'Unsent drafts', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
     const parked = !S.isNewSessionMode() && S.getParkedNewDraftProv();
@@ -5138,6 +5147,9 @@
         ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
         : S.timeAgo(S.getRowLastWorkedMs(r));
     const request = S.isPhoneHome() && phoneRequests.get(r.id);
+    const activity = S.isPhoneHome() && !request && r.status === 'working' && !isRowHostOffline(r) &&
+      !S.isSurfaceOffline() && !/^(running|working|streaming[ ⚡]*)$/i.test(String(r.statusLabel || '').trim()) &&
+      String(r.statusLabel || '').trim().slice(0, 120);
     const state = S.isPhoneHome() && phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id));
     const metaItems = [
       state ? `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${S.esc(state)}</span>` : '',
@@ -5227,6 +5239,7 @@
           ${metaTextHtml}
           ${exceptionPillsHtml}
         </div>
+        ${activity ? `<div class="phone-live">${S.esc(activity)}</div>` : ''}
         ${request?.prompt && request.kind !== 'waiting' ? `<div class="phone-prompt">${S.esc(request.prompt.slice(0, 300))}</div>` : ''}
       </div>
     `;
