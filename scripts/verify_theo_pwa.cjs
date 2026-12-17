@@ -842,8 +842,10 @@ async function main() {
     for (const banned of [/users[\\/]+husseinbdeir/i, /users[\\/]+hbdei\b/i, /main-workstation/i, /theo-laptop/i, /Main Workstation/, /Hussein-Laptop/i]) {
       assert.strictEqual(banned.test(allJsCombinedSrc), false, `js/*.js must not contain ${banned} (no PC is special)`);
     }
-    const directPayloads = transportJsSrc.match(/\.\.\.cmd,\s*(?:attachments: \w+,\s*)?cmdId: cmd\.id,\s*id: cmd\.newSession \? '' : (?:S\.)?targetThreadId,/g) || [];
-    assert.strictEqual(directPayloads.length, 3, 'local WS, edge WS and local HTTP command payloads must each carry cmdId');
+    // Both sockets now use one builder. Exercise the three routes with
+    // stand-in links and inspect actual command identities on the wire.
+    require('node:child_process').execFileSync(process.execPath,
+      [path.join(__dirname,'verify_delivery_transport.cjs')], {stdio:'inherit'});
     console.log('[PASS] Static: no PC named in the app, and all 3 direct command paths carry the command id');
   }
 
@@ -7266,6 +7268,11 @@ async function main() {
         res.writeHead(404);
         res.end();
       });
+      const hintConnections = new Set();
+      hintWsServer.on('connection', socket => {
+        hintConnections.add(socket);
+        socket.on('close', () => hintConnections.delete(socket));
+      });
       hintWsServer.on('upgrade', (req, socket) => {
         const key = req.headers['sec-websocket-key'];
         if (!key) {
@@ -7493,7 +7500,10 @@ async function main() {
       } finally {
         try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
         for (const s of hintSockets) { try { s.destroy(); } catch {} }
-        await new Promise((r) => hintWsServer.close(r));
+        await new Promise(resolve => {
+          hintWsServer.close(resolve);
+          for (const socket of hintConnections) socket.destroy();
+        });
       }
     }
 
@@ -8839,7 +8849,8 @@ async function main() {
           sendGrpWsJson(s, {
             type: 'stream_delta',
             delta: {
-              provider: 'antigravity',
+              // The fixture switches providers above. Echo the actual launch.
+              provider: grpInheritCheck.sentCmd.provider,
               draftThreadId: grpInheritCheck.sentCmd.draftThreadId || '',
               realThreadId: 'stream-new-grp-1',
               status: 'working',

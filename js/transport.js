@@ -6503,6 +6503,129 @@
     return out;
   }
 
+  // --- Delivery v1: the PC answers an ordinary prompt with a receipt, then reports its progress by lookup ---
+  // A receipt names one command on one PC. Every lookup goes back to that PC by id and nowhere else, and a
+  // lookup is only ever a read: nothing here sends a prompt.
+  const DELIVERY_STATES = ['received', 'queued', 'starting', 'done', 'failed', 'cancelled', 'uncertain'];
+  const DELIVERY_FINAL_STATES = ['done', 'failed', 'cancelled', 'uncertain'];
+  const DELIVERY_WAIT_MS = 45000; // as long as a direct send has always waited for its outcome
+  const DELIVERY_POLL_FIRST_MS = 200;
+  const DELIVERY_POLL_MAX_MS = 3000;
+  const DELIVERY_POLL_MISSES = 3; // lookups in a row with no answer before the wait is given up
+
+  // A PC named by its own id: never empty, "all" or "auto".
+  function concreteDeliveryDevice(id) {
+    const value = typeof id === 'string' ? id.trim() : '';
+    return value && value.length <= 128 && value !== 'all' && value !== 'auto' ? value : '';
+  }
+
+  // The PC a new session goes to when the owner chose none: the linked PC, else the PC whose sessions are on
+  // screen, else the only PC online. With several online and none on screen there is no answer.
+  function activeDeliveryDevice() {
+    const linked = concreteDeliveryDevice(localWsDevice?.id);
+    if (linked && (connMode === 'local' || (localWsAuthed && localWs?.readyState === 1))) return linked;
+    const fleet = (getUnifiedFleetDevices() || []).filter((d) => d && d.id);
+    const shown = concreteDeliveryDevice(S.appState?.device?.id);
+    if (shown && fleet.find((d) => d.id === shown)?.online !== false) return shown;
+    const online = fleet.filter((d) => d.online);
+    return online.length === 1 ? concreteDeliveryDevice(online[0].id) : '';
+  }
+
+  // The receipt inside a reply, when it is a well-formed receipt for this command on this PC. Anything else
+  // (another PC, another command, an unknown state) reads as no receipt.
+  function deliveryReceiptOf(raw, deviceId, cmdId) {
+    const receipt = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
+    if (!receipt || typeof receipt !== 'object' || raw.ok === false) return null;
+    if (receipt.ok !== true || receipt.deliveryVersion !== 1) return null;
+    if (!cmdId || receipt.cmdId !== cmdId || !deviceId || receipt.deviceId !== deviceId) return null;
+    if (!Number.isSafeInteger(receipt.revision) || receipt.revision < 1) return null;
+    return DELIVERY_STATES.includes(receipt.state) ? receipt : null;
+  }
+
+  // Ask the PC that holds a delivery about it ('deliveryStatus') or to cancel it ('deliveryCancel'). Returns the
+  // PC's own answer (a receipt, or its "no record" refusal), or null when no live path answered.
+  async function deliveryRpc(type, deviceId, cmdId, timeoutMs = 6000) {
+    const target = concreteDeliveryDevice(deviceId);
+    if (!target || !/^cmd-[\w.-]{1,120}$/.test(cmdId || '')) return null;
+    const cmd = { type, targetDeviceId: target, deliveryId: cmdId };
+    const linked = localWsDevice?.id === target;
+    const paths = [];
+    if (linked && localWsAuthed && localWs?.readyState === 1) {
+      paths.push(() => sendWsRpc(localWs, { type: 'rpc', targetDeviceId: target, cmd }, timeoutMs));
+    }
+    if (edgeWsAuthed && edgeWs?.readyState === 1) {
+      paths.push(() => sendWsRpc(edgeWs, { type: 'rpc_cmd', targetDeviceId: target, cmd }, timeoutMs));
+    }
+    if (linked && connMode === 'local' && localBridgeBase) {
+      paths.push(async () => {
+        const res = await authFetchLocal(
+          `${localBridgeBase}/api/${type === 'deliveryCancel' ? 'delivery-cancel' : 'delivery-status'}`, {
+            method: 'POST',
+            ...(typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cmd)
+          });
+        return res.ok ? res.json() : null;
+      });
+    }
+    for (const ask of paths) {
+      try {
+        const raw = await ask();
+        const answer = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
+        if (!answer || typeof answer !== 'object') continue;
+        if (answer.deliveryVersion === 1 || answer.blocked === 'delivery_unknown') return raw;
+      } catch {}
+    }
+    return null;
+  }
+
+  // The current receipt for a command on a PC, or null (no record, another PC answered, or no live path).
+  async function readDeliveryStatus(deviceId, cmdId) {
+    const target = concreteDeliveryDevice(deviceId);
+    return deliveryReceiptOf(await deliveryRpc('deliveryStatus', target, cmdId), target, cmdId);
+  }
+
+  // Ask the PC to cancel. The receipt that comes back says what happened: cancelled, or how far it had got.
+  async function cancelDelivery(deviceId, cmdId) {
+    const target = concreteDeliveryDevice(deviceId);
+    return deliveryReceiptOf(await deliveryRpc('deliveryCancel', target, cmdId, 9000), target, cmdId);
+  }
+
+  // Follow one delivery from its first receipt to a final state, looking it up at growing intervals. Returns
+  // the final receipt, or null when the first reply is no receipt, the PC has no record, the link is gone or
+  // the wait ran out: the caller then reports the delivery as unconfirmed and the chat's own watch resumes.
+  async function waitForDelivery(cmdId, deviceId, firstReply, waitMs = DELIVERY_WAIT_MS) {
+    let receipt = deliveryReceiptOf(firstReply, deviceId, cmdId);
+    if (!receipt) return null;
+    // A fault while the chat draws a status must not cost the outcome of the send.
+    const note = () => { try { S.noteDeliveryProgress?.(cmdId, receipt); } catch {} };
+    try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}
+    note();
+    const startedAt = Date.now();
+    let delay = DELIVERY_POLL_FIRST_MS;
+    let misses = 0;
+    while (!DELIVERY_FINAL_STATES.includes(receipt.state)) {
+      const left = waitMs - (Date.now() - startedAt) - delay;
+      if (left <= 0) return null;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(Math.round(delay * 1.5), DELIVERY_POLL_MAX_MS);
+      const raw = await deliveryRpc('deliveryStatus', deviceId, cmdId, Math.max(1000, Math.min(6000, left)));
+      const next = deliveryReceiptOf(raw, deviceId, cmdId);
+      if (!next) {
+        // "No record" from the PC that issued the receipt is final for this wait. Silence is retried a few times.
+        if (raw || ++misses >= DELIVERY_POLL_MISSES) return null;
+        continue;
+      }
+      misses = 0;
+      // A revision only grows: an older or repeated receipt changes nothing.
+      if (next.revision > receipt.revision) {
+        receipt = next;
+        note();
+      }
+    }
+    return receipt;
+  }
+
   // Live sockets can take over sync before a queued send has a receipt. Read only
   // the control document in that case. Never submit another send to check delivery.
   async function readCloudSendResult(id) {
@@ -6564,7 +6687,19 @@
       if (!prov || prov === S.REFUSED_PROVIDER || (S.LIVE_PROVIDERS || []).includes(prov)) return '';
       return String(S.stateStartDeviceFor?.(S.appState, prov, '')?.deviceId || '');
     };
-    const resolvedTargetDevice =
+    const { deliveryVersion, ...legacyCommand } = cmdObj || {};
+    // Delivery v1 (receipt first) is offered for an ordinary prompt only, and only in the shape the PC accepts.
+    // Anything else travels exactly as before.
+    const receiptEligible = deliveryVersion === 1 && cmdObj.type === 'send' &&
+      !cmdObj.steer && !cmdObj.action && !cmdObj.subAction && !cmdObj.internal && !cmdObj.internalWork &&
+      !cmdObj.liveOnly && !cmdObj.autoRole && !cmdObj._fromCloudQueue &&
+      /^cmd-[\w.-]{1,120}$/.test(cmdObj.cmdId || '') &&
+      (cmdObj.createdAt === undefined || (Number.isSafeInteger(cmdObj.createdAt) && cmdObj.createdAt > 0)) &&
+      Boolean(cmdObj.provider) && cmdObj.provider !== 'all' &&
+      Boolean((typeof cmdObj.prompt === 'string' && cmdObj.prompt.trim()) ||
+        (Array.isArray(cmdObj.attachments) && cmdObj.attachments.length)) &&
+      Boolean(cmdObj.newSession || targetThreadId);
+    let resolvedTargetDevice =
       cmdObj?.targetDeviceId !== undefined
         ? String(cmdObj.targetDeviceId || '').trim()
         : matchedRow?.deviceId
@@ -6574,6 +6709,26 @@
             : cmdObj?.newSession
               ? composerPrefDev || activeFilterDev || newSessionStartDevice()
               : activeFilterDev;
+    // The one PC a v1 send is offered to. Pinned here, before files are staged, so a tab switch or a fleet
+    // update cannot retarget it. With no concrete PC the send is not offered as v1 at all.
+    let deliveryDevice = '';
+    if (receiptEligible) {
+      const chosen = concreteDeliveryDevice(cmdObj.targetDeviceId);
+      if (cmdObj.newSession) {
+        // The owner's choice first, then the linked PC or the one on screen. The automatic pick applies to
+        // the direct offer only: a queued copy keeps its original target, so any PC may still claim it.
+        deliveryDevice = chosen || concreteDeliveryDevice(composerPrefDev) ||
+          concreteDeliveryDevice(activeFilterDev) || concreteDeliveryDevice(newSessionStartDevice()) ||
+          activeDeliveryDevice();
+      } else {
+        // A reply goes to the PC that holds the session, by every record this page has of it.
+        deliveryDevice = chosen || concreteDeliveryDevice(matchedRow?.deviceId) ||
+          concreteDeliveryDevice(startedHereDev) || concreteDeliveryDevice(S.threadsCache?.[targetThreadId]?.deviceId) ||
+          concreteDeliveryDevice(lastRowDeviceIdById.get(targetThreadId)) || concreteDeliveryDevice(activeFilterDev);
+        if (deliveryDevice) resolvedTargetDevice = deliveryDevice;
+      }
+    }
+    const wantsReceipt = Boolean(deliveryDevice);
     const resolvedWorkspace =
       cmdObj?.workspace !== undefined
         ? String(cmdObj.workspace || '').trim()
@@ -6583,7 +6738,7 @@
     if (targetThreadId) S.recordFreqUsage('threads', targetThreadId);
 
     const cmd = {
-      ...cmdObj,
+      ...legacyCommand,
       id:
         cmdObj?.type === 'send' && /^cmd-[\w.-]{1,120}$/.test(cmdObj.cmdId || '')
           ? cmdObj.cmdId
@@ -6599,32 +6754,35 @@
       status: 'pending'
     };
 
+    // Only the direct wire copy can opt in. Cloud and outbox always retain the v0 command.
+    const directCmd = wantsReceipt ? { ...cmd, deliveryVersion: 1, targetDeviceId: deliveryDevice } : cmd;
     if (S.isHeadlessBrowser) {
       try {
-        window.__theoLastQuarantinedCmd = cmd;
+        window.__theoLastQuarantinedCmd = directCmd;
       } catch {}
       if (window.__THEO_TEST_QUARANTINE_RES && typeof window.__THEO_TEST_QUARANTINE_RES === 'object') {
         return { ...window.__THEO_TEST_QUARANTINE_RES, id: cmd.id };
       }
       // A function stands for a reply that takes time, so a check can act while the command is in flight.
       if (typeof window.__THEO_TEST_QUARANTINE_RES === 'function') {
-        const slowRes = await window.__THEO_TEST_QUARANTINE_RES(cmd);
+        const slowRes = await window.__THEO_TEST_QUARANTINE_RES(directCmd);
         return { ...(slowRes && typeof slowRes === 'object' ? slowRes : { ok: true, mode: 'quarantined' }), id: cmd.id };
       }
       return { ok: true, mode: 'quarantined', id: cmd.id };
     }
 
-    const targetsAnotherHost = Boolean(
-      resolvedTargetDevice &&
-        localWsDevice?.id &&
-        resolvedTargetDevice !== localWsDevice.id
-    );
+    const wireDevice = deliveryDevice || resolvedTargetDevice;
+    const targetsAnotherHost = Boolean(wireDevice && localWsDevice?.id && wireDevice !== localWsDevice.id);
+    // The linked PC takes a v1 offer only when it is known to be the pinned PC. The relay delivers to the
+    // pinned PC by id.
+    const linkedIsPinned = wantsReceipt && localWsDevice?.id === deliveryDevice;
 
     const cancelled = () => cmd.type === 'send' && S.cancelledSendIds?.has(cmd.id);
     const stopped = { id: cmd.id, ok: false, noRetry: true, blocked: 'cancelled', error: 'Send cancelled.' };
     if (cancelled()) return stopped;
     const unconfirmedSend = () => ({
       id: cmd.id, ok: false, noRetry: true, blocked: 'delivery_unknown',
+      ...(wantsReceipt ? { deviceId: deliveryDevice } : {}),
       error: 'Delivery unconfirmed. Check the session before resending.'
     });
     const unwrapTerminalHostFailure = (raw, modeName) => {
@@ -6660,6 +6818,36 @@
       return null;
     };
 
+    // One reading of a direct reply for all three direct paths. `offered` says this request carried the v1 offer.
+    // A null answer means "this path did not deliver": only then may the next path be tried.
+    const directResponse = async (raw, mode, offered) => {
+      const payload = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
+      if (cmd.type === 'send' && payload && typeof payload === 'object' && payload.deliveryVersion !== undefined) {
+        // A receipt: the PC has the prompt. From here the same PC is asked for the outcome; nothing is sent again.
+        if (!offered) return unconfirmedSend();
+        const last = await waitForDelivery(cmd.id, deliveryDevice, raw);
+        if (!last || last.state === 'uncertain') return unconfirmedSend();
+        if (last.state === 'cancelled') return { ...stopped, deviceId: deliveryDevice };
+        const out = last.outcome;
+        if (!out || typeof out !== 'object') return unconfirmedSend();
+        if (last.state === 'done') {
+          return out.ok === true && out.started !== false ? { ok: true, mode, id: cmd.id, out } : unconfirmedSend();
+        }
+        return unwrapTerminalHostFailure(out, mode) || unconfirmedSend();
+      }
+      // An older Hub ignores the offer and answers the original request with the final outcome.
+      const failure = unwrapTerminalHostFailure(raw, mode);
+      if (failure) return failure;
+      const delivered = Boolean(raw && raw.ok !== false && payload?.ok !== false);
+      if (offered && delivered && (
+        (raw.ok !== true && payload.ok !== true) ||
+        (payload.deviceId && payload.deviceId !== deliveryDevice) ||
+        (payload.cmdId && payload.cmdId !== cmd.id))) return unconfirmedSend();
+      // An empty reply to a v1 offer says nothing either way, so it is never sent again on another path.
+      if (offered && !raw) return unconfirmedSend();
+      return delivered ? { ok: true, mode, id: cmd.id, out: raw.result || raw } : null;
+    };
+
     const subActionName = String(cmdObj?.subAction || cmd.subAction || '').trim();
     // The release line's Ship next and Check now (v155.28.0) run the PC's release tools against the release room before
     // answering: a 10 s wait read a slow but done change as "could not reach a PC". A sign-in code is answered once
@@ -6676,88 +6864,40 @@
           ? 20000
           : 10000;
     let wsTimedOut = false;
-
-    // 1. Direct Local WebSocket RPC (<5ms local + automatic peer forwarding)
-    if (localWsAuthed && localWs && localWs.readyState === 1 && !targetsAnotherHost) {
+    // 1-2. Direct socket first (<5ms local), then the relay (to any online PC). Files are staged and the command
+    // sent on the same socket.
+    // (A sign-in code whose local link went quiet goes out again on the relay: the local socket may be dead while it
+    // still reads open, and the PC refuses a second code while it checks one, so a resend is never taken twice.)
+    for (const isEdge of [false, true]) {
+      if (isEdge ? !edgeWsAuthed : !localWsAuthed || targetsAnotherHost) continue;
+      const ws = isEdge ? edgeWs : localWs;
+      if (ws?.readyState !== 1) continue;
+      const offered = wantsReceipt && (isEdge || linkedIsPinned);
+      const wire = offered ? directCmd : cmd;
+      const wireTarget = offered ? deliveryDevice : resolvedTargetDevice;
       try {
-        const wsAttachments = Array.isArray(cmd.attachments) && cmd.attachments.length
-          ? await uploadLargeAttachmentsOverWs(localWs, false, resolvedTargetDevice, cmd.attachments)
+        const attachments = Array.isArray(cmd.attachments) && cmd.attachments.length
+          ? await uploadLargeAttachmentsOverWs(ws, isEdge, wireTarget, cmd.attachments)
           : cmd.attachments;
-        if (Array.isArray(wsAttachments) && wsAttachments.some((a) => a && a.chunkUploadFailed)) {
+        if (Array.isArray(attachments) && attachments.some(a => a?.chunkUploadFailed)) {
           return {
             ok: false,
             blocked: 'attachment_chunk_failed',
-            error: 'Large attachment chunk upload failed over Direct WS.'
+            error: `Large attachment chunk upload failed over ${isEdge ? 'Edge' : 'Direct'} WS.`
           };
         }
         if (cancelled()) return stopped;
-        const wsRes = await sendWsRpc(
-          localWs,
-          {
-            type: 'rpc',
-            targetDeviceId: resolvedTargetDevice || '',
-            cmd: {
-              ...cmd,
-              attachments: wsAttachments,
-              cmdId: cmd.id,
-              id: cmd.newSession ? '' : targetThreadId,
-              threadId: cmd.newSession ? '' : targetThreadId
-            }
-          },
-          wsTimeoutMs
-        );
-        const terminalWsErr = unwrapTerminalHostFailure(wsRes, 'local_ws');
-        if (terminalWsErr) return terminalWsErr;
-        const innerOk = wsRes && wsRes.ok !== false && wsRes?.result?.ok !== false;
-        if (innerOk) {
-          return { ok: true, mode: 'local_ws', id: cmd.id, out: wsRes.result || wsRes };
-        }
+        const response = await sendWsRpc(ws, {
+          type: isEdge ? 'rpc_cmd' : 'rpc',
+          targetDeviceId: wireTarget || '',
+          cmd: { ...wire, attachments, cmdId: cmd.id,
+            id: cmd.newSession ? '' : targetThreadId, threadId: cmd.newSession ? '' : targetThreadId }
+        }, wsTimeoutMs);
+        const result = await directResponse(response, isEdge ? 'edge_ws' : 'local_ws', offered);
+        if (result) return result;
       } catch (wsErr) {
         if (cmd.type === 'send' && wsErr?.message !== 'ws_not_open') return unconfirmedSend();
         if (/timeout/i.test(String(wsErr?.message || wsErr))) wsTimedOut = true;
-      }
-    }
-
-    // 2. Cloudflare Edge WebSocket RPC (<25ms worldwide to ANY online PC)
-    // (A sign-in code whose local link went quiet goes out again here: the local socket may be dead while it
-    // still reads open, and the PC refuses a second code while it checks one, so a resend is never taken twice.)
-    if (edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
-      try {
-        const edgeAttachments = Array.isArray(cmd.attachments) && cmd.attachments.length
-          ? await uploadLargeAttachmentsOverWs(edgeWs, true, resolvedTargetDevice, cmd.attachments)
-          : cmd.attachments;
-        if (Array.isArray(edgeAttachments) && edgeAttachments.some((a) => a && a.chunkUploadFailed)) {
-          return {
-            ok: false,
-            blocked: 'attachment_chunk_failed',
-            error: 'Large attachment chunk upload failed over Edge WS.'
-          };
-        }
-        if (cancelled()) return stopped;
-        const edgeRes = await sendWsRpc(
-          edgeWs,
-          {
-            type: 'rpc_cmd',
-            targetDeviceId: resolvedTargetDevice || '',
-            cmd: {
-              ...cmd,
-              attachments: edgeAttachments,
-              cmdId: cmd.id,
-              id: cmd.newSession ? '' : targetThreadId,
-              threadId: cmd.newSession ? '' : targetThreadId
-            }
-          },
-          wsTimeoutMs
-        );
-        const terminalEdgeErr = unwrapTerminalHostFailure(edgeRes, 'edge_ws');
-        if (terminalEdgeErr) return terminalEdgeErr;
-        const innerOk = edgeRes && edgeRes.ok !== false && edgeRes?.result?.ok !== false;
-        if (innerOk) {
-          return { ok: true, mode: 'edge_ws', id: cmd.id, out: edgeRes.result || edgeRes };
-        }
-      } catch (edgeErr) {
-        if (cmd.type === 'send' && edgeErr?.message !== 'ws_not_open') return unconfirmedSend();
-        if (/timeout/i.test(String(edgeErr?.message || edgeErr))) wsTimedOut = true;
       }
     }
 
@@ -6765,6 +6905,8 @@
     // to pass it on, and it must never end up in a queue)
     if (connMode === 'local' && localBridgeBase && !(cmdObj?.liveOnly && targetsAnotherHost)) {
       if (cancelled()) return stopped;
+      // The bridge PC takes the v1 offer only for itself. A prompt it must pass on keeps the original request.
+      const offered = linkedIsPinned;
       try {
         const endpoint =
           cmd.type === 'send'
@@ -6781,7 +6923,7 @@
           ...(cmd.type === 'send' && typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(wsTimeoutMs) } : {}),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ...cmd,
+            ...(offered ? directCmd : cmd),
             cmdId: cmd.id,
             id: cmd.newSession ? '' : targetThreadId,
             threadId: cmd.newSession ? '' : targetThreadId
@@ -6790,12 +6932,10 @@
         if (cmd.type === 'send' && !res.ok && (res.status >= 500 || res.status === 408)) return unconfirmedSend();
         if (res.ok || cmd.type === 'send') {
           const out = await res.json();
-          const terminalLocalErr = unwrapTerminalHostFailure(out, 'local');
-          if (terminalLocalErr) return terminalLocalErr;
-          if (res.ok && out && out.ok !== false) {
-            setTimeout(() => syncData(), 500);
-            return { ok: true, mode: 'local', id: cmd.id, out };
-          }
+          // A refused request (4xx) was not taken: only a stated failure is final, anything else moves on.
+          const result = res.ok ? await directResponse(out, 'local', offered) : unwrapTerminalHostFailure(out, 'local');
+          if (result?.ok) setTimeout(() => syncData(), 500);
+          if (result) return result;
         }
       } catch {
         if (cmd.type === 'send') return unconfirmedSend();
@@ -9342,6 +9482,8 @@
     connectLocalWs,
     dispatchRemoteCommand,
     readCloudSendResult,
+    readDeliveryStatus,
+    cancelDelivery,
     downloadPcSetupLauncher,
     emitPrewarmHint,
     encodePairTokenString,

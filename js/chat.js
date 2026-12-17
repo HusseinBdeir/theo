@@ -14836,7 +14836,7 @@
   function groupingHeldState(h) {
     if (!h) return '';
     const inFlight = !h.mode && Date.now() - h.at < GROUPING_HELD_LIVE_MS;
-    if (S.threadsCache?.[h.draftId] && (inFlight || S.pendingNewSessionBind?.draftThreadId === h.draftId)) return 'live';
+    if (S.threadsCache?.[h.draftId] && (inFlight || pendingBindOf(h.draftId))) return 'live';
     // Bound early by the PC's run list (js/sidebar.js reconcilePendingNewSessionBind) while the send still waits for
     // its answer: the draft's cache has moved to the real id, and the start is still this page's live one.
     if (inFlight && S.realIdBoundFromDraft?.(h.draftId)) return 'live';
@@ -16164,12 +16164,11 @@
       S.showToast?.(`Not stopped. ${stopRefused.error}`);
       return;
     }
-    const boundTargetDev =
-      isDraftNew && S.pendingNewSessionBind && S.pendingNewSessionBind.draftThreadId === tid
-        ? S.pendingNewSessionBind.targetDeviceId || ''
-        : '';
-    if (isDraftNew && S.pendingNewSessionBind && S.pendingNewSessionBind.draftThreadId === tid) {
-      S.pendingNewSessionBind = null;
+    // This draft's own entry: another draft waiting for its id keeps its place.
+    const stoppedBind = isDraftNew ? pendingBindOf(tid) : null;
+    const boundTargetDev = stoppedBind ? stoppedBind.targetDeviceId || '' : '';
+    if (stoppedBind) {
+      dropPendingBind(tid);
       // Stopped before it had an id: no session was started for any grouping it carried.
       forgetGroupingDraftStart(tid);
     }
@@ -16193,8 +16192,12 @@
     if (saved) {
       clearTimeout(deliveryTimers.get(saved.cmdId));
       deliveryTimers.delete(saved.cmdId);
-      saveDelivery(tid, { ...saved, state: 'cancelled',
-        text: 'Stop requested. Check the session before resending this saved prompt.' });
+      // Still being saved: it never left this device (the send checks this list before it transmits).
+      saveDelivery(tid, { ...saved, state: 'cancelled', text: saved.stage === 'saving'
+        ? 'Cancelled before it was sent. Your prompt is saved.'
+        : 'Stop requested. Check the session before resending this saved prompt.' });
+      // The PC that holds the prompt, or may, is asked to cancel that one command; its answer says what happened.
+      requestDeliveryCancel(saved);
     }
     if (detail && Array.isArray(detail.messages)) {
       detail.messages = detail.messages.filter((m) => !m.optimistic);
@@ -16523,10 +16526,197 @@
   }
 
   // A queued acknowledgement is not proof of execution. Keep the prompt separately from the
-  // evictable transcript. File bodies stay in memory only, as with composer drafts.
+  // evictable transcript. File bodies are kept in memory and in the durable outbox below.
   const deliveryKey = 'theo_delivery_v1:';
   const deliveryFiles = new Map();
   const deliveryTimers = new Map();
+  // Sends whose own request still waits for its answer: submitComposerPrompt settles those.
+  const deliveryInFlight = new Set();
+  // Commands whose watcher is looking right now (its next look is set when this one ends).
+  const deliveryChecks = new Set();
+  // What the PC says it holds (delivery protocol v1 receipts), and the states that end a delivery.
+  const DELIVERY_PC_STAGES = ['received', 'queued', 'starting'];
+  const DELIVERY_TERMINAL = ['done', 'failed', 'cancelled', 'uncertain'];
+  const DELIVERY_STAGE_LABELS = {
+    saving: 'Saving', saved: 'Saved on this device', transit: 'In transit', received: 'Received by PC',
+    queued: 'Queued', starting: 'Starting', attention: 'Needs attention'
+  };
+
+  // The durable outbox: one IndexedDB record per command, committed before anything is transmitted. It holds what
+  // cannot be rebuilt (the prompt, its request and the file bodies). Nothing is ever sent again from it: an offline
+  // send is handed to the existing outbox (transport.js flushOutbox, same command id), the only source of replay.
+  const DELIVERY_DB = 'theo_delivery_outbox_v1';
+  const DELIVERY_STORE = 'outbox';
+  let deliveryDbOpen = null;
+  let deliveryOutboxReady = Promise.resolve();
+
+  function deliveryDb() {
+    if (typeof indexedDB === 'undefined' || !indexedDB) return Promise.reject(new Error('no_idb'));
+    if (!deliveryDbOpen) {
+      const opening = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DELIVERY_DB, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(DELIVERY_STORE)) {
+            req.result.createObjectStore(DELIVERY_STORE, { keyPath: 'cmdId' });
+          }
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            try { db.close(); } catch {}
+            if (deliveryDbOpen === opening) deliveryDbOpen = null;
+          };
+          resolve(db);
+        };
+        req.onerror = () => reject(req.error || new Error('idb_open'));
+        req.onblocked = () => reject(new Error('idb_blocked'));
+      });
+      deliveryDbOpen = opening;
+      opening.catch(() => { if (deliveryDbOpen === opening) deliveryDbOpen = null; });
+    }
+    return deliveryDbOpen;
+  }
+
+  // Resolves only once the transaction has committed.
+  async function deliveryStore(mode, work) {
+    const db = await deliveryDb();
+    return new Promise((resolve, reject) => {
+      let out;
+      const tx = db.transaction(DELIVERY_STORE, mode);
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('idb_tx'));
+      const req = work(tx.objectStore(DELIVERY_STORE));
+      if (req) req.onsuccess = () => { out = req.result; };
+    });
+  }
+
+  function dropOutbox(cmdId) {
+    deliveryStore('readwrite', store => store.delete(cmdId)).catch(() => {});
+  }
+
+  // What the PC told us (its id, the revision, the stage) goes into the durable record too, so it outlives a full
+  // localStorage. Read and write share one transaction.
+  function patchOutbox(cmdId, fields) {
+    deliveryStore('readwrite', store => {
+      const req = store.get(cmdId);
+      req.onsuccess = () => {
+        if (req.result?.record) store.put({ ...req.result, record: { ...req.result.record, ...fields } });
+      };
+    }).catch(() => {});
+  }
+
+  // File data by reference, small nested values copied: what the page holds must be storable as it is.
+  function plainDeliveryValue(item) {
+    const out = {};
+    for (const [key, value] of Object.entries(item || {})) {
+      if (value == null || ['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
+      else if (typeof value === 'object') {
+        try { out[key] = JSON.parse(JSON.stringify(value)); } catch {}
+      }
+    }
+    return out;
+  }
+
+  // Before anything is transmitted: the prompt, its request and its files are committed on this device. False when
+  // neither store took it (the caller then sends nothing and gives the draft back). A store that fails or takes too
+  // long reads as failed; the lighter localStorage copy (the prompt, no file data) then stands alone, as it did before.
+  async function storeDeliveryBeforeSend(tid, cmdId, request, attachments, waitMs = 1500) {
+    const first = S.threadsCache[tid]?.cloudSend;
+    if (!first || first.cmdId !== cmdId) return false;
+    let inLocal = false;
+    try { inLocal = localStorage.getItem(deliveryKey + cmdId) !== null; } catch {}
+    const entry = {
+      cmdId, tid, provider: S.threadsCache[tid].provider, createdAt: first.started, primary: !inLocal,
+      record: { ...first },
+      request: { ...plainDeliveryValue({ ...request, attachments: undefined }),
+        attachments: (request.attachments || []).map(({ name, mime, size, stagedFile }) =>
+          plainDeliveryValue({ name, mime, size, stagedFile })) },
+      attachments: (attachments || []).map(plainDeliveryValue)
+    };
+    const committed = await new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), waitMs);
+      deliveryStore('readwrite', store => store.put(entry)).then(() => true, () => false).then(ok => {
+        clearTimeout(timer);
+        resolve(ok);
+      });
+    });
+    deliveryTimings.mark(cmdId, 'saved');
+    S.sendTimings?.mark(cmdId, 'saved');
+    if (!committed && (!inLocal || request.attachments?.length)) {
+      dropOutbox(cmdId);
+      return false;
+    }
+    const now = S.threadsCache[tid]?.cloudSend;
+    if (now?.cmdId === cmdId && now.state === 'sending' && now.stage === 'saving') {
+      saveDelivery(tid, { ...now, stage: 'transit', durable: committed, text: 'Sending to the computer.' });
+      renderChatView();
+      renderDeliverySurfaces();
+    }
+    return true;
+  }
+
+  // Local elapsed times per command since the tap: numbers only, never text, ids or file names.
+  const deliveryTimings = (() => {
+    const records = new Map();
+    const clock = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    return {
+      begin(cmdId, start) {
+        records.set(cmdId, { start: Number(start) || clock(), times: {} });
+        if (records.size > 128) records.delete(records.keys().next().value);
+      },
+      mark(cmdId, field) {
+        const r = records.get(cmdId);
+        if (r && ['rendered', 'saved', 'transit', 'received', 'queued', 'starting', 'settled'].includes(field)) {
+          r.times[field] ??= Math.max(0, Math.round(clock() - r.start));
+        }
+      },
+      snapshot: () => Array.from(records.values(), r => ({ ...r.times }))
+    };
+  })();
+
+  // New-session drafts wait for their ids one by one (js/sidebar.js pendingNewSessionBinds, keyed by draft).
+  function pendingBindOf(draftId) {
+    if (S.pendingNewSessionBinds) return S.pendingNewSessionBinds.get(draftId) || null;
+    return S.pendingNewSessionBind?.draftThreadId === draftId ? S.pendingNewSessionBind : null;
+  }
+
+  function dropPendingBind(draftId) {
+    if (S.pendingNewSessionBinds) S.pendingNewSessionBinds.delete(draftId);
+    else if (S.pendingNewSessionBind?.draftThreadId === draftId) S.pendingNewSessionBind = null;
+  }
+
+  function deliveryThreadOf(cmdId) {
+    for (const [tid, thread] of Object.entries(S.threadsCache || {})) {
+      if (thread?.cloudSend?.cmdId === cmdId) return tid;
+    }
+    return '';
+  }
+
+  function pcHoldsDelivery(d) {
+    return Boolean(d && DELIVERY_PC_STAGES.includes(d.stage) &&
+      !['failed', 'cancelled', 'uncertain', 'checking'].includes(d.state));
+  }
+
+  // Where one prompt is, from evidence only: the PC's own receipt, this device's outbox, or nothing yet.
+  function deliveryStage(d) {
+    if (!d) return '';
+    if (['failed', 'cancelled', 'uncertain'].includes(d.state)) return 'attention';
+    if (S.outbox?.some(c => c.id === d.cmdId)) return 'saved';
+    if (d.stage === 'saving') return 'saving';
+    return pcHoldsDelivery(d) ? d.stage : 'transit';
+  }
+
+  // The session list's one-word answer for a session's waiting prompt (js/sidebar.js), or null.
+  function deliverySummary(tid) {
+    const stage = deliveryStage(S.threadsCache?.[tid]?.cloudSend);
+    return stage ? { stage, label: DELIVERY_STAGE_LABELS[stage] } : null;
+  }
+
+  function deliveryPcName(deviceId) {
+    const id = String(deviceId || '');
+    const row = id && (S.appState?.rows || []).find(r => r && r.deviceId === id && r.deviceName);
+    return String(row?.deviceName || '').trim().slice(0, 60) || 'the computer';
+  }
 
   function saveDelivery(tid, record) {
     const thread = S.threadsCache[tid];
@@ -16536,7 +16726,11 @@
       try {
         localStorage.setItem(deliveryKey + record.cmdId, JSON.stringify({ ...record, tid, provider: thread.provider }));
       } catch {
-        S.showToast?.('Storage full. Keep this tab open until the computer confirms your prompt.');
+        // Said only when the durable outbox does not hold the prompt either (while it is being written, the send
+        // itself answers for a failure: storeDeliveryBeforeSend).
+        if (!record.durable && record.stage !== 'saving') {
+          S.showToast?.('Storage full. Keep this tab open until the computer confirms your prompt.');
+        }
       }
     }
     S.persistCache();
@@ -16547,12 +16741,132 @@
     clearTimeout(deliveryTimers.get(cmdId));
     deliveryTimers.delete(cmdId);
     deliveryFiles.delete(cmdId);
+    deliveryTimings.mark(cmdId, 'settled');
     try { localStorage.removeItem(deliveryKey + cmdId); } catch {}
+    dropOutbox(cmdId);
     const thread = S.threadsCache[tid];
     if (thread?.cloudSend?.cmdId === cmdId) {
       delete thread.cloudSend;
       S.persistCache();
+      renderDeliverySurfaces();
     }
+  }
+
+  // The session list and the tab strip say where a waiting prompt is: both follow a change of stage. After the
+  // current step, once: a delivery can be cleared in the middle of a draft's bind (js/sidebar.js), and a burst of
+  // receipts is one redraw.
+  let deliverySurfacesQueued = false;
+  function renderDeliverySurfaces() {
+    if (deliverySurfacesQueued) return;
+    deliverySurfacesQueued = true;
+    Promise.resolve().then(() => {
+      deliverySurfacesQueued = false;
+      S.renderIdeSidebar?.();
+      S.syncAndRenderEditorTabs?.();
+    });
+  }
+
+  // Cancel for one prompt the PC holds and has not started: that command only. A turn the session is already running
+  // is not touched (Stop does that). The PC's answer says whether it was in time.
+  function cancelHeldDelivery(tid) {
+    const saved = S.threadsCache[tid]?.cloudSend;
+    if (!saved?.cmdId || saved.state === 'cancelled') return;
+    S.cancelledSendIds ??= new Set();
+    S.cancelledSendIds.add(saved.cmdId);
+    if (S.cancelledSendIds.size > 256) S.cancelledSendIds.delete(S.cancelledSendIds.values().next().value);
+    clearTimeout(deliveryTimers.get(saved.cmdId));
+    deliveryTimers.delete(saved.cmdId);
+    if (tid.startsWith('draft-new-')) {
+      dropPendingBind(tid);
+      forgetGroupingDraftStart(tid);
+    }
+    saveDelivery(tid, { ...saved, state: 'cancelled', text: 'Cancel requested. Waiting for the computer to confirm.' });
+    requestDeliveryCancel(saved);
+    renderChatView();
+    renderDeliverySurfaces();
+  }
+
+  // A v1 receipt from the PC: transport.js calls this on the first receipt and on every update, the watcher with a
+  // status lookup, Stop with the cancel's answer. Revisions only go up, and a receipt for another command or from
+  // another PC changes nothing. A receipt alone never reads as Running (that comes from the verified start result or
+  // the session's own stream), and a late one never revives a prompt the owner cancelled.
+  function noteDeliveryProgress(cmdId, receipt) {
+    const id = String(cmdId || '');
+    const tid = id ? deliveryThreadOf(id) : '';
+    const saved = tid ? S.threadsCache[tid].cloudSend : null;
+    const state = String(receipt?.state || '');
+    if (!saved || Number(receipt?.deliveryVersion) !== 1) return false;
+    if (!DELIVERY_PC_STAGES.includes(state) && !DELIVERY_TERMINAL.includes(state)) return false;
+    if (receipt.cmdId && receipt.cmdId !== id) return false;
+    const deviceId = String(receipt.deviceId || '').trim().slice(0, 160);
+    if (saved.deviceId && deviceId && deviceId !== saved.deviceId) return false;
+    const revision = Number(receipt.revision) || 0;
+    if (revision <= Number(saved.revision || 0)) return false;
+    deliveryTimings.mark(id, state);
+    const known = { revision, receiptState: state, ...(deviceId ? { deviceId } : {}) };
+    patchOutbox(id, known);
+    const next = { ...saved, ...known };
+    if (['cancelled', 'failed'].includes(saved.state)) {
+      if (saved.state === 'cancelled') {
+        next.text = state === 'cancelled' ? 'Cancelled before it started. Your prompt is saved.'
+          : state === 'done' ? 'Stop came too late: the computer had already started this prompt. Check the session.'
+          : state === 'failed' ? 'Cancelled. The prompt did not start. Your prompt is saved.'
+          : saved.text;
+      }
+      saveDelivery(tid, next);
+      renderChatView();
+      return true;
+    }
+    if (DELIVERY_PC_STAGES.includes(state)) {
+      const pc = deliveryPcName(deviceId || saved.deviceId);
+      const why = String(receipt.reason || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      next.stage = state;
+      // The PC holds it: nothing about it is unconfirmed any more.
+      if (['checking', 'uncertain', 'delayed'].includes(saved.state)) next.state = 'waiting';
+      next.text = state === 'received' ? `Received by ${pc}. Waiting to start.`
+        : state === 'queued' ? `Queued on ${pc}${why ? ': ' + why : '.'}`
+        : `Starting on ${pc}.`;
+      saveDelivery(tid, next);
+      renderChatView();
+      renderDeliverySurfaces();
+      if (!deliveryInFlight.has(id) && !deliveryChecks.has(id)) watchCloudDraft(tid, id, saved.started);
+      return true;
+    }
+    saveDelivery(tid, next);
+    // Its own request is still open: that answer (the original final shape) settles it.
+    if (!deliveryInFlight.has(id)) settleDeliveryReceipt(tid, id, receipt);
+    return true;
+  }
+
+  // A terminal receipt read outside the send's own request (after a reload, a lost reply, a Stop). `done` carries
+  // the verified start result; `uncertain` is never a reason to send again.
+  function settleDeliveryReceipt(tid, cmdId, receipt) {
+    const outcome = receipt.outcome && typeof receipt.outcome === 'object' ? receipt.outcome : null;
+    if (receipt.state === 'cancelled') {
+      const saved = S.threadsCache[tid]?.cloudSend;
+      if (!saved || saved.cmdId !== cmdId) return true;
+      clearTimeout(deliveryTimers.get(cmdId));
+      deliveryTimers.delete(cmdId);
+      saveDelivery(tid, { ...saved, state: 'cancelled', text: 'Cancelled before it started. Your prompt is saved.' });
+      renderChatView();
+      renderDeliverySurfaces();
+      return true;
+    }
+    const result = receipt.state === 'done' ? { ok: true, ...(outcome || {}) }
+      : receipt.state === 'failed'
+        ? { ...(outcome || {}), ok: false,
+            error: outcome?.error || receipt.error || 'The computer could not start this prompt.' }
+        : { ok: false, blocked: 'delivery_unknown' };
+    return settleDelivery(tid, cmdId, result);
+  }
+
+  // Stop for a prompt the PC may hold: the same PC is asked to cancel that one command. Its answer is a receipt.
+  function requestDeliveryCancel(saved) {
+    const pc = saved?.deviceId || saved?.targetDeviceId;
+    if (!pc || saved.v !== 1 || saved.stage === 'saving' || typeof S.cancelDelivery !== 'function') return;
+    Promise.resolve().then(() => S.cancelDelivery(pc, saved.cmdId)).then(receipt => {
+      if (receipt) noteDeliveryProgress(saved.cmdId, receipt);
+    }, () => {});
   }
 
   function movePendingDelivery(from, to, certain) {
@@ -16582,7 +16896,8 @@
   }
 
   function receiptSessionId(receipt) {
-    return [receipt?.id, receipt?.sessionId, receipt?.result?.id, receipt?.result?.sessionId, receipt?.result?.opened?.id]
+    return [receipt?.threadId, receipt?.id, receipt?.sessionId, receipt?.result?.threadId, receipt?.result?.id,
+      receipt?.result?.sessionId, receipt?.result?.opened?.id]
       .map(id => S.cleanTargetThreadId(id || '')).find(Boolean) || '';
   }
 
@@ -16638,12 +16953,20 @@
     const real = isNew && !failed && !uncertain && receiptSessionId(receipt);
     if (real) {
       if (receipt && !failed) S.showRenewalDecision?.(receipt);
-      clearDelivery(tid, cmdId);
-      S.bindDraftThreadToRealSession(tid, real, thread.provider, { certain: true });
-      return true;
+      // A result that names another draft, command or PC is not this prompt's (js/sidebar.js refuses the bind): the
+      // prompt keeps its saved copy and its place.
+      const mine = [receipt, receipt?.result].every(r => !r ||
+        ((!r.draftId || r.draftId === (saved.originalDraftId || tid)) && (!r.cmdId || r.cmdId === cmdId) &&
+          (!r.deviceId || !saved.deviceId || r.deviceId === saved.deviceId)));
+      if (mine && S.bindDraftThreadToRealSession(tid, real, thread.provider, { certain: true, cmdId }) !== false) {
+        clearDelivery(tid, cmdId);
+        clearDelivery(real, cmdId);
+        return true;
+      }
     }
     if (run && !failed && !uncertain && S.cleanTargetThreadId(run.threadId || '')) {
-      S.bindDraftThreadToRealSession(tid, run.threadId, thread.provider, { certain: false });
+      // The PC's run list names this draft: exact, though the run can still die before its first message.
+      S.bindDraftThreadToRealSession(tid, run.threadId, thread.provider, { certain: false, exact: true, cmdId });
       return true;
     }
     // The host can write the turn before the socket carrying its reply drops.
@@ -16670,7 +16993,7 @@
     if (unconfirmed && Date.now() < saved.checkUntil) return false;
     if (failed || unconfirmed) {
       if ((isNew || saved.originalDraftId) && !unconfirmed) {
-        if (S.pendingNewSessionBind?.draftThreadId === tid) S.pendingNewSessionBind = null;
+        dropPendingBind(saved.originalDraftId || tid);
         forgetGroupingDraftStart(saved.originalDraftId || tid);
       }
       const reason = receipt?.blocked === 'missing_provider'
@@ -16699,20 +17022,43 @@
     const current = () => S.threadsCache[tid]?.cloudSend?.cmdId === cmdId;
     const check = async () => {
       deliveryTimers.delete(cmdId);
+      deliveryChecks.add(cmdId);
+      try {
+        await look();
+      } finally {
+        deliveryChecks.delete(cmdId);
+      }
+    };
+    const look = async () => {
       if (!current()) return;
-      const receipt = S.outbox?.some(c => c.id === cmdId) ? null : await S.readCloudSendResult(cmdId);
+      const waitingHere = S.outbox?.some(c => c.id === cmdId);
+      // The same PC is asked first (delivery protocol v1): a lookup, never another send. The cloud result stays the
+      // answer for a send that went through the cloud queue or to an older PC.
+      const before = S.threadsCache[tid].cloudSend;
+      const pc = before.v === 1 ? before.deviceId || before.targetDeviceId : '';
+      if (!waitingHere && pc && typeof S.readDeliveryStatus === 'function') {
+        const status = await Promise.resolve().then(() => S.readDeliveryStatus(pc, cmdId)).catch(() => null);
+        if (!current()) return;
+        if (status) noteDeliveryProgress(cmdId, status);
+        if (!current()) return;
+      }
+      const held = pcHoldsDelivery(S.threadsCache[tid].cloudSend);
+      const receipt = waitingHere || held ? null : await S.readCloudSendResult(cmdId);
       if (!current() || S.threadsCache[tid].cloudSend.state === 'failed') return;
       if (settleDelivery(tid, cmdId, receipt)) return;
       const age = Date.now() - started;
       const saved = S.threadsCache[tid].cloudSend;
-      if (age >= 30000 && !['failed', 'delayed', 'uncertain', 'checking'].includes(saved.state)) {
+      if (age >= 30000 && !pcHoldsDelivery(saved) && !['failed', 'delayed', 'uncertain', 'checking'].includes(saved.state)) {
         const offline = S.outbox?.some(c => c.id === cmdId);
         const text = offline ? 'Offline. This prompt is queued on this device.' :
           'Still waiting for confirmation. Check the session before resending.';
         saveDelivery(tid, { ...saved, state: 'delayed', text });
         renderChatView();
       }
-      if (age < 15 * 60000) deliveryTimers.set(cmdId, setTimeout(check, saved.state === 'checking' || age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
+      // A prompt the PC holds (queued behind a turn or an account limit) is followed for a day, slowly.
+      if (age < 15 * 60000 || (pcHoldsDelivery(saved) && age < 24 * 3600000)) {
+        deliveryTimers.set(cmdId, setTimeout(check, saved.state === 'checking' || age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
+      }
     };
     deliveryTimers.set(cmdId, setTimeout(check, 3000));
   }
@@ -16722,8 +17068,9 @@
     const saved = S.threadsCache[tid]?.cloudSend;
     if (!saved || saved.cmdId !== item.id || saved.state === 'cancelled') return;
     if (res.mode === 'queued' || res.mode === 'cloud') {
-      const text = res.mode === 'queued' ? 'Offline. Queued on this device.' : 'Queued. Waiting for the computer to confirm.';
-      saveDelivery(tid, { ...saved, state: 'waiting', text });
+      const text = res.mode === 'queued' ? 'Saved on this device. It sends when the connection is back.'
+        : 'Queued. Waiting for the computer to confirm.';
+      saveDelivery(tid, { ...saved, state: 'waiting', stage: 'transit', text });
       watchCloudDraft(tid, item.id, saved.started);
       renderChatView();
     } else {
@@ -16738,24 +17085,32 @@
     const recover = d.message && ['failed', 'delayed', 'uncertain', 'cancelled'].includes(d.state);
     const button = (action, label) => '<button type="button" class="btn" data-delivery-action="' + action +
       '" data-delivery-id="' + S.esc(d.cmdId) + '" data-delivery-thread="' + S.esc(tid) + '">' + label + '</button>';
+    // A prompt the PC holds but has not started can be cancelled there (Stop does the same).
     const actions = offline ? button('cancel', 'Cancel queued send') : recover
-      ? button('restore', 'Restore draft') + ' ' + button('dismiss', 'Dismiss') : '';
+      ? button('restore', 'Restore draft') + ' ' + button('dismiss', 'Dismiss')
+      : pcHoldsDelivery(d) ? button('cancel', 'Cancel') : '';
     const preview = recover ? '<details><summary>Saved prompt</summary><div class="turn-text">' +
       S.esc(d.message.text) + '</div></details>' : '';
-    const html = '<div class="turn-bubble" role="status" data-cloud-send="' + S.esc(d.state) + '">' +
+    // One status per prompt: it names its command and the message it belongs to, whatever else the session shows.
+    const html = '<div class="turn-bubble" role="status" data-cloud-send="' + S.esc(d.state) +
+      '" data-delivery-stage="' + S.esc(deliveryStage(d)) + '" data-delivery-cmd="' + S.esc(d.cmdId) +
+      '" data-delivery-message="' + S.esc(d.message?.id || '') + '">' +
       S.esc(d.text) + preview + (actions ? '<div>' + actions + '</div>' : '') + '</div>';
     return [{ key: 'cloud-send:' + tid, sig: html, html, stepSpecs: null }];
   }
 
-  function handleDeliveryAction(ev) {
+  async function handleDeliveryAction(ev) {
     const btn = ev.target?.closest?.('[data-delivery-action]');
     if (!btn || S.isPinLocked?.()) return;
     const { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } = btn.dataset;
+    // After a reload the file bodies come back from the durable outbox: a restore waits for them.
+    if (action === 'restore' && !deliveryFiles.has(cmdId)) await deliveryOutboxReady;
     const thread = S.threadsCache[tid];
     const saved = thread?.cloudSend;
     if (!saved || saved.cmdId !== cmdId) return;
     if (action === 'cancel') {
       if (S.outbox.some(c => c.id === cmdId)) stopActiveSession(tid);
+      else if (pcHoldsDelivery(saved)) cancelHeldDelivery(tid);
       return;
     }
     if (action === 'restore') {
@@ -16803,10 +17158,89 @@
         if (!thread.cloudSend || thread.cloudSend.started <= d.started) thread.cloudSend = d;
       }
     } catch {}
-    for (const [id, thread] of Object.entries(S.threadsCache)) {
-      const saved = thread?.cloudSend;
-      if (saved?.started && !['failed', 'cancelled'].includes(saved.state)) watchCloudDraft(id, saved.cmdId, saved.started);
+    for (const [id, thread] of Object.entries(S.threadsCache)) resumeDelivery(id, thread);
+    deliveryOutboxReady = resumeOutbox().catch(() => {});
+  }
+
+  function resumeDelivery(id, thread) {
+    const saved = thread?.cloudSend;
+    if (!saved?.started || ['failed', 'cancelled'].includes(saved.state)) return;
+    // The page went away while the prompt was still being saved: it was never transmitted (that only happens after
+    // the save), so this is a known outcome, not an uncertain one. A younger record can be another window's send.
+    if (saved.stage === 'saving' && Date.now() - saved.started > 10000 && !S.outbox?.some(c => c.id === saved.cmdId)) {
+      saveDelivery(id, { ...saved, state: 'failed', text: 'This prompt was saved on this device but never sent. Restore it to send it.' });
+      return;
     }
+    // A draft still waiting for its session is known again by its own command and draft ids.
+    const draftId = saved.originalDraftId || (id.startsWith('draft-new-') ? id : '');
+    if (draftId === id && S.pendingNewSessionBinds && !S.pendingNewSessionBinds.has(id)) {
+      S.pendingNewSessionBinds.set(id, {
+        draftThreadId: id, provider: thread.provider, targetDeviceId: saved.deviceId || saved.targetDeviceId || '',
+        cmdId: saved.cmdId, groupId: saved.groupId || '', parentId: saved.parentId || '', knownIds: new Set(),
+        createdAt: saved.started
+      });
+    }
+    watchCloudDraft(id, saved.cmdId, saved.started);
+  }
+
+  // After a reload: file bodies come back from the durable outbox, a prompt localStorage had no room for comes back
+  // whole (as unconfirmed: the watcher asks the PC, nothing is sent), and a record left by a finished delivery goes.
+  async function resumeOutbox() {
+    const entries = (await deliveryStore('readonly', store => store.getAll())) || [];
+    for (const e of entries) {
+      if (!e?.cmdId) continue;
+      let live = false;
+      try { live = localStorage.getItem(deliveryKey + e.cmdId) !== null; } catch {}
+      if (!live) live = Boolean(deliveryThreadOf(e.cmdId));
+      if (!live && e.primary && e.record?.message && e.tid) {
+        const thread = S.threadsCache[e.tid] ||= { id: e.tid, provider: e.provider, messages: [e.record.message] };
+        if (!thread.cloudSend) {
+          thread.cloudSend = { ...e.record, durable: true, ...(e.record.stage === 'saving' ? { stage: 'transit', state: 'waiting',
+            text: 'Checking whether the computer received your prompt...' } : {}) };
+          resumeDelivery(e.tid, thread);
+          renderChatView();
+          live = true;
+        }
+      }
+      if (!live) {
+        dropOutbox(e.cmdId);
+        continue;
+      }
+      if (Array.isArray(e.attachments) && e.attachments.length && !deliveryFiles.has(e.cmdId)) {
+        deliveryFiles.set(e.cmdId, e.attachments);
+      }
+    }
+  }
+
+  // The connection or the page is back: every waiting prompt is looked up now, not at its next slow tick.
+  function recheckDeliveries() {
+    for (const [id, thread] of Object.entries(S.threadsCache || {})) {
+      const saved = thread?.cloudSend;
+      if (!saved?.cmdId || ['failed', 'cancelled'].includes(saved.state) || deliveryInFlight.has(saved.cmdId) ||
+          deliveryChecks.has(saved.cmdId) || Date.now() - Number(saved.started || 0) > 24 * 3600000) continue;
+      clearTimeout(deliveryTimers.get(saved.cmdId));
+      deliveryTimers.delete(saved.cmdId);
+      watchCloudDraft(id, saved.cmdId, saved.started);
+    }
+  }
+
+  // Paint the message before rebuilding account cards, session rows and tabs.
+  // Several quick sends need only one refresh of those shared views.
+  let pendingSendRefresh = false;
+  function refreshAfterSend() {
+    if (pendingSendRefresh) return;
+    pendingSendRefresh = true;
+    const flush = () => {
+      if (!pendingSendRefresh) return;
+      pendingSendRefresh = false;
+      if (S.isPinLocked?.()) return;
+      S.syncAndRenderEditorTabs?.();
+      S.renderSessionsView?.();
+      S.renderIdeSidebar?.();
+      S.updateAppBadgeCount?.(false);
+    };
+    if (typeof requestAnimationFrame !== 'function' || document.hidden) setTimeout(flush, 0);
+    else requestAnimationFrame(() => setTimeout(flush, 0));
   }
 
   async function submitComposerPrompt(submitOpts = {}) {
@@ -17268,7 +17702,10 @@
     const createdAt = Date.now();
     const cmdId = 'cmd-' + createdAt + '-' + Math.random().toString(16).slice(2, 10);
     const recovery = {
-      cmdId, started: createdAt, state: 'sending', text: 'Sending. Waiting for confirmation.',
+      cmdId, started: createdAt, state: 'sending', stage: 'saving', v: 1, text: 'Saving on this device.',
+      // The PC a message to an existing session goes to (a new session's is set where its draft is made).
+      ...(!isNew && (activeRow?.deviceId || S.sessionStartDeviceOf?.(targetId))
+        ? { targetDeviceId: String(activeRow?.deviceId || S.sessionStartDeviceOf(targetId)) } : {}),
       rawText, ...(text !== rawText ? { sentPrompt: text } : {}), sentFileNames: fileRefs.map(f => f.name),
       parentId: targetParentId, groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
       pickedExistingAccountId, accountPickedAt: Number(existingModelCfg?.accountPickedAt || 0),
@@ -17280,7 +17717,7 @@
     if (sentAttachments.length) deliveryFiles.set(cmdId, sentAttachments);
     let draftId = '';
     if (isNew) {
-      draftId = `draft-new-${Date.now()}`;
+      draftId = `draft-new-${cmdId.slice(4)}`;
       if (!S.prefs.threadModelConfig || typeof S.prefs.threadModelConfig !== 'object') {
         S.prefs.threadModelConfig = {};
       }
@@ -17358,8 +17795,12 @@
       if (newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider)) S.noteSessionStartDevice(draftId, newSessionStartDev);
       // A grouping button's text sent as this new session: its start is held against the draft until the real id.
       noteGroupingSessionSend(rawText || text, draftId, provider);
+      if (boundDev) saveDelivery(draftId, { ...S.threadsCache[draftId].cloudSend, targetDeviceId: boundDev });
+      // One entry per draft (js/sidebar.js pendingNewSessionBinds): a second new session sent while this one still
+      // waits for its id keeps its own, and each is bound by its own command and draft ids only.
       S.pendingNewSessionBind = {
         draftThreadId: draftId,
+        cmdId,
         provider,
         targetDeviceId: boundDev,
         promptText: rawText || text,
@@ -17556,7 +17997,8 @@
         optimisticAt: Date.now()
       });
       saveDelivery(targetId, { ...recovery, message: S.threadsCache[targetId].messages.at(-1) });
-      S.renderAll();
+      renderChatView();
+      refreshAfterSend();
     }
 
     if (targetId && !isNew) {
@@ -17572,10 +18014,16 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     S.sendTimings?.begin(cmdId, draftId || targetId, tappedAt);
+    deliveryTimings.begin(cmdId, tappedAt);
+    // The message is on screen by now (the frame it paints in: S.sendTimings paintBy).
+    deliveryTimings.mark(cmdId, 'rendered');
     const sendRequest = {
       type: 'send',
       id: targetId,
       cmdId,
+      // Delivery protocol v1: the PC answers with a receipt once it has committed the prompt (an older PC ignores
+      // this and answers as before). js/transport.js offers it only to one named PC.
+      deliveryVersion: 1,
       createdAt,
       threadId: targetId,
       draftThreadId: draftId || undefined,
@@ -17600,20 +18048,44 @@
     let deliveryId = draftId || targetId;
     const slowSend = setTimeout(() => {
       const d = S.threadsCache[deliveryId]?.cloudSend;
-      if (d?.cmdId === cmdId && d.state === 'sending') {
+      // (A prompt the PC has confirmed it holds keeps the PC's own word.)
+      if (d?.cmdId === cmdId && d.state === 'sending' && !pcHoldsDelivery(d)) {
         saveDelivery(deliveryId, { ...d, text: 'Still sending. Waiting for the computer to confirm.' });
         renderChatView();
       }
     }, 15000);
+    // Committed on this device first; the composer and every other tab stay free meanwhile. A prompt this device
+    // could not save is not sent: it goes back in the box below, as a refused send does.
+    deliveryInFlight.add(cmdId);
+    const storedHere = await storeDeliveryBeforeSend(deliveryId, cmdId, sendRequest, sentAttachments).catch(() => false);
+    // Stopped while it was being saved: it never leaves (its saved copy says so).
+    if (storedHere && S.cancelledSendIds?.has(cmdId)) {
+      clearTimeout(slowSend);
+      deliveryInFlight.delete(cmdId);
+      return;
+    }
     S.sendTimings?.mark(cmdId, 'dispatch');
-    const res = await S.dispatchRemoteCommand(sendRequest).catch(() => ({
-      ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed.'
-    })).finally(() => clearTimeout(slowSend));
+    deliveryTimings.mark(cmdId, 'transit');
+    const res = await (storedHere
+      ? S.dispatchRemoteCommand(sendRequest).catch(() => ({
+          ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed.'
+        }))
+      : Promise.resolve({
+          ok: false, noRetry: true, blocked: 'local_save_failed',
+          error: 'This device could not save your prompt, so it was not sent. It is back in the box.'
+        })
+    ).finally(() => {
+      clearTimeout(slowSend);
+      deliveryInFlight.delete(cmdId);
+    });
     S.sendTimings?.mark(cmdId, 'response');
     if (draftId) deliveryId = S.realIdBoundFromDraft?.(draftId) || draftId;
     if (S.threadsCache[deliveryId]?.cloudSend?.state === 'cancelled') return;
     if (deliveryUncertain(res) || deliveryUncertain(res.out)) {
-      settleDelivery(deliveryId, cmdId, deliveryUncertain(res.out) ? res.out : res);
+      // The PC already confirmed it holds this prompt: only the wait for its start ran out, nothing is unconfirmed.
+      if (!pcHoldsDelivery(S.threadsCache[deliveryId]?.cloudSend)) {
+        settleDelivery(deliveryId, cmdId, deliveryUncertain(res.out) ? res.out : res);
+      }
       watchCloudDraft(deliveryId, cmdId, createdAt);
       return;
     }
@@ -17638,7 +18110,7 @@
       }
       updateComposerActionButton();
       if (isNew && draftId) {
-        S.pendingNewSessionBind = null;
+        dropPendingBind(draftId);
         forgetGroupingDraftStart(draftId);
         S.liveStreamsByThreadId?.delete?.(draftId);
         delete S.threadsCache[draftId];
@@ -17739,9 +18211,8 @@
     S.recentResumeUntil = 0;
     if (isNew) {
       S.clearStandbyPrestageUndo?.(provider);
-      if (S.pendingNewSessionBind?.draftThreadId === draftId && res?.id) {
-        S.pendingNewSessionBind.cmdId = res.id;
-      }
+      const ownBind = pendingBindOf(draftId);
+      if (ownBind && res?.id) ownBind.cmdId = res.id;
       noteGroupingSendDispatched(draftId, res?.id || '', res?.mode || '');
       const returnedRealId = receiptSessionId(res.out);
       if (returnedRealId) {
@@ -18541,7 +19012,7 @@
       S.showToast?.('Edit already in progress for this session');
       return false;
     }
-    if (tid.startsWith('draft-new-') && S.pendingNewSessionBind) {
+    if (tid.startsWith('draft-new-') && pendingBindOf(tid)) {
       inFlightEditThreadIds.add(tid);
       activeUserTurnEdit.submitting = true;
       const oldTid = tid;
@@ -19106,6 +19577,10 @@
     window.__theoComposerControlsBound = true;
     resumeDeliveries();
     document.addEventListener('click', handleDeliveryAction);
+    window.addEventListener('online', recheckDeliveries);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) recheckDeliveries();
+    });
     bindComposerKeyboard();
 
     const insertComposerTriggerChar = (ch) => {
@@ -19874,6 +20349,10 @@
     noteSendFlushed,
     movePendingDelivery,
     deliveryUncertain,
+    noteDeliveryProgress,
+    deliverySummary,
+    recheckDeliveries,
+    deliveryTimings,
     tierYesStartKey,
     noteTierYesPending,
     tierYesStartFor,
@@ -19907,7 +20386,8 @@
           shownSig: composerDraftMarkShownSig,
           timerPending: Boolean(composerDraftMarkTimer)
         }),
-        bindDraftToReal: (draftId, realId) => S.bindDraftThreadToRealSession?.(draftId, realId, 'antigravity')
+        // (Names its draft, as a listed run does: not a guess.)
+        bindDraftToReal: (draftId, realId) => S.bindDraftThreadToRealSession?.(draftId, realId, 'antigravity', { exact: true })
       };
       // Phase handoff (v156): the line rules, and whether a fill is still on its way.
       window.__theoPhaseHandoff = {
@@ -19917,6 +20397,16 @@
         pickSource: (rootId, fromId) => pickPhaseHandoffSourceId(rootId, fromId, S.appState?.rows || []),
         insertBefore: insertIntoComposerDraftBefore,
         gen: () => phaseHandoffGen
+      };
+      // Delivery: a PC's receipt as transport.js hands it over, and what each waiting prompt reads as.
+      window.__theoDelivery = {
+        note: (cmdId, receipt) => noteDeliveryProgress(cmdId, receipt),
+        summary: (tid) => deliverySummary(tid),
+        of: (tid) => (S.threadsCache[tid]?.cloudSend ? { ...S.threadsCache[tid].cloudSend } : null),
+        threadOf: (cmdId) => deliveryThreadOf(cmdId),
+        pending: () => Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({ draftThreadId: b.draftThreadId, cmdId: b.cmdId })),
+        timings: () => deliveryTimings.snapshot(),
+        recheck: () => recheckDeliveries()
       };
       // Grouping buttons: the line rules, the draft text, model resolution and the repo lookup.
       window.__theoGrouping = {
@@ -19940,7 +20430,8 @@
         flushed: (draftId, res, provider) => noteGroupingSendFlushed(draftId, res, provider),
         // As when the page stops waiting for a new session's id (90 s) or reloads.
         clearPendingBind: () => {
-          S.pendingNewSessionBind = null;
+          if (S.pendingNewSessionBinds) S.pendingNewSessionBinds.clear();
+          else S.pendingNewSessionBind = null;
         },
         pending: readGroupingPending,
         lineHash: groupingLineHash,

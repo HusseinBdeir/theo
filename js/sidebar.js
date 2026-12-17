@@ -2,7 +2,20 @@
   'use strict';
 
   window.__theoRegisterModule('sidebar', (S) => {
-  let pendingNewSessionBind = null;
+  // Legacy readers (including stream handling) see one pending draft. Reconciliation
+  // and binding always address the individual entry, even after a tab switch.
+  const pendingNewSessionBinds = new Map();
+  // The one draft older readers ask about ("is a new session being started?"): the open draft's entry, else the
+  // newest, and only for 90 s as before. The map itself keeps every entry until its draft is bound, refused or gone.
+  function currentPendingBind() {
+    const entry =
+      pendingNewSessionBinds.get(S.prefs.selectedThreadId) || Array.from(pendingNewSessionBinds.values()).at(-1) || null;
+    return entry && Date.now() - Number(entry.createdAt || 0) <= 90000 ? entry : null;
+  }
+  function setPendingBind(value) {
+    if (value?.draftThreadId) pendingNewSessionBinds.set(value.draftThreadId, value);
+    else pendingNewSessionBinds.delete(currentPendingBind()?.draftThreadId);
+  }
   let lastRenderedActiveTabId = '';
   const closedEditorTabIds = new Set();
   let lastSyncedClosedPrefRef = null;
@@ -767,7 +780,14 @@
       const nextAriaSel = spec.isActive ? 'true' : 'false';
       if (tabEl.getAttribute('aria-selected') !== nextAriaSel) tabEl.setAttribute('aria-selected', nextAriaSel);
       if (tabEl.dataset.sessionProv !== spec.provKey) tabEl.dataset.sessionProv = spec.provKey;
-      const tipTxt = `${spec.rawTitle}${spec.folder ? ` · ${spec.folder}` : ''}`;
+      // Where the session's waiting prompt is (js/chat.js deliverySummary), on its tab too: a new session shows here
+      // before the session list has its row.
+      const dlvTab = String(spec.id).startsWith('__') ? null : S.deliverySummary?.(spec.id) || null;
+      if ((tabEl.dataset.deliveryStage || '') !== (dlvTab?.stage || '')) {
+        if (dlvTab) tabEl.dataset.deliveryStage = dlvTab.stage;
+        else delete tabEl.dataset.deliveryStage;
+      }
+      const tipTxt = `${spec.rawTitle}${spec.folder ? ` · ${spec.folder}` : ''}${dlvTab ? ` · ${dlvTab.label}` : ''}`;
       if (tabEl.dataset.microTip !== tipTxt) tabEl.dataset.microTip = tipTxt;
 
       let dotEl = tabEl.querySelector(':scope > .ide-dot');
@@ -5808,6 +5828,14 @@
     return isNewSessionMode() || clean !== String(S.prefs.selectedThreadId || '').trim();
   }
 
+  // A session's waiting prompt in a word (js/chat.js deliverySummary): where it is, from evidence only. Nothing
+  // while no prompt waits, so a running or idle row reads as before.
+  function renderDeliveryPillHtml(id) {
+    const d = S.deliverySummary?.(id);
+    if (!d) return '';
+    return `<span class="ide-delivery-pill" data-delivery-stage="${S.esc(d.stage)}" aria-label="${S.esc(`Prompt: ${d.label}`)}">${S.esc(d.label)}</span>`;
+  }
+
   function renderDraftMarkHtml() {
     return `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>`;
   }
@@ -5919,6 +5947,7 @@
       ${hasDraft ? renderDraftMarkHtml() : ''}
       ${subToggleHtml}
       <span class="ide-tree-title" data-dp-key="title">${S.esc(r.title || 'Untitled Session')}</span>
+      ${renderDeliveryPillHtml(r.id)}
       ${
         subMeta?.orphanParentTitle
           ? `<span class="ide-orphan-parent-pill" data-micro-tip="${S.esc(`Linked under ${subMeta.orphanParentTitle}`)}">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -6071,7 +6100,9 @@
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row
     // under that press.
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}`;
+    // Where the session's waiting prompt is (renderDeliveryPillHtml): the row redraws when that changes.
+    const dlvSig = isLinkedDraft ? '' : S.deliverySummary?.(r.id)?.stage || '';
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -8660,11 +8691,9 @@
     const curTid = String(S.prefs.selectedThreadId || '').trim();
     if (!curTid || curTid === '__new__') return '';
     if (
-      pendingNewSessionBind &&
-      pendingNewSessionBind.draftThreadId === curTid &&
-      pendingNewSessionBind.groupId
+      pendingNewSessionBinds.get(curTid)?.groupId
     ) {
-      return validateGroup(pendingNewSessionBind.groupId);
+      return validateGroup(pendingNewSessionBinds.get(curTid).groupId);
     }
     if (pendingRowOverrides.has(curTid)) {
       const ov = pendingRowOverrides.get(curTid);
@@ -8994,11 +9023,23 @@
   // `opts.certain`: the real id came from the send's answer, the command's queue result or a stream naming the draft,
   // not from a guess (the first new row, any stream of that provider).
   function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity', opts = {}) {
-    if (opts.certain && draftId && realId) S.sendTimings?.bind(draftId, realId);
+    const pendingNewSessionBind = pendingNewSessionBinds.get(draftId);
     const cleanReal = String(realId || '').trim();
     if (!cleanReal) return false;
     const delivery = S.threadsCache[draftId]?.cloudSend;
     if (delivery && ['cancelled', 'failed'].includes(delivery.state)) return false;
+    // A draft that waits for its id is bound only by what names it: the send's answer or its command's result
+    // (`certain`), or a listed run carrying its draft id (`exact`). Another provider's session, another command's
+    // result, or a guess (a stream that names no draft could be any waiting draft's) is refused: several drafts can
+    // wait at once, and none is ever bound by the order things arrive in.
+    if (pendingNewSessionBind && (pendingNewSessionBind.provider !== provider ||
+        (opts.cmdId && pendingNewSessionBind.cmdId && opts.cmdId !== pendingNewSessionBind.cmdId) ||
+        (!opts.certain && !opts.exact))) return false;
+    // One session per draft and one draft per session. Only the send's own answer replaces an earlier, tentative id.
+    const earlierBound = draftId ? realIdBoundFromDraft(draftId) : '';
+    if (draftId && ((earlierBound && earlierBound !== cleanReal && !opts.certain) ||
+        (draftAliasByRealId.has(cleanReal) && draftAliasByRealId.get(cleanReal) !== draftId))) return false;
+    if (opts.certain && draftId) S.sendTimings?.bind(draftId, cleanReal);
     // A grouping button's draft (v155.19.0): a certain id records its start before the draft goes.
     if (draftId && draftId !== cleanReal) {
       S.noteGroupingDraftBound?.(draftId, cleanReal, provider, { certain: Boolean(opts && opts.certain) });
@@ -9006,7 +9047,7 @@
     // The same pair told again (the PC's run list or a stream frame, then the send's answer): nothing left to move, and
     // redoing the tab step would reopen a tab the owner closed in between.
     if (draftId && draftId !== cleanReal && draftAliasByRealId.get(cleanReal) === draftId && !S.threadsCache[draftId]) {
-      if (pendingNewSessionBind && pendingNewSessionBind.draftThreadId === draftId) pendingNewSessionBind = null;
+      pendingNewSessionBinds.delete(draftId);
       return true;
     }
     // The session keeps the PC its draft was sent to (models.js noteSessionStartDevice).
@@ -9117,10 +9158,7 @@
     if (
       !splitHoldingOtherFocus &&
       !draftTabClosedHere &&
-      (!S.prefs.selectedThreadId ||
-        S.prefs.selectedThreadId === draftId ||
-        S.prefs.selectedThreadId === '__new__' ||
-        S.prefs.selectedThreadId === '__home__')
+      (S.prefs.selectedThreadId === draftId || !draftId)
     ) {
       S.prefs.selectedThreadId = cleanReal;
       S.prefs.lastReplyThreadId = cleanReal;
@@ -9173,9 +9211,7 @@
       S.prefs.collapsedParentSessions[boundParentId] = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
-    if (pendingNewSessionBind && (!draftId || pendingNewSessionBind.draftThreadId === draftId)) {
-      pendingNewSessionBind = null;
-    }
+    pendingNewSessionBinds.delete(draftId);
     S.persistCache();
     S.renderAll();
     S.fetchThreadDetail(cleanReal, provider).catch(() => {});
@@ -9194,7 +9230,7 @@
     }
   };
 
-  function applyPendingNewSessionLinkToRow(row) {
+  function applyPendingNewSessionLinkToRow(row, pendingNewSessionBind) {
     if (!row || !pendingNewSessionBind) return;
     if (pendingNewSessionBind.groupId) {
       row.group = pendingNewSessionBind.groupId;
@@ -9209,34 +9245,49 @@
   }
 
   function reconcilePendingNewSessionBind(stateObj, queueObj = null) {
-    if (!pendingNewSessionBind) return;
-    if (Date.now() - pendingNewSessionBind.createdAt > 90000) {
-      pendingNewSessionBind = null;
-      return;
+    for (const pending of [...pendingNewSessionBinds.values()]) {
+      // A draft that is gone (refused, dismissed, bound under its real id) or a day old waits for nothing.
+      if (!S.threadsCache[pending.draftThreadId] || Date.now() - Number(pending.createdAt || 0) > 24 * 3600000) {
+        pendingNewSessionBinds.delete(pending.draftThreadId);
+        continue;
+      }
+      reconcileDraft(pending, stateObj, queueObj);
     }
+  }
+
+  function reconcileDraft(pendingNewSessionBind, stateObj, queueObj) {
+    const matches = record => (!record?.deviceId || !pendingNewSessionBind.targetDeviceId ||
+        record.deviceId === pendingNewSessionBind.targetDeviceId) &&
+      (!record?.draftId || record.draftId === pendingNewSessionBind.draftThreadId) &&
+      (!record?.cmdId || record.cmdId === pendingNewSessionBind.cmdId) &&
+      (!record?.provider || S.sessionProviderOf(record.provider) === pendingNewSessionBind.provider);
     const wantProv = pendingNewSessionBind.provider || 'antigravity';
     const rows = Array.isArray(stateObj?.rows) ? stateObj.rows : [];
+    // A session another draft already answers to is never this draft's.
+    const claimedByOtherDraft = (realId) =>
+      draftAliasByRealId.has(realId) && draftAliasByRealId.get(realId) !== pendingNewSessionBind.draftThreadId;
 
     // 1. Authoritative bind from Cloud Relay command execution result
     if (queueObj && queueObj.results && typeof queueObj.results === 'object') {
       const cmdId = pendingNewSessionBind.cmdId || '';
       const resEntry = cmdId ? queueObj.results[cmdId] : null;
       const resolvedId = S.cleanTargetThreadId(
-        resEntry?.id ||
+        resEntry?.threadId || resEntry?.result?.threadId || resEntry?.id ||
           resEntry?.result?.id ||
           resEntry?.result?.sessionId ||
           resEntry?.result?.opened?.id ||
           ''
       );
-      if (resolvedId && resEntry.ok !== false && resEntry.started !== false && resEntry.status !== 'error' &&
+      if (resolvedId && !claimedByOtherDraft(resolvedId) && matches(resEntry) && matches(resEntry.result) &&
+          !S.deliveryUncertain?.(resEntry) && resEntry.ok !== false && resEntry.started !== false && resEntry.status !== 'error' &&
           resEntry.result?.ok !== false && resEntry.result?.started !== false) {
         S.showRenewalDecision?.(resEntry);
-        applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId));
+        applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId), pendingNewSessionBind);
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
           resolvedId,
           wantProv,
-          { certain: true }
+          { certain: true, cmdId }
         );
         return;
       }
@@ -9254,45 +9305,22 @@
       ? runList.find(
           (run) =>
             run &&
-            String(run.draftId || '').trim() === draftKey &&
+            matches(run) && String(run.draftId || '').trim() === draftKey &&
             S.sessionProviderOf(run.provider) === wantProv &&
             S.cleanTargetThreadId(run.threadId || '')
         )
       : null;
     const runRealId = startedRun ? S.cleanTargetThreadId(startedRun.threadId || '') : '';
-    if (runRealId && runRealId !== draftKey) {
-      applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === runRealId));
+    if (runRealId && runRealId !== draftKey && !claimedByOtherDraft(runRealId)) {
+      applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === runRealId), pendingNewSessionBind);
       // Not `certain` for grouping starts: a listed run can still die before its first message (the send then fails),
       // so a grouping button's start is recorded by the send's answer or a stream frame naming the draft, as before.
-      bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: false });
+      // `exact`: the run names this draft, so it is not a guess.
+      bindDraftThreadToRealSession(draftKey, runRealId, wantProv, { certain: false, exact: true });
       return;
     }
 
-    // A delayed queue receipt can outlive several unrelated sessions from the same provider.
-    if (S.threadsCache[draftKey]?.cloudSend) return;
-
-    // 3. Fallback: match a genuinely brand-new row whose timestamp is recent (never bind to older sessions missing from a stale cache)
-    const known = pendingNewSessionBind.knownIds || new Set();
-    const wantDev = pendingNewSessionBind.targetDeviceId || '';
-    const minRowAt = (pendingNewSessionBind.createdAt || Date.now()) - 15000;
-    const freshRow = rows.find(
-      (r) =>
-        r &&
-        r.id &&
-        !r.draft &&
-        S.sessionProviderOf(r.provider) === wantProv &&
-        (!wantDev || !r.deviceId || r.deviceId === wantDev) &&
-        !known.has(r.id) &&
-        Number(r.at || 0) >= minRowAt
-    );
-    if (freshRow) {
-      applyPendingNewSessionLinkToRow(freshRow);
-      bindDraftThreadToRealSession(
-        pendingNewSessionBind.draftThreadId,
-        freshRow.id,
-        wantProv
-      );
-    }
+    // A fresh row on the right PC is insufficient evidence of this draft's identity.
   }
 
   function ensureSelectedThread() {
@@ -10508,6 +10536,7 @@
     computeNextGroupOrder,
     applyStoppedSessionOverrides,
     beginIdeInlineRename,
+    pendingNewSessionBinds,
     bindDraftThreadToRealSession,
     buildSearchBandHtml,
     closeAccountDetailsModal,
@@ -10682,7 +10711,7 @@
     addAccountTrayState: { get: () => addAccountTrayState, set: (v) => { addAccountTrayState = v; }, enumerable: true, configurable: true },
     ideMenuPinFreeze: { get: () => ideMenuPinFreeze, set: (v) => { ideMenuPinFreeze = v; }, enumerable: true, configurable: true },
     idePointerInsideTree: { get: () => idePointerInsideTree, set: (v) => { idePointerInsideTree = v; }, enumerable: true, configurable: true },
-    pendingNewSessionBind: { get: () => pendingNewSessionBind, set: (v) => { pendingNewSessionBind = v; }, enumerable: true, configurable: true },
+    pendingNewSessionBind: { get: currentPendingBind, set: setPendingBind, enumerable: true, configurable: true },
     pendingSmartFold: { get: () => pendingSmartFold, set: (v) => { pendingSmartFold = v; }, enumerable: true, configurable: true }
   });
 
