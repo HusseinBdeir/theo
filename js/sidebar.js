@@ -8994,6 +8994,7 @@
   // `opts.certain`: the real id came from the send's answer, the command's queue result or a stream naming the draft,
   // not from a guess (the first new row, any stream of that provider).
   function bindDraftThreadToRealSession(draftId, realId, provider = 'antigravity', opts = {}) {
+    if (opts.certain && draftId && realId) S.sendTimings?.bind(draftId, realId);
     const cleanReal = String(realId || '').trim();
     if (!cleanReal) return false;
     const delivery = S.threadsCache[draftId]?.cloudSend;

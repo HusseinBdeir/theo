@@ -16810,6 +16810,7 @@
   }
 
   async function submitComposerPrompt(submitOpts = {}) {
+    const tappedAt = performance.now();
     closeSlashPopover();
     closeComposerPlusMenu();
     stopVoiceDictation({ abortImmediately: true });
@@ -17570,6 +17571,7 @@
       delete existingModelCfg.accountPickedAt;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
+    S.sendTimings?.begin(cmdId, draftId || targetId, tappedAt);
     const sendRequest = {
       type: 'send',
       id: targetId,
@@ -17603,9 +17605,11 @@
         renderChatView();
       }
     }, 15000);
+    S.sendTimings?.mark(cmdId, 'dispatch');
     const res = await S.dispatchRemoteCommand(sendRequest).catch(() => ({
       ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed.'
     })).finally(() => clearTimeout(slowSend));
+    S.sendTimings?.mark(cmdId, 'response');
     if (draftId) deliveryId = S.realIdBoundFromDraft?.(draftId) || draftId;
     if (S.threadsCache[deliveryId]?.cloudSend?.state === 'cancelled') return;
     if (deliveryUncertain(res) || deliveryUncertain(res.out)) {

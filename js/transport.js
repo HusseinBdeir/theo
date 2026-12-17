@@ -2,6 +2,35 @@
   'use strict';
 
   window.__theoRegisterModule('transport', (S) => {
+  // Local, bounded metadata only. Keys stay private and are never exported.
+  function createSendTimings(now, frame) {
+    const records = new Map();
+    const elapsed = r => Math.max(0, Math.round(now() - r.start));
+    function begin(key, thread, start) {
+      const item = { start, thread, times: {} };
+      records.set(key, item);
+      if (records.size > 128) records.delete(records.keys().next().value);
+      // A second frame is an upper bound on the first paint opportunity.
+      frame(() => frame(() => { item.times.paintBy = elapsed(item); }));
+    }
+    function mark(key, field) {
+      const r = records.get(key);
+      if (r && ['dispatch', 'response', 'receipt', 'started'].includes(field)) r.times[field] ??= elapsed(r);
+    }
+    function output(thread, draft) {
+      for (const r of Array.from(records.values()).reverse()) {
+        if (r.thread && (r.thread === thread || r.thread === draft)) {
+          r.times.firstOutput ??= elapsed(r);
+          break;
+        }
+      }
+    }
+    function bind(draft, thread) {
+      for (const r of records.values()) if (r.thread === draft) r.thread = thread;
+    }
+    return { begin, mark, output, bind, snapshot: () => Array.from(records.values(), r => ({ ...r.times })) };
+  }
+  S.sendTimings = createSendTimings(() => performance.now(), cb => requestAnimationFrame(cb));
   let pairClaimInFlight = false;
   let pairCodeGenInFlight = false;
   let activeGeneratedPairCode = null;
@@ -2870,6 +2899,7 @@
     const runIsCodex = /*parity:live_steps_and_focus*/ prov === 'codex';
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
+    if (delta.textDelta || delta.thinkingDelta) S.sendTimings?.output(realId, draftId);
 
     if (realId && S.pendingNewSessionBind) {
       const wantDev = S.pendingNewSessionBind.targetDeviceId || '';
