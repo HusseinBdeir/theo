@@ -1,6 +1,6 @@
 // Install playwright-core separately. Run from the release checkout.
 import {createRequire} from 'node:module';
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -54,6 +54,37 @@ try {
       await page.waitForSelector('#query');
       assert.equal(await page.locator('.session').count(),3);
       await page.click('#close');
+    }
+    if (process.env.THEO_SYNTHETIC_LIBRARY) {
+      const dir=process.env.THEO_SYNTHETIC_LIBRARY;
+      let reads=0;
+      page.on('request',r=>{ if(r.url()===base+'/api/recovery') reads++; });
+      if(live) {
+        await page.click('#remote');
+        await page.fill('#token',await readFile(join(dir,'library.theogrant'),'utf8'));
+      } else {
+        const names=await readdir(join(dir,'backup'));
+        await page.setInputFiles('#vault',names.filter(n=>n.endsWith('.theovault')).map(n=>join(dir,'backup',n)));
+      }
+      await page.fill('#key',await readFile(join(dir,'library.theokey'),'utf8'));
+      await page.click('#unlock [type=submit]');
+      await page.waitForSelector('#query');
+      await page.selectOption('#scope','archived');
+      await page.fill('#query','cedar');
+      assert.equal(await page.locator('.session').count(),1);
+      assert.equal(reads,live?1:0);
+      await page.click('.session');
+      await page.getByText('Archived survey results',{exact:true}).waitFor();
+      assert.equal(reads,live?2:0);
+      await page.click('#content .relation');
+      await page.getByText('Parent survey',{exact:true}).waitFor();
+      assert.equal(reads,live?3:0);
+      if(await page.locator('#back').isVisible()) await page.click('#back');
+      await page.click('#files');
+      await page.getByText('survey.bin',{exact:true}).waitFor();
+      assert.equal(reads,live?3:0);
+      await page.click('#close');
+      assert.equal(await page.textContent('#content'),'');
     }
     assert.deepEqual(errors,[]);
     await page.close();

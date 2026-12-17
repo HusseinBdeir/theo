@@ -1,4 +1,4 @@
-// Streaming encrypted file backup. A file is read in 16 MiB pieces and each piece is
+// Streaming encrypted file backup. A file is read in 2 MiB pieces and each piece is
 // sealed as its own vault snapshot, so no part ever nears the 64 MiB snapshot limit.
 // The caller owns storage (put / get) and keeps the returned entry inside a sealed snapshot.
 import {createHash, randomBytes} from 'node:crypto';
@@ -7,7 +7,7 @@ import {link, lstat, open, realpath, rename, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {limit, openVault, sealVault} from '../../recovery/vault.mjs';
 
-export const chunkSize = 16 * 1024 * 1024;
+export const chunkSize = 2 * 1024 * 1024;
 const sha = data => createHash('sha256').update(data).digest('hex');
 const hex64 = /^[0-9a-f]{64}$/;
 const changed = () => Error('Source changed during backup. Close the program using it and try again.');
@@ -18,7 +18,7 @@ function checkKey(keyHex) {
 
 // Login material stays out of backups, whatever folder or file name carries it.
 const secretPart = /^(?:\.env(?:\..*)?|\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.git|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|\.?credentials?(?:\..*)?|\.?secrets?(?:\..*)?)$/i;
-const secretName = /^(?:auth|tokens?)\.json$|\.(?:pem|key|pfx|p12|jks|keystore|kdbx|ppk)$|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|api[._-]?keys?|private[._-]?keys?|service[._-]?account|passwords?|passwd/i;
+const secretName = /^(?:auth|tokens?)\.json$|\.(?:pem|key|theokey|theogrant|pfx|p12|jks|keystore|kdbx|ppk)$|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|api[._-]?keys?|private[._-]?keys?|service[._-]?account|passwords?|passwd/i;
 function refuseCredential(parts) {
   if (parts.some(part => secretPart.test(part)) || secretName.test(parts.at(-1))) throw Error('Credential files are not backed up or restored.');
 }

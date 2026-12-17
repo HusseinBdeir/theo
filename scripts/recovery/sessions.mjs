@@ -2,7 +2,7 @@ import {lstat, readFile} from 'node:fs/promises';
 import {basename, isAbsolute} from 'node:path';
 
 async function regular(file) {
-  if (!isAbsolute(file) || /(^|[\\/])(\.env\b|\.ssh\b|\.aws\b|\.git\b|credentials\b|auth\.json\b|tokens?\.json\b)|\.(pem|key|pfx|p12)$/i.test(file))
+  if (!isAbsolute(file) || /(^|[\\/])(\.env\b|\.ssh\b|\.aws\b|\.git\b|credentials\b|auth\.json\b|tokens?\.json\b)|\.(pem|key|theokey|theogrant|pfx|p12)$/i.test(file))
     throw Error('Select an absolute non-credential file.');
   const stat = await lstat(file);
   if (!stat.isFile() || stat.size > 48*1024*1024) throw Error('Expected a regular file up to 48 MiB.');

@@ -1,8 +1,8 @@
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {createHash, randomBytes} from 'node:crypto';
 import {join} from 'node:path';
-import {tmpdir,homedir} from 'node:os';
-import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {r2} from './store.mjs';
 import {openVault,sealVault} from '../../recovery/vault.mjs';
 import {captureSession,handoff} from './sessions.mjs';
 import {captureProject,restoreProject} from './project.mjs';
@@ -15,11 +15,6 @@ async function secret(path) {
   const value = (await readFile(path,'utf8')).trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(value) || value==='0'.repeat(64)) throw Error('Invalid secret file.');
   return value;
-}
-function r2(op,name,path) {
-  const cli = process.env.THEO_WRANGLER_JS || join(homedir(),'.local','node','node_modules','wrangler','bin','wrangler.js');
-  execFileSync(process.execPath,[cli,'r2','object',op,'theo-portability-v1/'+name,'--remote',...(path?['--file',path]:[])],
-    {stdio:'pipe',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
 }
 async function run() {
   if (action==='pack') {
@@ -38,7 +33,7 @@ async function run() {
     // Publishing is always explicit. Rerunning after interruption reuses the
     // same ciphertext address. Each recipient gets an independent grant.
     const bytes = await readFile(file);
-    await openVault(bytes,await secret(secretFile));
+    if ((await openVault(bytes,await secret(secretFile))).library) throw Error('Use library.mjs for multi-file backups.');
     const digest = hash(bytes);
     const token = random();
     const scratch = await mkdtemp(join(tmpdir(),'theo-publish-'));
@@ -62,7 +57,7 @@ async function run() {
     });
     if (!res.ok) throw Error('Grant unavailable.');
     const bytes = new Uint8Array(await res.arrayBuffer());
-    await openVault(bytes,await secret(secretFile));
+    if ((await openVault(bytes,await secret(secretFile))).library) throw Error('Use library.mjs for multi-file backups.');
     await write(dest,bytes);
     console.log('Verified downloaded snapshot',hash(bytes));
   } else if (action==='revoke') {

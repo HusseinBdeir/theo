@@ -81,9 +81,21 @@ async function readSnapshot(request, bucket) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token[1].toLowerCase()));
   const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
   const grant = await bucket.get('grants/' + id);
-  if (!grant || grant.size !== 64) return denied();
-  const digest = await grant.text();
-  if (!/^[a-f0-9]{64}$/.test(digest)) return denied();
+  // A v1 grant contains just the root. A library adds an explicit allowlist
+  // of encrypted volumes. Knowing a different object's hash grants no access.
+  if (!grant || grant.size < 64 || grant.size > 1048576) return denied();
+  let list = await grant.text();
+  // Device grants and the single publisher's current version are independent.
+  // Advancing a feed never writes or resurrects its device grants.
+  if (/^feed:[a-f0-9]{64}$/.test(list)) {
+    const latest = await bucket.get('feeds/' + list.slice(5));
+    if (!latest || latest.size < 64 || latest.size > 1048576) return denied();
+    list = await latest.text();
+  }
+  const parts = list.split('\n');
+  const requested = request.headers.get('X-Theo-Part');
+  const digest = requested === null ? parts[0] : requested;
+  if (!/^[a-f0-9]{64}$/.test(digest) || (requested !== null && parts.indexOf(digest, 1) < 0)) return denied();
   const snapshot = await bucket.get('snapshots/' + digest);
   if (!snapshot || snapshot.size > 64 * 1024 * 1024) return denied();
   headers['Content-Length'] = String(snapshot.size);

@@ -62,7 +62,7 @@ test('a file over 64 MiB round trips; corrupted, reordered and swapped parts are
   const {objects, put, get} = store();
   const entry = await packFile(source, key, put);
 
-  assert.deepEqual({...entry, parts: entry.parts.length}, {name: 'library.bin', size, sha256: digest, parts: 5});
+  assert.deepEqual({...entry, parts: entry.parts.length}, {name: 'library.bin', size, sha256: digest, parts: Math.ceil(size/chunkSize)});
   assert.deepEqual(JSON.parse(JSON.stringify(entry)), entry);
   assert.deepEqual([...objects.keys()], entry.parts);
   for (const [name, bytes] of objects) {
@@ -84,12 +84,13 @@ test('a file over 64 MiB round trips; corrupted, reordered and swapped parts are
     await assert.rejects(restoreFile(changedEntry, secretKey, reader, bad), pattern);
     assert.deepEqual(await readdir(bad), []);
   };
-  const [a, b, c, d, e] = entry.parts;
+  const [a, b, c, d] = entry.parts;
+  const e = entry.parts.at(-1);
 
   await t.test('two full parts in the wrong order', () =>
-    refused({...entry, parts: [b, a, c, d, e]}, get, /do not match/));
+    refused({...entry, parts: [b, a, ...entry.parts.slice(2)]}, get, /do not match/));
   await t.test('the short last part moved forward', () =>
-    refused({...entry, parts: [e, b, c, d, a]}, get, /unexpected size/));
+    refused({...entry, parts: [e, ...entry.parts.slice(1,-1), a]}, get, /unexpected size/));
   await t.test('a flipped byte in stored ciphertext', async () => {
     const flipped = Uint8Array.from(objects.get(c));
     flipped[flipped.length >> 1] ^= 1;
@@ -103,12 +104,12 @@ test('a file over 64 MiB round trips; corrupted, reordered and swapped parts are
     const forged = await sealVault({createdAt: new Date().toISOString(), sessions: [], drafts: [], preferences: {},
       chunk: randomBytes(chunkSize).toString('base64')}, key);
     const other = new Map(objects).set(hash(forged), forged);
-    await refused({...entry, parts: [hash(forged), b, c, d, e]}, async name => other.get(name), /do not match/);
+    await refused({...entry, parts: [hash(forged), ...entry.parts.slice(1)]}, async name => other.get(name), /do not match/);
   });
   await t.test('missing, repeated or extra parts', async () => {
     await refused({...entry, parts: [a, b, c, d]}, get, /Invalid file entry/);
-    await refused({...entry, parts: [a, b, c, d, d]}, get, /Invalid file entry/);
-    await refused({...entry, parts: [a, b, c, d, e, e]}, get, /Invalid file entry/);
+    await refused({...entry, parts: [...entry.parts.slice(0,-1), d]}, get, /Invalid file entry/);
+    await refused({...entry, parts: [...entry.parts, e]}, get, /Invalid file entry/);
     await refused(entry, async name => name === e ? undefined : objects.get(name), /integrity check/);
   });
   await t.test('a changed size, hash or key', async () => {
