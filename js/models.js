@@ -322,11 +322,28 @@
           ${esc(r.roots)} independent ${r.roots===1?'assignment':'assignments'}</p>`).join('')}
         </details>`;
     }
+    function deliveryEvidence(row) {
+      if (row.delivered !== true) return '';
+      const speed = typeof row.speedPassed === 'boolean'
+        ? `<p>Post-release speed check &middot; ${row.speedPassed ? 'Passed' : 'Slowdown detected'}</p>`
+        : '';
+      return `<p>Deployment confirmed. Delivery and speed checks do not count as acceptance.</p>${speed}`;
+    }
+    function coverageLine([key,c]) {
+      const delivery = Number.isSafeInteger(c.delivered)
+        ? ` &middot; ${esc(c.delivered)} deployed${c.slower ? ` (${esc(c.slower)} with slowdowns)` : ''}`
+        : '';
+      return `<p>${esc(key)} &middot; ${esc(c.found)} found &middot; ${esc(c.imported)} imported &middot; ${esc(c.excluded)} excluded<br>
+        ${esc(c.verified)} with verified quality evidence &middot; ${esc(c.hints || 0)} with test or review signals${delivery} &middot; ${esc(c.usageOnly)} usage only</p>`;
+    }
     function assignment(row) {
       const value = row.excluded ? 'exclude' : row.feedback;
       const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
       return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(row.effort)}
         <small>${esc(row.project)} · ${label(row.task)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
+        ${deliveryEvidence(row)}
+        ${typeof row.review==='boolean' ? `<p>Independent review &middot; ${row.review ? 'Passed' : 'Changes requested'}</p>` : ''}
+        ${typeof row.firstPass==='boolean' ? `<p>Passed on first review &middot; ${row.firstPass ? 'Yes' : 'No'}</p>` : ''}
         ${['firstCheck','testHint','taskTest','retrospective'].filter(k=>typeof row[k]==='boolean')
           .map(k=>`<p>${evidenceLabels[k]} &middot; ${row[k]?'Passed':'Failed'}</p>`).join('')}
         <div class="eval-fields">
@@ -399,7 +416,8 @@
           ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
           ${data.more?'<button type="button" data-control="next">Next sessions</button>':''}</div>
         <details><summary>History coverage · All projects</summary>
-        ${Object.entries(coverage).map(([key,c])=>`<p>${esc(key)} · ${esc(c.found)} found · ${esc(c.imported)} imported · ${esc(c.verified)} verified · ${esc(c.hints || 0)} with test or review signals &middot; ${esc(c.usageOnly)} usage only · ${esc(c.excluded)} excluded</p>`).join('')}</details>`);
+        ${Object.values(coverage).some(c=>c.delivered>0) ? '<p>Deployed sessions can also have quality evidence or test signals. Deployment alone earns no quality score.</p>' : ''}
+        ${Object.entries(coverage).map(coverageLine).join('')}</details>`);
     }
     function reset() {
       version++;

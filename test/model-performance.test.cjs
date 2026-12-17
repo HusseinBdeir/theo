@@ -67,7 +67,22 @@ test('Model performance is host-bound, private and responsive', async () => {
     assert.equal(await evaluate("$('eval-content').hidden"),false);
     assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
     assert.equal(await evaluate("$('eval-report').textContent.includes('Early recommendations')"),false);
+    const report = () => evaluate("$('eval-report').textContent");
+    assert.doesNotMatch(await report(), /deployed|Deployment confirmed|Post-release speed check|Passed on first review/);
+    await evaluate(`Object.assign(payload.coverage.provider,{delivered:2,slower:1,usageOnly:2});
+      Object.assign(row,{delivered:true,review:true,firstPass:false})`);
     await evaluate("act('[data-control=ranking]')");
+    assert.match(await report(), /2 deployed \(1 with slowdowns\)/);
+    assert.match(await report(), /1 with verified quality evidence/);
+    assert.match(await report(), /Deployment confirmed.*do not count as acceptance/);
+    assert.match(await report(), /Independent review .* Passed/);
+    assert.match(await report(), /Passed on first review .* No/);
+    assert.doesNotMatch(await report(), /Post-release speed check/);
+    await evaluate("row.speedPassed=false;row.review=false;click('guide-refresh')");
+    assert.match(await report(), /Post-release speed check .* Slowdown detected/);
+    assert.match(await report(), /Independent review .* Changes requested/);
+    await evaluate("row.speedPassed=true;click('guide-refresh')");
+    assert.match(await report(), /Post-release speed check .* Passed/);
     assert.match(await evaluate("$('eval-report').textContent"),/98% benchmarks .* 2% session results/);
     assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
     for (const width of [320,390,1080]) {
