@@ -7698,7 +7698,16 @@
         S.finishIdeInlineRename(false);
       }
     });
-    chatTitleEl?.addEventListener('focusout', () => {
+    chatTitleEl?.addEventListener('focusout', (e) => {
+      // A touch release can focus the phone switcher before its synthetic
+      // click. Keep editing when focus stays inside this same control.
+      const phone = chatTitleEl.closest('#phone-thread');
+      if (phone && e.relatedTarget === phone && S.activeIdeRename?.el === chatTitleEl) {
+        requestAnimationFrame(() => {
+          if (document.activeElement === phone && S.activeIdeRename?.el === chatTitleEl) chatTitleEl.focus();
+        });
+        return;
+      }
       if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
         S.finishIdeInlineRename(true);
       }

@@ -19415,6 +19415,7 @@ async function main() {
             palOk,
             cmdOpened,
             movedDidNotEdit,
+            phoneRenameState: [actTab?.dataset?.thread, tabTitle?.isConnected, document.activeElement?.id, tabTitle?.getAttribute("contenteditable")],
             touchRenameStarted,
             touchRenamedTxt,
             activeFilteredIds,
@@ -19432,7 +19433,7 @@ async function main() {
         assert.strictEqual(interProbe.palOk, true, '#theme-palette-popover must stay inside 390x844 bounds below unified bar');
         assert.strictEqual(interProbe.cmdOpened, true, '#btn-chat-more-search must open #cmd-modal');
         assert.strictEqual(interProbe.movedDidNotEdit, true, 'Sliding finger >8px during touch hold must cancel long-press rename');
-        assert.strictEqual(interProbe.touchRenameStarted, true, 'Touch long-press >=500ms on active tab must start inline rename');
+        assert.strictEqual(interProbe.touchRenameStarted, true, 'Touch long-press >=500ms on active tab must start inline rename ' + JSON.stringify(interProbe.phoneRenameState));
         assert.strictEqual(interProbe.touchRenamedTxt, 'Mobile Renamed Stream', 'Touch inline rename Enter must update active tab title');
         assert.deepStrictEqual(interProbe.activeFilteredIds.sort(), ['p48-run-1', 'p48-wait-2'], `Active · N filter mismatch: ${JSON.stringify(interProbe.activeFilteredIds)}`);
         assert.strictEqual(interProbe.filterPopOk, true, '#sess-filter-popover must open inside 390x844 bounds');
